@@ -13,6 +13,7 @@
 pub mod com;
 pub mod hierarchy;
 pub mod package;
+pub mod provider;
 pub mod apply;
 pub mod xml;
 
@@ -162,6 +163,8 @@ pub trait OneNoteApi: Send + Sync {
     fn delete_hierarchy(&self, id: &str, expected_last_modified: Option<f64>) -> Result<(), OneNoteError>;
     fn sync_hierarchy(&self, id: &str) -> Result<(), OneNoteError>;
     fn navigate_to(&self, id: &str) -> Result<(), OneNoteError>;
+    /// Opens a notebook or page link (a shared notebook) in OneNote.
+    fn navigate_to_url(&self, url: &str) -> Result<(), OneNoteError>;
     fn hyperlink(&self, id: &str) -> Result<String, OneNoteError>;
 }
 
@@ -251,6 +254,10 @@ impl OneNoteApi for FakeOneNote {
         Ok(())
     }
     fn navigate_to(&self, _id: &str) -> Result<(), OneNoteError> {
+        Ok(())
+    }
+    fn navigate_to_url(&self, url: &str) -> Result<(), OneNoteError> {
+        self.state.lock().unwrap().calls.push(format!("open:{url}"));
         Ok(())
     }
     fn hyperlink(&self, id: &str) -> Result<String, OneNoteError> {

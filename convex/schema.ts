@@ -2435,6 +2435,13 @@ export default defineSchema({
       lastSyncAt: v.optional(v.number()),
       reportedAt: v.number(),
     })),
+    /** Where else this computer can sync from, besides folders, and whether
+     * each is ready right now (absent from older Bridges: folders only). */
+    providers: v.optional(v.array(v.object({
+      key: v.literal("onenote"),
+      available: v.boolean(),
+      reason: v.optional(v.string()),
+    }))),
   })
     .index("by_account_installation", ["accountId", "installationId"])
     .index("by_account_state", ["accountId", "state"])
@@ -2470,6 +2477,8 @@ export default defineSchema({
     rootLabel: v.string(),
     // A basename only. Absolute paths remain on the device.
     selectedFile: v.optional(v.string()),
+    // What the mount reads: a folder of files (absent) or a OneNote notebook.
+    provider: v.optional(v.literal("onenote")),
     grantId: v.string(),
     rootKey: v.optional(v.string()),
     rootOrgNodeId: v.optional(v.id("orgNodes")),
@@ -2720,9 +2729,13 @@ export default defineSchema({
     errorMessage: v.optional(v.string()),
     errorAt: v.optional(v.number()),
     unavailableReason: v.optional(v.string()),
+    // Someone opened a work whose native content was never read (a OneNote
+    // page family discovered without a payload): the Bridge reads it next.
+    exportRequestedAt: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_work", ["workId"])
+    .index("by_device_export", ["deviceId", "exportRequestedAt"])
     .index("by_account_state", ["accountId", "state"])
     .index("by_mount", ["mountId"])
     .index("by_device_resource", ["deviceId", "localResourceId"])
@@ -2852,6 +2865,9 @@ export default defineSchema({
     projectionBaseTextIndex: v.optional(v.string()),
     projectionBaseFidelityMap: v.optional(v.any()),
     nativeReceipt: v.optional(v.any()),
+    // "changeset": the payload is a list of edits the Bridge applies (OneNote),
+    // and the verified revision is what the Bridge read back, not the payload's hash.
+    writeMode: v.optional(v.literal("changeset")),
     state: v.union(
       v.literal("pending"),
       v.literal("claimed"),

@@ -62,6 +62,21 @@ pub struct LocalControlSnapshot {
     /// The last thing an update did, when it needs saying (it failed, it waits).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_note: Option<String>,
+    /// OneNote on this computer, when this build can sync it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onenote: Option<LocalOneNoteStatus>,
+}
+
+/// Whether OneNote can be synced here and whether it is open now.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalOneNoteStatus {
+    /// OneNote for Windows is installed.
+    pub available: bool,
+    /// It is running now (Spectra never starts it on its own).
+    pub running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// One line of the local sync log.
@@ -97,6 +112,8 @@ pub struct LocalBridgeStatus {
     pub sync_log: Vec<SyncLogEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub onenote: Option<LocalOneNoteStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

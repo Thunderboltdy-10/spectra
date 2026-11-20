@@ -1,0 +1,935 @@
+//! OneNote in Spectra for desktop: notebooks as mounts, page families as
+//! resources, change sets as writes.
+//!
+//! * A notebook the person picks becomes a grant kept in the journal. Its
+//!   OneNote id and path stay on this computer; Spectra knows the grant id,
+//!   the notebook's name and a root key (a hash of its path).
+//! * The worker looks at OneNote's hierarchy every few seconds while OneNote
+//!   is open, never starts it to look, and backs off to ten times as long as
+//!   its last pass took. A family is exported when it is already in Spectra,
+//!   among the 30 most recently changed, or someone opened it in Spectra.
+//! * Writes are change sets (`bridge-core/src/onenote/provider.rs`): checked
+//!   against their base, applied step by step with every step journaled, read
+//!   back and handed to Spectra with the acknowledgement.
+//! * Every OneNote call goes through one lock, so a write never interleaves
+//!   with an export.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use spectra_bridge_core::journal::Journal;
+use spectra_bridge_core::onenote::apply::{Guard, StepJournal};
+use spectra_bridge_core::onenote::provider::{
+    self, apply_write, delete_family, retitle_family, scan_notebook, Exporter, NotebookScan,
+    OneNoteGrant, ScannedFamily, StoredSteps, WriteOutcome, FAMILY_FORMAT, FAMILY_MEDIA_TYPE,
+    RECENT_FAMILIES,
+};
+use spectra_bridge_core::onenote::{OneNoteApi, OneNoteError};
+use spectra_bridge_core::protocol::{LocalMountStatus, LocalOneNoteStatus};
+use spectra_bridge_core::sync::{
+    claim_exports, discover_resources_page, register_provider_mount, report_missing_resources,
+    stage_payload, upload_resource_payload, ClaimedFsRequest, ClaimedPayloadUpload, ClaimedWrite,
+    DiscoveredResource, ProviderAvailability, RequestedExport, StagedPayload,
+};
+
+const GRANTS_KEY: &str = "onenote_grants";
+/// A family must look the same for this long before it is exported, so a
+/// page being typed into is read once the typing pauses.
+const STABLE_FOR: Duration = Duration::from_secs(3);
+/// A page that keeps changing is exported anyway after this long.
+const EXPORT_ANYWAY_AFTER: Duration = Duration::from_secs(10);
+const TICK_MIN: Duration = Duration::from_secs(3);
+const TICK_MAX: Duration = Duration::from_secs(30);
+/// Without the work signal, ask for requested exports this often.
+const EXPORT_POLL_WITHOUT_SIGNAL: Duration = Duration::from_secs(60);
+
+/* ------------------------------------------------------------ OneNote here */
+
+pub struct OneNoteHere {
+    api: Arc<dyn OneNoteApi>,
+    #[cfg(windows)]
+    com: spectra_bridge_core::onenote::com::ComOneNote,
+    #[cfg(windows)]
+    _thread: spectra_bridge_core::onenote::com::ComThread,
+    state: tokio::sync::Mutex<WorkerState>,
+    /// Spectra said someone is waiting for an export.
+    exports_waiting: AtomicBool,
+    wake: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct WorkerState {
+    exporter: Option<Exporter>,
+    /// The notebook token at the end of the last complete pass, per grant.
+    settled: HashMap<String, String>,
+    /// When each family's current change token was first seen.
+    seen: HashMap<String, (String, Instant)>,
+    mounts: HashMap<String, String>,
+    last_export_poll: Option<Instant>,
+}
+
+static HERE: OnceLock<Option<Arc<OneNoteHere>>> = OnceLock::new();
+
+/// OneNote on this computer, when it is installed and this build can talk to it.
+pub fn here() -> Option<Arc<OneNoteHere>> {
+    HERE.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            if !spectra_bridge_core::onenote::com::installed() {
+                return None;
+            }
+            let (com, thread) = spectra_bridge_core::onenote::com::ComOneNote::start();
+            Some(Arc::new(OneNoteHere {
+                api: Arc::new(com.clone()),
+                com,
+                _thread: thread,
+                state: tokio::sync::Mutex::new(WorkerState::default()),
+                exports_waiting: AtomicBool::new(true),
+                wake: tokio::sync::Notify::new(),
+            }))
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    })
+    .clone()
+}
+
+impl OneNoteHere {
+    fn running(&self) -> bool {
+        self.api.is_running()
+    }
+
+    /// Starts OneNote in the background. Only for something a person asked for.
+    fn start(&self) -> Result<(), OneNoteError> {
+        #[cfg(windows)]
+        {
+            self.com.launch()
+        }
+        #[cfg(not(windows))]
+        {
+            Err(OneNoteError::Unavailable("OneNote for Windows only".into()))
+        }
+    }
+
+    /// Runs blocking OneNote work off the async threads.
+    async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&dyn OneNoteApi) -> T + Send + 'static,
+    ) -> T {
+        let api = self.api.clone();
+        tokio::task::spawn_blocking(move || work(api.as_ref()))
+            .await
+            .expect("OneNote work panicked")
+    }
+
+    /// Spectra's work signal named an export to make.
+    pub fn exports_requested(&self) {
+        self.exports_waiting.store(true, Ordering::Relaxed);
+        self.wake.notify_one();
+    }
+}
+
+/// What the Devices page and Spectra are told about OneNote here.
+pub fn local_status() -> Option<LocalOneNoteStatus> {
+    #[cfg(windows)]
+    {
+        Some(match here() {
+            Some(one) => LocalOneNoteStatus { available: true, running: one.running(), reason: None },
+            None => LocalOneNoteStatus { available: false, running: false, reason: Some("not-installed".into()) },
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+pub fn providers() -> Vec<ProviderAvailability> {
+    local_status()
+        .map(|status| {
+            vec![ProviderAvailability {
+                key: "onenote".into(),
+                available: status.available,
+                reason: status.reason,
+            }]
+        })
+        .unwrap_or_default()
+}
+
+/* ------------------------------------------------------------ grants */
+
+pub fn grants(journal: &Journal) -> Vec<OneNoteGrant> {
+    journal
+        .config(GRANTS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default()
+}
+
+fn save_grants(journal: &Journal, grants: &[OneNoteGrant]) -> Result<(), String> {
+    journal
+        .set_config(GRANTS_KEY, &serde_json::to_string(grants).expect("grants serialise"))
+        .map_err(|error| error.to_string())
+}
+
+pub fn grant(journal: &Journal, grant_id: &str) -> Option<OneNoteGrant> {
+    grants(journal).into_iter().find(|grant| grant.id == grant_id)
+}
+
+pub fn is_onenote_grant(journal: &Journal, grant_id: &str) -> bool {
+    grant(journal, grant_id).is_some()
+}
+
+/// Forgets a notebook here. OneNote and its pages are not touched.
+pub fn remove_grant(journal: &Journal, grant_id: &str) -> Result<bool, String> {
+    let mut all = grants(journal);
+    let before = all.len();
+    all.retain(|grant| grant.id != grant_id);
+    if all.len() == before {
+        return Ok(false);
+    }
+    save_grants(journal, &all)?;
+    for key in [reported_key(grant_id), loaded_key(grant_id)] {
+        let _ = journal.delete_config(&key);
+    }
+    Ok(true)
+}
+
+pub fn forget_all(journal: &Journal) {
+    for grant in grants(journal) {
+        let _ = remove_grant(journal, &grant.id);
+    }
+    let _ = journal.delete_config(GRANTS_KEY);
+}
+
+pub fn mount_views(journal: &Journal) -> Vec<LocalMountStatus> {
+    grants(journal)
+        .into_iter()
+        .map(|grant| {
+            let value = journal
+                .config(&format!("mount_status:{}", grant.id))
+                .ok()
+                .flatten()
+                .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+            LocalMountStatus {
+                friendly_path: format!("OneNote › {}", grant.label),
+                selection_kind: Some("onenote".into()),
+                paused: crate::flag(journal, &crate::mount_paused_key(&grant.id)),
+                last_sync_at: crate::read_ms(journal, &crate::mount_synced_at_key(&grant.id)),
+                state: value.get("state").and_then(|v| v.as_str()).unwrap_or("selected").to_owned(),
+                detail: value
+                    .get("detail")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Waiting for OneNote…")
+                    .to_owned(),
+                synced: value.get("synced").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                total: value.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
+                double_sync_risk: false,
+                id: grant.id,
+                label: grant.label,
+            }
+        })
+        .collect()
+}
+
+/// The notebooks OneNote has open, marked when one is already synced here.
+pub async fn notebooks(journal: &Journal, start: bool) -> Result<serde_json::Value, String> {
+    let Some(one) = here() else {
+        return Err("Install OneNote for Windows to sync notebooks.".into());
+    };
+    if !one.running() {
+        if !start {
+            return Ok(serde_json::json!({ "running": false, "notebooks": [] }));
+        }
+        one.start().map_err(|error| person_message(&error))?;
+    }
+    let _work = one.state.lock().await;
+    let open = one
+        .blocking(|api| provider::open_notebooks(api))
+        .await
+        .map_err(|error| person_message(&error))?;
+    let synced: HashSet<String> = grants(journal).into_iter().map(|grant| grant.notebook_id).collect();
+    Ok(serde_json::json!({
+        "running": true,
+        "notebooks": open.into_iter().map(|(notebook, _path)| serde_json::json!({
+            "id": notebook.id,
+            "name": notebook.name,
+            "cloud": notebook.cloud,
+            "synced": synced.contains(&notebook.id),
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+/// Starts syncing an open notebook. The same notebook twice is one grant.
+pub async fn select(journal: &Journal, notebook_id: &str) -> Result<String, String> {
+    let Some(one) = here() else {
+        return Err("Install OneNote for Windows to sync notebooks.".into());
+    };
+    if !one.running() {
+        one.start().map_err(|error| person_message(&error))?;
+    }
+    let open = {
+        let _work = one.state.lock().await;
+        one.blocking(|api| provider::open_notebooks(api))
+            .await
+            .map_err(|error| person_message(&error))?
+    };
+    let Some((notebook, path)) = open.into_iter().find(|(notebook, _)| notebook.id == notebook_id) else {
+        return Err("That notebook is no longer open in OneNote.".into());
+    };
+    let mut all = grants(journal);
+    if let Some(existing) = all.iter().find(|grant| grant.notebook_id == notebook.id) {
+        return Ok(existing.id.clone());
+    }
+    let grant = OneNoteGrant {
+        id: format!("grant_{}", uuid::Uuid::new_v4().simple()),
+        label: if notebook.name.trim().is_empty() { "Notebook".into() } else { notebook.name.clone() },
+        root_key: provider::root_key(if path.is_empty() { &notebook.id } else { &path }),
+        notebook_id: notebook.id,
+        notebook_path: path,
+    };
+    all.push(grant.clone());
+    save_grants(journal, &all)?;
+    crate::set_mount_status(journal, &grant.id, "selected", "Waiting for OneNote…", 0, 0)?;
+    one.wake.notify_one();
+    Ok(grant.id)
+}
+
+/// Opens a shared notebook in OneNote (the link is checked by the caller).
+pub async fn open_link(link: &str) -> Result<(), String> {
+    let Some(one) = here() else {
+        return Err("Install OneNote for Windows to open notebooks.".into());
+    };
+    if !one.running() {
+        one.start().map_err(|error| person_message(&error))?;
+    }
+    let _work = one.state.lock().await;
+    let link = link.to_owned();
+    one.blocking(move |api| api.navigate_to_url(&link))
+        .await
+        .map_err(|error| person_message(&error))
+}
+
+/// Shows a family's first page in OneNote.
+pub async fn open_family(journal: &Journal, grant_id: &str, relative_path: &str) -> Result<(), String> {
+    let (Some(one), Some(grant)) = (here(), grant(journal, grant_id)) else {
+        return Err("This notebook is not synced on this computer.".into());
+    };
+    if !one.running() {
+        one.start().map_err(|error| person_message(&error))?;
+    }
+    let _work = one.state.lock().await;
+    let path = relative_path.to_owned();
+    one.blocking(move |api| {
+        let scan = scan_notebook(api, &grant.notebook_id, &grant.root_key)?;
+        let family = scan
+            .families
+            .iter()
+            .find(|family| family.relative_path == path)
+            .ok_or(OneNoteError::NotFound)?;
+        api.navigate_to(family.root_id())
+    })
+    .await
+    .map_err(|error| person_message(&error))
+}
+
+/// A sentence for the person, in the interface's words.
+fn person_message(error: &OneNoteError) -> String {
+    match error {
+        OneNoteError::Closed => "OneNote is closed.".into(),
+        OneNoteError::Busy(_) | OneNoteError::Dialog | OneNoteError::Changed => {
+            "OneNote is busy. Try again in a moment.".into()
+        }
+        OneNoteError::Disconnected => "OneNote stopped answering. Try again in a moment.".into(),
+        OneNoteError::NotFound => "OneNote no longer has this page or notebook open.".into(),
+        OneNoteError::ReadOnly => "This section is read-only in OneNote.".into(),
+        OneNoteError::Locked => "This section is locked in OneNote. Unlock it there first.".into(),
+        OneNoteError::NotDownloaded => "OneNote has not downloaded this yet.".into(),
+        OneNoteError::FutureContent => "This page uses OneNote features Spectra cannot edit yet.".into(),
+        OneNoteError::Refused(_) => "OneNote did not accept the change.".into(),
+        OneNoteError::Unavailable(_) => "OneNote is not available on this computer.".into(),
+    }
+}
+
+/* ------------------------------------------------------------ the worker */
+
+fn reported_key(grant_id: &str) -> String {
+    format!("onenote_reported:{grant_id}")
+}
+fn loaded_key(grant_id: &str) -> String {
+    format!("onenote_loaded:{grant_id}")
+}
+fn steps_key(request_id: &str) -> String {
+    format!("onenote_steps:{request_id}")
+}
+fn readback_key(request_id: &str) -> String {
+    format!("onenote_readback:{request_id}")
+}
+
+/// What Spectra was last told about each family: `path|hash` and its section.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Reported(BTreeMap<String, (String, String)>);
+
+fn read_json<T: serde::de::DeserializeOwned + Default>(journal: &Journal, key: &str) -> T {
+    journal
+        .config(key)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default()
+}
+
+fn write_json<T: serde::Serialize>(journal: &Journal, key: &str, value: &T) {
+    let _ = journal.set_config(key, &serde_json::to_string(value).expect("serialises"));
+}
+
+/// The readback a change-set write is acknowledged with, kept until the
+/// acknowledgement lands so a retried acknowledgement carries it too.
+pub fn readback_for(journal: &Journal, request_id: &str) -> Option<StagedPayload> {
+    journal
+        .config(&readback_key(request_id))
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str(&value).ok())
+}
+
+pub fn acknowledged(journal: &Journal, request_id: &str) {
+    let _ = journal.delete_config(&readback_key(request_id));
+    let _ = journal.delete_config(&steps_key(request_id));
+}
+
+/// Keeps OneNote notebooks in sync for as long as Spectra runs.
+pub async fn run_worker(journal: Arc<Journal>, shutdown: impl Fn() -> bool, signal_live: impl Fn() -> bool) {
+    let Some(one) = here() else { return };
+    let mut tick = TICK_MIN;
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(tick) => {}
+            _ = one.wake.notified() => {}
+        }
+        if shutdown() {
+            break;
+        }
+        let started = Instant::now();
+        let worked = pass(&one, &journal, signal_live()).await;
+        // Never spend more than a tenth of the time talking to OneNote.
+        tick = (started.elapsed() * 10).clamp(TICK_MIN, TICK_MAX);
+        if worked {
+            tick = TICK_MIN;
+        }
+    }
+}
+
+struct Cloud {
+    deployment: String,
+    credential: String,
+}
+
+fn cloud(journal: &Journal) -> Option<Cloud> {
+    use spectra_bridge_core::platform::{HostPlatform, Platform};
+    let device_id = journal.config("device_id").ok().flatten()?;
+    let deployment = journal.config("deployment_url").ok().flatten()?;
+    let credential = HostPlatform.read_credential(&device_id).ok().flatten()?;
+    Some(Cloud { deployment, credential })
+}
+
+/// One look at every synced notebook. True when something was sent.
+async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool) -> bool {
+    let all = grants(journal);
+    if all.is_empty() || crate::sync_paused(journal) || crate::flag(journal, crate::DISCONNECTED_HERE_KEY) {
+        return false;
+    }
+    let Some(cloud) = cloud(journal) else { return false };
+    let mut state = one.state.lock().await;
+    let poll_due = !signal_live
+        && state.last_export_poll.is_none_or(|at| at.elapsed() >= EXPORT_POLL_WITHOUT_SIGNAL);
+    let requested = if one.exports_waiting.swap(false, Ordering::Relaxed) || poll_due {
+        state.last_export_poll = Some(Instant::now());
+        match claim_exports(&cloud.deployment, &cloud.credential).await {
+            Ok(exports) => exports,
+            Err(_) => {
+                // Older Spectra, or offline: look again later.
+                Vec::new()
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    if !one.running() {
+        if requested.is_empty() {
+            for grant in &all {
+                let _ = crate::set_mount_status(journal, &grant.id, "waiting", "OneNote is closed", current_count(journal, &grant.id), current_total(journal, &grant.id));
+            }
+            state.settled.clear();
+            return false;
+        }
+        // Someone opened a page in Spectra: start OneNote to read it.
+        if one.start().is_err() {
+            return false;
+        }
+    }
+    let mut worked = false;
+    for grant in all {
+        if crate::flag(journal, &crate::mount_paused_key(&grant.id)) {
+            continue;
+        }
+        let wanted: Vec<&RequestedExport> = requested.iter().filter(|export| export.grant_id == grant.id).collect();
+        match notebook_pass(one, journal, &cloud, &grant, &wanted, &mut state).await {
+            Ok(sent) => worked |= sent,
+            Err(error) => {
+                state.settled.remove(&grant.id);
+                let detail = match error.downcast_ref::<OneNoteError>() {
+                    Some(OneNoteError::NotFound) => "Open this notebook in OneNote to keep syncing it.".to_owned(),
+                    Some(other) => person_message(other),
+                    None => "Spectra could not reach the cloud. It will try again.".to_owned(),
+                };
+                let unavailable = matches!(error.downcast_ref::<OneNoteError>(), Some(OneNoteError::NotFound | OneNoteError::Locked));
+                let _ = crate::set_mount_status(
+                    journal,
+                    &grant.id,
+                    if unavailable { "unavailable" } else { "waiting" },
+                    &detail,
+                    current_count(journal, &grant.id),
+                    current_total(journal, &grant.id),
+                );
+                if error.to_string().contains("MOUNT_NOT_ACTIVE") {
+                    state.mounts.remove(&grant.id);
+                }
+            }
+        }
+    }
+    worked
+}
+
+fn current_count(journal: &Journal, grant_id: &str) -> usize {
+    read_json::<HashSet<String>>(journal, &loaded_key(grant_id)).len()
+}
+fn current_total(journal: &Journal, grant_id: &str) -> usize {
+    read_json::<Reported>(journal, &reported_key(grant_id)).0.len()
+}
+
+async fn ensure_mount(
+    cloud: &Cloud,
+    grant: &OneNoteGrant,
+    families: usize,
+    state: &mut WorkerState,
+) -> anyhow::Result<String> {
+    if let Some(mount) = state.mounts.get(&grant.id) {
+        return Ok(mount.clone());
+    }
+    let scan_id = format!("scan_{}", uuid::Uuid::new_v4().simple());
+    let mount = register_provider_mount(
+        &cloud.deployment,
+        &cloud.credential,
+        "onenote",
+        &grant.label,
+        &grant.id,
+        &grant.root_key,
+        &scan_id,
+        families,
+    )
+    .await?;
+    state.mounts.insert(grant.id.clone(), mount.clone());
+    Ok(mount)
+}
+
+async fn scan(one: &Arc<OneNoteHere>, grant: &OneNoteGrant) -> Result<NotebookScan, OneNoteError> {
+    let (notebook, key) = (grant.notebook_id.clone(), grant.root_key.clone());
+    one.blocking(move |api| scan_notebook(api, &notebook, &key)).await
+}
+
+async fn export(
+    one: &Arc<OneNoteHere>,
+    state: &mut WorkerState,
+    family: &ScannedFamily,
+) -> Result<spectra_bridge_core::onenote::package::FamilyPackage, OneNoteError> {
+    let mut exporter = state.exporter.take().unwrap_or_default();
+    let family = family.clone();
+    let (exporter, result) = one
+        .blocking(move |api| {
+            let result = exporter.export(api, &family);
+            (exporter, result)
+        })
+        .await;
+    state.exporter = Some(exporter);
+    result
+}
+
+async fn notebook_pass(
+    one: &Arc<OneNoteHere>,
+    journal: &Arc<Journal>,
+    cloud: &Cloud,
+    grant: &OneNoteGrant,
+    requested: &[&RequestedExport],
+    state: &mut WorkerState,
+) -> anyhow::Result<bool> {
+    let scan = scan(one, grant).await?;
+    let token = scan.token();
+    if requested.is_empty() && state.settled.get(&grant.id) == Some(&token) && state.mounts.contains_key(&grant.id) {
+        return Ok(false);
+    }
+    let mount_id = ensure_mount(cloud, grant, scan.families.len(), state).await?;
+    let now = Instant::now();
+    let mut loaded: HashSet<String> = read_json(journal, &loaded_key(&grant.id));
+    let mut reported: Reported = read_json(journal, &reported_key(&grant.id));
+    let wanted: HashSet<&str> = requested.iter().map(|export| export.local_resource_id.as_str()).collect();
+    let recent: HashSet<String> = scan.recent(RECENT_FAMILIES).into_iter().map(|family| family.resource_id.clone()).collect();
+    let mut settled = true;
+    let mut resources: Vec<(DiscoveredResource, Option<Vec<u8>>)> = Vec::new();
+    for family in &scan.families {
+        let first_seen = match state.seen.get(&family.resource_id) {
+            Some((seen_token, at)) if *seen_token == family.change_token => *at,
+            _ => {
+                state.seen.insert(family.resource_id.clone(), (family.change_token.clone(), now));
+                now
+            }
+        };
+        let exportable = loaded.contains(&family.resource_id) || recent.contains(&family.resource_id) || wanted.contains(family.resource_id.as_str());
+        let stable = now.duration_since(first_seen) >= STABLE_FOR
+            || (family.being_viewed() && now.duration_since(first_seen) >= EXPORT_ANYWAY_AFTER)
+            || wanted.contains(family.resource_id.as_str());
+        let previous = reported.0.get(&family.resource_id).cloned();
+        let (hash, bytes) = if exportable && stable {
+            match export(one, state, family).await {
+                Ok(package) => (Some(package.revision), Some(package.bytes)),
+                Err(error) if error.is_transient() => {
+                    settled = false;
+                    continue;
+                }
+                Err(_) => (None, None),
+            }
+        } else {
+            if exportable {
+                settled = false;
+            }
+            // Not exported: keep telling Spectra what it last heard, so a
+            // family waiting to settle is not mistaken for a new one.
+            (previous.as_ref().and_then(|(key, _)| key.split_once('|').map(|(_, hash)| hash.to_owned())).filter(|hash| !hash.is_empty()), None)
+        };
+        let key = format!("{}|{}", family.relative_path, hash.clone().unwrap_or_default());
+        if previous.as_ref().map(|(known, _)| known) == Some(&key) {
+            continue;
+        }
+        resources.push((
+            DiscoveredResource {
+                local_resource_id: family.resource_id.clone(),
+                relative_path: family.relative_path.clone(),
+                size: bytes.as_ref().map(|bytes| bytes.len() as u64).unwrap_or(0),
+                content_hash: hash,
+                native_format: FAMILY_FORMAT.into(),
+            },
+            bytes,
+        ));
+    }
+    let mut sent = false;
+    for page in resources.chunks(100) {
+        let listed: Vec<DiscoveredResource> = page.iter().map(|(resource, _)| resource.clone()).collect();
+        let registrations = discover_resources_page(&cloud.deployment, &cloud.credential, &mount_id, &listed).await?;
+        sent = true;
+        for ((resource, bytes), registration) in page.iter().zip(registrations) {
+            if registration.skipped {
+                continue;
+            }
+            if let (true, Some(bytes), Some(hash), Some(replica)) = (
+                registration.needs_payload,
+                bytes,
+                resource.content_hash.as_deref(),
+                registration.replica_id.as_deref(),
+            ) {
+                upload_resource_payload(&cloud.deployment, &cloud.credential, replica, bytes, hash, FAMILY_MEDIA_TYPE).await?;
+            }
+            if resource.content_hash.is_some() {
+                loaded.insert(resource.local_resource_id.clone());
+            }
+            let section = scan.family(&resource.local_resource_id).map(|family| family.section_id.clone()).unwrap_or_default();
+            reported.0.insert(
+                resource.local_resource_id.clone(),
+                (format!("{}|{}", resource.relative_path, resource.content_hash.clone().unwrap_or_default()), section),
+            );
+        }
+    }
+    // Families gone from OneNote, except those in sections that could not be read.
+    let present: HashSet<&str> = scan.families.iter().map(|family| family.resource_id.as_str()).collect();
+    let unreadable: HashSet<&str> = scan.unreadable_sections.iter().map(String::as_str).collect();
+    let missing: Vec<String> = reported
+        .0
+        .iter()
+        .filter(|(id, (_, section))| !present.contains(id.as_str()) && !unreadable.contains(section.as_str()))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for chunk in missing.chunks(100) {
+        report_missing_resources(&cloud.deployment, &cloud.credential, &mount_id, chunk).await?;
+        sent = true;
+        for id in chunk {
+            reported.0.remove(id);
+            loaded.remove(id);
+            state.seen.remove(id);
+        }
+    }
+    write_json(journal, &reported_key(&grant.id), &reported);
+    write_json(journal, &loaded_key(&grant.id), &loaded);
+    let total = scan.families.len();
+    let synced = scan.families.iter().filter(|family| loaded.contains(&family.resource_id)).count();
+    crate::set_mount_status(journal, &grant.id, "active", "From OneNote", synced, total).map_err(anyhow::Error::msg)?;
+    if settled {
+        state.settled.insert(grant.id.clone(), token);
+        let _ = journal.set_config(&crate::mount_synced_at_key(&grant.id), &crate::current_time_ms().to_string());
+    } else {
+        state.settled.remove(&grant.id);
+    }
+    if sent {
+        crate::log_sync(journal, &grant.label, "toSpectra", &format!("{} pages up to date", synced));
+    }
+    Ok(sent)
+}
+
+/* ------------------------------------------------------------ requests */
+
+/// Spectra asked for a family's content (it has none, or not the latest).
+pub async fn upload_requested(journal: &Arc<Journal>, deployment: &str, credential: &str, request: &ClaimedPayloadUpload) -> anyhow::Result<bool> {
+    let (Some(one), Some(grant)) = (here(), grant(journal, &request.grant_id)) else { return Ok(false) };
+    if !one.running() {
+        return Ok(false);
+    }
+    let mut state = one.state.lock().await;
+    let scan = scan(&one, &grant).await?;
+    let Some(family) = scan.family(&request.local_resource_id).cloned() else { return Ok(false) };
+    let package = export(&one, &mut state, &family).await?;
+    upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
+    let mut loaded: HashSet<String> = read_json(journal, &loaded_key(&grant.id));
+    loaded.insert(family.resource_id.clone());
+    write_json(journal, &loaded_key(&grant.id), &loaded);
+    state.settled.remove(&grant.id);
+    Ok(true)
+}
+
+/// The step journal of one write, saved after every step.
+struct JournalSteps {
+    journal: Arc<Journal>,
+    key: String,
+    steps: StoredSteps,
+}
+
+impl StepJournal for JournalSteps {
+    fn step_result(&self, step_id: &str) -> Option<String> {
+        self.steps.step_result(step_id)
+    }
+    fn record_step(&mut self, step_id: &str, result: &str) {
+        self.steps.record_step(step_id, result);
+        write_json(&self.journal, &self.key, &self.steps);
+    }
+}
+
+/// Applies a change-set write. `Ok(false)` parks it (waiting), as for files.
+pub async fn process_write(
+    journal: &Arc<Journal>,
+    deployment: &str,
+    credential: &str,
+    request: ClaimedWrite,
+) -> anyhow::Result<bool> {
+    let complete = |outcome: &'static str, revision: Option<String>, error: Option<(String, String)>| {
+        let request = request.clone();
+        async move {
+            crate::complete_claimed_write(
+                deployment,
+                credential,
+                journal,
+                &request,
+                outcome,
+                revision.as_deref(),
+                error.as_ref().map(|(code, message)| (code.as_str(), message.as_str())),
+            )
+            .await
+        }
+    };
+    let Some(grant) = grant(journal, &request.grant_id) else {
+        complete("failed", None, Some(("target-unavailable".into(), "This notebook is no longer synced on this computer.".into()))).await?;
+        return Ok(true);
+    };
+    if !request.is_change_set() {
+        complete("failed", None, Some(("onenote-changeset-invalid".into(), "OneNote takes changes, not whole files.".into()))).await?;
+        return Ok(true);
+    }
+    let Some(one) = here() else {
+        complete("waiting", None, Some(("onenote-unavailable".into(), "OneNote is not available on this computer.".into()))).await?;
+        return Ok(false);
+    };
+    if !one.running() && one.start().is_err() {
+        complete("waiting", None, Some(("onenote-closed".into(), "Waiting for OneNote…".into()))).await?;
+        return Ok(false);
+    }
+    crate::record_write_progress(journal, "downloading-payload", Some(&request), None);
+    let change_set = match crate::download_write_payload(&request.payload_url).await {
+        Ok(bytes) => bytes,
+        Err((_, message)) => {
+            complete("waiting", None, Some(("payload-download-failed".into(), message))).await?;
+            return Ok(false);
+        }
+    };
+    use sha2::Digest;
+    if hex::encode(sha2::Sha256::digest(&change_set)) != request.content_hash {
+        complete("failed", None, Some(("payload-hash-mismatch".into(), "The change did not arrive intact.".into()))).await?;
+        return Ok(true);
+    }
+    let mut state = one.state.lock().await;
+    let scan = scan(&one, &grant).await;
+    let steps_key = steps_key(&request.request_id);
+    let steps: StoredSteps = read_json(journal, &steps_key);
+    let family = match scan {
+        Ok(scan) => scan.family(&request.local_resource_id).cloned(),
+        Err(error) => {
+            drop(state);
+            return park_or_fail(&complete, &error.into()).await;
+        }
+    };
+    let Some(family) = family else {
+        complete("conflicted", None, Some(("externally-deleted".into(), "The page was removed in OneNote.".into()))).await?;
+        return Ok(true);
+    };
+    crate::record_write_progress(journal, "applying", Some(&request), None);
+    let mut exporter = state.exporter.take().unwrap_or_default();
+    let (notebook, key, base) = (grant.notebook_id.clone(), grant.root_key.clone(), request.base_revision.clone());
+    let mut step_journal = JournalSteps { journal: journal.clone(), key: steps_key, steps };
+    let applied_family = family.clone();
+    let (exporter, step_journal, result) = one
+        .blocking(move |api| {
+            let result = apply_write(api, &mut exporter, &notebook, &key, &applied_family, &base, &change_set, Guard::Utc, &mut step_journal);
+            (exporter, step_journal, result)
+        })
+        .await;
+    state.exporter = Some(exporter);
+    state.settled.remove(&grant.id);
+    drop(step_journal);
+    match result {
+        Ok(WriteOutcome::Verified { package, resource_id }) => {
+            crate::record_write_progress(journal, "readback-upload", Some(&request), None);
+            let staged = stage_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
+            write_json(journal, &readback_key(&request.request_id), &staged);
+            // What Spectra now holds for this family, so the next pass does
+            // not announce the write back as a change made in OneNote.
+            let mut reported: Reported = read_json(journal, &reported_key(&grant.id));
+            reported.0.insert(resource_id.clone(), (format!("{}|{}", family.relative_path, package.revision), family.section_id.clone()));
+            write_json(journal, &reported_key(&grant.id), &reported);
+            drop(state);
+            complete("verified", Some(package.revision), None).await?;
+            crate::log_sync(journal, &grant.label, "fromSpectra", "Saved to OneNote");
+            Ok(true)
+        }
+        Ok(WriteOutcome::Stale { package }) => {
+            drop(state);
+            // Spectra takes in what changed in OneNote first; the write is
+            // rebuilt from there, so nobody is asked to choose.
+            let _ = upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await;
+            acknowledged(journal, &request.request_id);
+            complete("conflicted", Some(package.revision), Some(("stale-revision".into(), "The page changed in OneNote first.".into()))).await?;
+            Ok(true)
+        }
+        Err(error) => {
+            drop(state);
+            if !error.is_transient() {
+                acknowledged(journal, &request.request_id);
+            }
+            park_or_fail(&complete, &error).await
+        }
+    }
+}
+
+async fn park_or_fail<F, Fut>(complete: &F, error: &provider::WriteError) -> anyhow::Result<bool>
+where
+    F: Fn(&'static str, Option<String>, Option<(String, String)>) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<bool>>,
+{
+    let message = match error {
+        provider::WriteError::OneNote(error) => person_message(error),
+        provider::WriteError::Invalid(_) => "Spectra could not turn this change into OneNote content.".into(),
+    };
+    if error.is_transient() {
+        complete("waiting", None, Some((error.code().into(), message))).await?;
+        Ok(false)
+    } else {
+        complete("failed", None, Some((error.code().into(), message))).await?;
+        Ok(true)
+    }
+}
+
+/// Renaming or deleting a page family from Spectra. Moving between sections
+/// is done in OneNote.
+pub async fn process_structure(
+    journal: &Arc<Journal>,
+    deployment: &str,
+    credential: &str,
+    request: &ClaimedFsRequest,
+) -> anyhow::Result<()> {
+    let finish = |outcome: &'static str, path: Option<String>, error: Option<(&'static str, String)>| async move {
+        crate::complete_claimed_structure(
+            deployment,
+            credential,
+            journal,
+            request,
+            outcome,
+            path.as_deref(),
+            error.as_ref().map(|(code, message)| (*code, message.as_str())),
+        )
+        .await
+    };
+    let (Some(one), Some(grant)) = (here(), grant(journal, &request.grant_id)) else {
+        return finish("failed", None, Some(("grant-unavailable", "This notebook is no longer synced on this computer.".into()))).await;
+    };
+    if !one.running() && one.start().is_err() {
+        return finish("waiting", None, Some(("onenote-closed", "Waiting for OneNote…".into()))).await;
+    }
+    let mut state = one.state.lock().await;
+    let found = match scan(&one, &grant).await {
+        Ok(scan) => scan.family(&request.local_resource_id).cloned(),
+        Err(error) => {
+            drop(state);
+            let outcome = if error.is_transient() { "waiting" } else { "failed" };
+            return finish(outcome, None, Some((error.code(), person_message(&error)))).await;
+        }
+    };
+    let Some(family) = found else {
+        drop(state);
+        return finish("conflicted", None, Some(("externally-deleted", "The page was removed in OneNote.".into()))).await;
+    };
+    state.settled.remove(&grant.id);
+    let result = match request.kind.as_str() {
+        "delete" => {
+            let family = family.clone();
+            one.blocking(move |api| delete_family(api, &family)).await.map(|_| None)
+        }
+        "rename" | "move" => {
+            let target = request.target_relative_path.clone().unwrap_or_default();
+            let parent = |path: &str| path.rsplit_once('/').map(|(parent, _)| parent.to_owned()).unwrap_or_default();
+            if parent(&target) != parent(&family.relative_path) {
+                drop(state);
+                return finish("failed", None, Some(("onenote-move-unsupported", "Move pages between sections in OneNote.".into()))).await;
+            }
+            let title = target
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(".onepage")
+                .trim()
+                .to_owned();
+            if title.is_empty() {
+                drop(state);
+                return finish("failed", None, Some(("structure-operation-failed", "A page needs a title.".into()))).await;
+            }
+            let family = family.clone();
+            one.blocking(move |api| retitle_family(api, &family, &title, Guard::Utc)).await.map(|_| Some(target))
+        }
+        _ => Err(OneNoteError::Refused("unknown structure operation".into())),
+    };
+    drop(state);
+    match result {
+        Ok(path) => finish("verified", path, None).await,
+        Err(error) if error.is_transient() => finish("waiting", None, Some((error.code(), person_message(&error)))).await,
+        Err(error) => finish("failed", None, Some((error.code(), person_message(&error)))).await,
+    }
+}

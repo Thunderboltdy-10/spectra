@@ -197,6 +197,14 @@ fn raw(value: &BSTR) -> *const u16 {
     unsafe { std::mem::transmute_copy(value) }
 }
 
+/// Whether OneNote for Windows is installed: its COM class is registered.
+/// Reads the registry only.
+pub fn installed() -> bool {
+    use windows::core::w;
+    use windows::Win32::System::Com::CLSIDFromProgID;
+    unsafe { CLSIDFromProgID(w!("OneNote.Application")) }.is_ok()
+}
+
 /// Whether ONENOTE.EXE is running for this user. Never starts it.
 pub fn is_running() -> bool {
     use windows::Win32::Foundation::CloseHandle;
@@ -324,6 +332,14 @@ impl super::OneNoteApi for ComOneNote {
         self.exec(move |session| {
             let (id, object) = (wide(&id), BSTR::new());
             session.call(|app| unsafe { app.NavigateTo(raw(&id), raw(&object), 0) })
+        })
+    }
+
+    fn navigate_to_url(&self, url: &str) -> Result<(), OneNoteError> {
+        let url = url.to_string();
+        self.exec(move |session| {
+            let url = wide(&url);
+            session.call(|app| unsafe { app.NavigateToUrl(raw(&url), 0) })
         })
     }
 

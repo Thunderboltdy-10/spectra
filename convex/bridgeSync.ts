@@ -38,7 +38,12 @@ import { normalizeSha256 } from "../shared/intake-integrity";
 import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
 import { platformStopped } from "./platformControls";
 import { deleteReplica, patchReplica, readProjectionBase } from "./replicaProjectionBase";
-import { carriesNativePayload, isSyncableNativeFormat } from "../shared/native-formats";
+import { carriesNativePayload, isOneNoteFormat, isSyncableNativeFormat } from "../shared/native-formats";
+
+/** A OneNote page family travels as "Section/Title.onepage"; people see its title. */
+function displayName(name: string, nativeFormat: string) {
+  return isOneNoteFormat(nativeFormat) ? name.replace(/\.onepage$/i, "") : name;
+}
 
 type WriteCompletionState = "pending" | "verified" | "failed" | "conflicted";
 
@@ -68,9 +73,12 @@ async function writeRevisionStillApplicable(
   ctx: MutationCtx,
   request: Doc<"bridgeWriteRequests">,
   replica: Doc<"workReplicas"> | null,
+  readbackRevision?: string,
 ) {
   if (!replica) return false;
   if (replica.revision === request.baseRevision) return true;
+  // A change set's readback can arrive by discovery before its acknowledgement.
+  if (readbackRevision) return replica.revision === readbackRevision;
   // After replace/restart, discovery or upload can beat the durable ack.
   // Accept only the exact queued bytes, with their retained payload binding.
   // Metadata-only discovery need not attach that payload to the local row.
@@ -109,16 +117,19 @@ export const workSignal = query({
     const credentialHash = await digest(z.string().min(32).max(256).parse(args.credential));
     const device = await ctx.db.query("bridgeDevices").withIndex("by_credential_hash", (q) => q.eq("credentialHash", credentialHash)).unique();
     if (!device || device.state !== "active") throw new Error("BRIDGE_CREDENTIAL_INVALID");
-    const [write, fs, transition] = await Promise.all([
+    const [write, fs, transition, exportRequest] = await Promise.all([
       ctx.db.query("bridgeWriteRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
       ctx.db.query("bridgeFsRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
       ctx.db.query("storageStrategyTransitions").withIndex("by_account_state", (q) => q.eq("accountId", device.accountId).eq("state", "pending")).first(),
+      ctx.db.query("workReplicas").withIndex("by_device_export", (q) => q.eq("deviceId", device._id).gt("exportRequestedAt", 0)).first(),
     ]);
     return {
-      busy: Boolean(write || fs),
+      busy: Boolean(write || fs || exportRequest),
       write: write?._id ?? null,
       fs: fs?._id ?? null,
       transition: transition?._id ?? null,
+      // Older Bridges read only the fields above; this one is OneNote's.
+      export: exportRequest?._id ?? null,
     };
   },
 });
@@ -513,7 +524,7 @@ async function takeOverFromMount(
 }
 
 export const registerMount = mutation({
-  args: { credential: v.string(), rootLabel: v.string(), selectedFile: v.optional(v.string()), grantId: v.string(), rootKey: v.string(), scanId: v.string(), fileCount: v.number(), doubleSyncRisk: v.boolean(), ownerLockPaths: v.array(v.string()) },
+  args: { credential: v.string(), rootLabel: v.string(), selectedFile: v.optional(v.string()), grantId: v.string(), rootKey: v.string(), scanId: v.string(), fileCount: v.number(), doubleSyncRisk: v.boolean(), ownerLockPaths: v.array(v.string()), provider: v.optional(v.literal("onenote")) },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
     const input = z.object({
@@ -527,6 +538,7 @@ export const registerMount = mutation({
       ownerLockPaths: z.array(z.string().min(1).max(1024)).max(500),
     }).parse({ ...args, rootLabel: args.selectedFile ? args.rootLabel : args.rootLabel.trim() });
     if (input.selectedFile && (input.fileCount > 1 || input.rootLabel !== input.selectedFile)) throw new Error("BRIDGE_FILE_SELECTION_INVALID");
+    if (args.provider && input.selectedFile) throw new Error("BRIDGE_FILE_SELECTION_INVALID");
     const byRootKey = await ctx.db.query("bridgeMounts").withIndex("by_device_root_key", (q) => q.eq("deviceId", device._id).eq("rootKey", input.rootKey)).unique();
     const [activeMounts, detachedMounts] = await Promise.all([
       ctx.db.query("bridgeMounts").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "active")).take(500),
@@ -537,7 +549,7 @@ export const registerMount = mutation({
     const existing = byRootKey ?? byGrant ?? (sameLabelLegacy.length === 1 ? sameLabelLegacy[0] : null);
     const now = Date.now();
     if (existing) {
-      if (existing.selectedFile !== input.selectedFile) throw new Error("BRIDGE_SELECTION_SCOPE_CHANGED");
+      if (existing.selectedFile !== input.selectedFile || existing.provider !== args.provider) throw new Error("BRIDGE_SELECTION_SCOPE_CHANGED");
       const existingRoot = existing.rootOrgNodeId ? await ctx.db.get(existing.rootOrgNodeId) : null;
       if (existingRoot?.deletedAt !== undefined) await restoreTrashedNode(ctx, existingRoot);
       if (!input.selectedFile && existingRoot && existing.state !== "active" && existingRoot.parentId === null) {
@@ -599,7 +611,7 @@ export const registerMount = mutation({
       placement = { rootNodeId: twinRoot._id };
     } else placement = await mountRootFor(ctx, actor, input.rootLabel, input.rootKey, input.selectedFile);
     const { rootNodeId, earlier } = placement;
-    const mountId = await ctx.db.insert("bridgeMounts", { accountId: actor.accountId, deviceId: device._id, rootLabel: input.rootLabel, selectedFile: input.selectedFile, grantId: input.grantId, rootKey: input.rootKey, rootOrgNodeId: rootNodeId, state: "active", fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, lastScanAt: now, lastScanId: input.scanId, createdAt: now, updatedAt: now });
+    const mountId = await ctx.db.insert("bridgeMounts", { accountId: actor.accountId, deviceId: device._id, rootLabel: input.rootLabel, selectedFile: input.selectedFile, provider: args.provider, grantId: input.grantId, rootKey: input.rootKey, rootOrgNodeId: rootNodeId, state: "active", fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, lastScanAt: now, lastScanId: input.scanId, createdAt: now, updatedAt: now });
     if (earlier) {
       // The earlier files move to this mount, so the scan finds each unchanged
       // file's work by its path instead of bringing it in a second time.
@@ -1123,7 +1135,7 @@ async function discoverResourceForMount(
         const node = await findPrimaryNode(ctx, actor.accountId, "work", String(existingReplica.workId));
         if (node) {
           const nextParts = input.relativePath.replaceAll("\\", "/").split("/").filter(Boolean);
-          const nextName = nextParts.pop()!;
+          const nextName = displayName(nextParts.pop()!, input.nativeFormat);
           if (policy.structure === "mirror-from-disk" || policy.structure === "mirror-both") {
             const nextBase = await mountPathBase(ctx, actor.accountId, mount.rootOrgNodeId, nextParts);
             const nextParent = await ensureFolderPath(ctx, actor.accountId, actor.schoolId, nextBase, nextParts);
@@ -1236,11 +1248,11 @@ async function discoverResourceForMount(
       }
     }
     const parts = input.relativePath.replaceAll("\\", "/").split("/").filter(Boolean);
-    const title = parts.pop()!;
+    const title = displayName(parts.pop()!, input.nativeFormat);
     const base = await mountPathBase(ctx, actor.accountId, mount.rootOrgNodeId, parts);
     const parentId = await ensureFolderPath(ctx, actor.accountId, actor.schoolId, base, parts);
     const now = Date.now();
-    const workId = await ctx.db.insert("spectraArtifacts", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, blueprintKey: "resource", resourceClass: "resource", nativeFormat: input.nativeFormat, compatibilityProfile: "strict-native", title, summary: formatByteCount(input.size), content: null, schemaVersion: 1, contentHash: input.contentHash, tags: [], status: "active", createdFrom: { source: "manual" }, createdAt: now, updatedAt: now });
+    const workId = await ctx.db.insert("spectraArtifacts", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, blueprintKey: "resource", resourceClass: "resource", nativeFormat: input.nativeFormat, compatibilityProfile: "strict-native", title, summary: isOneNoteFormat(input.nativeFormat) ? "OneNote page" : formatByteCount(input.size), content: null, schemaVersion: 1, contentHash: input.contentHash, tags: [], status: "active", createdFrom: { source: "manual" }, createdAt: now, updatedAt: now });
     const replicaId = await ctx.db.insert("workReplicas", { accountId: actor.accountId, workId, kind: "local", deviceId: device._id, mountId: mount._id, localResourceId: input.localResourceId, relativePath: input.relativePath, nativeFormat: input.nativeFormat, revision: input.contentHash ?? `discovered:${input.localResourceId}`, contentHash: input.contentHash, state: input.contentHash && mountPolicy.cloudContent !== "full" ? "current" : "ahead", lastVerifiedAt: input.contentHash ? now : undefined, updatedAt: now });
     await placeSourceNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, kind: "work", sourceId: String(workId), name: title, target: { parentId }, typeKey: "resource", placedByAccountId: actor.accountId });
     if (discoveryRequest) await ctx.db.delete(discoveryRequest._id);
@@ -1252,6 +1264,64 @@ async function discoverResourceForMount(
       needsPayload: mountPolicy.cloudContent === "full" && carriesNativePayload(input.nativeFormat),
     };
 }
+
+/** How soon the same work may ask its computer to read it again. */
+const EXPORT_REQUEST_REPEAT_MS = 30_000;
+
+/**
+ * Someone opened a OneNote page Spectra has listed but never read. Asks the
+ * computer that has it to read it now, through its work signal. Pages are
+ * listed without their content so a notebook of thousands of pages costs one
+ * row each; their content travels only once someone wants it.
+ */
+export const requestExport = mutation({
+  args: { workId: v.id("spectraArtifacts") },
+  handler: async (ctx, args) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
+    const work = await ctx.db.get(args.workId);
+    if (!work || work.status === "deleted" || work.ownerAccountId !== actor.accountId) throw new Error("WORK_NOT_FOUND");
+    const locals = await ctx.db.query("workReplicas")
+      .withIndex("by_work_kind_account", (q) => q.eq("workId", args.workId).eq("kind", "local").eq("accountId", actor.accountId))
+      .take(10);
+    const now = Date.now();
+    let requested = 0;
+    for (const local of locals) {
+      if (!isOneNoteFormat(local.nativeFormat) || local.payloadRef || local.state === "unavailable" || !local.deviceId) continue;
+      if (local.exportRequestedAt && now - local.exportRequestedAt < EXPORT_REQUEST_REPEAT_MS) {
+        requested += 1;
+        continue;
+      }
+      await ctx.db.patch(local._id, { exportRequestedAt: now });
+      requested += 1;
+    }
+    return { requested: requested > 0 };
+  },
+});
+
+/** The Bridge takes the pages someone is waiting for. Taking clears the ask;
+ * a page that could not be read is asked for again by the page still waiting. */
+export const claimExports = mutation({
+  args: { credential: v.string() },
+  handler: async (ctx, args) => {
+    const { device } = await requireDevice(ctx, args.credential);
+    const waiting = await ctx.db.query("workReplicas")
+      .withIndex("by_device_export", (q) => q.eq("deviceId", device._id).gt("exportRequestedAt", 0))
+      .take(10);
+    const mounts = new Map<string, Doc<"bridgeMounts"> | null>();
+    const exports: Array<{ replicaId: Id<"workReplicas">; grantId: string; localResourceId: string; relativePath: string }> = [];
+    for (const replica of waiting) {
+      await ctx.db.patch(replica._id, { exportRequestedAt: undefined });
+      if (!replica.mountId || !replica.localResourceId || !replica.relativePath || replica.payloadRef) continue;
+      const key = String(replica.mountId);
+      if (!mounts.has(key)) mounts.set(key, await ctx.db.get(replica.mountId));
+      const mount = mounts.get(key);
+      if (!mount || mount.state !== "active" || mount.deviceId !== device._id) continue;
+      exports.push({ replicaId: replica._id, grantId: mount.grantId, localResourceId: replica.localResourceId, relativePath: replica.relativePath });
+    }
+    return { exports };
+  },
+});
 
 export const discoverResourcesPage = mutation({
   args: {
@@ -1489,6 +1559,61 @@ export const beginPayloadUpload = mutation({
   },
 });
 
+/** The payload row for bytes a Bridge stored: a new upload is checked
+ * against its storage digest, a known hash against the bytes already kept.
+ * A caller-supplied unbound storage id does not prove ownership of an
+ * in-flight upload, so redundant bytes are left for provenance-aware cleanup. */
+async function adoptPayloadObject(
+  ctx: MutationCtx,
+  accountId: Id<"accounts">,
+  input: { hash: string; bytes: number; mediaType: string; storageId?: Id<"_storage">; payloadRef?: string },
+) {
+  const uploadedMetadata = input.storageId ? await ctx.db.system.get(input.storageId) : null;
+  if (input.storageId) {
+    if (!uploadedMetadata || uploadedMetadata.size !== input.bytes) throw new Error("PAYLOAD_SIZE_MISMATCH");
+    if (normalizeSha256(uploadedMetadata.sha256) !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
+  }
+  let payload = await ctx.db.query("payloadObjects")
+    .withIndex("by_account_hash", (q) => q.eq("accountId", accountId).eq("hash", input.hash))
+    .unique();
+  if (payload?.state === "quarantined") throw new Error("PAYLOAD_HASH_QUARANTINED");
+  if (!payload || payload.state === "released") {
+    if (!input.storageId) throw new Error("PAYLOAD_STORAGE_REQUIRED");
+    if (await storageHasOtherBinding(ctx, input.storageId,
+      { table: "payloadObjects", id: payload ? String(payload._id) : "" }))
+      throw new Error("PAYLOAD_STORAGE_OWNERSHIP");
+    if (payload) {
+      await ctx.db.patch(payload._id, { storageId: input.storageId, bytes: input.bytes, mediaType: input.mediaType, refCount: 0, state: "active", releasedAt: undefined, verifiedAt: Date.now() });
+      payload = (await ctx.db.get(payload._id))!;
+    } else {
+      const payloadId = await ctx.db.insert("payloadObjects", {
+        accountId,
+        hash: input.hash,
+        storageId: input.storageId,
+        bytes: input.bytes,
+        mediaType: input.mediaType,
+        refCount: 0,
+        state: "active",
+        createdAt: Date.now(),
+        verifiedAt: Date.now(),
+      });
+      payload = (await ctx.db.get(payloadId))!;
+    }
+  } else {
+    // Legacy active rows can predate digest verification. A dedup hit must
+    // prove its stored bytes before advancing either replica or a receipt.
+    const metadata = payload.storageId === input.storageId
+      ? uploadedMetadata
+      : await ctx.db.system.get(payload.storageId);
+    if (!metadata || metadata.size !== payload.bytes || payload.bytes !== input.bytes)
+      throw new Error("PAYLOAD_SIZE_MISMATCH");
+    if (normalizeSha256(metadata.sha256) !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
+  }
+  if (input.payloadRef && input.payloadRef !== String(payload._id))
+    throw new Error("PAYLOAD_REFERENCE_MISMATCH");
+  return payload;
+}
+
 export const commitPayloadUpload = mutation({
   args: {
     credential: v.string(),
@@ -1512,51 +1637,7 @@ export const commitPayloadUpload = mutation({
       throw new Error("REPLICA_NOT_OWNED_BY_DEVICE");
     await requireArtifactModify(ctx, actor, replica.workId);
     await assertPayloadWriteAllowed(ctx, device.accountId, replica.workId, replica.mountId);
-    const uploadedMetadata = args.storageId ? await ctx.db.system.get(args.storageId) : null;
-    if (args.storageId) {
-      if (!uploadedMetadata || uploadedMetadata.size !== input.bytes) throw new Error("PAYLOAD_SIZE_MISMATCH");
-      if (normalizeSha256(uploadedMetadata.sha256) !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
-    }
-    let payload = await ctx.db.query("payloadObjects")
-      .withIndex("by_account_hash", (q) => q.eq("accountId", device.accountId).eq("hash", input.hash))
-      .unique();
-    if (payload?.state === "quarantined") throw new Error("PAYLOAD_HASH_QUARANTINED");
-    if (!payload || payload.state === "released") {
-      if (!args.storageId) throw new Error("PAYLOAD_STORAGE_REQUIRED");
-      if (await storageHasOtherBinding(ctx, args.storageId,
-        { table: "payloadObjects", id: payload ? String(payload._id) : "" }))
-        throw new Error("PAYLOAD_STORAGE_OWNERSHIP");
-      if (payload) {
-        await ctx.db.patch(payload._id, { storageId: args.storageId, bytes: input.bytes, mediaType: input.mediaType, refCount: 0, state: "active", releasedAt: undefined, verifiedAt: Date.now() });
-        payload = (await ctx.db.get(payload._id))!;
-      } else {
-        const payloadId = await ctx.db.insert("payloadObjects", {
-          accountId: device.accountId,
-          hash: input.hash,
-          storageId: args.storageId,
-          bytes: input.bytes,
-          mediaType: input.mediaType,
-          refCount: 0,
-          state: "active",
-          createdAt: Date.now(),
-          verifiedAt: Date.now(),
-        });
-        payload = (await ctx.db.get(payloadId))!;
-      }
-    } else {
-      // Legacy active rows can predate digest verification. A dedup hit must
-      // prove its stored bytes before advancing either replica or a receipt.
-      const metadata = payload.storageId === args.storageId
-        ? uploadedMetadata
-        : await ctx.db.system.get(payload.storageId);
-      if (!metadata || metadata.size !== payload.bytes || payload.bytes !== input.bytes)
-        throw new Error("PAYLOAD_SIZE_MISMATCH");
-      if (normalizeSha256(metadata.sha256) !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
-      // A caller-supplied unbound ID does not prove ownership of an in-flight
-      // upload. Leave redundant bytes for provenance-aware cleanup.
-    }
-    if (input.payloadRef && input.payloadRef !== String(payload._id))
-      throw new Error("PAYLOAD_REFERENCE_MISMATCH");
+    const payload = await adoptPayloadObject(ctx, device.accountId, { ...input, storageId: args.storageId });
     const now = Date.now();
     const cloud = await ctx.db.query("workReplicas")
       .withIndex("by_work_kind", (q) => q.eq("workId", replica.workId).eq("kind", "cloud"))
@@ -1741,6 +1822,8 @@ export const commitPayloadUpload = mutation({
           claimedAt: undefined,
           updatedAt: now,
         });
+        // A change set is rebuilt from the merged page rather than retried.
+        if (activeWrite.writeMode === "changeset") await enqueueNativeOutbox(ctx, replica.workId, "materialize");
         const pendingOperation = await syncOperationForBridgeWrite(ctx, activeWrite);
         if (pendingOperation)
           await ctx.db.patch(pendingOperation._id, {
@@ -2043,6 +2126,7 @@ export const claimWrite = mutation({
         claimGeneration,
         claimToken,
         nativeReceipt: request.nativeReceipt,
+        ...(request.writeMode ? { writeMode: request.writeMode } : {}),
         payloadUrl,
       } };
     }
@@ -2089,6 +2173,15 @@ export const completeWrite = mutation({
     outcome: v.union(v.literal("verified"), v.literal("waiting"), v.literal("conflicted"), v.literal("failed")),
     actualRevision: v.optional(v.string()),
     nativeReceipt: v.optional(nativeSaveReceiptValidator),
+    // A change set's result: the native content the Bridge read back after
+    // applying it, already stored (storageId) or known by hash (payloadRef).
+    readback: v.optional(v.object({
+      hash: v.string(),
+      bytes: v.number(),
+      mediaType: v.string(),
+      storageId: v.optional(v.id("_storage")),
+      payloadRef: v.optional(v.string()),
+    })),
     claimGeneration: v.optional(v.number()),
     claimToken: v.optional(v.string()),
     errorCode: v.optional(v.string()),
@@ -2196,7 +2289,24 @@ export const completeWrite = mutation({
       return completion("pending");
     }
     if (args.outcome === "verified") {
-      if (!args.actualRevision || args.actualRevision !== request.targetRevision) {
+      // A change set is verified by what the Bridge read back: OneNote gives
+      // the result its own ids and times, so no hash can be known in advance.
+      const changeSet = request.writeMode === "changeset";
+      let result = { revision: request.targetRevision, payloadRef: request.payloadRef, contentHash: request.contentHash };
+      if (changeSet) {
+        const readback = args.readback && z.object({
+          hash: z.string().regex(/^[a-f0-9]{64}$/),
+          bytes: z.number().int().min(1).max(100 * 1024 * 1024),
+          mediaType: z.string().min(1).max(120),
+        }).safeParse(args.readback).success ? args.readback : undefined;
+        if (!readback || args.actualRevision !== readback.hash) {
+          await ctx.db.patch(request._id, { state: "failed", errorCode: "readback-missing", errorMessage: "The Bridge did not send what it read back.", retryAt: undefined, updatedAt: now });
+          if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: "readback-missing", updatedAt: now });
+          return completion("failed", { errorCode: "readback-missing" });
+        }
+        const payload = await adoptPayloadObject(ctx, device.accountId, readback);
+        result = { revision: readback.hash, payloadRef: String(payload._id), contentHash: readback.hash };
+      } else if (!args.actualRevision || args.actualRevision !== request.targetRevision) {
         await ctx.db.patch(request._id, { state: "failed", errorCode: "readback-revision-mismatch", errorMessage: "The file changed before Spectra could verify the save.", retryAt: undefined, updatedAt: now });
         if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: "readback-revision-mismatch", updatedAt: now });
         const mismatchedReplica = await ctx.db.get(request.replicaId);
@@ -2251,20 +2361,20 @@ export const completeWrite = mutation({
         candidate._id !== request._id &&
         candidate.replicaId === request.replicaId &&
         candidate.createdAt > request.createdAt &&
-        candidate.baseRevision === request.targetRevision &&
+        candidate.baseRevision === result.revision &&
         (candidate.state === "verified" || candidate.state === "conflicted"),
       );
       const hasNewerWrite = queuedWrites.some((candidate) =>
         candidate._id !== request._id &&
         candidate.replicaId === request.replicaId &&
         (candidate.state === "pending" || candidate.state === "claimed") &&
-        candidate.baseRevision === request.targetRevision,
+        candidate.baseRevision === result.revision,
       );
       // A different cloud head without a queued descendant is not evidence
       // that this old receipt may replace it, even when disk still has B.
       const unrelatedCloudHead = cloud?.payloadRef && !hasNewerWrite &&
-        cloud.revision !== request.baseRevision && cloud.revision !== request.targetRevision;
-      if (newerTerminalWrite || unrelatedCloudHead || !(await writeRevisionStillApplicable(ctx, request, replica))) {
+        cloud.revision !== request.baseRevision && cloud.revision !== result.revision;
+      if (newerTerminalWrite || unrelatedCloudHead || !(await writeRevisionStillApplicable(ctx, request, replica, changeSet ? result.revision : undefined))) {
         const errorCode = "superseded-by-newer-write";
         await ctx.db.patch(request._id, {
           state: "failed",
@@ -2279,17 +2389,19 @@ export const completeWrite = mutation({
       }
       const base = await writeRequestBase(ctx.db, request);
       await patchReplica(ctx.db, request.replicaId, {
-        payloadRef: request.payloadRef,
-        baseRevision: request.targetRevision,
-        revision: request.targetRevision,
-        contentHash: request.contentHash,
-        projectionBasePayloadRef: request.payloadRef,
-        projectionBaseRevision: request.targetRevision,
+        payloadRef: result.payloadRef,
+        baseRevision: result.revision,
+        revision: result.revision,
+        contentHash: result.contentHash,
+        projectionBasePayloadRef: result.payloadRef,
+        projectionBaseRevision: result.revision,
         projectionBaseContent: base.projectionBaseContent,
         projectionBaseContentHash: request.projectionBaseContentHash,
         projectionBaseTextIndex: base.projectionBaseTextIndex,
         projectionBaseFidelityMap: base.projectionBaseFidelityMap,
-        state: hasNewerWrite ? "pending" : "current",
+        // A change set's readback may hold what OneNote added (its own ids,
+        // edits made meanwhile): the lens takes it in before calling it current.
+        state: hasNewerWrite ? "pending" : changeSet ? "ahead" : "current",
         lastVerifiedAt: now,
         errorCode: undefined,
         errorMessage: undefined,
@@ -2322,11 +2434,11 @@ export const completeWrite = mutation({
       }
       if (cloud) {
         await patchReplica(ctx.db, cloud._id, {
-          ...(hasNewerWrite ? {} : { payloadRef: request.payloadRef }),
-          baseRevision: request.targetRevision,
-          ...(hasNewerWrite ? {} : { revision: request.targetRevision, contentHash: request.contentHash }),
-          projectionBasePayloadRef: request.payloadRef,
-          projectionBaseRevision: request.targetRevision,
+          ...(hasNewerWrite ? {} : { payloadRef: result.payloadRef }),
+          baseRevision: result.revision,
+          ...(hasNewerWrite ? {} : { revision: result.revision, contentHash: result.contentHash }),
+          projectionBasePayloadRef: result.payloadRef,
+          projectionBaseRevision: result.revision,
           projectionBaseContent: base.projectionBaseContent,
           projectionBaseContentHash: request.projectionBaseContentHash,
           projectionBaseTextIndex: base.projectionBaseTextIndex,
@@ -2359,7 +2471,7 @@ export const completeWrite = mutation({
         await verifyReconciledExternalOperations(ctx, {
           workId: request.workId,
           replicaId: request.replicaId,
-          revision: request.targetRevision,
+          revision: result.revision,
           now,
         });
       }
@@ -2386,9 +2498,20 @@ export const completeWrite = mutation({
         .map((conflict) => ctx.db.patch(conflict._id, { state: "resolved-spectra", resolvedAt: now, updatedAt: now })));
       // The base is now the replica's; the finished request no longer needs its copy.
       await dropWriteRequestBase(ctx.db, request);
-      return completion("verified");
+      if (changeSet && !hasNewerWrite) await enqueueNativeOutbox(ctx, request.workId, "reconcile");
+      return completion("verified", changeSet ? { revision: result.revision } : {});
     }
     const conflicted = args.outcome === "conflicted";
+    if (conflicted && request.writeMode === "changeset") {
+      // OneNote changed the page first. Nobody has to choose: the Bridge sent
+      // the page as it is now, the lens merges it, and Spectra's edits go again.
+      await ctx.db.patch(request._id, { state: "conflicted", errorCode: args.errorCode ?? "stale-revision", errorMessage: args.errorMessage, claimedAt: undefined, retryAt: undefined, updatedAt: now });
+      await ctx.db.patch(request.replicaId, { state: "ahead", retryAt: undefined, updatedAt: now });
+      if (operation) await ctx.db.patch(operation._id, { state: "conflicted", errorCode: args.errorCode, updatedAt: now });
+      await enqueueNativeOutbox(ctx, request.workId, "reconcile");
+      await enqueueNativeOutbox(ctx, request.workId, "materialize");
+      return completion("conflicted");
+    }
     await ctx.db.patch(request._id, {
       state: conflicted ? "conflicted" : "failed",
       nativeReceipt: validatedReceipt

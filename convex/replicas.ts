@@ -47,7 +47,7 @@ import {
 import { platformStopped } from "./platformControls";
 import { deleteReplica, insertReplica, moveInlineBase, patchReplica, readProjectionBase } from "./replicaProjectionBase";
 import { storedFidelityMap } from "../shared/fidelity-map-storage";
-import { isSyncableNativeFormat } from "../shared/native-formats";
+import { isOneNoteFormat, isSyncableNativeFormat } from "../shared/native-formats";
 
 const strategyPreset = v.union(v.literal("spectra"), v.literal("device"), v.literal("both"), v.literal("linked"));
 
@@ -272,6 +272,8 @@ export const transitionStorageStrategy = mutation({
         const device = mount ? await ctx.db.get(mount.deviceId) : null;
         if (!mount || mount.accountId !== actor.accountId || mount.state !== "active" || !device || device.state !== "active") throw new Error("MOUNT_NOT_ACTIVE");
         if (mount.selectedFile) throw new Error("Choose a synced folder to save a new file on this computer.");
+        // A OneNote page lives in OneNote; it is never written out as a file.
+        if (isOneNoteFormat(cloud.nativeFormat) || mount.provider === "onenote") throw new Error("ONENOTE_NOT_A_FILE");
         const relativePath = z.string().trim().min(1).max(1024).refine((value) => !value.startsWith("/") && !/^[A-Za-z]:/.test(value) && !value.split(/[\\/]/).includes(".."), "LOCAL_PATH_INVALID").parse(args.relativePath);
         const localResourceId = `lr_${crypto.randomUUID().replaceAll("-", "")}`;
         const initialRevision = `new:${cloud.revision}`;
@@ -1063,6 +1065,7 @@ export const applyProtectedPending = mutation({
       idempotencyKey, regionIds: [], partNames: [], projectionBaseContent: work.content,
       projectionBaseContentHash: work.contentHash, projectionBaseTextIndex: work.textIndex,
       projectionBaseFidelityMap: local.fidelityMap, state: "pending", retryAt: now, attemptCount: 0,
+      ...(isOneNoteFormat(local.nativeFormat) ? { writeMode: "changeset" as const } : {}),
       expiresAt: now + BRIDGE_WRITE_EXPIRES_MS, createdAt: now, updatedAt: now,
     });
     await ctx.db.patch(local._id, { state: "pending", updatedAt: now });
@@ -1174,6 +1177,7 @@ export const createLocalReplica = mutation({
     const existing = locals.find((candidate) => candidate.mountId === mount._id && candidate.relativePath === input.relativePath);
     if (mount.selectedFile && (!existing || input.relativePath !== mount.selectedFile))
       throw new Error("Choose a synced folder to save a new file on this computer.");
+    if (isOneNoteFormat(input.nativeFormat) || mount.provider === "onenote") throw new Error("ONENOTE_NOT_A_FILE");
     if (existing?.state === "current" && existing.contentHash === input.contentHash)
       return { state: "existing" as const, replicaId: existing._id, requestId: null };
     if (existing) {

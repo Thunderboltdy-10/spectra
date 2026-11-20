@@ -14,6 +14,7 @@ import { validateNativeSaveReceipt, type NativeSaveReceipt } from "../shared/nat
 import { BRIDGE_WRITE_EXPIRES_MS, deriveSyncIdempotencyKey, localMaterializationTarget } from "../shared/replica-truth";
 import { patchReplica } from "./replicaProjectionBase";
 import { storedFidelityMap } from "../shared/fidelity-map-storage";
+import { nativeFormatFor } from "../shared/native-formats";
 
 const RETRYABLE_MATERIALIZATION_FAILURES = new Set([
   "write-expired",
@@ -321,6 +322,7 @@ export async function queueMaterializationInTransaction(
     projectionBaseTextIndex: input.projectionTextIndex ?? work.textIndex,
     projectionBaseFidelityMap: storedFidelityMap(args.fidelityMap),
     nativeReceipt,
+    ...(nativeFormatFor(local.nativeFormat)?.writeMode === "changeset" ? { writeMode: "changeset" as const } : {}),
     state: "pending",
     retryAt: now,
     attemptCount: 0,

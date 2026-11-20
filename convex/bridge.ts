@@ -170,6 +170,11 @@ export const reportHealth = mutation({
     problemFolder: v.optional(v.string()),
     lastSyncAt: v.optional(v.number()),
     appVersion: v.string(),
+    providers: v.optional(v.array(v.object({
+      key: v.literal("onenote"),
+      available: v.boolean(),
+      reason: v.optional(v.string()),
+    }))),
   },
   handler: async (ctx, args) => {
     const credentialHash = await digest(z.string().min(32).max(256).parse(args.credential));
@@ -184,10 +189,16 @@ export const reportHealth = mutation({
       lastSyncAt: z.number().int().min(0).max(now + 60_000).optional().parse(args.lastSyncAt),
       reportedAt: now,
     };
+    const providers = args.providers?.slice(0, 4).map((provider) => ({
+      key: provider.key,
+      available: provider.available,
+      reason: z.string().regex(/^[a-z][a-z-]{0,59}$/).optional().parse(provider.reason),
+    }));
     await ctx.db.patch(device._id, {
       lastSeenAt: now,
       appVersion: z.string().trim().min(1).max(40).parse(args.appVersion),
       health,
+      ...(providers ? { providers } : {}),
     });
     return String(device.accountId);
   },

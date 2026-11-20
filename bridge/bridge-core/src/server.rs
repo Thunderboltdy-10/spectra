@@ -126,6 +126,19 @@ pub trait LocalBridgeControl: Send + Sync {
     async fn restart_update(&self) -> Result<String, String> {
         Err("No update is waiting.".into())
     }
+    /// The notebooks OneNote has open here. `start` opens OneNote first when
+    /// it is closed: only when the person asked for the list.
+    async fn onenote_notebooks(&self, _start: bool) -> Result<serde_json::Value, String> {
+        Err("Update Spectra for desktop to sync OneNote.".into())
+    }
+    /// Starts syncing one open notebook; returns its grant id.
+    async fn select_onenote(&self, _notebook_id: &str) -> Result<String, String> {
+        Err("Update Spectra for desktop to sync OneNote.".into())
+    }
+    /// Opens a shared notebook in OneNote so it can then be synced.
+    async fn open_notebook_link(&self, _link: &str) -> Result<(), String> {
+        Err("Update Spectra for desktop to sync OneNote.".into())
+    }
 }
 
 impl ServerState {
@@ -484,6 +497,7 @@ impl ServerState {
             office_files: snapshot.office_files,
             sync_log: snapshot.sync_log,
             update_note: snapshot.update_note,
+            onenote: snapshot.onenote,
         }
     }
     fn take_pairing_completion(&self, challenge: &str) -> Option<String> {
@@ -514,6 +528,9 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/v1/logs/open", post(open_logs))
         .route("/v1/file/open", post(open_file))
         .route("/v1/file/reveal", post(reveal_file))
+        .route("/v1/onenote/notebooks", post(onenote_notebooks))
+        .route("/v1/onenote/select", post(select_onenote))
+        .route("/v1/onenote/open-link", post(open_notebook_link))
         .route("/v1/unpair", post(unpair))
         .route("/v1/agent/hub", post(set_agent_hub))
         .route("/v1/works/call", post(works_call))
@@ -789,6 +806,51 @@ async fn reveal_file(
         control.reveal_file(&input.grant_id, &input.relative_path).await
     })
     .await
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct NotebookList {
+    #[serde(default)]
+    start: bool,
+}
+
+async fn onenote_notebooks(State(state): State<Arc<ServerState>>, Json(input): Json<NotebookList>) -> Response {
+    match state.control() {
+        Some(control) => match control.onenote_notebooks(input.start).await {
+            Ok(list) => Json(list).into_response(),
+            Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+        },
+        None => controls_not_ready(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotebookChoice {
+    notebook_id: String,
+}
+
+async fn select_onenote(State(state): State<Arc<ServerState>>, Json(input): Json<NotebookChoice>) -> Response {
+    match state.control() {
+        Some(control) => match control.select_onenote(&input.notebook_id).await {
+            Ok(grant_id) => Json(serde_json::json!({ "grantId": grant_id })).into_response(),
+            Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+        },
+        None => controls_not_ready(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct NotebookLink {
+    link: String,
+}
+
+async fn open_notebook_link(State(state): State<Arc<ServerState>>, Json(input): Json<NotebookLink>) -> Response {
+    if !crate::onenote::provider::allowed_notebook_link(&input.link) {
+        return (StatusCode::BAD_REQUEST, "Paste a link to a OneNote notebook in OneDrive or SharePoint.").into_response();
+    }
+    act(&state, |control| async move { control.open_notebook_link(&input.link).await }).await
 }
 
 async fn unpair(State(state): State<Arc<ServerState>>) -> Response {
@@ -1260,6 +1322,7 @@ mod tests {
             LocalControlSnapshot {
                 sync_log: Vec::new(),
                 update_note: None,
+                onenote: None,
                 device_name: "Studio PC".into(),
                 paused: true,
                 last_sync_at: Some(42),

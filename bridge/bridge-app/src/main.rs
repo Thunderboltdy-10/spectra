@@ -2,6 +2,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 mod desktop;
+mod onenote_sync;
 mod pairing_work;
 mod polling;
 
@@ -327,6 +328,9 @@ impl LocalBridgeControl for SpectraLocalControl {
     }
 
     async fn open_file(&self, grant_id: &str, relative_path: &str) -> Result<(), String> {
+        if onenote_sync::is_onenote_grant(&self.journal, grant_id) {
+            return onenote_sync::open_family(&self.journal, grant_id, relative_path).await;
+        }
         let path = local_document(&self.grants, grant_id, relative_path)?;
         if !opens_in_desktop_app(&path) {
             return Err("Spectra opens Office documents on this computer, not other files.".into());
@@ -336,9 +340,31 @@ impl LocalBridgeControl for SpectraLocalControl {
     }
 
     async fn reveal_file(&self, grant_id: &str, relative_path: &str) -> Result<(), String> {
+        if onenote_sync::is_onenote_grant(&self.journal, grant_id) {
+            return onenote_sync::open_family(&self.journal, grant_id, relative_path).await;
+        }
         let path = local_document(&self.grants, grant_id, relative_path)?;
         reveal_in_file_manager(&shell_path(&path))
             .map_err(|error| format!("Could not show the file in its folder: {error}"))
+    }
+
+    async fn onenote_notebooks(&self, start: bool) -> Result<serde_json::Value, String> {
+        onenote_sync::notebooks(&self.journal, start).await
+    }
+
+    async fn select_onenote(&self, notebook_id: &str) -> Result<String, String> {
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Finish the current connection or file selection first.".to_string())?;
+        let grant_id = onenote_sync::select(&self.journal, notebook_id).await?;
+        self.wake.wake();
+        refresh_tray(&self.app);
+        Ok(grant_id)
+    }
+
+    async fn open_notebook_link(&self, link: &str) -> Result<(), String> {
+        onenote_sync::open_link(link).await
     }
 
     async fn unpair(&self) -> Result<(), String> {
@@ -455,6 +481,7 @@ fn set_mount_paused(
         .device_grants()
         .iter()
         .any(|grant| grant.id == grant_id)
+        && !onenote_sync::is_onenote_grant(journal, grant_id)
     {
         return Err("This folder is no longer on this computer.".into());
     }
@@ -579,6 +606,7 @@ fn control_snapshot(grants: &GrantRegistry, journal: &Journal) -> LocalControlSn
         office_files: office_files(grants, journal),
         sync_log: read_sync_log(journal).into_iter().rev().take(100).collect(),
         update_note: journal.config(UPDATE_NOTE_KEY).ok().flatten(),
+        onenote: onenote_sync::local_status(),
     }
 }
 
@@ -620,6 +648,10 @@ fn unpair_this_computer(
         grants.remove(&grant.id);
         forget_mount_config(journal, &grant.id)?;
     }
+    for grant in onenote_sync::grants(journal) {
+        forget_mount_config(journal, &grant.id)?;
+    }
+    onenote_sync::forget_all(journal);
     // Unavailable or differently bound selections may not be in the registry.
     // Forget their persisted permissions too, so a later repair cannot revive them.
     for prefix in ["mount:", "file-mount:"] {
@@ -673,6 +705,7 @@ fn health_report(grants: &GrantRegistry, journal: &Journal, paused: bool) -> Dev
     DeviceHealthReport {
         paused,
         folders: mounts.len(),
+        providers: onenote_sync::providers(),
         problem: problem.map(|(code, _)| code.to_owned()),
         // Only the folder's own name leaves the computer, as it already does
         // when the folder is registered; its parents stay local.
@@ -698,11 +731,13 @@ impl HealthReporter {
                     last.folders,
                     &last.problem,
                     &last.problem_folder,
+                    &last.providers,
                 ) != (
                     report.paused,
                     report.folders,
                     &report.problem,
                     &report.problem_folder,
+                    &report.providers,
                 ) || sent_at.elapsed() >= HEALTH_REPORT_INTERVAL
             }
         }
@@ -1305,6 +1340,7 @@ fn mount_views(grants: &GrantRegistry, journal: &Journal) -> Vec<LocalMountStatu
                 double_sync_risk,
             }
         })
+        .chain(onenote_sync::mount_views(journal))
         .collect()
 }
 
@@ -1669,11 +1705,11 @@ fn native_format(path: &std::path::Path) -> String {
 }
 
 fn carries_native_payload(format: &str) -> bool {
-    bridge_core::native_formats::carries_native_payload(format)
+    spectra_bridge_core::native_formats::carries_native_payload(format)
 }
 
 fn media_type(format: &str) -> &'static str {
-    bridge_core::native_formats::media_type(format)
+    spectra_bridge_core::native_formats::media_type(format)
 }
 
 fn derived_change_key(
@@ -2929,6 +2965,9 @@ async fn process_write_request(
     credential: &str,
     request: ClaimedWrite,
 ) -> anyhow::Result<bool> {
+    if request.is_change_set() || onenote_sync::is_onenote_grant(journal, &request.grant_id) {
+        return onenote_sync::process_write(journal, deployment, credential, request).await;
+    }
     record_write_progress(journal, "resolving-target", Some(&request), None);
     let relative = std::path::Path::new(&request.relative_path);
     let target = match resolve_write_target(
@@ -3190,6 +3229,9 @@ async fn finish_pending_payload_upload(
     credential: &str,
     request: ClaimedPayloadUpload,
 ) -> anyhow::Result<bool> {
+    if onenote_sync::is_onenote_grant(journal, &request.grant_id) {
+        return onenote_sync::upload_requested(journal, deployment, credential, &request).await;
+    }
     let Some(grant) = grants
         .device_grants()
         .into_iter()
@@ -3376,6 +3418,13 @@ async fn drain_structure_requests(
             .await?;
             continue;
         }
+        if onenote_sync::is_onenote_grant(journal, &request.grant_id) {
+            if refresh_structure_claim(deployment, credential, &request).await? {
+                onenote_sync::process_structure(journal, deployment, credential, &request).await?;
+            }
+            handled += 1;
+            continue;
+        }
         let relative_source = std::path::Path::new(&request.source_relative_path);
         let target_candidate = request
             .target_relative_path
@@ -3527,6 +3576,9 @@ async fn complete_claimed_write(
         record_write_progress(journal, "ack-not-due", Some(request), None);
         return Ok(false);
     };
+    let readback = (ack.outcome == "verified")
+        .then(|| onenote_sync::readback_for(journal, &ack.request_id))
+        .flatten();
     let result = complete_write_with_claim(
         deployment,
         credential,
@@ -3539,6 +3591,7 @@ async fn complete_claimed_write(
         },
         ack.claim_generation,
         ack.claim_token.as_deref(),
+        readback.as_ref(),
     )
     .await;
     match result {
@@ -3557,6 +3610,9 @@ async fn complete_claimed_write(
                     .or(Some(completion.state.as_str())),
             );
             journal.acknowledge_native_ack(ack.id)?;
+            if ack.outcome != "waiting" {
+                onenote_sync::acknowledged(journal, &ack.request_id);
+            }
             Ok(true)
         }
         Err(error) => {
@@ -3588,10 +3644,13 @@ async fn drain_native_ack_queue(
 ) -> anyhow::Result<usize> {
     let mut handled = 0;
     for ack in journal.due_native_acks(100)? {
-        let result = send_native_ack(deployment, credential, &ack).await;
+        let result = send_native_ack(journal, deployment, credential, &ack).await;
         match result {
             Ok(_) => {
                 journal.acknowledge_native_ack(ack.id)?;
+                if ack.kind == "write" && ack.outcome != "waiting" {
+                    onenote_sync::acknowledged(journal, &ack.request_id);
+                }
                 handled += 1;
             }
             Err(_) => {
@@ -3607,6 +3666,7 @@ async fn drain_native_ack_queue(
 }
 
 async fn send_native_ack(
+    journal: &Journal,
     deployment: &str,
     credential: &str,
     ack: &NativeAckItem,
@@ -3630,6 +3690,9 @@ async fn send_native_ack(
             .await
         }
         "write" => {
+            let readback = (ack.outcome == "verified")
+                .then(|| onenote_sync::readback_for(journal, &ack.request_id))
+                .flatten();
             complete_write_with_claim(
                 deployment,
                 credential,
@@ -3639,6 +3702,7 @@ async fn send_native_ack(
                 error,
                 ack.claim_generation,
                 ack.claim_token.as_deref(),
+                readback.as_ref(),
             )
             .await
         }
@@ -3670,7 +3734,7 @@ async fn complete_claimed_structure(
             && ack.claim_token == request.claim_token
     });
     if let Some(ack) = ack {
-        if send_native_ack(deployment, credential, &ack).await.is_ok() {
+        if send_native_ack(journal, deployment, credential, &ack).await.is_ok() {
             journal.acknowledge_native_ack(ack.id)?;
         } else {
             journal.retry_native_ack(
@@ -5225,6 +5289,13 @@ async fn retry_mount_impl(
     wake: &PollWake,
     active_mount_syncs: &ActiveMountSyncs,
 ) -> Result<(), String> {
+    if onenote_sync::is_onenote_grant(journal, grant_id) {
+        if let Some(one) = onenote_sync::here() {
+            one.exports_requested();
+        }
+        wake.wake();
+        return Ok(());
+    }
     let lease = active_mount_syncs
         .pairing
         .lease()
@@ -5295,6 +5366,7 @@ async fn remove_mount_impl(
                 .map_err(|error| error.to_string())?;
         }
     grants.remove(grant_id);
+    onenote_sync::remove_grant(journal, grant_id)?;
     forget_mount_config(journal, grant_id)?;
     wake.wake();
     Ok(())
@@ -5782,11 +5854,14 @@ async fn run_work_signal(
             let watched = spectra_bridge_core::sync::watch_work_signal(
                 &deployment,
                 &credential,
-                |busy, changed| {
+                |busy, changed, exports| {
                     signal.live.store(true, Ordering::Relaxed);
                     signal.busy.store(busy, Ordering::Relaxed);
                     if changed {
                         wake.wake();
+                    }
+                    if exports && let Some(one) = onenote_sync::here() {
+                        one.exports_requested();
                     }
                 },
             );
@@ -6032,6 +6107,19 @@ fn main() {
                 async move { agent_hub_ticket_for(&journal, &state).await }
             }));
             let work_signal = Arc::new(WorkSignal::default());
+            {
+                let journal = sync_journal.clone();
+                let wake = sync_wake.clone();
+                let signal = work_signal.clone();
+                tauri::async_runtime::spawn(async move {
+                    onenote_sync::run_worker(
+                        journal,
+                        move || wake.is_shutdown(),
+                        move || signal.live.load(std::sync::atomic::Ordering::Relaxed),
+                    )
+                    .await;
+                });
+            }
             tauri::async_runtime::spawn(run_work_signal(
                 sync_journal.clone(),
                 sync_state.clone(),

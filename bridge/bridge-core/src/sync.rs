@@ -20,12 +20,13 @@ pub async fn cloud_reachable(deployment_url: &str) -> bool {
 }
 
 /// Waits on this computer's work signal for as long as the subscription lasts,
-/// calling back with each change. `on_signal(busy, changed)`: `busy` says queued
-/// work is waiting here, `changed` that there is something new to claim.
+/// calling back with each change. `on_signal(busy, changed, exports)`: `busy`
+/// says queued work is waiting here, `changed` that there is something new to
+/// claim, `exports` that someone is waiting for a OneNote family's content.
 pub async fn watch_work_signal(
     deployment_url: &str,
     credential: &str,
-    mut on_signal: impl FnMut(bool, bool),
+    mut on_signal: impl FnMut(bool, bool, bool),
 ) -> anyhow::Result<()> {
     use futures_util::StreamExt;
     let mut client = convex::ConvexClient::new(deployment_url).await?;
@@ -43,10 +44,11 @@ pub async fn watch_work_signal(
             _ => convex::Value::Null,
         };
         let busy = matches!(field("busy"), convex::Value::Boolean(true));
-        let has_work = ["write", "fs", "transition"].iter().any(|name| field(name) != convex::Value::Null);
+        let has_work = ["write", "fs", "transition", "export"].iter().any(|name| field(name) != convex::Value::Null);
+        let exports = field("export") != convex::Value::Null;
         let changed = has_work && last.as_ref() != Some(&value);
         last = Some(value);
-        on_signal(busy, changed);
+        on_signal(busy, changed, exports);
     }
     Ok(())
 }
@@ -443,6 +445,16 @@ pub struct ClaimedWrite {
     #[serde(default)]
     pub native_receipt: Option<serde_json::Value>,
     pub payload_url: String,
+    /// `"changeset"` when the payload is a change set to apply (OneNote)
+    /// rather than the bytes to write. Absent for files.
+    #[serde(default)]
+    pub write_mode: Option<String>,
+}
+
+impl ClaimedWrite {
+    pub fn is_change_set(&self) -> bool {
+        self.write_mode.as_deref() == Some("changeset")
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -548,6 +560,50 @@ pub async fn register_mount(
     mutation(deployment_url, "bridgeSync:registerMount", args).await
 }
 
+/// Registers a OneNote notebook as a mount. Its pages are families, not files,
+/// so it has no owner locks and no double-sync risk.
+#[allow(clippy::too_many_arguments)]
+pub async fn register_provider_mount(
+    deployment_url: &str,
+    credential: &str,
+    provider: &str,
+    root_label: &str,
+    grant_id: &str,
+    root_key: &str,
+    scan_id: &str,
+    family_count: usize,
+) -> anyhow::Result<String> {
+    let args = serde_json::json!({ "credential": credential, "provider": provider, "rootLabel": root_label, "grantId": grant_id, "rootKey": root_key, "scanId": scan_id, "fileCount": family_count, "doubleSyncRisk": false, "ownerLockPaths": Vec::<String>::new() });
+    mutation(deployment_url, "bridgeSync:registerMount", args).await
+}
+
+/// A family someone opened in Spectra before this computer had exported it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestedExport {
+    pub replica_id: String,
+    pub grant_id: String,
+    pub local_resource_id: String,
+    pub relative_path: String,
+}
+
+pub async fn claim_exports(
+    deployment_url: &str,
+    credential: &str,
+) -> anyhow::Result<Vec<RequestedExport>> {
+    #[derive(Deserialize)]
+    struct Response {
+        exports: Vec<RequestedExport>,
+    }
+    let response: Response = mutation(
+        deployment_url,
+        "bridgeSync:claimExports",
+        serde_json::json!({ "credential": credential }),
+    )
+    .await?;
+    Ok(response.exports)
+}
+
 pub async fn discover_resources_page(
     deployment_url: &str,
     credential: &str,
@@ -622,14 +678,30 @@ pub async fn report_missing_resources(
 /// The largest native package the cloud accepts (`bridgeSync.beginPayloadUpload`).
 pub const MAX_NATIVE_PAYLOAD_BYTES: u64 = 100 * 1024 * 1024;
 
-pub async fn upload_resource_payload(
+/// Bytes already in Spectra's storage, not yet bound to anything: either a
+/// fresh upload (`storage_id`) or a payload the account already keeps
+/// (`payload_ref`). A change-set write hands this to `completeWrite`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedPayload {
+    pub hash: String,
+    pub bytes: u64,
+    pub media_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_ref: Option<String>,
+}
+
+/// Puts the bytes in storage without telling the replica about them.
+pub async fn stage_payload(
     deployment_url: &str,
     credential: &str,
     replica_id: &str,
     bytes: &[u8],
     hash: &str,
     media_type: &str,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<StagedPayload> {
     anyhow::ensure!(
         bytes.len() as u64 <= MAX_NATIVE_PAYLOAD_BYTES,
         "payload exceeds the 100 MB safety ceiling"
@@ -646,36 +718,61 @@ pub async fn upload_resource_payload(
         }),
     )
     .await?;
-    let (storage_id, payload_ref) = if intent.deduplicated {
-        (None, intent.payload_ref)
-    } else {
-        let upload_url = intent
-            .upload_url
-            .ok_or_else(|| anyhow::anyhow!("payload upload URL missing"))?;
-        let response = cloud_client()?
-            .post(upload_url)
-            .timeout(crate::retry::bridge_payload_transfer_timeout(
-                bytes.len() as u64
-            ))
-            .header(reqwest::header::CONTENT_TYPE, media_type)
-            .body(bytes.to_vec())
-            .send()
-            .await?;
-        if status_refuses(response.status()) {
-            return Err(CloudRefused(format!(
-                "storage refused the upload ({})",
-                response.status()
-            ))
-            .into());
-        }
-        let response = response.error_for_status()?;
-        let stored: serde_json::Value = response.json().await?;
-        let storage_id = stored
+    let mut staged = StagedPayload {
+        hash: hash.to_owned(),
+        bytes: bytes.len() as u64,
+        media_type: media_type.to_owned(),
+        storage_id: None,
+        payload_ref: None,
+    };
+    if intent.deduplicated {
+        staged.payload_ref = Some(
+            intent
+                .payload_ref
+                .ok_or_else(|| anyhow::anyhow!("deduplicated payload had no reference"))?,
+        );
+        return Ok(staged);
+    }
+    let upload_url = intent
+        .upload_url
+        .ok_or_else(|| anyhow::anyhow!("payload upload URL missing"))?;
+    let response = cloud_client()?
+        .post(upload_url)
+        .timeout(crate::retry::bridge_payload_transfer_timeout(
+            bytes.len() as u64
+        ))
+        .header(reqwest::header::CONTENT_TYPE, media_type)
+        .body(bytes.to_vec())
+        .send()
+        .await?;
+    if status_refuses(response.status()) {
+        return Err(CloudRefused(format!(
+            "storage refused the upload ({})",
+            response.status()
+        ))
+        .into());
+    }
+    let response = response.error_for_status()?;
+    let stored: serde_json::Value = response.json().await?;
+    staged.storage_id = Some(
+        stored
             .get("storageId")
             .and_then(|value| value.as_str())
-            .ok_or_else(|| anyhow::anyhow!("payload storage response did not include storageId"))?;
-        (Some(storage_id.to_owned()), None)
-    };
+            .ok_or_else(|| anyhow::anyhow!("payload storage response did not include storageId"))?
+            .to_owned(),
+    );
+    Ok(staged)
+}
+
+pub async fn upload_resource_payload(
+    deployment_url: &str,
+    credential: &str,
+    replica_id: &str,
+    bytes: &[u8],
+    hash: &str,
+    media_type: &str,
+) -> anyhow::Result<String> {
+    let staged = stage_payload(deployment_url, credential, replica_id, bytes, hash, media_type).await?;
     let mut args = serde_json::json!({
         "credential": credential,
         "replicaId": replica_id,
@@ -683,15 +780,11 @@ pub async fn upload_resource_payload(
         "bytes": bytes.len(),
         "mediaType": media_type,
     });
-    if let Some(storage_id) = storage_id {
-        args.as_object_mut()
-            .expect("payload commit args are an object")
-            .insert("storageId".into(), storage_id.into());
+    if let Some(storage_id) = staged.storage_id {
+        args["storageId"] = storage_id.into();
     }
-    if let Some(payload_ref) = payload_ref {
-        args.as_object_mut()
-            .expect("payload commit args are an object")
-            .insert("payloadRef".into(), payload_ref.into());
+    if let Some(payload_ref) = staged.payload_ref {
+        args["payloadRef"] = payload_ref.into();
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -787,6 +880,7 @@ pub async fn complete_write(
         error,
         None,
         None,
+        None,
     )
     .await
 }
@@ -800,12 +894,16 @@ pub async fn complete_write_with_claim(
     error: Option<(&str, &str)>,
     claim_generation: Option<u64>,
     claim_token: Option<&str>,
+    readback: Option<&StagedPayload>,
 ) -> anyhow::Result<WriteCompletion> {
     let mut args = serde_json::json!({
         "credential": credential,
         "requestId": request_id,
         "outcome": outcome,
     });
+    if let Some(readback) = readback {
+        args["readback"] = serde_json::to_value(readback)?;
+    }
     let object = args
         .as_object_mut()
         .expect("complete write args are an object");
@@ -1000,6 +1098,19 @@ pub struct DeviceHealthReport {
     /// The folder the problem is about, as the person names it.
     pub problem_folder: Option<String>,
     pub last_sync_at: Option<u64>,
+    /// What else this computer can sync besides files (OneNote). Only a
+    /// Bridge that knows providers sends them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<ProviderAvailability>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderAvailability {
+    pub key: String,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 pub async fn report_health(
@@ -1063,6 +1174,9 @@ fn health_args(credential: &str, report: &DeviceHealthReport) -> serde_json::Val
     }
     if let Some(last_sync_at) = report.last_sync_at {
         args["lastSyncAt"] = last_sync_at.into();
+    }
+    if !report.providers.is_empty() {
+        args["providers"] = serde_json::to_value(&report.providers).unwrap_or_default();
     }
     args
 }
@@ -1423,6 +1537,7 @@ mod tests {
                 problem: None,
                 problem_folder: None,
                 last_sync_at: None,
+                providers: Vec::new(),
             },
         );
         assert_eq!(args["paused"], true);

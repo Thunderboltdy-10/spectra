@@ -1,0 +1,55 @@
+/* eslint-disable spectra/no-raw-hex-in-styles -- ink colours here are OneNote stroke data, not styling. */
+import { describe, expect, it } from "vitest";
+import { normalizeWhiteboardContent, type WhiteboardContent } from "../model";
+import { inkContent } from "../ink";
+import { addInkStroke, eraseInkAt, placedStrokes } from "../ink-edit";
+
+function board(locked = false): WhiteboardContent {
+  return normalizeWhiteboardContent({
+    viewport: { x: 0, y: 0, zoom: 1, pageId: "p1" },
+    pages: [{ id: "p1", name: "Page 1" }],
+    layers: [{ id: "l1", pageId: "p1", name: "Layer 1", visible: true, locked }],
+    nodes: [],
+    edges: [],
+  });
+}
+
+const line = (x1: number, y1: number, x2: number, y2: number, steps = 8) => ({
+  x: Float64Array.from({ length: steps + 1 }, (_, index) => x1 + ((x2 - x1) * index) / steps),
+  y: Float64Array.from({ length: steps + 1 }, (_, index) => y1 + ((y2 - y1) * index) / steps),
+});
+
+describe("ink edits", () => {
+  it("joins a stroke to a drawing near it and starts a new one far away", () => {
+    const content = board();
+    const first = addInkStroke(content, { pageId: "p1", layerId: "l1", points: line(100, 100, 200, 100), tool: "pen", color: "#1F1F1F", width: 2.5 });
+    const near = addInkStroke(content, { pageId: "p1", layerId: "l1", points: line(100, 120, 200, 120), tool: "pen", color: "#1f1f1f", width: 2.5 });
+    const far = addInkStroke(content, { pageId: "p1", layerId: "l1", points: line(900, 900, 1000, 900), tool: "highlighter", color: "#ffe066", width: 16 });
+    expect(near).toBe(first);
+    expect(far).not.toBe(first);
+    const drawing = content.nodes.find((node) => node.id === first)!;
+    expect(inkContent(drawing.content).strokes).toHaveLength(2);
+    expect(inkContent(drawing.content).strokes[0]!.color).toBe("#1f1f1f");
+    // The frame wraps the ink, and the strokes come back where they were drawn.
+    const placed = placedStrokes(drawing);
+    expect(placed[0]!.points.x[0]).toBeCloseTo(100, 0);
+    expect(placed[1]!.points.y[0]).toBeCloseTo(120, 0);
+    expect(placed[0]!.width).toBeCloseTo(2.5, 1);
+  });
+
+  it("rubs out whole strokes, removes a drawing left empty, and never touches a locked layer", () => {
+    const content = board();
+    const id = addInkStroke(content, { pageId: "p1", layerId: "l1", points: line(100, 100, 200, 100), tool: "pen", color: "#1f1f1f", width: 2.5 });
+    addInkStroke(content, { pageId: "p1", layerId: "l1", points: line(100, 130, 200, 130), tool: "pen", color: "#1f1f1f", width: 2.5 });
+    expect(eraseInkAt(content, "p1", 150, 400, 6)).toBe(0);
+    expect(eraseInkAt(content, "p1", 150, 101, 6)).toBe(1);
+    expect(inkContent(content.nodes.find((node) => node.id === id)!.content).strokes).toHaveLength(1);
+    expect(eraseInkAt(content, "p1", 150, 130, 6)).toBe(1);
+    expect(content.nodes.find((node) => node.id === id)).toBeUndefined();
+
+    const fixed = board();
+    addInkStroke(fixed, { pageId: "p1", layerId: "l1", points: line(100, 100, 200, 100), tool: "pen", color: "#1f1f1f", width: 2.5 });
+    fixed.layers[0]!.locked = true;
+    expect(eraseInkAt(fixed, "p1", 150, 100, 6)).toBe(0);
+  });
+});

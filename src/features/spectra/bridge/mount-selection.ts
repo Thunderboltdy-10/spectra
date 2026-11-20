@@ -11,11 +11,14 @@ export type ActiveBridgeMount = {
 /** Limit folder choices to grants that this paired local Bridge actually has. */
 export function mountsForConnectedDevice<T extends ActiveBridgeMount>(
   mounts: readonly T[] | undefined,
-  status: (Pick<BridgeStatus, "paired" | "deviceId"> & { mounts?: ReadonlyArray<{ id: string; selectionKind?: "file" | "folder" }> }) | null,
+  status: (Pick<BridgeStatus, "paired" | "deviceId"> & { mounts?: ReadonlyArray<{ id: string; selectionKind?: "file" | "folder" | "onenote" }> }) | null,
   connected: boolean,
 ): T[] {
   if (!mounts || !connected || !status?.paired || !status.deviceId) return [];
-  const localGrantIds = new Set((status.mounts ?? []).filter((mount) => mount.selectionKind !== "file").map((mount) => mount.id));
+  // Files and notebooks are not places to put new files.
+  const localGrantIds = new Set(
+    (status.mounts ?? []).filter((mount) => mount.selectionKind !== "file" && mount.selectionKind !== "onenote").map((mount) => mount.id),
+  );
   return mounts.filter(
     (mount) =>
       !mount.selectedFile && mount.deviceId === status.deviceId && localGrantIds.has(mount.grantId),

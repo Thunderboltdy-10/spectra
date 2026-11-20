@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { asOwner, verifyScheduledCallback } from "@/lib/scheduled-callback";
 import { POST as docxPost } from "../../lenses/docx/route";
 import { POST as officePost } from "../../lenses/office/route";
+import { POST as onenotePost } from "../../lenses/onenote/route";
 
 /*
  * The server outbox's send (convex/nativeOutbox.ts): Convex asks, signed, for
@@ -15,14 +16,14 @@ import { POST as officePost } from "../../lenses/office/route";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-type Input = { workId: string; action: "materialize" | "reconcile"; route: "docx" | "office"; clerkId: string };
+type Input = { workId: string; action: "materialize" | "reconcile"; route: "docx" | "office" | "onenote"; clerkId: string };
 
 function parse(raw: string): Input | null {
   try {
     const value = JSON.parse(raw) as Record<string, unknown>;
     if (typeof value.workId !== "string" || !value.workId) return null;
     if (value.action !== "materialize" && value.action !== "reconcile") return null;
-    if (value.route !== "docx" && value.route !== "office") return null;
+    if (value.route !== "docx" && value.route !== "office" && value.route !== "onenote") return null;
     if (typeof value.clerkId !== "string" || !value.clerkId) return null;
     return value as Input;
   } catch {
@@ -37,7 +38,7 @@ export async function POST(request: Request) {
   if (!input) return NextResponse.json({ error: "OUTBOX_REQUEST_INVALID" });
   try {
     const answer = await asOwner(input.clerkId, async () => {
-      const handler = input.route === "docx" ? docxPost : officePost;
+      const handler = input.route === "docx" ? docxPost : input.route === "onenote" ? onenotePost : officePost;
       const response = await handler(new Request("https://spectra.internal/outbox", {
         method: "POST",
         headers: { "content-type": "application/json" },

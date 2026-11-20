@@ -61,7 +61,7 @@ export const NATIVE_FORMATS = {
   onenote: {
     key: "onenote", family: "onenote-page", provider: "onenote",
     extensions: ["onepage"],
-    typeKey: "whiteboard", nativeSchemaVersion: 2,
+    typeKey: "whiteboard", nativeSchemaVersion: 1,
     lensRoute: "/api/spectra/lenses/onenote", writeMode: "changeset",
     ownerApp: "OneNote", busyCode: "onenote-busy", platforms: ["windows"],
   },
@@ -85,7 +85,7 @@ export const NATIVE_MEDIA_TYPES = {
   ppsx: "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
   ppsm: "application/vnd.ms-powerpoint.slideshow.macroEnabled.12",
   ppam: "application/vnd.ms-powerpoint.addin.macroEnabled.12",
-  onepage: "application/vnd.spectra.onenote-page+zip",
+  onepage: "application/vnd.spectra.onenote-family+zip",
   "spectra-pkg": "application/vnd.spectra.package+zip",
 } as const;
 

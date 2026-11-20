@@ -47,7 +47,7 @@ import {
 import { platformStopped } from "./platformControls";
 import { deleteReplica, insertReplica, moveInlineBase, patchReplica, readProjectionBase } from "./replicaProjectionBase";
 import { storedFidelityMap } from "../shared/fidelity-map-storage";
-import { isOneNoteFormat, isSyncableNativeFormat } from "../shared/native-formats";
+import { isOneNoteFormat, isSyncableNativeFormat, nativeSchemaVersionFor } from "../shared/native-formats";
 
 const strategyPreset = v.union(v.literal("spectra"), v.literal("device"), v.literal("both"), v.literal("linked"));
 
@@ -818,7 +818,7 @@ export const activateLens = mutation({
     fidelityMap: v.any(),
     semanticDigest: v.string(),
     nativeFormat: v.string(),
-    blueprintKey: v.optional(v.union(v.literal("document"), v.literal("sheets"), v.literal("presentation"))),
+    blueprintKey: v.optional(v.union(v.literal("document"), v.literal("sheets"), v.literal("presentation"), v.literal("whiteboard"))),
     textIndex: v.optional(v.string()),
     /** A document made in Spectra takes the Word file written from it as its own. */
     adoptsSpectraDocument: v.optional(v.boolean()),
@@ -856,12 +856,7 @@ export const activateLens = mutation({
     // External revisions use recordExternalReconciliation before reaching here.
     if (!changesArtifactType && work.liveStateVectorHash)
       return { activated: false, workId: args.workId };
-    const nextSchemaVersion =
-      nextBlueprintKey === "document"
-          ? 2
-          : nextBlueprintKey === "sheets"
-          ? 4
-          : 1;
+    const nextSchemaVersion = nativeSchemaVersionFor(nextBlueprintKey) ?? 1;
     if (changesArtifactType) {
       const room = await ctx.db.query("collaborationRooms")
         .withIndex("by_artifact_partition", (q) =>

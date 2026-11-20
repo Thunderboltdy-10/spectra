@@ -927,6 +927,76 @@ body {
   will-change: transform;
 }
 
+/* Ink: the pen draws, the eraser rubs out whole strokes. While a pen is in
+   hand nothing else on the board takes the pointer. */
+.whiteboard-canvas[data-tool="pen"],
+.whiteboard-canvas[data-tool="highlighter"] {
+  cursor: crosshair;
+}
+.whiteboard-canvas[data-tool="eraser"] {
+  cursor: cell;
+}
+.whiteboard-canvas[data-tool="pen"] .whiteboard-world,
+.whiteboard-canvas[data-tool="highlighter"] .whiteboard-world,
+.whiteboard-canvas[data-tool="eraser"] .whiteboard-world {
+  pointer-events: none;
+}
+.whiteboard-ink {
+  display: block;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.whiteboard-ink path[data-tool="highlighter"] {
+  stroke-linecap: square;
+  mix-blend-mode: multiply;
+}
+/* On a dark board, multiply muddies a highlight; screen lights it instead, and
+   ink as dark as the board shows in the text colour, as OneNote shows it. */
+.dark .whiteboard-ink path[data-tool="highlighter"] {
+  mix-blend-mode: screen;
+}
+.dark .whiteboard-ink path[data-dark-ink],
+.dark .whiteboard-ink-colors button[data-dark-ink]::after {
+  stroke: var(--text-primary);
+  background: var(--text-primary);
+}
+.whiteboard-ink-live {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+.whiteboard-node[data-type="drawing"] {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none;
+  pointer-events: none;
+}
+/* A drawing is picked by its strokes, not the empty box around them. */
+.whiteboard-node[data-type="drawing"] .whiteboard-ink path {
+  pointer-events: stroke;
+}
+.whiteboard-node[data-type="drawing"][data-selected="true"] {
+  border-color: var(--brand-primary) !important;
+  border-style: dashed;
+  pointer-events: auto;
+}
+/* A picture from OneNote sits on the page as OneNote placed it: no mat. */
+.whiteboard-node[data-type="image"][data-native] {
+  padding: 0;
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent !important;
+}
+.whiteboard-node[data-type="image"][data-native] img {
+  border-radius: 0;
+  object-fit: fill;
+}
+
 .whiteboard-edges {
   position: absolute;
   top: 0;
@@ -1204,16 +1274,16 @@ body {
   height: 27px;
   align-items: center;
   justify-content: center;
-  border: 1px solid color-mix(in oklab, #7158e8 45%, #fff);
+  border: 1px solid color-mix(in oklab, var(--brand-primary) 45%, var(--card-paper));
   border-radius: var(--control-radius);
-  background: #fff;
-  color: #6551d4;
+  background: var(--card-paper);
+  color: var(--brand-primary);
   box-shadow: 0 4px 12px rgba(57, 43, 113, 0.16);
   cursor: text;
 }
 
 .whiteboard-node-edit:hover {
-  background: #f4f1ff;
+  background: color-mix(in oklab, var(--brand-primary) 9%, var(--card-paper));
 }
 
 .whiteboard-empty-media,
@@ -1265,10 +1335,10 @@ body {
   width: 116px;
   height: 76px;
   overflow: hidden;
-  border: 1px solid rgba(207, 212, 206, 0.9);
+  border: 1px solid var(--card-border);
   border-radius: var(--card-radius);
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 7px 22px rgba(31, 43, 37, 0.09);
+  background: color-mix(in srgb, var(--card-paper) 90%, transparent);
+  box-shadow: var(--card-shadow);
   backdrop-filter: blur(10px);
 }
 
@@ -1511,7 +1581,7 @@ body {
   padding: 13px;
   border: 1px solid var(--border-default);
   border-radius: var(--card-radius);
-  background: rgba(255, 255, 255, 0.96);
+  background: color-mix(in srgb, var(--card-paper) 96%, transparent);
   box-shadow: 0 13px 34px rgba(39, 52, 45, 0.11);
   backdrop-filter: blur(16px);
 }
@@ -1528,7 +1598,7 @@ body {
   padding: 0 10px;
   border: 1px solid var(--border-default);
   border-radius: var(--card-radius);
-  background: rgba(255, 255, 255, 0.96);
+  background: color-mix(in srgb, var(--card-paper) 96%, transparent);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 650;
@@ -1547,6 +1617,90 @@ body {
   color: var(--brand-ink);
 }
 
+/* The pencil case. Swatches are the ink itself; widths are drawn, not named. */
+.whiteboard-ink-tray {
+  position: absolute;
+  z-index: 18;
+  top: 14px;
+  left: 50%;
+  display: flex;
+  /* One width for every tool, so switching tools never slides the tool
+     buttons out from under the pointer. Fits the pen's five inks. */
+  width: 404px;
+  min-height: 40px;
+  max-width: calc(100% - 32px);
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: 0 12px 30px rgba(39, 52, 45, 0.12);
+  transform: translateX(-50%);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.whiteboard-ink-tray > div {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.whiteboard-ink-tray > div + div,
+.whiteboard-ink-hint {
+  padding-left: 10px;
+  border-left: 1px solid var(--border-default);
+}
+.whiteboard-ink-tray button {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.whiteboard-ink-tray button:hover {
+  background: var(--brand-wash);
+  color: var(--brand-ink);
+}
+.whiteboard-ink-tools button[aria-pressed="true"] {
+  background: var(--brand-wash);
+  color: var(--brand-ink);
+}
+.whiteboard-ink-colors button::after {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--ink);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  content: "";
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+.whiteboard-ink-colors button[aria-pressed="true"]::after {
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--ink);
+  transform: scale(0.9);
+}
+.whiteboard-ink-widths i {
+  display: block;
+  width: 16px;
+  border-radius: 999px;
+}
+.whiteboard-ink-widths button[aria-pressed="true"] {
+  background: var(--brand-wash);
+}
+.whiteboard-ink-hint {
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  white-space: nowrap;
+}
+.whiteboard-ink-tray button:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+}
+
 .whiteboard-multi-toolbar {
   position: absolute;
   z-index: 18;
@@ -1559,7 +1713,7 @@ body {
   padding: 4px 5px 4px 11px;
   border: 1px solid var(--border-default);
   border-radius: var(--card-radius);
-  background: rgba(255, 255, 255, 0.96);
+  background: color-mix(in srgb, var(--card-paper) 96%, transparent);
   box-shadow: 0 12px 30px rgba(39, 52, 45, 0.12);
   transform: translateX(-50%);
   backdrop-filter: blur(16px);
@@ -1681,10 +1835,10 @@ body {
   align-items: center;
   gap: 9px;
   padding: 9px 10px 9px 12px;
-  border: 1px solid #f0c3bd;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
   border-radius: var(--card-radius);
-  background: #fff6f4;
-  color: #8d4036;
+  background: color-mix(in srgb, var(--danger) 7%, var(--card-paper));
+  color: color-mix(in srgb, var(--danger) 70%, var(--text-primary));
   font-size: 12px;
   box-shadow: 0 10px 26px rgba(81, 42, 36, 0.1);
 }
@@ -1745,6 +1899,43 @@ body {
   .whiteboard-edges
   [data-ai-region="true"] {
   animation: spectra-whiteboard-form 520ms var(--ease-standard) both;
+}
+
+/* Ink the assistant writes is not faded in: each stroke draws itself, in the
+   order it was written, the way a pen crosses the page. */
+.spectra-artifact-studio[data-ai-state="creating"]
+  .whiteboard-node[data-type="drawing"][data-ai-region="true"],
+.spectra-artifact-studio[data-ai-state="updating"]
+  .whiteboard-node[data-type="drawing"][data-ai-region="true"] {
+  animation: none;
+}
+.spectra-artifact-studio[data-ai-state="creating"]
+  .whiteboard-node[data-type="drawing"][data-ai-region="true"]
+  .whiteboard-ink
+  path,
+.spectra-artifact-studio[data-ai-state="updating"]
+  .whiteboard-node[data-type="drawing"][data-ai-region="true"]
+  .whiteboard-ink
+  path {
+  stroke-dasharray: 1;
+  /* A pen starts from rest and settles as it lifts; each stroke waits for most
+     of the one before, so writing reads in the order it was made. */
+  animation: spectra-ink-write 280ms var(--ease-in-out) both;
+  animation-delay: calc(var(--stroke-index, 0) * 110ms);
+}
+@keyframes spectra-ink-write {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .whiteboard-node[data-type="drawing"] .whiteboard-ink path {
+    animation: none !important;
+    stroke-dasharray: none !important;
+  }
 }
 
 @keyframes spectra-whiteboard-form {
@@ -12651,6 +12842,41 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   align-content: start;
   gap: 8px;
 }
+.file-viewer-ghost-rail[data-pages] {
+  width: 168px;
+  gap: 12px;
+  padding-top: 8px;
+}
+.file-viewer-ghost-notebook {
+  position: relative;
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 12px;
+  padding: 32px 40px;
+  border-radius: var(--card-radius);
+  background: var(--bg-primary);
+}
+.file-viewer-ghost-ink {
+  width: 220px;
+  margin-top: 16px;
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 3;
+  stroke-linecap: round;
+  opacity: 0.7;
+}
+.file-viewer-ghost-note {
+  position: absolute;
+  inset: auto 0 32px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+@media (max-width: 640px) {
+  .file-viewer-ghost-rail[data-pages] { display: none; }
+  .file-viewer-ghost-notebook { padding: 24px 16px; }
+}
 .file-viewer-ghost-page {
   max-width: 720px;
   margin: 0 auto;
@@ -13528,7 +13754,7 @@ html[data-spectra-carrying] .spectra-presence-actor[data-actor-kind="ai"] {
   scrollbar-width: none;
   white-space: pre-line;
   overflow-wrap: anywhere;
-  font-size: var(--text-caption, 0.8125rem);
+  font-size: var(--text-caption);
   line-height: 1.25rem;
   color: var(--text-tertiary);
 }

@@ -98,8 +98,10 @@ export async function runLocalDeviceAction(request: LocalDeviceRequest): Promise
   if (FOLDER_ACTIONS.has(request.action) && !grantId)
     return { status: "failed", message: "Say which folder." };
   try {
-    const noun = loadBridgeStatusCache()?.mounts?.find((mount) => mount.id === grantId)?.selectionKind === "file" ? "file" : "folder";
+    const kind = loadBridgeStatusCache()?.mounts?.find((mount) => mount.id === grantId)?.selectionKind;
+    const noun = kind === "file" ? "file" : kind === "onenote" ? "notebook" : "folder";
     let message = DONE[request.action].replaceAll("folder", noun);
+    if (kind === "onenote" && request.action === "remove_folder") message = "Stopped syncing the notebook. It stays in OneNote.";
     switch (request.action) {
       case "add_files": {
         const picked = await selectBridgeFiles();

@@ -65,7 +65,7 @@ export type LocalBridge = {
 export type DeviceTone = "ok" | "busy" | "paused" | "attention" | "offline";
 
 export type FolderView = {
-  kind?: "file" | "folder";
+  kind?: "file" | "folder" | "onenote";
   id: string;
   name: string;
   /** "Documents › Biology" on this computer; the folder's name elsewhere. */
@@ -112,6 +112,8 @@ export type DeviceView = {
   lastSeenAt?: number;
   folders: FolderView[];
   officeFiles: BridgeOfficeFile[];
+  /** OneNote on this computer, when its Bridge can sync notebooks. */
+  onenote?: { available: boolean; running: boolean };
   /** What syncing did lately, newest first; only this computer's Bridge keeps one. */
   syncLog: BridgeSyncLogEntry[];
   /** What the last update attempt said, when it needs saying. */
@@ -163,6 +165,8 @@ export function liveFolder(mount: BridgeMount, allPaused: boolean): FolderView {
   const progress = mount.total > 0 ? { synced: Math.min(mount.synced, mount.total), total: mount.total } : undefined;
   switch (mount.state) {
     case "unavailable":
+      if (mount.selectionKind === "onenote")
+        return { ...base, tone: "offline", label: "OneNote is closed", detail: mount.detail || "Open OneNote on this computer to sync this notebook.", paused };
       return { ...base, tone: "attention", label: "Couldn't reach it", detail: problemSentence("folder-unavailable", path), paused };
     case "error":
       return { ...base, tone: "attention", label: "Needs attention", detail: humanizePublicFailure(mount.detail || "Retry it to try again."), paused };
@@ -176,7 +180,8 @@ export function liveFolder(mount: BridgeMount, allPaused: boolean): FolderView {
       // A finished pass: files it skipped (too large, held open, online-only) are said, not shown as syncing forever.
       if (progress && progress.synced < progress.total) {
         const left = progress.total - progress.synced;
-        return { ...base, tone: "ok", label: "Up to date", detail: `${left.toLocaleString()} file${left === 1 ? "" : "s"} not synced`, paused };
+        const unit = mount.selectionKind === "onenote" ? "page" : "file";
+        return { ...base, tone: "ok", label: "Up to date", detail: `${left.toLocaleString()} ${unit}${left === 1 ? "" : "s"} not synced`, paused };
       }
       return { ...base, tone: "ok", label: "Up to date", paused };
   }
@@ -221,6 +226,7 @@ function thisComputerView(local: LocalBridge, cloud: CloudDevice | undefined, mo
         ...liveFolder(mount, allPaused),
         ...mountKeys(row),
         rootNodeId: mount.selectionKind === "file" ? undefined : row?.rootOrgNodeId,
+        ...(mount.selectionKind === "onenote" ? { path: "From OneNote" } : {}),
       };
     }),
     ...mounts.filter((mount) => !liveIds.has(mount.grantId)).map((mount) => remoteFolder(mount, false, "Not connected")),
@@ -239,6 +245,7 @@ function thisComputerView(local: LocalBridge, cloud: CloudDevice | undefined, mo
     lastSeenAt: cloud?.lastSeenAt,
     folders,
     officeFiles: live ? (status?.officeFiles ?? []) : [],
+    onenote: live ? (status?.onenote ?? undefined) : undefined,
     syncLog: live ? (status?.syncLog ?? []) : [],
     updateNote: live ? (status?.updateNote ?? undefined) : undefined,
     paused: allPaused,

@@ -90,3 +90,36 @@ family is exported when it is **loaded** (exported before, so it is live content
 among the 30 most recently modified families of the mount, or when someone opens it in Spectra
 (`exportRequestedAt` on its replica, set by the client and delivered through the Bridge's work
 signal).
+
+## 6. Removed lines are deleted by name
+
+An outline update keeps each surviving paragraph's `objectID` and leaves out the removed ones.
+Whether `UpdatePageContent` drops a paragraph it is not sent has not been settled on a real page,
+so the change set does not depend on it: every removed paragraph also gets its own `delete` step
+(outermost only, since its children go with it). The Bridge treats a delete of something already
+gone as done, so the step is harmless when OneNote did drop it.
+
+## 7. Choosing notebooks on the Devices page
+
+The Devices page asks this computer's Bridge for the notebooks open in OneNote
+(`/v1/onenote/notebooks`) and starts syncing one with `/v1/onenote/select`; a shared notebook
+opens from its OneDrive or SharePoint link (`/v1/onenote/open-link`, checked on both sides).
+Notebook ids stay between the page and the Bridge over localhost; the cloud sees only the grant.
+The offer appears only when the Bridge's status reports `onenote.available`, and a Bridge that
+predates these routes answers 404, which reads as "Update Spectra for desktop". A OneNote mount
+whose OneNote is closed reads as offline ("OneNote is closed"), not as a problem, and a notebook
+is never offered as a place to put new files.
+
+## 8. Labs to check the surfaces without an account
+
+Two development-only pages (`src/app/dev/*`, not served in production, and let through the proxy
+only outside production) show the OneNote surfaces with nothing behind them:
+
+- `/dev/board`: a two-page notebook board, one page writable and one shared read-only page with a
+  "My notes" layer, to draw, highlight, erase and undo in ink, in light and dark.
+- `/dev/notebooks`: the Devices notebook picker against a pretend Bridge (`OnenoteNotebooks`
+  takes a `bridge`), with OneNote open, closed, empty, slow or outdated.
+
+Ink written by Spectra AI draws itself in the order it was written: each stroke starts from rest
+and settles as the pen lifts (280 ms, ease-in-out), and the next starts 110 ms later, capped at
+the 24th stroke so a long drawing still finishes in under three seconds.

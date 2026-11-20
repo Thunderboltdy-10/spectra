@@ -80,8 +80,10 @@ export async function uploadNativePayload(
   payload: Uint8Array,
   hash: string,
   nativeFormat: string,
+  /** A payload that is not the format itself (a OneNote change set). */
+  mediaTypeOverride?: string,
 ) {
-  const mediaType = nativeMediaTypes[nativeFormat] ?? "application/octet-stream";
+  const mediaType = mediaTypeOverride ?? nativeMediaTypes[nativeFormat] ?? "application/octet-stream";
   const uploadUrl = await convexMutation<{ workId: Id<"spectraArtifacts"> }, string>(
     "payloads:issueUpload",
     { workId },

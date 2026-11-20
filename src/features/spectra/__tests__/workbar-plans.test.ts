@@ -85,6 +85,19 @@ const SMALL_EDITORS: Partial<Record<WorkType, CommandBinding[]>> = {
     button("zoom-in", "Zoom in"),
     button("fit", "Fit to content"),
     button("pages", "Hide pages"),
+    button("dots", "Dots"),
+    // The tool palette, as the studio places it: every tool on the bar.
+    ...[
+      ["select", "Select"],
+      ["hand", "Pan"],
+      ["pen", "Pen"],
+      ["note", "Sticky note"],
+      ["text", "Text"],
+      ["connector", "Connector"],
+      ["highlighter", "Highlighter"],
+      ["eraser", "Eraser"],
+      ["shape", "Shape"],
+    ].map(([id, label]) => button(`tool-${id}`, label!, { priority: "essential" })),
     button("present", "Present board", { ...advanced, keepLabel: true }),
   ],
   code: [

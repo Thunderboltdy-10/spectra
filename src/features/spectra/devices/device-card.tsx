@@ -11,6 +11,7 @@ import { api } from "../../../../convex/_generated/api";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { DeviceFolderBrowser } from "./device-folder-browser";
 import { FolderDetails } from "./folder-details";
+import { OnenoteNotebooks } from "./onenote-notebooks";
 import { PlaceInMenu } from "./place-in-menu";
 import { useLifeArrival, useLifeDeparture, useLifeJoin } from "../life/use-life";
 import type { LocalDeviceRequest } from "./actions";
@@ -71,6 +72,7 @@ export function DeviceCard({
 }) {
   const ref = useRef<HTMLElement>(null);
   const [browsing, setBrowsing] = useState<string | null>(null);
+  const [notebooks, setNotebooks] = useState(false);
   useLifeArrival(ref, lifeKey, fresh ? "human" : undefined, DEVICE_FIGURE);
   useLifeJoin(ref, lifeKey);
   useLifeDeparture(ref, true, DEVICE_FIGURE, lifeKey);
@@ -149,6 +151,15 @@ export function DeviceCard({
               </button>
             </li>
           ) : null}
+          {local && device.onenote?.available && !notebooks ? (
+            <li>
+              <button type="button" className="device-folder-add" onClick={() => setNotebooks(true)}>
+                <Icon name="notebook" size={16} />
+                Add a OneNote notebook
+              </button>
+            </li>
+          ) : null}
+          {local && device.onenote?.available && notebooks ? <OnenoteNotebooks onClose={() => setNotebooks(false)} /> : null}
         </ul>
         {!device.folders.length && !local ? <p className="device-card-quiet">No files or folders yet.</p> : null}
         {!device.folders.length && local ? (

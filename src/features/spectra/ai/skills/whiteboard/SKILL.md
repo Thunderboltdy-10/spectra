@@ -71,6 +71,24 @@ Request: "Diagram of the carbon cycle."
 Why it works: each node is one stage, every arrow names a process, and the cycle layout shows
 that carbon returns to the air.
 
+## Ink and notebooks
+
+A board also takes handwriting. Use it the way a tutor uses a pen on a student's page:
+
+- `mark` annotates what is already there: `circle` a key term, `underline` or `highlight` a line,
+  `tick` or `cross` an answer, `arrow` from one item to another. Red is the default pen for marks,
+  yellow for highlights.
+- `draw` is for a sketch no node can make: a curve, a quick graph, a labelled shape. Give SVG
+  paths in any coordinates; Spectra sizes the drawing and places it beside `near` or on the page.
+  Keep it simple: a few clear strokes read better than many.
+- Ink is erased with `delete_nodes` on the ink item the readback names.
+
+A board opened from OneNote is a notebook: one page per OneNote page, subpages marked. Its pages
+read top to bottom, so new text goes under the last line (or beside `near`), and `relayout` does
+not apply. Items marked read-only came from a notebook that can only be read: annotate them with
+`mark`, or write your own notes on the page, but never try to change them. Everything you add
+reaches OneNote on the student's computer.
+
 ## Check before finishing
 
 - Every node is connected or deliberately stands alone.

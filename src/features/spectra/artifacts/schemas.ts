@@ -1256,6 +1256,7 @@ export const whiteboardContentSchema = z
             id,
             name: z.string().min(1).max(120),
             background: z.string().max(100).optional(),
+            level: z.number().int().min(1).max(3).optional(),
           })
           .strict(),
       )
@@ -1345,6 +1346,7 @@ export const whiteboardContentSchema = z
             name: z.string().min(1).max(100),
             visible: z.boolean(),
             locked: z.boolean(),
+            origin: z.literal("native").optional(),
           })
           .strict(),
       )

@@ -6,6 +6,17 @@ import {
   type WhiteboardNode,
 } from "../../../whiteboard/model";
 import { notFoundMessage } from "./locate";
+import {
+  addDrawing,
+  drawingSummary,
+  fitPolylines,
+  inkColor,
+  INK_MARKS,
+  markStrokes,
+  pathPolylines,
+  type InkColor,
+  type InkMark,
+} from "./whiteboard-ink";
 import { AuthoringError, type IdFactory, defaultIdFactory, isPlaceholder, record, truncate } from "./shared";
 
 /*
@@ -32,13 +43,32 @@ export type EdgeSpec = { from: string; to: string; label?: string };
 
 export type WhiteboardSpec = { nodes: NodeSpec[]; edges?: EdgeSpec[]; layout?: WhiteboardLayout };
 
+/** A page by name, by id, or by its number (1 is the first). */
+export type PageRef = string | number;
+export const INK_WIDTHS = { fine: 1.5, medium: 2.5, bold: 4.5 } as const;
+
 export type WhiteboardEditOp =
-  | { op: "add_nodes"; nodes: NodeSpec[]; edges?: EdgeSpec[] }
+  | { op: "add_nodes"; nodes: NodeSpec[]; edges?: EdgeSpec[]; page?: PageRef; near?: string }
+  | { op: "add_page"; name: string; after?: PageRef; subpage?: boolean }
+  | { op: "rename_page"; page: PageRef; name: string }
+  | { op: "delete_page"; page: PageRef }
+  | { op: "mark"; node: string; as: InkMark; to?: string; color?: InkColor }
+  | {
+      op: "draw";
+      paths: string[];
+      page?: PageRef;
+      near?: string;
+      size?: number | [number, number];
+      tool?: "pen" | "highlighter";
+      color?: InkColor;
+      width?: keyof typeof INK_WIDTHS;
+      label?: string;
+    }
   | { op: "update_node"; node: string; text?: string; title?: string; color?: WhiteboardColor; type?: NodeSpec["type"] }
   | { op: "delete_nodes"; nodes: string[] }
   | { op: "connect"; from: string; to: string; label?: string }
   | { op: "disconnect"; from: string; to: string }
-  | { op: "relayout"; layout?: WhiteboardLayout }
+  | { op: "relayout"; layout?: WhiteboardLayout; page?: PageRef }
   | { op: "replace"; find: string; replace: string; all?: boolean };
 
 const NODE_TYPES = new Set(["shape", "note", "card", "text"]);
@@ -74,12 +104,75 @@ function slug(value: string) {
     .slice(0, 40);
 }
 
+// ---------------------------------------------------------------- pages and layers
+
+function resolvePage(board: WhiteboardContent, ref: PageRef | undefined, label: string) {
+  if (ref === undefined || ref === null || ref === "") return board.pages[0]!;
+  if (typeof ref === "number" || /^\d+$/.test(String(ref))) {
+    const page = board.pages[Number(ref) - 1];
+    if (!page) throw new AuthoringError(`${label}: there is no page ${ref}; the board has ${board.pages.length}.`);
+    return page;
+  }
+  const wanted = String(ref).trim().toLowerCase();
+  const loose = board.pages.filter((candidate) => candidate.name.toLowerCase().includes(wanted));
+  const page =
+    board.pages.find((candidate) => candidate.id === ref) ??
+    board.pages.find((candidate) => candidate.name.trim().toLowerCase() === wanted) ??
+    (loose.length === 1 ? loose[0] : undefined);
+  if (!page) throw new AuthoringError(`${label}: no page is called "${ref}". Pages: ${board.pages.map((entry) => entry.name).join(", ")}.`);
+  return page;
+}
+
+/** True when the page came from a OneNote notebook: it reads top to bottom, and is never re-laid out. */
+function isNotebookPage(board: WhiteboardContent, pageId: string) {
+  return board.layers.some((layer) => layer.pageId === pageId && layer.origin === "native") ||
+    board.nodes.some((node) => node.pageId === pageId && node.provenance?.source === "onenote");
+}
+
+function isNotebook(board: WhiteboardContent) {
+  return board.pages.some((page) => isNotebookPage(board, page.id));
+}
+
+/** The layer new things on a page go to: the first one that can be written, or a new "My notes". */
+function writableLayer(board: WhiteboardContent, pageId: string) {
+  const found = board.layers.find((layer) => layer.pageId === pageId && !layer.locked && layer.visible);
+  if (found) return found.id;
+  let id = `layer-notes-${pageId}`;
+  while (board.layers.some((layer) => layer.id === id)) id += "-1";
+  board.layers.push({ id, pageId, name: "My notes", visible: true, locked: false });
+  return id;
+}
+
+function isReadOnly(board: WhiteboardContent, node: WhiteboardNode) {
+  return Boolean(node.locked) || board.layers.some((layer) => layer.id === node.layerId && layer.locked);
+}
+
+function assertWritable(board: WhiteboardContent, node: WhiteboardNode, label: string) {
+  if (isReadOnly(board, node))
+    throw new AuthoringError(`${label}: ${node.id} is read-only (it belongs to a notebook that can only be read). Add to the page instead, or mark it with ink.`);
+}
+
+/** Where something new of this size goes on a page: beside `near`, under a notebook page's last line, or right of a canvas. */
+function placeOnPage(board: WhiteboardContent, pageId: string, skip: Set<string>, near?: WhiteboardNode) {
+  if (near) return { x: Math.round(near.x + near.width + 32), y: Math.round(near.y) };
+  const others = board.nodes.filter((node) => node.pageId === pageId && !skip.has(node.id) && !node.hidden);
+  if (!others.length) return { x: 80, y: 80 };
+  if (isNotebookPage(board, pageId)) {
+    const lines = others.filter((node) => node.type !== "drawing");
+    const left = Math.min(...(lines.length ? lines : others).map((node) => node.x));
+    return { x: Math.round(left), y: Math.round(Math.max(...others.map((node) => node.y + node.height)) + 32) };
+  }
+  const right = Math.max(...others.map((node) => node.x + node.width)) + 120;
+  return { x: Math.round(right), y: Math.round(Math.min(...others.map((node) => node.y))) };
+}
+
 function buildNode(
   spec: NodeSpec,
   board: WhiteboardContent,
   used: Set<string>,
   ids: IdFactory,
   label: string,
+  pageId: string = board.pages[0]!.id,
 ): WhiteboardNode {
   const nodeText = typeof spec?.text === "string" ? spec.text.trim() : "";
   const type = spec.type ?? "shape";
@@ -95,8 +188,8 @@ function buildNode(
     while (used.has(id));
   }
   used.add(id);
-  const page = board.pages[0]!.id;
-  const layer = board.layers.find((entry) => entry.pageId === page)?.id ?? "layer-1";
+  const page = pageId;
+  const layer = writableLayer(board, page);
   const size = nodeSize(type, nodeText, spec.title);
   const content =
     type === "card"
@@ -141,13 +234,14 @@ function addEdge(board: WhiteboardContent, spec: EdgeSpec, ids: IdFactory, label
   const from = resolveNode(board, spec?.from, label, "from");
   const to = resolveNode(board, spec?.to, label, "to");
   if (from.id === to.id) throw new AuthoringError(`${label}: a node cannot connect to itself.`);
+  if (from.pageId !== to.pageId) throw new AuthoringError(`${label}: ${from.id} and ${to.id} are on different pages.`);
   if (board.edges.some((edge) => edge.from === from.id && edge.to === to.id)) return;
   let id = ids("edge");
   while (board.edges.some((edge) => edge.id === id)) id = ids("edge");
   const edge: WhiteboardEdge = {
     id,
     pageId: from.pageId,
-    layerId: from.layerId,
+    layerId: isReadOnly(board, from) ? writableLayer(board, from.pageId) : from.layerId,
     from: from.id,
     to: to.id,
     ...(spec.label?.trim() ? { label: spec.label.trim() } : {}),
@@ -210,8 +304,20 @@ function layers(board: WhiteboardContent) {
   return grouped.filter(Boolean);
 }
 
-/** Places every node on the board; geometry only, content untouched. */
-export function layoutWhiteboard(board: WhiteboardContent, layout: WhiteboardLayout = chooseLayout(board)) {
+/**
+ * Lays out one page (the first by default), moving only what can be moved;
+ * geometry only, content untouched.
+ */
+export function layoutWhiteboard(board: WhiteboardContent, layout?: WhiteboardLayout, pageId: string = board.pages[0]?.id ?? "") {
+  const nodes = board.nodes.filter((node) => (!pageId || node.pageId === pageId) && !isReadOnly(board, node) && node.type !== "drawing");
+  const ids = new Set(nodes.map((node) => node.id));
+  const view: WhiteboardContent = { ...board, nodes, edges: board.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)) };
+  layoutNodes(view, layout ?? chooseLayout(view));
+  if (!pageId || board.viewport.pageId === pageId || board.pages.length === 1) board.viewport = view.viewport;
+  return board;
+}
+
+function layoutNodes(board: WhiteboardContent, layout: WhiteboardLayout) {
   const byId = new Map(board.nodes.map((node) => [node.id, node]));
   const place = (id: string, cx: number, cy: number) => {
     const node = byId.get(id)!;
@@ -311,23 +417,28 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
   if (!Array.isArray(ops) || !ops.length) throw new AuthoringError("No operations were given.");
   const used = new Set(board.nodes.map((node) => node.id));
   const added = new Set<string>();
-  let relayout: WhiteboardLayout | "auto" | null = board.nodes.length ? null : "auto";
+  const relayouts = new Map<string, WhiteboardLayout | "auto">();
+  /** The first node of an add_nodes given `near`, and the node it goes beside. */
+  const anchors = new Map<string, string>();
   ops.forEach((op, index) => {
     const label = `Edit ${index + 1} (${String(op?.op)})`;
     switch (op?.op) {
       case "add_nodes": {
         if (!Array.isArray(op.nodes) || !op.nodes.length) throw new AuthoringError(`${label}: nodes is empty.`);
+        const near = op.near ? resolveNode(board, op.near, label, "near") : undefined;
+        const pageId = near ? near.pageId : resolvePage(board, op.page, label).id;
         op.nodes.forEach((spec, position) => {
-          const node = buildNode(spec, board, used, ids, `${label} nodes[${position}]`);
+          const node = buildNode(spec, board, used, ids, `${label} nodes[${position}]`, pageId);
           board.nodes.push(node);
           added.add(node.id);
+          if (near && position === 0) anchors.set(node.id, near.id);
         });
         (op.edges ?? []).forEach((edge, position) => addEdge(board, edge, ids, `${label} edges[${position}]`));
-        relayout ??= "auto";
         break;
       }
       case "update_node": {
         const node = resolveNode(board, op.node, label);
+        assertWritable(board, node, label);
         if (op.type !== undefined) {
           if (!NODE_TYPES.has(op.type)) throw new AuthoringError(`${label}: type must be shape, note, card or text.`);
           const value = whiteboardNodeText(node);
@@ -347,7 +458,13 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
       }
       case "delete_nodes": {
         if (!Array.isArray(op.nodes) || !op.nodes.length) throw new AuthoringError(`${label}: nodes is empty.`);
-        const doomed = new Set(op.nodes.map((ref) => resolveNode(board, ref, label).id));
+        const doomed = new Set(
+          op.nodes.map((ref) => {
+            const node = resolveNode(board, ref, label);
+            assertWritable(board, node, label);
+            return node.id;
+          }),
+        );
         board.nodes = board.nodes.filter((node) => !doomed.has(node.id));
         board.edges = board.edges.filter((edge) => !doomed.has(edge.from) && !doomed.has(edge.to));
         break;
@@ -365,22 +482,123 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
         if (board.edges.length === before) throw new AuthoringError(`${label}: those nodes are not connected.`);
         break;
       }
-      case "relayout":
+      case "relayout": {
         if (op.layout !== undefined && !(WHITEBOARD_LAYOUTS as readonly string[]).includes(op.layout))
           throw new AuthoringError(`${label}: layout must be one of ${WHITEBOARD_LAYOUTS.join(", ")}.`);
-        relayout = op.layout ?? "auto";
+        const page = resolvePage(board, op.page, label);
+        if (isNotebookPage(board, page.id))
+          throw new AuthoringError(`${label}: a notebook page keeps its own layout. Place new things with add_nodes (near puts them beside a node).`);
+        relayouts.set(page.id, op.layout ?? "auto");
         break;
+      }
+      case "add_page": {
+        const name = typeof op.name === "string" ? op.name.trim() : "";
+        if (!name) throw new AuthoringError(`${label}: name is empty.`);
+        const after = op.after === undefined ? board.pages.at(-1)! : resolvePage(board, op.after, label);
+        let id = `page-${slug(name) || ids("page")}`;
+        while (board.pages.some((page) => page.id === id)) id = `page-${ids("page")}`;
+        const index = board.pages.findIndex((page) => page.id === after.id) + 1;
+        // In a notebook every page after the first is a subpage; subpage nests one deeper.
+        const base = after.level ?? 1;
+        const level = isNotebook(board) ? Math.min(3, Math.max(2, op.subpage ? base + 1 : base)) : op.subpage ? Math.min(3, base + 1) : undefined;
+        board.pages.splice(index, 0, { id, name: truncate(name, 120), ...(level && level > 1 ? { level } : {}) });
+        board.layers.push({ id: `layer-${id}`, pageId: id, name: "Layer 1", visible: true, locked: false });
+        break;
+      }
+      case "rename_page": {
+        const page = resolvePage(board, op.page, label);
+        const name = typeof op.name === "string" ? op.name.trim() : "";
+        if (!name) throw new AuthoringError(`${label}: name is empty.`);
+        if (board.layers.some((layer) => layer.pageId === page.id && layer.origin === "native" && layer.locked))
+          throw new AuthoringError(`${label}: "${page.name}" is in a notebook that can only be read.`);
+        page.name = truncate(name, 120);
+        break;
+      }
+      case "delete_page": {
+        const page = resolvePage(board, op.page, label);
+        if (board.pages.length === 1) throw new AuthoringError(`${label}: a board keeps at least one page.`);
+        if (board.pages[0]!.id === page.id && isNotebook(board))
+          throw new AuthoringError(`${label}: the first page is the notebook page itself; it cannot be removed from here.`);
+        if (board.nodes.some((node) => node.pageId === page.id && isReadOnly(board, node)))
+          throw new AuthoringError(`${label}: "${page.name}" holds read-only notebook content.`);
+        board.pages = board.pages.filter((entry) => entry.id !== page.id);
+        const gone = new Set(board.nodes.filter((node) => node.pageId === page.id).map((node) => node.id));
+        board.nodes = board.nodes.filter((node) => !gone.has(node.id));
+        board.edges = board.edges.filter((edge) => edge.pageId !== page.id && !gone.has(edge.from) && !gone.has(edge.to));
+        board.layers = board.layers.filter((layer) => layer.pageId !== page.id);
+        if (board.viewport.pageId === page.id) board.viewport = { ...board.viewport, pageId: board.pages[0]!.id };
+        break;
+      }
+      case "mark": {
+        if (!(INK_MARKS as readonly string[]).includes(op.as))
+          throw new AuthoringError(`${label}: as must be one of ${INK_MARKS.join(", ")}.`);
+        const node = resolveNode(board, op.node, label);
+        const target = op.as === "arrow" ? resolveNode(board, op.to ?? "", label, "to") : undefined;
+        if (target && target.pageId !== node.pageId) throw new AuthoringError(`${label}: ${node.id} and ${target.id} are on different pages.`);
+        const { tool, lines } = markStrokes(op.as, node, target);
+        const id = addDrawing(board, {
+          pageId: node.pageId,
+          layerId: writableLayer(board, node.pageId),
+          lines,
+          tool,
+          color: inkColor(op.color, tool, label, tool === "highlighter" ? "yellow" : "red"),
+          width: tool === "highlighter" ? 16 : 2.5,
+        });
+        const drawing = board.nodes.find((entry) => entry.id === id);
+        if (drawing) drawing.semanticLabel = truncate(`${op.as === "highlight" ? "Highlight" : `Ink ${op.as}`} on ${whiteboardNodeText(node) || node.id}`, 120);
+        used.add(id);
+        added.add(id);
+        break;
+      }
+      case "draw": {
+        if (!Array.isArray(op.paths) || !op.paths.length) throw new AuthoringError(`${label}: paths is empty.`);
+        if (op.paths.length > 80) throw new AuthoringError(`${label}: at most 80 paths in one drawing.`);
+        const tool = op.tool ?? "pen";
+        if (tool !== "pen" && tool !== "highlighter") throw new AuthoringError(`${label}: tool must be pen or highlighter.`);
+        if (op.width !== undefined && !(op.width in INK_WIDTHS)) throw new AuthoringError(`${label}: width must be fine, medium or bold.`);
+        const near = op.near ? resolveNode(board, op.near, label, "near") : undefined;
+        const page = near ? board.pages.find((entry) => entry.id === near.pageId)! : resolvePage(board, op.page, label);
+        const raw = pathPolylines(op.paths, label);
+        const xs = raw.flat().map((point) => point[0]), ys = raw.flat().map((point) => point[1]);
+        const naturalWidth = Math.max(1, Math.max(...xs) - Math.min(...xs)), naturalHeight = Math.max(1, Math.max(...ys) - Math.min(...ys));
+        const clampSize = (value: number) => Math.max(8, Math.min(2_400, Number(value) || 0));
+        let width: number, height: number;
+        if (Array.isArray(op.size)) [width, height] = [clampSize(op.size[0]), clampSize(op.size[1])];
+        else if (typeof op.size === "number") {
+          width = clampSize(op.size);
+          height = clampSize((width / naturalWidth) * naturalHeight);
+        } else {
+          const scale = Math.min(1, 480 / Math.max(naturalWidth, naturalHeight));
+          [width, height] = [naturalWidth * scale, naturalHeight * scale];
+        }
+        const at = placeOnPage(board, page.id, new Set(), near);
+        const lines = fitPolylines(raw, { x: at.x, y: at.y, width, height });
+        const id = addDrawing(board, {
+          pageId: page.id,
+          layerId: writableLayer(board, page.id),
+          lines,
+          tool,
+          color: inkColor(op.color, tool, label, tool === "highlighter" ? "yellow" : "black"),
+          width: tool === "highlighter" ? 16 : INK_WIDTHS[op.width ?? "medium"],
+        });
+        const drawing = board.nodes.find((entry) => entry.id === id);
+        if (drawing && op.label?.trim()) drawing.semanticLabel = truncate(op.label.trim(), 120);
+        used.add(id);
+        added.add(id);
+        break;
+      }
       case "replace": {
         if (!op.find) throw new AuthoringError(`${label}: \`find\` is empty.`);
-        const hits = board.nodes.filter((node) => whiteboardNodeText(node).includes(op.find));
+        const writable = board.nodes.filter((node) => !isReadOnly(board, node));
+        const hits = writable.filter((node) => whiteboardNodeText(node).includes(op.find));
         const count = hits.reduce((sum, node) => sum + whiteboardNodeText(node).split(op.find).length - 1, 0) +
           board.edges.reduce((sum, edge) => sum + (edge.label?.split(op.find).length ?? 1) - 1, 0);
         if (!count)
           throw new AuthoringError(
-            notFoundMessage(label, "find", op.find, [...board.nodes.map(whiteboardNodeText), ...board.edges.map((edge) => edge.label ?? "")].join("\n"), "the board"),
+            notFoundMessage(label, "find", op.find, [...writable.map(whiteboardNodeText), ...board.edges.map((edge) => edge.label ?? "")].join("\n"), "the board"),
           );
         if (count > 1 && !op.all) throw new AuthoringError(`${label}: \`find\` text appears ${count} times. Set "all": true or include more text.`);
-        for (const node of board.nodes) {
+        for (const node of writable) {
           const content = record(node.content);
           const next = { ...content };
           for (const key of ["text", "title"] as const)
@@ -392,27 +610,41 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
       }
       default:
         throw new AuthoringError(
-          `${label}: unknown operation. Use add_nodes, update_node, delete_nodes, connect, disconnect, relayout or replace.`,
+          `${label}: unknown operation. Use add_nodes, update_node, delete_nodes, connect, disconnect, relayout, replace, add_page, rename_page, delete_page, mark or draw.`,
         );
     }
   });
-  if (relayout === "auto" && board.nodes.length) {
-    // New nodes on an existing board join the automatic layout only when the
-    // board was laid out by Spectra or is new; hand-placed boards keep their
-    // positions and new nodes go to the right of everything.
-    const existing = board.nodes.filter((node) => !added.has(node.id));
-    if (!existing.length) layoutWhiteboard(board);
-    else {
-      const right = Math.max(...existing.map((node) => node.x + node.width)) + 120;
-      const top = Math.min(...existing.map((node) => node.y));
-      let y = top;
-      for (const node of board.nodes.filter((entry) => added.has(entry.id))) {
-        node.x = right;
-        node.y = y;
-        y += node.height + 40;
-      }
+  // New nodes, page by page. A page that held nothing before is laid out whole;
+  // on a page already arranged by hand (or a notebook page) they go beside
+  // what they were added near, under a notebook's last line, or to the right.
+  const placedBefore = new Set(board.nodes.filter((node) => !added.has(node.id)).map((node) => node.id));
+  for (const page of board.pages) {
+    const explicit = relayouts.get(page.id);
+    if (explicit) {
+      layoutWhiteboard(board, explicit === "auto" ? undefined : explicit, page.id);
+      continue;
     }
-  } else if (relayout && relayout !== "auto") layoutWhiteboard(board, relayout);
+    const fresh = board.nodes.filter((node) => node.pageId === page.id && added.has(node.id) && node.type !== "drawing");
+    if (!fresh.length) continue;
+    const existing = board.nodes.filter((node) => node.pageId === page.id && placedBefore.has(node.id));
+    const notebook = isNotebookPage(board, page.id);
+    if (!existing.length && !notebook && !fresh.some((node) => anchors.has(node.id))) {
+      layoutWhiteboard(board, undefined, page.id);
+      continue;
+    }
+    const skip = new Set(fresh.map((node) => node.id));
+    let cursor: { x: number; y: number } | undefined;
+    for (const node of fresh) {
+      const nearId = anchors.get(node.id);
+      const anchor = nearId ? board.nodes.find((entry) => entry.id === nearId) : undefined;
+      const at = anchor || !cursor ? placeOnPage(board, page.id, skip, anchor) : cursor;
+      node.x = at.x;
+      node.y = at.y;
+      skip.delete(node.id);
+      // The next one follows this one: down a notebook page, down a column on a canvas.
+      cursor = { x: at.x, y: at.y + node.height + (notebook ? 16 : 40) };
+    }
+  }
   board.zOrder = board.nodes.map((node) => node.id);
   return normalizeWhiteboardContent(board);
 }
@@ -442,7 +674,14 @@ export function whiteboardProblems(content: unknown) {
   let overlapCount = 0;
   for (let i = 0; i < visible.length; i += 1)
     for (let j = i + 1; j < visible.length; j += 1)
-      if (!visible[i]!.parentId && !visible[j]!.parentId && overlaps(visible[i]!, visible[j]!)) overlapCount += 1;
+      if (
+        visible[i]!.pageId === visible[j]!.pageId &&
+        !visible[i]!.parentId &&
+        !visible[j]!.parentId &&
+        !isNotebookPage(board, visible[i]!.pageId) &&
+        overlaps(visible[i]!, visible[j]!)
+      )
+        overlapCount += 1;
   if (overlapCount) problems.push(`${overlapCount} pair${overlapCount === 1 ? "" : "s"} of nodes overlap; relayout fixes this`);
   const connected = new Set(board.edges.flatMap((edge) => [edge.from, edge.to]));
   const loose = board.edges.length ? visible.filter((node) => node.type !== "text" && !connected.has(node.id)) : [];
@@ -451,28 +690,61 @@ export function whiteboardProblems(content: unknown) {
   return problems;
 }
 
+function nodeLine(board: WhiteboardContent, node: WhiteboardNode) {
+  const flags = isReadOnly(board, node) ? " read-only" : "";
+  if (node.type === "drawing")
+    return `- ${node.id} (ink${flags}): ${drawingSummary(node)}${node.semanticLabel && node.semanticLabel !== "Ink" ? `, ${truncate(node.semanticLabel, 80)}` : ""}`;
+  if (node.type === "image") {
+    const content = record(node.content);
+    const name = typeof content.name === "string" ? content.name : node.semanticLabel ?? "picture";
+    return `- ${node.id} (picture${flags}): ${truncate(name, 80)}`;
+  }
+  const value = whiteboardNodeText(node).replace(/\n+/g, " / ");
+  return `- ${node.id} (${node.type}${flags}): ${truncate(value, 160)}`;
+}
+
 export function whiteboardOutline(content: unknown, max = 4_000) {
   const board = normalizeWhiteboardContent(content);
-  const nodes = board.nodes.map((node) => {
-    const value = whiteboardNodeText(node).replace(/\n+/g, " / ");
-    return `- ${node.id} (${node.type}): ${truncate(value, 160)}`;
+  const edges = (pageId?: string) =>
+    board.edges.filter((edge) => !pageId || edge.pageId === pageId).map((edge) => `- ${edge.from} → ${edge.to}${edge.label ? ` "${edge.label}"` : ""}`);
+  if (board.pages.length <= 1 && !isNotebook(board)) {
+    const nodes = board.nodes.map((node) => nodeLine(board, node));
+    return truncate([`Nodes:`, ...nodes, ...(edges().length ? ["Edges:", ...edges()] : [])].join("\n"), max);
+  }
+  // Several pages (a notebook section, say): each page with what is on it, top to bottom.
+  const lines: string[] = [];
+  board.pages.forEach((page, index) => {
+    const readOnly = board.layers.some((layer) => layer.pageId === page.id && layer.origin === "native" && layer.locked);
+    lines.push(`Page ${index + 1}: "${page.name}"${(page.level ?? 1) > 1 ? " (subpage)" : ""}${readOnly ? " (read-only notebook)" : ""}`);
+    const nodes = board.nodes
+      .filter((node) => node.pageId === page.id)
+      .sort((left, right) => left.y - right.y || left.x - right.x);
+    lines.push(...(nodes.length ? nodes.map((node) => nodeLine(board, node)) : ["- (empty)"]));
+    const pageEdges = edges(page.id);
+    if (pageEdges.length) lines.push("Edges:", ...pageEdges);
   });
-  const edges = board.edges.map((edge) => `- ${edge.from} → ${edge.to}${edge.label ? ` "${edge.label}"` : ""}`);
-  return truncate([`Nodes:`, ...nodes, ...(edges.length ? ["Edges:", ...edges] : [])].join("\n"), max);
+  return truncate(lines.join("\n"), max);
 }
 
 export function whiteboardReadback(content: unknown, previous?: unknown) {
   const board = normalizeWhiteboardContent(content);
-  const lines = [`${board.nodes.length} nodes, ${board.edges.length} connections.`];
+  const lines = [`${board.pages.length > 1 ? `${board.pages.length} pages, ` : ""}${board.nodes.length} nodes, ${board.edges.length} connections.`];
   const problems = whiteboardProblems(board);
   if (problems.length) lines.push(`Problems: ${problems.join("; ")}.`);
   if (previous) {
     const before = normalizeWhiteboardContent(previous);
-    const prior = new Map(before.nodes.map((node) => [node.id, whiteboardNodeText(node)]));
-    const changed = board.nodes.filter((node) => prior.get(node.id) !== whiteboardNodeText(node));
+    const signature = (node: WhiteboardNode) => (node.type === "drawing" ? `ink:${drawingSummary(node)}` : whiteboardNodeText(node));
+    const prior = new Map(before.nodes.map((node) => [node.id, signature(node)]));
+    const changed = board.nodes.filter((node) => prior.get(node.id) !== signature(node));
     const removed = before.nodes.filter((node) => !board.nodes.some((entry) => entry.id === node.id));
     if (changed.length)
-      lines.push(`Changed or new: ${changed.map((node) => `${node.id}: ${truncate(whiteboardNodeText(node), 80)}`).join("; ")}`);
+      lines.push(
+        `Changed or new: ${changed
+          .map((node) => `${node.id}: ${node.type === "drawing" ? `ink, ${drawingSummary(node)}` : truncate(whiteboardNodeText(node), 80)}`)
+          .join("; ")}`,
+      );
+    const pagesBefore = before.pages.map((page) => page.name).join("|"), pagesAfter = board.pages.map((page) => page.name).join("|");
+    if (pagesBefore !== pagesAfter) lines.push(`Pages: ${board.pages.map((page, index) => `${index + 1}. ${page.name}`).join("; ")}.`);
     if (removed.length) lines.push(`Removed: ${removed.map((node) => node.id).join(", ")}`);
     if (board.edges.length !== before.edges.length) lines.push(`Connections: ${before.edges.length} → ${board.edges.length}.`);
   } else lines.push(whiteboardOutline(board, 2_400));

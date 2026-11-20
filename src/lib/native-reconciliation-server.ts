@@ -11,12 +11,12 @@ import { encodeArtifactContentForStorage } from "../../shared/sheet-cells";
 import { boundedRegionClaims } from "../../shared/region-claim-policy";
 import { contentDependencies } from "../../shared/durable-dependencies.mjs";
 import { inlineContentFitsNesting } from "../../shared/convex-nesting.mjs";
+import { nativeSchemaVersionFor } from "../../shared/native-formats";
 import { readArtifactYjsDocument, type ArtifactLiveValue } from "@/features/spectra/collaboration/artifact-yjs-model";
 import { planNativeArtifactYjsMutation, readNativeArtifactYjsDocument } from "@/features/spectra/work/models/yjs/native-artifact-model";
 import type { Id } from "../../convex/_generated/dataModel";
 
-type NativeType = "document" | "sheets" | "presentation";
-const nativeSchemas = { document: 2, sheets: 4, presentation: 1 } as const;
+type NativeType = "document" | "sheets" | "presentation" | "whiteboard";
 type Preview = { regionId: string; spectra: string; external: string };
 export type NativeMerge = {
   content: unknown;
@@ -113,7 +113,7 @@ export async function reconcileNativeRevision(
         if (head.roomId === null) throw new Error("NATIVE_RECONCILIATION_STALE");
       }
       const activation = head.artifact.blueprintKey === "resource"
-        ? { typeKey: options.typeKey, schemaVersion: nativeSchemas[options.typeKey] } : undefined;
+        ? { typeKey: options.typeKey, schemaVersion: nativeSchemaVersionFor(options.typeKey) ?? 1 } : undefined;
       if (!activation && head.artifact.blueprintKey !== options.typeKey) throw new Error("NATIVE_RECONCILIATION_TYPE_MISMATCH");
       if (activation && (head.artifact.content != null || head.artifact.currentVersionId || head.nextSequence !== 1 ||
           options.initialContent == null || !options.cloudSource))

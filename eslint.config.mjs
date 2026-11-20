@@ -63,6 +63,8 @@ const eslintConfig = defineConfig([
     // runtime state are not product source. P6 keeps their exclusion narrow;
     // all src/ design and correctness rules remain enabled.
     ".playwright-cli/**",
+    // Vendored third-party builds (pdf.js worker), served as they ship.
+    "public/vendor/**",
     ".shots/**",
     ".spectra-local/**",
     ".backups/**",

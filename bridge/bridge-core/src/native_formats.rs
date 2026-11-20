@@ -33,7 +33,7 @@ pub const NATIVE_FORMATS: &[NativeFormat] = &[
     NativeFormat { extension: "ppsx", family: "pptx", provider: "file", media_type: "application/vnd.openxmlformats-officedocument.presentationml.slideshow", write_mode: "replace", busy_code: "office-locked" },
     NativeFormat { extension: "ppsm", family: "pptx", provider: "file", media_type: "application/vnd.ms-powerpoint.slideshow.macroEnabled.12", write_mode: "replace", busy_code: "office-locked" },
     NativeFormat { extension: "ppam", family: "pptx", provider: "file", media_type: "application/vnd.ms-powerpoint.addin.macroEnabled.12", write_mode: "replace", busy_code: "office-locked" },
-    NativeFormat { extension: "onepage", family: "onenote", provider: "onenote", media_type: "application/vnd.spectra.onenote-page+zip", write_mode: "changeset", busy_code: "onenote-busy" },
+    NativeFormat { extension: "onepage", family: "onenote", provider: "onenote", media_type: "application/vnd.spectra.onenote-family+zip", write_mode: "changeset", busy_code: "onenote-busy" },
 ];
 
 /// Spectra's own package: syncs as a file, not an app's format.

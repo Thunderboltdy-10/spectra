@@ -31,8 +31,8 @@ export const AUTHORING_FORMATS: Record<AuthoredType, { create: string; edit: str
     create:
       '{"nodes": [{"key": "sun", "text": "The sun heats water", "type"?: "shape"|"note"|"card"|"text", "color"?: "mint"|"gold"|"violet"|"cyan"|"coral"|"orange"|"plain"}], "edges"?: [{"from": "sun", "to": "vapour", "label"?}], "layout"?: "flow-down"|"flow-right"|"cycle"|"mind-map"|"grid"}. Positions are computed; never give coordinates.',
     edit:
-      "add_nodes {nodes, edges?} | update_node {node: key or text, text?, type?, color?} | delete_nodes {nodes} | connect {from, to, label?} | disconnect {from, to} | relayout {layout?} | replace {find, replace}",
-    read: "the whole board",
+      'add_nodes {nodes, edges?, page?, near?: node (placed beside it)} | update_node {node: key or text, text?, type?, color?} | delete_nodes {nodes} | connect {from, to, label?} | disconnect {from, to} | relayout {layout?, page?} | replace {find, replace} | add_page {name, after?: page, subpage?} | rename_page {page, name} | delete_page {page} | mark {node, as: "circle"|"underline"|"highlight"|"strike"|"tick"|"cross"|"arrow", to?: node (arrow), color?} | draw {paths: ["M10 10 C 20 0, 40 0, 50 10"], page?, near?, size?: width or [w, h], tool?: pen|highlighter, color?: black|blue|red|green|purple|yellow|pink, width?: fine|medium|bold, label?}. A page is its name or number. Ink (mark, draw) is handwriting on the board: it can be erased with delete_nodes. Notebook pages (from OneNote) read top to bottom: text added there goes under the last line, and their read-only items take marks, not edits.',
+    read: "the whole board, page by page",
   },
   flashcard_deck: {
     create: '{"items": [{"front": "question", "back": "answer", "hint"?, "explanation"?, "section"?, "difficulty"?, "tags"?}], "settings"?: {...}}',

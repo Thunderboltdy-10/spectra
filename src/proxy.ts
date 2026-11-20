@@ -41,6 +41,9 @@ const isPublicRoute = createRouteMatcher([
 
 const authMiddleware = clerkMiddleware(async (auth, request) => {
   if (isPublicRoute(request)) return NextResponse.next();
+  // The labs hold no account data and are not served in production (their
+  // layout answers 404 there); in development they open without signing in.
+  if (process.env.NODE_ENV !== "production" && new URL(request.url).pathname.startsWith("/dev/")) return NextResponse.next();
   const { userId } = await auth();
   if (userId) return NextResponse.next();
   const url = new URL(request.url);

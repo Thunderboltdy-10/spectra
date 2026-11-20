@@ -2,10 +2,25 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { OfficeViewKind } from "./file-kind";
 
 /** The ghost of what is coming, at the real content's places (LIFE.md, "Load"). */
-export function OfficeGhost({ kind, filename }: { kind: OfficeViewKind | "file"; filename: string }) {
+export function OfficeGhost({ kind, filename, note }: { kind: OfficeViewKind | "notebook" | "file"; filename: string; note?: string }) {
   return (
-    <div role="status" aria-label={`Opening ${filename}`} data-life-ghost className="file-viewer-ghost" data-kind={kind}>
-      {kind === "slides" ? (
+    <div role="status" aria-label={note ? `${filename}: ${note}` : `Opening ${filename}`} data-life-ghost className="file-viewer-ghost" data-kind={kind}>
+      {kind === "notebook" ? (
+        <>
+          {/* A OneNote page: its subpages beside it, notes and ink placed freely. */}
+          <span className="file-viewer-ghost-rail" data-pages>
+            {[0, 1, 1, 0].map((level, index) => <Skeleton key={index} bar className="h-4" style={{ marginLeft: level * 14, width: `${88 - index * 9}%` }} />)}
+          </span>
+          <span className="file-viewer-ghost-notebook">
+            <Skeleton bar className="h-6 w-2/5" />
+            {[62, 48, 70, 38].map((width, index) => <Skeleton key={index} bar className="h-3" style={{ width: `${width}%`, marginLeft: index === 2 ? "8%" : 0 }} />)}
+            <svg className="file-viewer-ghost-ink" viewBox="0 0 220 60" aria-hidden="true">
+              <path d="M6 40c18-26 34-30 42-10s22 22 36 0 30-24 40-4 26 18 44 2 26-12 46-6" />
+            </svg>
+            {note ? <span className="file-viewer-ghost-note">{note}</span> : null}
+          </span>
+        </>
+      ) : kind === "slides" ? (
         <>
           <span className="file-viewer-ghost-rail">
             {Array.from({ length: 4 }, (_, index) => <Skeleton key={index} bar className="aspect-video w-full" />)}

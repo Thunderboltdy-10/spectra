@@ -52,7 +52,8 @@ export type WhiteboardEdge = {
 
 export type WhiteboardContent = {
   viewport: { x: number; y: number; zoom: number; pageId: string };
-  pages: Array<{ id: string; name: string; background?: string }>;
+  /** `level` indents a page under the one before it (OneNote subpages, 1–3). */
+  pages: Array<{ id: string; name: string; background?: string; level?: number }>;
   nodes: WhiteboardNode[];
   edges: WhiteboardEdge[];
   layers: Array<{
@@ -61,6 +62,8 @@ export type WhiteboardContent = {
     name: string;
     visible: boolean;
     locked: boolean;
+    /** "native": what the synced file holds; everything else is Spectra's own. */
+    origin?: "native";
   }>;
   /**
    * Shared stacking order for collaborative boards. Always rebuilt during
@@ -241,6 +244,9 @@ export function normalizeWhiteboardContent(value: unknown): WhiteboardContent {
         ...(typeof row.background === "string"
           ? { background: row.background.slice(0, 100) }
           : {}),
+        ...(typeof row.level === "number" && row.level > 1
+          ? { level: Math.min(3, Math.round(row.level)) }
+          : {}),
       },
     ];
   });
@@ -261,6 +267,7 @@ export function normalizeWhiteboardContent(value: unknown): WhiteboardContent {
           name: text(row.name, `Layer ${index + 1}`).slice(0, 100),
           visible: row.visible !== false,
           locked: row.locked === true,
+          ...(row.origin === "native" ? { origin: "native" as const } : {}),
         },
       ];
     },

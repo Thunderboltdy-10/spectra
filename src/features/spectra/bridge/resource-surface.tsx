@@ -22,10 +22,11 @@ import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { FileViewer, type ViewedFile } from "../files/file-viewer";
 import { fileViewKind, type OfficeViewKind } from "../files/file-kind";
 import { OfficeGhost } from "../files/office-ghost";
-import { isDocxExtension, isPresentationExtension, isSpreadsheetExtension, lensRouteFor } from "../../../../shared/native-formats";
+import { isDocxExtension, isOneNoteFormat, isPresentationExtension, isSpreadsheetExtension, lensRouteFor } from "../../../../shared/native-formats";
 
 const DOCUMENT_LENS = { has: isDocxExtension };
 const OFFICE_LENS = { has: (format: string) => isSpreadsheetExtension(format) || isPresentationExtension(format) };
+const ONENOTE_LENS = { has: isOneNoteFormat };
 
 export function ResourceSurface({
   artifact,
@@ -97,6 +98,7 @@ export function ResourceSurface({
     ) ?? false;
   const autoOpenedRef = useRef<string | undefined>(undefined);
   const [becoming, setBecoming] = useState(false);
+  const [awaitingExport, setAwaitingExport] = useState(false);
   async function protectedAction(action: "apply" | "fork" | "discard") {
     setFileAction("materialize");
     setOpenError(undefined);
@@ -129,12 +131,19 @@ export function ResourceSurface({
       });
       const result = (await response.json().catch(() => null)) as {
         message?: string;
+        deferredNative?: boolean;
       } | null;
       if (!response.ok)
         throw new Error(
           result?.message ??
-            `This ${format.toUpperCase()} file could not be opened safely.`,
+            (ONENOTE_LENS.has(format) ? "This OneNote page could not be opened safely." : `This ${format.toUpperCase()} file could not be opened safely.`),
         );
+      // A OneNote page Spectra has not read yet: the computer that has it was
+      // asked, and the page opens when its content arrives.
+      if (result?.deferredNative) {
+        setAwaitingExport(true);
+        return;
+      }
       // The lens mutation changes this identity in Convex. Tell the shell to
       // replace its cached overview copy immediately so the open surface can
       // switch from ResourceSurface to DocumentStudio without a remount or a
@@ -152,16 +161,20 @@ export function ResourceSurface({
     }
   }, [artifact._id, format]);
 
+  const payloadPresent = truth?.replicas.some((replica) => Boolean(replica.payloadRef)) ?? false;
   useEffect(() => {
-    if ((!DOCUMENT_LENS.has(format) && !OFFICE_LENS.has(format)) || opening)
+    if ((!DOCUMENT_LENS.has(format) && !OFFICE_LENS.has(format) && !ONENOTE_LENS.has(format)) || opening)
       return;
-    if (autoOpenedRef.current === artifact._id) return;
-    if (!truth?.replicas.some((replica) => Boolean(replica.payloadRef))) return;
-    autoOpenedRef.current = artifact._id;
+    if (!truth) return;
+    // A OneNote page opens once to ask for its content, and again when it arrives.
+    const attempt = `${artifact._id}:${payloadPresent ? "payload" : "ask"}`;
+    if (autoOpenedRef.current === attempt) return;
+    if (!payloadPresent && !ONENOTE_LENS.has(format)) return;
+    autoOpenedRef.current = attempt;
     void openInSpectra().catch(() => {
       autoOpenedRef.current = undefined;
     });
-  }, [artifact._id, format, opening, openInSpectra, truth?.replicas]);
+  }, [artifact._id, format, opening, openInSpectra, truth, payloadPresent]);
   async function downloadCopy() {
     setFileAction("download");
     setOpenError(undefined);
@@ -200,7 +213,15 @@ export function ResourceSurface({
     bridge.reachability === "connected" && localMount?.grantId && localReplica?.relativePath
       ? { grantId: localMount.grantId, relativePath: localReplica.relativePath }
       : null;
-  const lens = DOCUMENT_LENS.has(format) || OFFICE_LENS.has(format);
+  const lens = DOCUMENT_LENS.has(format) || OFFICE_LENS.has(format) || ONENOTE_LENS.has(format);
+  const onenoteReplica = ONENOTE_LENS.has(format) ? truth?.replicas.find((replica) => replica.kind === "local") : undefined;
+  // What a OneNote page waits on, in OneNote's words: its content comes only
+  // from the computer that has the notebook, while OneNote is open there.
+  const onenoteNote = !ONENOTE_LENS.has(format) || hasPayload
+    ? undefined
+    : onenoteReplica?.state === "unavailable"
+      ? "OneNote is closed on the computer that has this notebook. Open it there and this page opens here."
+      : "Waiting for OneNote…";
   async function onComputer(action: "open" | "reveal") {
     if (!onThisComputer) return;
     setOpenError(undefined);
@@ -212,11 +233,11 @@ export function ResourceSurface({
   }
   // An Office file with a kept copy is on its way to being a work of its own: it
   // shows the ghost of that work, not a file page that flips a moment later.
-  if (lens && !openError && (becoming || opening || truth === undefined || hasPayload)) {
-    const nativeKind: OfficeViewKind = DOCUMENT_LENS.has(format) ? "document" : isSpreadsheetExtension(format) ? "sheet" : "slides";
+  if (lens && !openError && (becoming || opening || truth === undefined || hasPayload || (ONENOTE_LENS.has(format) && awaitingExport))) {
+    const nativeKind: OfficeViewKind | "notebook" = ONENOTE_LENS.has(format) ? "notebook" : DOCUMENT_LENS.has(format) ? "document" : isSpreadsheetExtension(format) ? "sheet" : "slides";
     return (
       <section className="resource-surface" aria-label={artifact.title}>
-        <OfficeGhost kind={nativeKind} filename={artifact.title} />
+        <OfficeGhost kind={nativeKind} filename={artifact.title} note={hasPayload || becoming ? undefined : onenoteNote} />
       </section>
     );
   }
@@ -251,7 +272,9 @@ export function ResourceSurface({
           )}
         </figure>
         <p className="resource-surface-lede">
-          {DOCUMENT_LENS.has(format)
+          {ONENOTE_LENS.has(format)
+            ? onenoteNote ?? "Open this OneNote page in Spectra to write and draw on it. Spectra syncs it with OneNote on this computer."
+            : DOCUMENT_LENS.has(format)
             ? "Open it as a Spectra document to edit it. Anything Spectra cannot edit stays in the original file."
             : OFFICE_LENS.has(format)
               ? `Open it as Spectra ${isSpreadsheetExtension(format) ? "Sheets" : "Slides"} to edit it. Anything Spectra cannot edit stays in the original file.`
@@ -267,7 +290,7 @@ export function ResourceSurface({
         </p>
         <div className="resource-surface-actions">
           {lens ? (
-            <Button variant="primary" disabled={opening || !hasPayload} onClick={() => void openInSpectra()}>
+            <Button variant="primary" disabled={opening || (!hasPayload && !ONENOTE_LENS.has(format))} onClick={() => void openInSpectra()}>
               {opening ? <Loader2 className="size-4 animate-spin" /> : <FileText className="size-4" />}
               {opening ? "Opening…" : "Open in Spectra"}
             </Button>
@@ -303,7 +326,7 @@ export function ResourceSurface({
         </div>
         {openError ? (
           <p className="resource-surface-error" role="alert">
-            {humanizePublicFailure(openError)} The file itself has not changed.
+            {humanizePublicFailure(openError, ONENOTE_LENS.has(format) ? "OneNote" : undefined)} {ONENOTE_LENS.has(format) ? "The page in OneNote has not changed." : "The file itself has not changed."}
           </p>
         ) : null}
         {protectedPending ? (

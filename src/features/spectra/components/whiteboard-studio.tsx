@@ -52,6 +52,9 @@ import {
   ZoomOut,
   type LucideIcon,
   Copy,
+  Eraser,
+  Highlighter,
+  PenLine,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useMutation } from "convex/react";
@@ -59,6 +62,7 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { api } from "../../../../convex/_generated/api";
 import {
   memo,
+  useContext,
   useCallback,
   useEffect,
   useMemo,
@@ -135,10 +139,19 @@ import {
 } from "./artifact-studio-file-utils";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { pastedFiles } from "../rich-content/clipboard";
+import { HIGHLIGHTER_OPACITY, isDarkInk, InkDrawing, LiveStroke } from "../whiteboard/ink-view";
+import { BoardArtifactContext, onenoteMediaUrl, withOnenotePictures } from "../whiteboard/onenote-media";
+import { addInkStroke, eraseInkAt, HIGHLIGHTER_COLORS, PEN_COLORS, PEN_WIDTHS } from "../whiteboard/ink-edit";
+import { simplifyPoints, type InkTool } from "../whiteboard/ink";
 
-type Tool = "select" | "hand" | "connector" | WhiteboardNodeType;
+type Tool = "select" | "hand" | "connector" | "pen" | "highlighter" | "eraser" | WhiteboardNodeType;
+function isInkTool(tool: Tool): tool is InkTool | "eraser" {
+  return tool === "pen" || tool === "highlighter" || tool === "eraser";
+}
+/** Board px the eraser rubs out around the pointer, at 100%. */
+const ERASER_RADIUS = 8;
 type Drag = {
-  mode: "node" | "pan" | "resize" | "marquee";
+  mode: "node" | "pan" | "resize" | "marquee" | "ink" | "erase";
   pointerId: number;
   nodeId?: string;
   startClientX: number;
@@ -170,7 +183,7 @@ const NODE_NOUNS: Record<WhiteboardNodeType, string> = {
   group: "Group",
   table: "Table",
   card: "Card",
-  drawing: "Drawing",
+  drawing: "Ink",
 };
 
 /** How close, in screen pixels, an edge or centre has to be to snap. */
@@ -184,11 +197,25 @@ const SNAP_PIXELS = 7;
 const BOARD_PALETTE = [
   ["select", MousePointer2, "Select"],
   ["hand", Hand, "Pan"],
+  ["pen", PenLine, "Pen"],
   ["note", StickyNote, "Sticky note"],
-  ["connector", CircleDot, "Connector"],
   ["text", TextCursorInput, "Text"],
+  ["connector", CircleDot, "Connector"],
+  ["highlighter", Highlighter, "Highlighter"],
+  ["eraser", Eraser, "Eraser"],
   ["shape", Square, "Shape"],
 ] as const satisfies readonly (readonly [Tool, LucideIcon, string])[];
+
+/** The ink tools again, side by side in the tray, so changing pen never means a menu. */
+const INK_TRAY_TOOLS = [
+  ["pen", PenLine, "Pen"],
+  ["highlighter", Highlighter, "Highlighter"],
+  ["eraser", Eraser, "Eraser"],
+] as const satisfies readonly (readonly [Tool, LucideIcon, string])[];
+const INK_COLOR_NAMES: Record<string, string> = {
+  "#1f1f1f": "Black", "#2f5fb3": "Blue", "#c23b3b": "Red", "#2e7d4f": "Green", "#7a4fb5": "Purple",
+  "#ffe066": "Yellow", "#8be08b": "Green", "#7fd3f7": "Blue", "#ffa3d1": "Pink",
+};
 
 /** Object tools that always live in the overflow menu. */
 const BOARD_OBJECTS = [
@@ -424,9 +451,33 @@ function WhiteboardText({
       ) : !value.trim() && placeholder ? (
         <p className="whiteboard-node-placeholder">{placeholder}</p>
       ) : (
-        <SpectraStoredText value={value} />
+        <BoardStoredText value={value} />
       )}
     </div>
+  );
+}
+
+/** Stored text, with OneNote's pictures shown where its paragraphs hold them. */
+function BoardStoredText({ value }: { value: string }) {
+  const artifactId = useContext(BoardArtifactContext);
+  return <SpectraStoredText value={withOnenotePictures(value, artifactId)} />;
+}
+
+/** A picture that lives in the OneNote page, read from the family Spectra keeps. */
+function NativePicture({ node, sha }: { node: WhiteboardNode; sha?: string }) {
+  const artifactId = useContext(BoardArtifactContext);
+  const [failed, setFailed] = useState(false);
+  if (!sha || !artifactId || failed)
+    return (
+      <div className="whiteboard-empty-media">
+        <ImagePlus className="h-5 w-5" />
+        Picture in OneNote
+      </div>
+    );
+  return (
+    // Served from the kept family, by content hash.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={onenoteMediaUrl(artifactId, sha)} alt={node.semanticLabel ?? ""} draggable={false} onError={() => setFailed(true)} />
   );
 }
 
@@ -507,6 +558,7 @@ function BoardNode({
       data-ai-region={aiRegionAttr(aiActive)}
       {...(path ? targetAttrs(path) : {})}
       data-type={node.type}
+      data-native={node.provenance?.source === "onenote" || undefined}
       data-selected={selected || undefined}
       data-locked={node.locked || undefined}
       style={{
@@ -646,6 +698,10 @@ function BoardNode({
             )}
           </tbody>
         </table>
+      ) : node.type === "drawing" ? (
+        <InkDrawing content={node.content} width={node.width} height={node.height} label={node.semanticLabel} />
+      ) : node.type === "image" && (typeof content.nativeBlob === "string" || content.nativeUnavailable === true) ? (
+        <NativePicture node={node} sha={typeof content.nativeBlob === "string" ? content.nativeBlob : undefined} />
       ) : node.type === "image" ? (
         asset?.downloadUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -761,6 +817,7 @@ function BoardNode({
       !editingText &&
       node.type !== "frame" &&
       node.type !== "group" &&
+      node.type !== "drawing" &&
       node.type !== "image" &&
       node.type !== "embed" &&
       node.type !== "table" ? (
@@ -893,6 +950,14 @@ export function WhiteboardStudio({
   // zooming in one differently-sized pane must not move every collaborator.
   const [viewport, setViewport] = useState(board.viewport);
   const [tool, setTool] = useState<Tool>("select");
+  /** Each pen keeps its own colour and width, as a pencil case does. */
+  const [inkStyle, setInkStyle] = useState<Record<InkTool, { color: string; width: number }>>({
+    pen: { color: PEN_COLORS[0], width: PEN_WIDTHS.pen[1] },
+    highlighter: { color: HIGHLIGHTER_COLORS[0], width: PEN_WIDTHS.highlighter[1] },
+  });
+  /** The stroke under the pen, as x,y pairs in board px, until it is let go. */
+  const [liveStroke, setLiveStroke] = useState<number[]>();
+  const inkRef = useRef<{ x: number[]; y: number[]; pressure: number[] }>(undefined);
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   /** The text or note just put down, which opens already being written. */
   const [freshNodeId, setFreshNodeId] = useState<string>();
@@ -1669,6 +1734,7 @@ export function WhiteboardStudio({
       selectionHandledRef.current = false;
       return;
     }
+    if (isInkTool(tool)) return;
     if (tool === "select" || tool === "hand" || tool === "connector") {
       setSelectedNodeId(undefined);
       setSelectedEdgeId(undefined);
@@ -1845,6 +1911,28 @@ export function WhiteboardStudio({
     // the suppression flag from the last gesture is cleared on the next press
     // rather than swallowing it.
     selectionHandledRef.current = false;
+    if (isInkTool(tool) && event.button === 0) {
+      if (readOnly) return;
+      event.preventDefault();
+      event.currentTarget.focus({ preventScroll: true });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const point = worldPoint(event.clientX, event.clientY);
+      dragRef.current = {
+        mode: tool === "eraser" ? "erase" : "ink",
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startX: point.x,
+        startY: point.y,
+        snapshot: clone(boardRef.current),
+      };
+      if (tool === "eraser") eraseAt(point.x, point.y);
+      else {
+        inkRef.current = { x: [point.x], y: [point.y], pressure: [event.pointerType === "pen" ? event.pressure : 0.5] };
+        setLiveStroke([point.x, point.y]);
+      }
+      return;
+    }
     const panning = tool === "hand" || event.button === 1;
     if (!panning && (tool !== "select" || event.button !== 0)) return;
     event.preventDefault();
@@ -1873,9 +1961,41 @@ export function WhiteboardStudio({
       snapshot: clone(board),
     };
   }
+  /** Rub out the strokes under a board point; only a real erasure is an edit. */
+  function eraseAt(x: number, y: number) {
+    const draft = clone(boardRef.current);
+    if (!eraseInkAt(draft, page.id, x, y, ERASER_RADIUS / Math.max(0.25, viewport.zoom))) return;
+    const drag = dragRef.current;
+    if (drag) drag.moved = true;
+    emit(draft, false);
+  }
   function movePointer(event: ReactPointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.mode === "ink" || drag.mode === "erase") {
+      // A pen reports far more often than frames are drawn; the coalesced
+      // samples keep fast handwriting round instead of polygonal.
+      const samples = event.nativeEvent.getCoalescedEvents?.() ?? [];
+      const events = samples.length ? samples : [event.nativeEvent];
+      const ink = inkRef.current;
+      const minimum = 0.5 / viewport.zoom;
+      for (const sample of events) {
+        const point = worldPoint(sample.clientX, sample.clientY);
+        if (drag.mode === "erase") {
+          eraseAt(point.x, point.y);
+          continue;
+        }
+        if (!ink) continue;
+        const last = ink.x.length - 1;
+        if (Math.hypot(point.x - ink.x[last]!, point.y - ink.y[last]!) < minimum) continue;
+        ink.x.push(point.x);
+        ink.y.push(point.y);
+        ink.pressure.push(sample.pointerType === "pen" ? sample.pressure : 0.5);
+        drag.moved = true;
+      }
+      if (drag.mode === "ink" && ink) setLiveStroke(ink.x.flatMap((x, index) => [x, ink.y[index]!]));
+      return;
+    }
     if (drag.mode === "pan")
       setViewport((current) => ({
         ...current,
@@ -1980,6 +2100,40 @@ export function WhiteboardStudio({
     setGuides({});
     setMarquee(undefined);
     if (drag.moved) selectionHandledRef.current = true;
+    if (drag.mode === "ink") {
+      const ink = inkRef.current;
+      inkRef.current = undefined;
+      setLiveStroke(undefined);
+      // A tap is a dot, as on paper.
+      selectionHandledRef.current = true;
+      const layer = layers.find((candidate) => !candidate.locked && candidate.visible);
+      if (!ink || !layer || (tool !== "pen" && tool !== "highlighter")) return;
+      const style = inkStyle[tool];
+      const usePressure = event.pointerType === "pen" && ink.pressure.some((value) => value !== 0.5);
+      if (ink.x.length === 1) {
+        ink.x.push(ink.x[0]! + 0.01);
+        ink.y.push(ink.y[0]!);
+        ink.pressure.push(ink.pressure[0]!);
+      }
+      const points = simplifyPoints({
+        x: Float64Array.from(ink.x),
+        y: Float64Array.from(ink.y),
+        ...(usePressure ? { pressure: Float32Array.from(ink.pressure) } : {}),
+      }, 0.35 / viewport.zoom);
+      const pageId = page.id;
+      mutate((draft) => {
+        const nodeId = addInkStroke(draft, { pageId, layerId: layer.id, points, tool, color: style.color, width: style.width });
+        onActiveRegionChange?.(nodeId);
+      });
+      return;
+    }
+    if (drag.mode === "erase") {
+      selectionHandledRef.current = true;
+      if (!drag.moved) return;
+      setUndo((stack) => [...stack.slice(-79), { before: drag.snapshot, after: clone(boardRef.current) }]);
+      setRedo([]);
+      return;
+    }
     // Panning and rubber-banding change what you are looking at, not the board,
     // so they must never consume an undo step. Neither must a click that moved
     // nothing: the bar's Undo used to walk back through identical states.
@@ -3337,6 +3491,9 @@ export function WhiteboardStudio({
                 />
               );
             })}
+          {!compact && liveStroke && (tool === "pen" || tool === "highlighter") ? (
+            <LiveStroke points={liveStroke} tool={tool} color={inkStyle[tool].color} width={inkStyle[tool].width} />
+          ) : null}
         </div>
         {!compact && minimap ? (
           <button
@@ -3565,7 +3722,70 @@ export function WhiteboardStudio({
     })),
   ];
 
+  /** The pencil case: which pen, its colour and its width, over the board while one is in hand. */
+  function renderInkTray(current: InkTool | "eraser") {
+    const style = current === "eraser" ? undefined : inkStyle[current];
+    const colors = current === "highlighter" ? HIGHLIGHTER_COLORS : PEN_COLORS;
+    const widths = current === "eraser" ? [] : PEN_WIDTHS[current];
+    const setStyle = (change: Partial<{ color: string; width: number }>) => {
+      if (current === "eraser") return;
+      setInkStyle((all) => ({ ...all, [current]: { ...all[current], ...change } }));
+    };
+    return (
+      <div className="whiteboard-ink-tray" role="toolbar" aria-label="Ink">
+        <div className="whiteboard-ink-tools">
+          {INK_TRAY_TOOLS.map(([id, Icon, label]) => (
+            <button key={id} type="button" aria-label={label} title={label} aria-pressed={current === id} onClick={() => setTool(id)}>
+              <Icon className="h-4 w-4" />
+            </button>
+          ))}
+        </div>
+        {style ? (
+          <>
+            <div className="whiteboard-ink-colors">
+              {colors.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  aria-label={INK_COLOR_NAMES[color] ?? color}
+                  title={INK_COLOR_NAMES[color] ?? color}
+                  aria-pressed={style.color === color}
+                  style={{ "--ink": color } as CSSProperties}
+                  data-dark-ink={tool === "pen" && isDarkInk(color) ? "" : undefined}
+                  onClick={() => setStyle({ color })}
+                />
+              ))}
+            </div>
+            <div className="whiteboard-ink-widths">
+              {widths.map((width, index) => (
+                <button
+                  key={width}
+                  type="button"
+                  aria-label={["Fine", "Medium", "Bold"][index]}
+                  title={["Fine", "Medium", "Bold"][index]}
+                  aria-pressed={style.width === width}
+                  onClick={() => setStyle({ width })}
+                >
+                  <i
+                    style={{
+                      height: Math.max(2, Math.min(12, current === "highlighter" ? width / 2 : width * 1.4)),
+                      background: style.color,
+                      opacity: current === "highlighter" ? HIGHLIGHTER_OPACITY + 0.2 : 1,
+                    }}
+                  />
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <span className="whiteboard-ink-hint">Draw over a stroke to rub it out</span>
+        )}
+      </div>
+    );
+  }
+
   return (
+    <BoardArtifactContext.Provider value={artifactId}>
     <section className="whiteboard-studio">
       <input
         ref={imageInputRef}
@@ -3925,6 +4145,7 @@ export function WhiteboardStudio({
 
         <main>
           {renderCanvas()}
+          {!readOnly && isInkTool(tool) ? renderInkTray(tool) : null}
           {!readOnly &&
           (selectedNodeIds.length > 1 || selectedNode?.type === "group") ? (
             <div
@@ -4246,5 +4467,6 @@ export function WhiteboardStudio({
           )
         : null}
     </section>
+    </BoardArtifactContext.Provider>
   );
 }

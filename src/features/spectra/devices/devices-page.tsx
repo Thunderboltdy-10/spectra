@@ -55,7 +55,7 @@ function failureSentence(error: unknown): string {
 
 type Confirm =
   | { kind: "remove-device"; device: DeviceView }
-  | { kind: "remove-folder"; grantId: string; name: string; selection: "file" | "folder" }
+  | { kind: "remove-folder"; grantId: string; name: string; selection: "file" | "folder" | "onenote" }
   | { kind: "native-writes"; choice: NativeWrites };
 
 /*
@@ -455,7 +455,7 @@ export function DevicesPage() {
           confirm?.kind === "native-writes"
             ? "Let Spectra write to desktop files?"
             : confirm?.kind === "remove-folder"
-              ? `Stop using this ${confirm.selection} in Spectra?`
+              ? `Stop using this ${confirm.selection === "onenote" ? "notebook" : confirm.selection} in Spectra?`
               : confirm?.device.isThisComputer
                 ? "Remove this device?"
                 : `Remove ${confirm?.device.name ?? "this device"}?`
@@ -466,7 +466,7 @@ export function DevicesPage() {
               ? "Spectra saves your changes back to the files on your computers. This applies to every device."
               : "Spectra may save changes back to the files on your computers, and Spectra AI asks first. This applies to every device."
             : confirm?.kind === "remove-folder"
-              ? `${confirm.name} stops syncing. ${confirm.selection === "file" ? "The file stays" : "Its files stay"} on this computer.`
+              ? `${confirm.name} stops syncing. ${confirm.selection === "file" ? "The file stays on this computer." : confirm.selection === "onenote" ? "It stays in OneNote." : "Its files stay on this computer."}`
               : (
                 <span className="flex flex-col gap-3">
                   <span>It stops syncing. Files stay on the computer, and you can connect it again later.</span>

@@ -42,7 +42,9 @@ const mountSchema = z
   .object({
     id: z.string(),
     label: z.string(),
-    selectionKind: z.enum(["file", "folder"]).optional(),
+    // A kind this page does not know yet (from a newer Bridge) reads as a folder
+    // rather than failing the whole status.
+    selectionKind: z.enum(["file", "folder", "onenote"]).optional().catch(undefined),
     state: z.string(),
     detail: z.string(),
     synced: z.number().optional().default(0),
@@ -85,6 +87,12 @@ const statusSchema = z
     syncLog: z.array(syncLogSchema).optional().default([]),
     /** What the last update attempt needs to say: it failed, or it is installing. */
     updateNote: z.string().nullable().optional(),
+    /** OneNote on this computer (Windows, Bridge 0.3+): installed, and open now. */
+    onenote: z
+      .object({ available: z.boolean(), running: z.boolean(), reason: z.string().optional() })
+      .nullable()
+      .optional()
+      .catch(undefined),
   })
   .passthrough();
 export type BridgeStatus = z.infer<typeof statusSchema>;
@@ -655,6 +663,58 @@ export async function syncBridgeNamedPath(path: string): Promise<string | null> 
   const selected = z.object({ grantId: z.string().nullable().optional() }).parse(await response.json()).grantId ?? null;
   assertAccountStorageRevision(revision);
   return selected;
+}
+
+const notebookSchema = z.object({ id: z.string(), name: z.string(), cloud: z.boolean().optional().default(false), synced: z.boolean().optional().default(false) });
+export type BridgeNotebook = z.infer<typeof notebookSchema>;
+/** A Bridge from before OneNote answers 404, which `authorizedBridgeRequest` turns into "update". */
+async function onenoteRequest(path: string, body: unknown, timeout?: number) {
+  const response = await authorizedBridgeRequest(
+    path,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+    timeout,
+  );
+  if (!response) throw new Error("Reconnect this computer before syncing OneNote.");
+  return response;
+}
+
+/**
+ * The notebooks open in OneNote on this computer. `start` opens OneNote first
+ * when it is closed; without it a closed OneNote answers `running: false`.
+ * Notebook ids are this computer's own and stay in this browser.
+ */
+export async function bridgeOnenoteNotebooks(start = false): Promise<{ running: boolean; notebooks: BridgeNotebook[] }> {
+  const response = await onenoteRequest("/v1/onenote/notebooks", { start }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+  return z
+    .object({ running: z.boolean(), notebooks: z.array(notebookSchema).default([]) })
+    .parse(await response.json());
+}
+
+/** Start syncing an open notebook. The same notebook twice is the same grant. */
+export async function selectBridgeNotebook(notebookId: string): Promise<string> {
+  const revision = accountStorageRevision();
+  const response = await onenoteRequest("/v1/onenote/select", { notebookId }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+  const grantId = z.object({ grantId: z.string() }).parse(await response.json()).grantId;
+  assertAccountStorageRevision(revision);
+  return grantId;
+}
+
+/** Open a shared notebook in OneNote from its OneDrive or SharePoint link. */
+export async function openBridgeNotebookLink(link: string) {
+  await onenoteRequest("/v1/onenote/open-link", { link }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+}
+
+/** Links a notebook can be opened from: OneDrive, SharePoint, or OneNote's own. The Bridge checks again. */
+export function isNotebookLink(value: string) {
+  const link = value.trim();
+  if (/^onenote:/i.test(link)) return true;
+  try {
+    const url = new URL(link);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === "https:" && (host === "onedrive.live.com" || host === "1drv.ms" || host.endsWith(".sharepoint.com"));
+  } catch {
+    return false;
+  }
 }
 
 export async function retryBridgeFolder(grantId: string) {

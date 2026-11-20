@@ -1,0 +1,47 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import type { Id } from "../../../../../../convex/_generated/dataModel";
+import { humanizePublicFailure } from "@/features/spectra/bridge/humanize";
+import { OnenotePackageError } from "@/features/spectra/lenses/onenote/package";
+import { materializeOnenoteArtifact, openOnenoteArtifact, reconcileOnenote } from "@/features/spectra/lenses/onenote/server";
+
+export const runtime = "nodejs";
+export const maxDuration = 120;
+
+const schema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("open"), artifactId: z.string().min(1) }),
+  z.object({ action: z.literal("materialize"), artifactId: z.string().min(1), content: z.unknown().optional() }),
+  // OneNote and Spectra never conflict (see server.ts), so a resolution is
+  // accepted for the shared client but changes nothing.
+  z.object({ action: z.literal("reconcile"), artifactId: z.string().min(1), resolution: z.enum(["local", "spectra"]).optional() }),
+]);
+
+function errorCode(error: unknown) {
+  if (error instanceof OnenotePackageError) return error.code;
+  const message = error instanceof Error ? error.message : String(error);
+  return /^[A-Z][A-Z0-9_]{2,80}/.exec(message)?.[0] ?? "ONENOTE_LENS_FAILED";
+}
+
+export async function POST(request: Request) {
+  try {
+    const input = schema.parse(await request.json());
+    const workId = input.artifactId as Id<"spectraArtifacts">;
+    if (input.action === "open") return NextResponse.json(await openOnenoteArtifact(workId));
+    if (input.action === "materialize") return NextResponse.json(await materializeOnenoteArtifact(workId, input.content));
+    const recorded = await reconcileOnenote(workId);
+    if (recorded.duplicate) return NextResponse.json({ state: "current", durableNative: true, receipt: recorded.receipt });
+    return NextResponse.json({
+      state: recorded.state, durableNative: true, receipt: recorded.receipt,
+      ...(recorded.state === "applied" ? { projection: recorded.content, attribution: "Edited in OneNote" } : {
+        conflict: { regionIds: recorded.conflictRegionIds, message: "OneNote and Spectra changed the same notes. Choose which version to keep." },
+      }),
+    });
+  } catch (error) {
+    const code = errorCode(error);
+    console.error("[onenote lens]", code);
+    return NextResponse.json(
+      { error: code, message: humanizePublicFailure(error, "OneNote") },
+      { status: /NATIVE_RECONCILIATION_BUSY|EXTERNAL_RESOLUTION_STALE|EXTERNAL_NATIVE_BASE_CHANGED/.test(String(error)) ? 409 : 400 },
+    );
+  }
+}

@@ -318,9 +318,35 @@ const sheets: WorkbarPlan = {
 const whiteboard: WorkbarPlan = {
   symbols: ["zoom-in", "zoom-out"],
   worded: [],
-  groups: { "zoom-out": "Zoom", "zoom-in": "Zoom", fit: "Zoom", pages: "Pages" },
+  groups: {
+    "zoom-out": "Zoom",
+    "zoom-in": "Zoom",
+    fit: "Zoom",
+    pages: "Pages",
+    dots: "View",
+    "tool-select": "Tools",
+    "tool-hand": "Tools",
+    "tool-note": "Tools",
+    "tool-text": "Tools",
+    "tool-connector": "Tools",
+    "tool-shape": "Tools",
+    "tool-pen": "Ink",
+    "tool-highlighter": "Ink",
+    "tool-eraser": "Ink",
+  },
   tabs: {
-    General: [...hide("pages", "fit"), ...fold("Zoom")],
+    // The tools stay one press away longest: their words go first (each icon
+    // is the tool), then the view, then the building tools fold, and ink last,
+    // since a notebook is written in.
+    General: [
+      ...hide("pages", "fit"),
+      ...fold("Zoom"),
+      ...hide("tool-select", "tool-hand", "tool-eraser", "tool-highlighter", "tool-pen", "dots"),
+      ...hide("tool-connector", "tool-shape", "tool-text", "tool-note"),
+      ...fold("View", "Tools", "Ink"),
+      // At the Side's narrowest, Ink keeps the bar and the rest is in More.
+      ...more("group:View", "group:Pages", "group:Zoom", "group:Tools"),
+    ],
     Insert: [],
     Arrange: [],
     Shape: [],

@@ -61,7 +61,7 @@ default for new links (B1).
 
 | # | Decision | Where |
 | --- | --- | --- |
-| B1 | Every **new** link of any kind starts with structure "both ways": a document made in Spectra inside a synced folder becomes a file there. Existing links keep what they have through a one-time backfill. | 01 D20, D22; 03 §8.3; Phase 1 step 9 |
+| B1 | Every **new** link of any kind starts with structure "both ways": a document made in Spectra inside a synced folder becomes a file there. Existing links keep what they have through a one-time backfill. | 01 D20, D22; 03 §8.3; Phase 1 step 9. Done for files ("New files sync both ways", `waitingForDisk`; Spectra documents go as Word files); OneNote follows through a `create` request (15 §5) |
 | B2 | Boards follow OneNote automatically when pages are promoted, demoted or dragged, keeping ids, notes and links. The manual "regroup" variant is not built. | 03 §2.6; Phase 7 step 9 |
 | B3 | "Keep OneNote running in the background" is an option, off by default, offered only if S-2 shows a windowless start. Without it, the status says "Last checked while OneNote was open". | 01 D14; 04 §10; Phase 7 step 11 |
 | B4 | "Copy to my section" ships if S-15 shows a faithful copy; otherwise the action is not shown and "My notes" stay in Spectra. | 01 D16; Phase 10 step 4 |

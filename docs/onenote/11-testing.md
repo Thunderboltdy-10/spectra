@@ -55,6 +55,12 @@ migration, golden-journal test for the file provider refactor (04 §1).
   (08 §10): no text is lost, both rooms converge, presence reappears in the destination.
 - Two pages of one board reconcile at the same time (03 §3): neither blocks nor clobbers the
   other.
+- With no tab open, an AI edit to a linked page is sent, written, and confirmed by the server
+  outbox; a OneNote edit is taken in the same way (15 §1).
+- Repeat discovery of 2,834 unchanged pages reads under a fixed byte budget and writes nothing,
+  measured with `observeDatabase` as `convex/replicas.test.ts` does (15 §3).
+- Two Bridges with the same notebook: equal exports are one truth, never a conflict, and only
+  the targeted device writes (15 §6).
 - Awareness guard: oversize `liveStroke` rejected.
 - Load: 10 clients, 4 drawing for 5 minutes (08 §9); record durable log growth and lag.
 

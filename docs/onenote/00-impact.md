@@ -77,6 +77,9 @@ is added once.
 | `convex/replicaMaterialization.ts` (`queueMaterializationInTransaction`) | C: change-set mode; receipt validation variant | 9 |
 | `convex/nativeReconciliation.ts` `commit` | C: whiteboard activation; write-confirmation path | 8, 9 |
 | `convex/replicas.ts` (`activateLens` and friends) | C: whiteboard lens activation | 8 |
+| `convex/nativeOutbox.ts` | C: `OFFICE_FORMATS` from the registry; `onenote` joins; new `confirm` action (15 §1) | 1, 9 |
+| `convex/replicaProjectionBase.ts`, `convex/bridgeWriteBase.ts`, `shared/fidelity-map-storage.ts` | C: part bases as `replicaProjectionBases` rows; write base kept until confirm; anchor data never in the stored fidelity map (15 §2) | 8, 9 |
+| `convex/bridgeSync.ts` `waitingForDisk`, `twinMounts`; `src/features/spectra/bridge/new-works-to-disk.tsx`; `src/app/api/spectra/native/route.ts` | C: a board made in a linked section becomes a page through a `create` request; same-notebook twins with one writer per page (15 §5, §6) | 7, 10 |
 | `convex/artifactRestore.ts`, `artifactImports.ts`, `spectraArtifactWrites.ts` | C: whiteboard as a native-linked type | 8, 9 |
 | `convex/spectraShared.ts` (summary, hollow checks) | C: new node kinds, ink counts | 2 |
 | `convex/deviceWorks.ts:26` | V: whiteboard stays a device work type; yrs store handles new shape | 2 |

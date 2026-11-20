@@ -440,6 +440,11 @@ fidelity harness (11 §3) and the live checklist.
 - macOS build: the OneNote option is absent, not disabled.
 - Tray status aggregates provider states; a OneNote dialog blocking writes surfaces as "OneNote
   is showing a dialog".
+- The OneNote provider writes to the rolling sync log the Bridge already keeps (`SyncLogEntry`:
+  `scan`, `toSpectra`, `fromSpectra`, `conflict`, `error`, with repeat counts; 15 §7), so its
+  states reach the tray and the Devices page without new UI.
+- A computer disconnected on purpose (`disconnected_here`) never starts OneNote, even with
+  "Keep OneNote running in the background" on.
 
 ## 11. Security and privacy
 
@@ -464,5 +469,10 @@ fidelity harness (11 §3) and the live checklist.
   `availability()` reports `onenote-platform`.
 - `bridge-release.yml`: no signing changes. Release notes mention the new permission surface
   (the Bridge talks to OneNote).
-- Auto-update compatibility: a 1.1 Bridge with a 1.0-era journal runs the journal migration on
-  first start; downgrade is not supported and the updater already prevents it.
+- Auto-update compatibility: the first provider Bridge is **0.2.0** (15 §7). A 0.2.0 Bridge
+  with a 0.1.x journal runs the journal migration on first start; downgrade is not supported
+  and the updater already prevents it. The server detects OneNote support from
+  `device.appVersion`, as `bridgeMakesFolders` does for subfolders, and never sends a 0.1.x
+  Bridge an `exportRequests` field or a `changeset` write.
+- Every Bridge step follows the `bridge` skill: `cargo test` in `bridge/`, the local Windows
+  simulation of `bridge-release.yml`, and no `bridge-v*` tag unless Pablo asks.

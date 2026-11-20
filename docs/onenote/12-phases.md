@@ -103,7 +103,7 @@ Steps:
 
 1. Native format registry `shared/native-formats.ts` with the three Office entries only (03
    §1.1). Replace literal lists and regexes directory by directory using 00 §A as the checklist.
-   Office suites after each directory.
+   Office suites after each directory. `nativeOutbox`'s `OFFICE_FORMATS` is one of them (15 §1).
 2. Rust mirror generator and `check:native-formats`, wired into CI (03 §1.3). Delete the
    hand-written `native_format` / `media_type` helpers in `bridge-app/src/main.rs`.
 3. Lens route table `lenses/lens-routes.ts`; replace the docx-vs-office ternaries (03 §1.4).
@@ -304,11 +304,13 @@ Steps:
 8. Server: discovery without hash, `exportRequests`, `requestExport`, recent-pages and
    background sweep policy, `availability`, `access` and `effectiveAccess` →
    `protectedOriginal` (03 §2, §3, §8.2); the OneNote format row and options, and
-   `includeReadOnly` on the mount (01 D22).
+   `includeReadOnly` on the mount (01 D22). Discovery holds the cost budget of 15 §3, and the
+   server gates OneNote on `device.appVersion` (15 §7).
 9. Server: `convex/nativeGrouping.ts`: families, one board per family with a replica `part`
    per page, placement rules, overlapping mounts, and regrouping with `boards.movePages` and
    `mergedInto` (03 §2.5, §2.6). Built and tested entirely against recorded hierarchy
-   snapshots; no lens needed yet (boards are empty shells until Phase 8).
+   snapshots; no lens needed yet (boards are empty shells until Phase 8). Two Bridges reporting
+   the same notebook `rootKey` link as twins, with one writer per page (15 §6).
 10. `harness` CLI example binary used by `fidelity:onenote` (11 §3).
 11. "Keep OneNote running in the background" (01 D14, 04 §10), offered only if S-2 showed a
     windowless start that takes no focus.
@@ -373,7 +375,8 @@ Steps:
 5. Bridge `apply`: preconditions, guarded steps, delete runs, write journal, crash resume,
    readback, `SyncHierarchy` (04 §7).
 6. Server: `writeMode`, `expectedDigest`, `completeWrite` with `actualRevision`,
-   `expectedReadback`, the sweep (03 §4).
+   `expectedReadback`, the sweep (03 §4). The outbox gains `confirm`, and the write's
+   `bridgeWriteBases` row is kept until confirm (15 §1, §2).
 7. Lens `confirm` with benign-normalisation rules, each from a harness fixture (05 §8).
 8. Receipts (change-set variant) and the receipt surface (03 §4.4, 10 §5).
 9. `fidelity:onenote` full run; fix or add rules until green.
@@ -385,7 +388,8 @@ Steps:
 **Acceptance:** the write half of the live checklist; untouched objects byte-identical after
 every write in the harness; no state says "Saved" before confirm; killing the Bridge at each
 step boundary never duplicates or loses an object; the guard-race test (edit in OneNote during
-a write) loses nothing.
+a write) loses nothing; an AI edit to a linked page with no tab open reaches OneNote and is
+confirmed by the outbox before anything says "Saved to OneNote" (15 §1).
 
 ---
 
@@ -399,7 +403,9 @@ Steps:
    (positioned, with level), reorder, level, create and rename a section (04 §8).
 2. Server: `bridgeFsRequests` kinds `create`, `reorder`, `level`, decided by the structure
    policy; root swap when page 1 changes; the folder-becomes-section rule; "Only in Spectra"
-   state and "Choose a section" (03 §2.5, §5, §8).
+   state and "Choose a section" (03 §2.5, §5, §8). A board made in Spectra in a linked section
+   is found by `waitingForDisk` and becomes a page through a `create` request, not a second
+   discovery (15 §5).
 3. Studio and library: add, delete, reorder, indent pages on a linked board; new board in a
    section folder; delete confirmations; free placement (07 §6, 10 §4).
 4. "Send to OneNote…" (a board with several pages becomes a page with sub-pages), "Copy to my

@@ -175,6 +175,11 @@ placeholder ("Made in OneNote. Open in OneNote to edit."). `MeetingInfo`, `Linke
 
 ## 4. Fidelity map
 
+Stored maps keep only rows that restrict editing (`shared/fidelity-map-storage.ts`, 15 §2). The
+map below is the lens's in-memory map. What must survive between writes per object (OneNote
+object ids, anchors) goes in the anchor map behind `anchorMapRef`, never in the stored map. A
+read-only page's restriction is stored as one region row.
+
 `fidelity.ts` builds a `LensFidelityMap` with one entry per object (using the new
 `objectId` owner field) plus page-level entries.
 
@@ -445,6 +450,11 @@ it applies the delta to the base projection and calls the same change-set builde
 Rules may only be added with a harness fixture that shows OneNote doing it. No heuristics.
 
 ## 9. Reconcile external changes
+
+The merged board reaches Yjs as the smallest edit, keyed by node id, as documents do since
+`document-fragment-sync.ts` (15 §4): one changed outline changes one node, and leases and cursors
+on the others survive. External changes arrive through the server outbox with no tab open
+(15 §1).
 
 Same three-way shape as the Office lenses, per object, using `three-way-merge.ts`:
 

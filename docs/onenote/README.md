@@ -1,6 +1,9 @@
 # OneNote sync and the new whiteboard: implementation plan
 
-Status: plan only. No product code has been changed. Branch `onenote-bridge`, nothing committed.
+Status: plan only. No product code has been changed. Branch `onenote-bridge`, kept level with
+`main`. The Bridge moved on after this plan was written (0.1.0 then, 0.1.3 on 20 November
+2026): [15-bridge-since-plan.md](15-bridge-since-plan.md) brings the plan up to date and wins
+where another file disagrees with it. Read it before 03, 04, 05 and 12.
 
 This folder is the complete brief for adding OneNote as the fourth native format (after Word,
 PowerPoint and Excel), and for rebuilding the whiteboard so it can carry what a OneNote page
@@ -29,6 +32,7 @@ files it touches and the proof that it is finished.
 | 12 | [12-phases.md](12-phases.md) | The step-by-step build order with acceptance criteria per step. |
 | 13 | [13-existing-fixes.md](13-existing-fixes.md) | Defects and weak points found in the current code, with fixes folded into the phases. |
 | 14 | [14-broader-proposals.md](14-broader-proposals.md) | What this work changes beyond OneNote, the round-3 decisions, and follow-on ideas. |
+| 15 | [15-bridge-since-plan.md](15-bridge-since-plan.md) | What the Bridge and sync path gained since the plan was written (server outbox, light rows, compact scans, smallest Yjs edits, new works to disk, twins, Bridge 0.1.3), and where each changes this plan. |
 | – | [spike-results.md](spike-results.md) | What was measured on Pablo's machine and OneNote (read-only), and what it changed. Phase 0 appends to it. |
 
 ## The shape of the solution in one page
@@ -85,6 +89,12 @@ These come from the existing canon and are not relaxed for this work.
 - State shown to people is true (R2, D26). Never report "Saved to OneNote" before readback proves it.
 - AI uses the same operations, authorisation, history and receipts as people (R6).
 - Reads are bounded (D42, R10). Ink never enters a model prompt as raw points.
+- Rows read on every Bridge pass stay small: bases, write bodies and fidelity detail live in
+  side rows or payload refs (15 §2, §3).
+- Nothing waits for an open tab. Every write, confirm and reconcile can also run from the server
+  outbox (15 §1).
+- Bridge steps follow the `bridge` skill: `cargo test`, the local Windows release simulation,
+  messages older Bridges still understand, and no `bridge-v*` tag unless Pablo asks.
 - Copy never prints schema keys and never uses the word "artifact". See `docs/design/LANGUAGE.md`.
 - `docs/design/*` and `docs/ai/HARNESS.md` are binding; this plan updates them where it changes behaviour.
 - Gates stay green at the end of every step: `check:architecture`, `check:copy`,

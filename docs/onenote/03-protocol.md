@@ -156,6 +156,12 @@ Additive fields, all optional with file-provider defaults so a 1.0 Bridge keeps 
 
 All new fields are optional; no backfill. Existing rows mean "file provider, replace mode".
 
+Since this was written (15 §2), heavy data lives apart: a replica's projection base is a
+`replicaProjectionBases` row (`convex/replicaProjectionBase.ts`), and the document a write was
+asked against is a `bridgeWriteBases` row (`convex/bridgeWriteBase.ts`). Every field above is
+small and stays where it is listed. A part's base is the `replicaProjectionBases` row of that
+part's replica. Nothing heavy is added to `workReplicas` or `bridgeWriteRequests`.
+
 ### 2.4 `purgeNonOfficeResources` and the Office-only filter
 
 `isOfficeFormat` becomes `isSyncableNativeFormat`. Audit every caller for a hidden assumption
@@ -262,7 +268,9 @@ Bridge does not export at discovery.
    part of a `resource` turns it into a typed work. `open`, `materialize`, `reconcile` and
    `confirm` all take `part`; for the Office formats it is absent and means the whole work.
    The CAS checks in `commit` compare the part's base, so two pages of one board reconcile
-   independently and concurrently.
+   independently and concurrently. Step 4's export of a loaded page ends in a server outbox
+   `reconcile` (`convex/nativeOutbox.ts`, 15 §1), so a OneNote edit reaches Spectra with no tab
+   open.
 
 Opening a not-yet-loaded page from the library shows the board shell with "Loading from
 OneNote…" and resolves in about a second when the Bridge is online; if the Bridge is offline or
@@ -299,10 +307,13 @@ after the write.
 | 7 | Client → lens route `{ action: "confirm" }` (new) | Lens opens the readback package, computes its semantic digest. Equal to `expectedReadback.digest` → state `write_confirmed` (new): commit sets `projectionBase*` to the readback, updates the anchor map with the ids OneNote assigned, clears `expectedReadback`, replica `current`. No checkpoint, no new version, no Yjs update. |
 | 8 | Digest differs | Treated as an external change on top of the write: the normal reconcile path runs with base = pre-write projection. The receipt records "OneNote changed what was saved" with the differing objects. Truthful by construction. |
 
-If no client is open at step 7 the replica stays `pending` with `expectedReadback` set; the next
-open of the work (any client) runs the confirm. A server-side sweep after 10 minutes downgrades
-a still-unconfirmed write to an ordinary external change so nothing stays "saving" forever
-(`sweepStaleBridgeWork`).
+Steps 1 and 7 do not need an open tab (15 §1). The server outbox runs `materialize` when the
+board has been quiet, as it does for Word today. `completeWrite` queues an outbox `confirm`,
+which runs within about 15 s with no client open; an open client may run it first, and the
+base checks make the race harmless. Step 8's pre-write projection is the request's
+`bridgeWriteBases` row, kept until confirm or the fall-through reconcile has used it (15 §2).
+A server-side sweep after 10 minutes still downgrades a write whose confirm keeps failing to an
+ordinary external change, so nothing stays "saving" forever (`sweepStaleBridgeWork`).
 
 ### 4.3 `completeWrite` outcomes for the OneNote provider
 

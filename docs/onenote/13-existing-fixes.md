@@ -183,4 +183,7 @@ it writes.
 local replica of a work with `take(20).find(...)`; `nativeReconciliation.commit` replaces the
 work's content. Both need a `part` to support a board made of several OneNote pages (03 §2.5).
 Audit every `by_work_kind` read of local replicas for the assumption "at most one per device"
-and make each either part-aware or explicitly "whole-work only" (Office).
+and make each either part-aware or explicitly "whole-work only" (Office). Code added since this
+plan was written makes the same assumption and joins the audit: `nativeOutbox` (one row per
+work), `replicaProjectionBases` and `bridgeWriteBases` (one base per replica or request),
+`waitingForDisk` (any local replica on the device means "on disk"), and `twinMounts` (15).

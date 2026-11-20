@@ -14,12 +14,13 @@ import { fetchVerifiedNativePayload, uploadNativePayload } from "./native-payloa
 import { preparedNativeMaterialization } from "./native-materialization-options";
 import { nativeOperationId, type NativeSaveReceipt } from "../../../../shared/native-office-contract";
 import { encodeArtifactContentForStorage } from "../../../../shared/sheet-cells";
+import { isDocxExtension, isPresentationExtension, isSpreadsheetExtension } from "../../../../shared/native-formats";
 
 export type NativeHistorySource = { sourceVersionId: string; sourcePayloadHash: string;
   payloadRef: string; nativeFormat: string; bytes: number };
-const documents = new Set(["docx", "docm", "dotx", "dotm"]);
-const sheets = new Set(["xlsx", "xlsm", "xltx", "xltm", "xlam"]);
-const presentations = new Set(["pptx", "pptm", "potx", "potm", "ppsx", "ppsm"]);
+const documents = { has: isDocxExtension };
+const sheets = { has: isSpreadsheetExtension };
+const presentations = { has: isPresentationExtension };
 
 async function readback(workId: string, nativeFormat: string, bytes: Uint8Array, hash: string) {
   if (documents.has(nativeFormat)) {

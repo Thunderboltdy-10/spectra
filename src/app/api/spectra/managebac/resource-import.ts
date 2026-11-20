@@ -20,6 +20,7 @@ import {
   type ConnectorActor,
   type ConnectorContext,
 } from "./connector";
+import { isDocxExtension, isOfficeExtension, isPresentationExtension, isSpreadsheetExtension } from "../../../../../shared/native-formats";
 
 /*
  * Importing a resource from a ManageBac class shelf into the Library: the file
@@ -32,22 +33,8 @@ import {
  */
 
 const MAX_RESOURCE_BYTES = 80_000_000;
-const OFFICE_FORMATS = new Set([
-  "docx",
-  "doc",
-  "xlsx",
-  "xlsm",
-  "xltx",
-  "xltm",
-  "xlam",
-  "pptx",
-  "pptm",
-  "potx",
-  "potm",
-  "ppsx",
-  "ppsm",
-  "ppam",
-]);
+/** Legacy binary .doc is not a Word package: it imports as a plain file. */
+const OFFICE_FORMATS = { has: (format: string) => isOfficeExtension(format) };
 
 function resourceFormat(title: string, mimeType: string) {
   const extension = title.includes(".")
@@ -121,15 +108,15 @@ async function providerFetchResourceBytes(
 }
 
 async function importOfficeProjection(bytes: Buffer, format: string) {
-  if (format === "docx" || format === "doc") {
+  if (isDocxExtension(format)) {
     const opened = await docxLens.open(bytes, "strict-native");
     return { blueprintKey: "document", content: opened.projection };
   }
-  if (["xlsx", "xlsm", "xltx", "xltm", "xlam"].includes(format)) {
+  if (isSpreadsheetExtension(format)) {
     const opened = await xlsxLens.open(bytes, "strict-native");
     return { blueprintKey: "sheets", content: xlsxArtifactContent(opened.projection) };
   }
-  if (["pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam"].includes(format)) {
+  if (isPresentationExtension(format)) {
     const opened = await pptxLens.open(bytes, "strict-native");
     return { blueprintKey: "presentation", content: pptxArtifactContent(opened.projection) };
   }

@@ -25,6 +25,7 @@ import {
 import type { RecentNativeOperation } from "../lenses/native-reconciliation";
 import type { NativeSaveReceipt } from "../../../../shared/native-office-contract";
 import { syncRetryDelayMs } from "../../../../shared/sync-retry-policy";
+import { lensRouteFor, NATIVE_FORMATS } from "../../../../shared/native-formats";
 
 export type NativeMaterialization =
   | { state: "queueing"; artifactId: string }
@@ -87,6 +88,12 @@ type ReplicaRow = ReplicaTruth & {
   protectedOriginal?: boolean;
 };
 
+/** The lens route for a bound format, from the registry. */
+export function nativeLensRoute(wordDocument: boolean, nativeFormat?: string) {
+  if (wordDocument) return NATIVE_FORMATS.docx.lensRoute;
+  return lensRouteFor(nativeFormat) ?? NATIVE_FORMATS.xlsx.lensRoute;
+}
+
 /**
  * Lens open, external projection apply, and native reconcile (ARCHITECTURE-PLATFORM §3).
  * The studio still owns the semantic editor; this hook is the only native-file
@@ -96,6 +103,7 @@ export function useArtifactNativeSync({
   artifactId,
   nativeOfficeDocument,
   nativeWordDocument,
+  nativeFormat,
   nativeOfficeApplication,
   dirty,
   userHasEditedRef,
@@ -114,6 +122,8 @@ export function useArtifactNativeSync({
   artifactId: string;
   nativeOfficeDocument: boolean;
   nativeWordDocument: boolean;
+  /** The bound format extension: picks the lens route from the registry. */
+  nativeFormat?: string;
   nativeOfficeApplication: string;
   dirty: boolean;
   userHasEditedRef: MutableRefObject<boolean>;
@@ -230,9 +240,7 @@ export function useArtifactNativeSync({
     const contentWhenOpening = currentSnapshotRef.current.content;
     let cancelled = false;
     let completed = false;
-    const endpoint = nativeWordDocument
-      ? "/api/spectra/lenses/docx"
-      : "/api/spectra/lenses/office";
+    const endpoint = nativeLensRoute(nativeWordDocument, nativeFormat);
     void fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -319,6 +327,7 @@ export function useArtifactNativeSync({
     nativeOfficeApplication,
     nativeOfficeDocument,
     nativeWordDocument,
+    nativeFormat,
   ]);
 
   useEffect(() => {
@@ -348,6 +357,7 @@ export function useArtifactNativeSync({
     initialLiveValue,
     live,
     nativeWordDocument,
+    nativeFormat,
     userHasEditedRef,
   ]);
 
@@ -361,9 +371,7 @@ export function useArtifactNativeSync({
       setNativeMaterializationRetry(undefined);
       setNativeWriteError(undefined);
       try {
-        const endpoint = nativeWordDocument
-          ? "/api/spectra/lenses/docx"
-          : "/api/spectra/lenses/office";
+        const endpoint = nativeLensRoute(nativeWordDocument, nativeFormat);
         const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -466,6 +474,7 @@ export function useArtifactNativeSync({
       nativeOfficeApplication,
       nativeOfficeDocument,
       nativeWordDocument,
+      nativeFormat,
     ],
   );
 
@@ -605,9 +614,7 @@ export function useArtifactNativeSync({
   const reconcileNativeRevision = useCallback(
     async (resolution?: NativeResolution) => {
       const response = await fetch(
-        nativeWordDocument
-          ? "/api/spectra/lenses/docx"
-          : "/api/spectra/lenses/office",
+        nativeLensRoute(nativeWordDocument, nativeFormat),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -687,6 +694,7 @@ export function useArtifactNativeSync({
       artifactId,
       nativeOfficeApplication,
       nativeWordDocument,
+      nativeFormat,
     ],
   );
 

@@ -7,6 +7,8 @@ pub mod fs;
 pub mod identity;
 pub mod journal;
 mod locks;
+pub mod native_formats;
+pub mod onenote;
 pub mod platform;
 pub mod protocol;
 pub mod retry;

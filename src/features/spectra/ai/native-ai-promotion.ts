@@ -8,19 +8,8 @@ import type {
 import type { AiBeforeCommitInfo, AdmittedAiCommit } from "./admitted-ai-update";
 import { nativeAiRequestDigest } from "../../../../shared/native-ai-commit";
 import { commitPreparedNativeAiRequest, type NativeAiCommitWireRequest } from "@/lib/native-ai-commit-server";
+import { isDocxExtension, isPresentationExtension, isSpreadsheetExtension } from "../../../../shared/native-formats";
 
-const DOCX_FORMATS = new Set(["docx", "docm", "dotx", "dotm"]);
-const OFFICE_FORMATS = new Set([
-  "xlsx",
-  "xlsm",
-  "xltx",
-  "xltm",
-  "xlam",
-  "pptx",
-  "pptm",
-  "potx",
-  "potm",
-]);
 
 export type NativeMaterializeResult = {
   state: string;
@@ -59,8 +48,8 @@ export function isNativeContentRegion(regionId: string) {
 export function linkedOfficeKind(nativeFormat: string | undefined) {
   const format = nativeFormat?.toLowerCase();
   if (!format) return null;
-  if (DOCX_FORMATS.has(format)) return "docx" as const;
-  if (OFFICE_FORMATS.has(format)) return "office" as const;
+  if (isDocxExtension(format)) return "docx" as const;
+  if (isSpreadsheetExtension(format) || isPresentationExtension(format)) return "office" as const;
   return null;
 }
 

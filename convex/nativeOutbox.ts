@@ -4,6 +4,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalAction, internalMutation } from "./functions";
 import { derivedKey, postSigned } from "./executionScheduler";
+import { isSyncableNativeFormat, nativeFormatFamily } from "../shared/native-formats";
 
 /*
  * The server outbox keeps a Word, Excel or PowerPoint file and its Spectra
@@ -30,7 +31,11 @@ const SEND_STALE_MS = 10 * 60_000;
 /** Bridge write still in flight: look again shortly. */
 const PENDING_RETRY_MS = 30_000;
 const RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
-const OFFICE_FORMATS = new Set(["docx", "xlsx", "pptx"]);
+/** Formats whose lens can run with no tab open. Every Office family member (a
+ * .docm or .xlsm is as much Word or Excel as a .docx), never Spectra's own package. */
+function outboxCarries(nativeFormat: string | undefined) {
+  return isSyncableNativeFormat(nativeFormat);
+}
 
 type OutboxAction = "materialize" | "reconcile";
 type OutboxCtx = Pick<MutationCtx, "db" | "scheduler">;
@@ -53,7 +58,10 @@ async function localReplica(ctx: Pick<MutationCtx, "db">, workId: Id<"spectraArt
 }
 
 export function outboxRoute(nativeFormat: string) {
-  return nativeFormat === "docx" ? "docx" as const : "office" as const;
+  const family = nativeFormatFamily(nativeFormat);
+  if (family === "docx") return "docx" as const;
+  if (family === "onenote") return "onenote" as const;
+  return "office" as const;
 }
 
 /**
@@ -67,7 +75,7 @@ export async function enqueueNativeOutbox(
   action: OutboxAction,
 ) {
   const local = await localReplica(ctx, workId);
-  if (!local || !OFFICE_FORMATS.has(local.nativeFormat)) return;
+  if (!local || !outboxCarries(local.nativeFormat)) return;
   if (action === "materialize" && local.protectedOriginal) return;
   const now = Date.now();
   const existing = await ctx.db
@@ -139,7 +147,7 @@ export const claim = internalMutation({
       return { state: "debounced" as const };
     }
     const [work, local] = await Promise.all([ctx.db.get(row.workId), localReplica(ctx, row.workId)]);
-    if (!work || work.status === "deleted" || !local || !OFFICE_FORMATS.has(local.nativeFormat)) {
+    if (!work || work.status === "deleted" || !local || !outboxCarries(local.nativeFormat)) {
       await ctx.db.delete(row._id);
       return { state: "dropped" as const };
     }
@@ -189,7 +197,7 @@ export const send = internalAction({
   args: {
     workId: v.id("spectraArtifacts"),
     action: v.union(v.literal("materialize"), v.literal("reconcile")),
-    route: v.union(v.literal("docx"), v.literal("office")),
+    route: v.union(v.literal("docx"), v.literal("office"), v.literal("onenote")),
     clerkId: v.string(),
     generation: v.number(),
   },

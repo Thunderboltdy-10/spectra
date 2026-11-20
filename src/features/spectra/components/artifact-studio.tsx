@@ -198,6 +198,7 @@ import { spectraBus } from "../events";
 import { SharedPeopleButton } from "./share/shared-people";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { StudioViewportContext, withStudioViewportReady } from "./studio-viewport-ready";
+import { isDocxExtension, isOfficeExtension, isSyncableNativeFormat, ownerAppFor } from "../../../../shared/native-formats";
 import {
   presentationObjectText,
   type PresentationObject,
@@ -2824,45 +2825,12 @@ function ArtifactStudioEditor({
     .match(/\.([a-z0-9]+)$/i)?.[1]
     ?.toLowerCase();
   const storedNativeFormat = artifact.nativeFormat?.toLowerCase();
-  const officeFormatNames = new Set([
-    "docx",
-    "docm",
-    "dotx",
-    "dotm",
-    "xlsx",
-    "xlsm",
-    "xltx",
-    "xltm",
-    "xlam",
-    "pptx",
-    "pptm",
-    "potx",
-    "potm",
-    "ppsx",
-    "ppsm",
-    "ppam",
-  ]);
-  const inferredNativeFormat = officeFormatNames.has(titleNativeFormat ?? "")
+  // A title like "Essay.docx" names the format before the replica says so.
+  const inferredNativeFormat = isOfficeExtension(titleNativeFormat)
     ? titleNativeFormat
     : storedNativeFormat;
-  const nativeOfficeDocument = [
-    "docx",
-    "docm",
-    "dotx",
-    "dotm",
-    "xlsx",
-    "xlsm",
-    "xltx",
-    "xltm",
-    "xlam",
-    "pptx",
-    "pptm",
-    "potx",
-    "potm",
-    "ppsx",
-    "ppsm",
-    "ppam",
-  ].includes(inferredNativeFormat ?? "");
+  /** Bound to something an app owns: a Word, Excel or PowerPoint file, or a OneNote page. */
+  const nativeOfficeDocument = isSyncableNativeFormat(inferredNativeFormat);
   const nativePortableArtifact =
     nativeOfficeDocument ||
     [
@@ -2874,19 +2842,22 @@ function ArtifactStudioEditor({
       "presentation",
     ].includes(artifact.blueprintKey);
   const nativeWordDocument =
-    artifact.blueprintKey === "document" &&
-    ["docx", "docm", "dotx", "dotm"].includes(inferredNativeFormat ?? "");
+    artifact.blueprintKey === "document" && isDocxExtension(inferredNativeFormat);
   const nativeOfficeApplication = nativeWordDocument
     ? "Word"
-    : artifact.blueprintKey === "sheets"
-      ? "Excel"
-      : artifact.blueprintKey === "presentation"
-        ? "PowerPoint"
-        : "Office";
+    : ownerAppFor(
+        inferredNativeFormat,
+        artifact.blueprintKey === "sheets"
+          ? "Excel"
+          : artifact.blueprintKey === "presentation"
+            ? "PowerPoint"
+            : "Office",
+      );
   const nativeSync = useArtifactNativeSync({
     artifactId: artifact._id,
     nativeOfficeDocument,
     nativeWordDocument,
+    nativeFormat: inferredNativeFormat,
     nativeOfficeApplication,
     dirty,
     userHasEditedRef,

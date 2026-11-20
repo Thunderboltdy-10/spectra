@@ -9,13 +9,17 @@ import { appendRoomUpdate, appendRoomUpdateArgs, parseGatewayProjection } from "
 import { commitHumanCheckpoint, commitNativeReconciliationVersion } from "./changeGroups";
 import { patchReplica } from "./replicaProjectionBase";
 import { storedFidelityMap } from "../shared/fidelity-map-storage";
+import { nativeFormatFor, nativeSchemaVersionFor, nativeTypeKeyFor } from "../shared/native-formats";
 
-const nativeSchemas = { document: 2, sheets: 4, presentation: 1 } as const;
 function nativeType(format: string | undefined) {
-  if (/^(docx|docm|dotx|dotm)$/.test(format ?? "")) return "document";
-  if (/^(xlsx|xlsm|xltx|xltm|xlam)$/.test(format ?? "")) return "sheets";
-  if (/^(pptx|pptm|potx|potm|ppsx|ppsm|ppam)$/.test(format ?? "")) return "presentation";
-  return null;
+  return nativeTypeKeyFor(format);
+}
+
+/** History label for the version kept just before a native change lands. */
+function nativeCheckpointLabel(format: string | undefined) {
+  const native = nativeFormatFor(format);
+  if (!native) return "Before the file changed";
+  return native.provider === "onenote" ? "Before the OneNote page changed" : `Before the ${native.ownerApp} file changed`;
 }
 
 export const externalReconciliationArgs = {
@@ -172,7 +176,7 @@ export const commit = internalMutation({
     expectedCloudRevision: v.union(v.string(), v.null()),
     expectedCloudPayloadRef: v.union(v.string(), v.null()),
     expectedCloudPayloadHash: v.union(v.string(), v.null()),
-    activation: v.optional(v.object({ typeKey: v.union(v.literal("document"), v.literal("sheets"), v.literal("presentation")),
+    activation: v.optional(v.object({ typeKey: v.union(v.literal("document"), v.literal("sheets"), v.literal("presentation"), v.literal("whiteboard")),
       schemaVersion: v.number() })),
     nativeBasePayloadHash: v.string(),
     beforeProjectionJson: v.string(), beforeProjectionHash: v.string(),
@@ -211,7 +215,7 @@ export const commit = internalMutation({
       if (artifact.blueprintKey !== "resource" || artifact.content != null || artifact.currentVersionId ||
           room.typeKey !== "resource" || room.schemaVersion !== 1 || room.nextSequence !== 1 ||
           room.snapshotSequence !== 0 || update || snapshot ||
-          args.activation.schemaVersion !== nativeSchemas[args.activation.typeKey])
+          args.activation.schemaVersion !== nativeSchemaVersionFor(args.activation.typeKey))
         throw new Error("NATIVE_RECONCILIATION_ACTIVATION_NOT_EMPTY");
     }
     if (input.conflictRegionIds.length) return recordConflict(ctx, actor.accountId, operation, local, cloud, input);
@@ -250,7 +254,7 @@ export const commit = internalMutation({
     // native operation, all in this transaction (no observable partial phase).
     await ctx.db.patch(artifact._id, { ...before, contentHash: args.beforeProjectionHash, liveStateVectorHash: append.baseStateVectorHash });
     await ctx.db.patch(room._id, { lastProjectionSequence: room.nextSequence - 1 });
-    await commitHumanCheckpoint(ctx, artifact._id, "Your artifact before the native file changed", { kind: "pre_native_checkpoint" });
+    await commitHumanCheckpoint(ctx, artifact._id, nativeCheckpointLabel(local.nativeFormat), { kind: "pre_native_checkpoint" });
     const appended = await appendRoomUpdate(ctx, append);
     if (appended.duplicate) throw new Error("EXTERNAL_RECEIPT_MISSING");
     const appendedRow = await ctx.db.query("collaborationUpdates")

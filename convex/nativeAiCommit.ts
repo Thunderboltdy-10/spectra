@@ -17,6 +17,7 @@ import { validateNativeSaveReceipt } from "../shared/native-office-contract";
 import { fitsConvexNesting } from "../shared/convex-nesting.mjs";
 import { unpackOperationInput } from "../shared/operation-content";
 import type { AdmittedAiCommit } from "../src/features/spectra/ai/admitted-ai-update";
+import { NATIVE_FORMATS } from "../shared/native-formats";
 
 /** Authenticated physical head for cold Node preparation. Reading this head
  * never initializes a room or grants permission for a subsequent effect. */
@@ -193,7 +194,7 @@ export const commit = internalMutation({
     const afterProjection = await parseGatewayProjection(ctx, append.projectionJson, append.projectionHash,
       artifact, { accountId: actor.accountId, policyVersion: append.policyVersion });
     if (!beforeProjection || !afterProjection) throw new Error("AI_NATIVE_PROJECTION_REQUIRED");
-    if ((native && ({ docx: "document", xlsx: "sheets", pptx: "presentation" } as const)[native.receipt.format] !== artifact.blueprintKey) ||
+    if ((native && NATIVE_FORMATS[native.receipt.format].typeKey !== artifact.blueprintKey) ||
         beforeProjection.schemaVersion !== artifact.schemaVersion || afterProjection.schemaVersion !== artifact.schemaVersion)
       throw new Error("AI_NATIVE_TYPE_MISMATCH");
     const admission = await assertVerifiedAiArtifactWriteAdmission(ctx, identity);

@@ -7,7 +7,19 @@ import { v } from "convex/values";
  */
 export const nativeSaveReceiptValidator = v.object({
   kind: v.literal("native-office-save"),
-  format: v.union(v.literal("docx"), v.literal("xlsx"), v.literal("pptx")),
+  format: v.union(v.literal("docx"), v.literal("xlsx"), v.literal("pptx"), v.literal("onenote")),
+  mode: v.optional(v.union(v.literal("replace"), v.literal("changeset"))),
+  changeSet: v.optional(v.object({
+    changeSetHash: v.string(),
+    expectedDigest: v.string(),
+    added: v.number(),
+    replaced: v.number(),
+    deleted: v.number(),
+    preservedObjectCount: v.number(),
+    fidelityDowngrades: v.array(v.string()),
+    actualRevision: v.optional(v.string()),
+    confirmedDigest: v.optional(v.string()),
+  })),
   operationId: v.string(),
   artifactId: v.string(),
   basePayloadHash: v.string(),

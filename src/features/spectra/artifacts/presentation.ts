@@ -2,6 +2,7 @@ import { BookOpen, CalendarCheck2, Code2, File, HelpCircle, Image, Table2, Bot, 
 import type { IconName } from "@/components/icons";
 import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "./types";
 import { requireArtifactTypeManifest } from "./registry";
+import { extensionPattern } from "../../../../shared/native-formats";
 
 export type PresentedWorkType = ArtifactTypeKey | "thread_reference" | "resource";
 /** `glyph` is the type's Spectra glyph (ICONS.md); `icon` stays until every page draws glyphs. */
@@ -46,9 +47,10 @@ export const workTypeMeta = Object.freeze({
  */
 const FILE_KINDS: ReadonlyArray<{ pattern: RegExp; presentation: TypePresentation }> = [
   { pattern: /\.pdf$/i, presentation: { ...visuals.resource, label: "PDF" } },
-  { pattern: /\.(docx|docm|dotx|dotm)$/i, presentation: workTypeMeta.document },
-  { pattern: /\.(xlsx|xlsm|xltx|xltm|xlam)$/i, presentation: workTypeMeta.sheets },
-  { pattern: /\.(pptx|pptm|potx|potm|ppsx|ppsm)$/i, presentation: workTypeMeta.presentation },
+  { pattern: extensionPattern(["docx"]), presentation: workTypeMeta.document },
+  { pattern: extensionPattern(["xlsx"]), presentation: workTypeMeta.sheets },
+  { pattern: extensionPattern(["pptx"]), presentation: workTypeMeta.presentation },
+  { pattern: extensionPattern(["onenote"]), presentation: workTypeMeta.whiteboard },
   { pattern: /\.(docx?|odt|rtf|pages)$/i, presentation: { ...visuals.document, label: "Word document" } },
   { pattern: /\.(xlsx?|ods|csv|numbers)$/i, presentation: { ...visuals.sheets, label: "Spreadsheet" } },
   { pattern: /\.(pptx?|odp|key)$/i, presentation: { ...visuals.presentation, label: "Slide deck" } },

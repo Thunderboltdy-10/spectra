@@ -3650,6 +3650,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
+
+[[package]]
 name = "rusqlite"
 version = "0.37.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4288,6 +4294,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "convex",
+ "crc32fast",
  "flate2",
  "futures-util",
  "hex",
@@ -4296,6 +4303,7 @@ dependencies = [
  "notify",
  "rand",
  "reqwest",
+ "roxmltree",
  "rusqlite",
  "serde",
  "serde_json",
@@ -4309,6 +4317,8 @@ dependencies = [
  "trash",
  "uuid",
  "walkdir",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
  "windows-sys 0.61.2",
  "yrs",
 ]

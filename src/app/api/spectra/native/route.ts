@@ -13,6 +13,7 @@ import { bindDocxProjectionSource, compactDocxProjectionForStorage, documentCont
 import { docxStyleCatalogueSchema } from "@/features/spectra/lenses/projection-contracts";
 import { resolveArtifactAssetBytes } from "@/features/spectra/lenses/asset-resolver-server";
 import { storedFidelityMap } from "../../../../../shared/fidelity-map-storage";
+import { NATIVE_MEDIA_TYPES } from "../../../../../shared/native-formats";
 
 export const runtime = "nodejs";
 
@@ -34,25 +35,7 @@ const materializeSchema = z.object({
   folderPath: z.array(z.string().trim().min(1).max(180)).max(12).optional(),
 });
 
-const mediaTypes: Record<string, string> = {
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  docm: "application/vnd.ms-word.document.macroEnabled.12",
-  dotx: "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
-  dotm: "application/vnd.ms-word.template.macroEnabled.12",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12",
-  xltx: "application/vnd.openxmlformats-officedocument.spreadsheetml.template",
-  xltm: "application/vnd.ms-excel.template.macroEnabled.12",
-  xlam: "application/vnd.ms-excel.addin.macroEnabled.12",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  pptm: "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
-  potx: "application/vnd.openxmlformats-officedocument.presentationml.template",
-  potm: "application/vnd.ms-powerpoint.template.macroEnabled.12",
-  ppsx: "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
-  ppsm: "application/vnd.ms-powerpoint.slideshow.macroEnabled.12",
-  ppam: "application/vnd.ms-powerpoint.addin.macroEnabled.12",
-  "spectra-pkg": "application/vnd.spectra.package+zip",
-};
+const mediaTypes: Record<string, string> = { ...NATIVE_MEDIA_TYPES };
 
 function artifactId(value: string) { return value as Id<"spectraArtifacts">; }
 function safeBaseName(value: string) {

@@ -12,6 +12,7 @@ import { validateIntakeAttestation, vIntakeAttestation } from "./intakeAttestati
 import type { IntakeAttestation } from "../shared/intake-attestation";
 import { MAX_IMPORT_ORIGINAL_BYTES, MAX_PERSISTED_CONTENT_BYTES } from "../shared/intake-limits";
 import { normalizeMediaType, normalizeSha256, verifyContentSignature } from "../shared/intake-integrity";
+import { isOfficeExtension } from "../shared/native-formats";
 
 const fidelityLevel = v.union(
   v.literal("exact"),
@@ -460,7 +461,7 @@ export const nativeOriginal = query({
   handler:async(ctx,args) => {
     await requireArtifactCapability(ctx,args.artifactId,"modify");
     const jobs = await ctx.db.query("artifactImportJobs").withIndex("by_artifact",q=>q.eq("artifactId",args.artifactId)).order("desc").take(50);
-    const job = jobs.find(row => row.status === "imported" && row.originalStorageId && row.artifactVersionId && /^(docx|xlsx|xlsm|xltx|xltm|xlam|pptx|pptm|potx|potm|ppsx|ppsm|ppam)$/.test(row.format));
+    const job = jobs.find(row => row.status === "imported" && row.originalStorageId && row.artifactVersionId && isOfficeExtension(row.format));
     if (!job?.originalStorageId || !job.artifactVersionId) return null;
     const version = await ctx.db.get(job.artifactVersionId);
     if (!version || version.artifactId !== args.artifactId) return null;

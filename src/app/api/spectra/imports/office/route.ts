@@ -12,20 +12,13 @@ import {
 import { bindDocxProjectionSource } from "@/features/spectra/lenses/document-projection";
 import { encodeArtifactContentForStorage } from "../../../../../../shared/sheet-cells";
 import { createHash } from "node:crypto";
+import { isOfficeExtension, isPresentationExtension, isSpreadsheetExtension } from "../../../../../../shared/native-formats";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const spreadsheetFormats = new Set(["xlsx", "xlsm", "xltx", "xltm", "xlam"]);
-const presentationFormats = new Set([
-  "pptx",
-  "pptm",
-  "potx",
-  "potm",
-  "ppsx",
-  "ppsm",
-  "ppam",
-]);
+const spreadsheetFormats = { has: isSpreadsheetExtension };
+const presentationFormats = { has: isPresentationExtension };
 
 function fidelityReportFromMap(
   entries: Array<{
@@ -66,7 +59,7 @@ export async function POST(request: Request) {
     if (!(file instanceof File))
       return NextResponse.json({ error: "IMPORT_FILE_REQUIRED" }, { status: 400 });
     const format = file.name.split(".").pop()?.toLowerCase() ?? "";
-    if (format !== "docx" && !spreadsheetFormats.has(format) && !presentationFormats.has(format))
+    if (!isOfficeExtension(format))
       return NextResponse.json({ error: "IMPORT_OFFICE_FORMAT_UNSUPPORTED" }, { status: 400 });
     const artifactId = form.get("artifactId");
     if (typeof artifactId !== "string" || !artifactId)

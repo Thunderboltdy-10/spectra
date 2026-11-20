@@ -13,6 +13,7 @@ import { canonicalArtifactWriteContent, resolveArtifactWriteInput } from "../src
 import { isArtifactTypeKey } from "../src/features/spectra/artifacts/registry";
 import { computeEffectivePolicy } from "./syncPolicy";
 import type { PermissionCategory } from "../src/features/spectra/settings/schema/ai-permissions";
+import { isSyncableNativeFormat } from "../shared/native-formats";
 import {
   artifactOperationDigest, artifactOutput, artifactScopeDigest, artifactSourceIdentity,
   artifactWriteReceipt, currentArtifactApprovalScope, approvalSemanticDigest, type ArtifactWriteScope,
@@ -96,7 +97,7 @@ export const commitPreparation = internalMutation({
       const artifact = (await ctx.db.get(artifactId))!;
       if (scope.sourceContentIdentity !== await artifactSourceIdentity(artifact)) throw new Error("AI_ARTIFACT_PREPARATION_CHANGED");
       const categories: PermissionCategory[] = scope.kind === "archive" || scope.kind === "full_content_delete" ? ["permanent_delete"] : [];
-      if (operation.type === "artifact.update" && ["docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlam", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam"].includes(artifact.nativeFormat ?? "")) {
+      if (operation.type === "artifact.update" && isSyncableNativeFormat(artifact.nativeFormat)) {
         const replica = await ctx.db.query("workReplicas").withIndex("by_work_kind", q => q.eq("workId", artifactId).eq("kind", "local"))
           .filter(q => q.and(q.eq(q.field("accountId"), actor.accountId), q.neq(q.field("state"), "unavailable"))).first();
         if (replica) {

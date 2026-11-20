@@ -13,6 +13,7 @@ import { nativeAiCandidateValidator, nativeAiSourceValidator } from "./nativeAiC
 import { admittedUpdateDescriptor, applyNativeAdmissionEffect, attestNativeVersionOwnership, verifyNativeAdmissionCandidate,
   type VerifiedNativeAdmission } from "./nativeAiCommit";
 import { nativeAiUpdateIdentity } from "../shared/native-ai-commit";
+import { isOfficeExtension } from "../shared/native-formats";
 
 type ReadCtx = QueryCtx | MutationCtx;
 const requestValidator = v.object({
@@ -94,7 +95,7 @@ async function restoreState(ctx: ReadCtx, request: RestoreRequest, artifact: Doc
   const replicas = await ctx.db.query("workReplicas").withIndex("by_work", q => q.eq("workId", artifact._id)).take(51);
   if (replicas.length > 50) throw new Error("ARTIFACT_RESTORE_NATIVE_BASE_LIMIT");
   const nativeSource = await retainedNativeSource(ctx, version, source);
-  const office = (format: string | undefined) => /^(docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|xlam|pptx|pptm|potx|potm|ppsx|ppsm|ppam)$/.test(format ?? "");
+  const office = (format: string | undefined) => isOfficeExtension(format);
   const nativeRequired = Boolean(nativeSource || office(artifact.nativeFormat) || replicas.some(replica => office(replica.nativeFormat)));
   const whole = !request.regionIds?.length || request.regionIds.includes("artifact:structure");
   if (nativeRequired && whole && !nativeSource) throw new Error("ARTIFACT_RESTORE_NATIVE_SOURCE_UNAVAILABLE");

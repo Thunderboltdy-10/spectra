@@ -65,6 +65,7 @@ import { normalizePresentationContent, type PresentationContent } from "@/featur
 import { refreshPresentationLinkedCharts } from "@/features/spectra/presentation/linked-chart";
 import type { SpectraArtifact } from "@/features/spectra/data/api";
 import { encodeArtifactContentForStorage } from "../../../../../../shared/sheet-cells";
+import { isSpreadsheetExtension } from "../../../../../../shared/native-formats";
 
 export const runtime = "nodejs";
 
@@ -95,7 +96,7 @@ type WorkTruth = {
 type ArtifactTruth = Pick<SpectraArtifact, "content" | "status" | "blueprintKey" | "currentVersionId">;
 type OfficeProjection = XlsxProjection | PptxProjection;
 
-const spreadsheetFormats = new Set(["xlsx", "xlsm", "xltx", "xltm", "xlam"]);
+const spreadsheetFormats = { has: isSpreadsheetExtension };
 
 function id(value: string) {
   return value as Id<"spectraArtifacts">;

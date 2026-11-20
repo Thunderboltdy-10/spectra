@@ -22,22 +22,10 @@ import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { FileViewer, type ViewedFile } from "../files/file-viewer";
 import { fileViewKind, type OfficeViewKind } from "../files/file-kind";
 import { OfficeGhost } from "../files/office-ghost";
+import { isDocxExtension, isPresentationExtension, isSpreadsheetExtension, lensRouteFor } from "../../../../shared/native-formats";
 
-const DOCUMENT_LENS = new Set(["docx", "docm", "dotx", "dotm"]);
-const OFFICE_LENS = new Set([
-  "xlsx",
-  "xlsm",
-  "xltx",
-  "xltm",
-  "xlam",
-  "pptx",
-  "pptm",
-  "potx",
-  "potm",
-  "ppsx",
-  "ppsm",
-  "ppam",
-]);
+const DOCUMENT_LENS = { has: isDocxExtension };
+const OFFICE_LENS = { has: (format: string) => isSpreadsheetExtension(format) || isPresentationExtension(format) };
 
 export function ResourceSurface({
   artifact,
@@ -133,9 +121,7 @@ export function ResourceSurface({
     setOpening(true);
     setOpenError(undefined);
     try {
-      const endpoint = DOCUMENT_LENS.has(format)
-        ? "/api/spectra/lenses/docx"
-        : "/api/spectra/lenses/office";
+      const endpoint = lensRouteFor(format) ?? "/api/spectra/lenses/office";
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -227,7 +213,7 @@ export function ResourceSurface({
   // An Office file with a kept copy is on its way to being a work of its own: it
   // shows the ghost of that work, not a file page that flips a moment later.
   if (lens && !openError && (becoming || opening || truth === undefined || hasPayload)) {
-    const nativeKind: OfficeViewKind = DOCUMENT_LENS.has(format) ? "document" : format.startsWith("x") ? "sheet" : "slides";
+    const nativeKind: OfficeViewKind = DOCUMENT_LENS.has(format) ? "document" : isSpreadsheetExtension(format) ? "sheet" : "slides";
     return (
       <section className="resource-surface" aria-label={artifact.title}>
         <OfficeGhost kind={nativeKind} filename={artifact.title} />
@@ -268,7 +254,7 @@ export function ResourceSurface({
           {DOCUMENT_LENS.has(format)
             ? "Open it as a Spectra document to edit it. Anything Spectra cannot edit stays in the original file."
             : OFFICE_LENS.has(format)
-              ? `Open it as Spectra ${["xlsx", "xlsm", "xltx", "xltm", "xlam"].includes(format) ? "Sheets" : "Slides"} to edit it. Anything Spectra cannot edit stays in the original file.`
+              ? `Open it as Spectra ${isSpreadsheetExtension(format) ? "Sheets" : "Slides"} to edit it. Anything Spectra cannot edit stays in the original file.`
               : legacy
                 ? "This is an older Office format. Download it to open in its own app, or save it as .docx, .pptx or .xlsx and Spectra opens it here."
                 : viewable

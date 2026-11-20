@@ -150,8 +150,59 @@ fully downloaded. The earlier figure "100 of 167" included 8 read-only recycle-b
 unit stays the page (01 D2, D19). Read-only handling is treated as a main feature, with "Copy to
 my section" behind S-15 (01 D16). A board of 18 pages is well inside every budget.
 
-## Run 3 · to be done by the implementing agent (Phase 0)
+## Run 3 · implementation, 20 November 2026
 
-Use a **scratch notebook** created for the purpose for every write test. Pablo's real notebooks
-(for example the maths and English ones) are for read-side testing and for the final supervised
-write tests in 11 §6 only. Record each remaining spike here in the same format.
+Rust Bridge code (`bridge-core/src/onenote`), not PowerShell. Read-side checks ran on the real
+notebooks and printed counts only (`examples/onenote_probe.rs`). Every write ran in a scratch
+notebook, "Spectra Test", created for it (`examples/onenote_scratch.rs`). Nothing from a personal
+notebook was written, logged or kept.
+
+### Calling through the vtable (S-1 done)
+
+- `IApplication` was read from the installed type library ({0EA692EE-…} 1.1;
+  `examples/onenote_typelib.rs`). It is dual, so its own methods start at slot 7:
+  GetHierarchy 7, UpdateHierarchy 8, OpenHierarchy 9, DeleteHierarchy 10, CreateNewPage 11,
+  GetPageContent 14, UpdatePageContent 15, GetBinaryPageContent 16, DeletePageContent 17,
+  NavigateTo 18, GetHyperlinkToObject 22, SyncHierarchy 28.
+- **Pitfall found:** `windows::core::BSTR::as_ptr()` returns a pointer to a static `0u16` for
+  an empty string. That is not a BSTR. The typelib marshaller reads the length prefix in front
+  of it and the process crashes. Pass the BSTR's own pointer, which is null when empty (`raw()` in
+  `com.rs`).
+- Connecting to an already running OneNote takes 9 ms. Starting it took 643 ms.
+
+### Reading
+
+| Measure | Value |
+| --- | --- |
+| `GetHierarchy("", hsPages)` | 222–459 ms, 740 K chars, 8 notebooks, 137 live sections (93 read-only, 2 not fully downloaded), 2,740 live pages, 1,036 families |
+| Newest family (6 pages, 10 outlines, 22 images) | 155–244 ms to export; package 39.7 KB |
+| Same family exported twice | **byte-identical package** (determinism holds) |
+| 40 most recently modified pages | 37 hold binaries: 5,228 callback ids, of which 5,072 are ink |
+| One `GetBinaryPageContent` | about 7.5 ms (5,228 calls in 39 s) |
+
+- **Ink is fetched by callback id, not inline** on these pages: every `InkDrawing` carries
+  `one:CallbackID`. A page of 267 strokes therefore costs about 2 s on first export. The
+  callback cache is what makes re-exports cheap, so it is required, not an optimisation.
+- **S-11 answered:** images return `0x8004200F` (hrBinaryObjectDoesNotExist) for every image
+  tested (146), before and after `SyncHierarchy(pageId)`. Their bytes are not on this computer
+  until OneNote shows the page. The export keeps the object (size, OCR text) with
+  `<spectra:Blob unavailable="true" code="not-downloaded"/>` and marks the package incomplete.
+  10 callback ids returned "object does not exist".
+- **Consequence for writes:** an incomplete package does not block writes. A change set never
+  carries an object it did not change, OneNote replaces only the objects in it, and the Bridge
+  refuses a step that references bytes it was not given. Refusing writes on incomplete pages
+  would block almost every page with an image.
+
+### Writing (scratch notebook)
+
+| Check | Result |
+| --- | --- |
+| `CreateNewPage` + `UpdatePageContent` with no guard | OK |
+| Guard = `lastModifiedTime` as a **UTC** OLE date | OK |
+| Guard = the same time in local time (UTC+1 here) | `0x80042010` |
+| Guard one hour stale | `0x80042010` |
+| New page moved after another page as a sub-page through one `UpdateHierarchy` of the section's page list (S-14, reorder + level) | OK: the page lands right after it at level 2 |
+| `DeleteHierarchy(pageId, 0, false)` | OK, page goes to the recycle bin |
+
+So the guard is UTC (`apply::Guard::Utc`), and `reorder`, `level` and positioned `create` are
+available.

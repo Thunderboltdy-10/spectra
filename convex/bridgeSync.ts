@@ -38,6 +38,7 @@ import { normalizeSha256 } from "../shared/intake-integrity";
 import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
 import { platformStopped } from "./platformControls";
 import { deleteReplica, patchReplica, readProjectionBase } from "./replicaProjectionBase";
+import { carriesNativePayload, isSyncableNativeFormat } from "../shared/native-formats";
 
 type WriteCompletionState = "pending" | "verified" | "failed" | "conflicted";
 
@@ -760,8 +761,8 @@ export const reportMissingResources = mutation({
   },
 });
 
-const OFFICE_FORMATS = new Set(["docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlam", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam", "spectra-pkg"]);
-const isOfficeFormat = (format: string) => OFFICE_FORMATS.has(format.toLowerCase());
+/** A format Spectra keeps in sync (an app's format, or Spectra's own package). */
+const isOfficeFormat = (format: string) => carriesNativePayload(format);
 const formatOfPath = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
 
 /**
@@ -1148,7 +1149,7 @@ async function discoverResourceForMount(
         replicaId: existingReplica._id,
         revision: existingReplica.revision,
         payloadHash: existingReplica.contentHash,
-        needsPayload: nativePayloadAllowed && ["docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlam", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam", "spectra-pkg"].includes(input.nativeFormat) &&
+        needsPayload: nativePayloadAllowed && carriesNativePayload(input.nativeFormat) &&
           (!existingReplica.payloadRef || input.contentHash !== existingReplica.contentHash),
       };
     }
@@ -1248,7 +1249,7 @@ async function discoverResourceForMount(
       replicaId,
       revision: input.contentHash ?? `discovered:${input.localResourceId}`,
       payloadHash: undefined,
-      needsPayload: mountPolicy.cloudContent === "full" && ["docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlam", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam", "spectra-pkg"].includes(input.nativeFormat),
+      needsPayload: mountPolicy.cloudContent === "full" && carriesNativePayload(input.nativeFormat),
     };
 }
 
@@ -2508,7 +2509,7 @@ export const migrateCloudReplicaPage = mutation({
       missing += 1;
       if (!args.dryRun) {
         const now = Date.now();
-        const linked = work.resourceClass === "resource" || ["docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlam", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam"].includes(work.nativeFormat ?? "");
+        const linked = work.resourceClass === "resource" || isSyncableNativeFormat(work.nativeFormat);
         const revision = linked ? `missing:${work._id}` : work.contentHash ?? String(work.currentVersionId ?? work._id);
         const replicaId = await ctx.db.insert("workReplicas", { accountId: actor.accountId, workId: work._id, kind: "cloud", nativeFormat: work.nativeFormat ?? "spectra-native", revision, contentHash: linked ? undefined : work.contentHash, state: linked ? "error" : "current", lastVerifiedAt: linked ? undefined : now, errorCode: linked ? "replica-payload-missing" : undefined, errorAt: linked ? now : undefined, updatedAt: now });
         const idempotencyKey = await deriveSyncIdempotencyKey({ workId: String(work._id), target: "cloud", baseRevision: revision, targetRevision: revision, direction: "migration" });

@@ -47,6 +47,7 @@ import {
 import { platformStopped } from "./platformControls";
 import { deleteReplica, insertReplica, moveInlineBase, patchReplica, readProjectionBase } from "./replicaProjectionBase";
 import { storedFidelityMap } from "../shared/fidelity-map-storage";
+import { isSyncableNativeFormat } from "../shared/native-formats";
 
 const strategyPreset = v.union(v.literal("spectra"), v.literal("device"), v.literal("both"), v.literal("linked"));
 
@@ -826,8 +827,8 @@ export const activateLens = mutation({
     const input = z.object({
       payloadHash: z.string().regex(/^[a-f0-9]{64}$/),
       semanticDigest: z.string().regex(/^[a-f0-9]{64}$/),
-      nativeFormat: z.enum(["docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlam", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam"]),
-      blueprintKey: z.enum(["document", "sheets", "presentation"]).optional(),
+      nativeFormat: z.string().refine(isSyncableNativeFormat, "NATIVE_FORMAT_UNSUPPORTED"),
+      blueprintKey: z.enum(["document", "sheets", "presentation", "whiteboard"]).optional(),
       textIndex: z.string().max(200_000).optional(),
     }).parse(args);
     await requireArtifactCapabilityByAuthority(ctx, actor, args.workId, "modify");
@@ -1932,10 +1933,6 @@ export const sweepReplicaTruth = internalMutation({
   },
 });
 
-const OFFICE_NATIVE_FORMATS = new Set([
-  "docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlam",
-  "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam",
-]);
 
 async function reconcileWorkReplicaTruth(
   ctx: MutationCtx,
@@ -1951,7 +1948,7 @@ async function reconcileWorkReplicaTruth(
   const now = Date.now();
   const clouds = replicas.filter((replica) => replica.kind === "cloud").sort((left, right) => right.updatedAt - left.updatedAt);
   const locals = replicas.filter((replica) => replica.kind === "local");
-  const linked = locals.length > 0 || OFFICE_NATIVE_FORMATS.has(work.nativeFormat ?? "") || work.resourceClass === "resource";
+  const linked = locals.length > 0 || isSyncableNativeFormat(work.nativeFormat) || work.resourceClass === "resource";
   let repaired = 0;
   let conflicts = 0;
   let cloud: Doc<"workReplicas"> | undefined = clouds[0];

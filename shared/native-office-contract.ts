@@ -1,4 +1,8 @@
+import { nativeFormatFamily, type NativeFormatKey } from "./native-formats";
+
 export type NativeOfficeFormat = "docx" | "xlsx" | "pptx";
+/** Any native format a receipt can be about. */
+export type NativeFormat = NativeFormatKey;
 export type NativeSaveState = "pending" | "applied" | "unchanged" | "cloud_saved" | "conflicted" | "failed";
 
 export type NativeSaveTarget = {
@@ -8,7 +12,10 @@ export type NativeSaveTarget = {
 
 export type NativeSaveReceipt = {
   kind: "native-office-save";
-  format: NativeOfficeFormat;
+  format: NativeFormat;
+  /** Change-set writes (OneNote): the app applies a delta and Spectra reads the result back. */
+  mode?: "replace" | "changeset";
+  changeSet?: NativeChangeSetSummary;
   operationId: string;
   artifactId: string;
   basePayloadHash: string;
@@ -25,6 +32,19 @@ export type NativeSaveReceipt = {
   state: NativeSaveState;
   acknowledgedAt?: number;
   errorCode?: string;
+};
+
+export type NativeChangeSetSummary = {
+  changeSetHash: string;
+  expectedDigest: string;
+  added: number;
+  replaced: number;
+  deleted: number;
+  preservedObjectCount: number;
+  fidelityDowngrades: string[];
+  /** Set by confirm: the revision OneNote produced and the digest read back from it. */
+  actualRevision?: string;
+  confirmedDigest?: string;
 };
 
 export type NativeReceiptExpectation = {
@@ -52,11 +72,7 @@ function sameStringArray(left: string[], right: string[]) {
 }
 
 function formatFamily(value: string) {
-  const format = value.toLowerCase();
-  if (["docx", "docm", "dotx", "dotm"].includes(format)) return "docx";
-  if (["xlsx", "xlsm", "xltx", "xltm", "xlam"].includes(format)) return "xlsx";
-  if (["pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "ppam"].includes(format)) return "pptx";
-  return format;
+  return nativeFormatFamily(value);
 }
 
 /**
@@ -70,8 +86,18 @@ export function validateNativeSaveReceipt(
 ): NativeSaveReceipt {
   if (!isRecord(value) || value.kind !== "native-office-save")
     throw new Error("NATIVE_RECEIPT_INVALID");
-  if (!["docx", "xlsx", "pptx"].includes(String(value.format)))
+  if (!["docx", "xlsx", "pptx", "onenote"].includes(String(value.format)))
     throw new Error("NATIVE_RECEIPT_FORMAT_INVALID");
+  if (value.mode !== undefined && value.mode !== "replace" && value.mode !== "changeset")
+    throw new Error("NATIVE_RECEIPT_MODE_INVALID");
+  if (value.mode === "changeset") {
+    const set = value.changeSet;
+    if (!isRecord(set) || typeof set.changeSetHash !== "string" || !SHA256.test(set.changeSetHash) ||
+        typeof set.expectedDigest !== "string" || !SHA256.test(set.expectedDigest) ||
+        ![set.added, set.replaced, set.deleted, set.preservedObjectCount].every((count) => typeof count === "number" && count >= 0) ||
+        !isStringArray(set.fidelityDowngrades))
+      throw new Error("NATIVE_RECEIPT_CHANGESET_INVALID");
+  }
   if (value.artifactId !== expected.artifactId || value.baseRevision !== expected.baseRevision)
     throw new Error("NATIVE_RECEIPT_OWNERSHIP_MISMATCH");
   if (value.resultPayloadHash !== expected.resultPayloadHash || value.resultRevision !== expected.targetRevision)

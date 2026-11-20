@@ -30,6 +30,8 @@
     "test:p8-foundation": "vitest run scripts/final-verification/foundation.test.mjs scripts/reformation-evidence.test.mjs",
     "inventory:spectra": "node scripts/generate-spectra-inventory.mjs --write .spectra-local/reports/baseline-inventory.json",
     "check:architecture": "node scripts/check-spectra-architecture.mjs",
+    "check:native-formats": "tsx scripts/generate-native-formats.ts --check",
+    "native-formats:generate": "tsx scripts/generate-native-formats.ts",
     "check:copy": "node scripts/check-user-facing-copy.mjs",
     "check:design-tokens": "node scripts/check-design-tokens.mjs",
     "check:capabilities": "tsx scripts/check-capability-ir.ts",

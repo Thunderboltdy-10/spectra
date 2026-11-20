@@ -1669,42 +1669,11 @@ fn native_format(path: &std::path::Path) -> String {
 }
 
 fn carries_native_payload(format: &str) -> bool {
-    [
-        "docx",
-        "docm",
-        "dotx",
-        "dotm",
-        "xlsx",
-        "xlsm",
-        "xltx",
-        "xltm",
-        "xlam",
-        "pptx",
-        "pptm",
-        "potx",
-        "potm",
-        "ppsx",
-        "ppsm",
-        "ppam",
-        "spectra-pkg",
-    ]
-    .contains(&format)
+    bridge_core::native_formats::carries_native_payload(format)
 }
 
 fn media_type(format: &str) -> &'static str {
-    match format {
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "docm" | "dotm" => "application/vnd.ms-word.document.macroEnabled.12",
-        "dotx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
-        "xlsx" | "xltx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "xlsm" | "xltm" | "xlam" => "application/vnd.ms-excel.sheet.macroEnabled.12",
-        "pptm" | "potm" | "ppsm" | "ppam" => {
-            "application/vnd.ms-powerpoint.presentation.macroEnabled.12"
-        }
-        "potx" => "application/vnd.openxmlformats-officedocument.presentationml.template",
-        "spectra-pkg" => "application/vnd.spectra.package+zip",
-        _ => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    }
+    bridge_core::native_formats::media_type(format)
 }
 
 fn derived_change_key(

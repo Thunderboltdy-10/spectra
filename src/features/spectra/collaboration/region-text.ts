@@ -11,10 +11,24 @@ const TEXT_KEYS = new Set([
 ]);
 const IDENTIFIER = /^[a-z0-9_-]{16,}$/i;
 
+/**
+ * Words as they read, not as they are stored: board and note text is
+ * Markdown with run styles, so pictures, tags and markers are dropped.
+ */
+export function plainWords(value: string) {
+  return value
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/<\/?(?:span|u|mark|sub|sup|br)\b[^>]*>/gi, "")
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)/gm, "")
+    .replace(/(\*\*|__|~~|`)(?=\S)([^]*?\S)\1/g, "$2")
+    .replace(/(^|[^*\w])[*_](?=\S)([^*_\n]*?\S)[*_](?![*\w])/g, "$1$2");
+}
+
 function leaves(value: unknown, textual: boolean, out: string[], budget: { left: number }) {
   if (budget.left <= 0) return;
   if (typeof value === "string") {
-    const text = value.trim();
+    const text = plainWords(value).trim();
     if (textual && text && !IDENTIFIER.test(text)) {
       out.push(text.slice(0, budget.left));
       budget.left -= text.length;

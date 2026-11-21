@@ -943,6 +943,28 @@ body {
   cursor: crosshair;
 }
 
+.whiteboard-canvas[data-tool="lasso"],
+.whiteboard-canvas[data-tool="lasso"] .whiteboard-node:not([data-selected="true"]) {
+  cursor: crosshair;
+}
+
+/* The loop being drawn: a light wash with a moving dashed edge, so it reads
+   as a selection on paper, printouts and dark boards alike. */
+.whiteboard-lasso {
+  fill: color-mix(in srgb, var(--brand-primary) 8%, transparent);
+  stroke: var(--brand-primary);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  stroke-linejoin: round;
+  animation: whiteboard-lasso-ants 0.6s linear infinite;
+}
+@keyframes whiteboard-lasso-ants {
+  to { stroke-dashoffset: -9; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .whiteboard-lasso { animation: none; }
+}
+
 .whiteboard-canvas[data-tool="text"],
 .whiteboard-canvas[data-tool="note"],
 .whiteboard-canvas[data-tool="shape"],
@@ -987,11 +1009,11 @@ body {
 }
 /* On a dark board, screen keeps highlights visible and inversion lifts dark
    pen strokes. A printout keeps the original ink and paper colours. */
-.dark .whiteboard-node:not([data-on-paper]) .whiteboard-ink path[data-tool="highlighter"],
+.dark .whiteboard-node .whiteboard-ink path[data-tool="highlighter"]:not([data-on-paper]),
 .dark .whiteboard-ink-live:not([data-on-paper]) path[data-tool="highlighter"] {
   mix-blend-mode: screen;
 }
-.dark .whiteboard-node:not([data-on-paper]) .whiteboard-ink path[data-dark-ink],
+.dark .whiteboard-node .whiteboard-ink path[data-dark-ink]:not([data-on-paper]),
 .dark .whiteboard-ink-live:not([data-on-paper]) path[data-dark-ink],
 .dark .whiteboard-ink-colors button[data-dark-ink]::after {
   filter: invert(1);
@@ -1012,7 +1034,7 @@ body {
 }
 /* A drawing is picked by its strokes, not the empty box around them. */
 .whiteboard-node[data-type="drawing"] .whiteboard-ink path {
-  pointer-events: stroke;
+  pointer-events: visiblePainted;
 }
 .whiteboard-node[data-type="drawing"][data-selected="true"] {
   border-color: var(--brand-primary) !important;
@@ -1339,6 +1361,23 @@ body {
   opacity: 0.7;
 }
 
+/* Several picked objects: one frame around them all, with corners that
+   resize them together. The frame itself lets presses through to them. */
+.whiteboard-group-frame {
+  position: absolute;
+  z-index: 100000;
+  pointer-events: none;
+  outline: calc(1px / var(--board-zoom, 1)) dashed color-mix(in oklab, var(--brand-primary) 70%, transparent);
+  outline-offset: calc(6px / var(--board-zoom, 1));
+}
+.whiteboard-group-frame .whiteboard-node-handle {
+  pointer-events: auto;
+  margin: calc(-6px / var(--board-zoom, 1));
+}
+.whiteboard-canvas[data-moving] .whiteboard-group-frame {
+  opacity: 0;
+}
+
 /* Eight handles on the one picked object. They keep their size on screen
    whatever the zoom; the edge ones sit as short bars along their side. */
 .whiteboard-node-handle {
@@ -1528,6 +1567,75 @@ body {
 .whiteboard-embed-node[data-unavailable="true"] {
   background: #f5f5f2;
   color: #8a918d;
+}
+
+/* An empty page says where to start. It sits like a margin note on the
+   paper, out of the pointer's way except for its three tools. */
+.whiteboard-invite {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  z-index: 4;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  transform: translate(-50%, -50%);
+  color: var(--text-secondary);
+  text-align: center;
+  pointer-events: none;
+}
+.whiteboard-invite p {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-display, inherit);
+  font-size: 1.125rem;
+  letter-spacing: -0.01em;
+}
+.whiteboard-invite > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.whiteboard-invite button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 8px 0 11px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  pointer-events: auto;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.whiteboard-invite button:hover,
+.whiteboard-invite button[aria-pressed="true"] {
+  border-color: color-mix(in oklab, var(--brand-primary) 55%, var(--border-default));
+  background: var(--brand-wash);
+}
+.whiteboard-invite button:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+.whiteboard-invite button svg {
+  width: 15px;
+  height: 15px;
+}
+.whiteboard-invite kbd {
+  min-width: 18px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 0.75rem;
+}
+.whiteboard-invite small {
+  font-size: 0.8125rem;
 }
 
 .whiteboard-readonly-note {

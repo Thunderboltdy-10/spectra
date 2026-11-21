@@ -1,6 +1,6 @@
 "use client";
-import { memo, useMemo, type CSSProperties } from "react";
-import { inkContent, inkScale, strokePath, strokePoints, type InkTool } from "./ink";
+import { memo, useMemo, type CSSProperties, type Ref } from "react";
+import { inkContent, inkScale, pressureOutline, strokePath, strokePoints, type InkTool } from "./ink";
 
 /** How see-through a highlighter is: the words under it stay readable. */
 export const HIGHLIGHTER_OPACITY = 0.45;
@@ -38,28 +38,68 @@ export function drawingsOnPictures(nodes: readonly Box[]) {
   return onPaper;
 }
 
+/**
+ * The pictures under each drawing that overlaps one, in the drawing's own
+ * coordinates (as "x y w h;…"), so each stroke can tell whether it was
+ * written on the printout or beside it.
+ */
+export function paperUnderInk(nodes: readonly Box[]) {
+  const pictures = nodes.filter((node) => node.type === "image");
+  const out = new Map<string, string>();
+  if (!pictures.length) return out;
+  for (const node of nodes) {
+    if (node.type !== "drawing") continue;
+    const rects: string[] = [];
+    for (const picture of pictures) {
+      if (picture.x > node.x + node.width || picture.y > node.y + node.height || picture.x + picture.width < node.x || picture.y + picture.height < node.y) continue;
+      rects.push([picture.x - node.x, picture.y - node.y, picture.width, picture.height].map((value) => Math.round(value)).join(" "));
+    }
+    if (rects.length) out.set(node.id, rects.join(";"));
+  }
+  return out;
+}
+
 /** A drawing node's ink, drawn at the node's size. */
-export const InkDrawing = memo(function InkDrawing({ content, width, height, label }: {
+export const InkDrawing = memo(function InkDrawing({ content, width, height, label, paper }: {
   content: unknown;
   width: number;
   height: number;
   label?: string;
+  /** Pictures under the drawing, from `paperUnderInk`. */
+  paper?: string;
 }) {
   const paths = useMemo(() => {
+    const rects = paper ? paper.split(";").map((rect) => rect.split(" ").map(Number) as [number, number, number, number]) : [];
     const ink = inkContent(content);
     const sx = width / ink.box[0], sy = height / ink.box[1];
     const scale = inkScale({ width, height }, ink.box);
     return ink.strokes.map((stroke) => {
       const points = strokePoints(stroke);
+      const xs = points.x.map((value) => value * sx), ys = points.y.map((value) => value * sy);
+      const width = Math.max(0.5, stroke.width * scale);
+      // Pen strokes written with pressure keep its thick and thin.
+      const outline = stroke.tool === "pen" && points.pressure ? pressureOutline(xs, ys, points.pressure, width) : undefined;
+      let onPaper = false;
+      if (rects.length) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let index = 0; index < xs.length; index += 1) {
+          minX = Math.min(minX, xs[index]!); maxX = Math.max(maxX, xs[index]!);
+          minY = Math.min(minY, ys[index]!); maxY = Math.max(maxY, ys[index]!);
+        }
+        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+        onPaper = rects.some(([x, y, w, h]) => cx >= x && cx <= x + w && cy >= y && cy <= y + h);
+      }
       return {
         id: stroke.id,
-        d: strokePath(points.x.map((value) => value * sx), points.y.map((value) => value * sy)),
+        onPaper,
+        d: outline ?? strokePath(xs, ys),
+        filled: Boolean(outline),
         tool: stroke.tool,
         color: stroke.color,
-        width: Math.max(0.5, stroke.width * scale),
+        width,
       };
     });
-  }, [content, width, height]);
+  }, [content, width, height, paper]);
   // Highlighter first, so pen strokes stay crisp on top of it.
   const ordered = [...paths.filter((path) => path.tool === "highlighter"), ...paths.filter((path) => path.tool === "pen")];
   return (
@@ -71,9 +111,11 @@ export const InkDrawing = memo(function InkDrawing({ content, width, height, lab
           // A unit length lets a stroke the assistant writes draw itself in.
           pathLength={1}
           style={{ "--stroke-index": Math.min(index, 24) } as CSSProperties}
-          stroke={path.color}
-          strokeWidth={path.width}
+          stroke={path.filled ? undefined : path.color}
+          strokeWidth={path.filled ? undefined : path.width}
+          fill={path.filled ? path.color : undefined}
           data-tool={path.tool}
+          data-on-paper={path.onPaper || undefined}
           data-dark-ink={path.tool === "pen" && isDarkInk(path.color) ? "" : undefined}
           opacity={path.tool === "highlighter" ? HIGHLIGHTER_OPACITY : undefined}
         />
@@ -82,19 +124,26 @@ export const InkDrawing = memo(function InkDrawing({ content, width, height, lab
   );
 });
 
-/** The stroke being drawn, in board coordinates, before it is let go. */
-export function LiveStroke({ points, tool, color, width, pictures }: { points: number[]; tool: InkTool; color: string; width: number; pictures: readonly Box[] }) {
-  const xs: number[] = [], ys: number[] = [];
-  for (let index = 0; index + 1 < points.length; index += 2) {
-    xs.push(points[index]!);
-    ys.push(points[index + 1]!);
-  }
-  const onPaper = xs.filter((x, index) => pictures.some((picture) =>
-    x >= picture.x && x <= picture.x + picture.width &&
-    ys[index]! >= picture.y && ys[index]! <= picture.y + picture.height)).length * 2 >= xs.length;
+/**
+ * The stroke being drawn, in board coordinates, before it is let go. Its
+ * outline is written straight to `pathRef` on each pointer move, without
+ * React: a pen reports far faster than a board this size can re-render.
+ */
+export function LiveStroke({ pathRef, tool, color, width, onPaper }: { pathRef: Ref<SVGPathElement>; tool: InkTool; color: string; width: number; onPaper: boolean }) {
   return (
     <svg className="whiteboard-ink whiteboard-ink-live" data-on-paper={onPaper || undefined} aria-hidden="true">
-      <path d={strokePath(xs, ys)} stroke={color} strokeWidth={width} data-tool={tool} data-dark-ink={tool === "pen" && isDarkInk(color) ? "" : undefined} opacity={tool === "highlighter" ? HIGHLIGHTER_OPACITY : undefined} />
+      <path ref={pathRef} stroke={color} strokeWidth={width} data-tool={tool} data-dark-ink={tool === "pen" && isDarkInk(color) ? "" : undefined} opacity={tool === "highlighter" ? HIGHLIGHTER_OPACITY : undefined} />
     </svg>
   );
+}
+
+/** The live stroke's path: pressure shapes a pen line once there is enough of it. */
+export function livePath(x: ArrayLike<number>, y: ArrayLike<number>, pressure: ArrayLike<number> | undefined, width: number, tool: InkTool) {
+  const outline = tool === "pen" && pressure ? pressureOutline(x, y, pressure, width) : undefined;
+  return outline ? { d: outline, filled: true } : { d: strokePath(x, y), filled: false };
+}
+
+/** Whether most of a stroke lies on a picture, so it keeps its colour in dark mode. */
+export function strokeOnPaper(x: number, y: number, pictures: readonly Box[]) {
+  return pictures.some((picture) => x >= picture.x && x <= picture.x + picture.width && y >= picture.y && y <= picture.y + picture.height);
 }

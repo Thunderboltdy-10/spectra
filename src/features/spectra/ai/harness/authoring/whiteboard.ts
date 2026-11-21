@@ -97,14 +97,26 @@ function colorStyle(color: WhiteboardColor | undefined, type: string): Record<st
 }
 
 function nodeSize(type: string, label: string, title?: string) {
-  const width = type === "card" ? 260 : type === "text" ? 320 : 220;
-  const perLine = Math.max(12, Math.floor((width - 32) / (type === "text" ? 15 : 8.5)));
-  const lines = label
-    .split("\n")
-    .reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / perLine)), 0);
+  // Characters are measured roughly per type; a heading line is larger. The
+  // box widens to its longest word, so a title never breaks mid-word.
+  const charWidth = type === "text" ? 15 : 8.5;
+  const scale = (line: string) => {
+    const level = /^\s{0,3}(#{1,6})\s/.exec(line)?.[1]?.length;
+    return level === 1 ? 1.7 : level === 2 ? 1.4 : level ? 1.2 : 1;
+  };
+  const plain = (line: string) => line.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/[*_`~]|\$/g, "");
+  const allLines = [...(title ? [`## ${title}`] : []), ...label.split("\n")];
+  const longestWord = Math.max(0, ...allLines.map((line) =>
+    Math.max(0, ...plain(line).split(/\s+/).map((word) => word.length * charWidth * scale(line)))));
+  const base = type === "card" ? 260 : type === "text" ? 320 : 220;
+  const width = Math.min(720, Math.max(base, Math.ceil(longestWord + 40)));
   const lineHeight = type === "text" ? 36 : 20;
-  const height = Math.max(type === "text" ? 64 : 96, 40 + lines * lineHeight + (title ? 28 : 0));
-  return { width, height: Math.min(420, height) };
+  const rows = allLines.reduce((sum, line) => {
+    const perLine = Math.max(6, Math.floor((width - 32) / (charWidth * scale(line))));
+    return sum + Math.max(1, Math.ceil(plain(line).length / perLine)) * scale(line);
+  }, 0);
+  const height = Math.max(type === "text" ? 64 : 96, Math.round(40 + rows * lineHeight));
+  return { width, height: Math.min(480, height) };
 }
 
 function slug(value: string) {
@@ -444,13 +456,22 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
   const relayouts = new Map<string, WhiteboardLayout | "auto">();
   /** The first node of an add_nodes given `near`, and the node it goes beside. */
   const anchors = new Map<string, string>();
+  /** A page added or named earlier in this batch: later ops without a page go there, as a person keeps working on the page they just made. */
+  let currentPage: string | undefined;
+  const pageFor = (ref: PageRef | undefined, label: string) => {
+    const page = ref === undefined || ref === null || ref === ""
+      ? board.pages.find((entry) => entry.id === currentPage) ?? resolvePage(board, ref, label)
+      : resolvePage(board, ref, label);
+    currentPage = page.id;
+    return page;
+  };
   ops.forEach((op, index) => {
     const label = `Edit ${index + 1} (${String(op?.op)})`;
     switch (op?.op) {
       case "add_nodes": {
         if (!Array.isArray(op.nodes) || !op.nodes.length) throw new AuthoringError(`${label}: nodes is empty.`);
         const near = op.near ? resolveNode(board, op.near, label, "near") : undefined;
-        const pageId = near ? near.pageId : resolvePage(board, op.page, label).id;
+        const pageId = near ? near.pageId : pageFor(op.page, label).id;
         op.nodes.forEach((spec, position) => {
           const node = buildNode(spec, board, used, ids, `${label} nodes[${position}]`, pageId);
           board.nodes.push(node);
@@ -583,6 +604,7 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
         const level = isNotebook(board) ? Math.min(3, Math.max(2, op.subpage ? base + 1 : base)) : op.subpage ? Math.min(3, base + 1) : undefined;
         board.pages.splice(index, 0, { id, name: truncate(name, 120), ...(level && level > 1 ? { level } : {}) });
         board.layers.push({ id: `layer-${id}`, pageId: id, name: "Layer 1", visible: true, locked: false });
+        currentPage = id;
         break;
       }
       case "rename_page": {
@@ -639,7 +661,7 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
         if (tool !== "pen" && tool !== "highlighter") throw new AuthoringError(`${label}: tool must be pen or highlighter.`);
         if (op.width !== undefined && !(op.width in INK_WIDTHS)) throw new AuthoringError(`${label}: width must be fine, medium or bold.`);
         const near = op.near ? resolveNode(board, op.near, label, "near") : undefined;
-        const page = near ? board.pages.find((entry) => entry.id === near.pageId)! : resolvePage(board, op.page, label);
+        const page = near ? board.pages.find((entry) => entry.id === near.pageId)! : pageFor(op.page, label);
         const raw = pathPolylines(op.paths, label);
         const xs = raw.flat().map((point) => point[0]), ys = raw.flat().map((point) => point[1]);
         const naturalWidth = Math.max(1, Math.max(...xs) - Math.min(...xs)), naturalHeight = Math.max(1, Math.max(...ys) - Math.min(...ys));

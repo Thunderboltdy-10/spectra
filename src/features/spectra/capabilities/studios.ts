@@ -158,6 +158,7 @@ const STUDIO_SPECS: readonly StudioSpec[] = [
   { type: "whiteboard", localId: "fit", description: "Fit the board to its content." },
   { type: "whiteboard", localId: "pages", description: "Show or hide the page rail." },
   { type: "whiteboard", localId: "tool-select", description: "Select objects.", requires: "edit" },
+  { type: "whiteboard", localId: "tool-lasso", description: "Select by drawing a loop, ink stroke by stroke.", requires: "edit" },
   { type: "whiteboard", localId: "tool-hand", description: "Pan the board.", requires: "edit" },
   { type: "whiteboard", localId: "tool-note", description: "Add a sticky note.", requires: "edit" },
   { type: "whiteboard", localId: "tool-pen", description: "Write or draw in ink.", requires: "edit" },

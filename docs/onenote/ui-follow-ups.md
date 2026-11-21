@@ -17,17 +17,22 @@ Screenshot filenames refer to the local captures in `.spectra-local/onenote-priv
 - A new OneNote subpage stays open as the Bridge assigns its native ID. See `continuation-subpage-1920.png` and `continuation-viewport-1920.png`.
 - Dark pen strokes use RGB inversion on the dark canvas and in thumbnails. Ink on printouts keeps its source colours. See `continuation-scratch-tools-dark.png`.
 - Native file cards show the attachment name and its OneNote status. See `continuation-attachment-1920.png`.
+- Lasso select (L, or the Lasso tool; works on read-only boards). Ink is picked stroke by stroke and the picked strokes become their own drawing, so a few handwritten words can be moved out of a larger drawing. Several selected objects (lasso, marquee or Shift) move, delete and resize together from a group frame; clicking one member of a selection without moving selects it alone.
+- Pen: the live stroke draws imperatively with coalesced and predicted points, pen strokes with pressure render as filled pressure outlines, touch pans once a pen has been seen (palm rejection), and the pen's eraser end erases.
+- Ink is coloured against the paper under each stroke: strokes on a printout keep their colours in dark mode, the rest adapt.
+- The format bar flips below a text box when there is no room above it.
+- An empty board invites writing, drawing or a note.
+- Page thumbnails keep printouts when sampling many objects.
+- Draft excerpts read as plain words, without Markdown or picture markers.
+- Moving and resizing re-render only the objects that changed.
+- The assistant sizes text to its longest word, keeps adding to a page it just added, and makes boards more visual with handwriting.
 
 ## Still open
 
 | Where | Follow-up | Why | Screenshot |
 | --- | --- | --- | --- |
-| Whiteboard text controls in the side panel | Position the floating format bar within the canvas, choosing the side with space when a text box is near an edge. | Wrapping helps narrow panels, but the toolbar's position still follows the text box. | `qa-fast-after.png` |
-| Whiteboard pen and highlighter | Render completed ink against the paper under each stroke. Add a freehand lasso with clear add and subtract gestures. | A drawing can group strokes from both the white printout and the dark board. A single colour choice for the drawing can make one of those strokes hard to see. | `continuation-maths-1920-dark.png` |
 | Side panel and page rail | Restore the last workspace layout and rail state at the same viewport size. Give the phone layout its own defaults. | Reloading can change how much canvas is visible. | `qa-spectra-390-light.png` |
-| Page and work-card previews | Keep printouts in the thumbnail sample when a page contains many objects. | Evenly sampling everything can drop a printout while keeping the ink written on it. | `qa-native-thumbnails-1440-dark.png` |
 | Native files and recordings | Design how to open attachments and recordings, including an action to open the source OneNote page when the bytes are unavailable. | The Bridge read seven attachments in a real read-only family and received names without file bytes. | `continuation-attachment-1920.png` |
-| Local drafts | Show draft excerpts with the board's formatting, without picture placeholders, and let several drafts be reviewed and removed together. | Markdown and image markers make a draft harder to identify. | `qa-fast-after.png` |
-| Empty board | Give an empty board a short invitation to add a note, paste or draw. | A blank canvas says nothing about where to start. | `paste1.png` |
+| Local drafts | Let several drafts be reviewed and removed together. | Reviewing drafts one at a time is slow. | `qa-fast-after.png` |
 | Highlighter swatches | Show the editor's highlight as the same soft wash the stored text uses. | While editing, the highlight is full strength; after editing, it is a 45% wash. | `rt7.png` |
 | Board composer in the side panel | Decide how opening another board and returning to this one should restore the corresponding thread. | The library and the open board share a composer. Its current target is hard to read while moving between them. | `continuation-ai-approval-1920.png` |

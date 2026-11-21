@@ -30,6 +30,7 @@ import {
   Lock,
   Magnet,
   MousePointer2,
+  LassoSelect,
   Package,
   PanelLeft,
   Plus,
@@ -150,14 +151,15 @@ import { generateJSON } from "@tiptap/core";
 import { richContentFromProseMirror, richContentFromStored, richContentToMarkdown, richContentToPlainText } from "../rich-content";
 import { fieldExtensions } from "../editor/field-extensions";
 import { isSafeIntakeMediaType, SAFE_INTAKE_MEDIA_TYPES } from "../../../../shared/intake-integrity";
-import { drawingsOnPictures, HIGHLIGHTER_OPACITY, isDarkInk, InkDrawing, LiveStroke } from "../whiteboard/ink-view";
+import { paperUnderInk, HIGHLIGHTER_OPACITY, isDarkInk, InkDrawing, LiveStroke, livePath, strokeOnPaper } from "../whiteboard/ink-view";
 import { BoardArtifactContext, nativePictureUrl, onenoteMediaUrl, onenoteObjectMediaUrl, onenotePictureSrc, withOnenotePictures } from "../whiteboard/onenote-media";
+import { lassoPick, type LassoPoint } from "../whiteboard/lasso";
 import { addInkStroke, eraseInkAt, HIGHLIGHTER_COLORS, PEN_COLORS, PEN_WIDTHS, type EraserMode } from "../whiteboard/ink-edit";
 import { SHAPE_DEFAULT_SIZE, SHAPE_KINDS, SHAPE_NAMES, shapeKind, shapePath, shapeTextInset, type ShapeKind } from "../whiteboard/shapes";
 import { BOX_HANDLES, handleCursor, resizeRotatedBox, type BoxHandle } from "../whiteboard/resize";
 import { simplifyPoints, type InkTool } from "../whiteboard/ink";
 
-type Tool = "select" | "hand" | "connector" | "pen" | "highlighter" | "eraser" | WhiteboardNodeType;
+type Tool = "select" | "lasso" | "hand" | "connector" | "pen" | "highlighter" | "eraser" | WhiteboardNodeType;
 function isInkTool(tool: Tool): tool is InkTool | "eraser" {
   return tool === "pen" || tool === "highlighter" || tool === "eraser";
 }
@@ -260,6 +262,7 @@ function clampTo(value: number, range: { min: number; max: number; step: number 
 /** One key per tool, as in every drawing app; held off while typing. */
 const TOOL_KEYS: Record<string, Tool> = {
   v: "select",
+  l: "lasso",
   h: "hand",
   n: "note",
   t: "text",
@@ -307,7 +310,7 @@ function pastedTextSize(text: string, note: boolean) {
 }
 
 type Drag = {
-  mode: "node" | "pan" | "resize" | "marquee" | "ink" | "erase" | "create";
+  mode: "node" | "pan" | "resize" | "marquee" | "lasso" | "ink" | "erase" | "create";
   /** The handle a resize pulls. */
   handle?: BoxHandle;
   pointerId: number;
@@ -319,6 +322,8 @@ type Drag = {
   startWidth?: number;
   startHeight?: number;
   nodeStarts?: Record<string, { x: number; y: number }>;
+  /** Several picked objects resized together: each one's box at the start. */
+  groupStarts?: Record<string, Marquee>;
   snapshot: WhiteboardContent;
   /** True once a node drag has actually moved, so a click is not a no-op edit. */
   moved?: boolean;
@@ -700,10 +705,10 @@ function BoardNode({
   editNonce,
   onDiscard,
   resizable,
-  onPaper,
+  paper,
 }: {
-  /** A drawing written on a picture: its ink keeps its colour in dark mode. */
-  onPaper?: boolean;
+  /** Pictures under a drawing: ink written on them keeps its colour in dark mode. */
+  paper?: string;
   node: WhiteboardNode;
   artifact?: SpectraArtifact;
   asset?: SpectraArtifactAsset;
@@ -763,8 +768,15 @@ function BoardNode({
       const objectRect = element.getBoundingClientRect();
       const room = frameRect.top + 8;
       const natural = objectRect.top - bar.offsetHeight - 14;
-      // Down to the edge, but never past the object's own end.
-      const drop = Math.max(0, Math.min(room - natural, objectRect.bottom - natural - bar.offsetHeight));
+      // No room above: below the object when it fits there, so the bar never
+      // sits on the words being written; otherwise down to the board's edge,
+      // never past the object's own end.
+      const below = objectRect.bottom + 14;
+      const drop = natural >= room
+        ? 0
+        : below + bar.offsetHeight <= frameRect.bottom - 8
+          ? below - natural
+          : Math.max(0, Math.min(room - natural, objectRect.bottom - natural - bar.offsetHeight));
       // Sideways, it slides back inside the board rather than running off it.
       const left = objectRect.left - 15;
       const over = left + bar.offsetWidth - (frameRect.right - 8);
@@ -869,7 +881,6 @@ function BoardNode({
       {...(path ? targetAttrs(path) : {})}
       data-type={node.type}
       data-native={node.provenance?.source === "onenote" || Boolean(nativeType) || undefined}
-      data-on-paper={onPaper || undefined}
       data-selected={selected || undefined}
       data-locked={node.locked || undefined}
       style={{
@@ -1032,7 +1043,7 @@ function BoardNode({
           </tbody>
         </table>
       ) : node.type === "drawing" ? (
-        <InkDrawing content={node.content} width={node.width} height={node.height} label={node.semanticLabel} />
+        <InkDrawing content={node.content} width={node.width} height={node.height} label={node.semanticLabel} paper={paper} />
       ) : node.type === "image" && (typeof content.nativeBlob === "string" || content.nativeUnavailable === true) ? (
         <NativePicture node={node} sha={typeof content.nativeBlob === "string" ? content.nativeBlob : undefined} />
       ) : node.type === "image" ? (
@@ -1153,7 +1164,7 @@ function BoardNode({
           placeholder={
             // An empty box says what goes in it once it is chosen; until then
             // its words would sit on whatever is under it.
-            readOnly || compact || (node.type === "text" && !selected)
+            readOnly || compact || ((node.type === "text" || node.type === "card") && !selected)
               ? undefined
               : node.type === "note"
                 ? "Write a thought"
@@ -1339,8 +1350,38 @@ export function WhiteboardStudio({
   /** The last board point under the pointer: where a paste lands. */
   const lastPointerRef = useRef<{ x: number; y: number } | undefined>(undefined);
   /** The stroke under the pen, as x,y pairs in board px, until it is let go. */
-  const [liveStroke, setLiveStroke] = useState<number[]>();
-  const inkRef = useRef<{ x: number[]; y: number[]; pressure: number[] }>(undefined);
+  /** A stroke is being drawn; its path is drawn by `drawLiveStroke`, not React. */
+  const [liveStroke, setLiveStroke] = useState<{ onPaper: boolean }>();
+  const livePathRef = useRef<SVGPathElement>(null);
+  const liveFrameRef = useRef(0);
+  /** A pen has been used here: from then on a finger or palm moves the page instead of drawing. */
+  const penSeenRef = useRef(false);
+  const inkRef = useRef<{ x: number[]; y: number[]; pressure: number[]; pen: boolean; predicted?: { x: number[]; y: number[] } }>(undefined);
+  /** Draws the stroke in progress on the next frame, with where the pen is about to be. */
+  const drawLiveStroke = useCallback(() => {
+    if (liveFrameRef.current) return;
+    liveFrameRef.current = window.requestAnimationFrame(() => {
+      liveFrameRef.current = 0;
+      const ink = inkRef.current;
+      const path = livePathRef.current;
+      if (!ink || !path) return;
+      const extra = ink.predicted ?? { x: [], y: [] };
+      const x = extra.x.length ? [...ink.x, ...extra.x] : ink.x;
+      const y = extra.y.length ? [...ink.y, ...extra.y] : ink.y;
+      const pressure = ink.pen ? (extra.x.length ? [...ink.pressure, ...extra.x.map(() => ink.pressure[ink.pressure.length - 1]!)] : ink.pressure) : undefined;
+      const style = inkStyleRef.current;
+      const live = livePath(x, y, pressure, style.width, style.tool);
+      path.setAttribute("d", live.d);
+      if (live.filled) {
+        path.setAttribute("fill", style.color);
+        path.removeAttribute("stroke");
+      } else {
+        path.removeAttribute("fill");
+        path.setAttribute("stroke", style.color);
+      }
+    });
+  }, []);
+  const inkStyleRef = useRef<{ tool: "pen" | "highlighter"; color: string; width: number }>({ tool: "pen", color: "#1f1f1f", width: 2.5 });
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   /** The text or note just put down, which opens already being written. */
   const [freshNodeId, setFreshNodeId] = useState<string>();
@@ -1402,6 +1443,9 @@ export function WhiteboardStudio({
   /** Objects are being carried: they lift while they move. */
   const [moving, setMoving] = useState(false);
   const [marquee, setMarquee] = useState<Marquee>();
+  /** The loop being drawn, kept off React state: it changes every pointer move. */
+  const lassoRef = useRef<LassoPoint[]>([]);
+  const lassoPathRef = useRef<SVGPathElement>(null);
   const dragRef = useRef<Drag | undefined>(undefined);
   const canvasRef = useRef<HTMLDivElement>(null);
   const boardClipboardRef = useRef<{
@@ -1456,7 +1500,7 @@ export function WhiteboardStudio({
     canvasSize.width,
     nodes,
   ]);
-  const inkOnPaper = useMemo(() => drawingsOnPictures(renderedNodes), [renderedNodes]);
+  const inkOnPaper = useMemo(() => paperUnderInk(renderedNodes), [renderedNodes]);
   const inkPictures = useMemo(() => renderedNodes.filter((node) => node.type === "image"), [renderedNodes]);
   const renderedNodeIds = useMemo(
     () => new Set(renderedNodes.map((node) => node.id)),
@@ -1483,6 +1527,20 @@ export function WhiteboardStudio({
     selectedNodeIds.includes(node.id),
   );
   const selectedEdge = board.edges.find((edge) => edge.id === selectedEdgeId);
+  /** The frame around several picked objects, whose corners resize them all. */
+  const groupFrame: Marquee | undefined =
+    !readOnly && selectedNodes.length > 1 && selectedNodes.every((node) => node.pageId === page.id && !node.locked)
+      ? (() => {
+          const left = Math.min(...selectedNodes.map((node) => node.x));
+          const top = Math.min(...selectedNodes.map((node) => node.y));
+          return {
+            x: left,
+            y: top,
+            width: Math.max(...selectedNodes.map((node) => node.x + node.width)) - left,
+            height: Math.max(...selectedNodes.map((node) => node.y + node.height)) - top,
+          };
+        })()
+      : undefined;
   const nodeById = useMemo(
     () => new Map(board.nodes.map((node) => [node.id, node])),
     [board.nodes],
@@ -1629,6 +1687,26 @@ export function WhiteboardStudio({
       emit(next, record);
     },
     [emit],
+  );
+  /**
+   * A live gesture on a few objects (a drag, a resize): only they are copied,
+   * and every other object keeps its identity, so the board re-draws only
+   * what moved. Copying and re-drawing the whole board on each pointer move
+   * made dragging on a full OneNote page stutter. Not an undo step.
+   */
+  const mutateNodes = useCallback(
+    (ids: ReadonlySet<string>, recipe: (draft: WhiteboardContent) => void) => {
+      if (readOnly) return;
+      const current = boardRef.current;
+      const draft = { ...current, nodes: current.nodes.map((node) => (ids.has(node.id) ? clone(node) : node)) };
+      recipe(draft);
+      const previous = new Map(current.nodes.map((node) => [node.id, node]));
+      const normalized = normalizeWhiteboardContent(draft);
+      normalized.nodes = normalized.nodes.map((node) => (ids.has(node.id) ? node : previous.get(node.id) ?? node));
+      boardRef.current = normalized;
+      onChange(normalized);
+    },
+    [onChange, readOnly],
   );
   // Board nodes are memoised, so they get one set of functions for life; each
   // call reads the studio's handlers as of the latest render.
@@ -2362,7 +2440,7 @@ export function WhiteboardStudio({
       return;
     }
     if (isInkTool(tool)) return;
-    if (tool === "select" || tool === "hand" || tool === "connector") {
+    if (tool === "select" || tool === "lasso" || tool === "hand" || tool === "connector") {
       setSelectedNodeId(undefined);
       setSelectedEdgeId(undefined);
       setConnectorFrom(undefined);
@@ -2475,7 +2553,8 @@ export function WhiteboardStudio({
     if (
       readOnly ||
       node.locked ||
-      tool !== "select" ||
+      // The lasso carries what it picked; a press elsewhere draws a new loop.
+      !(tool === "select" || (tool === "lasso" && selectedNodeIds.includes(node.id) && !event.shiftKey)) ||
       layers.find((layer) => layer.id === node.layerId)?.locked
     )
       return;
@@ -2549,6 +2628,30 @@ export function WhiteboardStudio({
       snapshot: clone(board),
     };
   }
+  /** Resizes everything picked as one, from a corner of the frame around it. */
+  function beginGroupResize(event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) {
+    if (readOnly || !groupFrame) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    canvasRef.current?.focus({ preventScroll: true });
+    selectionHandledRef.current = true;
+    const ids = withDescendants(selectedNodeIds);
+    dragRef.current = {
+      mode: "resize",
+      handle,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startX: groupFrame.x,
+      startY: groupFrame.y,
+      startWidth: groupFrame.width,
+      startHeight: groupFrame.height,
+      groupStarts: Object.fromEntries(board.nodes.filter((node) => ids.has(node.id) && !node.locked)
+        .map((node) => [node.id, { x: node.x, y: node.y, width: node.width, height: node.height }])),
+      snapshot: clone(board),
+    };
+  }
   /**
    * One pointer entry point for the empty canvas: hand tool or middle button
    * pans, the select tool rubber-bands. Both were missing, so the only way to
@@ -2610,19 +2713,28 @@ export function WhiteboardStudio({
   function beginCanvasPointer(event: ReactPointerEvent<HTMLDivElement>) {
     // Ink paths accept pointer events so they can be selected. A press on
     // that same path must reach the pen or eraser when an ink tool is active.
-    if (!isInkTool(tool) && (event.target as HTMLElement).closest(".whiteboard-node")) return;
+    if (!isInkTool(tool) && tool !== "lasso" && (event.target as HTMLElement).closest(".whiteboard-node")) return;
+    if (tool === "lasso" && dragRef.current) return;
     // Self-heal: a drag released outside the window never produces a click, so
     // the suppression flag from the last gesture is cleared on the next press
     // rather than swallowing it.
     selectionHandledRef.current = false;
-    if (isInkTool(tool) && event.button === 0) {
+    if (event.pointerType === "pen") penSeenRef.current = true;
+    // Once a pen has written here, a finger or the side of a hand moves the
+    // page and never leaves a mark, as in OneNote.
+    const palm = event.pointerType === "touch" && penSeenRef.current;
+    if (palm && dragRef.current) return;
+    if (event.pointerType === "pen" && dragRef.current?.mode === "pan") dragRef.current = undefined;
+    // The pen's eraser end, or its eraser button, rubs out while drawing.
+    const penEraser = event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) !== 0);
+    if (isInkTool(tool) && (event.button === 0 || penEraser) && !palm) {
       if (readOnly) return;
       event.preventDefault();
       event.currentTarget.focus({ preventScroll: true });
       event.currentTarget.setPointerCapture(event.pointerId);
       const point = worldPoint(event.clientX, event.clientY);
       dragRef.current = {
-        mode: tool === "eraser" ? "erase" : "ink",
+        mode: tool === "eraser" || penEraser ? "erase" : "ink",
         pointerId: event.pointerId,
         startClientX: event.clientX,
         startClientY: event.clientY,
@@ -2630,10 +2742,13 @@ export function WhiteboardStudio({
         startY: point.y,
         snapshot: clone(boardRef.current),
       };
-      if (tool === "eraser") eraseAt(point.x, point.y);
+      if (tool === "eraser" || penEraser) eraseAt(point.x, point.y);
       else {
-        inkRef.current = { x: [point.x], y: [point.y], pressure: [event.pointerType === "pen" ? event.pressure : 0.5] };
-        setLiveStroke([point.x, point.y]);
+        const pen = event.pointerType === "pen";
+        inkRef.current = { x: [point.x], y: [point.y], pressure: [pen ? event.pressure : 0.5], pen };
+        if (tool === "pen" || tool === "highlighter") inkStyleRef.current = { tool, color: inkStyle[tool].color, width: inkStyle[tool].width };
+        setLiveStroke({ onPaper: strokeOnPaper(point.x, point.y, inkPictures) });
+        drawLiveStroke();
       }
       return;
     }
@@ -2654,8 +2769,25 @@ export function WhiteboardStudio({
       };
       return;
     }
+    if (tool === "lasso" && event.button === 0 && event.pointerType !== "touch") {
+      event.preventDefault();
+      event.currentTarget.focus({ preventScroll: true });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const point = worldPoint(event.clientX, event.clientY);
+      lassoRef.current = [point];
+      dragRef.current = {
+        mode: "lasso",
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startX: point.x,
+        startY: point.y,
+        snapshot: boardRef.current,
+      };
+      return;
+    }
     // A finger with Select moves the page, as it scrolls one in OneNote.
-    const panning = tool === "hand" || event.button === 1 || (tool === "select" && event.pointerType === "touch");
+    const panning = tool === "hand" || event.button === 1 || palm || ((tool === "select" || tool === "lasso") && event.pointerType === "touch");
     if (!panning && (tool !== "select" || event.button !== 0)) return;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
@@ -2740,7 +2872,28 @@ export function WhiteboardStudio({
         ink.pressure.push(sample.pointerType === "pen" ? sample.pressure : 0.5);
         drag.moved = true;
       }
-      if (drag.mode === "ink" && ink) setLiveStroke(ink.x.flatMap((x, index) => [x, ink.y[index]!]));
+      if (drag.mode === "ink" && ink) {
+        // Where the pen is predicted to be next frame, drawn but never kept,
+        // so the line keeps up with the nib.
+        const predicted = event.nativeEvent.getPredictedEvents?.() ?? [];
+        const ahead = predicted.slice(0, 2).map((sample) => worldPoint(sample.clientX, sample.clientY));
+        ink.predicted = { x: ahead.map((point) => point.x), y: ahead.map((point) => point.y) };
+        drawLiveStroke();
+      }
+      return;
+    }
+    if (drag.mode === "lasso") {
+      const loop = lassoRef.current;
+      const samples = event.nativeEvent.getCoalescedEvents?.() ?? [];
+      for (const sample of samples.length ? samples : [event.nativeEvent]) {
+        const point = worldPoint(sample.clientX, sample.clientY);
+        const last = loop[loop.length - 1];
+        if (last && Math.hypot(point.x - last.x, point.y - last.y) < 2 / viewport.zoom) continue;
+        loop.push(point);
+      }
+      if (!drag.moved && Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY) < 4) return;
+      drag.moved = true;
+      lassoPathRef.current?.setAttribute("d", `M${loop.map((point) => `${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join("L")}Z`);
       return;
     }
     if (drag.mode === "pan")
@@ -2773,8 +2926,29 @@ export function WhiteboardStudio({
           .map((node) => node.id),
       );
       setSelectedEdgeId(undefined);
+    } else if (drag.mode === "resize" && drag.groupStarts) {
+      // Corners scale the whole selection evenly about the opposite corner.
+      const handle = drag.handle ?? "se";
+      const width = drag.startWidth ?? 1, height = drag.startHeight ?? 1;
+      const dx = (event.clientX - drag.startClientX) / viewport.zoom * (handle.includes("w") ? -1 : 1);
+      const dy = (event.clientY - drag.startClientY) / viewport.zoom * (handle.includes("n") ? -1 : 1);
+      const scale = Math.max(0.1, Math.max((width + dx) / width, (height + dy) / height));
+      const anchorX = handle.includes("w") ? drag.startX + width : drag.startX;
+      const anchorY = handle.includes("n") ? drag.startY + height : drag.startY;
+      const starts = drag.groupStarts;
+      drag.moved = true;
+      mutateNodes(new Set(Object.keys(starts)), (draft) => {
+        for (const node of draft.nodes) {
+          const start = starts[node.id];
+          if (!start) continue;
+          node.x = anchorX + (start.x - anchorX) * scale;
+          node.y = anchorY + (start.y - anchorY) * scale;
+          node.width = Math.max(8, start.width * scale);
+          node.height = Math.max(8, start.height * scale);
+        }
+      });
     } else if (drag.mode === "resize")
-      mutate((draft) => {
+      mutateNodes(new Set(drag.nodeId ? [drag.nodeId] : []), (draft) => {
         const node = draft.nodes.find(
           (candidate) => candidate.id === drag.nodeId,
         );
@@ -2809,7 +2983,7 @@ export function WhiteboardStudio({
             box = { x: left, y: top, width: snappedRight - left, height: snappedBottom - top };
         }
         Object.assign(node, box);
-      }, false);
+      });
     else {
       // A press that wobbles is still a click: nothing moves (or is written
       // back to OneNote) until the pointer has really travelled.
@@ -2823,7 +2997,7 @@ export function WhiteboardStudio({
         ? { deltaX, deltaY, guides: {} as Guides, lockedX: true, lockedY: true }
         : alignDrag(starts, deltaX, deltaY);
       setGuides(aligned.guides);
-      mutate((draft) => {
+      mutateNodes(new Set(Object.keys(starts)), (draft) => {
         for (const [nodeId, start] of Object.entries(starts)) {
           const node = draft.nodes.find((candidate) => candidate.id === nodeId);
           if (!node || node.locked) continue;
@@ -2837,7 +3011,7 @@ export function WhiteboardStudio({
             ? start.y + aligned.deltaY
             : snap(start.y + aligned.deltaY);
         }
-      }, false);
+      });
     }
   }
   function isTypingTarget(target: EventTarget) {
@@ -2889,6 +3063,28 @@ export function WhiteboardStudio({
       }
       return;
     }
+    if (drag.mode === "lasso") {
+      const loop = lassoRef.current;
+      lassoRef.current = [];
+      lassoPathRef.current?.setAttribute("d", "");
+      selectionHandledRef.current = true;
+      setSelectedEdgeId(undefined);
+      if (!drag.moved || loop.length < 3) {
+        if (!event.shiftKey) setSelectedNodeIds([]);
+        return;
+      }
+      const lockedLayers = new Set(layers.filter((layer) => layer.locked || !layer.visible).map((layer) => layer.id));
+      const candidates = new Set(nodes.filter((node) => !node.hidden && !node.locked && !lockedLayers.has(node.layerId)).map((node) => node.id));
+      const draft = clone(boardRef.current);
+      const { ids, split } = lassoPick(draft, loop, candidates, !readOnly);
+      if (split) mutate((current) => {
+        current.nodes = draft.nodes;
+      });
+      const merged = event.shiftKey ? [...new Set([...selectedNodeIds, ...ids])] : ids;
+      setSelectedNodeIds(merged);
+      if (merged.length) canvasRef.current?.focus({ preventScroll: true });
+      return;
+    }
     if (drag.mode === "ink") {
       const ink = inkRef.current;
       inkRef.current = undefined;
@@ -2927,12 +3123,17 @@ export function WhiteboardStudio({
     // so they must never consume an undo step. Neither must a click that moved
     // nothing: the bar's Undo used to walk back through identical states.
     if (drag.mode !== "node" && drag.mode !== "resize") return;
-    if (!drag.moved) return;
+    if (!drag.moved) {
+      // A click on one of several picked objects picks it alone, once it is
+      // clear the press was not the start of carrying them all.
+      if (drag.mode === "node" && drag.nodeId && selectedNodeIds.length > 1) setSelectedNodeIds([drag.nodeId]);
+      return;
+    }
     // The undo entry holds only this gesture's geometry. Taking the whole
     // board at drop time would fold in a collaborator's edit that landed
     // during the drag, and undoing the drag would revert it too.
     const gestureIds = new Set(
-      drag.mode === "resize" ? [drag.nodeId] : Object.keys(drag.nodeStarts ?? {}),
+      drag.mode === "resize" ? (drag.groupStarts ? Object.keys(drag.groupStarts) : [drag.nodeId]) : Object.keys(drag.nodeStarts ?? {}),
     );
     const after = clone(drag.snapshot);
     for (const node of after.nodes) {
@@ -3408,7 +3609,7 @@ export function WhiteboardStudio({
     }
     if (event.target === event.currentTarget && !event.nativeEvent.isComposing && !accel && !event.altKey && !event.shiftKey && TOOL_KEYS[key.toLowerCase()]) {
       const next = TOOL_KEYS[key.toLowerCase()]!;
-      if (readOnly && next !== "select" && next !== "hand") return;
+      if (readOnly && next !== "select" && next !== "lasso" && next !== "hand") return;
       event.preventDefault();
       setTool(next);
       return;
@@ -4333,6 +4534,7 @@ export function WhiteboardStudio({
                 ) : null}
               </g>
             ) : null}
+            {tool === "lasso" ? <path ref={lassoPathRef} className="whiteboard-lasso" vectorEffect="non-scaling-stroke" /> : null}
             {marquee ? (
               <rect
                 x={marquee.x}
@@ -4454,15 +4656,65 @@ export function WhiteboardStudio({
                   resizable={!compact && selectedNodeIds.length === 1}
                   actions={boardNodeActions}
                   aiActive={nodeAiActive}
-                  onPaper={inkOnPaper.has(node.id)}
+                  paper={inkOnPaper.get(node.id)}
                   path={index >= 0 ? `/nodes/${index}` : undefined}
                 />
               );
             })}
+          {groupFrame ? (
+            <div
+              className="whiteboard-group-frame"
+              aria-hidden="true"
+              style={{ left: groupFrame.x, top: groupFrame.y, width: groupFrame.width, height: groupFrame.height }}
+            >
+              {(["nw", "ne", "se", "sw"] as const).map((handle) => (
+                <button
+                  key={handle}
+                  type="button"
+                  tabIndex={-1}
+                  className="whiteboard-node-handle"
+                  data-handle={handle}
+                  aria-label={`Resize the selection from the ${HANDLE_NAMES[handle]}`}
+                  style={{ cursor: handleCursor(handle, 0) }}
+                  onPointerDown={(event) => beginGroupResize(event, handle)}
+                  onClick={(event) => event.stopPropagation()}
+                />
+              ))}
+            </div>
+          ) : null}
           {!compact && liveStroke && (tool === "pen" || tool === "highlighter") ? (
-            <LiveStroke points={liveStroke} tool={tool} color={inkStyle[tool].color} width={inkStyle[tool].width} pictures={inkPictures} />
+            <LiveStroke pathRef={livePathRef} tool={tool} color={inkStyle[tool].color} width={inkStyle[tool].width} onPaper={liveStroke.onPaper} />
           ) : null}
         </div>
+        {!compact && !readOnly && nodes.length === 0 && !liveStroke && !creating ? (
+          <div className="whiteboard-invite" role="note">
+            <p>Write, draw or paste to begin</p>
+            <div>
+              {([
+                ["text", TextCursorInput, "Write", "T"],
+                ["pen", PenLine, "Draw", "P"],
+                ["note", StickyNote, "Note", "N"],
+              ] as const).map(([id, Icon, label, key]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={tool === id}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setTool(id);
+                    canvasRef.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  <Icon aria-hidden="true" />
+                  {label}
+                  <kbd>{key}</kbd>
+                </button>
+              ))}
+            </div>
+            <small>Double-click anywhere to type. Pictures and text paste straight in.</small>
+          </div>
+        ) : null}
         {!compact && oneNoteReadOnly ? (
           <p className="whiteboard-readonly-note" role="note">
             OneNote has this page as read-only. What you add here stays in Spectra.
@@ -4552,7 +4804,7 @@ export function WhiteboardStudio({
     priority: "essential",
     active: tool === id,
     // Looking around is never an edit.
-    ...(id === "select" || id === "hand" ? {} : { requires: "edit" as const, disabled: !canEdit }),
+    ...(id === "select" || id === "lasso" || id === "hand" ? {} : { requires: "edit" as const, disabled: !canEdit }),
     hint: Object.entries(TOOL_KEYS).find(([, value]) => value === id)?.[0].toUpperCase(),
     onSelect: () => setTool(id),
     ...extra,
@@ -4588,6 +4840,7 @@ export function WhiteboardStudio({
     },
     // General
     toolBinding("select", MousePointer2, "Select", "General", "Pointer"),
+    toolBinding("lasso", LassoSelect, "Lasso", "General", "Pointer"),
     toolBinding("hand", Hand, "Pan", "General", "Pointer"),
     toolBinding("note", StickyNote, "Note", "General", "Create"),
     toolBinding("text", TextCursorInput, "Text", "General", "Create"),

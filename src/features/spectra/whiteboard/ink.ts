@@ -233,6 +233,58 @@ export function strokePath(x: ArrayLike<number>, y: ArrayLike<number>) {
   return `${path}L${f(x[count - 1]!)} ${f(y[count - 1]!)}`;
 }
 
+/**
+ * A pen stroke whose width follows the pressure it was written with, as a
+ * filled outline: thin where the pen touched lightly, full where it pressed,
+ * as ink looks on paper and in OneNote. Pressure 0.5 is the stroke's own
+ * width. Undefined when there is too little to outline; draw it as a line.
+ */
+export function pressureOutline(x: ArrayLike<number>, y: ArrayLike<number>, pressure: ArrayLike<number>, width: number) {
+  const count = x.length;
+  if (count < 3 || pressure.length !== count) return undefined;
+  // Pressure jitters sample to sample; a short average keeps the edge calm.
+  const half = new Float64Array(count);
+  for (let index = 0; index < count; index += 1) {
+    let sum = 0, n = 0;
+    for (let k = Math.max(0, index - 2); k <= Math.min(count - 1, index + 2); k += 1) {
+      sum += pressure[k]!;
+      n += 1;
+    }
+    half[index] = Math.max(0.3, (width / 2) * (0.4 + 1.2 * (sum / n)));
+  }
+  const left: number[] = [], right: number[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const a = Math.max(0, index - 1), b = Math.min(count - 1, index + 1);
+    let tx = x[b]! - x[a]!, ty = y[b]! - y[a]!;
+    const length = Math.hypot(tx, ty);
+    if (length < 1e-6) {
+      tx = 1;
+      ty = 0;
+    } else {
+      tx /= length;
+      ty /= length;
+    }
+    left.push(x[index]! - ty * half[index]!, y[index]! + tx * half[index]!);
+    right.push(x[index]! + ty * half[index]!, y[index]! - tx * half[index]!);
+  }
+  const f = (value: number) => Math.round(value * 100) / 100;
+  const side = (points: number[], reverse: boolean) => {
+    const order = Array.from({ length: points.length / 2 }, (_, index) => (reverse ? points.length / 2 - 1 - index : index));
+    let path = "";
+    for (let index = 1; index < order.length - 1; index += 1) {
+      const at = order[index]!, next = order[index + 1]!;
+      const mx = (points[at * 2]! + points[next * 2]!) / 2, my = (points[at * 2 + 1]! + points[next * 2 + 1]!) / 2;
+      path += `Q${f(points[at * 2]!)} ${f(points[at * 2 + 1]!)} ${f(mx)} ${f(my)}`;
+    }
+    const last = order[order.length - 1]!;
+    return `${path}L${f(points[last * 2]!)} ${f(points[last * 2 + 1]!)}`;
+  };
+  const end = count - 1;
+  return `M${f(left[0]!)} ${f(left[1]!)}${side(left, false)}` +
+    `A${f(half[end]!)} ${f(half[end]!)} 0 0 0 ${f(right[end * 2]!)} ${f(right[end * 2 + 1]!)}` +
+    `${side(right, true)}A${f(half[0]!)} ${f(half[0]!)} 0 0 0 ${f(left[0]!)} ${f(left[1]!)}Z`;
+}
+
 /** Fewer points along nearly straight runs (Ramer–Douglas–Peucker). */
 export function simplifyPoints(points: InkPoints, tolerance = 0.35): InkPoints {
   const count = points.x.length;

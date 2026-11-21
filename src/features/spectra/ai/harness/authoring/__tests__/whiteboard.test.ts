@@ -26,6 +26,21 @@ const waterCycle = {
 };
 
 describe("whiteboard authoring", () => {
+  it("adds nodes to the page just added, and sizes a heading to its longest word", () => {
+    const board = whiteboardFromSpec(waterCycle, sequentialIdFactory());
+    const next = applyWhiteboardEdits(board, [
+      { op: "add_page", name: "Photosynthesis" },
+      { op: "add_nodes", nodes: [{ key: "title", type: "text", text: "# Photosynthesis\nHow plants make food" }] },
+      { op: "add_nodes", nodes: [{ key: "equation", type: "text", text: "CO2 + water → glucose" }] },
+    ], sequentialIdFactory());
+    const page = next.pages.find((entry) => entry.name === "Photosynthesis")!;
+    const title = next.nodes.find((node) => node.id === "title")!;
+    expect(title.pageId).toBe(page.id);
+    expect(next.nodes.find((node) => node.id === "equation")!.pageId).toBe(page.id);
+    // "Photosynthesis" at heading size needs more than the 320 default.
+    expect(title.width).toBeGreaterThan(14 * 15 * 1.7);
+  });
+
   it("puts a node added near another in clear space, past the writing beside it", () => {
     const ids = sequentialIdFactory();
     const start = whiteboardFromSpec({ nodes: [{ key: "poem", type: "text", text: "The poem" }, { key: "margin", type: "note", text: "Already here" }] }, ids);

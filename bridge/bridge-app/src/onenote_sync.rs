@@ -68,6 +68,12 @@ struct WorkerState {
     seen: HashMap<String, (String, Instant)>,
     mounts: HashMap<String, String>,
     last_export_poll: Option<Instant>,
+    /// Families shown in OneNote from Spectra, read again once OneNote has
+    /// downloaded their pictures (it only does when a page is viewed).
+    refresh: HashMap<String, Instant>,
+    /// Families whose last read was missing pictures OneNote could not fetch
+    /// (offline, say): read again when due, without holding the pass open.
+    retry: HashMap<String, Instant>,
 }
 
 static HERE: OnceLock<Option<Arc<OneNoteHere>>> = OnceLock::new();
@@ -324,20 +330,32 @@ pub async fn open_family(journal: &Journal, grant_id: &str, relative_path: &str)
     if !one.running() {
         one.start().map_err(|error| person_message(&error))?;
     }
-    let _work = one.state.lock().await;
+    let mut state = one.state.lock().await;
     let path = relative_path.to_owned();
-    one.blocking(move |api| {
-        let scan = scan_notebook(api, &grant.notebook_id, &grant.root_key)?;
-        let family = scan
-            .families
-            .iter()
-            .find(|family| family.relative_path == path)
-            .ok_or(OneNoteError::NotFound)?;
-        api.navigate_to(family.root_id())
-    })
-    .await
-    .map_err(|error| person_message(&error))
+    let grant_id = grant.id.clone();
+    let shown = one
+        .blocking(move |api| {
+            let scan = scan_notebook(api, &grant.notebook_id, &grant.root_key)?;
+            let family = scan
+                .families
+                .iter()
+                .find(|family| family.relative_path == path)
+                .ok_or(OneNoteError::NotFound)?;
+            api.navigate_to(family.root_id())?;
+            Ok::<_, OneNoteError>(family.resource_id.clone())
+        })
+        .await
+        .map_err(|error| person_message(&error))?;
+    state.refresh.insert(shown, Instant::now() + PICTURES_SETTLE);
+    state.settled.remove(&grant_id);
+    Ok(())
 }
+
+/// How soon a family missing pictures is read again.
+const PICTURES_RETRY: Duration = Duration::from_secs(300);
+
+/// How long OneNote takes to bring a viewed page's pictures down.
+const PICTURES_SETTLE: Duration = Duration::from_secs(6);
 
 /// A sentence for the person, in the interface's words.
 fn person_message(error: &OneNoteError) -> String {
@@ -484,10 +502,17 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
             Ok(sent) => worked |= sent,
             Err(error) => {
                 state.settled.remove(&grant.id);
+                // The cause, for "Show logs" and the console; the person sees a sentence.
+                // A windowed build has no console: "Show logs" reads this.
+                eprintln!("[onenote] {}: {error:#}", grant.id);
+                let _ = journal.set_config("last_runtime_error", &format!("OneNote {}: {error:#}", grant.label).chars().take(400).collect::<String>());
                 let detail = match error.downcast_ref::<OneNoteError>() {
                     Some(OneNoteError::NotFound) => "Open this notebook in OneNote to keep syncing it.".to_owned(),
                     Some(other) => person_message(other),
-                    None => "Spectra could not reach the cloud. It will try again.".to_owned(),
+                    None if error.chain().any(|cause| cause.downcast_ref::<reqwest::Error>().is_some_and(|http| http.is_connect() || http.is_timeout())) => {
+                        "Spectra could not reach the cloud. It will try again.".to_owned()
+                    }
+                    None => "Spectra could not take these pages yet. It will try again, and Show logs has the reason.".to_owned(),
                 };
                 let unavailable = matches!(error.downcast_ref::<OneNoteError>(), Some(OneNoteError::NotFound | OneNoteError::Locked));
                 let _ = crate::set_mount_status(
@@ -523,7 +548,7 @@ async fn ensure_mount(
     if let Some(mount) = state.mounts.get(&grant.id) {
         return Ok(mount.clone());
     }
-    let scan_id = format!("scan_{}", uuid::Uuid::new_v4().simple());
+    let scan_id = uuid::Uuid::new_v4().to_string();
     let mount = register_provider_mount(
         &cloud.deployment,
         &cloud.credential,
@@ -571,16 +596,26 @@ async fn notebook_pass(
 ) -> anyhow::Result<bool> {
     let scan = scan(one, grant).await?;
     let token = scan.token();
-    if requested.is_empty() && state.settled.get(&grant.id) == Some(&token) && state.mounts.contains_key(&grant.id) {
+    let retry_due: Vec<String> = state
+        .retry
+        .iter()
+        .filter(|(id, at)| **at <= Instant::now() && scan.family(id).is_some())
+        .map(|(id, _)| id.clone())
+        .collect();
+    if requested.is_empty() && retry_due.is_empty() && state.settled.get(&grant.id) == Some(&token) && state.mounts.contains_key(&grant.id) {
         return Ok(false);
     }
     let mount_id = ensure_mount(cloud, grant, scan.families.len(), state).await?;
     let now = Instant::now();
     let mut loaded: HashSet<String> = read_json(journal, &loaded_key(&grant.id));
     let mut reported: Reported = read_json(journal, &reported_key(&grant.id));
-    let wanted: HashSet<&str> = requested.iter().map(|export| export.local_resource_id.as_str()).collect();
+    let due: Vec<String> = state.refresh.iter().filter(|(_, at)| **at <= now).map(|(id, _)| id.clone()).collect();
+    let waiting_refresh = state.refresh.len() > due.len();
+    let mut wanted: HashSet<&str> = requested.iter().map(|export| export.local_resource_id.as_str()).collect();
+    wanted.extend(due.iter().map(String::as_str));
+    wanted.extend(retry_due.iter().map(String::as_str));
     let recent: HashSet<String> = scan.recent(RECENT_FAMILIES).into_iter().map(|family| family.resource_id.clone()).collect();
-    let mut settled = true;
+    let mut settled = !waiting_refresh;
     let mut resources: Vec<(DiscoveredResource, Option<Vec<u8>>)> = Vec::new();
     for family in &scan.families {
         let first_seen = match state.seen.get(&family.resource_id) {
@@ -597,12 +632,23 @@ async fn notebook_pass(
         let previous = reported.0.get(&family.resource_id).cloned();
         let (hash, bytes) = if exportable && stable {
             match export(one, state, family).await {
-                Ok(package) => (Some(package.revision), Some(package.bytes)),
+                Ok(package) => {
+                    if package.complete {
+                        state.retry.remove(&family.resource_id);
+                    } else if !state.retry.get(&family.resource_id).is_some_and(|at| *at > now) {
+                        state.retry.insert(family.resource_id.clone(), now + PICTURES_RETRY);
+                    }
+                    (Some(package.revision), Some(package.bytes))
+                }
                 Err(error) if error.is_transient() => {
                     settled = false;
                     continue;
                 }
-                Err(_) => (None, None),
+                Err(error) => {
+                    // Never the page itself: the family's id and what OneNote said.
+                    eprintln!("[onenote] export {}: {error:?}", family.resource_id);
+                    (None, None)
+                }
             }
         } else {
             if exportable {
@@ -670,7 +716,11 @@ async fn notebook_pass(
             reported.0.remove(id);
             loaded.remove(id);
             state.seen.remove(id);
+            state.retry.remove(id);
         }
+    }
+    for id in &due {
+        state.refresh.remove(id);
     }
     write_json(journal, &reported_key(&grant.id), &reported);
     write_json(journal, &loaded_key(&grant.id), &loaded);

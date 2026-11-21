@@ -1208,10 +1208,14 @@ async function discoverResourceForMount(
       if (picked?.state === "approved") discoveryRequest = picked;
     }
     // A file the person chose syncs whatever the folder's rule for new files says.
+    // Choosing a notebook is choosing its pages: an account-wide "only what I
+    // pick" or "ask me" rule never holds back a page of it, one by one. A rule
+    // set on the notebook itself still does.
+    const choseNotebook = mount.provider === "onenote" && mountPolicy.source.kind !== "mount";
     if (mountPolicy.source.kind !== "default" && discoveryRequest?.state !== "approved") {
       if (!policyIncludesPath(mountPolicy, input.relativePath)) return { skipped: true as const, reason: "filtered" as const };
-      if (mountPolicy.discovery === "explicit") return { skipped: true as const, reason: "explicit-only" as const };
-      if (mountPolicy.discovery === "ask") {
+      if (mountPolicy.discovery === "explicit" && !choseNotebook) return { skipped: true as const, reason: "explicit-only" as const };
+      if (mountPolicy.discovery === "ask" && !choseNotebook) {
         if (discoveryRequest?.state === "ignored")
           return { skipped: true as const, reason: "ignored-by-user" as const };
         const now = Date.now();
@@ -2467,13 +2471,50 @@ export const completeWrite = mutation({
         updatedAt: now,
       });
       if (operation?.actorKind === "ai" && operation.runId) await settleRunNativeOutcome(ctx, operation.runId);
-      if (!hasNewerWrite && cloud) {
+      if (!hasNewerWrite && cloud && !changeSet) {
         await verifyReconciledExternalOperations(ctx, {
           workId: request.workId,
           replicaId: request.replicaId,
           revision: result.revision,
           now,
         });
+      }
+      // OneNote's copy of what was written carries its own ids and times: the
+      // lens takes it in as an edit from OneNote, so the next write updates
+      // those objects instead of adding them again. Discovery may have seen the
+      // readback first and opened that edit already. A page can return to an
+      // earlier revision (an added line deleted again), so only this write's
+      // edits count.
+      if (changeSet && !hasNewerWrite && result.revision !== request.baseRevision) {
+        // Keyed by this write: the same pair of revisions can come round
+        // again, and taking it in is keyed by the operation.
+        const readbackKey = await deriveSyncIdempotencyKey({
+          workId: String(request.workId),
+          target: `${device._id}:${request._id}`,
+          baseRevision: request.baseRevision,
+          targetRevision: result.revision,
+          direction: "external",
+        });
+        const seen = (await ctx.db.query("syncOperations")
+          .withIndex("by_work_created", (q) => q.eq("workId", request.workId))
+          .order("desc")
+          .take(20)).find((candidate) => candidate.direction === "external" && candidate.createdAt >= request.createdAt &&
+            candidate.replicaId === request.replicaId && candidate.revisionAfter === result.revision);
+        if (!seen) {
+          await ctx.db.insert("syncOperations", {
+            accountId: device.accountId,
+            workId: request.workId,
+            replicaId: request.replicaId,
+            idempotencyKey: readbackKey,
+            direction: "external",
+            revisionBefore: request.baseRevision,
+            revisionAfter: result.revision,
+            state: "applied",
+            actorKind: "external-edit",
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
       }
       if (strategyTransition) {
         if (strategyTransition.toPreset === "device" || strategyTransition.toPreset === "linked") {

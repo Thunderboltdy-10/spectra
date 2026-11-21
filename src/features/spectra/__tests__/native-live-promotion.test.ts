@@ -33,6 +33,14 @@ describe("native live promotion", () => {
     ).toBe("");
   });
 
+  it("keys a board by what is on it, not where it is looked at", () => {
+    const board = { pages: [{ id: "p" }], nodes: [{ id: "a", text: "one" }], edges: [], viewport: { x: 0, y: 0, zoom: 1 } };
+    const key = nativeLiveContentKey(board);
+    expect(key).toMatch(/^board\t/);
+    expect(nativeLiveContentKey({ ...board, viewport: { x: 90, y: 4, zoom: 2 } })).toBe(key);
+    expect(nativeLiveContentKey({ ...board, nodes: [{ id: "a", text: "two" }] })).not.toBe(key);
+  });
+
   it("promotes Yjs-ahead text after Bridge recovery when no write is in flight", () => {
     expect(
       nativeLiveNeedsPromotion({

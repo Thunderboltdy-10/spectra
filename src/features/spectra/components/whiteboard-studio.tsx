@@ -1,5 +1,6 @@
 "use client";
 
+import { isDefaultView, openingView } from "../whiteboard/view";
 import { loadPdfjs } from "@/lib/pdfjs";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
 import { StudioToolPane } from "./studio-pane";
@@ -38,7 +39,6 @@ import {
   Scan,
   Search,
   SlidersHorizontal,
-  Square,
   StickyNote,
   Table2,
   TextCursorInput,
@@ -51,16 +51,23 @@ import {
   ZoomIn,
   ZoomOut,
   type LucideIcon,
+  type LucideProps,
+  ArrowDownToLine,
+  ArrowUpToLine,
   Copy,
   Eraser,
   Highlighter,
+  Paperclip,
   PenLine,
+  Shapes,
+  PaintBucket,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useMutation } from "convex/react";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { api } from "../../../../convex/_generated/api";
 import {
+  forwardRef,
   memo,
   useContext,
   useCallback,
@@ -139,19 +146,167 @@ import {
 } from "./artifact-studio-file-utils";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { pastedFiles } from "../rich-content/clipboard";
-import { HIGHLIGHTER_OPACITY, isDarkInk, InkDrawing, LiveStroke } from "../whiteboard/ink-view";
-import { BoardArtifactContext, onenoteMediaUrl, withOnenotePictures } from "../whiteboard/onenote-media";
-import { addInkStroke, eraseInkAt, HIGHLIGHTER_COLORS, PEN_COLORS, PEN_WIDTHS } from "../whiteboard/ink-edit";
+import { isSafeIntakeMediaType, SAFE_INTAKE_MEDIA_TYPES } from "../../../../shared/intake-integrity";
+import { drawingsOnPictures, HIGHLIGHTER_OPACITY, isDarkInk, InkDrawing, LiveStroke } from "../whiteboard/ink-view";
+import { BoardArtifactContext, nativePictureUrl, onenoteMediaUrl, onenoteObjectMediaUrl, withOnenotePictures } from "../whiteboard/onenote-media";
+import { addInkStroke, eraseInkAt, HIGHLIGHTER_COLORS, PEN_COLORS, PEN_WIDTHS, type EraserMode } from "../whiteboard/ink-edit";
+import { SHAPE_DEFAULT_SIZE, SHAPE_KINDS, SHAPE_NAMES, shapeKind, shapePath, shapeTextInset, type ShapeKind } from "../whiteboard/shapes";
+import { BOX_HANDLES, handleCursor, resizeRotatedBox, type BoxHandle } from "../whiteboard/resize";
 import { simplifyPoints, type InkTool } from "../whiteboard/ink";
 
 type Tool = "select" | "hand" | "connector" | "pen" | "highlighter" | "eraser" | WhiteboardNodeType;
 function isInkTool(tool: Tool): tool is InkTool | "eraser" {
   return tool === "pen" || tool === "highlighter" || tool === "eraser";
 }
-/** Board px the eraser rubs out around the pointer, at 100%. */
-const ERASER_RADIUS = 8;
+/** Screen px the eraser reaches around the pointer, whatever the zoom. */
+const ERASER_RANGE = { min: 2, max: 48, step: 1 } as const;
+/** How thick each pen can be, in board px at 100%. */
+const INK_RANGE = { pen: { min: 0.5, max: 12, step: 0.5 }, highlighter: { min: 4, max: 40, step: 1 } } as const;
+/** The tools that put an object down where the board is clicked or dragged across. */
+const PLACING_TOOLS = new Set<string>(["note", "text", "shape", "frame", "card", "table"]);
+function isPlacingTool(tool: Tool): tool is WhiteboardNodeType {
+  return PLACING_TOOLS.has(tool);
+}
+/** Objects whose picture would be distorted by stretching keep their proportions. */
+function keepsAspect(node: WhiteboardNode) {
+  return node.type === "image" || node.type === "drawing";
+}
+/** Objects whose words decide their height while they are written in. */
+/**
+ * How tall the words in a text field are, whatever box holds them: from the
+ * top of the first block to the bottom of the last, with their margins and
+ * the field's own padding. (An editor stretches to fill its box, so its own
+ * height only ever reports the box.) Blocks share an offset parent, so their
+ * offsets compare directly.
+ */
+function wordsHeight(host: HTMLElement) {
+  const field = host.querySelector<HTMLElement>(".ProseMirror") ?? host;
+  const blocks = [...field.children].filter((child): child is HTMLElement => child instanceof HTMLElement);
+  if (!blocks.length) return 0;
+  const first = blocks[0]!;
+  const last = blocks[blocks.length - 1]!;
+  // Layout offsets, so neither the board's zoom nor a turned object skews it.
+  const margins = field === host ? 0 : parseFloat(getComputedStyle(first).marginTop || "0") + parseFloat(getComputedStyle(last).marginBottom || "0");
+  const fieldStyle = getComputedStyle(field);
+  const fieldPadding = field === host ? 0 : parseFloat(fieldStyle.paddingTop) + parseFloat(fieldStyle.paddingBottom);
+  return last.offsetTop + last.offsetHeight - first.offsetTop + margins + fieldPadding;
+}
+
+function fitsText(node: WhiteboardNode) {
+  return node.type === "text" || node.type === "note" || node.type === "shape";
+}
+
+/** A shape's outline as an icon, so the picker shows the shape it puts down. */
+function shapeIcon(kind: ShapeKind): LucideIcon {
+  const Icon = forwardRef<SVGSVGElement, LucideProps>(function ShapeIcon({ className, size }, ref) {
+    const box = kind === "arrow" ? [20, 13] : kind === "ellipse" || kind === "rectangle" || kind === "rounded" ? [20, 15] : [20, 20];
+    return (
+      <svg ref={ref} viewBox="0 0 20 20" width={size ?? 16} height={size ?? 16} className={className} fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round" aria-hidden="true">
+        <path d={shapePath(kind, box[0]!, box[1]!, 1.5)} transform={`translate(0 ${(20 - box[1]!) / 2})`} />
+      </svg>
+    );
+  });
+  Icon.displayName = `ShapeIcon(${kind})`;
+  return Icon as unknown as LucideIcon;
+}
+const SHAPE_ICONS = Object.fromEntries(SHAPE_KINDS.map((kind) => [kind, shapeIcon(kind)])) as Record<ShapeKind, LucideIcon>;
+/** What a file is, in words, from its type or its name. */
+function fileKindName(mediaType: string, name: string) {
+  const known: Record<string, string> = {
+    "application/pdf": "PDF",
+    "text/plain": "Text",
+    "text/csv": "CSV",
+    "text/markdown": "Markdown",
+    "application/json": "JSON",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel workbook",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PowerPoint deck",
+  };
+  if (known[mediaType]) return known[mediaType];
+  if (mediaType.startsWith("audio/")) return "Audio";
+  if (mediaType.startsWith("video/")) return "Video";
+  return name.match(/\.([a-z0-9]{1,6})$/i)?.[1]?.toUpperCase() ?? "File";
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
+/** Objects with a fill a person would choose. */
+const FILLABLE = new Set<WhiteboardNodeType>(["note", "shape", "card", "frame", "table"]);
+/** Quiet fills that keep dark words readable, in both themes. */
+const FILL_SWATCHES = [
+  "var(--card-paper)",
+  "#fff1a8",
+  "#ffd8b8",
+  "#f9cfd8",
+  "#e3d6f6",
+  "#cfe3fb",
+  "#cdeedd",
+  "#e7e5df",
+  "transparent",
+] as const;
+
+function clampTo(value: number, range: { min: number; max: number; step: number }) {
+  const stepped = Math.round(value / range.step) * range.step;
+  return Math.min(range.max, Math.max(range.min, stepped));
+}
+
+/** One key per tool, as in every drawing app; held off while typing. */
+const TOOL_KEYS: Record<string, Tool> = {
+  v: "select",
+  h: "hand",
+  n: "note",
+  t: "text",
+  s: "shape",
+  c: "connector",
+  p: "pen",
+  m: "highlighter",
+  e: "eraser",
+  f: "frame",
+};
+
+/** A picture's own size, or nothing when the browser cannot read it. */
+async function pictureSize(file: Blob) {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const size = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    return size;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A picture's proportions, no larger than a comfortable 480 px on its long side. */
+function fitPicture(size: { width: number; height: number }) {
+  const scale = Math.min(1, 480 / Math.max(1, size.width), 480 / Math.max(1, size.height));
+  return {
+    width: Math.max(24, Math.round(size.width * scale)),
+    height: Math.max(24, Math.round(size.height * scale)),
+  };
+}
+
+/** Room for pasted words: a short line as wide as it reads, a longer text as a note. */
+function pastedTextSize(text: string, note: boolean) {
+  const lines = text.split("\n");
+  if (note) {
+    const width = 260;
+    const rows = lines.reduce((total, line) => total + Math.max(1, Math.ceil(line.length / 30)), 0);
+    return { width, height: Math.min(520, Math.max(150, 28 + rows * 21)) };
+  }
+  const longest = Math.max(...lines.map((line) => line.length));
+  const width = Math.min(520, Math.max(120, 24 + longest * 10.5));
+  const rows = lines.reduce((total, line) => total + Math.max(1, Math.ceil((line.length * 10.5) / (width - 24))), 0);
+  return { width: Math.round(width), height: Math.round(26 + rows * 30) };
+}
+
 type Drag = {
-  mode: "node" | "pan" | "resize" | "marquee" | "ink" | "erase";
+  mode: "node" | "pan" | "resize" | "marquee" | "ink" | "erase" | "create";
+  /** The handle a resize pulls. */
+  handle?: BoxHandle;
   pointerId: number;
   nodeId?: string;
   startClientX: number;
@@ -189,22 +344,6 @@ const NODE_NOUNS: Record<WhiteboardNodeType, string> = {
 /** How close, in screen pixels, an edge or centre has to be to snap. */
 
 const SNAP_PIXELS = 7;
-
-/**
- * The tools, in the order they matter. The first four stay in the bar at every
- * width; the rest promote into the overflow menu when the pane is tight.
- */
-const BOARD_PALETTE = [
-  ["select", MousePointer2, "Select"],
-  ["hand", Hand, "Pan"],
-  ["pen", PenLine, "Pen"],
-  ["note", StickyNote, "Sticky note"],
-  ["text", TextCursorInput, "Text"],
-  ["connector", CircleDot, "Connector"],
-  ["highlighter", Highlighter, "Highlighter"],
-  ["eraser", Eraser, "Eraser"],
-  ["shape", Square, "Shape"],
-] as const satisfies readonly (readonly [Tool, LucideIcon, string])[];
 
 /** The ink tools again, side by side in the tray, so changing pen never means a menu. */
 const INK_TRAY_TOOLS = [
@@ -313,7 +452,9 @@ function styleValue(
 /* The near-whites boards were saved with before the board was drawn on card
    paper. They mean "no colour chosen", so they get the paper, not a flat
    white that ignores the theme. */
-const PAPER_DEFAULTS = new Set(["#fbfbf8", "#fbfaf7"]);
+// Plain paper, as older boards and OneNote pages stored it: the board shows
+// its own surface, which follows light and dark, instead of a white slab.
+const PAPER_DEFAULTS = new Set(["#fbfbf8", "#fbfaf7", "#ffffff", "#fff", "white"]);
 
 function boardColor(chosen: string | undefined) {
   return chosen && !PAPER_DEFAULTS.has(chosen.toLowerCase()) ? chosen : undefined;
@@ -361,7 +502,7 @@ function nodeFontWeight(
   node: WhiteboardNode,
   content: Record<string, unknown>,
 ): CSSProperties["fontWeight"] {
-  const fallback = node.type === "text" ? 650 : 500;
+  const fallback = node.type === "text" ? 400 : 500;
   const contentWeight = content.fontWeight;
   const value = styleValue(
     node,
@@ -466,18 +607,27 @@ function BoardStoredText({ value }: { value: string }) {
 /** A picture that lives in the OneNote page, read from the family Spectra keeps. */
 function NativePicture({ node, sha }: { node: WhiteboardNode; sha?: string }) {
   const artifactId = useContext(BoardArtifactContext);
-  const [failed, setFailed] = useState(false);
-  if (!sha || !artifactId || failed)
+  // Try the picture by hash, then by object (OneNote may hold a newer copy
+  // than the board knows of). Failure belongs to an address: a hash arriving
+  // later tries again.
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  const object = node.provenance?.source === "onenote" ? node.provenance.sourceId : undefined;
+  const candidates = artifactId
+    ? [sha ? onenoteMediaUrl(artifactId, sha) : undefined, object ? onenoteObjectMediaUrl(artifactId, object) : undefined].filter((url): url is string => Boolean(url))
+    : [];
+  const src = candidates.find((url) => !failed.includes(url));
+  if (!src)
     return (
-      <div className="whiteboard-empty-media">
+      <div className="whiteboard-empty-media" title="OneNote has not downloaded this picture yet. The Bridge asks for it again every few minutes while OneNote is online.">
         <ImagePlus className="h-5 w-5" />
-        Picture in OneNote
+        Picture on its way
+        <small>It arrives once OneNote is online</small>
       </div>
     );
   return (
     // Served from the kept family, by content hash.
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={onenoteMediaUrl(artifactId, sha)} alt={node.semanticLabel ?? ""} draggable={false} onError={() => setFailed(true)} />
+    <img src={src} alt={node.semanticLabel ?? ""} draggable={false} onError={() => setFailed((current) => [...current, src])} />
   );
 }
 
@@ -495,9 +645,16 @@ function BoardNode({
   onResizePointerDown,
   onTextChange,
   onContentChange,
+  onFit,
   path,
   startEditing,
+  editNonce,
+  onDiscard,
+  resizable,
+  onPaper,
 }: {
+  /** A drawing written on a picture: its ink keeps its colour in dark mode. */
+  onPaper?: boolean;
   node: WhiteboardNode;
   artifact?: SpectraArtifact;
   asset?: SpectraArtifactAsset;
@@ -509,20 +666,85 @@ function BoardNode({
   compact: boolean;
   onSelect: (additive: boolean) => void;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onResizePointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onResizePointerDown: (event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) => void;
   onTextChange: (value: string) => void;
   onContentChange: (change: Record<string, unknown>) => void;
+  /** The height the words being written need, so the object grows with them. */
+  onFit: (height: number) => void;
   /** Canonical pointer for this node, e.g. `/nodes/3`. */
   path?: string;
   /** A text or note just put down opens ready to write in. */
   startEditing?: boolean;
+  /** Changes when the board asks this object to start editing (Enter). */
+  editNonce?: number;
+  /** Takes away a text box whose writing ended with no words. */
+  onDiscard?: () => void;
+  /** The one object picked: it shows its eight handles. */
+  resizable: boolean;
 }) {
   const [editingText, setEditingText] = useState(Boolean(startEditing));
   const nodeElementRef = useRef<HTMLDivElement>(null);
+  // Writing ended with no words: a text box is nothing without them.
+  const wasEditingRef = useRef(editingText);
+  const emptyText = node.type === "text" && !whiteboardNodeText(node).trim();
+  useEffect(() => {
+    const ended = wasEditingRef.current && !editingText;
+    wasEditingRef.current = editingText;
+    if (ended && emptyText && !readOnly) onDiscard?.();
+  }, [editingText, emptyText, readOnly, onDiscard]);
   useEffect(() => {
     if (!selected) setEditingText(false);
   }, [selected]);
+  useEffect(() => {
+    if (!editNonce || readOnly || node.locked || compact) return;
+    setEditingText(true);
+    // The rich field focuses itself; a card title or table cell is an input.
+    window.requestAnimationFrame(() => {
+      const control = nodeElementRef.current?.querySelector("input, textarea");
+      if (control) focusTextControlAtEnd(control);
+    });
+  }, [editNonce, readOnly, node.locked, compact]);
+  // The object takes the height its words need: text follows them both ways
+  // (narrowing it wraps them taller), a note or shape only grows, so nothing
+  // is ever clipped, whether the words were typed, pasted, or written by AI.
+  // OneNote sizes its own outlines, so opening a page never resizes them (that
+  // would be an edit nobody made, written back): they follow only while typed in.
+  const nativeAtRest = node.provenance?.source === "onenote" && !editingText;
+  const fitHeight = !readOnly && !compact && !node.locked && !nativeAtRest && fitsText(node) ? node.height : undefined;
+  const fitKind = node.type;
+  // The field that holds the words changes when editing starts or ends, so the
+  // watch is set again on the one that is there now.
+  const fitSource = editingText ? "editing" : whiteboardNodeText(node);
+  useEffect(() => {
+    if (fitHeight === undefined) return;
+    const host = nodeElementRef.current?.querySelector<HTMLElement>(".whiteboard-node-text");
+    if (!host) return;
+    const measure = () => {
+      const style = getComputedStyle(host);
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const inner = wordsHeight(host);
+      // A shape's words sit inset by a share of its height, so the share is
+      // taken out of the whole rather than added on: one step, no creeping.
+      const share = fitKind === "shape" && fitHeight > 0 ? Math.min(0.4, (host.offsetTop * 2) / fitHeight) : 0;
+      const needed = Math.ceil((inner + padding) / (1 - share));
+      if (fitKind === "text" ? Math.abs(needed - fitHeight) > 1 : needed > fitHeight + 1) onFit(Math.max(fitKind === "text" ? 32 : 40, needed));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    for (const child of host.children) observer.observe(child);
+    // The editor fills its box, so its size says nothing when words are taken
+    // away: what was typed is watched instead.
+    const typed = new MutationObserver(measure);
+    typed.observe(host, { childList: true, characterData: true, subtree: true });
+    measure();
+    return () => {
+      observer.disconnect();
+      typed.disconnect();
+    };
+  }, [fitHeight, fitKind, fitSource, onFit]);
   if (node.hidden) return null;
+  const shape = node.type === "shape" ? shapeKind(objectRecord(node.content).shape) : undefined;
+  const shapeInset = shape ? shapeTextInset(shape) : undefined;
   const content =
     node.content &&
     typeof node.content === "object" &&
@@ -542,14 +764,6 @@ function BoardNode({
     // pointer gestures belong to the native input for caret/selection.
     if (editingText) event.stopPropagation();
   };
-  const enterTextEditing = () => {
-    if (readOnly || node.locked || compact) return;
-    setEditingText(true);
-    window.requestAnimationFrame(() => {
-      const control = nodeElementRef.current?.querySelector("input, textarea");
-      if (control) focusTextControlAtEnd(control);
-    });
-  };
   return (
     <div
       ref={nodeElementRef}
@@ -559,6 +773,7 @@ function BoardNode({
       {...(path ? targetAttrs(path) : {})}
       data-type={node.type}
       data-native={node.provenance?.source === "onenote" || undefined}
+      data-on-paper={onPaper || undefined}
       data-selected={selected || undefined}
       data-locked={node.locked || undefined}
       style={{
@@ -568,7 +783,13 @@ function BoardNode({
         height: node.height,
         zIndex: node.zIndex,
         transform: `rotate(${node.rotation}deg)`,
-        background: String(
+        ...(shape
+          ? ({
+              "--shape-fill": String(visual(node, content, "fill", ["fill"], "var(--card-paper)")),
+              "--shape-stroke": String(visual(node, content, "stroke", ["stroke"], "var(--text-secondary)")),
+            } as CSSProperties)
+          : {}),
+        background: shape ? "transparent" : String(
           visual(
             node,
             content,
@@ -586,7 +807,7 @@ function BoardNode({
             node.type === "note" ? "transparent" : "var(--card-border)",
           ),
         ),
-        borderWidth: Number(
+        borderWidth: shape ? 0 : Number(
           visual(node, content, "strokeWidth", ["strokeWidth"], 1),
         ),
         borderRadius: Number(
@@ -621,9 +842,13 @@ function BoardNode({
       }}
       onClick={(event) => {
         event.stopPropagation();
-        const textControl = (event.target as Element).closest(
-          "input, textarea, .whiteboard-node-text",
-        );
+        // A press holds the pointer on the object, so the click lands on the
+        // object itself rather than its words: then its own words are meant.
+        const textControl =
+          (event.target as Element).closest("input, textarea, .whiteboard-node-text") ??
+          (event.target === event.currentTarget
+            ? event.currentTarget.querySelector(".whiteboard-node-text, input, textarea")
+            : null);
         if (
           selected &&
           event.detail >= 2 &&
@@ -727,6 +952,35 @@ function BoardNode({
         )
       ) : node.type === "group" ? (
         <span className="whiteboard-group-label">Group</span>
+      ) : node.type === "card" && content.kind === "file" ? (
+        <div className="whiteboard-file-node" data-unavailable={!asset?.downloadUrl || undefined}>
+          <span className="whiteboard-file-icon" aria-hidden="true">
+            <Paperclip className="h-4 w-4" />
+          </span>
+          <span className="whiteboard-file-text">
+            <strong title={String(content.name ?? "")}>{String(content.name ?? "File")}</strong>
+            <small>
+              {[fileKindName(String(content.mediaType ?? ""), String(content.name ?? "")), typeof content.size === "number" ? formatBytes(content.size) : undefined]
+                .filter(Boolean)
+                .join(", ")}
+            </small>
+          </span>
+          {asset?.downloadUrl && !compact ? (
+            <a
+              className="whiteboard-file-open"
+              href={asset.downloadUrl}
+              target="_blank"
+              rel="noreferrer"
+              download={String(content.name ?? "")}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+            >
+              Open
+            </a>
+          ) : assetsLoading ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : null}
+        </div>
       ) : node.type === "card" &&
         (typeof content.header === "string" ||
           typeof content.body === "string") ? (
@@ -772,6 +1026,15 @@ function BoardNode({
           />
         </div>
       ) : (
+        <>
+        {shape ? (
+          <svg className="whiteboard-shape" viewBox={`0 0 ${node.width} ${node.height}`} preserveAspectRatio="none" aria-hidden="true">
+            <path
+              d={shapePath(shape, node.width, node.height, Number(visual(node, content, "strokeWidth", ["strokeWidth"], 1.5)) / 2)}
+              style={{ fill: "var(--shape-fill)", stroke: "var(--shape-stroke)", strokeWidth: Number(visual(node, content, "strokeWidth", ["strokeWidth"], 1.5)) }}
+            />
+          </svg>
+        ) : null}
         <WhiteboardText
           path={path ? `${path}/content/text` : undefined}
           value={whiteboardNodeText(node)}
@@ -782,7 +1045,9 @@ function BoardNode({
               ? undefined
               : node.type === "note"
                 ? "Write a thought"
-                : "Write here"
+                : node.type === "shape"
+                  ? undefined
+                  : "Write here"
           }
           onPointerDown={textPointerDown}
           onDoubleClick={beginTextEditing}
@@ -795,7 +1060,7 @@ function BoardNode({
                 content,
                 "fontSize",
                 ["fontSize"],
-                node.type === "text" ? 30 : 14,
+                node.type === "text" ? 20 : 14,
               ),
             )}px`,
             fontWeight: nodeFontWeight(node, content),
@@ -808,58 +1073,47 @@ function BoardNode({
                 : node.type === "shape"
                   ? "center"
                   : undefined,
+            ...(shapeInset ? { position: "absolute", inset: `${shapeInset.y * 100}% ${shapeInset.x * 100}%`, width: "auto", height: "auto" } : {}),
           } as CSSProperties}
         />
+        </>
       )}
-      {selected &&
-      !readOnly &&
-      !compact &&
-      !editingText &&
-      node.type !== "frame" &&
-      node.type !== "group" &&
-      node.type !== "drawing" &&
-      node.type !== "image" &&
-      node.type !== "embed" &&
-      node.type !== "table" ? (
-        <button
-          type="button"
-          className="whiteboard-node-edit"
-          aria-label="Edit object text"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            onSelect(false);
-            enterTextEditing();
-          }}
-        >
-          <TextCursorInput className="h-3.5 w-3.5" />
-        </button>
-      ) : null}
-      {selected &&
-      !readOnly &&
-      !compact &&
-      node.type !== "frame" &&
-      node.type !== "group" ? (
-        <button
-          type="button"
-          className="whiteboard-node-resize"
-          aria-label="Resize object"
-          {...(path ? targetAttrs(path, "handle:se") : {})}
-          onPointerDown={onResizePointerDown}
-        />
-      ) : null}
+      {resizable && selected && !readOnly && !compact && !node.locked && node.type !== "group"
+        ? BOX_HANDLES.map((handle) => (
+            <button
+              key={handle}
+              type="button"
+              tabIndex={-1}
+              className="whiteboard-node-handle"
+              data-handle={handle}
+              aria-label={`Resize from the ${HANDLE_NAMES[handle]}`}
+              style={{ cursor: handleCursor(handle, node.rotation) }}
+              {...(path ? targetAttrs(path, `handle:${handle}`) : {})}
+              onPointerDown={(event) => onResizePointerDown(event, handle)}
+              onClick={(event) => event.stopPropagation()}
+            />
+          ))
+        : null}
     </div>
   );
 }
+
+const HANDLE_NAMES: Record<BoxHandle, string> = {
+  nw: "top left corner", n: "top edge", ne: "top right corner", e: "right edge",
+  se: "bottom right corner", s: "bottom edge", sw: "bottom left corner", w: "left edge",
+};
 
 /** What a board node asks of the studio, by node id, so the functions never change. */
 type BoardNodeActions = {
   /** A compact canvas is a preview: its nodes neither select nor drag. */
   select: (nodeId: string, additive: boolean, compact: boolean) => void;
   pointerDown: (nodeId: string, event: ReactPointerEvent<HTMLDivElement>, compact: boolean) => void;
-  resize: (nodeId: string, event: ReactPointerEvent<HTMLButtonElement>) => void;
+  resize: (nodeId: string, event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) => void;
   text: (nodeId: string, value: string) => void;
   content: (nodeId: string, change: Record<string, unknown>) => void;
+  fit: (nodeId: string, height: number) => void;
+  /** A text box left with no words when writing ends is taken away. */
+  discard: (nodeId: string) => void;
 };
 
 type BoardNodeProps = Parameters<typeof BoardNode>[0];
@@ -871,7 +1125,7 @@ type BoardNodeProps = Parameters<typeof BoardNode>[0];
 const BoardNodeItem = memo(function BoardNodeItem({
   actions,
   ...props
-}: Omit<BoardNodeProps, "onSelect" | "onPointerDown" | "onResizePointerDown" | "onTextChange" | "onContentChange"> & {
+}: Omit<BoardNodeProps, "onSelect" | "onPointerDown" | "onResizePointerDown" | "onTextChange" | "onContentChange" | "onFit" | "onDiscard"> & {
   actions: BoardNodeActions;
 }) {
   const { compact } = props;
@@ -882,9 +1136,11 @@ const BoardNodeItem = memo(function BoardNodeItem({
     [actions, id, compact],
   );
   const onResizePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLButtonElement>) => actions.resize(id, event),
+    (event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) => actions.resize(id, event, handle),
     [actions, id],
   );
+  const onFit = useCallback((height: number) => actions.fit(id, height), [actions, id]);
+  const onDiscard = useCallback(() => actions.discard(id), [actions, id]);
   const onTextChange = useCallback((value: string) => actions.text(id, value), [actions, id]);
   const onContentChange = useCallback(
     (change: Record<string, unknown>) => actions.content(id, change),
@@ -898,6 +1154,8 @@ const BoardNodeItem = memo(function BoardNodeItem({
       onResizePointerDown={onResizePointerDown}
       onTextChange={onTextChange}
       onContentChange={onContentChange}
+      onFit={onFit}
+      onDiscard={onDiscard}
     />
   );
 });
@@ -939,7 +1197,6 @@ export function WhiteboardStudio({
   const removeReference = useMutation(api.artifactEmbeds.remove);
   const removeReferences = useMutation(api.artifactEmbeds.removeMany);
   const restoreReference = useMutation(api.artifactEmbeds.restore);
-  const tight = contract.density === "tight";
   const board = useMemo(() => normalizeWhiteboardContent(content), [content]);
   // The board an edit applies to. Async work (an upload, an import) edits it
   // after an await, when the render that started it holds a stale board;
@@ -955,6 +1212,18 @@ export function WhiteboardStudio({
     pen: { color: PEN_COLORS[0], width: PEN_WIDTHS.pen[1] },
     highlighter: { color: HIGHLIGHTER_COLORS[0], width: PEN_WIDTHS.highlighter[1] },
   });
+  /** The shape the Shape tool draws next. */
+  const [shapeChoice, setShapeChoice] = useState<ShapeKind>("rounded");
+  /** Stroke rubs out whole strokes; area cuts away only what it passes over. */
+  const [eraser, setEraser] = useState<{ mode: EraserMode; size: number }>({ mode: "stroke", size: 12 });
+  /** Where the eraser's ring is drawn, in board px, while it is over the board. */
+  const [eraserRing, setEraserRing] = useState<{ x: number; y: number }>();
+  /** The box a placing tool is being dragged out to, in board px. */
+  const [creating, setCreating] = useState<Marquee>();
+  /** Asks the picked object to start editing its words (Enter). */
+  const [editRequest, setEditRequest] = useState<{ id: string; nonce: number }>();
+  /** The last board point under the pointer: where a paste lands. */
+  const lastPointerRef = useRef<{ x: number; y: number } | undefined>(undefined);
   /** The stroke under the pen, as x,y pairs in board px, until it is let go. */
   const [liveStroke, setLiveStroke] = useState<number[]>();
   const inkRef = useRef<{ x: number[]; y: number[]; pressure: number[] }>(undefined);
@@ -975,6 +1244,10 @@ export function WhiteboardStudio({
     "none" | "layers" | "outline" | "templates" | "search"
   >("none");
   const [pageRailCollapsed, setPageRailCollapsed] = useState(false);
+  // On a phone the page list would take the whole width: start with the page itself.
+  useEffect(() => {
+    if (window.matchMedia("(max-width: 640px)").matches) setPageRailCollapsed(true);
+  }, []);
   const [search, setSearch] = useState("");
   const [undo, setUndo] = useState<StudioHistoryEntry<WhiteboardContent>[]>(
     [],
@@ -1005,6 +1278,7 @@ export function WhiteboardStudio({
   const [ioNotice, setIoNotice] = useState<string>();
   const [ioBusy, setIoBusy] = useState<string>();
   const [canvasSize, setCanvasSize] = useState({ width: 1280, height: 800 });
+  const canvasSizeRef = useRef(canvasSize);
   const [guides, setGuides] = useState<Guides>({});
   const [marquee, setMarquee] = useState<Marquee>();
   const dragRef = useRef<Drag | undefined>(undefined);
@@ -1016,6 +1290,9 @@ export function WhiteboardStudio({
     pastes: number;
   } | null>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  /** True while files are dragged over the board, to show where they will land. */
+  const [dropping, setDropping] = useState(false);
   const boardInputRef = useRef<HTMLInputElement>(null);
   const selectionHandledRef = useRef(false);
   const page =
@@ -1052,6 +1329,7 @@ export function WhiteboardStudio({
     canvasSize.width,
     nodes,
   ]);
+  const inkOnPaper = useMemo(() => drawingsOnPictures(renderedNodes), [renderedNodes]);
   const renderedNodeIds = useMemo(
     () => new Set(renderedNodes.map((node) => node.id)),
     [renderedNodes],
@@ -1095,10 +1373,31 @@ export function WhiteboardStudio({
   // page and zoom.
   const savedView = board.viewport;
   const savedViewKey = `${savedView.pageId}:${savedView.x}:${savedView.y}:${savedView.zoom}`;
+  // A view nobody chose opens on the page's content, read from its top, once
+  // the canvas has its real size: a OneNote page rarely starts at the origin.
+  const [canvasReady, setCanvasReady] = useState(false);
   useEffect(() => {
-    setViewport(savedView);
+    if (!isDefaultView(savedView)) {
+      setViewport(savedView);
+      return;
+    }
+    if (!canvasReady) return;
+    const pageId = savedView.pageId;
+    setViewport({
+      pageId,
+      ...openingView(boundsOf(board.nodes.filter((node) => node.pageId === pageId)), canvasSizeRef.current),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by value, above
-  }, [artifactId, savedViewKey]);
+  }, [artifactId, savedViewKey, canvasReady]);
+
+  const thumbnailPicture = artifactId ? nativePictureUrl(artifactId) : undefined;
+
+  /** Turns to a page, framed on its content. */
+  const showPage = (pageId: string) =>
+    setViewport({
+      pageId,
+      ...openingView(boundsOf(board.nodes.filter((node) => node.pageId === pageId)), canvasSizeRef.current),
+    });
 
   useEffect(() => {
     let active = true;
@@ -1124,11 +1423,15 @@ export function WhiteboardStudio({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const update = () =>
-      setCanvasSize({
+    const update = () => {
+      const size = {
         width: Math.max(1, canvas.clientWidth),
         height: Math.max(1, canvas.clientHeight),
-      });
+      };
+      canvasSizeRef.current = size;
+      setCanvasSize(size);
+      setCanvasReady(true);
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(canvas);
@@ -1179,16 +1482,33 @@ export function WhiteboardStudio({
         const node = nodeById.get(nodeId);
         if (node && !compact) beginNodeDrag(node, event);
       },
-      resize: (nodeId, event) => {
+      resize: (nodeId, event, handle) => {
         const node = nodeById.get(nodeId);
-        if (node) beginResize(node, event);
+        if (node) beginResize(node, event, handle);
       },
+      // Following the words is geometry, not an edit of its own: it rides
+      // with the typing it answers instead of taking an undo step.
+      fit: (nodeId, height) =>
+        mutate((draft) => {
+          const candidate = draft.nodes.find((item) => item.id === nodeId);
+          if (candidate && Math.abs(candidate.height - height) > 1) candidate.height = height;
+        }, false),
       text: (nodeId, value) =>
         mutate((draft) => {
           const candidate = draft.nodes.find((item) => item.id === nodeId);
           if (candidate)
             Object.assign(candidate, withWhiteboardNodeText(candidate, value));
         }),
+      // Not an undo step of its own: undoing goes back past the empty box.
+      discard: (nodeId) => {
+        mutate((draft) => {
+          const candidate = draft.nodes.find((item) => item.id === nodeId);
+          if (candidate?.type !== "text" || whiteboardNodeText(candidate).trim()) return;
+          draft.nodes = draft.nodes.filter((item) => item.id !== nodeId);
+          draft.edges = draft.edges.filter((edge) => edge.from !== nodeId && edge.to !== nodeId);
+        }, false);
+        setSelectedNodeIds((current) => current.filter((id) => id !== nodeId));
+      },
       content: (nodeId, change) =>
         mutate((draft) => {
           const candidate = draft.nodes.find((item) => item.id === nodeId);
@@ -1208,7 +1528,9 @@ export function WhiteboardStudio({
       select: (nodeId, additive, compact) => nodeActionsRef.current?.select(nodeId, additive, compact),
       pointerDown: (nodeId, event, compact) =>
         nodeActionsRef.current?.pointerDown(nodeId, event, compact),
-      resize: (nodeId, event) => nodeActionsRef.current?.resize(nodeId, event),
+      resize: (nodeId, event, handle) => nodeActionsRef.current?.resize(nodeId, event, handle),
+      fit: (nodeId, height) => nodeActionsRef.current?.fit(nodeId, height),
+      discard: (nodeId) => nodeActionsRef.current?.discard(nodeId),
       text: (nodeId, value) => nodeActionsRef.current?.text(nodeId, value),
       content: (nodeId, change) => nodeActionsRef.current?.content(nodeId, change),
     }),
@@ -1701,7 +2023,12 @@ export function WhiteboardStudio({
       },
     ]];
   });
-  function addNode(type: WhiteboardNodeType, x?: number, y?: number) {
+  function addNode(
+    type: WhiteboardNodeType,
+    x?: number,
+    y?: number,
+    box?: { width: number; height: number },
+  ) {
     const layer = layers.find(
       (candidate) => !candidate.locked && candidate.visible,
     );
@@ -1720,6 +2047,12 @@ export function WhiteboardStudio({
       snap(y ?? center.y - 75),
       board.nodes.length + 1,
     );
+    if (type === "shape") {
+      node.content = { ...objectRecord(node.content), shape: shapeChoice };
+      node.semanticLabel = SHAPE_NAMES[shapeChoice];
+      Object.assign(node, SHAPE_DEFAULT_SIZE[shapeChoice]);
+    }
+    if (box) Object.assign(node, { width: Math.max(24, box.width), height: Math.max(24, box.height) });
     mutate((draft) => draft.nodes.push(node));
     setSelectedNodeId(node.id);
     setFreshNodeId(type === "text" || type === "note" ? node.id : undefined);
@@ -1741,13 +2074,31 @@ export function WhiteboardStudio({
       setConnectorFrom(undefined);
       return;
     }
+    // Placing tools put their object down on press-and-release (see the
+    // "create" gesture); a click only lands here from the keyboard.
+    if (PLACING_TOOLS.has(tool)) return;
     const point = worldPoint(event.clientX, event.clientY);
     addNode(tool, point.x - 120, point.y - 75);
   }
   /** A double-click on bare board starts words there, as in a notebook margin. */
   function canvasDoubleClick(event: ReactMouseEvent<HTMLDivElement>) {
     if (readOnly || tool !== "select") return;
-    if ((event.target as HTMLElement).closest(".whiteboard-node, .whiteboard-edges text, button, input, textarea")) return;
+    // A picture or ink has no words of its own: writing on a printout starts
+    // a text box there, as it does on OneNote's page.
+    const wordless = (element: HTMLElement | null | undefined) => element?.dataset.type === "image" || element?.dataset.type === "drawing";
+    const hit = (event.target as HTMLElement).closest<HTMLElement>(".whiteboard-node, .whiteboard-edges text, button, input, textarea");
+    if (hit && !(hit.matches(".whiteboard-node") && wordless(hit))) return;
+    // A press on an object captures the pointer to the board, so its
+    // double-click arrives here: what is under the pointer decides, and an
+    // object there opens its words rather than a new text box opening on it.
+    const under = document
+      .elementFromPoint(event.clientX, event.clientY)
+      ?.closest<HTMLElement>(".whiteboard-node[data-anchor-region]");
+    if (under && !wordless(under)) {
+      const id = under.dataset.anchorRegion;
+      if (id) setEditRequest({ id, nonce: Date.now() });
+      return;
+    }
     const point = worldPoint(event.clientX, event.clientY);
     // The caret lands where the pointer was: the box's padding to the left, half a line above.
     addNode("text", point.x - 12, point.y - 24);
@@ -1877,6 +2228,7 @@ export function WhiteboardStudio({
   function beginResize(
     node: WhiteboardNode,
     event: ReactPointerEvent<HTMLButtonElement>,
+    handle: BoxHandle = "se",
   ) {
     if (
       readOnly ||
@@ -1887,8 +2239,11 @@ export function WhiteboardStudio({
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
+    canvasRef.current?.focus({ preventScroll: true });
+    selectionHandledRef.current = true;
     dragRef.current = {
       mode: "resize",
+      handle,
       pointerId: event.pointerId,
       nodeId: node.id,
       startClientX: event.clientX,
@@ -1933,6 +2288,23 @@ export function WhiteboardStudio({
       }
       return;
     }
+    if (PLACING_TOOLS.has(tool) && event.button === 0) {
+      if (readOnly) return;
+      event.preventDefault();
+      event.currentTarget.focus({ preventScroll: true });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const point = worldPoint(event.clientX, event.clientY);
+      dragRef.current = {
+        mode: "create",
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startX: point.x,
+        startY: point.y,
+        snapshot: boardRef.current,
+      };
+      return;
+    }
     const panning = tool === "hand" || event.button === 1;
     if (!panning && (tool !== "select" || event.button !== 0)) return;
     event.preventDefault();
@@ -1964,14 +2336,39 @@ export function WhiteboardStudio({
   /** Rub out the strokes under a board point; only a real erasure is an edit. */
   function eraseAt(x: number, y: number) {
     const draft = clone(boardRef.current);
-    if (!eraseInkAt(draft, page.id, x, y, ERASER_RADIUS / Math.max(0.25, viewport.zoom))) return;
+    // The ring keeps its size on screen, so the board radius follows the zoom.
+    if (!eraseInkAt(draft, page.id, x, y, eraser.size / Math.max(0.25, viewport.zoom), eraser.mode)) return;
     const drag = dragRef.current;
     if (drag) drag.moved = true;
     emit(draft, false);
   }
+  /** The box a create drag describes: Shift makes it square, as everywhere. */
+  function creatingBox(drag: Drag, x: number, y: number, square: boolean): Marquee {
+    // With the grid on, both corners land on it, so what is drawn is what is placed.
+    const startX = snap(drag.startX);
+    const startY = snap(drag.startY);
+    let width = Math.abs(snap(x) - startX);
+    let height = Math.abs(snap(y) - startY);
+    if (square) width = height = Math.max(width, height);
+    return {
+      x: x < startX ? startX - width : startX,
+      y: y < startY ? startY - height : startY,
+      width,
+      height,
+    };
+  }
   function movePointer(event: ReactPointerEvent<HTMLDivElement>) {
+    const here = worldPoint(event.clientX, event.clientY);
+    lastPointerRef.current = here;
+    if (tool === "eraser") setEraserRing(here);
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.mode === "create") {
+      if (!drag.moved && Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY) < 4) return;
+      drag.moved = true;
+      setCreating(creatingBox(drag, here.x, here.y, event.shiftKey));
+      return;
+    }
     if (drag.mode === "ink" || drag.mode === "erase") {
       // A pen reports far more often than frames are drawn; the coalesced
       // samples keep fast handwriting round instead of polygonal.
@@ -2031,23 +2428,37 @@ export function WhiteboardStudio({
         const node = draft.nodes.find(
           (candidate) => candidate.id === drag.nodeId,
         );
-        if (node) {
-          drag.moved = true;
-          node.width = Math.max(
-            48,
-            snap(
-              (drag.startWidth ?? node.width) +
-                (event.clientX - drag.startClientX) / viewport.zoom,
-            ),
-          );
-          node.height = Math.max(
-            40,
-            snap(
-              (drag.startHeight ?? node.height) +
-                (event.clientY - drag.startClientY) / viewport.zoom,
-            ),
-          );
+        if (!node) return;
+        drag.moved = true;
+        const start = {
+          x: drag.startX,
+          y: drag.startY,
+          width: drag.startWidth ?? node.width,
+          height: drag.startHeight ?? node.height,
+        };
+        const handle = drag.handle ?? "se";
+        // Pictures and ink keep their proportions unless Shift frees them;
+        // everything else keeps them only while Shift is held.
+        let box = resizeRotatedBox(
+          start,
+          node.rotation,
+          handle,
+          (event.clientX - drag.startClientX) / viewport.zoom,
+          (event.clientY - drag.startClientY) / viewport.zoom,
+          { minWidth: node.type === "text" ? 40 : 24, minHeight: node.type === "text" ? 28 : 24, keepAspect: keepsAspect(node) !== event.shiftKey },
+        );
+        // The pulled edges land on the grid; the opposite ones never move.
+        if (snapToGrid && !node.rotation) {
+          const right = box.x + box.width;
+          const bottom = box.y + box.height;
+          const left = handle.includes("w") ? snap(box.x) : box.x;
+          const top = handle.includes("n") ? snap(box.y) : box.y;
+          const snappedRight = handle.includes("e") ? snap(right) : right;
+          const snappedBottom = handle.includes("s") ? snap(bottom) : bottom;
+          if (snappedRight - left >= 24 && snappedBottom - top >= 24)
+            box = { x: left, y: top, width: snappedRight - left, height: snappedBottom - top };
         }
+        Object.assign(node, box);
       }, false);
     else {
       const starts = drag.nodeStarts ?? {};
@@ -2100,6 +2511,28 @@ export function WhiteboardStudio({
     setGuides({});
     setMarquee(undefined);
     if (drag.moved) selectionHandledRef.current = true;
+    if (drag.mode === "create") {
+      setCreating(undefined);
+      selectionHandledRef.current = true;
+      if (!isPlacingTool(tool)) return;
+      const end = worldPoint(event.clientX, event.clientY);
+      if (drag.moved) {
+        const box = creatingBox(drag, end.x, end.y, event.shiftKey);
+        // A sliver is a slip, not a size: it falls back to the usual one.
+        if (box.width >= 12 && box.height >= 12) {
+          addNode(tool, box.x, box.y, { width: box.width, height: tool === "text" ? Math.max(40, box.height) : box.height });
+          return;
+        }
+      }
+      // A click puts the object down centred where it was pressed; words
+      // start at the pointer, as a caret would.
+      if (tool === "text") addNode("text", drag.startX - 12, drag.startY - 24);
+      else {
+        const size = tool === "shape" ? SHAPE_DEFAULT_SIZE[shapeChoice] : createWhiteboardNode(tool, page.id, "", 0, 0, 0);
+        addNode(tool, drag.startX - size.width / 2, drag.startY - size.height / 2);
+      }
+      return;
+    }
     if (drag.mode === "ink") {
       const ink = inkRef.current;
       inkRef.current = undefined;
@@ -2587,6 +3020,18 @@ export function WhiteboardStudio({
         }));
       return;
     }
+    if (key === "Enter" && !accel && selectedNodeIds.length === 1 && selectedNodeId) {
+      event.preventDefault();
+      setEditRequest((current) => ({ id: selectedNodeId, nonce: (current?.nonce ?? 0) + 1 }));
+      return;
+    }
+    if (!accel && !event.altKey && !event.shiftKey && TOOL_KEYS[key.toLowerCase()]) {
+      const next = TOOL_KEYS[key.toLowerCase()]!;
+      if (readOnly && next !== "select" && next !== "hand") return;
+      event.preventDefault();
+      setTool(next);
+      return;
+    }
     if (key === "Escape") {
       setSelectedNodeIds([]);
       setSelectedEdgeId(undefined);
@@ -2661,12 +3106,10 @@ export function WhiteboardStudio({
     if (action === "paste") {
       if (readOnly) return;
       // A paste from Word carries a picture of its text too: the text wins.
-      const image = pastedFiles(event.clipboardData).find((file) =>
-        file.type.startsWith("image/"),
-      );
-      if (image) {
+      const files = pastedFiles(event.clipboardData);
+      if (files.length) {
         event.preventDefault();
-        void insertImage(image);
+        void insertFiles(files);
         return;
       }
       const text = event.clipboardData.getData("text/plain");
@@ -2718,87 +3161,118 @@ export function WhiteboardStudio({
     );
     if (!layer || readOnly) return;
     const long = text.length > 60 || text.includes("\n");
-    const bounds = canvasRef.current?.getBoundingClientRect();
-    const center = worldPoint(
-      (bounds?.left ?? 0) + (bounds?.width ?? 800) / 2,
-      (bounds?.top ?? 0) + (bounds?.height ?? 600) / 2,
-    );
+    const at = landingPoint();
+    const size = pastedTextSize(text, long);
     const node = createWhiteboardNode(
       long ? "note" : "text",
       page.id,
       layer.id,
-      snap(center.x - 120),
-      snap(center.y - 75),
+      snap(at.x - size.width / 2),
+      snap(at.y - size.height / 2),
       board.nodes.length + 1,
     );
+    Object.assign(node, size);
     node.content = { ...((node.content ?? {}) as Record<string, unknown>), text };
     mutate((draft) => draft.nodes.push(node));
     setSelectedNodeId(node.id);
     onActiveRegionChange?.(node.id);
   }
 
-  async function insertImage(file: File) {
-    if (readOnly) return;
-    if (!file.type.startsWith("image/")) {
-      setAssetError("Choose an image file.");
+  /**
+   * Where something pasted or inserted lands: under the pointer when it is
+   * over the board, otherwise the middle of what is in view.
+   */
+  function landingPoint() {
+    const bounds = canvasRef.current?.getBoundingClientRect();
+    const center = worldPoint(
+      (bounds?.left ?? 0) + (bounds?.width ?? 800) / 2,
+      (bounds?.top ?? 0) + (bounds?.height ?? 600) / 2,
+    );
+    const pointer = lastPointerRef.current;
+    if (!pointer || !bounds) return center;
+    const inView =
+      pointer.x >= viewport.x &&
+      pointer.y >= viewport.y &&
+      pointer.x <= viewport.x + bounds.width / viewport.zoom &&
+      pointer.y <= viewport.y + bounds.height / viewport.zoom;
+    return inView ? pointer : center;
+  }
+
+  /**
+   * Pictures and files, from the Insert tab, a paste or a drop. A picture
+   * comes in at its own proportions; any other file becomes a card that
+   * opens it. Each lands a little below the one before.
+   */
+  async function insertFiles(files: File[], at?: { x: number; y: number }) {
+    if (readOnly || !files.length) return;
+    const layer = layers.find((candidate) => !candidate.locked && candidate.visible);
+    if (!layer) {
+      setAssetError("Unlock a visible layer before adding pictures or files.");
       return;
     }
-    if (file.type === "image/svg+xml" || /\.svgz?$/i.test(file.name)) {
-      setAssetError(
-        "Use Import board for SVG files, so anything unsafe in them is removed first.",
-      );
-      return;
-    }
-    if (file.size > 100 * 1024 * 1024) {
-      setAssetError("This image exceeds the 100 MB technical safety ceiling.");
-      return;
-    }
+    const origin = at ?? landingPoint();
+    const refused: string[] = [];
     setAssetError(undefined);
     setUploadingImage(true);
+    const placed: string[] = [];
     try {
-      const uploaded = await uploadArtifactAsset({
-        artifactId,
-        path: `whiteboard/${uniqueToken()}-${file.name}`,
-        name: file.name,
-        mediaType: file.type || "application/octet-stream",
-        sha256: await artifactBlobSha256(file),
-        blob: file,
-      });
-      const layer = layers.find(
-        (candidate) => !candidate.locked && candidate.visible,
-      );
-      if (!layer)
-        throw new Error("Unlock a visible layer before adding media.");
-      const bounds = canvasRef.current?.getBoundingClientRect();
-      const center = worldPoint(
-        (bounds?.left ?? 0) + (bounds?.width ?? 800) / 2,
-        (bounds?.top ?? 0) + (bounds?.height ?? 600) / 2,
-      );
-      const node = createWhiteboardNode(
-        "image",
-        page.id,
-        layer.id,
-        snap(center.x - 160),
-        snap(center.y - 110),
-        board.nodes.length + 1,
-      );
-      node.width = 320;
-      node.height = 220;
-      node.content = { assetId: uploaded.assetId, name: file.name };
-      node.semanticLabel = file.name.replace(/\.[^.]+$/, "");
-      mutate((draft) => draft.nodes.push(node));
-      setSelectedNodeId(node.id);
-      const refreshed = await getArtifactAssets(artifactId);
-      setAssets(refreshed.assets);
+      for (const [index, file] of files.entries()) {
+        const mediaType = file.type || "application/octet-stream";
+        if (file.type === "image/svg+xml" || /\.svgz?$/i.test(file.name)) {
+          refused.push(`${file.name}: use Import board for SVG files, so anything unsafe in them is removed first.`);
+          continue;
+        }
+        if (!isSafeIntakeMediaType(mediaType)) {
+          refused.push(`${file.name}: this kind of file can't be added to a board.`);
+          continue;
+        }
+        if (file.size > 100 * 1024 * 1024) {
+          refused.push(`${file.name}: files over 100 MB can't be added.`);
+          continue;
+        }
+        const picture = mediaType.startsWith("image/");
+        const natural = picture ? await pictureSize(file) : undefined;
+        const uploaded = await uploadArtifactAsset({
+          artifactId,
+          path: `whiteboard/${uniqueToken()}-${file.name}`,
+          name: file.name,
+          mediaType,
+          sha256: await artifactBlobSha256(file),
+          blob: file,
+        });
+        const size = picture
+          ? fitPicture(natural ?? { width: 320, height: 220 })
+          : { width: 280, height: 76 };
+        const offset = index * 24;
+        const node = createWhiteboardNode(
+          picture ? "image" : "card",
+          page.id,
+          layer.id,
+          origin.x - size.width / 2 + offset,
+          origin.y - size.height / 2 + offset,
+          board.nodes.length + 1 + index,
+        );
+        Object.assign(node, size);
+        node.content = picture
+          ? { assetId: uploaded.assetId, name: file.name }
+          : { assetId: uploaded.assetId, name: file.name, size: file.size, mediaType, kind: "file" };
+        node.style = picture ? undefined : { fill: "var(--card-paper)", stroke: "var(--card-border)" };
+        node.semanticLabel = picture ? file.name.replace(/\.[^.]+$/, "") : file.name;
+        mutate((draft) => draft.nodes.push(node));
+        placed.push(node.id);
+      }
+      if (placed.length) {
+        setSelectedNodeIds(placed);
+        onActiveRegionChange?.(placed.at(-1)!);
+        setAssets((await getArtifactAssets(artifactId)).assets);
+      }
     } catch (error) {
-      setAssetError(
-        error instanceof Error
-          ? error.message
-          : "The image could not be added.",
-      );
+      refused.push(error instanceof Error ? error.message : "The file could not be added.");
     } finally {
       setUploadingImage(false);
       if (imageInputRef.current) imageInputRef.current.value = "";
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (refused.length) setAssetError(refused.join(" "));
     }
   }
 
@@ -3186,7 +3660,7 @@ export function WhiteboardStudio({
         locked: false,
       });
     });
-    setViewport({ pageId, x: 0, y: 0, zoom: 1 });
+    showPage(pageId);
   }
 
   function addLayer() {
@@ -3308,12 +3782,39 @@ export function WhiteboardStudio({
         onCopy={compact ? undefined : (event) => canvasClipboard(event, "copy")}
         onCut={compact ? undefined : (event) => canvasClipboard(event, "cut")}
         onPaste={compact ? undefined : (event) => canvasClipboard(event, "paste")}
+        onPointerLeave={compact ? undefined : () => setEraserRing(undefined)}
+        data-dropping={dropping || undefined}
+        onDragOver={
+          compact || readOnly
+            ? undefined
+            : (event) => {
+                if (!event.dataTransfer.types.includes("Files")) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "copy";
+                setDropping(true);
+              }
+        }
+        onDragLeave={compact ? undefined : (event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+        }}
+        onDrop={
+          compact || readOnly
+            ? undefined
+            : (event) => {
+                setDropping(false);
+                const files = [...event.dataTransfer.files];
+                if (!files.length) return;
+                event.preventDefault();
+                void insertFiles(files, worldPoint(event.clientX, event.clientY));
+              }
+        }
       >
         <div
           className="whiteboard-world"
           style={{
             transform: `translate(${-viewport.x * viewport.zoom}px, ${-viewport.y * viewport.zoom}px) scale(${viewport.zoom})`,
-          }}
+            "--board-zoom": viewport.zoom,
+          } as CSSProperties}
         >
           <svg className="whiteboard-edges" aria-label="Connectors">
             {renderedEdges.map((edge) => {
@@ -3447,6 +3948,36 @@ export function WhiteboardStudio({
                 }}
               />
             ) : null}
+            {!compact && creating ? (
+              tool === "shape" ? (
+                <path
+                  className="whiteboard-creating"
+                  transform={`translate(${creating.x} ${creating.y})`}
+                  d={shapePath(shapeChoice, Math.max(1, creating.width), Math.max(1, creating.height))}
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : (
+                <rect
+                  className="whiteboard-creating"
+                  x={creating.x}
+                  y={creating.y}
+                  width={creating.width}
+                  height={creating.height}
+                  rx={tool === "note" ? 3 : 8}
+                  vectorEffect="non-scaling-stroke"
+                />
+              )
+            ) : null}
+            {!compact && tool === "eraser" && eraserRing ? (
+              <circle
+                className="whiteboard-eraser-ring"
+                data-mode={eraser.mode}
+                cx={eraserRing.x}
+                cy={eraserRing.y}
+                r={eraser.size / Math.max(0.25, viewport.zoom)}
+                vectorEffect="non-scaling-stroke"
+              />
+            ) : null}
           </svg>
           {[...renderedNodes]
             .sort((a, b) => a.zIndex - b.zIndex)
@@ -3485,8 +4016,11 @@ export function WhiteboardStudio({
                   readOnly={readOnly || compact}
                   compact={compact}
                   startEditing={!compact && freshNodeId === node.id}
+                  editNonce={editRequest?.id === node.id ? editRequest.nonce : undefined}
+                  resizable={!compact && selectedNodeIds.length === 1}
                   actions={boardNodeActions}
                   aiActive={nodeAiActive}
+                  onPaper={inkOnPaper.has(node.id)}
                   path={index >= 0 ? `/nodes/${index}` : undefined}
                 />
               );
@@ -3558,18 +4092,36 @@ export function WhiteboardStudio({
     );
   }
 
-  // The tool palette. The bar keeps the four tools a board is actually built
-  // with; at `tight` the other two promote into the one overflow menu rather
-  // than being clipped by a rail that scrolls sideways.
-  const barPalette = tight ? BOARD_PALETTE.slice(0, 4) : BOARD_PALETTE;
-  const menuPalette = BOARD_PALETTE.slice(barPalette.length);
   const openPanel = (next: typeof panel) =>
     setPanel(panel === next ? "none" : next);
+  const toolBinding = (
+    id: Tool,
+    icon: LucideIcon,
+    label: string,
+    tab: string,
+    group: string,
+    extra: Partial<CommandBinding> = {},
+  ): CommandBinding => ({
+    id: `tool-${id}`,
+    label,
+    icon,
+    tab,
+    group,
+    priority: "essential",
+    active: tool === id,
+    // Looking around is never an edit.
+    ...(id === "select" || id === "hand" ? {} : { requires: "edit" as const, disabled: !canEdit }),
+    hint: Object.entries(TOOL_KEYS).find(([, value]) => value === id)?.[0].toUpperCase(),
+    onSelect: () => setTool(id),
+    ...extra,
+  });
+  const pickedShape = selectedNode?.type === "shape" ? shapeKind(objectRecord(selectedNode.content).shape) : undefined;
+  const editingSelection = canEdit && selectedNodes.length > 0 && selectedNodes.every((node) => !node.locked);
   /**
-   * Every board control the bar can show, declared once. `essential` is capped at
-   * five by the contract, `advanced` is the single `More tools` menu, and every
-   * item appears in exactly one of them, which is what kept two overflow menus
-   * from being open at the same time in the audit shot.
+   * Every board control, declared once, each on the tab it belongs to:
+   * General holds the tools a board is built with, Insert what comes from
+   * elsewhere, Draw the pens' colours and sizes, View how the board is seen,
+   * and Object answers whatever is picked.
    */
   const boardActions: CommandBinding[] = [
     {
@@ -3592,10 +4144,191 @@ export function WhiteboardStudio({
       hint: "Ctrl+Shift+Z",
       onSelect: redoAction,
     },
+    // General
+    toolBinding("select", MousePointer2, "Select", "General", "Pointer"),
+    toolBinding("hand", Hand, "Pan", "General", "Pointer"),
+    toolBinding("note", StickyNote, "Note", "General", "Create"),
+    toolBinding("text", TextCursorInput, "Text", "General", "Create"),
+    toolBinding("shape", SHAPE_ICONS[shapeChoice], "Shape", "General", "Create", {
+      control: {
+        kind: "menu",
+        value: shapeChoice,
+        options: SHAPE_KINDS.map((kind) => ({ value: kind, label: SHAPE_NAMES[kind], icon: SHAPE_ICONS[kind] })),
+      },
+      onSelect: (value) => {
+        if (typeof value === "string" && (SHAPE_KINDS as readonly string[]).includes(value)) setShapeChoice(value as ShapeKind);
+        setTool("shape");
+      },
+    }),
+    toolBinding("connector", CircleDot, "Connector", "General", "Create"),
+    toolBinding("pen", PenLine, "Pen", "General", "Ink"),
+    toolBinding("highlighter", Highlighter, "Highlighter", "General", "Ink"),
+    toolBinding("eraser", Eraser, "Eraser", "General", "Ink"),
+    ...(contract.surface === "full"
+      ? [
+          {
+            id: "pages",
+            label: pageRailCollapsed ? "Show pages" : "Hide pages",
+            icon: PanelLeft,
+            tab: "General",
+            group: "Pages",
+            priority: "essential" as const,
+            active: !pageRailCollapsed,
+            onSelect: () => setPageRailCollapsed((collapsed) => !collapsed),
+          },
+        ]
+      : []),
+    // Insert
+    {
+      id: "add-image",
+      label: uploadingImage ? "Adding" : "Picture",
+      icon: uploadingImage ? Upload : ImagePlus,
+      tab: "Insert",
+      group: "Media",
+      priority: "essential",
+      requires: "edit",
+      disabled: !canEdit || uploadingImage,
+      hint: "Or paste or drop a picture on the board",
+      onSelect: () => imageInputRef.current?.click(),
+    },
+    {
+      id: "add-file",
+      label: "File",
+      icon: Paperclip,
+      tab: "Insert",
+      group: "Media",
+      priority: "essential",
+      requires: "edit",
+      disabled: !canEdit || uploadingImage,
+      hint: "A PDF, document or other file, as a card that opens it",
+      onSelect: () => fileInputRef.current?.click(),
+    },
+    ...BOARD_OBJECTS.map(([id, icon, label]) => toolBinding(id, icon, label, "Insert", "Objects")),
+    {
+      id: "panel-templates",
+      label: "Templates",
+      icon: LayoutTemplate,
+      tab: "Insert",
+      group: "Board",
+      priority: "secondary",
+      requires: "edit",
+      active: panel === "templates",
+      disabled: !canEdit,
+      onSelect: () => openPanel("templates"),
+    },
+    {
+      id: "import",
+      label: "Import board",
+      icon: FileUp,
+      tab: "Insert",
+      group: "Board",
+      priority: "advanced",
+      requires: "edit",
+      disabled: !canEdit,
+      onSelect: () => boardInputRef.current?.click(),
+    },
+    // Draw
+    {
+      id: "pen-color",
+      label: "Pen colour",
+      tab: "Draw",
+      group: "Pen",
+      requires: "edit",
+      disabled: !canEdit,
+      control: { kind: "color", value: inkStyle.pen.color, swatches: PEN_COLORS },
+      onSelect: (value) => {
+        if (typeof value !== "string") return;
+        setInkStyle((all) => ({ ...all, pen: { ...all.pen, color: value } }));
+        setTool("pen");
+      },
+    },
+    {
+      id: "pen-width",
+      label: "Pen size",
+      tab: "Draw",
+      group: "Pen",
+      requires: "edit",
+      disabled: !canEdit,
+      control: { kind: "numeric", value: inkStyle.pen.width, ...INK_RANGE.pen, suffix: "px", presets: PEN_WIDTHS.pen },
+      onSelect: (value) => {
+        const width = Number(value);
+        if (!Number.isFinite(width)) return;
+        setInkStyle((all) => ({ ...all, pen: { ...all.pen, width: clampTo(width, INK_RANGE.pen) } }));
+        setTool("pen");
+      },
+    },
+    {
+      id: "highlighter-color",
+      label: "Highlighter colour",
+      tab: "Draw",
+      group: "Highlighter",
+      requires: "edit",
+      disabled: !canEdit,
+      control: { kind: "color", value: inkStyle.highlighter.color, swatches: HIGHLIGHTER_COLORS },
+      onSelect: (value) => {
+        if (typeof value !== "string") return;
+        setInkStyle((all) => ({ ...all, highlighter: { ...all.highlighter, color: value } }));
+        setTool("highlighter");
+      },
+    },
+    {
+      id: "highlighter-width",
+      label: "Highlighter size",
+      tab: "Draw",
+      group: "Highlighter",
+      requires: "edit",
+      disabled: !canEdit,
+      control: { kind: "numeric", value: inkStyle.highlighter.width, ...INK_RANGE.highlighter, suffix: "px", presets: PEN_WIDTHS.highlighter },
+      onSelect: (value) => {
+        const width = Number(value);
+        if (!Number.isFinite(width)) return;
+        setInkStyle((all) => ({ ...all, highlighter: { ...all.highlighter, width: clampTo(width, INK_RANGE.highlighter) } }));
+        setTool("highlighter");
+      },
+    },
+    {
+      id: "eraser-mode",
+      label: "Eraser",
+      tab: "Draw",
+      group: "Eraser",
+      requires: "edit",
+      disabled: !canEdit,
+      control: {
+        kind: "segmented",
+        value: eraser.mode,
+        options: [
+          { value: "stroke", label: "Stroke", hint: "Rubs out whole strokes" },
+          { value: "area", label: "Area", hint: "Rubs out only what it passes over" },
+        ],
+      },
+      onSelect: (value) => {
+        if (value !== "stroke" && value !== "area") return;
+        setEraser((current) => ({ ...current, mode: value }));
+        setTool("eraser");
+      },
+    },
+    {
+      id: "eraser-size",
+      label: "Eraser size",
+      tab: "Draw",
+      group: "Eraser",
+      requires: "edit",
+      disabled: !canEdit,
+      control: { kind: "numeric", value: eraser.size, ...ERASER_RANGE, suffix: "px", presets: [4, 8, 16, 32] },
+      onSelect: (value) => {
+        const size = Number(value);
+        if (!Number.isFinite(size)) return;
+        setEraser((current) => ({ ...current, size: clampTo(size, ERASER_RANGE) }));
+        setTool("eraser");
+      },
+    },
+    // View
     {
       id: "zoom-out",
       label: "Zoom out",
       icon: ZoomOut,
+      tab: "View",
+      group: "Zoom",
       priority: "essential",
       hint: "Minus",
       onSelect: () => setZoom(viewport.zoom / 1.2),
@@ -3604,6 +4337,8 @@ export function WhiteboardStudio({
       id: "zoom-in",
       label: "Zoom in",
       icon: ZoomIn,
+      tab: "View",
+      group: "Zoom",
       priority: "essential",
       hint: "Plus",
       onSelect: () => setZoom(viewport.zoom * 1.2),
@@ -3612,55 +4347,19 @@ export function WhiteboardStudio({
       id: "fit",
       label: "Fit to content",
       icon: Scan,
+      tab: "View",
+      group: "Zoom",
       priority: "essential",
       disabled: !nodes.length,
       hint: "0",
       onSelect: fitToContent,
     },
-    ...(contract.surface === "full"
-      ? [
-          {
-            id: "pages",
-            label: pageRailCollapsed ? "Show pages" : "Hide pages",
-            icon: PanelLeft,
-            priority: "essential" as const,
-            active: !pageRailCollapsed,
-            onSelect: () => setPageRailCollapsed((collapsed) => !collapsed),
-          },
-        ]
-      : []),
-    ...[...menuPalette, ...BOARD_OBJECTS].map(([id, icon, label]) => ({
-      id: `tool-${id}`,
-      label,
-      icon,
-      priority: "advanced" as const,
-      requires: "edit" as const,
-      active: tool === id,
-      disabled: !canEdit,
-      onSelect: () => setTool(id),
-    })),
-    {
-      id: "add-image",
-      label: uploadingImage ? "Adding image" : "Add image",
-      icon: uploadingImage ? Upload : ImagePlus,
-      priority: "advanced",
-      requires: "edit",
-      disabled: !canEdit || uploadingImage,
-      onSelect: () => imageInputRef.current?.click(),
-    },
-    {
-      id: "import",
-      label: "Import board",
-      icon: FileUp,
-      priority: "advanced",
-      requires: "edit",
-      disabled: !canEdit,
-      onSelect: () => boardInputRef.current?.click(),
-    },
     {
       id: "dots",
       label: "Dots",
       icon: Grid3X3,
+      tab: "View",
+      group: "Grid",
       requires: "edit",
       active: board.settings?.showGrid === true,
       disabled: !canEdit,
@@ -3677,10 +4376,8 @@ export function WhiteboardStudio({
       id: "snap",
       label: "Snap to grid",
       icon: Magnet,
-      // A set-and-forget board setting, not a per-second control, and keeping it
-      // out of the bar leaves the trailing cluster inside the narrowest pane the
-      // registry allows (460) without the tool rail clipping.
-      priority: "advanced",
+      tab: "View",
+      group: "Grid",
       requires: "edit",
       active: snapToGrid,
       disabled: !canEdit,
@@ -3690,11 +4387,13 @@ export function WhiteboardStudio({
           draft.settings = { ...draft.settings, snapToGrid: !snapToGrid };
         }),
     },
-    ...BOARD_PANELS.map(([id, icon, label, needsEdit]) => ({
+    ...BOARD_PANELS.filter(([id]) => id !== "templates").map(([id, icon, label, needsEdit]) => ({
       id: `panel-${id}`,
       label,
       icon,
-      priority: "advanced" as const,
+      tab: "View",
+      group: "Panels",
+      priority: "secondary" as const,
       active: panel === id,
       ...(needsEdit
         ? { requires: "edit" as const, disabled: !canEdit }
@@ -3705,7 +4404,9 @@ export function WhiteboardStudio({
       id: "present",
       label: "Present board",
       icon: Presentation,
-      priority: "advanced",
+      tab: "View",
+      group: "Present",
+      priority: "secondary",
       // A viewing activity with an obvious exit, not a peer mode (D2). The bar
       // removes it outright for anyone without the capability.
       requires: "present",
@@ -3716,17 +4417,216 @@ export function WhiteboardStudio({
       id: `export-${format}`,
       label,
       icon,
+      tab: "View",
+      group: "Export",
       priority: "advanced" as const,
       disabled: Boolean(ioBusy),
       onSelect: () => void exportBoard(format),
     })),
+    // Object: whatever is picked.
+    {
+      id: "object-details",
+      label: "Details",
+      icon: SlidersHorizontal,
+      contextualTab: "Object",
+      group: "Details",
+      active: inspectorOpen,
+      disabled: selectedNodeIds.length !== 1 && !selectedEdge,
+      hint: "Position, size, colours and label",
+      onSelect: () => setInspectorOpen((open) => !open),
+    },
+    {
+      id: "duplicate",
+      label: "Duplicate",
+      icon: Copy,
+      contextualTab: "Object",
+      group: "Edit",
+      requires: "edit",
+      disabled: !canEdit || !selectedNodeIds.length,
+      hint: "Ctrl+D",
+      onSelect: duplicateSelected,
+    },
+    {
+      id: "delete",
+      label: "Delete",
+      icon: Trash2,
+      contextualTab: "Object",
+      group: "Edit",
+      requires: "edit",
+      disabled: !canEdit || (!selectedNodeIds.length && !selectedEdgeId),
+      hint: "Delete",
+      onSelect: () => void deleteSelected(),
+    },
+    {
+      id: "bring-front",
+      label: "Bring to front",
+      icon: ArrowUpToLine,
+      contextualTab: "Object",
+      group: "Order",
+      requires: "edit",
+      disabled: !editingSelection,
+      onSelect: () => restack("front"),
+    },
+    {
+      id: "send-back",
+      label: "Send to back",
+      icon: ArrowDownToLine,
+      contextualTab: "Object",
+      group: "Order",
+      requires: "edit",
+      disabled: !editingSelection,
+      onSelect: () => restack("back"),
+    },
+    ...([
+      ["left", AlignLeft, "Align left"],
+      ["center", AlignCenter, "Align centres"],
+      ["right", AlignRight, "Align right"],
+    ] as const).map(([mode, icon, label]) => ({
+      id: `align-${mode}`,
+      label,
+      icon,
+      contextualTab: "Object",
+      group: "Arrange",
+      requires: "edit" as const,
+      priority: "secondary" as const,
+      disabled: !canEdit || selectedNodeIds.length < 2,
+      onSelect: () => alignSelected(mode),
+    })),
+    {
+      id: "distribute",
+      label: "Distribute",
+      icon: BoxSelect,
+      contextualTab: "Object",
+      group: "Arrange",
+      requires: "edit",
+      priority: "secondary",
+      disabled: !canEdit || selectedNodeIds.length < 3,
+      hint: "Spaces three or more objects evenly across",
+      onSelect: distributeSelected,
+    },
+    {
+      id: "group",
+      label: "Group",
+      icon: Group,
+      contextualTab: "Object",
+      group: "Arrange",
+      requires: "edit",
+      disabled: !canEdit || selectedNodeIds.length < 2,
+      hint: "Ctrl+G",
+      onSelect: groupSelected,
+    },
+    {
+      id: "ungroup",
+      label: "Ungroup",
+      icon: Ungroup,
+      contextualTab: "Object",
+      group: "Arrange",
+      requires: "edit",
+      disabled: !canEdit || selectedNode?.type !== "group",
+      hint: "Ctrl+Shift+G",
+      onSelect: ungroupSelected,
+    },
+    {
+      id: "lock",
+      label: selectedNodes.length && selectedNodes.every((node) => node.locked) ? "Unlock" : "Lock",
+      icon: selectedNodes.length && selectedNodes.every((node) => node.locked) ? Unlock : Lock,
+      contextualTab: "Object",
+      group: "Lock",
+      requires: "edit",
+      active: Boolean(selectedNodes.length && selectedNodes.every((node) => node.locked)),
+      disabled: !canEdit || !selectedNodes.length,
+      onSelect: () => {
+        const lock = !selectedNodes.every((node) => node.locked);
+        const ids = new Set(selectedNodeIds);
+        mutate((draft) => {
+          for (const node of draft.nodes) if (ids.has(node.id)) node.locked = lock;
+        });
+      },
+    },
+    {
+      id: "shape-kind",
+      label: pickedShape ? SHAPE_NAMES[pickedShape] : "Shape",
+      icon: pickedShape ? SHAPE_ICONS[pickedShape] : Shapes,
+      contextualTab: "Object",
+      group: "Style",
+      requires: "edit",
+      disabled: !editingSelection || !pickedShape,
+      control: {
+        kind: "menu",
+        value: pickedShape,
+        options: SHAPE_KINDS.map((kind) => ({ value: kind, label: SHAPE_NAMES[kind], icon: SHAPE_ICONS[kind] })),
+      },
+      onSelect: (value) => {
+        if (typeof value !== "string" || !(SHAPE_KINDS as readonly string[]).includes(value)) return;
+        const kind = value as ShapeKind;
+        setShapeChoice(kind);
+        const ids = new Set(selectedNodeIds);
+        mutate((draft) => {
+          for (const node of draft.nodes) {
+            if (!ids.has(node.id) || node.type !== "shape" || node.locked) continue;
+            const previous = shapeKind(objectRecord(node.content).shape);
+            node.content = { ...objectRecord(node.content), shape: kind };
+            if (!node.semanticLabel || node.semanticLabel === SHAPE_NAMES[previous]) node.semanticLabel = SHAPE_NAMES[kind];
+          }
+        });
+      },
+    },
+    {
+      id: "fill",
+      label: "Fill",
+      icon: PaintBucket,
+      contextualTab: "Object",
+      group: "Style",
+      requires: "edit",
+      disabled: !editingSelection || !selectedNodes.some((node) => FILLABLE.has(node.type)),
+      control: {
+        kind: "color",
+        value: selectedNode ? String(styleValue(selectedNode, "fill", "")) || undefined : undefined,
+        swatches: FILL_SWATCHES,
+      },
+      onSelect: (value) => {
+        if (typeof value !== "string") return;
+        const ids = new Set(selectedNodeIds);
+        mutate((draft) => {
+          for (const node of draft.nodes)
+            if (ids.has(node.id) && FILLABLE.has(node.type) && !node.locked) node.style = { ...node.style, fill: value };
+        });
+      },
+    },
   ];
+  // The Object tab offers what applies to what is picked: lining up needs two,
+  // spacing three, ungrouping a group, and the style controls their kind.
+  const notApplicable = new Set<string>([
+    ...(selectedNodeIds.length < 2 ? ["align-left", "align-center", "align-right", "group"] : []),
+    ...(selectedNodeIds.length < 3 ? ["distribute"] : []),
+    ...(selectedNode?.type === "group" ? [] : ["ungroup"]),
+    ...(pickedShape ? [] : ["shape-kind"]),
+    ...(selectedNodes.some((node) => FILLABLE.has(node.type)) ? [] : ["fill"]),
+  ]);
+  const shownBoardActions = boardActions.filter((action) => !notApplicable.has(action.id));
+
+  /** Moves the picked objects above or below everything else on their page. */
+  function restack(to: "front" | "back") {
+    const ids = new Set(selectedNodeIds);
+    mutate((draft) => {
+      const others = draft.nodes.filter((node) => node.pageId === page.id && !ids.has(node.id));
+      const picked = draft.nodes.filter((node) => ids.has(node.id)).sort((a, b) => a.zIndex - b.zIndex);
+      if (!picked.length) return;
+      const edge = others.length
+        ? to === "front"
+          ? Math.max(...others.map((node) => node.zIndex)) + 1
+          : Math.min(...others.map((node) => node.zIndex)) - picked.length
+        : 0;
+      picked.forEach((node, index) => {
+        node.zIndex = edge + index;
+      });
+    });
+  }
 
   /** The pencil case: which pen, its colour and its width, over the board while one is in hand. */
   function renderInkTray(current: InkTool | "eraser") {
     const style = current === "eraser" ? undefined : inkStyle[current];
     const colors = current === "highlighter" ? HIGHLIGHTER_COLORS : PEN_COLORS;
-    const widths = current === "eraser" ? [] : PEN_WIDTHS[current];
     const setStyle = (change: Partial<{ color: string; width: number }>) => {
       if (current === "eraser") return;
       setInkStyle((all) => ({ ...all, [current]: { ...all[current], ...change } }));
@@ -3756,29 +4656,62 @@ export function WhiteboardStudio({
                 />
               ))}
             </div>
-            <div className="whiteboard-ink-widths">
-              {widths.map((width, index) => (
+            <label className="whiteboard-ink-size">
+              <span className="whiteboard-ink-preview" aria-hidden="true">
+                <i
+                  style={{
+                    width: Math.max(2, Math.min(28, style.width * Math.max(0.6, viewport.zoom))),
+                    height: Math.max(2, Math.min(28, style.width * Math.max(0.6, viewport.zoom))),
+                    background: style.color,
+                    opacity: current === "highlighter" ? HIGHLIGHTER_OPACITY + 0.2 : 1,
+                  }}
+                />
+              </span>
+              <input
+                type="range"
+                aria-label={current === "highlighter" ? "Highlighter size" : "Pen size"}
+                {...INK_RANGE[current === "highlighter" ? "highlighter" : "pen"]}
+                value={style.width}
+                onChange={(event) => setStyle({ width: Number(event.target.value) })}
+              />
+              <output>{style.width}</output>
+            </label>
+          </>
+        ) : (
+          <>
+            <div className="whiteboard-ink-modes" role="radiogroup" aria-label="Eraser">
+              {(
+                [
+                  ["stroke", "Stroke", "Rubs out whole strokes"],
+                  ["area", "Area", "Rubs out only what it passes over"],
+                ] as const
+              ).map(([mode, label, hint]) => (
                 <button
-                  key={width}
+                  key={mode}
                   type="button"
-                  aria-label={["Fine", "Medium", "Bold"][index]}
-                  title={["Fine", "Medium", "Bold"][index]}
-                  aria-pressed={style.width === width}
-                  onClick={() => setStyle({ width })}
+                  role="radio"
+                  aria-checked={eraser.mode === mode}
+                  title={hint}
+                  onClick={() => setEraser((current) => ({ ...current, mode }))}
                 >
-                  <i
-                    style={{
-                      height: Math.max(2, Math.min(12, current === "highlighter" ? width / 2 : width * 1.4)),
-                      background: style.color,
-                      opacity: current === "highlighter" ? HIGHLIGHTER_OPACITY + 0.2 : 1,
-                    }}
-                  />
+                  {label}
                 </button>
               ))}
             </div>
+            <label className="whiteboard-ink-size">
+              <span className="whiteboard-ink-preview" aria-hidden="true">
+                <i data-eraser="" style={{ width: Math.min(28, eraser.size), height: Math.min(28, eraser.size) }} />
+              </span>
+              <input
+                type="range"
+                aria-label="Eraser size"
+                {...ERASER_RANGE}
+                value={eraser.size}
+                onChange={(event) => setEraser((current) => ({ ...current, size: Number(event.target.value) }))}
+              />
+              <output>{eraser.size}</output>
+            </label>
           </>
-        ) : (
-          <span className="whiteboard-ink-hint">Draw over a stroke to rub it out</span>
         )}
       </div>
     );
@@ -3791,11 +4724,17 @@ export function WhiteboardStudio({
         ref={imageInputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+        multiple
         hidden
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (file) void insertImage(file);
-        }}
+        onChange={(event) => void insertFiles([...(event.target.files ?? [])])}
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept={SAFE_INTAKE_MEDIA_TYPES.filter((type) => !type.startsWith("font/") && type !== "application/font-woff").join(",")}
+        multiple
+        hidden
+        onChange={(event) => void insertFiles([...(event.target.files ?? [])])}
       />
       <input
         ref={boardInputRef}
@@ -3809,7 +4748,7 @@ export function WhiteboardStudio({
       />
       <ArtifactWorkbar
         label="Board tools"
-        selectionContext={selectedNode ? "Shape" : undefined}
+        selectionContext={selectedNodeIds.length || selectedEdgeId ? "Object" : undefined}
         // CANON D2/D3: a board has no genuine peer views. Edit and View were a
         // permission printed as a tab pair, which is exactly what D1 forbids.
         modes={[]}
@@ -3818,9 +4757,7 @@ export function WhiteboardStudio({
             ariaLabel="Page"
             itemNoun="page"
             value={page.id}
-            onChange={(pageId) =>
-              setViewport((current) => ({ ...current, pageId, x: 0, y: 0 }))
-            }
+            onChange={showPage}
             items={board.pages.map((candidate) => ({
               value: candidate.id,
               label: candidate.name,
@@ -3829,18 +4766,7 @@ export function WhiteboardStudio({
         }
         context={undefined}
         className="shrink-0"
-        actions={projectBindingsFromIr("whiteboard", [
-          ...boardActions,
-          ...barPalette.map(([id, Icon, label]) => ({
-            id: `tool-${id}`,
-            label,
-            icon: Icon,
-            priority: "essential" as const,
-            active: tool === id,
-            disabled: !canEdit && id !== "select" && id !== "hand",
-            onSelect: () => setTool(id),
-          })),
-        ])}
+        actions={projectBindingsFromIr("whiteboard", shownBoardActions)}
         trailing={
           <span className="spectra-workbar-count" title="Zoom level">
             {Math.round(viewport.zoom * 100)}%
@@ -3874,7 +4800,7 @@ export function WhiteboardStudio({
         </div>
       ) : null}
 
-      <div className="whiteboard-shell spectra-composer-clearance">
+      <div className="whiteboard-shell">
         {contract.surface === "full" ? (
           <StudioItemRail
             label="Pages"
@@ -3892,10 +4818,11 @@ export function WhiteboardStudio({
                 <PageThumbnail
                   nodes={board.nodes.filter((node) => node.pageId === candidate.id)}
                   edges={board.edges.filter((edge) => edge.pageId === candidate.id)}
+                  pictureUrl={thumbnailPicture}
                 />
               ),
             }))}
-            onSelect={(pageId) => setViewport({ pageId, x: 0, y: 0, zoom: 1 })}
+            onSelect={showPage}
             onAdd={readOnly ? undefined : addPage}
             addLabel="Add page"
             canEdit={!readOnly}
@@ -3955,14 +4882,7 @@ export function WhiteboardStudio({
                       key={candidate.id}
                       type="button"
                       data-active={candidate.id === page.id || undefined}
-                      onClick={() =>
-                        setViewport({
-                          pageId: candidate.id,
-                          x: 0,
-                          y: 0,
-                          zoom: 1,
-                        })
-                      }
+                      onClick={() => showPage(candidate.id)}
                     >
                       <strong>{candidate.name}</strong>
                       <small>
@@ -4146,85 +5066,6 @@ export function WhiteboardStudio({
         <main>
           {renderCanvas()}
           {!readOnly && isInkTool(tool) ? renderInkTray(tool) : null}
-          {!readOnly &&
-          (selectedNodeIds.length > 1 || selectedNode?.type === "group") ? (
-            <div
-              className="whiteboard-multi-toolbar"
-              aria-label="Selected object arrangement"
-            >
-              {selectedNodeIds.length > 1 ? (
-                <>
-                  <strong>{selectedNodeIds.length} selected</strong>
-                  <button
-                    type="button"
-                    title="Align left"
-                    onClick={() => alignSelected("left")}
-                  >
-                    <AlignLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Align centers"
-                    onClick={() => alignSelected("center")}
-                  >
-                    <AlignCenter className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Align right"
-                    onClick={() => alignSelected("right")}
-                  >
-                    <AlignRight className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Distribute horizontally"
-                    disabled={selectedNodeIds.length < 3}
-                    onClick={distributeSelected}
-                  >
-                    <BoxSelect className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title="Group objects"
-                    onClick={groupSelected}
-                  >
-                    <Group className="h-3.5 w-3.5" />
-                  </button>
-                </>
-              ) : (
-                <>
-                  <strong>Object group</strong>
-                  <button
-                    type="button"
-                    title="Ungroup objects"
-                    onClick={ungroupSelected}
-                  >
-                    <Ungroup className="h-3.5 w-3.5" />
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                title="Delete selection"
-                onClick={deleteSelected}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : null}
-          {selectedNode && selectedNodeIds.length === 1 && !inspectorOpen ? (
-            <button
-              type="button"
-              className="whiteboard-inspector-trigger"
-              aria-label="Show object details"
-              aria-expanded={false}
-              onClick={() => setInspectorOpen(true)}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Object details</span>
-            </button>
-          ) : null}
           {selectedEdge && inspectorOpen ? (
             /* A connector is editable in the same panel its objects are, so
                labelling the line joining two notes does not mean deleting it. */

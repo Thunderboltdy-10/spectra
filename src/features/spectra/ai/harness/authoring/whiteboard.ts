@@ -1,3 +1,4 @@
+import { SHAPE_KINDS, type ShapeKind } from "../../../whiteboard/shapes";
 import {
   normalizeWhiteboardContent,
   whiteboardNodeText,
@@ -37,6 +38,8 @@ export type NodeSpec = {
   /** Cards also take a title above their text. */
   title?: string;
   type?: "shape" | "note" | "card" | "text";
+  /** A shape's outline; the board draws a rounded rectangle when none is given. */
+  shape?: ShapeKind;
   color?: WhiteboardColor;
 };
 export type EdgeSpec = { from: string; to: string; label?: string };
@@ -64,7 +67,7 @@ export type WhiteboardEditOp =
       width?: keyof typeof INK_WIDTHS;
       label?: string;
     }
-  | { op: "update_node"; node: string; text?: string; title?: string; color?: WhiteboardColor; type?: NodeSpec["type"] }
+  | { op: "update_node"; node: string; text?: string; title?: string; color?: WhiteboardColor; type?: NodeSpec["type"]; shape?: ShapeKind }
   | { op: "delete_nodes"; nodes: string[] }
   | { op: "connect"; from: string; to: string; label?: string }
   | { op: "disconnect"; from: string; to: string }
@@ -72,6 +75,13 @@ export type WhiteboardEditOp =
   | { op: "replace"; find: string; replace: string; all?: boolean };
 
 const NODE_TYPES = new Set(["shape", "note", "card", "text"]);
+
+function checkedShape(value: unknown, label: string): ShapeKind | undefined {
+  if (value === undefined) return undefined;
+  if (!(SHAPE_KINDS as readonly unknown[]).includes(value))
+    throw new AuthoringError(`${label}: shape must be one of ${SHAPE_KINDS.join(", ")}.`);
+  return value as ShapeKind;
+}
 
 function colorStyle(color: WhiteboardColor | undefined, type: string): Record<string, unknown> {
   if (type === "text") return { color: "var(--text-primary)", fontSize: 28, fontWeight: 650 };
@@ -195,7 +205,7 @@ function buildNode(
     type === "card"
       ? { title: spec.title?.trim() || nodeText, text: spec.title?.trim() ? nodeText : "" }
       : type === "shape"
-        ? { text: nodeText, shape: "rounded-rectangle" }
+        ? { text: nodeText, shape: checkedShape(spec.shape, label) ?? "rounded" }
         : { text: nodeText };
   return {
     id,
@@ -443,8 +453,12 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
           if (!NODE_TYPES.has(op.type)) throw new AuthoringError(`${label}: type must be shape, note, card or text.`);
           const value = whiteboardNodeText(node);
           node.type = op.type;
-          node.content = op.type === "card" ? { title: value, text: "" } : op.type === "shape" ? { text: value, shape: "rounded-rectangle" } : { text: value };
+          node.content = op.type === "card" ? { title: value, text: "" } : op.type === "shape" ? { text: value, shape: checkedShape(op.shape, label) ?? "rounded" } : { text: value };
           node.style = colorStyle(op.color, op.type);
+        }
+        if (op.shape !== undefined && op.type === undefined) {
+          if (node.type !== "shape") throw new AuthoringError(`${label}: only a shape takes a shape; give type "shape" to turn it into one.`);
+          node.content = { ...record(node.content), shape: checkedShape(op.shape, label) };
         }
         if (op.text !== undefined || op.title !== undefined)
           setNodeText(node, op.text ?? String(record(node.content).text ?? ""), op.title);

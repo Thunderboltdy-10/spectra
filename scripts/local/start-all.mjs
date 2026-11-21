@@ -98,7 +98,7 @@ function printHelp() {
     `  --timeout-seconds <n>       Readiness timeout (default: 900)\n` +
     `  --bridge-data-dir <path>    Bridge journal directory\n` +
     `  --no-bridge                 Start only the local web stack\n` +
-    `  --build-bridge              Build the release Bridge if it is missing\n` +
+    `  --build-bridge              Build the release Bridge (incremental) before starting it\n` +
     `  --help                      Show this help\n`);
 }
 
@@ -276,7 +276,7 @@ function requireFileHandle(path, flags) {
 async function runBridgeBuild(baked) {
   const cargo = process.platform === "win32" ? "cargo.exe" : "cargo";
   await new Promise((resolveResult, reject) => {
-    const child = spawn(cargo, ["build", "--release", "--manifest-path", resolve(repositoryRoot, "bridge", "Cargo.toml")], {
+    const child = spawn(cargo, ["build", "--release", "-p", "spectra-bridge", "--manifest-path", resolve(repositoryRoot, "bridge", "Cargo.toml")], {
       cwd: repositoryRoot,
       env: { ...process.env, ...baked, CARGO_TARGET_DIR: localBridgeTarget },
       stdio: "inherit",
@@ -374,7 +374,9 @@ async function main() {
   const executable = bridgeExecutable();
   const baked = { SPECTRA_CONVEX_URL: convexUrl, SPECTRA_ORIGINS: `${webOrigin},http://127.0.0.1:${ports.web}` };
   const bakedFor = existsSync(bridgeBakedStamp()) ? readFileSync(bridgeBakedStamp(), "utf8") : "";
-  if (!existsSync(executable) || bakedFor !== JSON.stringify(baked)) {
+  // With --build-bridge cargo always runs: it is incremental, so a current
+  // Bridge costs seconds and one behind its sources is never started stale.
+  if (options.buildBridge || !existsSync(executable) || bakedFor !== JSON.stringify(baked)) {
     if (!options.buildBridge) {
       throw new Error(`The local Bridge at ${executable} is missing or was built for another stack. Run this launcher with --build-bridge.`);
     }

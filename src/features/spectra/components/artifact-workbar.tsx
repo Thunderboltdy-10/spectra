@@ -817,7 +817,7 @@ function WorkbarAction({ action, iconOnly }: { action: BarAction; iconOnly?: boo
   return (
     <div data-workbar-action="" data-workbar-id={action.id} data-workbar-icon-only={iconOnly || undefined}>
       {isRenderedControl(action) ? (
-        <WorkbarCommandControl action={action} onEmit={(value) => action.onSelect(value)} />
+        <WorkbarCommandControl action={action} iconOnly={iconOnly} onEmit={(value) => action.onSelect(value)} />
       ) : (
         <WorkbarActionButton action={action} iconOnly={iconOnly} />
       )}

@@ -874,15 +874,17 @@ body {
   padding: 10px 12px 12px;
 }
 
+/* The board is the page: no slab of its own, one hairline to say where it
+   ends, and it runs under the island to the bottom of the view. */
 .whiteboard-shell > main {
   position: relative;
   min-width: 0;
-  min-height: 620px;
+  min-height: 420px;
   flex: 1 1 auto;
   overflow: hidden;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  background: var(--bg-primary);
   box-shadow: none;
 }
 
@@ -953,11 +955,12 @@ body {
   mix-blend-mode: multiply;
 }
 /* On a dark board, multiply muddies a highlight; screen lights it instead, and
-   ink as dark as the board shows in the text colour, as OneNote shows it. */
+   ink as dark as the board shows in the text colour, as OneNote shows it,
+   unless it is written on a printout, which stays white. */
 .dark .whiteboard-ink path[data-tool="highlighter"] {
   mix-blend-mode: screen;
 }
-.dark .whiteboard-ink path[data-dark-ink],
+.dark .whiteboard-node:not([data-on-paper]) .whiteboard-ink path[data-dark-ink],
 .dark .whiteboard-ink-colors button[data-dark-ink]::after {
   stroke: var(--text-primary);
   background: var(--text-primary);
@@ -1043,7 +1046,9 @@ body {
     outline-color var(--motion-fast) var(--ease-standard);
 }
 
-.whiteboard-node[data-selected="true"] {
+/* A selected object comes forward so its handles can be reached; a picture
+   stays in its place, or a printout chosen would hide the ink written on it. */
+.whiteboard-node[data-selected="true"]:not([data-type="image"]) {
   z-index: 1000 !important;
 }
 
@@ -1079,10 +1084,32 @@ body {
   box-shadow: 0 6px 16px rgba(64, 55, 22, 0.08);
 }
 
+/* A shape is its outline: the box around it is only where it is held. */
 .whiteboard-node[data-type="shape"] {
   align-items: center;
-  border-width: 1.5px;
-  border-radius: var(--surface-radius);
+  border-color: transparent !important;
+  box-shadow: none;
+}
+.whiteboard-shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 14px rgba(34, 48, 41, 0.08));
+}
+.whiteboard-node[data-type="shape"] .whiteboard-node-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 6px;
+}
+/* Writing in a shape keeps the words where they sit, in its middle. */
+.whiteboard-node[data-type="shape"] .whiteboard-node-text > .spectra-rich-text-editor {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .whiteboard-node[data-type="frame"] {
@@ -1188,7 +1215,138 @@ body {
 
 .whiteboard-node[data-type="card"] {
   overflow: hidden;
-  background: #fff !important;
+}
+
+/* A file on the board: what it is, how big, and a way to open it. */
+.whiteboard-file-node {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+  padding: 0 12px;
+}
+.whiteboard-file-icon {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--control-radius);
+  background: color-mix(in oklab, var(--type-whiteboard) 14%, var(--card-paper));
+  color: color-mix(in oklab, var(--type-whiteboard) 70%, var(--text-primary));
+}
+.whiteboard-file-text {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 1px;
+}
+.whiteboard-file-text strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.whiteboard-file-text small {
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+}
+.whiteboard-file-open {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--control-radius);
+  color: var(--brand-ink);
+  font-size: var(--text-micro);
+  font-weight: 650;
+  text-decoration: none;
+}
+.whiteboard-file-open:hover {
+  background: var(--brand-wash);
+}
+.whiteboard-file-node[data-unavailable] {
+  opacity: 0.7;
+}
+
+/* Eight handles on the one picked object. They keep their size on screen
+   whatever the zoom; the edge ones sit as short bars along their side. */
+.whiteboard-node-handle {
+  --handle: calc(10px / var(--board-zoom, 1));
+  position: absolute;
+  z-index: 6;
+  width: var(--handle);
+  height: var(--handle);
+  padding: 0;
+  border: calc(1.5px / var(--board-zoom, 1)) solid var(--brand-primary);
+  border-radius: calc(3px / var(--board-zoom, 1));
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 3px rgba(34, 28, 80, 0.22);
+  touch-action: none;
+}
+.whiteboard-node-handle::before {
+  /* A larger, invisible target than the mark itself. */
+  position: absolute;
+  inset: calc(-6px / var(--board-zoom, 1));
+  content: "";
+}
+.whiteboard-node-handle[data-handle="nw"] { top: calc(var(--handle) / -2); left: calc(var(--handle) / -2); }
+.whiteboard-node-handle[data-handle="ne"] { top: calc(var(--handle) / -2); right: calc(var(--handle) / -2); }
+.whiteboard-node-handle[data-handle="se"] { right: calc(var(--handle) / -2); bottom: calc(var(--handle) / -2); }
+.whiteboard-node-handle[data-handle="sw"] { bottom: calc(var(--handle) / -2); left: calc(var(--handle) / -2); }
+.whiteboard-node-handle[data-handle="n"],
+.whiteboard-node-handle[data-handle="s"] {
+  left: 50%;
+  width: calc(var(--handle) * 1.8);
+  height: calc(var(--handle) * 0.7);
+  transform: translateX(-50%);
+}
+.whiteboard-node-handle[data-handle="n"] { top: calc(var(--handle) * -0.35); }
+.whiteboard-node-handle[data-handle="s"] { bottom: calc(var(--handle) * -0.35); }
+.whiteboard-node-handle[data-handle="e"],
+.whiteboard-node-handle[data-handle="w"] {
+  top: 50%;
+  width: calc(var(--handle) * 0.7);
+  height: calc(var(--handle) * 1.8);
+  transform: translateY(-50%);
+}
+.whiteboard-node-handle[data-handle="e"] { right: calc(var(--handle) * -0.35); }
+.whiteboard-node-handle[data-handle="w"] { left: calc(var(--handle) * -0.35); }
+.whiteboard-node-handle:hover,
+.whiteboard-node-handle:focus-visible {
+  background: var(--brand-primary);
+}
+
+/* The box a placing tool is being dragged out to. */
+.whiteboard-creating {
+  fill: color-mix(in srgb, var(--brand-primary) 8%, transparent);
+  stroke: var(--brand-primary);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+
+/* The eraser's reach: a ring that follows the pointer at the size it rubs. */
+.whiteboard-eraser-ring {
+  fill: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  stroke: var(--text-secondary);
+  stroke-width: 1.25;
+  pointer-events: none;
+}
+.whiteboard-eraser-ring[data-mode="area"] {
+  stroke-dasharray: 3 3;
+}
+.whiteboard-canvas[data-tool="eraser"] {
+  cursor: none;
+}
+
+/* Files dragged over the board: the whole board is where they can land. */
+.whiteboard-canvas[data-dropping] {
+  outline: 2px dashed var(--brand-primary);
+  outline-offset: -6px;
 }
 
 .whiteboard-card-node {
@@ -1251,41 +1409,6 @@ body {
   letter-spacing: 0.01em;
 }
 
-.whiteboard-node-resize {
-  position: absolute;
-  right: -7px;
-  bottom: -7px;
-  width: 13px;
-  height: 13px;
-  border: 2px solid #fff;
-  border-radius: 3px;
-  background: #745fe7;
-  box-shadow: 0 2px 6px rgba(47, 34, 113, 0.28);
-  cursor: nwse-resize;
-}
-
-.whiteboard-node-edit {
-  position: absolute;
-  z-index: 4;
-  top: 6px;
-  right: 6px;
-  display: inline-flex;
-  width: 27px;
-  height: 27px;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid color-mix(in oklab, var(--brand-primary) 45%, var(--card-paper));
-  border-radius: var(--control-radius);
-  background: var(--card-paper);
-  color: var(--brand-primary);
-  box-shadow: 0 4px 12px rgba(57, 43, 113, 0.16);
-  cursor: text;
-}
-
-.whiteboard-node-edit:hover {
-  background: color-mix(in oklab, var(--brand-primary) 9%, var(--card-paper));
-}
-
 .whiteboard-empty-media,
 .whiteboard-embed-node {
   display: flex;
@@ -1298,6 +1421,19 @@ body {
   color: #727d77;
   font-size: 13px;
   text-align: center;
+}
+
+.whiteboard-empty-media {
+  flex-direction: column;
+  border: 1px dashed var(--card-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--card-paper) 70%, transparent);
+}
+
+.whiteboard-empty-media small {
+  max-width: 28ch;
+  font-size: 12px;
+  opacity: 0.8;
 }
 
 .whiteboard-embed-node {
@@ -1586,37 +1722,6 @@ body {
   backdrop-filter: blur(16px);
 }
 
-.whiteboard-inspector-trigger {
-  position: absolute;
-  z-index: 18;
-  top: 14px;
-  right: 14px;
-  display: inline-flex;
-  height: 34px;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--card-radius);
-  background: color-mix(in srgb, var(--card-paper) 96%, transparent);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 650;
-  box-shadow: 0 8px 22px rgba(39, 52, 45, 0.09);
-  backdrop-filter: blur(14px);
-  transition:
-    background var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard);
-}
-
-.whiteboard-inspector-trigger:hover,
-.whiteboard-inspector-trigger[aria-expanded="true"] {
-  border-color: #cfc8ef;
-  background: #f7f5ff;
-  color: var(--brand-ink);
-}
-
 /* The pencil case. Swatches are the ink itself; widths are drawn, not named. */
 .whiteboard-ink-tray {
   position: absolute;
@@ -1626,7 +1731,7 @@ body {
   display: flex;
   /* One width for every tool, so switching tools never slides the tool
      buttons out from under the pointer. Fits the pen's five inks. */
-  width: 404px;
+  width: 480px;
   min-height: 40px;
   max-width: calc(100% - 32px);
   align-items: center;
@@ -1646,8 +1751,7 @@ body {
   align-items: center;
   gap: 2px;
 }
-.whiteboard-ink-tray > div + div,
-.whiteboard-ink-hint {
+.whiteboard-ink-tray > div + div {
   padding-left: 10px;
   border-left: 1px solid var(--border-default);
 }
@@ -1683,70 +1787,57 @@ body {
   box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--ink);
   transform: scale(0.9);
 }
-.whiteboard-ink-widths i {
+.whiteboard-ink-modes button {
+  width: auto;
+  padding: 0 11px;
+  font-size: var(--text-micro);
+  font-weight: 650;
+}
+.whiteboard-ink-modes button[aria-checked="true"] {
+  background: var(--brand-wash);
+  color: var(--brand-ink);
+}
+/* Size is a slider beside a drawn dot of the ink itself, at the size it draws. */
+.whiteboard-ink-size {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 132px;
+  align-items: center;
+  gap: 8px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-default);
+}
+.whiteboard-ink-preview {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+.whiteboard-ink-preview i {
   display: block;
-  width: 16px;
   border-radius: 999px;
 }
-.whiteboard-ink-widths button[aria-pressed="true"] {
-  background: var(--brand-wash);
+.whiteboard-ink-preview i[data-eraser] {
+  border: 1.5px solid var(--text-secondary);
+  background: transparent;
 }
-.whiteboard-ink-hint {
+.whiteboard-ink-size input[type="range"] {
+  min-width: 0;
+  flex: 1 1 auto;
+  accent-color: var(--brand-primary);
+}
+.whiteboard-ink-size output {
+  width: 2.2em;
   color: var(--text-secondary);
   font-size: var(--text-micro);
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 .whiteboard-ink-tray button:focus-visible {
   outline: 2px solid var(--brand-primary);
   outline-offset: 1px;
-}
-
-.whiteboard-multi-toolbar {
-  position: absolute;
-  z-index: 18;
-  top: 14px;
-  left: 50%;
-  display: flex;
-  min-height: 38px;
-  align-items: center;
-  gap: 3px;
-  padding: 4px 5px 4px 11px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--card-radius);
-  background: color-mix(in srgb, var(--card-paper) 96%, transparent);
-  box-shadow: 0 12px 30px rgba(39, 52, 45, 0.12);
-  transform: translateX(-50%);
-  backdrop-filter: blur(16px);
-}
-
-.whiteboard-multi-toolbar strong {
-  margin-right: 6px;
-  color: var(--text-primary);
-  font-size: var(--text-micro);
-  font-weight: 720;
-  white-space: nowrap;
-}
-
-.whiteboard-multi-toolbar button {
-  display: inline-flex;
-  width: 29px;
-  height: 29px;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--control-radius);
-  color: var(--text-secondary);
-  transition:
-    background var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard);
-}
-
-.whiteboard-multi-toolbar button:hover:not(:disabled) {
-  background: var(--brand-wash);
-  color: var(--brand-ink);
-}
-
-.whiteboard-multi-toolbar button:disabled {
-  opacity: 0.35;
 }
 
 .whiteboard-inspector > div:first-child {
@@ -3775,12 +3866,14 @@ button:not(:disabled),
    in the studio accent. It appears once, never breathes, and — because these
    selectors are gated on an active run — disappears completely the moment the
    work settles. A finished AI edit is ordinary content and looks like it. */
+/* Board objects are placed absolutely and carry their own arrival, so the
+   mark would pull them out of place; they are left to it. */
 .spectra-artifact-studio[data-ai-state="creating"]
   .spectra-artifact-main
-  [data-ai-region="true"],
+  [data-ai-region="true"]:not(.whiteboard-node, .whiteboard-edges *),
 .spectra-artifact-studio[data-ai-state="updating"]
   .spectra-artifact-main
-  [data-ai-region="true"] {
+  [data-ai-region="true"]:not(.whiteboard-node, .whiteboard-edges *) {
   position: relative;
   isolation: isolate;
   border-radius: 4px;
@@ -12211,6 +12304,47 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   font-size: var(--text-micro);
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* A tool with variants: its face picks it up, the caret picks the variant.
+   The two read as one control, pressed together when the tool is in hand. */
+.spectra-workbar-split {
+  display: inline-flex;
+  height: 32px;
+  flex: 0 0 auto;
+  align-items: stretch;
+  border-radius: var(--control-radius);
+}
+.spectra-workbar-split .spectra-workbar-split-face {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-right: 5px;
+}
+.spectra-workbar-split .spectra-workbar-split-face[data-workbar-icon-only] {
+  width: 30px;
+  justify-content: center;
+  padding: 0;
+}
+.spectra-workbar-split-caret {
+  display: inline-flex;
+  width: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0 var(--control-radius) var(--control-radius) 0;
+  color: var(--text-tertiary);
+}
+.spectra-workbar-split-caret:hover:not(:disabled),
+.spectra-workbar-split-caret[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.spectra-workbar-split[data-active] .spectra-workbar-split-caret {
+  background: color-mix(in oklab, var(--editor-ink, var(--brand-primary)) 10%, transparent);
+  color: var(--editor-ink, var(--text-primary));
+}
+.spectra-workbar-split-caret:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
 }
 
 .spectra-workbar-overflow,

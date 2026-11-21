@@ -39,7 +39,7 @@ export type WorkPreview =
       first?: { slide: unknown; theme?: unknown; settings?: unknown; nativeBinding?: unknown };
     }
   | { kind: "grid"; rows: string[][] }
-  | { kind: "board"; pages: number; nodes: WhiteboardNode[]; edges: WhiteboardEdge[] }
+  | { kind: "board"; pages: number; nodes: WhiteboardNode[]; edges: WhiteboardEdge[]; artifactId?: string }
   /** A file's first page, drawn small (a PDF). */
   | { kind: "page"; image: string; pages: number };
 
@@ -235,7 +235,7 @@ export function cornerPreview(cells: Record<string, unknown>, shownOf: (cell: un
 const BOARD_OBJECTS = 80;
 
 /** A board's first page with anything on it, as the page rail draws it. */
-function boardPreview(content: Json): WorkPreview | null {
+function boardPreview(content: Json, artifactId?: string): WorkPreview | null {
   const board = normalizeWhiteboardContent(content);
   const page = board.pages.find((candidate) => board.nodes.some((node) => node.pageId === candidate.id && !node.hidden));
   if (!page) return null;
@@ -248,6 +248,7 @@ function boardPreview(content: Json): WorkPreview | null {
     pages: board.pages.length,
     nodes: sample,
     edges: board.edges.filter((edge) => kept.has(edge.from) && kept.has(edge.to)),
+    ...(artifactId ? { artifactId } : {}),
   };
 }
 
@@ -273,7 +274,8 @@ export function threadPreview(messages: ReadonlyArray<{ role: string; content: s
   };
 }
 
-export function workPreview(type: PresentedWorkType, content: unknown): WorkPreview | null {
+/** `artifactId` lets a board's face show the OneNote pictures it holds. */
+export function workPreview(type: PresentedWorkType, content: unknown, artifactId?: string): WorkPreview | null {
   const body = record(content);
   switch (type) {
     case "document":
@@ -291,7 +293,7 @@ export function workPreview(type: PresentedWorkType, content: unknown): WorkPrev
     case "sheets":
       return gridPreview(body);
     case "whiteboard":
-      return boardPreview(body);
+      return boardPreview(body, artifactId);
     default:
       return null;
   }

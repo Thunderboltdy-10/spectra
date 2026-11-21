@@ -6086,8 +6086,8 @@ function ArtifactStudioEditor({
           role="status"
           className="shrink-0 border-y border-[color-mix(in_oklab,var(--accent-gold)_24%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-gold)_6%,var(--bg-primary))] px-5 py-2 text-micro text-[var(--text-secondary)]"
         >
-          Spectra is refreshing this artifact’s access. You can keep editing your
-          local draft; it will synchronize after edit access is confirmed.
+          Checking your access. Keep editing; your changes sync once access is
+          confirmed.
         </div>
       ) : null}
       {presentation.action?.kind === "sign-in" ? (

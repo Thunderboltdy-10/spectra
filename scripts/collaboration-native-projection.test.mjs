@@ -17,6 +17,7 @@ import {
   nativeChangedRegionIds,
 } from "./collaboration-native-projection.mjs";
 import { shouldRepairNativeProjection } from "./collaboration-room-state.mjs";
+import { nativeOverlap } from "./collaboration-canonical-room.mjs";
 import { encodeArtifactContentForStorage } from "../shared/sheet-cells.ts";
 import { normalizeSheetsContent } from "../src/features/spectra/sheets/model.ts";
 
@@ -242,6 +243,19 @@ describe("native collaboration gateway projection", () => {
     expect(nativeChangedRegionIds(after, after)).toEqual([
       "$spectra:native-projection",
     ]);
+  });
+
+  it("claims only the objects a board readback added or removed", () => {
+    const board = (nodes) => ({ title: "Page", tags: [], typeKey: "whiteboard", content: { pages: [{ id: "p" }], nodes, edges: [] } });
+    const before = board([{ id: "a", text: "one" }, { id: "b", text: "two" }]);
+    const added = board([{ id: "a", text: "one" }, { id: "b", text: "two" }, { id: "c", text: "new" }]);
+    const removed = board([{ id: "a", text: "one" }]);
+    expect(nativeChangedRegionIds(before, added)).toEqual(["c"]);
+    expect(nativeChangedRegionIds(before, removed)).toEqual(["b"]);
+    // An edit to another object at the same moment does not overlap; one to the removed object does.
+    const nativeRegions = new Map([["c", { regionId: "c", sequence: 9, operationId: "op" }]]);
+    expect(nativeOverlap({ baseSequence: 8, authoredRegions: ["a"], nativeRegions })).toBeNull();
+    expect(nativeOverlap({ baseSequence: 8, authoredRegions: ["c"], nativeRegions })).not.toBeNull();
   });
 
 

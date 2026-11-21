@@ -78,10 +78,10 @@ describe("whiteboard font weight rendering", () => {
     [400, "bold", "400"],
     [undefined, "bold", "bold"],
     [undefined, "normal", "normal"],
-    ["invalid", undefined, "650"],
-    [0, undefined, "650"],
-    [1001, undefined, "650"],
-    [undefined, undefined, "650"],
+    ["invalid", undefined, "400"],
+    [0, undefined, "400"],
+    [1001, undefined, "400"],
+    [undefined, undefined, "400"],
   ])("renders style %s / content %s as %s without invalid CSS", async (styleWeight, contentWeight, expected) => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const content = normalizeWhiteboardContent({ nodes: [{
@@ -95,7 +95,7 @@ describe("whiteboard font weight rendering", () => {
     });
     const text = screen.getByText("A concept").closest(".whiteboard-node-text") as HTMLElement;
     expect(text.style.fontWeight).toBe(expected);
-    expect(text.style.getPropertyValue("--prose-size")).toBe("30px");
+    expect(text.style.getPropertyValue("--prose-size")).toBe("20px");
     expect(errors.mock.calls.filter(call => call.some(value => String(value).includes("NaN") || String(value).includes("fontWeight")))).toEqual([]);
   });
 });

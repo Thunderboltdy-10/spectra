@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { strFromU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { normalizeWhiteboardContent, type WhiteboardNode } from "../../../whiteboard/model";
+import { normalizeWhiteboardContent, whiteboardNodeText, type WhiteboardNode } from "../../../whiteboard/model";
 import { inkContent } from "../../../whiteboard/ink";
 import { openFamily, type OnenoteBoard } from "../board";
 import { buildChangeSet } from "../changeset";
@@ -89,6 +89,8 @@ function changeSet(bytes: Uint8Array) {
   const manifest = JSON.parse(strFromU8(entries["changeset.json"]!)) as { baseRevision: string; steps: Array<{ kind: string; entry?: string; objectId?: string }> };
   return { manifest, xml: (entry: string) => strFromU8(entries[entry]!) };
 }
+
+const whiteboardText = (node: WhiteboardNode) => whiteboardNodeText(node).trim();
 
 const edit = (board: OnenoteBoard, recipe: (nodes: WhiteboardNode[]) => void) => {
   const copy = normalizeWhiteboardContent(structuredClone(board)) as OnenoteBoard;
@@ -191,6 +193,67 @@ describe("OneNote lens (synthetic families)", () => {
     const text = merged.nodes.find((node) => node.type === "text")!;
     expect(drawing.x).toBeCloseTo(opened.content.nodes.find((node) => node.type === "drawing")!.x + 40, 3);
     expect((text.content as { text: string }).text).toMatch(/smallest/);
+  });
+
+  it("merges an object's content key by key: their new picture, our words", () => {
+    const { opened } = family();
+    const ours = edit(opened.content, (nodes) => {
+      const text = nodes.find((node) => node.type === "text")!;
+      text.content = { ...(text.content as object), text: "Ours", fontWeight: 600 };
+    });
+    const theirs = edit(opened.content, (nodes) => {
+      const text = nodes.find((node) => node.type === "text")!;
+      text.content = { ...(text.content as object), text: "Theirs", nativeBlob: "sha-new" };
+    });
+    const merged = mergeBoards(opened.content, ours, theirs).content;
+    const content = merged.nodes.find((node) => node.type === "text")!.content as Record<string, unknown>;
+    expect(content).toMatchObject({ text: "Ours", fontWeight: 600, nativeBlob: "sha-new" });
+  });
+
+  it("drops OneNote's copy of an object Spectra wrote and removed before taking that copy in", async () => {
+    const { pkg, opened } = family();
+    const written = edit(opened.content, (nodes) => {
+      const text = nodes.find((node) => node.type === "text")!;
+      nodes.push({ ...text, id: "mine", provenance: undefined, x: 400, y: 300, content: { text: "Spectra sync check" } });
+    });
+    // What OneNote reads back: the same words under its own id.
+    const readback = edit(written, (nodes) => {
+      const mine = nodes.find((node) => node.id === "mine")!;
+      mine.id = "on_written";
+      mine.provenance = { source: "onenote", sourceId: "written" };
+    });
+    const removed = edit(written, (nodes) => {
+      nodes.splice(nodes.findIndex((node) => node.id === "mine"), 1);
+    });
+    const merged = mergeBoards(written, removed, readback);
+    expect(merged.content.nodes.some((node) => whiteboardText(node) === "Spectra sync check")).toBe(false);
+    expect(merged.theirsChanged).not.toContain("on_written");
+    // Kept in Spectra it is OneNote's object from then on, written in place.
+    const kept = mergeBoards(written, written, readback).content;
+    expect(kept.nodes.filter((node) => whiteboardText(node) === "Spectra sync check")).toHaveLength(1);
+    expect(kept.nodes.find((node) => whiteboardText(node) === "Spectra sync check")!.id).toBe("mine");
+    expect(pkg).toBeTruthy();
+  });
+
+  it("drops OneNote's copy of a stroke Spectra drew and erased before taking that copy in", () => {
+    const { opened } = family();
+    const strokes = (board: OnenoteBoard) => inkContent(board.nodes.find((node) => node.type === "drawing")!.content).strokes;
+    const withStroke = (board: OnenoteBoard, extra: (first: ReturnType<typeof strokes>[number]) => object) => edit(board, (nodes) => {
+      const drawing = nodes.find((node) => node.type === "drawing")!;
+      const ink = inkContent(drawing.content);
+      drawing.content = { ...ink, strokes: [...ink.strokes, { ...ink.strokes[0]!, n: undefined, id: "mine", ...extra(ink.strokes[0]!) }] };
+    });
+    const written = withStroke(opened.content, () => ({}));
+    const readback = edit(written, (nodes) => {
+      const drawing = nodes.find((node) => node.type === "drawing")!;
+      const ink = inkContent(drawing.content);
+      drawing.content = { ...ink, strokes: ink.strokes.map((one) => one.id === "mine" ? { ...one, id: "on_mine", n: "0123456789abcdef" } : one) };
+    });
+    expect(strokes(written)).toHaveLength(2);
+    expect(strokes(mergeBoards(written, opened.content, readback).content)).toHaveLength(1);
+    expect(strokes(mergeBoards(written, written, readback).content)).toEqual([
+      expect.anything(), expect.objectContaining({ id: "mine", n: "0123456789abcdef" }),
+    ]);
   });
 
   it("round-trips outline Markdown and ink", () => {

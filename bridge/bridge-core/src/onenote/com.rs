@@ -343,6 +343,14 @@ impl super::OneNoteApi for ComOneNote {
         })
     }
 
+    fn publish(&self, id: &str, path: &str, format: super::PublishFormat) -> Result<(), OneNoteError> {
+        let (id, path) = (id.to_string(), path.to_string());
+        self.exec(move |session| {
+            let (id, path, exporter) = (wide(&id), wide(&path), BSTR::new());
+            session.call(|app| unsafe { app.Publish(raw(&id), raw(&path), format as i32, raw(&exporter)) })
+        })
+    }
+
     fn hyperlink(&self, id: &str) -> Result<String, OneNoteError> {
         let id = id.to_string();
         self.exec(move |session| {

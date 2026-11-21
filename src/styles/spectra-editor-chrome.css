@@ -568,6 +568,14 @@ svg.rail-thumb {
   fill: var(--bg-secondary);
   stroke: none;
 }
+.rail-thumb-ink > path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dark .rail-thumb-ink:not([data-on-paper]) > path[data-dark-ink] {
+  stroke: var(--text-primary);
+}
 .rail-thumb-text > rect {
   fill: color-mix(in oklab, var(--text-primary) 55%, transparent);
 }

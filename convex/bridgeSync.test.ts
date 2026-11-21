@@ -6,7 +6,7 @@ import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
-import { BRIDGE_CLAIM_REDRIVE_MS } from "../shared/replica-truth";
+import { BRIDGE_CLAIM_REDRIVE_MS, deriveSyncIdempotencyKey } from "../shared/replica-truth";
 import { syncRetryAt } from "../shared/sync-retry-policy";
 import { nativeOperationId, type NativeSaveReceipt } from "../shared/native-office-contract";
 import { enqueueStructureRequest } from "./bridgeStructure";
@@ -516,6 +516,96 @@ describe("Bridge structure receipts", () => {
     }
     expect(await t.run(ctx => ctx.db.get(fixture.requestId))).toMatchObject({ state: "failed", errorCode: "permission-revoked" });
     expect((await t.run(ctx => ctx.db.get(fixture.replicaId)))?.relativePath).toBe("candidate-0.docx");
+  });
+});
+
+describe("OneNote notebooks under an account rule", () => {
+  it("syncs every page of a chosen notebook when the account takes only chosen files, and a folder still waits", async () => {
+    const t = setupTest();
+    const fixture = await seedBridge(t);
+    await t.run(async ctx => {
+      const now = Date.now();
+      await ctx.db.insert("syncPolicies", { accountId: fixture.accountId, scopeKind: "account", scopeId: String(fixture.accountId),
+        preset: "both", contentDirection: "bidirectional", discovery: "explicit", structure: "independent", cloudContent: "full",
+        includeGlobs: [], excludeGlobs: [], timing: "continuous", protectedOriginal: false, createdAt: now, updatedAt: now });
+    });
+    const notebook = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Maths", grantId: "grant_0b", rootKey: "b".repeat(64), scanId: crypto.randomUUID(),
+      fileCount: 1, doubleSyncRisk: false, ownerLockPaths: [], provider: "onenote",
+    });
+    const page = { localResourceId: "lr_" + "a".repeat(32), relativePath: "Algebra/Quadratics.onepage", size: 0, nativeFormat: "onepage" };
+    const [registration] = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId: notebook, resources: [page] })).registrations;
+    expect(registration).toHaveProperty("replicaId");
+    const work = await t.run(ctx => ctx.db.get(registration.workId!));
+    expect(work?.title).toBe("Quadratics");
+    const file = { localResourceId: "lr_" + "c".repeat(16), relativePath: "Essay.docx", size: 12, contentHash: "a".repeat(64), nativeFormat: "docx" };
+    const [skipped] = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId: fixture.mountId, resources: [file] })).registrations;
+    expect(skipped).toMatchObject({ skipped: true, reason: "explicit-only" });
+  });
+
+  it("takes OneNote's readback of a change set in as one edit from OneNote", async () => {
+    const t = setupTest();
+    const fixture = await seedBridge(t);
+    const notebook = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Maths", grantId: "grant_0c", rootKey: "c".repeat(64), scanId: crypto.randomUUID(),
+      fileCount: 1, doubleSyncRisk: false, ownerLockPaths: [], provider: "onenote",
+    });
+    const page = { localResourceId: "lr_" + "d".repeat(32), relativePath: "Algebra/Quadratics.onepage", size: 0, nativeFormat: "onepage" };
+    const [registration] = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId: notebook, resources: [page] })).registrations;
+    if (!("replicaId" in registration) || !registration.replicaId || !registration.workId) throw new Error("Expected a page");
+    const { replicaId, workId } = registration;
+    const sha = async (text: string) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))),
+      byte => byte.toString(16).padStart(2, "0")).join("");
+    const bodies = { base: "{\"page\":1}", changes: "{\"changes\":1}", readback: "{\"page\":2}" };
+    const [base, changes, readback] = await Promise.all([sha(bodies.base), sha(bodies.changes), sha(bodies.readback)]);
+    const requestId = await t.run(async ctx => {
+      const now = Date.now();
+      const payload = async (hash: string, body: string) => ctx.db.insert("payloadObjects", {
+        accountId: fixture.accountId, hash, storageId: await ctx.storage.store(new Blob([body])), bytes: body.length,
+        mediaType: "application/json", refCount: 1, state: "active", createdAt: now, verifiedAt: now,
+      });
+      const basePayload = await payload(base, bodies.base);
+      const changesPayload = await payload(changes, bodies.changes);
+      await payload(readback, bodies.readback);
+      await ctx.db.insert("workReplicas", {
+        accountId: fixture.accountId, workId, kind: "cloud", nativeFormat: "onepage",
+        payloadRef: String(basePayload), revision: base, contentHash: base, baseRevision: base, state: "current", updatedAt: now,
+      });
+      await ctx.db.patch(replicaId, { revision: base, contentHash: base, baseRevision: base, state: "pending" });
+      // The page held the readback's exact content once before: a line added, then deleted again.
+      await ctx.db.insert("syncOperations", {
+        accountId: fixture.accountId, workId, replicaId, idempotencyKey: "earlier-onenote-edit", direction: "external",
+        revisionBefore: "0".repeat(64), revisionAfter: readback, state: "verified", actorKind: "external-edit", createdAt: now - 60_000, updatedAt: now - 60_000,
+      });
+      // The same pair once before, already taken in.
+      await ctx.db.insert("syncOperations", {
+        accountId: fixture.accountId, workId, replicaId, direction: "external", state: "verified", actorKind: "external-edit",
+        idempotencyKey: await deriveSyncIdempotencyKey({ workId: String(workId), target: String(fixture.deviceId), baseRevision: base, targetRevision: readback, direction: "external" }),
+        revisionBefore: base, revisionAfter: readback,
+        createdAt: now - 30_000, updatedAt: now - 30_000,
+      });
+      return ctx.db.insert("bridgeWriteRequests", {
+        accountId: fixture.accountId, deviceId: fixture.deviceId, mountId: notebook, workId, replicaId,
+        localResourceId: page.localResourceId, relativePath: page.relativePath, payloadRef: String(changesPayload),
+        baseRevision: base, targetRevision: changes, contentHash: changes, idempotencyKey: "onenote-change-set",
+        writeMode: "changeset", regionIds: [], partNames: [], state: "pending", expiresAt: now + 86_400_000, createdAt: now, updatedAt: now,
+      });
+    });
+    const { request } = await t.mutation(api.bridgeSync.claimWrite, { credential });
+    expect(request?.requestId).toBe(requestId);
+    const complete = () => t.mutation(api.bridgeSync.completeWrite, {
+      credential, requestId, claimGeneration: request!.claimGeneration, claimToken: request!.claimToken,
+      outcome: "verified", actualRevision: readback, readback: { hash: readback, bytes: bodies.readback.length, mediaType: "application/json" },
+    });
+    expect(await complete()).toMatchObject({ state: "verified", revision: readback });
+    await complete();
+    const edits = await t.run(ctx => ctx.db.query("syncOperations").withIndex("by_work_created", q => q.eq("workId", workId)).collect());
+    expect(edits.filter(edit => edit.direction === "external")).toEqual([
+      expect.objectContaining({ idempotencyKey: "earlier-onenote-edit", state: "verified" }),
+      expect.objectContaining({ revisionBefore: base, revisionAfter: readback, state: "verified" }),
+      expect.objectContaining({ replicaId, revisionBefore: base, revisionAfter: readback, state: "applied", actorKind: "external-edit" }),
+    ]);
+    expect((await t.run(ctx => ctx.db.get(replicaId)))).toMatchObject({ revision: readback, state: "ahead" });
   });
 });
 

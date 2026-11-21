@@ -252,9 +252,8 @@ export function openFamily(pkg: FamilyPackage): OpenedFamily {
       edges: [],
       layers: opened.flatMap((page) => page.layers),
       zOrder,
-      // A OneNote page is white paper; this is stored board data, not a style.
-      // eslint-disable-next-line spectra/no-raw-hex-in-styles
-      settings: { gridSize: 24, snapToGrid: false, showGrid: false, canvasColor: "#ffffff" },
+      // OneNote's "automatic" page colour: the board's own paper, light or dark.
+      settings: { gridSize: 24, snapToGrid: false, showGrid: false },
     },
     pages: opened.map((page) => page.opened),
     readOnly,

@@ -84,7 +84,7 @@ async function previewFor(work: PreviewSource, signal: AbortSignal) {
   const face = fileFace(work);
   if (face) return filePreview(work._id, face, signal);
   const { artifact } = await getSpectraArtifact(work._id, { signal });
-  return workPreview(work.blueprintKey, artifact.content);
+  return workPreview(work.blueprintKey, artifact.content, work._id);
 }
 
 /** A block of a file's text in the shape a document's card reads. */

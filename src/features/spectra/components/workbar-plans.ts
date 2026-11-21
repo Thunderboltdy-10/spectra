@@ -316,40 +316,40 @@ const sheets: WorkbarPlan = {
 };
 
 const whiteboard: WorkbarPlan = {
-  symbols: ["zoom-in", "zoom-out"],
+  symbols: ["zoom-in", "zoom-out", "pages"],
   worded: [],
-  groups: {
-    "zoom-out": "Zoom",
-    "zoom-in": "Zoom",
-    fit: "Zoom",
-    pages: "Pages",
-    dots: "View",
-    "tool-select": "Tools",
-    "tool-hand": "Tools",
-    "tool-note": "Tools",
-    "tool-text": "Tools",
-    "tool-connector": "Tools",
-    "tool-shape": "Tools",
-    "tool-pen": "Ink",
-    "tool-highlighter": "Ink",
-    "tool-eraser": "Ink",
-  },
   tabs: {
     // The tools stay one press away longest: their words go first (each icon
-    // is the tool), then the view, then the building tools fold, and ink last,
-    // since a notebook is written in.
+    // is the tool), then the pages, then the pointer and building tools fold,
+    // and ink last, since a notebook is written in.
     General: [
-      ...hide("pages", "fit"),
-      ...fold("Zoom"),
-      ...hide("tool-select", "tool-hand", "tool-eraser", "tool-highlighter", "tool-pen", "dots"),
-      ...hide("tool-connector", "tool-shape", "tool-text", "tool-note"),
-      ...fold("View", "Tools", "Ink"),
+      // A group drops its words together, so a row never mixes worded and bare tools.
+      ...hide("group:Create", "group:Pointer", "group:Ink"),
+      ...more("group:Pages"),
+      ...fold("Pointer", "Create"),
+      ...fold("Ink"),
       // At the Side's narrowest, Ink keeps the bar and the rest is in More.
-      ...more("group:View", "group:Pages", "group:Zoom", "group:Tools"),
+      ...more("group:Pointer", "group:Create"),
     ],
-    Insert: [],
-    Arrange: [],
-    Shape: [],
+    Insert: [
+      ...hide("tool-embed", "tool-table", "tool-card", "tool-frame", "panel-templates"),
+      ...fold("Objects"),
+      ...hide("add-file", "add-image"),
+    ],
+    // Each pen keeps its row as long as it can; the highlighter folds first.
+    Draw: [...fold("Highlighter", "Eraser", "Pen")],
+    View: [
+      ...hide("fit", "snap", "dots", "panel-outline", "panel-search", "panel-layers"),
+      ...fold("Panels", "Grid"),
+      ...more("group:Present"),
+    ],
+    Object: [
+      ...hide("object-details", "lock", "send-back", "bring-front", "ungroup", "group", "delete", "duplicate"),
+      ...fold("Arrange", "Order"),
+      ...more("group:Lock"),
+      ...fold("Edit", "Style"),
+      ...more("group:Details", "group:Order", "group:Arrange"),
+    ],
   },
 };
 
@@ -570,9 +570,13 @@ const CHARACTER = 6.4;
 export function estimateCommandWidths(command: {
   label: string;
   icon?: unknown;
+  active?: boolean;
   control?: { kind: string; options?: readonly unknown[] };
 }): { full: number; icon: number } {
   const kind = command.control?.kind;
+  // A tool with variants is its button and a caret beside it.
+  if (kind === "menu" && command.icon && command.active !== undefined)
+    return { full: 38 + Math.ceil(command.label.length * CHARACTER) + 20, icon: 32 + 20 };
   if (kind === "select" || kind === "menu") return { full: 132, icon: 132 };
   if (kind === "numeric") return { full: 92, icon: 92 };
   if (kind === "color") return { full: 44, icon: 44 };

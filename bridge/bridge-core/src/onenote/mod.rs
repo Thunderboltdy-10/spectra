@@ -43,6 +43,10 @@ pub enum PageInfo {
     /// The full structure. Binary objects are referenced by callback id and
     /// fetched one by one: the flags that inline binaries drop images (spike S-11).
     Basic = 0,
+    /// Binaries inline as `one:Data`. Drops pasted pictures but keeps the
+    /// printouts that `GetBinaryPageContent` refuses in class notebooks
+    /// (0x8004200F until the page is viewed): the fallback for those.
+    BinaryData = 1,
     FileType = 4,
 }
 
@@ -166,6 +170,18 @@ pub trait OneNoteApi: Send + Sync {
     /// Opens a notebook or page link (a shared notebook) in OneNote.
     fn navigate_to_url(&self, url: &str) -> Result<(), OneNoteError>;
     fn hyperlink(&self, id: &str) -> Result<String, OneNoteError>;
+    /// `Publish`: writes a page out in another format (PDF, MHTML). Rendering a
+    /// page this way makes OneNote fetch pictures it has not downloaded yet.
+    fn publish(&self, _id: &str, _path: &str, _format: PublishFormat) -> Result<(), OneNoteError> {
+        Err(OneNoteError::Unavailable("publish".into()))
+    }
+}
+
+/// OneNote's `PublishFormat` values the Bridge uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishFormat {
+    Pdf = 3,
+    Mhtml = 2,
 }
 
 /// An in-memory OneNote: a hierarchy document and page XML per id. Writes
@@ -182,6 +198,10 @@ pub struct FakeState {
     pub hierarchy: String,
     pub pages: BTreeMap<String, String>,
     pub binaries: BTreeMap<(String, String), String>,
+    /// What a page reads as with inline binaries, when it differs.
+    pub inline_pages: BTreeMap<String, String>,
+    /// Binaries OneNote only has once the page is rendered (`publish`).
+    pub downloads: BTreeMap<(String, String), String>,
     pub next_id: u64,
     pub calls: Vec<String>,
 }
@@ -203,10 +223,28 @@ impl OneNoteApi for FakeOneNote {
         }
         Ok(state.hierarchy.clone())
     }
-    fn page_content(&self, page_id: &str, _info: PageInfo) -> Result<String, OneNoteError> {
+    fn page_content(&self, page_id: &str, info: PageInfo) -> Result<String, OneNoteError> {
         let mut state = self.state.lock().unwrap();
         state.calls.push(format!("get:{page_id}"));
+        if info == PageInfo::BinaryData {
+            if let Some(inline) = state.inline_pages.get(page_id) {
+                return Ok(inline.clone());
+            }
+        }
         state.pages.get(page_id).cloned().ok_or(OneNoteError::NotFound)
+    }
+    fn publish(&self, id: &str, _path: &str, _format: PublishFormat) -> Result<(), OneNoteError> {
+        let mut state = self.state.lock().unwrap();
+        state.calls.push(format!("publish:{id}"));
+        let fetched: Vec<_> = state.downloads.keys().filter(|(page, _)| page == id).cloned().collect();
+        if fetched.is_empty() {
+            return Err(OneNoteError::NotDownloaded);
+        }
+        for key in fetched {
+            let data = state.downloads.remove(&key).expect("listed");
+            state.binaries.insert(key, data);
+        }
+        Ok(())
     }
     fn binary(&self, page_id: &str, callback_id: &str) -> Result<String, OneNoteError> {
         let state = self.state.lock().unwrap();

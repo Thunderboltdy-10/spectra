@@ -151,6 +151,9 @@ struct Resolver<'a> {
     cache: &'a mut BlobCache,
     blobs: BTreeMap<String, BlobInfo>,
     complete: bool,
+    /// The page read once more with inline binaries, by object id: only when
+    /// a callback was refused.
+    inline: Option<BTreeMap<String, String>>,
 }
 
 impl Resolver<'_> {
@@ -164,8 +167,28 @@ impl Resolver<'_> {
         });
     }
 
+    /// Base64 of an object as the inline read has it. A picture in an outline
+    /// has no id of its own: its paragraph's (`one:OE`) names it.
+    fn inline_data(&mut self, key: &str) -> Option<String> {
+        if self.inline.is_none() {
+            let mut found = BTreeMap::new();
+            if let Ok(source) = self.api.page_content(self.page_id, PageInfo::BinaryData) {
+                if let Ok(page) = xml::parse(&source) {
+                    collect_inline(&page, None, &mut found);
+                }
+            }
+            self.inline = Some(found);
+        }
+        self.inline.as_ref().and_then(|found| found.get(key)).cloned()
+    }
+
     fn resolve(&mut self, element: &mut Element) {
+        self.resolve_in(element, None);
+    }
+
+    fn resolve_in(&mut self, element: &mut Element, parent_id: Option<&str>) {
         let kind = blob_kind(element.local());
+        let key = element.attr("objectID").or(parent_id).map(str::to_owned);
         for child in element.children.iter_mut() {
             let Node::Element(child) = child else { continue };
             if child.is_one("Data") {
@@ -187,22 +210,34 @@ impl Resolver<'_> {
                 }
             } else if child.is_one("CallbackID") {
                 let callback = child.attr("callbackID").unwrap_or_default().to_string();
+                let decode = |encoded: String| {
+                    let compact: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
+                    // An empty answer is a picture OneNote has not brought down yet.
+                    if compact.is_empty() {
+                        return Err(OneNoteError::NotDownloaded);
+                    }
+                    base64::engine::general_purpose::STANDARD
+                        .decode(compact.as_bytes())
+                        .map_err(|_| OneNoteError::Unavailable("undecodable binary".into()))
+                };
                 let fetched = match self.cache.by_callback(&callback) {
                     Some(sha) => Ok(sha),
-                    None => self
-                        .api
-                        .binary(self.page_id, &callback)
-                        .and_then(|encoded| {
-                            let compact: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
-                            base64::engine::general_purpose::STANDARD
-                                .decode(compact.as_bytes())
-                                .map_err(|_| OneNoteError::Unavailable("undecodable binary".into()))
-                        })
-                        .map(|data| {
+                    None => {
+                        let read = self.api.binary(self.page_id, &callback).and_then(decode);
+                        // Refused: the inline read may still carry it (printouts do).
+                        let read = match read {
+                            Err(error) if kind != "ink" => match key.as_deref().and_then(|key| self.inline_data(key)) {
+                                Some(encoded) => decode(encoded),
+                                None => Err(error),
+                            },
+                            other => other,
+                        };
+                        read.map(|data| {
                             let sha = self.cache.put(data);
                             self.cache.by_callback.insert(callback.clone(), sha.clone());
                             sha
-                        }),
+                        })
+                    }
                 };
                 match fetched {
                     Ok(sha) => {
@@ -216,12 +251,26 @@ impl Resolver<'_> {
                             OneNoteError::NotDownloaded | OneNoteError::NotFound => "not-downloaded",
                             ref other => other.code(),
                         };
-                        *child = Element::new("spectra:Blob").with_attr("unavailable", "true").with_attr("code", code);
+                        *child = Element::new("spectra:Blob").with_attr("unavailable", "true").with_attr("code", code).with_attr("kind", kind);
                     }
                 }
             } else {
-                self.resolve(child);
+                self.resolve_in(child, key.as_deref());
             }
+        }
+    }
+}
+
+/// Every object with inline `one:Data`, by its id (or its paragraph's).
+fn collect_inline(element: &Element, parent_id: Option<&str>, found: &mut BTreeMap<String, String>) {
+    let key = element.attr("objectID").or(parent_id);
+    for child in element.elements() {
+        if child.is_one("Data") {
+            if let Some(key) = key {
+                found.entry(key.to_owned()).or_insert_with(|| child.text());
+            }
+        } else {
+            collect_inline(child, key, found);
         }
     }
 }
@@ -229,6 +278,40 @@ impl Resolver<'_> {
 /// Read one page and make it canonical. Transient OneNote states (busy,
 /// closed) surface as errors; a missing binary only marks the page incomplete.
 pub fn export_page(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) -> Result<ExportedPage, OneNoteError> {
+    let exported = export_page_once(api, page_id, cache)?;
+    if exported.complete || !exported.xml.contains(r#"code="not-downloaded""#) || !fetch_missing(api, page_id) {
+        return Ok(exported);
+    }
+    export_page_once(api, page_id, cache)
+}
+
+/// OneNote keeps some pictures and printouts in the cloud until the page is
+/// shown. Rendering the page to a throwaway PDF makes it fetch them without
+/// opening anything; the file is deleted at once. A page is tried at most
+/// once every few minutes so an offline notebook is not rendered on every read.
+fn fetch_missing(api: &dyn OneNoteApi, page_id: &str) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    static TRIED: OnceLock<Mutex<std::collections::HashMap<String, Instant>>> = OnceLock::new();
+    {
+        let mut tried = TRIED.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        tried.retain(|_, at| at.elapsed() < Duration::from_secs(300));
+        if tried.contains_key(page_id) {
+            return false;
+        }
+        tried.insert(page_id.to_string(), Instant::now());
+    }
+    let dir = std::env::temp_dir().join("spectra-bridge-onenote");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let path = dir.join(format!("{}.pdf", uuid::Uuid::new_v4()));
+    let fetched = api.publish(page_id, &path.to_string_lossy(), super::PublishFormat::Pdf).is_ok();
+    let _ = std::fs::remove_file(&path);
+    fetched
+}
+
+fn export_page_once(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) -> Result<ExportedPage, OneNoteError> {
     let source = api.page_content(page_id, PageInfo::Basic)?;
     let mut page = xml::parse(&source).map_err(|error| OneNoteError::Unavailable(error.0))?;
     if !page.is_one("Page") {
@@ -239,7 +322,7 @@ pub fn export_page(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) -
             element.remove_attr(name);
         }
     });
-    let mut resolver = Resolver { api, page_id, cache, blobs: BTreeMap::new(), complete: true };
+    let mut resolver = Resolver { api, page_id, cache, blobs: BTreeMap::new(), complete: true, inline: None };
     resolver.resolve(&mut page);
     let (blobs, complete) = (resolver.blobs.into_values().collect(), resolver.complete);
     Ok(ExportedPage {
@@ -434,12 +517,63 @@ mod tests {
         let exported = export_page(&fake, "{P1}", &mut cache).unwrap();
         assert!(!exported.xml.contains("isCurrentlyViewed"));
         assert!(!exported.xml.contains("cb-1"), "callback ids stay on this computer");
-        assert!(exported.xml.contains(r#"<spectra:Blob code="not-downloaded" unavailable="true"/>"#), "{}", exported.xml);
+        assert!(exported.xml.contains(r#"<spectra:Blob code="not-downloaded" kind="image" unavailable="true"/>"#), "{}", exported.xml);
         assert!(!exported.complete);
         assert_eq!(exported.blobs.len(), 2);
         assert_eq!(exported.blobs.iter().map(|blob| blob.kind.as_str()).collect::<Vec<_>>().len(), 2);
         assert!(exported.blobs.iter().any(|blob| blob.kind == "image" && blob.format == "png"));
         assert!(exported.blobs.iter().any(|blob| blob.kind == "ink" && blob.format == "isf"));
+    }
+
+    #[test]
+    fn a_refused_picture_comes_from_the_inline_read() {
+        let fake = fake();
+        let jpeg = base64::engine::general_purpose::STANDARD.encode([0xFF, 0xD8, 0xFF, 7]);
+        let gif = base64::engine::general_purpose::STANDARD.encode(*b"GIF89a");
+        {
+            let mut state = fake.state.lock().unwrap();
+            // A printout the callback refuses, and a picture in an outline named by its paragraph.
+            state.pages.insert("{P3}".into(), page("{P3}", r#"<one:Image objectID="{M3}{1}{B0}" isPrintOut="true"><one:CallbackID callbackID="cb-3"/></one:Image><one:Outline><one:OEChildren><one:OE objectID="{O4}{1}{B0}"><one:Image><one:CallbackID callbackID="cb-4"/></one:Image></one:OE></one:OEChildren></one:Outline><one:Image objectID="{M5}{1}{B0}"><one:CallbackID callbackID="cb-5"/></one:Image>"#));
+            state.inline_pages.insert("{P3}".into(), page("{P3}", &format!(r#"<one:Image objectID="{{M3}}{{1}}{{B0}}" isPrintOut="true"><one:Data>{jpeg}</one:Data></one:Image><one:Outline><one:OEChildren><one:OE objectID="{{O4}}{{1}}{{B0}}"><one:Image><one:Data>{gif}</one:Data></one:Image></one:OE></one:OEChildren></one:Outline>"#)));
+        }
+        let exported = export_page(&fake, "{P3}", &mut BlobCache::default()).unwrap();
+        assert!(exported.blobs.iter().any(|blob| blob.format == "jpeg"));
+        assert!(exported.blobs.iter().any(|blob| blob.format == "gif"));
+        assert_eq!(exported.xml.matches("not-downloaded").count(), 1, "a picture neither read gives stays marked");
+        assert_eq!(fake.state.lock().unwrap().calls.iter().filter(|call| call.as_str() == "get:{P3}").count(), 2, "one inline read for the page");
+    }
+
+    #[test]
+    fn a_picture_left_in_the_cloud_is_fetched_by_rendering_the_page() {
+        let fake = fake();
+        let png = base64::engine::general_purpose::STANDARD.encode([0x89, b'P', b'N', b'G', 6]);
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.pages.insert("{P6}".into(), page("{P6}", r#"<one:Image objectID="{M6}{1}{B0}"><one:CallbackID callbackID="cb-6"/></one:Image>"#));
+            state.downloads.insert(("{P6}".into(), "cb-6".into()), png);
+        }
+        let exported = export_page(&fake, "{P6}", &mut BlobCache::default()).unwrap();
+        assert!(exported.complete, "{}", exported.xml);
+        assert!(exported.blobs.iter().any(|blob| blob.format == "png"));
+        // Tried once: a page that still cannot fetch is not rendered on every read.
+        fake.state.lock().unwrap().pages.insert("{P6}".into(), page("{P6}", r#"<one:Image objectID="{M7}{1}{B0}"><one:CallbackID callbackID="cb-7"/></one:Image>"#));
+        let again = export_page(&fake, "{P6}", &mut BlobCache::default()).unwrap();
+        assert!(!again.complete);
+        assert_eq!(fake.state.lock().unwrap().calls.iter().filter(|call| call.starts_with("publish:")).count(), 1);
+    }
+
+    #[test]
+    fn an_empty_binary_is_not_a_picture() {
+        let fake = fake();
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.pages.insert("{P8}".into(), page("{P8}", r#"<one:Image objectID="{M8}{1}{B0}"><one:CallbackID callbackID="cb-8"/></one:Image>"#));
+            state.binaries.insert(("{P8}".into(), "cb-8".into()), String::new());
+        }
+        let exported = export_page(&fake, "{P8}", &mut BlobCache::default()).unwrap();
+        assert!(!exported.complete);
+        assert!(exported.blobs.is_empty());
+        assert!(exported.xml.contains(r#"code="not-downloaded""#), "{}", exported.xml);
     }
 
     #[test]

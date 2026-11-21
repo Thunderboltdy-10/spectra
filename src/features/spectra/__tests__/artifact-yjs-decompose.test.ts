@@ -85,7 +85,7 @@ describe("decomposeArtifactContent", () => {
       ),
     ).not.toThrow();
     const whole = snapshotArtifactRegions("quiz", { title: "Photosynthesis quiz", tags: [], content }, ["artifact:structure"]);
-    expect(whole.regions[0]?.label).toBe("Whole artifact");
+    expect(whole.regions[0]?.label).toBe("Everything");
   });
 
   it("does not treat object-key order as a structural document change", () => {

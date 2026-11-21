@@ -164,8 +164,8 @@ export function createWhiteboardNode(
     layerId,
     x,
     y,
-    width: type === "frame" ? 720 : type === "text" ? 280 : type === "embed" ? 400 : 240,
-    height: type === "frame" ? 460 : type === "text" ? 90 : type === "embed" ? 300 : 150,
+    width: type === "frame" ? 720 : type === "text" ? 280 : type === "embed" ? 400 : type === "shape" ? 200 : 240,
+    height: type === "frame" ? 460 : type === "text" ? 56 : type === "embed" ? 300 : type === "shape" ? 120 : 150,
     rotation: 0,
     zIndex: ordinal,
     accessibilityOrder: ordinal,
@@ -183,20 +183,23 @@ export function createWhiteboardNode(
     return {
       ...base,
       content: { text: "" },
-      style: { color: "var(--text-primary)", fontSize: 30, fontWeight: 650 },
+      // Body-sized words, the way a notebook margin reads; the format bar
+      // makes a heading when one is wanted.
+      style: { color: "var(--text-primary)", fontSize: 20 },
       semanticLabel: "Text",
     };
   if (type === "shape")
     return {
       ...base,
-      content: { text: "Concept", shape: "rounded-rectangle" },
+      // A shape is drawn, not pre-filled: double-click writes in it.
+      content: { text: "", shape: "rounded" },
       style: {
         fill: "color-mix(in oklab, var(--type-whiteboard) 8%, var(--card-paper))",
         stroke: "color-mix(in oklab, var(--type-whiteboard) 55%, var(--card-border))",
         color: "var(--text-primary)",
         radius: 14,
       },
-      semanticLabel: "Concept",
+      semanticLabel: "Rounded rectangle",
     };
   if (type === "frame")
     return {

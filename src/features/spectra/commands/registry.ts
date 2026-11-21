@@ -18,7 +18,7 @@ export const COMMAND_TABS: Record<WorkType, readonly string[]> = {
   flashcard_deck: ["General", "Cards", "Export"],
   planner_task: ["General", "Plan"],
   code: ["General", "Files", "Export"],
-  whiteboard: ["General", "Insert", "Arrange"],
+  whiteboard: ["General", "Insert", "Draw", "View"],
   agent: ["General", "Configure", "Evaluate", "Release"],
   timetable: ["General", "Schedule"],
 };
@@ -27,7 +27,7 @@ const contextualByType: Partial<Record<WorkType, readonly string[]>> = {
   document: ["Equation", "Table", "Image"],
   sheets: ["Chart", "Formula"],
   presentation: ["Shape", "Transition"],
-  whiteboard: ["Shape"],
+  whiteboard: ["Object"],
 };
 
 /** The contextual tabs a type may raise. A studio may only emit these. */
@@ -107,7 +107,7 @@ function inferContextualTab(type: WorkType, binding: CommandBinding) {
     if (value.includes("transition")) return "Transition";
     if (/shape|align|arrange|group/.test(value) && !/\b(?:insert|add(?!ress)|new|create)/.test(value)) return "Shape";
   }
-  if (type === "whiteboard" && /shape|align|arrange|group|lock/.test(value)) return "Shape";
+  if (type === "whiteboard" && /(?:un)?(?:align|arrange|group|lock)|fill|shape-kind/.test(value)) return "Object";
   return undefined;
 }
 

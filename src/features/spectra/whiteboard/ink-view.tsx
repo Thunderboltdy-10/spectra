@@ -16,6 +16,29 @@ export function isDarkInk(color: string) {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 0.22;
 }
 
+type Box = { id: string; type: string; x: number; y: number; width: number; height: number };
+
+/**
+ * Drawings lying mostly on a picture. A printout stays white in dark mode, so
+ * ink written on it keeps its own colour instead of turning light and vanishing.
+ */
+export function drawingsOnPictures(nodes: readonly Box[]) {
+  const pictures = nodes.filter((node) => node.type === "image");
+  const onPaper = new Set<string>();
+  if (!pictures.length) return onPaper;
+  for (const node of nodes) {
+    if (node.type !== "drawing") continue;
+    let covered = 0;
+    for (const picture of pictures) {
+      const w = Math.min(node.x + node.width, picture.x + picture.width) - Math.max(node.x, picture.x);
+      const h = Math.min(node.y + node.height, picture.y + picture.height) - Math.max(node.y, picture.y);
+      if (w > 0 && h > 0) covered += w * h;
+    }
+    if (covered * 2 >= Math.max(1, node.width * node.height)) onPaper.add(node.id);
+  }
+  return onPaper;
+}
+
 /** A drawing node's ink, drawn at the node's size. */
 export const InkDrawing = memo(function InkDrawing({ content, width, height, label }: {
   content: unknown;

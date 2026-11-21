@@ -52,4 +52,21 @@ describe("ink edits", () => {
     fixed.layers[0]!.locked = true;
     expect(eraseInkAt(fixed, "p1", 150, 100, 6)).toBe(0);
   });
+
+  it("cuts only the ink under an area eraser, leaving the two ends as strokes", () => {
+    const content = board();
+    const id = addInkStroke(content, { pageId: "p1", layerId: "l1", points: line(100, 100, 200, 100), tool: "pen", color: "#2f5fb3", width: 2 });
+    expect(eraseInkAt(content, "p1", 150, 100, 8, "area")).toBe(1);
+    const pieces = placedStrokes(content.nodes.find((node) => node.id === id)!);
+    expect(pieces).toHaveLength(2);
+    const [left, right] = [...pieces].sort((a, b) => a.points.x[0]! - b.points.x[0]!);
+    expect(left!.points.x[0]).toBeCloseTo(100, 0);
+    expect(Math.max(...left!.points.x)).toBeLessThan(142);
+    expect(Math.min(...right!.points.x)).toBeGreaterThan(158);
+    expect(right!.color).toBe("#2f5fb3");
+    // Rubbing the ends away takes the drawing with them.
+    expect(eraseInkAt(content, "p1", 110, 100, 40, "area")).toBe(1);
+    expect(eraseInkAt(content, "p1", 190, 100, 40, "area")).toBe(1);
+    expect(content.nodes.find((node) => node.id === id)).toBeUndefined();
+  });
 });

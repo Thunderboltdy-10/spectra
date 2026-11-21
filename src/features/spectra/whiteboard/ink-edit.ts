@@ -28,7 +28,7 @@ export const PEN_COLORS = ["#1f1f1f", "#2f5fb3", "#c23b3b", "#2e7d4f", "#7a4fb5"
 export const HIGHLIGHTER_COLORS = ["#ffe066", "#8be08b", "#7fd3f7", "#ffa3d1"] as const;
 export const PEN_WIDTHS = { pen: [1.5, 2.5, 4.5], highlighter: [10, 16, 24] } as const satisfies Record<InkTool, readonly number[]>;
 
-type Placed = Omit<InkStroke, "p" | "q"> & { points: InkPoints };
+export type Placed = Omit<InkStroke, "p" | "q"> & { points: InkPoints };
 
 let counter = 0;
 function token() {
@@ -100,23 +100,90 @@ export function addInkStroke(board: WhiteboardContent, input: NewStroke): string
   return id;
 }
 
+/** How the eraser rubs: whole strokes it touches, or only the ink under it. */
+export type EraserMode = "stroke" | "area";
+/** Eraser radii offered, in screen px at the board's zoom. */
+export const ERASER_SIZES = [4, 8, 16, 32] as const;
+
 /**
- * Rub out whole strokes under a point (board coordinates). A drawing left
- * empty goes. Returns how many strokes went.
+ * Rub out ink under a point (board coordinates). `stroke` takes each stroke
+ * it touches whole; `area` cuts away only what lies under the eraser, leaving
+ * the pieces either side as strokes of their own. A drawing left empty goes.
+ * Returns how many strokes were removed or cut.
  */
-export function eraseInkAt(board: WhiteboardContent, pageId: string, x: number, y: number, radius: number) {
+export function eraseInkAt(board: WhiteboardContent, pageId: string, x: number, y: number, radius: number, mode: EraserMode = "stroke") {
   const lockedLayers = new Set(board.layers.filter((layer) => layer.locked || !layer.visible).map((layer) => layer.id));
-  let removed = 0;
+  let changed = 0;
   const point = { x: x - radius, y: y - radius, width: radius * 2, height: radius * 2 };
   board.nodes = board.nodes.filter((node) => {
     if (node.type !== "drawing" || node.pageId !== pageId || node.locked || node.hidden || lockedLayers.has(node.layerId) || !near(node, point, 0)) return true;
     const strokes = placedStrokes(node);
-    const kept = strokes.filter((stroke) => !strokeHit(stroke.points, x, y, radius + stroke.width / 2));
-    if (kept.length === strokes.length) return true;
-    removed += strokes.length - kept.length;
+    const kept: Placed[] = [];
+    let touched = 0;
+    for (const stroke of strokes) {
+      const reach = radius + stroke.width / 2;
+      if (!strokeHit(stroke.points, x, y, reach)) {
+        kept.push(stroke);
+        continue;
+      }
+      touched += 1;
+      if (mode === "area") kept.push(...cutStroke(stroke, x, y, reach));
+    }
+    if (!touched) return true;
+    changed += touched;
     if (!kept.length) return false;
     repackDrawing(node, kept);
     return true;
   });
-  return removed;
+  return changed;
+}
+
+/**
+ * The pieces of a stroke left after a circle is cut out of it. Long segments
+ * are walked in short steps first, so the cut lands at the eraser's edge
+ * rather than at the nearest recorded point.
+ */
+export function cutStroke(stroke: Placed, cx: number, cy: number, radius: number): Placed[] {
+  const { x, y, pressure } = stroke.points;
+  const step = Math.max(0.5, radius / 3);
+  const xs: number[] = [], ys: number[] = [], ps: number[] = [];
+  for (let index = 0; index < x.length; index += 1) {
+    const ax = x[index]!, ay = y[index]!, ap = pressure?.[index] ?? 0.5;
+    xs.push(ax); ys.push(ay); ps.push(ap);
+    if (index === x.length - 1) break;
+    const bx = x[index + 1]!, by = y[index + 1]!, bp = pressure?.[index + 1] ?? 0.5;
+    const pieces = Math.floor(Math.hypot(bx - ax, by - ay) / step);
+    for (let part = 1; part < pieces; part += 1) {
+      const t = part / pieces;
+      xs.push(ax + (bx - ax) * t); ys.push(ay + (by - ay) * t); ps.push(ap + (bp - ap) * t);
+    }
+  }
+  const r2 = radius * radius;
+  const runs: number[][] = [];
+  let run: number[] = [];
+  for (let index = 0; index < xs.length; index += 1) {
+    if ((xs[index]! - cx) ** 2 + (ys[index]! - cy) ** 2 <= r2) {
+      if (run.length) runs.push(run);
+      run = [];
+    } else run.push(index);
+  }
+  if (run.length) runs.push(run);
+  // A piece shorter than the pen is wide reads as a speck, not a stroke.
+  const long = (indices: number[]) => {
+    let length = 0;
+    for (let index = 1; index < indices.length; index += 1)
+      length += Math.hypot(xs[indices[index]!]! - xs[indices[index - 1]!]!, ys[indices[index]!]! - ys[indices[index - 1]!]!);
+    return indices.length >= 2 && length >= Math.max(1, stroke.width / 2);
+  };
+  return runs.filter(long).map((indices) => ({
+    id: `k-${token()}`,
+    tool: stroke.tool,
+    color: stroke.color,
+    width: stroke.width,
+    points: {
+      x: Float64Array.from(indices, (index) => xs[index]!),
+      y: Float64Array.from(indices, (index) => ys[index]!),
+      ...(pressure ? { pressure: Float32Array.from(indices, (index) => ps[index]!) } : {}),
+    },
+  }));
 }

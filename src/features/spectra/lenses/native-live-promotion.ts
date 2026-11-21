@@ -30,7 +30,28 @@ export function nativeLiveContentKey(content: unknown): string {
       })
       .join("\n");
   }
+  // A board (a OneNote page family) is known by everything on it except where
+  // it is being looked at: panning or zooming is not an edit to write back.
+  // Without this every board edit had an empty key and never reached OneNote.
+  if (Array.isArray(value.nodes) && Array.isArray(value.pages)) {
+    const board = Object.fromEntries(
+      Object.entries(value).filter(([key]) => key !== "viewport" && key !== "nativeBinding"),
+    );
+    return `board\t${digest(JSON.stringify(board))}`;
+  }
   return "";
+}
+
+/** A short, stable digest (FNV-1a, two lanes) so a large board is a small key. */
+function digest(text: string) {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = Math.imul(b ^ code, 0x5bd1e995) ^ (b >>> 15);
+  }
+  return `${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}:${text.length}`;
 }
 
 export function nativeLiveNeedsPromotion(input: {

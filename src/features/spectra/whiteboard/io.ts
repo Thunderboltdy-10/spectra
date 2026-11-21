@@ -1,3 +1,4 @@
+import { shapeKind, shapePath } from "./shapes";
 import { parseDelimited } from "../sheets/model";
 import {
   createWhiteboardNode,
@@ -119,7 +120,7 @@ export function buildWhiteboardSvg(
             `<tspan x="${node.x + 12}" y="${node.y + 18 + index * fontSize * 1.3}">${line}</tspan>`,
         )
         .join("");
-      return `<g data-spectra-node="${escapeXml(node.id)}" data-spectra-type="${node.type}" transform="rotate(${node.rotation} ${node.x + node.width / 2} ${node.y + node.height / 2})"><rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="${node.type === "note" ? 8 : 12}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}"/><text font-family="sans-serif" font-size="${fontSize}" font-weight="600" fill="#29352f">${tspans}</text></g>`;
+      return `<g data-spectra-node="${escapeXml(node.id)}" data-spectra-type="${node.type}" transform="rotate(${node.rotation} ${node.x + node.width / 2} ${node.y + node.height / 2})">${node.type === "shape" ? `<path transform="translate(${node.x} ${node.y})" d="${shapePath(shapeKind((node.content as Record<string, unknown> | undefined)?.shape), node.width, node.height, 0.75)}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1.5"/>` : `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="${node.type === "note" ? 8 : 12}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}"/>`}<text font-family="sans-serif" font-size="${fontSize}" font-weight="600" fill="#29352f">${tspans}</text></g>`;
     });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minimumX} ${minimumY} ${maximumX - minimumX} ${maximumY - minimumY}" role="img" aria-label="Spectra whiteboard export"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#68736d"/></marker></defs><rect x="${minimumX}" y="${minimumY}" width="${maximumX - minimumX}" height="${maximumY - minimumY}" fill="#fbfbf8"/>${lines.join("")}${objects.join("")}</svg>`;
 }

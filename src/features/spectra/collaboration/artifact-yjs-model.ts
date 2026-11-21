@@ -413,6 +413,60 @@ export function recomposeArtifactContent(
   return expandTemplate(JSON.parse(rootTemplate), regionValues);
 }
 
+/**
+ * A board edit that only adds, removes or changes objects (nodes, connectors)
+ * claims those objects by id, as the collaboration gateway does: a OneNote
+ * readback that adds one outline is not a change to the whole board. Null when
+ * anything else on the board changed (pages, layers, settings), or nothing did.
+ */
+/** Matches the gateway's native projection region: a claim no edit overlaps. */
+const NATIVE_NAMES_REGION = "$spectra:native-projection";
+
+/**
+ * A board object as it is, without the names OneNote gives it (provenance, a
+ * stroke's `n`): taking in OneNote's id for an object Spectra wrote is not an
+ * edit to it. The gateway signs objects the same way.
+ */
+function objectSignature(value: unknown) {
+  return JSON.stringify(value, function (this: unknown, key: string, entry: unknown) {
+    if (key === "provenance") return undefined;
+    if (key === "n" && this && typeof this === "object" && "tool" in this) return undefined;
+    return entry;
+  });
+}
+
+function changedBoardObjectIds(before: unknown, after: unknown): string[] | null {
+  const split = (value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const { nodes, edges, ...rest } = value as Record<string, unknown>;
+    if (!Array.isArray(nodes) || !Array.isArray(edges)) return null;
+    const objects = new Map<string, { raw: string; named: string }>();
+    for (const item of [...nodes, ...edges]) {
+      const id = item && typeof item === "object" ? (item as { id?: unknown }).id : undefined;
+      if (typeof id !== "string" || !id || objects.has(id)) return null;
+      objects.set(id, { raw: JSON.stringify(item), named: objectSignature(item) });
+    }
+    return { rest: JSON.stringify(rest), objects };
+  };
+  const previous = split(before);
+  const next = split(after);
+  if (!previous || !next || previous.rest !== next.rest) return null;
+  const changed: string[] = [];
+  let renamed = false;
+  for (const [id, signature] of next.objects) {
+    const was = previous.objects.get(id);
+    if (was?.raw === signature.raw) continue;
+    if (was?.named === signature.named) renamed = true;
+    else changed.push(id);
+  }
+  for (const id of previous.objects.keys()) if (!next.objects.has(id)) changed.push(id);
+  if (changed.length > 128) return null;
+  // Only OneNote's names for objects changed: the content changed, but no
+  // object anyone could have been editing.
+  if (!changed.length) return renamed ? [NATIVE_NAMES_REGION] : null;
+  return changed;
+}
+
 export function changedArtifactRegionIds(
   typeKey: ArtifactTypeKey,
   beforeContent: unknown,
@@ -424,6 +478,10 @@ export function changedArtifactRegionIds(
   if (typeKey === "sheets") {
     const cellPlan = planSheetsCellProjection(before, after);
     if (cellPlan) return cellPlan.changes.map((change) => change.regionId);
+  }
+  if (typeKey === "whiteboard") {
+    const objects = changedBoardObjectIds(before, after);
+    if (objects) return objects;
   }
   const previous = decomposeArtifactContent(typeKey, before);
   const next = decomposeArtifactContent(typeKey, after);
@@ -683,7 +741,7 @@ export function snapshotArtifactRegions(
     let label = regionId;
     let regionValue: unknown;
     if (regionId === "artifact:structure") {
-      label = "Whole artifact";
+      label = "Everything";
       regionValue = value.content;
     } else if (regionId === "metadata:title") {
       label = "Title";

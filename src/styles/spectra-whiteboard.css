@@ -10,7 +10,9 @@
 
 .spectra-artifact-studio[data-blueprint="whiteboard"] .whiteboard-shell {
   --board-ink: var(--type-whiteboard);
-  padding: 6px var(--spectra-studio-inline-inset) calc(var(--spectra-composer-safe-area, 72px) + 4px);
+  /* The board runs under the island to the foot of the view: it pans, so
+     nothing is ever trapped beneath it, and the space is the board's. */
+  padding: 6px var(--spectra-studio-inline-inset) 12px;
   gap: 18px;
 }
 
@@ -90,7 +92,7 @@
 /* In the side panel the board is the panel. ---------------------------- */
 
 .spectra-artifact-studio[data-studio-mode="split"][data-blueprint="whiteboard"] .whiteboard-shell {
-  padding: 0 0 calc(var(--spectra-composer-safe-area, 72px) + 4px);
+  padding: 0;
 }
 .spectra-artifact-studio[data-studio-mode="split"][data-blueprint="whiteboard"] .whiteboard-shell > main {
   border-inline: 0;

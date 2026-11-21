@@ -7,6 +7,19 @@ export function onenoteMediaUrl(artifactId: string, sha: string) {
   return `/api/spectra/lenses/onenote/media?artifactId=${encodeURIComponent(artifactId)}&sha=${sha}`;
 }
 
+/** For a thumbnail: where a board's OneNote picture reads, by the hash it knows. */
+export function nativePictureUrl(artifactId: string) {
+  return (node: { type: string; content: unknown }) => {
+    const sha = node.type === "image" && node.content && typeof node.content === "object" ? (node.content as { nativeBlob?: unknown }).nativeBlob : undefined;
+    return typeof sha === "string" && /^[a-f0-9]{64}$/.test(sha) ? onenoteMediaUrl(artifactId, sha) : undefined;
+  };
+}
+
+/** A picture by its OneNote object, for one the board has not learnt the hash of. */
+export function onenoteObjectMediaUrl(artifactId: string, object: string) {
+  return `/api/spectra/lenses/onenote/media?artifactId=${encodeURIComponent(artifactId)}&object=${encodeURIComponent(object)}`;
+}
+
 /**
  * Text from OneNote names a picture in a paragraph as
  * `onenote-object:<key>/<sha>`; shown, that is the picture itself. The stored

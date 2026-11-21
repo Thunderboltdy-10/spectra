@@ -57,7 +57,7 @@ async function renderPanel() {
       open
       artifactId="artifact-1"
       currentAccountId="me"
-      regions={[{ regionId: "artifact:structure", label: "Whole artifact" }]}
+      regions={[{ regionId: "artifact:structure", label: "Everything" }]}
     />,
   );
   await act(async () => {});

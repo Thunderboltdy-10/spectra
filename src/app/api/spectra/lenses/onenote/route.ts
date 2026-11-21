@@ -18,8 +18,10 @@ const schema = z.discriminatedUnion("action", [
 
 function errorCode(error: unknown) {
   if (error instanceof OnenotePackageError) return error.code;
-  const message = error instanceof Error ? error.message : String(error);
-  return /^[A-Z][A-Z0-9_]{2,80}/.exec(message)?.[0] ?? "ONENOTE_LENS_FAILED";
+  const data = (error as { data?: unknown } | null)?.data;
+  const message = typeof data === "string" ? data : error instanceof Error ? error.message : String(error);
+  // Convex wraps a function's error: "[Request ID: …] Server Error", then "Uncaught Error: CODE".
+  return /(?:^|Error: )([A-Z][A-Z0-9_]{2,80})/m.exec(message)?.[1] ?? "ONENOTE_LENS_FAILED";
 }
 
 export async function POST(request: Request) {

@@ -4,6 +4,7 @@ import type { Id } from "../../../../../../../convex/_generated/dataModel";
 import { fetchVerifiedNativePayload } from "@/features/spectra/lenses/native-payload-server";
 import { sniffOfficeRasterMedia } from "@/features/spectra/lenses/office-media";
 import { readFamilyPackage, type FamilyPackage } from "@/features/spectra/lenses/onenote/package";
+import { openFamily } from "@/features/spectra/lenses/onenote/board";
 import { sha256Payload } from "@/features/spectra/lenses/docx-lens";
 
 export const runtime = "nodejs";
@@ -11,8 +12,10 @@ export const dynamic = "force-dynamic";
 
 const requestSchema = z.object({
   artifactId: z.string().min(1),
-  sha: z.string().regex(/^[a-f0-9]{64}$/),
-});
+  sha: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  // A picture the board has not learnt the hash of yet, by its OneNote object key.
+  object: z.string().regex(/^[a-f0-9]{16}$/).optional(),
+}).refine((input) => Boolean(input.sha) !== Boolean(input.object));
 
 /** The last families read, by payload hash: a page of pictures asks for each. */
 const recent = new Map<string, FamilyPackage>();
@@ -22,15 +25,26 @@ function remember(hash: string, pkg: FamilyPackage) {
   while (recent.size > 4) recent.delete(recent.keys().next().value!);
 }
 
-async function blob(workId: Id<"spectraArtifacts">, sha: string) {
+/** The picture an object holds in a family, when OneNote has downloaded it. */
+function pictureSha(pkg: FamilyPackage, object: string) {
+  for (const node of openFamily(pkg).content.nodes) {
+    if (node.type !== "image" || node.provenance?.sourceId !== object) continue;
+    const sha = (node.content as { nativeBlob?: unknown }).nativeBlob;
+    return typeof sha === "string" ? sha : undefined;
+  }
+  return undefined;
+}
+
+async function blob(workId: Id<"spectraArtifacts">, wanted: { sha?: string; object?: string }) {
   // Authorization is the payload query's: it answers only for someone who may read the work.
   for (const prefer of ["local-latest", "cloud"] as const) {
     const truth = await fetchVerifiedNativePayload(workId, prefer).catch(() => undefined);
     if (!truth) continue;
     const pkg = recent.get(truth.truth.hash) ?? readFamilyPackage(truth.payload);
     remember(truth.truth.hash, pkg);
-    const bytes = pkg.blobs.get(sha);
-    if (bytes) return bytes;
+    const sha = wanted.sha ?? pictureSha(pkg, wanted.object!);
+    const bytes = sha ? pkg.blobs.get(sha) : undefined;
+    if (sha && bytes) return { sha, bytes };
   }
   return undefined;
 }
@@ -46,10 +60,12 @@ export async function GET(request: NextRequest) {
   try {
     const input = requestSchema.parse({
       artifactId: request.nextUrl.searchParams.get("artifactId"),
-      sha: request.nextUrl.searchParams.get("sha"),
+      sha: request.nextUrl.searchParams.get("sha") ?? undefined,
+      object: request.nextUrl.searchParams.get("object") ?? undefined,
     });
-    const bytes = await blob(input.artifactId as Id<"spectraArtifacts">, input.sha);
-    if (!bytes || (await sha256Payload(bytes)) !== input.sha) throw new Error("NATIVE_MEDIA_PART_UNAVAILABLE");
+    const found = await blob(input.artifactId as Id<"spectraArtifacts">, input);
+    if (!found || (await sha256Payload(found.bytes)) !== found.sha) throw new Error("NATIVE_MEDIA_PART_UNAVAILABLE");
+    const bytes = found.bytes;
     const mediaType = sniff(bytes);
     if (!mediaType) throw new Error("NATIVE_MEDIA_CONTENT_MISMATCH");
     return new NextResponse(Buffer.from(bytes), {
@@ -57,8 +73,9 @@ export async function GET(request: NextRequest) {
         "Content-Type": mediaType,
         "Content-Length": String(bytes.byteLength),
         "Content-Disposition": "inline",
-        // Content-addressed: the same hash is the same picture forever.
-        "Cache-Control": "private, max-age=31536000, immutable",
+        // Content-addressed: the same hash is the same picture forever. By
+        // object, it is whatever OneNote holds now.
+        "Cache-Control": input.sha ? "private, max-age=31536000, immutable" : "private, no-cache",
         "X-Content-Type-Options": "nosniff",
       },
     });

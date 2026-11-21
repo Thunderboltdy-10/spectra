@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { presentWork, type PresentedWorkType } from "../artifacts/presentation";
 import { fileKind, previewExtent, type TaskStatus, type WorkPreview } from "../artifacts/work-preview";
 import { PageThumbnail } from "../whiteboard/page-thumbnail";
+import { nativePictureUrl } from "../whiteboard/onenote-media";
 import { sideClick } from "./side-open";
 import { GhostLines, WorkingMark } from "@/components/ui/skeleton";
 import dynamic from "next/dynamic";
@@ -219,7 +220,7 @@ function PreviewFace({ type, title, preview, summary, live }: { type: PresentedW
     case "grid":
       return <PreviewGrid rows={preview.rows} />;
     case "board":
-      return <PageThumbnail nodes={preview.nodes} edges={preview.edges} className="work-preview-board" />;
+      return <PageThumbnail nodes={preview.nodes} edges={preview.edges} className="work-preview-board" pictureUrl={preview.artifactId ? nativePictureUrl(preview.artifactId) : undefined} />;
     case "page":
       // A data address drawn once from the file; the image optimizer has nothing to add.
       // eslint-disable-next-line @next/next/no-img-element

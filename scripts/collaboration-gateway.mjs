@@ -705,8 +705,12 @@ async function flushPersistence(document) {
     return queue.chain.persistTail;
   }
   const flushing = queue.chain.enqueue({ entries }).catch(error => {
-      lastPersistenceFailure = { code: "COLLABORATION_APPEND_FAILED", at: Date.now(), attempt: 1 };
-      forceCanonicalReconnect(entries[0].context, collaborationFailureMessage(error));
+      const message = collaborationFailureMessage(error);
+      // An overlap with a native edit is an answer (the draft is kept for
+      // review), not a failure to persist: the gateway stays healthy.
+      if (!message.includes("COLLABORATION_NATIVE_OVERLAP"))
+        lastPersistenceFailure = { code: "COLLABORATION_APPEND_FAILED", at: Date.now(), attempt: 1 };
+      forceCanonicalReconnect(entries[0].context, message);
       throw error;
     }).finally(() => {
       if (queue.flushing === flushing) queue.flushing = null;

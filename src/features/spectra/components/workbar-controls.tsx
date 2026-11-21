@@ -2,6 +2,7 @@
 
 import { Check, ChevronDown, Minus, Plus } from "lucide-react";
 import { useState, type ReactElement, type ReactNode } from "react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
   Popover,
@@ -148,6 +149,84 @@ function SelectControl({
           />
         ))}
     </ControlPopover>
+  );
+}
+
+/* -------------------------------------------------------------- split menu */
+
+/**
+ * A tool with variants (a shape tool that draws one of several shapes) is two
+ * presses in one: the face picks the tool up as it stands, and the caret beside
+ * it chooses which variant it is. Pressing a variant picks the tool up too.
+ */
+export function isSplitMenu(action: { icon?: unknown; active?: boolean; control?: { kind: string } }) {
+  return action.control?.kind === "menu" && Boolean(action.icon) && action.active !== undefined;
+}
+
+function SplitMenuControl({
+  action,
+  control,
+  emit,
+  iconOnly,
+}: {
+  action: CommandBinding;
+  control: Extract<CommandControl, { kind: "menu" }>;
+  emit: Emit;
+  iconOnly?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const Icon = action.icon;
+  const current = optionLabel(control.options, control.value);
+  const face = (
+    <button
+      type="button"
+      aria-label={current ? `${action.label}: ${current}` : action.label}
+      aria-pressed={action.active}
+      data-active={action.active || undefined}
+      data-workbar-icon-only={iconOnly || undefined}
+      disabled={action.disabled}
+      onClick={() => emit(undefined)}
+      className="spectra-artifact-workbar-action spectra-workbar-split-face"
+    >
+      {Icon ? <Icon className="size-3.5 shrink-0" /> : null}
+      {iconOnly ? null : <span>{action.label}</span>}
+    </button>
+  );
+  return (
+    <div className="spectra-workbar-split" data-active={action.active || undefined}>
+      <Tooltip label={[current ? `${action.label}: ${current}` : action.label, action.hint].filter(Boolean).join(" · ")}>{face}</Tooltip>
+      <ControlPopover
+        open={open}
+        onOpenChange={setOpen}
+        ariaLabel={`${action.label} kind`}
+        width={196}
+        trigger={
+          <button
+            type="button"
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            aria-label={`Choose ${action.label.toLowerCase()}`}
+            disabled={action.disabled}
+            onClick={() => setOpen((value) => !value)}
+            className="spectra-workbar-split-caret"
+          >
+            <ChevronDown className="size-3" />
+          </button>
+        }
+      >
+        {control.options.map((option) => (
+          <ControlOptionRow
+            key={option.value}
+            option={option}
+            selected={option.value === control.value}
+            onSelect={() => {
+              emit(option.value);
+              setOpen(false);
+            }}
+          />
+        ))}
+      </ControlPopover>
+    </div>
   );
 }
 
@@ -516,15 +595,20 @@ function GalleryControl({
 export function WorkbarCommandControl({
   action,
   onEmit,
+  iconOnly,
 }: {
   action: CommandBinding;
   onEmit: Emit;
+  /** The bar has dropped this command's words for room. */
+  iconOnly?: boolean;
 }) {
   const control = action.control;
   if (!control) return null;
   switch (control.kind) {
-    case "select":
     case "menu":
+      if (isSplitMenu(action)) return <SplitMenuControl action={action} control={control} emit={onEmit} iconOnly={iconOnly} />;
+      return <SelectControl action={action} control={control} emit={onEmit} />;
+    case "select":
       return <SelectControl action={action} control={control} emit={onEmit} />;
     case "numeric":
       return <NumericControl action={action} control={control} emit={onEmit} />;

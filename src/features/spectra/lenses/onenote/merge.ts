@@ -34,6 +34,10 @@ function byKey(nodes: Node[]) {
 type MergeFields = Omit<Node, "id">;
 const FIELDS: Array<keyof MergeFields> = ["type", "pageId", "layerId", "x", "y", "width", "height", "rotation", "zIndex", "content", "style", "parentId", "frameId", "semanticLabel", "locked", "hidden"];
 
+function plain(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 function mergeNode(ancestor: Node, ours: Node, theirs: Node): { node: Node; theirsApplied: boolean } {
   const node = { ...ours } as Record<string, unknown>;
   let theirsApplied = false;
@@ -48,10 +52,36 @@ function mergeNode(ancestor: Node, ours: Node, theirs: Node): { node: Node; thei
         continue; // How Spectra shows a native object stays Spectra's.
       } else node[field] = t;
       theirsApplied = true;
+    } else if (field === "content" && ours.type === theirs.type && plain(a) && plain(o) && plain(t)) {
+      // Both sides changed the content: merge it key by key, so a picture
+      // OneNote has just downloaded arrives even though Spectra touched the
+      // words or the look of the same object. A clash on one key is Spectra's.
+      const merged: Record<string, unknown> = { ...o };
+      for (const key of new Set([...Object.keys(a), ...Object.keys(t)])) {
+        if (same(t[key], a[key]) || same(o[key], t[key]) || !same(o[key], a[key])) continue;
+        if (t[key] === undefined) delete merged[key];
+        else merged[key] = t[key];
+        theirsApplied = true;
+      }
+      node.content = merged;
     }
+  }
+  // A picture's bytes are OneNote's alone (Spectra writes only where it sits),
+  // so whether OneNote has downloaded it is always taken from OneNote.
+  if (ours.type === "image" && theirs.type === "image" && plain(node.content) && plain(theirs.content)) {
+    const picture = { ...node.content };
+    for (const key of PICTURE_KEYS) {
+      if (same(picture[key], theirs.content[key])) continue;
+      if (theirs.content[key] === undefined) delete picture[key];
+      else picture[key] = theirs.content[key];
+      theirsApplied = true;
+    }
+    node.content = picture;
   }
   return { node: node as Node, theirsApplied };
 }
+
+const PICTURE_KEYS = ["nativeBlob", "nativeUnavailable"] as const;
 
 // ---- ink ----
 
@@ -126,17 +156,27 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
   const A = byKey(ancestor.nodes), O = byKey(ours.nodes), T = byKey(theirs.nodes);
   const adopted = new Map<string, string>(); // ours key → theirs key
   const claimed = new Set<string>();
+  // Spectra wrote it, then removed it before OneNote's copy was taken in:
+  // that copy is the object Spectra removed, not something new from OneNote.
+  const removedHere = [...A.values()].filter((node) => !native(node) && !O.has(nodeKey(node)));
+  const sameObject = (candidate: Node, node: Node, text: string) => {
+    if (candidate.pageId !== node.pageId) return false;
+    const near = Math.abs(candidate.x - node.x) < 4 && Math.abs(candidate.y - node.y) < 4;
+    if (node.type === "image") return candidate.type === "image" && near;
+    return TEXT_TYPES.has(candidate.type) && (near || (text.length > 0 && normalText(whiteboardNodeText(candidate)) === text));
+  };
   for (const [theirKey, node] of T) {
     if (A.has(theirKey) || O.has(theirKey)) continue;
     const text = normalText(whiteboardNodeText(node));
-    const match = [...O.values()].find((candidate) => {
-      if (native(candidate) || adopted.has(nodeKey(candidate)) || candidate.pageId !== node.pageId) return false;
-      const near = Math.abs(candidate.x - node.x) < 4 && Math.abs(candidate.y - node.y) < 4;
-      if (node.type === "image") return candidate.type === "image" && near;
-      return TEXT_TYPES.has(candidate.type) && (near || (text.length > 0 && normalText(whiteboardNodeText(candidate)) === text));
-    });
+    const match = [...O.values()].find((candidate) => !native(candidate) && !adopted.has(nodeKey(candidate)) && sameObject(candidate, node, text));
     if (match) {
       adopted.set(nodeKey(match), theirKey);
+      claimed.add(theirKey);
+      continue;
+    }
+    const removed = removedHere.findIndex((candidate) => sameObject(candidate, node, text));
+    if (removed >= 0) {
+      removedHere.splice(removed, 1);
       claimed.add(theirKey);
     }
   }
@@ -185,13 +225,22 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
   const strokeAdopted = new Map<string, PlacedStroke>(); // ours key → theirs stroke
   const strokeClaimed = new Set<string>();
   const unnamed = [...SO.values()].filter((placed) => !placed.stroke.n);
+  // Strokes Spectra wrote and erased before OneNote's copy was taken in.
+  const erasedHere = [...SA.values()].filter((placed) => !placed.stroke.n && !SO.has(placed.key));
   for (const [key, placed] of ST) {
-    if (SA.has(key) || SO.has(key) || !unnamed.length) continue;
+    if (SA.has(key) || SO.has(key)) continue;
     const index = unnamed.findIndex((candidate) => strokeSignature(candidate, placed));
-    if (index < 0) continue;
-    strokeAdopted.set(unnamed[index]!.key, placed);
-    strokeClaimed.add(key);
-    unnamed.splice(index, 1);
+    if (index >= 0) {
+      strokeAdopted.set(unnamed[index]!.key, placed);
+      strokeClaimed.add(key);
+      unnamed.splice(index, 1);
+      continue;
+    }
+    const erased = erasedHere.findIndex((candidate) => strokeSignature(candidate, placed));
+    if (erased >= 0) {
+      erasedHere.splice(erased, 1);
+      strokeClaimed.add(key);
+    }
   }
   const keep = new Map<string, PlacedStroke[]>(); // node id → strokes
   const add = (nodeId: string, placed: PlacedStroke) => keep.set(nodeId, [...(keep.get(nodeId) ?? []), placed]);

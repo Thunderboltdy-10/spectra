@@ -615,6 +615,20 @@ export function isNativeArtifactDocument(document) {
   return document.getMap(WORK_META_MAP).get("initialized") === true;
 }
 
+/**
+ * What an object is, without the names a native app gives it: a board object
+ * Spectra wrote comes back from OneNote carrying OneNote's id for it (its
+ * provenance, a stroke's `n`). Taking that name in is not an edit to the
+ * object, and must not set aside an edit made to it meanwhile.
+ */
+export function entitySignature(value) {
+  return JSON.stringify(value, function (key, entry) {
+    if (key === "provenance") return undefined;
+    if (key === "n" && this && typeof this === "object" && "tool" in this) return undefined;
+    return entry;
+  });
+}
+
 function collectEntitySignatures(value, signatures = new Map()) {
   if (Array.isArray(value)) {
     for (const entry of value) collectEntitySignatures(entry, signatures);
@@ -623,7 +637,7 @@ function collectEntitySignatures(value, signatures = new Map()) {
   if (!value || typeof value !== "object") return signatures;
   const node = value;
   if (typeof node.id === "string" && node.id.trim())
-    signatures.set(node.id, JSON.stringify(node));
+    signatures.set(node.id, entitySignature(node));
   for (const entry of Object.values(node))
     collectEntitySignatures(entry, signatures);
   return signatures;
@@ -661,21 +675,20 @@ export function nativeChangedRegionIds(beforeProjection, afterProjection) {
     }
     return changed.length ? changed : [NATIVE_PROJECTION_REGION];
   }
-  const beforeContent = JSON.stringify(beforeProjection.content);
-  const afterContent = JSON.stringify(afterProjection.content);
+  const beforeContent = entitySignature(beforeProjection.content);
+  const afterContent = entitySignature(afterProjection.content);
   if (beforeContent === afterContent)
     return changed.length > 0 ? changed : [NATIVE_PROJECTION_REGION];
   const beforeIds = collectEntitySignatures(beforeProjection.content);
   const afterIds = collectEntitySignatures(afterProjection.content);
-  const beforeKeys = [...beforeIds.keys()].sort();
-  const afterKeys = [...afterIds.keys()].sort();
-  if (
-    beforeKeys.length !== afterKeys.length ||
-    beforeKeys.some((key, index) => key !== afterKeys[index])
-  )
-    return ["artifact:structure", ...changed];
+  // An object added or removed claims its own id, not the whole work: a
+  // OneNote readback that adds one outline must not set aside an edit to
+  // another object made at the same moment. Edits to the same object, or to
+  // one the other side removed, still overlap by id.
   for (const [id, signature] of afterIds)
     if (beforeIds.get(id) !== signature) changed.push(id);
+  for (const id of beforeIds.keys())
+    if (!afterIds.has(id)) changed.push(id);
   // A whole-document edit uses the existing structural claim. Never truncate
   // the changed tail or send an unbounded attribution list to the ledger.
   if (changed.length > 128) return ["artifact:structure"];

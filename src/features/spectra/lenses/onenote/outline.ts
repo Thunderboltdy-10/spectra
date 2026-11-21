@@ -70,7 +70,43 @@ function decodeEntities(value: string) {
 }
 
 function escapeMarkdown(value: string) {
-  return value.replace(/([\\`*_[\]~|])/g, "\\$1");
+  // A "<u>" or "<span" typed as words stays words.
+  return value.replace(/([\\`*_[\]~|])/g, "\\$1").replace(/<(?=\/?(?:u>|span\b))/gi, "\\<");
+}
+
+/** A colour Markdown can carry (the same test Spectra's Markdown reads with). */
+const RUN_COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,24}|rgba?\([\d\s.,%]+\))$/i;
+
+/** Text in a colour of its own, not the page's plain ink. */
+function expressedColor(value: string | undefined) {
+  const color = value?.trim() ?? "";
+  return RUN_COLOR.test(color) && !/^(black|#000|#000000|automatic|windowtext|inherit|initial)$/i.test(color);
+}
+
+/** Words behind a highlighter. */
+function expressedHighlight(value: string | undefined) {
+  const color = value?.trim() ?? "";
+  return RUN_COLOR.test(color) && !/^(none|transparent|automatic|white|#fff|#ffffff|inherit|initial)$/i.test(color);
+}
+
+function cssValue(style: string, ...names: string[]) {
+  for (const name of names) {
+    const match = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]+)`, "i").exec(style);
+    if (match) return match[1]!.trim();
+  }
+  return undefined;
+}
+
+const RUN_STYLE_TAGS = /<span\s+style\s*=\s*"[^"]*"\s*>|<\/span>|<\/?u>/gi;
+
+/**
+ * Words read before Spectra wrote underline, colour and highlight say the same
+ * as the same words read with them: a board opened then is not rewritten.
+ */
+export function sameWordsBeforeRunStyles(older: string, newer: string) {
+  if (older === newer) return true;
+  if (older.replace(RUN_STYLE_TAGS, "") !== older) return false;
+  return older === newer.replace(RUN_STYLE_TAGS, "");
 }
 
 /** OneNote T content (an HTML fragment) as inline Markdown. */
@@ -103,14 +139,34 @@ export function htmlToMarkdown(html: string) {
     } else if (tag === "span") {
       if (closing) out += marks.pop() ?? "";
       else {
-        const style = (/style\s*=\s*["']([^"']*)["']/i.exec(attrs)?.[1] ?? "").toLowerCase();
+        const raw = /style\s*=\s*(["'])(.*?)\1/i.exec(attrs)?.[2] ?? "";
+        const style = raw.toLowerCase();
         let mark = "";
         if (/font-weight\s*:\s*(bold|[6-9]00)/.test(style)) mark += "**";
         if (/font-style\s*:\s*italic/.test(style)) mark += "*";
         if (/text-decoration\s*:[^;]*line-through/.test(style)) mark += "~~";
         if (/font-family\s*:\s*(consolas|courier)/.test(style) && !mark) mark = "`";
+        const tokens = [...mark.matchAll(/\*\*|\*|~~|`/g)].map((part) => part[0]);
+        let close = [...tokens].reverse().join("");
+        if (mark !== "`") {
+          // Underline, colour and highlight read as Spectra's Markdown writes them.
+          if (/text-decoration\s*:[^;]*underline/.test(style)) {
+            mark += "<u>";
+            close = "</u>" + close;
+          }
+          const color = cssValue(raw, "color");
+          const highlight = cssValue(raw, "background-color", "background", "mso-highlight");
+          const css = [
+            expressedColor(color) ? `color:${color}` : "",
+            expressedHighlight(highlight) ? `background-color:${highlight}` : "",
+          ].filter(Boolean).join(";");
+          if (css) {
+            mark += `<span style="${css}">`;
+            close = "</span>" + close;
+          }
+        }
         out += mark;
-        marks.push([...mark.matchAll(/\*\*|\*|~~|`/g)].map((part) => part[0]).reverse().join(""));
+        marks.push(close);
       }
     }
   }
@@ -149,6 +205,32 @@ export function markdownToHtml(markdown: string) {
       at += linkMatch[0].length;
       continue;
     }
+    if (rest.startsWith("<u>") && rest.indexOf("</u>") > 3) {
+      open.push("<u>");
+      out += "<span style='text-decoration:underline'>";
+      at += 3;
+      continue;
+    }
+    const span = /^<span\s+style\s*=\s*"([^"]*)"\s*>/i.exec(rest);
+    if (span && rest.indexOf("</span>") > span[0].length) {
+      const color = cssValue(span[1]!, "color");
+      const highlight = cssValue(span[1]!, "background-color", "background");
+      const css = [
+        color && RUN_COLOR.test(color) ? `color:${color}` : "",
+        highlight && RUN_COLOR.test(highlight) ? `background:${highlight}` : "",
+      ].filter(Boolean).join(";");
+      open.push("<span>");
+      out += `<span style='${css}'>`;
+      at += span[0].length;
+      continue;
+    }
+    const closer = rest.startsWith("</u>") ? "<u>" : rest.startsWith("</span>") ? "<span>" : undefined;
+    if (closer && open[open.length - 1] === closer) {
+      open.pop();
+      out += "</span>";
+      at += closer === "<u>" ? 4 : 7;
+      continue;
+    }
     const code = /^`([^`]+)`/.exec(rest);
     if (code) {
       out += `<span style='font-family:Consolas'>${escapeHtml(code[1]!)}</span>`;
@@ -175,6 +257,110 @@ export function markdownToHtml(markdown: string) {
     at += 1;
   }
   while (open.pop()) out += "</span>";
+  return out;
+}
+
+type StyledChar = { ch: string; style: Map<string, string>; href?: string };
+
+/** The style a character has inside nested spans; decorations add up. */
+function flatStyle(styles: Array<Array<[string, string]>>) {
+  const style = new Map<string, string>();
+  for (const [key, value] of styles.flat()) {
+    const before = style.get(key);
+    style.set(key, key === "text-decoration" && before && !before.includes(value) ? `${before} ${value}` : value);
+  }
+  return style;
+}
+
+/** OneNote T content as characters, each with the span style and link around it. */
+function styledChars(html: string): StyledChar[] {
+  const out: StyledChar[] = [];
+  const styles: Array<Array<[string, string]>> = [];
+  const links: Array<string | undefined> = [];
+  for (const match of html.matchAll(/<(\/?)([a-z]+)([^>]*)>|([^<]+)/gi)) {
+    if (match[4] !== undefined) {
+      const style = flatStyle(styles);
+      const href = [...links].reverse().find((link) => link !== undefined);
+      for (const ch of decodeEntities(match[4])) out.push({ ch, style, ...(href ? { href } : {}) });
+      continue;
+    }
+    const closing = match[1] === "/";
+    const tag = match[2]!.toLowerCase();
+    if (tag === "br" && !closing) out.push({ ch: " ", style: new Map(styles.flat()) });
+    else if (tag === "span") {
+      if (closing) styles.pop();
+      else styles.push(((/style\s*=\s*(["'])(.*?)\1/i.exec(match[3] ?? "")?.[2]) ?? "").split(";").flatMap((part) => {
+        const at = part.indexOf(":");
+        return at > 0 ? [[part.slice(0, at).trim().toLowerCase(), part.slice(at + 1).trim()] as [string, string]] : [];
+      }));
+    } else if (tag === "a") {
+      if (closing) links.pop();
+      else links.push(decodeEntities(/href\s*=\s*["']([^"']*)["']/i.exec(match[3] ?? "")?.[1] ?? "") || undefined);
+    }
+  }
+  return out;
+}
+
+/** What Markdown says about a run; every other style (font, size, colour, highlight) is OneNote's. */
+const MARKDOWN_STYLES = new Set(["font-weight", "font-style", "text-decoration"]);
+
+/**
+ * A changed paragraph's text, keeping how OneNote styled the words that did
+ * not change. Bold, italic, strikethrough and links come from the Markdown;
+ * font, size, colour and highlight stay on each unchanged character, and new
+ * words take the style of the word they are typed after.
+ */
+export function restyledText(oldHtml: string, markdown: string) {
+  const old = styledChars(oldHtml);
+  const next = styledChars(markdownToHtml(markdown));
+  if (!old.length) return markdownToHtml(markdown);
+  const a = old.map((char) => char.ch).join(""), b = next.map((char) => char.ch).join("");
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1;
+  let suffix = 0;
+  while (suffix < a.length - prefix && suffix < b.length - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix += 1;
+  const source = (index: number) => {
+    if (index < prefix) return old[index]!;
+    if (index >= b.length - suffix) return old[a.length - (b.length - index)]!;
+    return old[Math.max(0, prefix - 1)] ?? old[0]!;
+  };
+  let out = "";
+  let run = "", runKey = "", runHref: string | undefined, runStyle = "";
+  const flush = () => {
+    if (!run) return;
+    let html = escapeHtml(run);
+    if (runStyle) html = `<span style='${runStyle.replace(/'/g, "\"")}'>${html}</span>`;
+    if (runHref) html = `<a href="${escapeHtml(runHref).replace(/"/g, "&quot;")}">${html}</a>`;
+    out += html;
+    run = "";
+  };
+  // Markdown read before Spectra wrote colours and underlines says nothing
+  // about them: then OneNote's stay as they were on the words.
+  const styled = /<span\s+style=|<u>/i.test(markdown);
+  next.forEach((char, index) => {
+    const style = new Map([...source(index).style].filter(([key, value]) => {
+      if (key === "text-decoration") return !styled && /underline/i.test(value) && !/line-through/i.test(value);
+      if (MARKDOWN_STYLES.has(key)) return false;
+      if (!styled) return true;
+      if (key === "color") return !expressedColor(value);
+      if (key === "background" || key === "background-color" || key === "mso-highlight") return !expressedHighlight(value);
+      return true;
+    }));
+    // OneNote reads a highlight from either name; the Markdown's wins.
+    if (char.style.has("background")) style.delete("background-color");
+    // Code is a font: Markdown's wins over OneNote's.
+    for (const [key, value] of char.style) style.set(key, value);
+    const css = [...style].map(([key, value]) => `${key}:${value}`).join(";");
+    const key = `${css}\u0000${char.href ?? ""}`;
+    if (key !== runKey) {
+      flush();
+      runKey = key;
+      runStyle = css;
+      runHref = char.href;
+    }
+    run += char.ch;
+  });
+  flush();
   return out;
 }
 
@@ -441,7 +627,9 @@ function paragraphFor(line: OutlineLine, base: OutlineLine | undefined, same: bo
   } else {
     // Pictures and handwriting inside a paragraph stay; its text is replaced.
     if (base?.oe) children.push(...elements(base.oe).filter((element) => ["one:Image", "one:InkWord", "one:InsertedFile", "one:MediaFile"].includes(element.name)));
-    children.push(el("one:T", {}, [markdownToHtml(line.text)]));
+    const oldText = base?.oe && base.kind !== "table" && base.kind !== "object"
+      ? elements(base.oe, "one:T").map(textOf).join("") : "";
+    children.push(el("one:T", {}, [oldText ? restyledText(oldText, line.text) : markdownToHtml(line.text)]));
   }
   return el("one:OE", attrs, children);
 }
@@ -474,7 +662,12 @@ export type OutlinePlacement = { x: number; y: number; width: number; height?: n
  * outline keeps its id and every unchanged paragraph; without, it is new.
  */
 export function writeOutline(base: XmlElement | undefined, markdown: string, styles: PageStyles, placement: OutlinePlacement) {
-  const oldLines = base ? outlineLines(base, styles) : [];
+  const allOld = base ? outlineLines(base, styles) : [];
+  // OneNote's empty paragraphs space a page out. Markdown has no empty
+  // lines to carry them, so they stay where they were: after the line they
+  // followed, for as long as that line is there.
+  const blank = (line: OutlineLine) => !line.object && line.kind !== "table" && !line.text.trim() && Boolean(line.oe);
+  const oldLines = allOld.filter((line) => !blank(line));
   const newLines = parseMarkdownLines(markdown);
   // Placeholders for pictures pair with their paragraph by key.
   const byObject = new Map(oldLines.filter((line) => line.object).map((line) => [line.object!, line]));
@@ -517,12 +710,42 @@ export function writeOutline(base: XmlElement | undefined, markdown: string, sty
     paragraphs.push(paragraphFor(line, matched.get(index), same.has(index), styles));
     depths.push(line.depth);
   });
+  // Each kept line's new place, for the empty paragraphs that follow it.
+  const placeOf = new Map<OutlineLine, number>();
+  let cursor = 0;
+  newLines.forEach((line, index) => {
+    if (line.kind === "object" && !byObject.get(line.object!)?.oe) return;
+    const old = line.kind === "object" ? byObject.get(line.object!) : matched.get(index);
+    if (old) placeOf.set(old, cursor);
+    cursor += 1;
+  });
+  let anchor: OutlineLine | undefined;
+  const spacers: Array<{ after: number; line: OutlineLine }> = [];
+  for (const line of allOld) {
+    if (!blank(line)) {
+      if (placeOf.has(line)) anchor = line;
+      continue;
+    }
+    if (paragraphs.length) spacers.push({ after: anchor ? placeOf.get(anchor)! : -1, line });
+  }
+  spacers.sort((a, b) => a.after - b.after);
+  for (const { after, line } of spacers.reverse()) {
+    const at = after + 1;
+    // No deeper than the line before it allows.
+    const depth = Math.min(line.depth, at > 0 ? depths[at - 1]! + 1 : 0);
+    paragraphs.splice(at, 0, paragraphFor(line, line, true, styles));
+    depths.splice(at, 0, depth);
+  }
   if (!paragraphs.length) paragraphs.push(el("one:OE", styles.paragraph !== undefined ? { quickStyleIndex: styles.paragraph } : {}, [el("one:T", {}, [""])]));
   const basePosition = base && child(base, "one:Position");
   const baseSize = base && child(base, "one:Size");
   const round = (value: number) => (Math.round(value * 1000) / 1000).toString();
+  // OneNote sends any object updated with a z to the very back (measured: an
+  // outline at z 10 sent back with z 10 lands at 0, under a printout). An
+  // object it already holds keeps its place when no z is given.
   const position = el("one:Position", {
-    x: round(placement.x), y: round(placement.y), z: String(placement.z ?? basePosition?.attrs.z ?? 0),
+    x: round(placement.x), y: round(placement.y),
+    ...(placement.z !== undefined ? { z: String(placement.z) } : base ? {} : { z: String(basePosition?.attrs.z ?? 0) }),
   });
   const size = el("one:Size", {
     width: round(Math.max(20, placement.width)),

@@ -150,7 +150,10 @@ export async function reconcileNativeRevision(
       const beforeProjection = { ...current, typeKey: options.typeKey, schemaVersion };
       const baseStateVectorHash = digest(Y.encodeStateVector(document));
       const nativeActor = { kind: "human" as const, accountId: head.accountId, clientId: `native:${head.operationId}` };
-      const plan = planNativeArtifactYjsMutation(document, options.typeKey, { ...current, content: merged.content }, nativeActor);
+      // A native work is named by its file or page: the listing's name is the
+      // one the open work shows, so a name Spectra corrected reaches it too.
+      const title = head.artifact.title || current.title;
+      const plan = planNativeArtifactYjsMutation(document, options.typeKey, { ...current, title, content: merged.content }, nativeActor);
       const updates: Uint8Array[] = [];
       const capture = (update: Uint8Array) => updates.push(update);
       document.on("update", capture);

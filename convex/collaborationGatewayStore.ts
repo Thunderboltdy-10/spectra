@@ -19,6 +19,7 @@ import { claimAuthorizesGatewayUpdate } from "./collaborationClaimAuthorization"
 import { encodeArtifactContentForStorage } from "../shared/sheet-cells";
 import { fitChangeGroupSnapshots } from "../shared/collaboration-change-group-capacity";
 import { filenameFromRelativePath } from "../shared/native-filename";
+import { isOneNoteFormat } from "../shared/native-formats";
 import { isDurableContentRef } from "../shared/durable-content";
 import { assertPlannerSourceEdit } from "../shared/planner-source.mjs";
 import { validateDurablePayload } from "./collaborationDurablePayload";
@@ -106,7 +107,7 @@ async function listingNameForNativeWork(
     )
     .first();
   if (!local?.relativePath) return artifact.title || projectedTitle;
-  return filenameFromRelativePath(local.relativePath);
+  return filenameFromRelativePath(local.relativePath, artifact.nativeFormat);
 }
 
 async function syncListingAfterProjection(
@@ -366,6 +367,10 @@ export const load = internalQuery({
     if (!room || room.status === "closed") return null;
     const artifact = await ctx.db.get(args.artifactId);
     if (!artifact) return null;
+    // OneNote's changes are merged object by object and never clash with
+    // Spectra's (a clash keeps Spectra's words, which are written back), so a
+    // OneNote revision does not hold back an edit someone was making meanwhile.
+    const nativeHoldsEdits = !isOneNoteFormat(artifact.nativeFormat);
     const snapshot = args.afterSequence > 0 || args.includeInitialProjection ? null : await ctx.db
       .query("collaborationSnapshots")
       .withIndex("by_room_sequence", (q) => q.eq("roomId", room._id))
@@ -404,7 +409,7 @@ export const load = internalQuery({
       updates: updates.map((update) => ({
         sequence: update.sequence,
         regionIds: update.regionIds,
-        nativeReconciliationOperationId: (update as typeof update & { nativeReconciliationOperationId?: string }).nativeReconciliationOperationId ?? null,
+        nativeReconciliationOperationId: nativeHoldsEdits ? (update as typeof update & { nativeReconciliationOperationId?: string }).nativeReconciliationOperationId ?? null : null,
         providerSourceOperationId: update.providerSourceOperationId ?? null,
         update: update.update,
         byteLength: update.byteLength,

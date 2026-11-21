@@ -647,7 +647,7 @@ export const recentWorks = query({
       .order("desc")
       .take(60);
     const seen = new Set<string>();
-    const works: Array<{ workId: string; title: string; typeKey: string | null; activityAt: number }> = [];
+    const works: Array<{ workId: string; title: string; typeKey: string | null; activityAt: number; place?: string }> = [];
     for (const row of rows) {
       if (works.length >= limit) break;
       if (row.kind !== "work" || !row.sourceId || seen.has(row.sourceId) || NOT_RECENT_WORK.has(row.typeKey ?? "")) continue;
@@ -664,7 +664,19 @@ export const recentWorks = query({
         title: view.source.title ?? row.name,
         typeKey: view.source.blueprintKey ?? row.typeKey ?? null,
         activityAt: Math.max(row.activityAt ?? row.updatedAt, view.source.updatedAt ?? 0),
-      });
+        ...(row.parentId ? { parentId: row.parentId } : {}),
+      } as (typeof works)[number]);
+    }
+    // Two works of one name are told apart by where each is filed: only
+    // those read their folder, so the list costs nothing extra otherwise.
+    const titles = new Map<string, number>();
+    for (const work of works) titles.set(work.title, (titles.get(work.title) ?? 0) + 1);
+    for (const work of works as Array<(typeof works)[number] & { parentId?: Id<"orgNodes"> }>) {
+      const parentId = work.parentId;
+      delete work.parentId;
+      if ((titles.get(work.title) ?? 0) < 2 || !parentId) continue;
+      const parent = await ctx.db.get(parentId);
+      if (parent?.name) work.place = parent.name;
     }
     return works;
   },

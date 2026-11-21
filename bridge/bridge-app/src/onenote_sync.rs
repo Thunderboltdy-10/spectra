@@ -12,10 +12,14 @@
 //!   against their base, applied step by step with every step journaled, read
 //!   back and handed to Spectra with the acknowledgement.
 //! * Every OneNote call goes through one lock, so a write never interleaves
-//!   with an export.
+//!   with an export. Something a person is waiting for (a write, a rename, a
+//!   page they opened) goes first: the background pass stops exporting as
+//!   soon as one is queued and finishes its round later.
+//! * What was last exported survives a restart, so the first pass after one
+//!   does not read every page again.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -56,6 +60,8 @@ pub struct OneNoteHere {
     state: tokio::sync::Mutex<WorkerState>,
     /// Spectra said someone is waiting for an export.
     exports_waiting: AtomicBool,
+    /// Writes and other requests a person is waiting for, queued for the lock.
+    people_waiting: AtomicUsize,
     wake: tokio::sync::Notify,
 }
 
@@ -68,6 +74,8 @@ struct WorkerState {
     seen: HashMap<String, (String, Instant)>,
     /// Change token of the last export successfully reported to Spectra.
     exported: HashMap<String, String>,
+    /// Grants whose `exported` tokens were read back from the journal.
+    exported_restored: HashSet<String>,
     mounts: HashMap<String, String>,
     last_export_poll: Option<Instant>,
     /// Families shown in OneNote from Spectra, read again once OneNote has
@@ -95,6 +103,7 @@ pub fn here() -> Option<Arc<OneNoteHere>> {
                 _thread: thread,
                 state: tokio::sync::Mutex::new(WorkerState::default()),
                 exports_waiting: AtomicBool::new(true),
+                people_waiting: AtomicUsize::new(0),
                 wake: tokio::sync::Notify::new(),
             }))
         }
@@ -132,6 +141,21 @@ impl OneNoteHere {
         tokio::task::spawn_blocking(move || work(api.as_ref()))
             .await
             .expect("OneNote work panicked")
+    }
+
+    /// The lock, for something a person is waiting on: the background pass
+    /// sees it queued and stops exporting so this goes next.
+    async fn lock_for_person(&self) -> tokio::sync::MutexGuard<'_, WorkerState> {
+        self.people_waiting.fetch_add(1, Ordering::SeqCst);
+        let state = self.state.lock().await;
+        self.people_waiting.fetch_sub(1, Ordering::SeqCst);
+        state
+    }
+
+    /// A write is queued for the lock, or Spectra asked for a page someone
+    /// opened (claimed at the start of the next pass).
+    fn person_waiting(&self) -> bool {
+        self.people_waiting.load(Ordering::SeqCst) > 0 || self.exports_waiting.load(Ordering::Relaxed)
     }
 
     /// Spectra's work signal named an export to make.
@@ -202,7 +226,7 @@ pub fn remove_grant(journal: &Journal, grant_id: &str) -> Result<bool, String> {
         return Ok(false);
     }
     save_grants(journal, &all)?;
-    for key in [reported_key(grant_id), loaded_key(grant_id)] {
+    for key in [reported_key(grant_id), loaded_key(grant_id), exported_key(grant_id)] {
         let _ = journal.delete_config(&key);
     }
     Ok(true)
@@ -388,6 +412,18 @@ fn loaded_key(grant_id: &str) -> String {
 fn steps_key(request_id: &str) -> String {
     format!("onenote_steps:{request_id}")
 }
+fn exported_key(grant_id: &str) -> String {
+    format!("onenote_exported:{grant_id}")
+}
+/// What a stored export token is only good for: this build's page format.
+fn exported_format() -> String {
+    format!("{}|{}", env!("CARGO_PKG_VERSION"), spectra_bridge_core::onenote::package::PACKAGE_VERSION)
+}
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct StoredExports {
+    format: String,
+    tokens: HashMap<String, String>,
+}
 fn readback_key(request_id: &str) -> String {
     format!("onenote_readback:{request_id}")
 }
@@ -495,6 +531,10 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
         }
     }
     let mut worked = false;
+    // A notebook with a page someone is waiting for goes first: a notebook just
+    // added can take minutes to read, and the open page should not wait on it.
+    let mut all = all;
+    all.sort_by_key(|grant| !requested.iter().any(|export| export.grant_id == grant.id));
     for grant in all {
         if crate::flag(journal, &crate::mount_paused_key(&grant.id)) {
             continue;
@@ -571,12 +611,19 @@ async fn scan(one: &Arc<OneNoteHere>, grant: &OneNoteGrant) -> Result<NotebookSc
     one.blocking(move |api| scan_notebook(api, &notebook, &key)).await
 }
 
+/// `waited_for`: someone is waiting to see this family, so pictures OneNote
+/// keeps in the cloud are fetched; a background read leaves them marked.
+/// `fresh`: someone asked for it in Spectra, so its pages are read again.
 async fn export(
     one: &Arc<OneNoteHere>,
     state: &mut WorkerState,
     family: &ScannedFamily,
+    waited_for: bool,
+    fresh: bool,
 ) -> Result<spectra_bridge_core::onenote::package::FamilyPackage, OneNoteError> {
     let mut exporter = state.exporter.take().unwrap_or_default();
+    exporter.background = !waited_for;
+    exporter.fresh = fresh;
     let family = family.clone();
     let (exporter, result) = one
         .blocking(move |api| {
@@ -598,6 +645,14 @@ async fn notebook_pass(
 ) -> anyhow::Result<bool> {
     let scan = scan(one, grant).await?;
     let token = scan.token();
+    if state.exported_restored.insert(grant.id.clone()) {
+        let stored: StoredExports = read_json(journal, &exported_key(&grant.id));
+        if stored.format == exported_format() {
+            for (id, change) in stored.tokens {
+                state.exported.entry(id).or_insert(change);
+            }
+        }
+    }
     let retry_due: Vec<String> = state
         .retry
         .iter()
@@ -615,6 +670,8 @@ async fn notebook_pass(
     let due: Vec<String> = state.refresh.iter().filter(|(id, at)| **at <= now && scan.family(id).is_some()).map(|(id, _)| id.clone()).collect();
     let mut wanted: HashSet<&str> = requested.iter().map(|export| export.local_resource_id.as_str()).collect();
     wanted.extend(due.iter().map(String::as_str));
+    // Asked for in Spectra or shown in OneNote from it: worth fetching pictures for.
+    let waited: HashSet<&str> = wanted.clone();
     wanted.extend(retry_due.iter().map(String::as_str));
     let recent: HashSet<String> = scan.recent(RECENT_FAMILIES).into_iter().map(|family| family.resource_id.clone()).collect();
     let mut settled = true;
@@ -638,8 +695,14 @@ async fn notebook_pass(
             || (family.being_viewed() && now.duration_since(first_seen) >= EXPORT_ANYWAY_AFTER)
             || wanted.contains(family.resource_id.as_str());
         let previous = reported.0.get(&family.resource_id).cloned();
-        let (hash, bytes) = if exportable && stable {
-            match export(one, state, family).await {
+        // Someone is waiting for a write or a page: leave the rest of this
+        // round for the next pass.
+        // A page asked for in this pass is sent before any other is read.
+        let asked_first = !requested.is_empty() && !wanted.contains(family.resource_id.as_str());
+        let yielding = exportable && stable && (one.person_waiting() || asked_first);
+        let (hash, bytes) = if exportable && stable && !yielding {
+            let fresh = requested.iter().any(|export| export.local_resource_id == family.resource_id);
+            match export(one, state, family, waited.contains(family.resource_id.as_str()), fresh).await {
                 Ok(package) => {
                     if package.complete {
                         state.retry.remove(&family.resource_id);
@@ -667,7 +730,10 @@ async fn notebook_pass(
             (previous.as_ref().and_then(|(key, _)| key.split_once('|').map(|(_, hash)| hash.to_owned())).filter(|hash| !hash.is_empty()), None)
         };
         let key = format!("{}|{}", family.relative_path, hash.clone().unwrap_or_default());
-        if previous.as_ref().map(|(known, _)| known) == Some(&key) {
+        // A page someone asked for is sent even when Spectra heard this
+        // revision before: its copy there may be gone, and they are waiting.
+        let asked = bytes.is_some() && requested.iter().any(|export| export.local_resource_id == family.resource_id);
+        if previous.as_ref().map(|(known, _)| known) == Some(&key) && !asked {
             if bytes.is_some() {
                 state.exported.insert(family.resource_id.clone(), family.change_token.clone());
             }
@@ -741,6 +807,12 @@ async fn notebook_pass(
     }
     write_json(journal, &reported_key(&grant.id), &reported);
     write_json(journal, &loaded_key(&grant.id), &loaded);
+    let tokens = scan
+        .families
+        .iter()
+        .filter_map(|family| state.exported.get(&family.resource_id).map(|change| (family.resource_id.clone(), change.clone())))
+        .collect();
+    write_json(journal, &exported_key(&grant.id), &StoredExports { format: exported_format(), tokens });
     let total = scan.families.len();
     let synced = scan.families.iter().filter(|family| loaded.contains(&family.resource_id)).count();
     crate::set_mount_status(journal, &grant.id, "active", "From OneNote", synced, total).map_err(anyhow::Error::msg)?;
@@ -764,10 +836,10 @@ pub async fn upload_requested(journal: &Arc<Journal>, deployment: &str, credenti
     if !one.running() {
         return Ok(false);
     }
-    let mut state = one.state.lock().await;
+    let mut state = one.lock_for_person().await;
     let scan = scan(&one, &grant).await?;
     let Some(family) = scan.family(&request.local_resource_id).cloned() else { return Ok(false) };
-    let package = export(&one, &mut state, &family).await?;
+    let package = export(&one, &mut state, &family, true, true).await?;
     upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
     let mut loaded: HashSet<String> = read_json(journal, &loaded_key(&grant.id));
     loaded.insert(family.resource_id.clone());
@@ -844,7 +916,7 @@ pub async fn process_write(
         complete("failed", None, Some(("payload-hash-mismatch".into(), "The change did not arrive intact.".into()))).await?;
         return Ok(true);
     }
-    let mut state = one.state.lock().await;
+    let mut state = one.lock_for_person().await;
     let scan = scan(&one, &grant).await;
     let steps_key = steps_key(&request.request_id);
     let steps: StoredSteps = read_json(journal, &steps_key);
@@ -861,6 +933,9 @@ pub async fn process_write(
     };
     crate::record_write_progress(journal, "applying", Some(&request), None);
     let mut exporter = state.exporter.take().unwrap_or_default();
+    exporter.background = false;
+    // The guard compares with the page as it is, not as OneNote last dated it.
+    exporter.fresh = true;
     let (notebook, key, base) = (grant.notebook_id.clone(), grant.root_key.clone(), request.base_revision.clone());
     let mut step_journal = JournalSteps { journal: journal.clone(), key: steps_key, steps };
     let applied_family = family.clone();
@@ -951,7 +1026,7 @@ pub async fn process_structure(
     if !one.running() && one.start().is_err() {
         return finish("waiting", None, Some(("onenote-closed", "Waiting for OneNote…".into()))).await;
     }
-    let mut state = one.state.lock().await;
+    let mut state = one.lock_for_person().await;
     let found = match scan(&one, &grant).await {
         Ok(scan) => scan.family(&request.local_resource_id).cloned(),
         Err(error) => {

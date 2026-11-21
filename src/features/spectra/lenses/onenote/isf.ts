@@ -292,6 +292,11 @@ function readDrawingAttributes(reader: Reader): InkAttributes {
       case 67: // pen style: a sized structure
         skipCustom(reader);
         break;
+      case TAG.MANTISSA:
+        // The fraction of the width or height just read: its size, a type
+        // byte, then the value. Spectra keeps whole HIMETRIC units.
+        skipCustom(reader);
+        break;
       default:
         if (tag >= FIRST_CUSTOM_GUID || tag > 50) skipCustom(reader);
         else reader.uint();

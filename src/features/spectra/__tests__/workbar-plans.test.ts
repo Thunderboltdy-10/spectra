@@ -140,7 +140,8 @@ const SMALL_EDITORS: Partial<Record<WorkType, CommandBinding[]>> = {
       ["pdf", "Export PDF"],
       ["package", "Export portable board"],
     ].map(([id, label]) => button(`export-${id}`, label!, { tab: "View", group: "Export", ...advanced })),
-    button("object-details", "Details", { contextualTab: "Object", group: "Details" }),
+    button("edge-label", "Add label", { contextualTab: "Object", group: "Connector" }),
+    button("edge-reverse", "Reverse", { contextualTab: "Object", group: "Connector" }),
     button("duplicate", "Duplicate", { contextualTab: "Object", group: "Edit" }),
     button("delete", "Delete", { contextualTab: "Object", group: "Edit" }),
     button("bring-front", "Bring to front", { contextualTab: "Object", group: "Order" }),
@@ -160,6 +161,8 @@ const SMALL_EDITORS: Partial<Record<WorkType, CommandBinding[]>> = {
       control: { kind: "menu", value: "rounded", options: [{ value: "rounded", label: "Rounded rectangle" }] },
     }),
     { ...button("fill", "Fill", { contextualTab: "Object", group: "Style", control: { kind: "color", swatches: ["#fff1a8"] } }), icon: undefined },
+    button("layer", "Layer", { contextualTab: "Object", group: "Layer", priority: "secondary", control: { kind: "select", value: "a", options: [{ value: "a", label: "Layer 1" }] } }),
+    button("overview-map", "Overview map", { tab: "View", group: "Grid" }),
   ],
   code: [
     button("controls", "Controls"),

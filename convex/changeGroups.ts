@@ -588,9 +588,11 @@ export async function commitNativeReconciliationVersion(
     provenance: { kind: "native_reconciliation", syncOperationId: input.syncOperationId,
       nativeFormat: input.nativeFormat, nativeBefore: input.beforeNativeHashes, nativeAfter: input.afterNativeHash },
   });
-  if (committed.status !== "committed" || !committed.versionId)
-    throw new Error("NATIVE_RECONCILIATION_VERSION_REQUIRED");
-  return committed.versionId;
+  if (committed.status === "committed" && committed.versionId) return committed.versionId;
+  // The native copy brought nothing new (a readback of what Spectra already
+  // shows): the current version already is this state.
+  if (committed.status === "abandoned" && artifact.currentVersionId) return artifact.currentVersionId;
+  throw new Error("NATIVE_RECONCILIATION_VERSION_REQUIRED");
 }
 
 export async function commitDirectHumanChange(

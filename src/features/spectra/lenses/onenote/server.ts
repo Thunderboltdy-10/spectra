@@ -15,7 +15,8 @@ import { sha256Payload } from "../docx-lens";
 import { fetchStoredNativeBase, fetchVerifiedNativePayload, uploadNativePayload, type NativePayloadTruth } from "../native-payload-server";
 import { shouldActivateExternalNativeRevision, type RecentNativeOperation } from "../native-reconciliation";
 import { openFamily, type OnenoteBoard, type OpenedFamily } from "./board";
-import { buildChangeSet } from "./changeset";
+import { buildChangeSet, type ImageResolver } from "./changeset";
+import { resolveArtifactAssetBytes } from "../asset-resolver-server";
 import { mergeBoards } from "./merge";
 import { readFamilyPackage } from "./package";
 
@@ -51,6 +52,18 @@ function open(payload: Uint8Array) {
   const pkg = readFamilyPackage(payload);
   return { pkg, family: openFamily(pkg) };
 }
+
+/** OneNote takes PNG, JPEG, GIF and BMP pictures. */
+const ONENOTE_PICTURE = /^image\/(png|jpe?g|gif|bmp)$/i;
+
+/** A picture added in Spectra, as the bytes OneNote is given. Others stay in Spectra. */
+const resolvePicture: ImageResolver = async (node) => {
+  const assetId = (node.content as { assetId?: unknown } | undefined)?.assetId;
+  if (typeof assetId !== "string" || !assetId) return undefined;
+  const asset = await resolveArtifactAssetBytes(assetId as Id<"artifactAssets">).catch(() => undefined);
+  if (!asset || !ONENOTE_PICTURE.test(asset.mediaType)) return undefined;
+  return { bytes: asset.bytes, format: asset.mediaType.toLowerCase() };
+};
 
 /** The board Spectra last wrote or read: the ancestor of a three-way merge. */
 async function ancestorBoard(workId: Id<"spectraArtifacts">, truth: NativePayloadTruth, fallback: Uint8Array, fallbackBoard: () => OnenoteBoard) {
@@ -111,7 +124,7 @@ export async function openOnenoteArtifact(workId: Id<"spectraArtifacts">): Promi
 }
 
 /** Take what OneNote holds now into the board, merged with what Spectra has. */
-export async function reconcileOnenote(workId: Id<"spectraArtifacts">, local?: Verified, cloud?: Verified) {
+export async function reconcileOnenote(workId: Id<"spectraArtifacts">, local?: Verified, cloud?: Verified, followUp = true) {
   local ??= await fetchVerifiedNativePayload(workId, "local-latest");
   cloud ??= await fetchVerifiedNativePayload(workId, "cloud");
   const theirs = open(local.payload).family;
@@ -119,6 +132,7 @@ export async function reconcileOnenote(workId: Id<"spectraArtifacts">, local?: V
   const nativeBaseRevision = local.truth.projectionBaseRevision ?? local.truth.baseRevision ?? null;
   const readback = local.truth.nativeReadback ?? nativeBaseRevision === local.truth.revision;
   const fidelityMap = onenoteFidelityMap(theirs);
+  let owed = false;
   const recorded = await reconcileNativeRevision({
     workId, localReplicaId: local.truth.replicaId as Id<"workReplicas">,
     localPayloadRef: local.truth.payloadRef, localRevision: local.truth.revision,
@@ -139,9 +153,15 @@ export async function reconcileOnenote(workId: Id<"spectraArtifacts">, local?: V
       // wins over the base, and a clash goes to Spectra's, which then writes
       // back. Nobody has to choose.
       const merged = mergeBoards(ancestor, normalizeWhiteboardContent(current ?? theirs.content) as OnenoteBoard, theirs.content, readback);
+      owed = merged.owed;
       return { content: merged.content, regionIds: merged.theirsChanged, conflictRegionIds: [] };
     },
   });
+  // Something removed on the board before OneNote named it is still in
+  // OneNote: one more write takes it out there too.
+  if (followUp && owed && recorded.state === "applied") {
+    await materializeOnenoteArtifact(workId).catch((error) => console.error("[onenote lens] follow-up write", error instanceof Error ? error.message : "failed"));
+  }
   return { ...recorded, fidelityMap, attribution: local.truth.nativeReadback ? "Saved to OneNote" : "Edited in OneNote" };
 }
 
@@ -171,7 +191,7 @@ export async function materializeOnenoteArtifact(workId: Id<"spectraArtifacts">,
   // Reconciliation binds new OneNote object IDs before another change set is
   // built. A second write against the unnamed overlay would add them again.
   if (local.truth.nativeReadback && local.truth.state === "ahead") {
-    const reconciled = await reconcileOnenote(workId, local);
+    const reconciled = await reconcileOnenote(workId, local, undefined, false);
     if (reconciled.state === "applied" && attempt < 2)
       return materializeOnenoteArtifact(workId, undefined, attempt + 1);
     throw new Error("MATERIALIZATION_BASE_STALE");
@@ -183,7 +203,7 @@ export async function materializeOnenoteArtifact(workId: Id<"spectraArtifacts">,
   const merged = local.truth.projectionBaseRevision === local.truth.revision && local.truth.state !== "ahead"
     ? ours : mergeBoards(ancestor, ours, theirs.content).content;
   const expectedDigest = await boardDigest(merged);
-  const built = await buildChangeSet(pkg, local.truth.revision, theirs, merged, { expectedDigest });
+  const built = await buildChangeSet(pkg, local.truth.revision, theirs, merged, { expectedDigest, resolveImage: resolvePicture });
   if (!built) return { state: "unchanged" };
   const hash = await sha256Payload(built.bytes);
   const regionIds = [...built.nodeIds].slice(0, 10_000);

@@ -21,6 +21,8 @@ export function ArtifactRichTextEditor({
   format = "html",
   autoFocus = false,
   collapsible = false,
+  resolveImageSrc,
+  styles = false,
 }: {
   value: string;
   disabled?: boolean;
@@ -37,6 +39,10 @@ export function ArtifactRichTextEditor({
   /** Puts the caret at the end once the field opens. */
   autoFocus?: boolean;
   collapsible?: boolean;
+  /** Shows a picture the value names in a way only the host can read. */
+  resolveImageSrc?: (src: string) => string | undefined;
+  /** Headings, text colour and highlight, as a document has (a board's words). */
+  styles?: boolean;
 }) {
   const onChangeRef = useRef(onChange);
   const valueRef = useRef(value);
@@ -66,7 +72,7 @@ export function ArtifactRichTextEditor({
     typedWhileFocusedRef.current = false;
   };
   const editor = useEditor({
-    extensions: fieldExtensions({ placeholder, host: () => hostRef.current }),
+    extensions: fieldExtensions({ placeholder, host: () => hostRef.current, resolveImageSrc }),
     content: initialContent,
     editable: !disabled,
     autofocus: autoFocus && variant !== "bare" ? "end" : false,
@@ -93,8 +99,11 @@ export function ArtifactRichTextEditor({
       focusedRef.current = true;
       onFocus?.();
     },
-    onBlur: ({ editor: current }) => {
-      focusedRef.current = false;
+    onBlur: ({ editor: current, event }) => {
+      // Focus that goes to the field's own format bar is still the person
+      // writing here: the bar's command comes back with it.
+      const toBar = event.relatedTarget instanceof Node && Boolean(hostRef.current?.contains(event.relatedTarget));
+      focusedRef.current = toBar;
       const next = fieldValue(current, format);
       contentKeyRef.current = next;
       emitRichTextChange(next);
@@ -103,7 +112,10 @@ export function ArtifactRichTextEditor({
     onUpdate: ({ editor: current }) => {
       // TipTap can emit hydrate updates before focus. Only human typing while
       // focused may dirty the parent studio.
-      if (!focusedRef.current) return;
+      // A format bar button takes focus for a moment and gives it back with
+      // its command: that change is the person's too.
+      if (!focusedRef.current && !current.isFocused) return;
+      focusedRef.current = true;
       typedWhileFocusedRef.current = true;
       const next = fieldValue(current, format);
       contentKeyRef.current = next;
@@ -156,7 +168,7 @@ export function ArtifactRichTextEditor({
       data-spectra-hidden-target={collapsible ? "true" : undefined}
       {...(path ? targetAttrs(path) : {})}
     >
-      <RichTextFormatBar editor={editor} disabled={disabled} />
+      <RichTextFormatBar editor={editor} disabled={disabled} withTextStyle={styles} paints={styles} />
       <EditorContent editor={editor} />
     </div>
   );

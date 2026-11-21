@@ -178,10 +178,13 @@ export function liveFolder(mount: BridgeMount, allPaused: boolean): FolderView {
       return { ...base, tone: "busy", label: "Syncing", paused, progress, syncing: true };
     default:
       // A finished pass: files it skipped (too large, held open, online-only) are said, not shown as syncing forever.
+      // A OneNote page's content is read when someone opens it, so a page not
+      // read yet is not behind: every page is already listed in Spectra.
+      if (progress && mount.selectionKind === "onenote")
+        return { ...base, tone: "ok", label: "Up to date", detail: `${progress.total.toLocaleString()} page${progress.total === 1 ? "" : "s"}`, paused };
       if (progress && progress.synced < progress.total) {
         const left = progress.total - progress.synced;
-        const unit = mount.selectionKind === "onenote" ? "page" : "file";
-        return { ...base, tone: "ok", label: "Up to date", detail: `${left.toLocaleString()} ${unit}${left === 1 ? "" : "s"} not synced`, paused };
+        return { ...base, tone: "ok", label: "Up to date", detail: `${left.toLocaleString()} file${left === 1 ? "" : "s"} not synced`, paused };
       }
       return { ...base, tone: "ok", label: "Up to date", paused };
   }

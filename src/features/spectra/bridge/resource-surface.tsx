@@ -175,6 +175,15 @@ export function ResourceSurface({
       autoOpenedRef.current = undefined;
     });
   }, [artifact._id, format, opening, openInSpectra, truth, payloadPresent]);
+  // The computer may take the request and still not send the page (OneNote was
+  // busy). Ask again while the page waits, at the pace the server accepts.
+  useEffect(() => {
+    if (!ONENOTE_LENS.has(format) || !awaitingExport || payloadPresent) return;
+    const timer = window.setInterval(() => {
+      void openInSpectra().catch(() => undefined);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [format, awaitingExport, payloadPresent, openInSpectra]);
   async function downloadCopy() {
     setFileAction("download");
     setOpenError(undefined);

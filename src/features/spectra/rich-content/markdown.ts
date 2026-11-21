@@ -8,6 +8,7 @@ import {
   type RichInline,
   type RichListItem,
   type RichMark,
+  type RichTextStyle,
   type SpectraRichContentAst,
 } from "./ast";
 
@@ -44,6 +45,23 @@ function pushText(output: RichInline[], text: string, marks: readonly RichMark[]
     return;
   }
   output.push(marks.length ? { type: "text", text, marks: [...marks] } : { type: "text", text });
+}
+
+/** A colour a run may carry in Markdown: a hex, a name, or rgb(). */
+const RUN_COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,24}|rgba?\([\d\s.,%]+\))$/i;
+
+/** The colour and highlight a `<span style="…">` gives its words; nothing else is kept. */
+export function runStyleFromCss(css: string): RichTextStyle | undefined {
+  const style: RichTextStyle = {};
+  for (const part of css.split(";")) {
+    const [key = "", ...rest] = part.split(":");
+    const name = key.trim().toLowerCase();
+    const value = rest.join(":").trim();
+    if (!RUN_COLOR.test(value)) continue;
+    if (name === "color") style.color = value;
+    else if (name === "background-color" || name === "background") style.highlight = value;
+  }
+  return style.color || style.highlight ? style : undefined;
 }
 
 function withMark(marks: readonly RichMark[], mark: RichMark) {
@@ -168,6 +186,12 @@ const EMPHASIS: ReadonlyArray<[string, RichMark[]]> = [
   ["_", ["italic"]],
 ];
 
+/** A link's words can't hold another link (an address written as its own
+ *  label would otherwise link twice), so inner links keep only their words. */
+function unlinked(inlines: RichInline[]): RichInline[] {
+  return inlines.flatMap((inline) => (inline.type === "link" ? unlinked(inline.content) : [inline]));
+}
+
 export function parseMarkdownInlines(text: string, marks: readonly RichMark[] = []): RichInline[] {
   const output: RichInline[] = [];
   let plain = "";
@@ -233,7 +257,7 @@ export function parseMarkdownInlines(text: string, marks: readonly RichMark[] = 
       const destination = close > 0 ? linkDestination(text, close + 1) : null;
       if (destination) {
         flush();
-        output.push({ type: "link", href: destination.url, content: parseMarkdownInlines(text.slice(index + 1, close), marks) });
+        output.push({ type: "link", href: destination.url, content: unlinked(parseMarkdownInlines(text.slice(index + 1, close), marks)) });
         index = destination.end;
         continue;
       }
@@ -255,6 +279,19 @@ export function parseMarkdownInlines(text: string, marks: readonly RichMark[] = 
         output.push({ type: "link", href: autolink[1]!, content: [{ type: "text", text: autolink[1]!, ...(marks.length ? { marks: [...marks] } : {}) }] });
         index += autolink[0].length;
         continue;
+      }
+      // Colour and highlight have no Markdown either: <span style="color:…">.
+      const span = rest.match(/^<span\s+style\s*=\s*"([^"]*)"\s*>/i);
+      if (span) {
+        const end = text.indexOf("</span>", index + span[0].length);
+        const style = runStyleFromCss(span[1]!);
+        if (end > 0 && style) {
+          flush();
+          for (const inline of parseMarkdownInlines(text.slice(index + span[0].length, end), marks))
+            output.push(inline.type === "text" ? { ...inline, style: { ...inline.style, ...style } } : inline);
+          index = end + "</span>".length;
+          continue;
+        }
       }
       // Markdown has no underline; editors write it as <u>…</u>.
       if (rest.startsWith("<u>")) {

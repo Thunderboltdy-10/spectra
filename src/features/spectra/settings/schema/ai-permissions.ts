@@ -10,6 +10,7 @@
 
 export const PERMISSION_CATEGORIES = [
   "permanent_delete",
+  "remove_pages",
   "external_send",
   "managebac",
   "bridge_files",
@@ -23,6 +24,7 @@ export type PermissionCategory = (typeof PERMISSION_CATEGORIES)[number];
 /** Plain names for the approval's "Always allow" choice and the Settings page. */
 export const PERMISSION_CATEGORY_LABELS: Record<PermissionCategory, string> = {
   permanent_delete: "permanent deletion",
+  remove_pages: "removing pages",
   external_send: "sending outside Spectra",
   managebac: "ManageBac changes",
   bridge_files: "desktop file changes through Bridge",
@@ -34,6 +36,7 @@ export const PERMISSION_CATEGORY_LABELS: Record<PermissionCategory, string> = {
 /** What each category covers, for the Settings rows. */
 export const PERMISSION_CATEGORY_DESCRIPTIONS: Record<PermissionCategory, string> = {
   permanent_delete: "Deleting artifact or files for good, and emptying the trash.",
+  remove_pages: "Removing pages from boards and notebooks, and slides from decks. Removed OneNote pages go to its recycle bin.",
   external_send: "Sending or publishing anything outside Spectra.",
   managebac: "Writing to ManageBac, such as submissions and class changes.",
   bridge_files: "Moving, overwriting or deleting files on your computer through Bridge.",

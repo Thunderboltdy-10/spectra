@@ -1,6 +1,12 @@
 import type { AnyExtension } from "@tiptap/core";
-import { Extension, getStyleProperty } from "@tiptap/core";
+import { Extension, getStyleProperty, mergeAttributes } from "@tiptap/core";
+import Highlight from "@tiptap/extension-highlight";
+import { Image } from "@tiptap/extension-image";
 import TiptapLink from "@tiptap/extension-link";
+import { Table } from "@tiptap/extension-table";
+import { TableCell } from "@tiptap/extension-table-cell";
+import { TableHeader } from "@tiptap/extension-table-header";
+import { TableRow } from "@tiptap/extension-table-row";
 import { LinkOpener } from "./link-opener";
 import Placeholder from "@tiptap/extension-placeholder";
 import { TaskItem } from "@tiptap/extension-task-item";
@@ -76,8 +82,32 @@ export const ListFiller = Extension.create({
   },
 });
 
+/** A picture source a field may load as it is. */
+const SHOWABLE_SRC = /^(https:|http:|blob:|data:image\/|\/(?!\/))/i;
+
+/**
+ * A picture in a field. A field keeps every picture it is given as itself,
+ * so editing the words around one never drops it. `resolveSrc` shows a
+ * picture stored under a name only the field's host can read (a OneNote
+ * paragraph's picture); the stored `src` keeps that name. A picture nothing
+ * can show reads as its description.
+ */
+export const FieldImage = Image.extend<{ resolveSrc?: (src: string) => string | undefined } & ReturnType<NonNullable<typeof Image.config.addOptions>>>({
+  addOptions() {
+    return { ...this.parent!(), inline: true, allowBase64: true, resolveSrc: undefined };
+  },
+  renderHTML({ HTMLAttributes }) {
+    const src = String(HTMLAttributes.src ?? "");
+    const shown = this.options.resolveSrc?.(src) ?? (SHOWABLE_SRC.test(src) ? src : undefined);
+    if (!shown) return ["span", { class: "field-image-missing", "data-src": src }, String(HTMLAttributes.alt || "Picture")];
+    return ["img", mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, { src: shown, draggable: "false" })];
+  },
+});
+
 export type FieldExtensionOptions = {
   placeholder: string;
+  /** Shows a picture the field holds under a name only its host can read. */
+  resolveImageSrc?: (src: string) => string | undefined;
   /** Where the field is: Spectra's words resolve from a blur while it writes the region around it. */
   host: () => Element | null;
   /**
@@ -93,7 +123,7 @@ export type FieldExtensionOptions = {
  * checklists, callouts, styled runs, alignment and equations, so nothing a
  * field is given is dropped when it opens.
  */
-export function fieldExtensions({ placeholder, host, box = false }: FieldExtensionOptions): AnyExtension[] {
+export function fieldExtensions({ placeholder, host, box = false, resolveImageSrc }: FieldExtensionOptions): AnyExtension[] {
   return [
     StarterKit.configure({ link: false, underline: false, ...(box ? { heading: false, horizontalRule: false, trailingNode: false } : {}) }),
     Underline,
@@ -107,9 +137,16 @@ export function fieldExtensions({ placeholder, host, box = false }: FieldExtensi
     FontFamily,
     ScaledFontSize,
     Color,
+    Highlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     Equation,
     InlineEquation,
+    // Pictures and tables a field is given stay themselves while its words are edited.
+    FieldImage.configure({ resolveSrc: resolveImageSrc }),
+    Table.configure({ resizable: false }),
+    TableRow,
+    TableHeader,
+    TableCell,
     Placeholder.configure({ placeholder }),
     // Spectra's words resolve from a slight blur while it writes this field (MOTION.md).
     AiTextResolve.configure({

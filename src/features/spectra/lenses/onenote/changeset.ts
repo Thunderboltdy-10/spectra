@@ -17,7 +17,7 @@ import { whiteboardNodeText, type WhiteboardNode } from "../../whiteboard/model"
 import { notesLayerId, PX_PER_PT, type OnenoteBoard, type OpenedFamily, type OpenedPage } from "./board";
 import { nativeKey, ONENOTE_SOURCE } from "./hash";
 import { encodeIsf, HIMETRIC_PER_POINT } from "./isf";
-import { linesMarkdown, outlineLines, pageStyles, writeOutline, type PageStyles } from "./outline";
+import { linesMarkdown, outlineLines, pageStyles, sameWordsBeforeRunStyles, writeOutline, type PageStyles } from "./outline";
 import { blobOf, writeChangeSet, type ChangeStep, type FamilyPackage, type PageRef } from "./package";
 import { child, el, elements, serializeXml, textOf, walk, type XmlElement } from "./xml";
 
@@ -80,10 +80,10 @@ function sameShape(a: InkPoints, b: InkPoints) {
   return true;
 }
 
-function inkElement(points: InkPoints, stroke: { tool: string; color: string; width: number }, z: number, objectID: string | undefined, data: XmlElement) {
+function inkElement(points: InkPoints, stroke: { tool: string; color: string; width: number }, z: number | undefined, objectID: string | undefined, data: XmlElement) {
   const bounds = boundsOf(points);
   return el("one:InkDrawing", objectID ? { objectID } : {}, [
-    el("one:Position", { x: ROUND(pt(bounds.x)), y: ROUND(pt(bounds.y)), z: String(z) }),
+    el("one:Position", { x: ROUND(pt(bounds.x)), y: ROUND(pt(bounds.y)), ...(z === undefined ? {} : { z: String(z) }) }),
     el("one:Size", { width: ROUND(Math.max(0.1, pt(bounds.width))), height: ROUND(Math.max(0.1, pt(bounds.height))) }),
     data,
   ]);
@@ -147,6 +147,7 @@ export async function buildChangeSet(
   const base = family.content;
   const baseNodes = new Map(base.nodes.map((node) => [node.id, node]));
   const baseByKey = new Map(base.nodes.filter((node) => native(node)).map((node) => [native(node)!, node]));
+  const baseStrokes = new Set(base.nodes.filter((node) => node.type === "drawing").flatMap((node) => inkContent(node.content).strokes.flatMap((stroke) => (stroke.n ? [stroke.n] : []))));
   const openedByBoardId = new Map(family.pages.map((page) => [page.boardId, page]));
   const targetPageIds = new Set(target.pages.map((page) => page.id));
   let stepNumber = 0;
@@ -155,6 +156,30 @@ export async function buildChangeSet(
     const sha = await sha256Hex(bytes);
     blobs.set(sha, bytes);
     return el("one:Data", {}, [el("spectra:Blob", { sha256: sha, size: bytes.length })]);
+  };
+  // A rewritten outline keeps its paragraphs' pictures. The package holds
+  // each where OneNote's callback was; OneNote reads a picture sent back
+  // inside one:Data, with its bytes in the change set. Undefined when one is
+  // not on this computer: the outline is then left as OneNote has it.
+  const withBinaries = (element: XmlElement): XmlElement | undefined => {
+    let missing = false;
+    const visit = (node: XmlElement): XmlElement => ({
+      ...node,
+      children: node.children.map((item) => {
+        if (typeof item === "string") return item;
+        if (item.name !== "spectra:Blob") return visit(item);
+        const sha = item.attrs.sha256;
+        const bytes = sha ? pkg.blobs.get(sha) : undefined;
+        if (!sha || !bytes) {
+          missing = true;
+          return item;
+        }
+        blobs.set(sha, bytes);
+        return node.name === "one:Data" ? item : el("one:Data", {}, [item]);
+      }),
+    });
+    const out = visit(element);
+    return missing ? undefined : out;
   };
   const originalData = (element: XmlElement) => {
     const blob = blobOf(pkg, element);
@@ -238,9 +263,10 @@ export async function buildChangeSet(
         const before = baseByKey.get(key!) ?? baseNodes.get(node.id);
         const markdown = nodeMarkdown(node);
         const moved = !before || !near(before.x, node.x) || !near(before.y, node.y) || !near(before.width, node.width) || !near(before.height, node.height);
-        const changed = !before || markdown !== whiteboardNodeText(before);
+        const changed = !before || !sameWordsBeforeRunStyles(markdown, whiteboardNodeText(before));
         if (!moved && !changed && !recognised.has(node.id)) continue;
-        const written = writeOutline(element, markdown, pageWork.styles, placement);
+        const written = withBinaries(writeOutline(element, markdown, pageWork.styles, placement));
+        if (!written) continue;
         pageWork.children.push(written);
         // Removed lines are deleted by name too: OneNote may keep a paragraph
         // an update leaves out, and deleting one already gone is harmless.
@@ -253,7 +279,8 @@ export async function buildChangeSet(
         const data = originalData(element);
         if (!data) continue; // Not on this computer yet: OneNote keeps it where it is.
         pageWork.children.push(el("one:Image", { ...element.attrs }, [
-          el("one:Position", { x: ROUND(placement.x), y: ROUND(placement.y), z: child(element, "one:Position")?.attrs.z ?? String(++z) }),
+          // No z: OneNote would send the picture to the back (see writeOutline).
+          el("one:Position", { x: ROUND(placement.x), y: ROUND(placement.y) }),
           el("one:Size", { width: ROUND(placement.width), height: ROUND(placement.height), isSetByUser: "true" }),
           data,
         ]));
@@ -310,7 +337,7 @@ export async function buildChangeSet(
           if (sameLook && shape && !moved) continue;
           const data = sameLook && shape ? originalData(nativeStroke.element) : await blobRef(encodeStroke(points, stroke));
           if (!data) continue;
-          pageWork.children.push(inkElement(points, stroke, Number(child(nativeStroke.element, "one:Position")?.attrs.z ?? ++z), nativeStroke.element.attrs.objectID, data));
+          pageWork.children.push(inkElement(points, stroke, undefined, nativeStroke.element.attrs.objectID, data));
         } else {
           pageWork.children.push(inkElement(points, stroke, ++z, undefined, await blobRef(encodeStroke(points, stroke))));
         }
@@ -319,15 +346,18 @@ export async function buildChangeSet(
       }
     }
 
-    // What the board no longer has.
+    // What the board no longer has. Only what the board showed can have been
+    // removed there: ink Spectra could not read, or an object the base board
+    // never held, stays in OneNote whatever the board says.
     if (opened) {
       const kept = new Set([...nodes.map((node) => native(node)).filter(Boolean) as string[], ...claimed]);
       for (const [key, element] of opened.objects) {
         if (element.name === "one:InkDrawing") {
-          if (!strokesNow.has(key)) pageWork.deletes.push(element.attrs.objectID!);
+          if (!strokesNow.has(key) && opened.strokes.has(key) && baseStrokes.has(key)) pageWork.deletes.push(element.attrs.objectID!);
           continue;
         }
         if (!["one:Outline", "one:Image", "one:InsertedFile", "one:MediaFile"].includes(element.name)) continue;
+        if (!baseByKey.has(key)) continue;
         // A node on the notes layer still holds its object.
         if (kept.has(key) || target.nodes.some((node) => native(node) === key)) continue;
         pageWork.deletes.push(element.attrs.objectID!);

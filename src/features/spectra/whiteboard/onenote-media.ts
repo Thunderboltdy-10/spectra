@@ -32,3 +32,12 @@ export function withOnenotePictures(text: string, artifactId: string | undefined
   if (!artifactId || !text.includes("onenote-object:")) return text;
   return text.replace(/\(onenote-object:[a-f0-9]{16}\/([a-f0-9]{64})\)/g, (_match, sha: string) => `(${onenoteMediaUrl(artifactId, sha)})`);
 }
+
+/** A OneNote paragraph's picture, by its stored name, as the board shows it. */
+export function onenotePictureSrc(artifactId: string | undefined) {
+  return (src: string) => {
+    const match = /^onenote-object:([a-f0-9]{16})(?:\/([a-f0-9]{64}))?$/.exec(src);
+    if (!artifactId || !match) return undefined;
+    return match[2] ? onenoteMediaUrl(artifactId, match[2]) : undefined;
+  };
+}

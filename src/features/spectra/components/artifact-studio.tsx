@@ -62,6 +62,8 @@ import {
   RotateCcw,
   Share2,
   Sigma,
+  Baseline,
+  Highlighter as HighlighterIcon,
   Underline as UnderlineIcon,
   X,
   ArrowLeft,
@@ -198,7 +200,7 @@ import { spectraBus } from "../events";
 import { SharedPeopleButton } from "./share/shared-people";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { StudioViewportContext, withStudioViewportReady } from "./studio-viewport-ready";
-import { isDocxExtension, isOfficeExtension, isSyncableNativeFormat, ownerAppFor } from "../../../../shared/native-formats";
+import { isDocxExtension, isOfficeExtension, isOneNoteFormat, isSyncableNativeFormat, ownerAppFor } from "../../../../shared/native-formats";
 import {
   presentationObjectText,
   type PresentationObject,
@@ -5483,6 +5485,7 @@ function ArtifactStudioEditor({
         officeApplication: nativeOfficeDocument
           ? nativeOfficeApplication
           : undefined,
+        ...(isOneNoteFormat(artifact.nativeFormat) ? { syncTarget: "OneNote" } : {}),
         nativeActivity: Boolean(nativeMaterialization),
         nativeConflict: Boolean(nativeConflict),
         conflictParagraphs: allConflictsInPlace ? nativeConflict?.regionIds.length : undefined,
@@ -5504,6 +5507,7 @@ function ArtifactStudioEditor({
         },
       }),
     [
+      artifact.nativeFormat,
       artifact.updatedAt,
       bridge.status?.deviceId,
       dirty,
@@ -6076,6 +6080,9 @@ function ArtifactStudioEditor({
         open={localDraftsArtifactId === artifact._id}
         onOpenChange={(open) => setLocalDraftsArtifactId(open ? artifact._id : null)}
       />
+      {/* On a canvas the notices float over it: a notice arriving mid-stroke
+          must not move the board out from under the pointer. */}
+      <div className="spectra-artifact-notices" data-float={artifact.blueprintKey === "whiteboard" || undefined}>
       {accessBanner && !livePermissionLost ? (
         <div className="shrink-0 border-y border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-5 py-2 text-micro text-[var(--text-secondary)]">
           {accessBanner.text}
@@ -6330,6 +6337,7 @@ function ArtifactStudioEditor({
           </div>
         </DismissibleArtifactNotice>
       ) : null}
+      </div>
       <section
         aria-label="Artifact surface"
         ref={presenceSurfaceRef}
@@ -6747,10 +6755,13 @@ export function RichTextFormatBar({
   inserts = true,
   trailing,
   unavailable,
+  paints = false,
 }: {
   editor: TiptapEditor | null;
   disabled?: boolean;
   label?: string;
+  /** Text colour and highlighter, for text that keeps them (a board's words). */
+  paints?: boolean;
   /** Adds the Text/Heading 1-3 selector. Documents have headings; captions do not. */
   withTextStyle?: boolean;
   /**
@@ -6767,6 +6778,7 @@ export function RichTextFormatBar({
   unavailable?: { labels: readonly string[]; reason: string };
 }) {
   const [linkOpen, setLinkOpen] = useState(false);
+  const [paint, setPaint] = useState<"color" | "highlight" | null>(null);
   const reasonFor = (command: string) =>
     unavailable?.labels.includes(command) ? unavailable.reason : undefined;
   const [linkDraft, setLinkDraft] = useState("https://");
@@ -6841,6 +6853,56 @@ export function RichTextFormatBar({
             >
               <span className="text-caption font-semibold line-through">S</span>
             </ToolbarTextButton>
+          ) : null}
+          {paints ? (
+            <>
+              <ToolbarButton
+                label="Text colour"
+                icon={Baseline}
+                active={paint === "color" || Boolean(editor?.getAttributes("textStyle").color)}
+                onClick={() => setPaint((open) => (open === "color" ? null : "color"))}
+              />
+              <ToolbarButton
+                label="Highlight"
+                icon={HighlighterIcon}
+                active={paint === "highlight" || editor?.isActive("highlight")}
+                onClick={() => setPaint((open) => (open === "highlight" ? null : "highlight"))}
+              />
+              {paint ? (
+                <span className="spectra-rich-text-swatches" role="group" aria-label={paint === "color" ? "Text colours" : "Highlight colours"}>
+                  {(paint === "color" ? TEXT_PAINTS : HIGHLIGHT_PAINTS).map(([value, name]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      title={name}
+                      aria-label={name}
+                      data-paint={paint}
+                      style={{ "--swatch": value } as CSSProperties}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        const chain = editor?.chain().focus();
+                        if (paint === "color") chain?.setColor(value).run();
+                        else chain?.setHighlight({ color: value }).run();
+                        setPaint(null);
+                      }}
+                    />
+                  ))}
+                  <button
+                    type="button"
+                    className="is-clear"
+                    title={paint === "color" ? "Automatic colour" : "No highlight"}
+                    aria-label={paint === "color" ? "Automatic colour" : "No highlight"}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      const chain = editor?.chain().focus();
+                      if (paint === "color") chain?.unsetColor().run();
+                      else chain?.unsetHighlight().run();
+                      setPaint(null);
+                    }}
+                  />
+                </span>
+              ) : null}
+            </>
           ) : null}
           <ToolbarButton
             label="Bullet list"
@@ -7070,6 +7132,25 @@ export function Field({
   );
 }
 
+/** Ink colours that read on paper in light and dark, and OneNote keeps. */
+const TEXT_PAINTS: ReadonlyArray<readonly [string, string]> = [
+  ["#c00000", "Red"],
+  ["#c55a11", "Orange"],
+  ["#548235", "Green"],
+  ["#2e75b5", "Blue"],
+  ["#7030a0", "Purple"],
+  ["#7f7f7f", "Grey"],
+];
+
+/** A highlighter's colours: OneNote's own named ones, so they come back the same. */
+const HIGHLIGHT_PAINTS: ReadonlyArray<readonly [string, string]> = [
+  ["yellow", "Yellow"],
+  ["lime", "Green"],
+  ["aqua", "Turquoise"],
+  ["fuchsia", "Pink"],
+  ["silver", "Grey"],
+];
+
 export function ToolbarButton({
   label,
   icon: Icon,
@@ -7107,6 +7188,8 @@ export function ToolbarButton({
         type="button"
         className={toolbarClass()}
         data-active={active || undefined}
+        // The text keeps its caret and selection while a format is picked.
+        onMouseDown={(event) => event.preventDefault()}
         onClick={execute}
         disabled={disabled || Boolean(reason)}
         aria-label={label}

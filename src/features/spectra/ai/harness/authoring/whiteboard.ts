@@ -55,7 +55,7 @@ export type WhiteboardEditOp =
   | { op: "add_page"; name: string; after?: PageRef; subpage?: boolean }
   | { op: "rename_page"; page: PageRef; name: string }
   | { op: "delete_page"; page: PageRef }
-  | { op: "mark"; node: string; as: InkMark; to?: string; color?: InkColor }
+  | { op: "mark"; node: string; as: InkMark; to?: string; text?: string; color?: InkColor }
   | {
       op: "draw";
       paths: string[];
@@ -68,6 +68,7 @@ export type WhiteboardEditOp =
       label?: string;
     }
   | { op: "update_node"; node: string; text?: string; title?: string; color?: WhiteboardColor; type?: NodeSpec["type"]; shape?: ShapeKind }
+  | { op: "move"; nodes: string[]; near?: string; to?: [number, number]; by?: [number, number]; size?: number | [number, number] }
   | { op: "delete_nodes"; nodes: string[] }
   | { op: "connect"; from: string; to: string; label?: string }
   | { op: "disconnect"; from: string; to: string }
@@ -163,9 +164,22 @@ function assertWritable(board: WhiteboardContent, node: WhiteboardNode, label: s
 }
 
 /** Where something new of this size goes on a page: beside `near`, under a notebook page's last line, or right of a canvas. */
-function placeOnPage(board: WhiteboardContent, pageId: string, skip: Set<string>, near?: WhiteboardNode) {
-  if (near) return { x: Math.round(near.x + near.width + 32), y: Math.round(near.y) };
+function placeOnPage(board: WhiteboardContent, pageId: string, skip: Set<string>, near?: WhiteboardNode, size?: { width: number; height: number }) {
   const others = board.nodes.filter((node) => node.pageId === pageId && !skip.has(node.id) && !node.hidden);
+  if (near) {
+    // Beside it, in clear space: past whatever already sits to its right,
+    // handwritten notes included, so nothing lands on someone's writing.
+    const width = size?.width ?? 220, height = size?.height ?? 120;
+    let x = near.x + near.width + 32;
+    const y = near.y;
+    for (let tries = 0; tries < 40; tries += 1) {
+      const blocking = others.filter((node) => node.id !== near.id &&
+        node.x < x + width + 16 && x - 16 < node.x + node.width && node.y < y + height + 16 && y - 16 < node.y + node.height);
+      if (!blocking.length) break;
+      x = Math.max(...blocking.map((node) => node.x + node.width)) + 32;
+    }
+    return { x: Math.round(x), y: Math.round(y) };
+  }
   if (!others.length) return { x: 80, y: 80 };
   if (isNotebookPage(board, pageId)) {
     const lines = others.filter((node) => node.type !== "drawing");
@@ -483,6 +497,58 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
         board.edges = board.edges.filter((edge) => !doomed.has(edge.from) && !doomed.has(edge.to));
         break;
       }
+      case "move": {
+        // What a person does by dragging: the picked objects travel together,
+        // keeping their places to each other; one alone may also be resized.
+        if (!Array.isArray(op.nodes) || !op.nodes.length) throw new AuthoringError(`${label}: nodes is empty.`);
+        const moving = [...new Map(op.nodes.map((ref) => {
+          const node = resolveNode(board, ref, label);
+          assertWritable(board, node, label);
+          if (node.locked) throw new AuthoringError(`${label}: ${node.id} is locked. Ask before unlocking it.`);
+          return [node.id, node] as const;
+        })).values()];
+        const pageId = moving[0]!.pageId;
+        if (moving.some((node) => node.pageId !== pageId)) throw new AuthoringError(`${label}: move objects on one page at a time.`);
+        const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value);
+        const pair = (value: unknown, name: string) => {
+          if (!Array.isArray(value) || value.length !== 2 || !value.every(finite)) throw new AuthoringError(`${label}: ${name} must be [x, y] in board pixels.`);
+          return value as [number, number];
+        };
+        if (op.size !== undefined) {
+          if (moving.length !== 1) throw new AuthoringError(`${label}: size resizes one object; move the others without it.`);
+          const [width, height] = Array.isArray(op.size) ? pair(op.size, "size") : finite(op.size) ? [op.size, moving[0]!.height * (op.size / moving[0]!.width)] : [NaN, NaN];
+          if (!(width! >= 16 && height! >= 16 && width! <= 6000 && height! <= 6000)) throw new AuthoringError(`${label}: size must be a width, or [width, height], from 16 to 6000.`);
+          moving[0]!.width = Math.round(width!);
+          moving[0]!.height = Math.round(height!);
+        }
+        const left = Math.min(...moving.map((node) => node.x)), top = Math.min(...moving.map((node) => node.y));
+        const span = {
+          width: Math.max(...moving.map((node) => node.x + node.width)) - left,
+          height: Math.max(...moving.map((node) => node.y + node.height)) - top,
+        };
+        const given = [op.near, op.to, op.by].filter((value) => value !== undefined).length;
+        if (given > 1) throw new AuthoringError(`${label}: give one of near, to or by.`);
+        if (!given && op.size === undefined) throw new AuthoringError(`${label}: say where: near a node, to [x, y], or by [dx, dy].`);
+        let dx = 0, dy = 0;
+        if (op.near !== undefined) {
+          const near = resolveNode(board, op.near, label, "near");
+          if (near.pageId !== pageId) throw new AuthoringError(`${label}: near must be on the same page.`);
+          const at = placeOnPage(board, pageId, new Set(moving.map((node) => node.id)), near, span);
+          dx = at.x - left;
+          dy = at.y - top;
+        } else if (op.to !== undefined) {
+          const [x, y] = pair(op.to, "to");
+          dx = x - left;
+          dy = y - top;
+        } else if (op.by !== undefined) {
+          [dx, dy] = pair(op.by, "by");
+        }
+        for (const node of moving) {
+          node.x = Math.round(node.x + dx);
+          node.y = Math.round(node.y + dy);
+        }
+        break;
+      }
       case "connect":
         addEdge(board, op, ids, label);
         break;
@@ -549,17 +615,19 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
         const node = resolveNode(board, op.node, label);
         const target = op.as === "arrow" ? resolveNode(board, op.to ?? "", label, "to") : undefined;
         if (target && target.pageId !== node.pageId) throw new AuthoringError(`${label}: ${node.id} and ${target.id} are on different pages.`);
-        const { tool, lines } = markStrokes(op.as, node, target);
+        // Words inside a printout are marked where they are printed.
+        const words = op.text?.trim() ? printoutWords(node, op.text, label) : undefined;
+        const { tool, lines } = markStrokes(op.as, words ? { ...words, id: `${node.id}:${op.text}` } : node, target);
         const id = addDrawing(board, {
           pageId: node.pageId,
           layerId: writableLayer(board, node.pageId),
           lines,
           tool,
           color: inkColor(op.color, tool, label, tool === "highlighter" ? "yellow" : "red"),
-          width: tool === "highlighter" ? 16 : 2.5,
+          width: tool === "highlighter" ? (words ? Math.max(10, Math.min(28, words.height / Math.max(1, words.rows) * 0.8)) : 16) : 2.5,
         });
         const drawing = board.nodes.find((entry) => entry.id === id);
-        if (drawing) drawing.semanticLabel = truncate(`${op.as === "highlight" ? "Highlight" : `Ink ${op.as}`} on ${whiteboardNodeText(node) || node.id}`, 120);
+        if (drawing) drawing.semanticLabel = truncate(`${op.as === "highlight" ? "Highlight" : `Ink ${op.as}`} on ${words ? `"${op.text!.trim()}"` : whiteboardNodeText(node) || node.id}`, 120);
         used.add(id);
         added.add(id);
         break;
@@ -624,7 +692,7 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
       }
       default:
         throw new AuthoringError(
-          `${label}: unknown operation. Use add_nodes, update_node, delete_nodes, connect, disconnect, relayout, replace, add_page, rename_page, delete_page, mark or draw.`,
+          `${label}: unknown operation. Use add_nodes, update_node, move, delete_nodes, connect, disconnect, relayout, replace, add_page, rename_page, delete_page, mark or draw.`,
         );
     }
   });
@@ -651,7 +719,7 @@ export function applyWhiteboardEdits(content: unknown, ops: WhiteboardEditOp[], 
     for (const node of fresh) {
       const nearId = anchors.get(node.id);
       const anchor = nearId ? board.nodes.find((entry) => entry.id === nearId) : undefined;
-      const at = anchor || !cursor ? placeOnPage(board, page.id, skip, anchor) : cursor;
+      const at = anchor || !cursor ? placeOnPage(board, page.id, skip, anchor, node) : cursor;
       node.x = at.x;
       node.y = at.y;
       skip.delete(node.id);
@@ -704,6 +772,51 @@ export function whiteboardProblems(content: unknown) {
   return problems;
 }
 
+type PrintedLine = { text: string; box: [number, number, number, number] };
+
+function printedLines(node: WhiteboardNode): PrintedLine[] {
+  const lines = record(node.content).printoutLines;
+  return Array.isArray(lines)
+    ? lines.filter((line): line is PrintedLine => typeof line?.text === "string" && Array.isArray(line.box) && line.box.length === 4)
+    : [];
+}
+
+const folded = (value: string) => value.toLowerCase().replace(/[‘’‛`´]/g, "'").replace(/[“”]/g, '"').replace(/[^\p{L}\p{N}']+/gu, " ").trim();
+
+/** Where some words sit in a printout, in board px: one line, part of one, or a run of lines. */
+function printoutWords(node: WhiteboardNode, text: string, label: string) {
+  const lines = printedLines(node);
+  if (!lines.length) throw new AuthoringError(`${label}: text marks words inside a printout or picture with readable words; ${node.id} has none, so mark the whole node.`);
+  // A printout inside a note is placed by its frame in that note.
+  const frame = node.type === "image" ? [0, 0, 1, 1] : record(node.content).printoutFrame;
+  if (!Array.isArray(frame) || frame.length !== 4)
+    throw new AuthoringError(`${label}: the words in ${node.id} can be read but not placed; mark the whole node.`);
+  const [fx, fy, fw, fh] = frame as number[];
+  const wanted = folded(text);
+  const box = (from: number, to: number, start = 0, end = 1) => {
+    const run = lines.slice(from, to + 1);
+    const left = Math.min(...run.map((line) => line.box[0])), right = Math.max(...run.map((line) => line.box[0] + line.box[2]));
+    const top = Math.min(...run.map((line) => line.box[1])), bottom = Math.max(...run.map((line) => line.box[1] + line.box[3]));
+    const x = left + (right - left) * start, width = (right - left) * Math.max(0.02, end - start);
+    return { x: node.x + (fx! + x * fw!) * node.width, y: node.y + (fy! + top * fh!) * node.height,
+      width: width * fw! * node.width, height: (bottom - top) * fh! * node.height, rows: run.length };
+  };
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = folded(lines[index]!.text);
+    const at = line.indexOf(wanted);
+    if (at < 0) continue;
+    // A word or phrase within the line: its share of the line's letters.
+    return wanted.length >= line.length * 0.8 ? box(index, index) : box(index, index, at / line.length, (at + wanted.length) / line.length);
+  }
+  for (let index = 0; index < lines.length; index += 1)
+    for (let end = index + 1; end < Math.min(lines.length, index + 12); end += 1) {
+      const run = folded(lines.slice(index, end + 1).map((line) => line.text).join(" "));
+      if (run.includes(wanted) && folded(lines[index]!.text).split(" ").some((word) => wanted.startsWith(word))) return box(index, end);
+      if (run.length > wanted.length * 2) break;
+    }
+  throw new AuthoringError(`${label}: "${truncate(text, 60)}" is not among the words read in ${node.id}; quote them as the readback shows them.`);
+}
+
 function nodeLine(board: WhiteboardContent, node: WhiteboardNode) {
   const flags = isReadOnly(board, node) ? " read-only" : "";
   if (node.type === "drawing")
@@ -711,10 +824,14 @@ function nodeLine(board: WhiteboardContent, node: WhiteboardNode) {
   if (node.type === "image") {
     const content = record(node.content);
     const name = typeof content.name === "string" ? content.name : node.semanticLabel ?? "picture";
-    return `- ${node.id} (picture${flags}): ${truncate(name, 80)}`;
+    const printed = printedLines(node).map((line) => line.text).join(" / ");
+    return printed
+      ? `- ${node.id} (printout${flags}, words can be marked with mark text): ${truncate(printed, 2_400)}`
+      : `- ${node.id} (picture${flags}): ${truncate(name, 80)}`;
   }
   const value = whiteboardNodeText(node).replace(/\n+/g, " / ");
-  return `- ${node.id} (${node.type}${flags}): ${truncate(value, 160)}`;
+  const printed = printedLines(node).map((line) => line.text).join(" / ");
+  return `- ${node.id} (${node.type}${flags}): ${truncate(value, 160)}${printed ? `; printed in it${record(node.content).printoutFrame ? " (words can be marked with mark text)" : ""}: ${truncate(printed, 2_400)}` : ""}`;
 }
 
 export function whiteboardOutline(content: unknown, max = 4_000) {

@@ -27,7 +27,7 @@ const REFRESH_MS = 20_000;
 const SEARCH_AFTER_MS = 260;
 const FOUND = 8;
 
-type RecentWork = { workId: string; title: string; typeKey: string | null; activityAt: number };
+type RecentWork = { workId: string; title: string; typeKey: string | null; activityAt: number; place?: string };
 
 const presented = (work: RecentWork) => presentWork((work.typeKey && work.typeKey in workTypeMeta ? work.typeKey : "document") as PresentedWorkType, work.title);
 
@@ -198,7 +198,10 @@ export function RailRecentWorks() {
                 className="flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
               >
                 <Icon name={presented(work).glyph} size={15} className="shrink-0" style={{ color: presented(work).color }} />
-                <span className="min-w-0 flex-1 truncate">{work.title}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {work.title}
+                  {work.place ? <span className="text-[var(--text-tertiary)]"> in {work.place}</span> : null}
+                </span>
               </Link>
             </li>
           ))}

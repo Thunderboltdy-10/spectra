@@ -339,16 +339,16 @@ const whiteboard: WorkbarPlan = {
     // Each pen keeps its row as long as it can; the highlighter folds first.
     Draw: [...fold("Highlighter", "Eraser", "Pen")],
     View: [
-      ...hide("fit", "snap", "dots", "panel-outline", "panel-search", "panel-layers"),
+      ...hide("fit", "overview-map", "snap", "dots", "panel-outline", "panel-search", "panel-layers"),
       ...fold("Panels", "Grid"),
       ...more("group:Present"),
     ],
     Object: [
-      ...hide("object-details", "lock", "send-back", "bring-front", "ungroup", "group", "delete", "duplicate"),
+      ...hide("edge-reverse", "edge-label", "lock", "send-back", "bring-front", "ungroup", "group", "delete", "duplicate"),
       ...fold("Arrange", "Order"),
       ...more("group:Lock"),
       ...fold("Edit", "Style"),
-      ...more("group:Details", "group:Order", "group:Arrange"),
+      ...more("group:Layer", "group:Order", "group:Arrange"),
     ],
   },
 };

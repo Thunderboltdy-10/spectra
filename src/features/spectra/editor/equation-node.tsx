@@ -1,6 +1,6 @@
 "use client";
 
-import { Node, mergeAttributes, type Editor } from "@tiptap/core";
+import { InputRule, Node, mergeAttributes, type Editor } from "@tiptap/core";
 import { NodeSelection, Selection } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { useEffect, useMemo, useRef } from "react";
@@ -213,6 +213,23 @@ export const InlineEquation = Node.create({
   addAttributes() { return { latex: { default: "" }, display: { default: "inline", rendered: false }, ommlRef: { default: null, rendered: false }, nativeReadOnly: { default: false } }; },
   parseHTML() { return [{ tag: "span[data-inline-equation]" }]; },
   renderHTML({ HTMLAttributes }) { return ["span", mergeAttributes(HTMLAttributes, { "data-inline-equation": "true" })]; },
+  // Maths is typed the way it is written in Markdown: `$x^2$` becomes the
+  // equation as the closing dollar is typed. A price ("$5 and $6") is left
+  // alone: the opening dollar must touch its maths and not follow a digit.
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /(?:^|[^\$\w])\$([^\s$](?:[^$]*[^\s$])?)\$$/,
+        handler: ({ state, range, match }) => {
+          const latex = match[1] ?? "";
+          if (!latex || /^\d+([.,]\d+)?$/.test(latex)) return null;
+          const whole = match[0];
+          const start = range.from + whole.indexOf("$");
+          state.tr.replaceWith(start, range.to, this.type.create({ latex }));
+        },
+      }),
+    ];
+  },
   addNodeView() {
     return ReactNodeViewRenderer(InlineEquationView, { stopEvent }) as never;
   },

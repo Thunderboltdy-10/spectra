@@ -2813,8 +2813,12 @@ export function SpectraShell({
     if (openedDeepLinkRef.current === routeArtifactId) return;
     if (!overview) return;
     openedDeepLinkRef.current = routeArtifactId;
-    // "Open full" pressed elsewhere arrives here; it opens full on that one press.
-    void requestArtifactOpen(routeArtifactId, "replace", takeFullViewRequest(routeArtifactId) ? "tab" : "split")
+    // "Open full" pressed elsewhere arrives here; it opens full on that one
+    // press. A work already open full in a tab stays full across a reload.
+    const full = takeFullViewRequest(routeArtifactId) ||
+      useSpectraContextStore.getState().openObjects.some((row) =>
+        row.type === "artifact" && row.id === routeArtifactId && row.presentation === "tab");
+    void requestArtifactOpen(routeArtifactId, "replace", full ? "tab" : "split")
       .catch(() => {
         if (
           artifactIdFromSpectraLocation(

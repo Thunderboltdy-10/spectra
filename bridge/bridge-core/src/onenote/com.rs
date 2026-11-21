@@ -6,6 +6,9 @@
 //!   `examples/onenote_typelib.rs` and docs/onenote/spike-results.md run 3).
 //! * One thread owns the COM object. Everything else sends it a job and waits
 //!   with a timeout, so a OneNote that hangs on a dialog never blocks sync.
+//!   While a call has been running past that timeout, new calls are refused
+//!   at once as busy instead of each waiting behind it; one still running
+//!   after `ABANDON_AFTER` is left behind and a fresh COM thread takes over.
 //! * A message filter retries calls OneNote rejects while it is busy, for a
 //!   bounded time, then gives up with `RPC_E_CALL_REJECTED`.
 //! * OneNote is never started just to look: `is_running` checks for the
@@ -14,8 +17,9 @@
 #![allow(non_snake_case, dead_code)]
 
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{implement, interface, IUnknown, BSTR, GUID, HRESULT};
 use windows::Win32::Media::Audio::{CoRegisterMessageFilter, IMessageFilter, IMessageFilter_Impl};
@@ -35,6 +39,9 @@ const XS_2013: i32 = 2;
 const RETRY_FOR_MS: u32 = 8_000;
 /// How long a caller waits for the COM thread before reporting OneNote busy.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// A call slower than this is named in the log: OneNote answers in
+/// milliseconds when nothing else holds it.
+const SLOW_CALL: Duration = Duration::from_secs(5);
 
 #[interface("452AC71A-B655-4967-A208-A4CC39DD7949")]
 unsafe trait IApplication: IDispatch {
@@ -125,8 +132,31 @@ impl Session {
 /// handle is dropped.
 #[derive(Clone)]
 pub struct ComOneNote {
-    jobs: Sender<Job>,
+    worker: Arc<Mutex<Worker>>,
 }
+
+/// One COM thread and what it is running now: when the call began and which
+/// call it is, so "Show logs" can name a call that never came back.
+struct Worker {
+    jobs: Sender<Job>,
+    running: Arc<Mutex<Option<(Instant, &'static str)>>>,
+}
+
+impl Worker {
+    fn spawn() -> (Self, JoinHandle<()>) {
+        let (jobs, receiver) = mpsc::channel::<Job>();
+        let handle = std::thread::Builder::new()
+            .name("onenote-com".into())
+            .spawn(move || run(receiver))
+            .expect("spawn OneNote COM thread");
+        (Self { jobs, running: Arc::default() }, handle)
+    }
+}
+
+/// A call still running after this is given up on: its thread is left to
+/// finish on its own and the next call starts a fresh connection, so one
+/// call OneNote never answers does not stop sync until the Bridge restarts.
+pub const ABANDON_AFTER: Duration = Duration::from_secs(180);
 
 pub struct ComThread {
     handle: Option<JoinHandle<()>>,
@@ -141,28 +171,48 @@ impl Drop for ComThread {
 
 impl ComOneNote {
     pub fn start() -> (Self, ComThread) {
-        let (jobs, receiver) = mpsc::channel::<Job>();
-        let handle = std::thread::Builder::new()
-            .name("onenote-com".into())
-            .spawn(move || run(receiver))
-            .expect("spawn OneNote COM thread");
-        (Self { jobs }, ComThread { handle: Some(handle) })
+        let (worker, handle) = Worker::spawn();
+        (Self { worker: Arc::new(Mutex::new(worker)) }, ComThread { handle: Some(handle) })
     }
 
     /// Start OneNote in the background if it is closed. Only for things a
     /// person asked for; polling never calls this.
     pub fn launch(&self) -> Result<(), OneNoteError> {
-        self.exec(|session| session.connect(true).map(|_| ()))
+        self.exec("Connect", |session| session.connect(true).map(|_| ()))
     }
 
-    fn exec<T: Send + 'static>(&self, job: impl FnOnce(&mut Session) -> Result<T, OneNoteError> + Send + 'static) -> Result<T, OneNoteError> {
+    fn exec<T: Send + 'static>(
+        &self,
+        what: &'static str,
+        job: impl FnOnce(&mut Session) -> Result<T, OneNoteError> + Send + 'static,
+    ) -> Result<T, OneNoteError> {
+        let (jobs, running) = {
+            let mut worker = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let stuck = *worker.running.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((since, call)) = stuck {
+                if since.elapsed() >= ABANDON_AFTER {
+                    eprintln!("[onenote] {call} did not return in {}s; reconnecting to OneNote", since.elapsed().as_secs());
+                    let (fresh, _handle) = Worker::spawn();
+                    *worker = fresh;
+                } else if since.elapsed() >= CALL_TIMEOUT {
+                    return Err(OneNoteError::Busy(format!("an earlier call ({call}) has not returned")));
+                }
+            }
+            (worker.jobs.clone(), worker.running.clone())
+        };
         let (reply, answer) = mpsc::channel();
-        self.jobs
-            .send(Box::new(move |session| {
-                let _ = reply.send(job(session));
-            }))
-            .map_err(|_| OneNoteError::Unavailable("OneNote connection stopped".into()))?;
-        answer.recv_timeout(CALL_TIMEOUT).unwrap_or(Err(OneNoteError::Busy("timeout".into())))
+        jobs.send(Box::new(move |session| {
+            let began = Instant::now();
+            *running.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((began, what));
+            let result = job(session);
+            *running.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+            if began.elapsed() >= SLOW_CALL {
+                eprintln!("[onenote] {what} took {}ms", began.elapsed().as_millis());
+            }
+            let _ = reply.send(result);
+        }))
+        .map_err(|_| OneNoteError::Unavailable("OneNote connection stopped".into()))?;
+        answer.recv_timeout(CALL_TIMEOUT).unwrap_or(Err(OneNoteError::Busy(format!("{what} timed out"))))
     }
 }
 
@@ -175,13 +225,36 @@ fn run(receiver: Receiver<Job>) {
         let _ = CoRegisterMessageFilter(&filter, None);
     }
     let mut session = Session { app: None };
-    while let Ok(job) = receiver.recv() {
-        job(&mut session);
+    // A single-threaded apartment must keep its message queue moving. OneNote
+    // sends messages to every COM window while it works; one this thread
+    // leaves unread holds OneNote, and the next call waits a minute or more.
+    loop {
+        match receiver.recv_timeout(PUMP_EVERY) {
+            Ok(job) => job(&mut session),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        pump_messages();
     }
     session.app = None;
     unsafe {
         let _ = CoRegisterMessageFilter(None::<&IMessageFilter>, None);
         CoUninitialize();
+    }
+}
+
+/// How often the idle COM thread reads its message queue.
+const PUMP_EVERY: Duration = Duration::from_millis(15);
+
+fn pump_messages() {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE};
+    let mut message = MSG::default();
+    // SAFETY: plain Win32 message loop on this thread's own queue.
+    unsafe {
+        while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
     }
 }
 
@@ -242,7 +315,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn hierarchy(&self, start: &str, scope: Scope) -> Result<String, OneNoteError> {
         let start = start.to_string();
-        self.exec(move |session| {
+        self.exec("GetHierarchy", move |session| {
             let (start, mut out) = (wide(&start), BSTR::new());
             session.call(|app| unsafe { app.GetHierarchy(raw(&start), scope as i32, &mut out, XS_2013) })?;
             Ok(out.to_string())
@@ -251,7 +324,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn page_content(&self, page_id: &str, info: PageInfo) -> Result<String, OneNoteError> {
         let page = page_id.to_string();
-        self.exec(move |session| {
+        self.exec("GetPageContent", move |session| {
             let (page, mut out) = (wide(&page), BSTR::new());
             session.call(|app| unsafe { app.GetPageContent(raw(&page), &mut out, info as i32, XS_2013) })?;
             Ok(out.to_string())
@@ -260,7 +333,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn binary(&self, page_id: &str, callback_id: &str) -> Result<String, OneNoteError> {
         let (page, callback) = (page_id.to_string(), callback_id.to_string());
-        self.exec(move |session| {
+        self.exec("GetBinaryPageContent", move |session| {
             let (page, callback, mut out) = (wide(&page), wide(&callback), BSTR::new());
             session.call(|app| unsafe { app.GetBinaryPageContent(raw(&page), raw(&callback), &mut out) })?;
             Ok(out.to_string())
@@ -269,7 +342,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn update_page(&self, xml: &str, expected_last_modified: Option<f64>) -> Result<(), OneNoteError> {
         let xml = xml.to_string();
-        self.exec(move |session| {
+        self.exec("UpdatePageContent", move |session| {
             let xml = wide(&xml);
             session.call(|app| unsafe { app.UpdatePageContent(raw(&xml), expected_last_modified.unwrap_or(0.0), XS_2013, 0) })
         })
@@ -277,7 +350,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn delete_page_object(&self, page_id: &str, object_id: &str, expected_last_modified: Option<f64>) -> Result<(), OneNoteError> {
         let (page, object) = (page_id.to_string(), object_id.to_string());
-        self.exec(move |session| {
+        self.exec("DeletePageContent", move |session| {
             let (page, object) = (wide(&page), wide(&object));
             session.call(|app| unsafe { app.DeletePageContent(raw(&page), raw(&object), expected_last_modified.unwrap_or(0.0), 0) })
         })
@@ -285,7 +358,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn create_page(&self, section_id: &str) -> Result<String, OneNoteError> {
         let section = section_id.to_string();
-        self.exec(move |session| {
+        self.exec("CreateNewPage", move |session| {
             let (section, mut out) = (wide(&section), BSTR::new());
             // npsBlankPageWithTitle = 1
             session.call(|app| unsafe { app.CreateNewPage(raw(&section), &mut out, 1) })?;
@@ -295,7 +368,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn update_hierarchy(&self, xml: &str) -> Result<(), OneNoteError> {
         let xml = xml.to_string();
-        self.exec(move |session| {
+        self.exec("UpdateHierarchy", move |session| {
             let xml = wide(&xml);
             session.call(|app| unsafe { app.UpdateHierarchy(raw(&xml), XS_2013) })
         })
@@ -303,7 +376,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn open_hierarchy(&self, path: &str, relative_to: &str, create: CreateKind) -> Result<String, OneNoteError> {
         let (path, relative_to) = (path.to_string(), relative_to.to_string());
-        self.exec(move |session| {
+        self.exec("OpenHierarchy", move |session| {
             let (path, relative_to, mut out) = (wide(&path), wide(&relative_to), BSTR::new());
             session.call(|app| unsafe { app.OpenHierarchy(raw(&path), raw(&relative_to), &mut out, create as i32) })?;
             Ok(out.to_string())
@@ -313,7 +386,7 @@ impl super::OneNoteApi for ComOneNote {
     fn delete_hierarchy(&self, id: &str, expected_last_modified: Option<f64>) -> Result<(), OneNoteError> {
         let id = id.to_string();
         // Never permanently: deleted pages go to OneNote's recycle bin.
-        self.exec(move |session| {
+        self.exec("DeleteHierarchy", move |session| {
             let id = wide(&id);
             session.call(|app| unsafe { app.DeleteHierarchy(raw(&id), expected_last_modified.unwrap_or(0.0), 0) })
         })
@@ -321,7 +394,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn sync_hierarchy(&self, id: &str) -> Result<(), OneNoteError> {
         let id = id.to_string();
-        self.exec(move |session| {
+        self.exec("SyncHierarchy", move |session| {
             let id = wide(&id);
             session.call(|app| unsafe { app.SyncHierarchy(raw(&id)) })
         })
@@ -329,7 +402,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn navigate_to(&self, id: &str) -> Result<(), OneNoteError> {
         let id = id.to_string();
-        self.exec(move |session| {
+        self.exec("NavigateTo", move |session| {
             let (id, object) = (wide(&id), BSTR::new());
             session.call(|app| unsafe { app.NavigateTo(raw(&id), raw(&object), 0) })
         })
@@ -337,7 +410,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn navigate_to_url(&self, url: &str) -> Result<(), OneNoteError> {
         let url = url.to_string();
-        self.exec(move |session| {
+        self.exec("NavigateToUrl", move |session| {
             let url = wide(&url);
             session.call(|app| unsafe { app.NavigateToUrl(raw(&url), 0) })
         })
@@ -345,7 +418,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn publish(&self, id: &str, path: &str, format: super::PublishFormat) -> Result<(), OneNoteError> {
         let (id, path) = (id.to_string(), path.to_string());
-        self.exec(move |session| {
+        self.exec("Publish", move |session| {
             let (id, path, exporter) = (wide(&id), wide(&path), BSTR::new());
             session.call(|app| unsafe { app.Publish(raw(&id), raw(&path), format as i32, raw(&exporter)) })
         })
@@ -353,7 +426,7 @@ impl super::OneNoteApi for ComOneNote {
 
     fn hyperlink(&self, id: &str) -> Result<String, OneNoteError> {
         let id = id.to_string();
-        self.exec(move |session| {
+        self.exec("GetHyperlinkToObject", move |session| {
             let (id, object, mut out) = (wide(&id), BSTR::new(), BSTR::new());
             session.call(|app| unsafe { app.GetHyperlinkToObject(raw(&id), raw(&object), &mut out) })?;
             Ok(out.to_string())

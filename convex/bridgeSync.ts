@@ -39,11 +39,9 @@ import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWri
 import { platformStopped } from "./platformControls";
 import { deleteReplica, patchReplica, readProjectionBase } from "./replicaProjectionBase";
 import { carriesNativePayload, isOneNoteFormat, isSyncableNativeFormat } from "../shared/native-formats";
+import { filenameFromRelativePath } from "../shared/native-filename";
 
-/** A OneNote page family travels as "Section/Title.onepage"; people see its title. */
-function displayName(name: string, nativeFormat: string) {
-  return isOneNoteFormat(nativeFormat) ? name.replace(/\.onepage$/i, "") : name;
-}
+const displayName = (name: string, nativeFormat: string) => filenameFromRelativePath(name, nativeFormat);
 
 type WriteCompletionState = "pending" | "verified" | "failed" | "conflicted";
 
@@ -1271,6 +1269,8 @@ async function discoverResourceForMount(
 
 /** How soon the same work may ask its computer to read it again. */
 const EXPORT_REQUEST_REPEAT_MS = 30_000;
+/** How soon a visit may ask again for a page Spectra already has. */
+const EXPORT_REFRESH_REPEAT_MS = 120_000;
 
 /**
  * Someone opened a OneNote page Spectra has listed but never read. Asks the
@@ -1279,7 +1279,10 @@ const EXPORT_REQUEST_REPEAT_MS = 30_000;
  * row each; their content travels only once someone wants it.
  */
 export const requestExport = mutation({
-  args: { workId: v.id("spectraArtifacts") },
+  // `refresh`: someone opened a page Spectra already has. OneNote does not
+  // date every change (another add-in's edits keep the page's time), so the
+  // computer reads the page again rather than trusting the time.
+  args: { workId: v.id("spectraArtifacts"), refresh: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
@@ -1291,12 +1294,13 @@ export const requestExport = mutation({
     const now = Date.now();
     let requested = 0;
     for (const local of locals) {
-      if (!isOneNoteFormat(local.nativeFormat) || local.payloadRef || local.state === "unavailable" || !local.deviceId) continue;
+      if (!isOneNoteFormat(local.nativeFormat) || (local.payloadRef && !args.refresh) || local.state === "unavailable" || !local.deviceId) continue;
       if (local.exportRequestedAt && now - local.exportRequestedAt < EXPORT_REQUEST_REPEAT_MS) {
         requested += 1;
         continue;
       }
-      await ctx.db.patch(local._id, { exportRequestedAt: now });
+      if (args.refresh && local.payloadRef && local.exportRefreshedAt && now - local.exportRefreshedAt < EXPORT_REFRESH_REPEAT_MS) continue;
+      await ctx.db.patch(local._id, { exportRequestedAt: now, ...(local.payloadRef ? { exportRefreshedAt: now } : {}) });
       requested += 1;
     }
     return { requested: requested > 0 };
@@ -1316,7 +1320,8 @@ export const claimExports = mutation({
     const exports: Array<{ replicaId: Id<"workReplicas">; grantId: string; localResourceId: string; relativePath: string }> = [];
     for (const replica of waiting) {
       await ctx.db.patch(replica._id, { exportRequestedAt: undefined });
-      if (!replica.mountId || !replica.localResourceId || !replica.relativePath || replica.payloadRef) continue;
+      // A page Spectra already has is asked for again only by a visit (requestExport's `refresh`).
+      if (!replica.mountId || !replica.localResourceId || !replica.relativePath) continue;
       const key = String(replica.mountId);
       if (!mounts.has(key)) mounts.set(key, await ctx.db.get(replica.mountId));
       const mount = mounts.get(key);

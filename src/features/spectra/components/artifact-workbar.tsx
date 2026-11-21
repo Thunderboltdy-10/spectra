@@ -219,6 +219,8 @@ export function ArtifactWorkbar({
   // Pixels the last plan overran by on screen (a font that rendered wider than
   // measured); the next plan leaves that much more room.
   const [overrun, setOverrun] = useState(0);
+  /** The plan last computed, to tell a bar laid out to it from one still catching up. */
+  const plannedRef = useRef<string | undefined>(undefined);
   const [dragging, setDragging] = useState<{ kind: "command" | "group"; id: string } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const commandsHostRef = useRef<HTMLDivElement>(null);
@@ -419,6 +421,7 @@ export function ArtifactWorkbar({
           moreAlways,
         },
       });
+      plannedRef.current = layoutKey(next);
       setCollapse((current) => (layoutKey(current) === layoutKey(next) ? current : next));
     };
     recompute();
@@ -447,7 +450,9 @@ export function ArtifactWorkbar({
   // runs past the edge, plan again with that much less room.
   useLayoutEffect(() => {
     const host = commandsHostRef.current;
-    if (!host || customizing) return;
+    // Only a bar laid out to the plan says whether the plan fits: the first
+    // frame shows every command inline, which always runs past the edge.
+    if (!host || customizing || layoutKey(collapse) !== plannedRef.current) return;
     const shown = [...host.children].filter((child) => !child.classList.contains("spectra-workbar-measure"));
     const right = Math.max(...shown.map((child) => child.getBoundingClientRect().right));
     const over = Math.ceil(right - host.getBoundingClientRect().right);

@@ -74,7 +74,7 @@ describe("Settings application accessibility contract", () => {
       ai?: { permissionFullControl?: boolean; permissionAllow?: string[]; permissionDeny?: string[] };
     } | null;
     expect(stored?.ai).toMatchObject({ permissionFullControl: true, permissionDeny: [] });
-    expect(stored?.ai?.permissionAllow).toHaveLength(7);
+    expect(stored?.ai?.permissionAllow).toHaveLength(8);
     expect(screen.getByRole("combobox", { name: "Sharing changes" }).textContent).toContain("Always allow");
   });
 

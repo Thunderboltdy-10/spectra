@@ -75,7 +75,11 @@ function inlinesToMarkdown(content: readonly RichInline[]): string {
       output += pendingSpace + leading;
       pendingSpace = "";
       openTo(marks);
-      output += escapeText(core, dollars);
+      const css = [
+        inline.style?.color ? `color:${inline.style.color}` : "",
+        inline.style?.highlight ? `background-color:${inline.style.highlight}` : "",
+      ].filter(Boolean).join(";");
+      output += css ? `<span style="${css}">${escapeText(core, dollars)}</span>` : escapeText(core, dollars);
       pendingSpace = trailing;
       continue;
     }
@@ -151,6 +155,8 @@ function tableCell(content: readonly RichInline[]) {
 function blockToMarkdown(block: RichBlock): string {
   switch (block.type) {
     case "paragraph":
+      // A picture on a line of its own is the same picture read back as a block.
+      if (block.content.length === 1 && block.content[0]!.type === "image") return inlinesToMarkdown(block.content);
       return guardLineStarts(inlinesToMarkdown(block.content));
     case "heading":
       return `${"#".repeat(block.level)} ${inlinesToMarkdown(block.content.map((inline) => (inline.type === "break" ? { type: "text", text: " " } : inline)))}`.trimEnd();

@@ -4,6 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useArtifactNativeSync } from "../components/artifact-native-sync";
 import { spectraBus } from "../events";
 
+// Opening a OneNote page asks its computer for a fresh read; these works are Office files.
+vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => undefined) }));
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();

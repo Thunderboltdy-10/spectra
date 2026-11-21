@@ -113,7 +113,10 @@ impl BlobCache {
     }
 }
 
-const VOLATILE_ATTRIBUTES: &[&str] = &["selected", "isCurrentlyViewed", "isUnread"];
+/// `pathCache` names a temporary copy of an attached file or printout that
+/// OneNote makes afresh on every read: kept, no two reads of a page with a
+/// printout would match and every save would look like an edit in OneNote.
+const VOLATILE_ATTRIBUTES: &[&str] = &["selected", "isCurrentlyViewed", "isUnread", "pathCache"];
 
 fn blob_kind(parent: &str) -> &'static str {
     match parent {
@@ -223,7 +226,13 @@ impl Resolver<'_> {
                 let fetched = match self.cache.by_callback(&callback) {
                     Some(sha) => Ok(sha),
                     None => {
-                        let read = self.api.binary(self.page_id, &callback).and_then(decode);
+                        // A page read whole already carries it: the same bytes as
+                        // the callback answers, without a call per stroke.
+                        let prefetched = self.inline.as_ref().and_then(|found| key.as_deref().and_then(|key| found.get(key))).cloned();
+                        let read = match prefetched.map(decode) {
+                            Some(Ok(data)) => Ok(data),
+                            _ => self.api.binary(self.page_id, &callback).and_then(decode),
+                        };
                         // Refused: the inline read may still carry it (printouts do).
                         let read = match read {
                             Err(error) if kind != "ink" => match key.as_deref().and_then(|key| self.inline_data(key)) {
@@ -278,8 +287,15 @@ fn collect_inline(element: &Element, parent_id: Option<&str>, found: &mut BTreeM
 /// Read one page and make it canonical. Transient OneNote states (busy,
 /// closed) surface as errors; a missing binary only marks the page incomplete.
 pub fn export_page(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) -> Result<ExportedPage, OneNoteError> {
+    export_page_fetching(api, page_id, cache, true)
+}
+
+/// `fetch`: render the page once to make OneNote download pictures it keeps
+/// in the cloud. That can take minutes on a page of printouts, so only for a
+/// page someone is waiting to see.
+pub fn export_page_fetching(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache, fetch: bool) -> Result<ExportedPage, OneNoteError> {
     let exported = export_page_once(api, page_id, cache)?;
-    if exported.complete || !exported.xml.contains(r#"code="not-downloaded""#) || !fetch_missing(api, page_id) {
+    if exported.complete || !fetch || !exported.xml.contains(r#"code="not-downloaded""#) || !fetch_missing(api, page_id) {
         return Ok(exported);
     }
     export_page_once(api, page_id, cache)
@@ -311,6 +327,9 @@ fn fetch_missing(api: &dyn OneNoteApi, page_id: &str) -> bool {
     fetched
 }
 
+/// Binaries not cached above which a page is read once with them inline.
+const INLINE_READ_FROM: usize = 16;
+
 fn export_page_once(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) -> Result<ExportedPage, OneNoteError> {
     let source = api.page_content(page_id, PageInfo::Basic)?;
     let mut page = xml::parse(&source).map_err(|error| OneNoteError::Unavailable(error.0))?;
@@ -323,6 +342,17 @@ fn export_page_once(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) 
         }
     });
     let mut resolver = Resolver { api, page_id, cache, blobs: BTreeMap::new(), complete: true, inline: None };
+    // Many binaries not seen yet (a page of handwriting has one per stroke):
+    // one read with them inline takes seconds where a call each takes minutes.
+    let mut uncached = 0;
+    page.walk(&mut |element| {
+        if element.is_one("CallbackID") && resolver.cache.by_callback(element.attr("callbackID").unwrap_or_default()).is_none() {
+            uncached += 1;
+        }
+    });
+    if uncached > INLINE_READ_FROM {
+        resolver.inline_data("");
+    }
     resolver.resolve(&mut page);
     let (blobs, complete) = (resolver.blobs.into_values().collect(), resolver.complete);
     Ok(ExportedPage {

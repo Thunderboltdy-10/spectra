@@ -1268,6 +1268,7 @@ export async function executeOperation(
     );
     const nativeFormat = (artifact.nativeFormat ?? localNative?.nativeFormat)?.toLowerCase();
     const officeKind = linkedOfficeKind(nativeFormat);
+    let contentBefore: unknown;
     const mutationResult = await applyAiArtifactMutation({
       artifactId: input.artifactId,
       runId,
@@ -1287,7 +1288,7 @@ export async function executeOperation(
             });
           }
         : undefined,
-      resolveDesired: (current) => ({
+      resolveDesired: (current) => (contentBefore = current.content, {
         title: input.title ?? current.title,
         ...(input.summary !== null ? { summary: input.summary } : current.summary ? { summary: current.summary } : {}),
         tags: input.tags ?? current.tags,
@@ -1304,7 +1305,11 @@ export async function executeOperation(
     if (officeKind && (onDevice || localNative) && mutationResult.changedRegionIds?.some(isNativeContentRegion))
       output.desktopFile = "pending";
     if (performance) await context.onUiEvent?.({ key: "artifact_performance", payload: { performance, committedAt: Date.now() } });
-    const changedPaths =
+    // A board says which objects it changed, one by one, so the board can
+    // light and follow exactly those rather than everything on it.
+    const boardPaths = input.blueprintKey === "whiteboard" && input.content !== null
+      ? whiteboardChangedNodePaths(contentBefore, input.content) : undefined;
+    const changedPaths = boardPaths?.length ? boardPaths :
       input.content !== null
         ? materializeAiChangedPaths(
             regionPaths(input.blueprintKey, input.content, mutationResult.changedRegionIds ?? []) ?? ["/"],
@@ -1381,4 +1386,18 @@ export async function executeOperation(
     console.error("spectra.operation.receipt", { operationId, error: error instanceof Error ? error.message : String(error) });
   });
   return { affected, output };
+}
+
+/** `/nodes/<id>` for each board object added or changed, or undefined when it can't tell. */
+function whiteboardChangedNodePaths(before: unknown, after: unknown): string[] | undefined {
+  const nodesOf = (value: unknown) => {
+    const nodes = (value as { nodes?: unknown } | null)?.nodes;
+    return Array.isArray(nodes) ? (nodes as Array<{ id?: unknown }>) : undefined;
+  };
+  const was = nodesOf(before), now = nodesOf(after);
+  if (!was || !now) return undefined;
+  const earlier = new Map(was.flatMap((node) => (typeof node.id === "string" ? [[node.id, JSON.stringify(node)] as const] : [])));
+  const paths = now.flatMap((node) =>
+    typeof node.id === "string" && earlier.get(node.id) !== JSON.stringify(node) ? [`/nodes/${node.id}`] : []);
+  return paths.length && paths.length <= 64 ? paths : undefined;
 }

@@ -33,7 +33,9 @@ export function LivePulseMount() {
 
   useEffect(() => {
     if (!pulse) return;
-    setRunLive(pulse.live.length > 0);
+    // Only a run that is working rewrites work; one waiting for the person
+    // (an approval, a choice) can wait for hours and must not hold pages still.
+    setRunLive(pulse.live.some((entry) => /:(queued|running)$/.test(entry)));
     const before = seen.current;
     seen.current = pulse;
     if (!before) return;

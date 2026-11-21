@@ -26,6 +26,57 @@ const waterCycle = {
 };
 
 describe("whiteboard authoring", () => {
+  it("puts a node added near another in clear space, past the writing beside it", () => {
+    const ids = sequentialIdFactory();
+    const start = whiteboardFromSpec({ nodes: [{ key: "poem", type: "text", text: "The poem" }, { key: "margin", type: "note", text: "Already here" }] }, ids);
+    const poem = start.nodes.find((node) => node.id === "poem")!;
+    const margin = start.nodes.find((node) => node.id === "margin")!;
+    Object.assign(poem, { x: 0, y: 0, width: 400, height: 600 });
+    Object.assign(margin, { x: 440, y: 20, width: 220, height: 160 });
+    const board = applyWhiteboardEdits(start, [{ op: "add_nodes", near: "poem", nodes: [{ key: "added", type: "note", text: "On time and stillness" }] }], ids);
+    const added = board.nodes.find((node) => node.id === "added")!;
+    expect(added.y).toBe(0);
+    expect(added.x).toBeGreaterThanOrEqual(margin.x + margin.width + 32);
+  });
+
+  it("moves objects together the way a drag does, and resizes one", () => {
+    const ids = sequentialIdFactory();
+    const start = whiteboardFromSpec({ nodes: [{ key: "a", type: "note", text: "A" }, { key: "b", type: "note", text: "B" }, { key: "c", type: "note", text: "C" }] }, ids);
+    const [a, b, c] = ["a", "b", "c"].map((id) => start.nodes.find((node) => node.id === id)!);
+    Object.assign(a!, { x: 0, y: 0, width: 200, height: 100 });
+    Object.assign(b!, { x: 300, y: 50, width: 200, height: 100 });
+    Object.assign(c!, { x: 0, y: 400, width: 200, height: 100 });
+    const by = applyWhiteboardEdits(start, [{ op: "move", nodes: ["a", "b"], by: [40, 10] }], ids);
+    expect(by.nodes.find((node) => node.id === "a")).toMatchObject({ x: 40, y: 10 });
+    expect(by.nodes.find((node) => node.id === "b")).toMatchObject({ x: 340, y: 60 });
+    const to = applyWhiteboardEdits(start, [{ op: "move", nodes: ["a", "b"], to: [1000, 1000] }], ids);
+    expect(to.nodes.find((node) => node.id === "b")).toMatchObject({ x: 1300, y: 1050 });
+    const near = applyWhiteboardEdits(start, [{ op: "move", nodes: ["c"], near: "b", size: 300 }], ids);
+    const moved = near.nodes.find((node) => node.id === "c")!;
+    expect(moved).toMatchObject({ width: 300, height: 150, y: 50 });
+    expect(moved.x).toBeGreaterThanOrEqual(500 + 32);
+    expect(() => applyWhiteboardEdits(start, [{ op: "move", nodes: ["a"] }], ids)).toThrow(/say where/);
+    expect(() => applyWhiteboardEdits(start, [{ op: "move", nodes: ["a"], to: [1, 2], by: [1, 1] }], ids)).toThrow(/one of/);
+  });
+
+  it("reads a printout's words and marks one printed line where it is", () => {
+    const ids = sequentialIdFactory();
+    const start = whiteboardFromSpec({ nodes: [{ key: "sheet", type: "text", text: "Printout" }] }, ids);
+    const sheet = start.nodes[0]!;
+    Object.assign(sheet, { x: 100, y: 200, width: 400, height: 1000, content: {
+      text: "", printoutFrame: [0, 0, 1, 0.5],
+      printoutLines: [{ text: "First line here", box: [0.1, 0.1, 0.5, 0.05] }, { text: "There’s enough time", box: [0.1, 0.2, 0.4, 0.05] }],
+    } });
+    expect(whiteboardOutline(start)).toContain("There’s enough time");
+    const board = applyWhiteboardEdits(start, [{ op: "mark", node: "sheet", as: "highlight", text: "There's enough time" }], ids);
+    const ink = board.nodes.find((node) => node.type === "drawing")!;
+    // The line sits 20% down the printout, which fills the top half of the note.
+    expect(ink.y).toBeGreaterThan(200 + 0.2 * 500 - 30);
+    expect(ink.y + ink.height).toBeLessThan(200 + 0.25 * 500 + 30);
+    expect(ink.x).toBeGreaterThanOrEqual(100 + 0.1 * 400 - 20);
+    expect(() => applyWhiteboardEdits(start, [{ op: "mark", node: "sheet", as: "circle", text: "not printed" }], ids)).toThrow(AuthoringError);
+  });
+
   it("lays a cycle out as a ring with no overlaps", () => {
     const board = whiteboardFromSpec(waterCycle, sequentialIdFactory());
     expect(board.nodes.map((node) => node.id)).toEqual(["evaporation", "condensation", "precipitation", "collection"]);

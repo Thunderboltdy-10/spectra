@@ -2284,7 +2284,7 @@ export function ConversationSurface({
                     steps: active ? liveExchange.steps : liveExchange.steps.map((step) => (step.status === "running" ? { ...step, status: "done" as const } : step)),
                     answers: liveExchange.answers,
                     active,
-                    startedAt: liveExchange.startedAt as number | undefined,
+                    startedAt: liveExchange.startedAt + (liveExchange.waitedMs ?? 0),
                     endedAt: active ? undefined : message.createdAt,
                   };
                 }
@@ -2676,7 +2676,10 @@ export function ConversationSurface({
                         liveExchange.status === "stopped"
                       }
                       persistKey={liveExchange.runId ?? liveExchange.id}
-                      startedAt={liveExchange.startedAt}
+                      // Time waiting for the person is not work: an approval left for
+                      // hours still reads as the seconds Spectra worked.
+                      startedAt={liveExchange.startedAt + (liveExchange.waitedMs ?? 0)}
+                      endedAt={liveExchange.status === "waiting" ? liveExchange.waitingSince : undefined}
                       renderText={(text, last) => (
                         <LiveContentReveal
                           content={text}

@@ -2732,6 +2732,8 @@ export default defineSchema({
     // Someone opened a work whose native content was never read (a OneNote
     // page family discovered without a payload): the Bridge reads it next.
     exportRequestedAt: v.optional(v.number()),
+    // A visit asked for a page Spectra already has (`requestExport` refresh).
+    exportRefreshedAt: v.optional(v.number()),
     nativeObservationId: v.optional(v.id("syncOperations")),
     updatedAt: v.number(),
   })

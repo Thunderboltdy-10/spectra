@@ -182,6 +182,37 @@ body {
   border-radius: var(--control-radius) !important;
 }
 
+/* Notices sit in the studio's column, except on a canvas: there they float at
+   its foot, so one arriving mid-stroke never moves the board under the pen. */
+.spectra-artifact-notices {
+  display: contents;
+}
+
+.spectra-artifact-notices[data-float] {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(560px, calc(100% - 32px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.spectra-artifact-notices[data-float]:empty {
+  display: none;
+}
+
+.spectra-artifact-notices[data-float] > * {
+  pointer-events: auto;
+  border-width: 1px !important;
+  border-style: solid;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-lg);
+}
+
 .spectra-artifact-studio[data-blueprint="planner_task"]
   .spectra-planner-description
   > div[role="toolbar"] {
@@ -1018,7 +1049,8 @@ body {
   vector-effect: non-scaling-stroke;
 }
 
-.whiteboard-edges circle {
+.whiteboard-edges circle,
+.whiteboard-edges .whiteboard-edge-arrow {
   fill: #69716c;
 }
 
@@ -1029,6 +1061,28 @@ body {
   stroke: #fbfbf8;
   stroke-width: 4px;
   text-anchor: middle;
+}
+
+/* A connector's words are typed on the line, at the size they will read. */
+.whiteboard-edge-label-input {
+  position: absolute;
+  z-index: 2147483000;
+  width: 180px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--brand-primary);
+  border-radius: 999px;
+  background: var(--card-paper);
+  box-shadow: 0 6px 18px color-mix(in oklab, var(--text-primary) 14%, transparent);
+  color: var(--text-primary);
+  font: 500 12px/1 var(--font-sans);
+  text-align: center;
+  transform: translate(-50%, -50%) scale(calc(1 / var(--board-zoom, 1)));
+  outline: none;
+}
+
+.whiteboard-edge-label-input::placeholder {
+  color: var(--text-tertiary);
 }
 
 .whiteboard-node {
@@ -1049,8 +1103,10 @@ body {
 }
 
 /* A selected object comes forward so its handles can be reached; a picture
-   stays in its place, or a printout chosen would hide the ink written on it. */
-.whiteboard-node[data-selected="true"]:not([data-type="image"]) {
+   stays in its place, or a printout chosen would hide the ink written on it.
+   So does a OneNote outline holding a picture: the ink on that picture stays
+   on top while its words are typed in. */
+.whiteboard-node[data-selected="true"]:not([data-type="image"]):not([data-native]:has(.whiteboard-node-text img, .field-image-missing)) {
   z-index: 1000 !important;
 }
 
@@ -1207,10 +1263,20 @@ body {
   pointer-events: none;
 }
 
+/* A OneNote outline's box is where its words start, with no inset: OneNote
+   measures it to the text, so the words sit flush and are never cut off when
+   Spectra's type runs a little taller than OneNote's. */
+.whiteboard-node[data-native][data-type="text"] .whiteboard-node-text {
+  --prose-leading: 1.22;
+  padding: 0 2px;
+  overflow: visible;
+}
+
 /* Text has no frame of its own; the board draws one where it would be lost:
-   always while it is empty, on hover once it has words. */
+   always while it is empty (not an empty OneNote outline, which OneNote does
+   not show either), on hover once it has words. */
 .whiteboard-canvas:not([data-compact]) .whiteboard-node[data-type="text"]:not([data-selected]):hover,
-.whiteboard-node[data-type="text"]:not([data-selected]):has(.whiteboard-node-placeholder) {
+.whiteboard-node[data-type="text"]:not([data-selected]):not([data-native]):has(.whiteboard-node-text[data-empty]) {
   outline: 1px dashed color-mix(in oklab, var(--text-primary) 28%, transparent);
   outline-offset: 2px;
 }
@@ -1466,6 +1532,26 @@ body {
   color: #8a918d;
 }
 
+.whiteboard-readonly-note {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 5;
+  max-width: calc(100% - 32px);
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card-paper) 92%, transparent);
+  box-shadow: var(--card-shadow);
+  backdrop-filter: blur(10px);
+  color: var(--text-secondary);
+  font-size: var(--text-caption, 12px);
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+}
+
 .whiteboard-minimap {
   position: absolute;
   right: 15px;
@@ -1480,15 +1566,41 @@ body {
   backdrop-filter: blur(10px);
 }
 
+.whiteboard-minimap {
+  max-height: calc(100% - 96px);
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 420ms var(--ease-standard),
+    visibility 0s linear 420ms;
+}
+
+/* Awake while the view moves, held while pointed at or focused. */
+.whiteboard-minimap[data-awake],
+.whiteboard-minimap:hover,
+.whiteboard-minimap:focus-visible {
+  visibility: visible;
+  opacity: 1;
+  transition:
+    opacity 120ms var(--ease-standard),
+    visibility 0s;
+}
+
+/* Objects show in their own proportions, so a printout reads as a page. */
 .whiteboard-minimap i {
   position: absolute;
   min-width: 2px;
   min-height: 2px;
-  max-width: 18px;
-  max-height: 12px;
   border-radius: 1px;
-  background: #8a80d6;
+  background: color-mix(in oklab, #8a80d6 62%, transparent);
   transform: translate(-50%, -50%);
+}
+
+/* While an object is held, the overview steps aside so it never covers
+   the place it is being dragged to. */
+.whiteboard-canvas:has(.whiteboard-node:active) .whiteboard-minimap {
+  visibility: hidden;
+  opacity: 0;
 }
 
 .whiteboard-minimap span {
@@ -11285,6 +11397,20 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   bottom: calc(100% + 54px);
 }
 
+/* On a board the commands keep their own size whatever the zoom: at 35% a
+   bar drawn on the page would be too small to hit. */
+.whiteboard-canvas .spectra-rich-text-editor[data-rich-text-variant="bare"] [role="toolbar"],
+.whiteboard-canvas .spectra-rich-text-editor[data-rich-text-variant="bare"] > form {
+  bottom: calc(100% + 14px / var(--board-zoom, 1));
+  left: calc(-15px / var(--board-zoom, 1));
+  transform: translate(calc(var(--bar-shift, 0px) / var(--board-zoom, 1)), calc(var(--bar-drop, 0px) / var(--board-zoom, 1))) scale(calc(1 / var(--board-zoom, 1)));
+  transform-origin: left bottom;
+}
+
+.whiteboard-canvas .spectra-rich-text-editor[data-rich-text-variant="bare"] > form {
+  bottom: calc(100% + 54px / var(--board-zoom, 1));
+}
+
 @container spectra-studio (max-width: 760px) {
   .spectra-rich-text-editor[data-rich-text-variant="bare"] [role="toolbar"] {
     max-width: calc(100cqi - 48px);
@@ -14339,4 +14465,39 @@ button.work-origin:hover {
 :root[data-spectra-focus="always"] :focus:not([data-quiet-focus]) {
   outline: var(--focus-ring);
   outline-offset: 2px;
+}
+
+/* Text colour and highlight swatches, opened inline in a field's format bar. */
+.spectra-rich-text-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-left: 1px solid var(--card-border);
+}
+
+.spectra-rich-text-swatches button {
+  width: 18px;
+  height: 18px;
+  border: 1px solid color-mix(in oklab, var(--text-primary) 18%, transparent);
+  border-radius: 999px;
+  background: var(--swatch);
+  cursor: pointer;
+}
+
+.spectra-rich-text-swatches button[data-paint="color"] {
+  background: var(--card-paper);
+  box-shadow: inset 0 -5px 0 var(--swatch);
+}
+
+.spectra-rich-text-swatches button:hover,
+.spectra-rich-text-swatches button:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+}
+
+.spectra-rich-text-swatches button.is-clear {
+  background:
+    linear-gradient(135deg, transparent 45%, var(--text-tertiary) 45% 55%, transparent 55%),
+    var(--card-paper);
 }

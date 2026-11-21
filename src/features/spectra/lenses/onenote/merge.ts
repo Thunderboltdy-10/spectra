@@ -8,13 +8,15 @@
  * ids: they are recognised by what they are (same text or same place for a
  * note, same shape and place for a stroke) and keep their Spectra node.
  *
- * Nobody is asked to choose: a field both sides changed keeps Spectra's
- * value, which the next change set writes back to OneNote.
+ * Nobody is asked to choose: a note's words both sides changed keep both
+ * edits (by line, then by word); otherwise a field both sides changed keeps
+ * Spectra's value, which the next change set writes back to OneNote.
  */
 import { boundsOf, inkContent, inkNodeFrame, packInto, strokePoints, strokeToBoard, type InkPoints, type InkStroke } from "../../whiteboard/ink";
 import { normalizeWhiteboardContent, whiteboardNodeText, type WhiteboardNode } from "../../whiteboard/model";
 import { ONENOTE_SOURCE } from "./hash";
 import type { OnenoteBoard } from "./board";
+import { mergeText } from "./text-merge";
 
 type Node = WhiteboardNode;
 
@@ -50,6 +52,11 @@ function mergeNode(ancestor: Node, ours: Node, theirs: Node): { node: Node; thei
         node.content = { ...(typeof o === "object" && o ? o : {}), text: whiteboardNodeText(theirs) };
       } else if (field === "type" || field === "style" || field === "layerId") {
         continue; // How Spectra shows a native object stays Spectra's.
+      } else if (field === "height" && ours.type !== theirs.type && typeof o === "number" && typeof t === "number") {
+        // OneNote sizes an outline to its words. A note or card keeps its
+        // box, growing only when OneNote's text no longer fits in it.
+        if (t <= o) continue;
+        node[field] = t;
       } else node[field] = t;
       theirsApplied = true;
     } else if (field === "content" && ours.type === theirs.type && plain(a) && plain(o) && plain(t)) {
@@ -58,7 +65,18 @@ function mergeNode(ancestor: Node, ours: Node, theirs: Node): { node: Node; thei
       // words or the look of the same object. A clash on one key is Spectra's.
       const merged: Record<string, unknown> = { ...o };
       for (const key of new Set([...Object.keys(a), ...Object.keys(t)])) {
-        if (same(t[key], a[key]) || same(o[key], t[key]) || !same(o[key], a[key])) continue;
+        if (same(t[key], a[key]) || same(o[key], t[key])) continue;
+        if (!same(o[key], a[key])) {
+          // Both sides changed the words: keep both edits where they don't clash.
+          if (typeof a[key] === "string" && typeof o[key] === "string" && typeof t[key] === "string") {
+            const text = mergeText(a[key], o[key], t[key]);
+            if (text !== o[key]) {
+              merged[key] = text;
+              theirsApplied = true;
+            }
+          }
+          continue;
+        }
         if (t[key] === undefined) delete merged[key];
         else merged[key] = t[key];
         theirsApplied = true;
@@ -67,7 +85,8 @@ function mergeNode(ancestor: Node, ours: Node, theirs: Node): { node: Node; thei
     }
   }
   // A picture's bytes are OneNote's alone (Spectra writes only where it sits),
-  // so whether OneNote has downloaded it is always taken from OneNote.
+  // so whether OneNote has downloaded it, and the words it read in it, are
+  // always taken from OneNote.
   if (ours.type === "image" && theirs.type === "image" && plain(node.content) && plain(theirs.content)) {
     const picture = { ...node.content };
     for (const key of PICTURE_KEYS) {
@@ -78,10 +97,22 @@ function mergeNode(ancestor: Node, ours: Node, theirs: Node): { node: Node; thei
     }
     node.content = picture;
   }
+  if (ours.type !== "image" && plain(node.content) && plain(theirs.content)) {
+    const content = { ...node.content };
+    for (const key of PRINTOUT_KEYS) {
+      if (same(content[key], theirs.content[key])) continue;
+      if (theirs.content[key] === undefined) delete content[key];
+      else content[key] = theirs.content[key];
+      theirsApplied = true;
+    }
+    node.content = content;
+  }
   return { node: node as Node, theirsApplied };
 }
 
-const PICTURE_KEYS = ["nativeBlob", "nativeUnavailable"] as const;
+const PICTURE_KEYS = ["nativeBlob", "nativeUnavailable", "printoutLines"] as const;
+/** The words OneNote read in a printout, and where it sits in its note: OneNote's alone. */
+const PRINTOUT_KEYS = ["printoutLines", "printoutFrame"] as const;
 
 // ---- ink ----
 
@@ -129,7 +160,9 @@ function repack(node: Node, strokes: PlacedStroke[]): Node | undefined {
   };
 }
 
-export type BoardMerge = { content: OnenoteBoard; theirsChanged: string[] };
+/** `owed`: OneNote still holds objects Spectra removed before OneNote had
+ *  named them, so the board must write once more to remove them there too. */
+export type BoardMerge = { content: OnenoteBoard; theirsChanged: string[]; owed: boolean };
 
 export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: OnenoteBoard, readback = false): BoardMerge {
   let ancestor = normalizeWhiteboardContent(ancestorValue ?? theirs) as OnenoteBoard;
@@ -200,6 +233,8 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
       claimed.add(theirKey);
     }
   }
+  const oursKeys = new Set(ours.nodes.map(nodeKey));
+  const owed = [...adopted.keys()].some((key) => !oursKeys.has(key));
   const nodes: Node[] = [];
   const seen = new Set<string>();
   for (const node of ours.nodes) {
@@ -312,5 +347,5 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
     zOrder: ours.zOrder,
     viewport: pageIds.has(ours.viewport.pageId) ? ours.viewport : { ...ours.viewport, pageId: pages[0]?.id ?? ours.viewport.pageId },
   }) as OnenoteBoard;
-  return { content, theirsChanged: [...theirsChanged] };
+  return { content, theirsChanged: [...theirsChanged], owed };
 }

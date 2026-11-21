@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use super::apply::{apply, page_time, parse_change_set, ApplyOutcome, ApplyTarget, Guard, StepJournal};
 use super::xml::{self, Element, Node};
 use super::hierarchy::{Hierarchy, PageNode};
-use super::package::{build_family_package, export_page, BlobCache, ExportedPage, FamilyPackage};
+use super::package::{build_family_package, export_page_fetching, BlobCache, ExportedPage, FamilyPackage};
 use super::{OneNoteApi, OneNoteError, PageInfo, Scope};
 
 /// The native format of a family (`shared/native-formats.ts`).
@@ -158,6 +158,13 @@ pub fn scan_from(hierarchy: &Hierarchy, root_key: &str) -> NotebookScan {
 pub struct Exporter {
     blobs: BlobCache,
     pages: HashMap<String, (String, ExportedPage)>,
+    /// A background read: pictures OneNote has not downloaded stay marked
+    /// instead of rendering the page to fetch them.
+    pub background: bool,
+    /// Someone opened this family in Spectra: read its pages again even where
+    /// OneNote's time says nothing changed (another add-in's edits keep it).
+    /// Pictures still come from the blob cache.
+    pub fresh: bool,
 }
 
 impl Exporter {
@@ -179,12 +186,12 @@ impl Exporter {
             let cached = self
                 .pages
                 .get(&page.id)
-                .filter(|(time, export)| !time.is_empty() && *time == page.last_modified && export.complete)
+                .filter(|(time, export)| !self.fresh && !time.is_empty() && *time == page.last_modified && export.complete)
                 .map(|(_, export)| export.clone());
             let export = match cached {
                 Some(export) => export,
                 None => {
-                    let export = export_page(api, &page.id, &mut self.blobs)?;
+                    let export = export_page_fetching(api, &page.id, &mut self.blobs, !self.background)?;
                     self.pages.insert(page.id.clone(), (page.last_modified.clone(), export.clone()));
                     export
                 }

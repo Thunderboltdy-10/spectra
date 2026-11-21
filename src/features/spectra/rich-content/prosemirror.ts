@@ -338,6 +338,7 @@ function marksFor(inline: Extract<RichInline, { type: "text" }>, href?: string) 
         color: inline.style.color ?? null,
       },
     });
+    if (inline.style.highlight) marks.push({ type: "highlight", attrs: { color: inline.style.highlight } });
   }
   if (href) marks.push({ type: "link", attrs: { href } });
   return marks;
@@ -375,7 +376,7 @@ function inlinesTo(content: readonly RichInline[], href?: string): Json[] {
         output.push({ type: "text", text: `[${inline.id}]` });
         break;
       case "image":
-        output.push({ type: "text", text: inline.alt });
+        output.push({ type: "image", attrs: { src: inline.url, alt: inline.alt } });
         break;
       // A field editor has no tracked changes: a deletion stays, struck through.
       case "revision":
@@ -436,7 +437,15 @@ function blocksTo(blocks: readonly RichBlock[]): Json[] {
       case "rule":
         return [{ type: "horizontalRule" }];
       case "table":
+        return [{
+          type: "table",
+          content: block.rows.map((row, rowIndex) => ({
+            type: "tableRow",
+            content: row.map((cell) => ({ type: block.header && rowIndex === 0 ? "tableHeader" : "tableCell", content: [paragraph(cell)] })),
+          })),
+        }];
       case "media":
+        return [{ type: "paragraph", content: [{ type: "image", attrs: { src: block.url, alt: block.alt } }] }];
       case "embed":
       case "source_note":
       case "footnote":
@@ -449,10 +458,6 @@ function blocksTo(blocks: readonly RichBlock[]): Json[] {
 /** What a block reads as when an editor cannot hold it as itself. */
 function richBlockInlines(block: RichBlock): RichInline[] {
   switch (block.type) {
-    case "table":
-      return block.rows.flatMap((row, index) => [...(index ? [{ type: "break" } as const] : []), ...row.flatMap((cell, cellIndex) => [...(cellIndex ? [{ type: "text", text: " | " } as const] : []), ...cell])]);
-    case "media":
-      return [{ type: "text", text: block.alt || block.url }];
     case "embed":
       return [{ type: "text", text: block.label ?? "Embedded artifact" }];
     case "source_note":

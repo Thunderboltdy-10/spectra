@@ -187,6 +187,10 @@ export type SpectraLiveExchange = Omit<HarnessExchangeFields, "steps"> & {
   /** "waiting": the run asked a question or for approval and is paused. "stopped": the user stopped it; what it showed stays. */
   status: "starting" | "streaming" | "waiting" | "failed" | "stopped";
   startedAt: number;
+  /** When the run stopped to wait for the person, while it waits. */
+  waitingSince?: number;
+  /** Time spent waiting for the person so far, left out of "Working for". */
+  waitedMs?: number;
 };
 
 const userTimeZone = () => {
@@ -198,11 +202,19 @@ const userTimeZone = () => {
 };
 
 /** Harness events that change what the live exchange shows. */
-function applyExchangeEvent(exchange: SpectraLiveExchange, event: SpectraStreamEvent): SpectraLiveExchange {
+function applyExchangeEvent(exchange: SpectraLiveExchange, event: SpectraStreamEvent, at?: number): SpectraLiveExchange {
   if (isHarnessExchangeEvent(event)) {
-    const next = applyHarnessEvent(exchange, event);
-    if (event.type === "input_required") return { ...next, status: "waiting" };
-    if (event.type === "input_answered") return { ...next, status: "streaming" };
+    // A replayed event keeps the time it happened, so a run paused for hours still reads as seconds of work.
+    const next = applyHarnessEvent(exchange, event, at);
+    const when = at ?? Date.now();
+    if (event.type === "input_required") return { ...next, status: "waiting", waitingSince: next.waitingSince ?? when };
+    if (event.type === "input_answered")
+      return {
+        ...next,
+        status: "streaming",
+        waitingSince: undefined,
+        waitedMs: (next.waitedMs ?? 0) + (next.waitingSince === undefined ? 0 : Math.max(0, when - next.waitingSince)),
+      };
     return next.status === "starting" ? { ...next, status: "streaming" } : next;
   }
   return exchange;
@@ -595,6 +607,7 @@ export function useSpectraRun({
       observedRun: SpectraRunTab["run"],
       event: ReturnType<typeof parseSpectraStreamEvent>,
       sequence?: number,
+      at?: number,
     ) => {
       feedLedger(event);
       if (
@@ -658,7 +671,7 @@ export function useSpectraRun({
               base,
               operationPreviewMessage(event.preview),
             );
-          return applyExchangeEvent(base, event);
+          return applyExchangeEvent(base, event, at);
         });
       }
       if (event.type === "artifact_patch")
@@ -893,7 +906,7 @@ export function useSpectraRun({
             } catch {
               continue;
             }
-            applyObserved(tab, observedRun, event, row.sequence);
+            applyObserved(tab, observedRun, event, row.sequence, row.createdAt);
           }
           // Retain the sequence and settled execution through refreshes. The
           // next attempt resumes after this cursor; this one is no longer polled.

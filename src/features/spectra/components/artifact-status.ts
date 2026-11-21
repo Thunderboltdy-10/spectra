@@ -55,6 +55,8 @@ export type ArtifactStatusInput = {
   folderLabel?: string;
   /** "Word", "Excel", "PowerPoint" for a native Office file. */
   officeApplication?: string;
+  /** Where a sync writes when it is not a file, as "OneNote": named in the status. */
+  syncTarget?: string;
   /** Spectra is writing to or reading from the desktop file right now. */
   nativeActivity?: boolean;
   /** Spectra and the desktop file both changed (the native conflict). */
@@ -171,7 +173,7 @@ function wordsOf(state: ArtifactStatusState, input: ArtifactStatusInput) {
       return input.presentation.key === "access" ? input.presentation.label : "Saving";
     case "syncing":
       // The file's name is the title beside it; the sentence names it.
-      return "Updating file";
+      return input.syncTarget ? `Saving to ${input.syncTarget}` : "Updating file";
     case "waitingOffice":
       return `Open in ${app}`;
     case "readOnly":

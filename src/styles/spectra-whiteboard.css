@@ -45,7 +45,8 @@
 .whiteboard-edges line {
   stroke: color-mix(in oklab, var(--text-secondary) 80%, var(--board-ink, var(--type-whiteboard)));
 }
-.whiteboard-edges circle {
+.whiteboard-edges circle,
+.whiteboard-edges .whiteboard-edge-arrow {
   fill: color-mix(in oklab, var(--text-secondary) 80%, var(--board-ink, var(--type-whiteboard)));
 }
 .whiteboard-edges text {
@@ -87,6 +88,21 @@
 .whiteboard-node[data-selected="true"] {
   outline: 2px solid color-mix(in oklab, var(--board-ink, var(--type-whiteboard)) 70%, transparent);
   outline-offset: 3px;
+}
+
+/* Carried objects lift off the paper: a deeper shadow, the handles out of
+   the way, and the hand closed. The outline stays to say what is moving. */
+.whiteboard-canvas[data-moving] {
+  cursor: grabbing;
+}
+.whiteboard-canvas[data-moving] .whiteboard-node[data-selected="true"] {
+  cursor: grabbing;
+  box-shadow:
+    0 2px 4px color-mix(in oklab, var(--text-primary) 10%, transparent),
+    0 22px 36px -18px color-mix(in oklab, var(--text-primary) 50%, transparent);
+}
+.whiteboard-canvas[data-moving] .whiteboard-node-handle {
+  opacity: 0;
 }
 
 /* In the side panel the board is the panel. ---------------------------- */

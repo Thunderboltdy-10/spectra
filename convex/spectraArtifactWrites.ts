@@ -13,7 +13,7 @@ import { canonicalArtifactWriteContent, resolveArtifactWriteInput } from "../src
 import { isArtifactTypeKey } from "../src/features/spectra/artifacts/registry";
 import { computeEffectivePolicy } from "./syncPolicy";
 import type { PermissionCategory } from "../src/features/spectra/settings/schema/ai-permissions";
-import { isSyncableNativeFormat } from "../shared/native-formats";
+import { isOneNoteFormat, isSyncableNativeFormat } from "../shared/native-formats";
 import {
   artifactOperationDigest, artifactOutput, artifactScopeDigest, artifactSourceIdentity,
   artifactWriteReceipt, currentArtifactApprovalScope, approvalSemanticDigest, type ArtifactWriteScope,
@@ -77,8 +77,21 @@ export const preparationContext = internalQuery({
   },
 });
 
+/** The names of the pages (or slides) an edit takes away. */
+function removedPageNames(type: string, before: unknown, after: unknown): string[] {
+  const list = (content: unknown) => {
+    const record = content && typeof content === "object" ? content as Record<string, unknown> : {};
+    const items = type === "whiteboard" ? record.pages : type === "presentation" ? record.slides : undefined;
+    return Array.isArray(items) ? items.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object") : [];
+  };
+  const kept = new Set(list(after).map((item) => String(item.id ?? "")));
+  return list(before)
+    .filter((item) => typeof item.id === "string" && !kept.has(item.id))
+    .map((item, index) => String(item.name ?? item.title ?? `${type === "presentation" ? "Slide" : "Page"} ${index + 1}`).trim() || "Untitled");
+}
+
 export const commitPreparation = internalMutation({
-  args: { ...preparationArgs, prepared: v.array(v.object({ operationId: v.id("spectraOperations"), scope: v.any(), reason: v.optional(v.string()) })) },
+  args: { ...preparationArgs, prepared: v.array(v.object({ operationId: v.id("spectraOperations"), scope: v.any(), reason: v.optional(v.string()), removedPages: v.optional(v.array(v.string())) })) },
   handler: async (ctx, args) => {
     const { actor, run } = await ownedAttempt(ctx, args);
     if (run.status !== "running") throw new Error("AI_ARTIFACT_OPERATION_NOT_ACTIVE");
@@ -97,7 +110,17 @@ export const commitPreparation = internalMutation({
       const artifact = (await ctx.db.get(artifactId))!;
       if (scope.sourceContentIdentity !== await artifactSourceIdentity(artifact)) throw new Error("AI_ARTIFACT_PREPARATION_CHANGED");
       const categories: PermissionCategory[] = scope.kind === "archive" || scope.kind === "full_content_delete" ? ["permanent_delete"] : [];
-      if (operation.type === "artifact.update" && isSyncableNativeFormat(artifact.nativeFormat)) {
+      // Removing a page (or a slide) is the destructive edit inside a work: it asks.
+      const removed = (prepared.removedPages ?? []).slice(0, 6);
+      if (scope.kind === "update" && removed.length) {
+        categories.push("remove_pages");
+        const names = removed.map((name) => `“${name.slice(0, 60)}”`).join(", ");
+        reasons.push(`${removed.length === 1 ? `Remove the page ${names}` : `Remove ${removed.length} pages: ${names}`}${isOneNoteFormat(artifact.nativeFormat) ? " (it goes to OneNote’s recycle bin)" : ""}?`);
+      }
+      // A OneNote board saves to OneNote as the user's own edits do, kept in
+      // the board's history and undone the same way, so AI edits there need
+      // no extra question. (Deleting still asks, above.) A file on disk does.
+      if (operation.type === "artifact.update" && isSyncableNativeFormat(artifact.nativeFormat) && !isOneNoteFormat(artifact.nativeFormat)) {
         const replica = await ctx.db.query("workReplicas").withIndex("by_work_kind", q => q.eq("workId", artifactId).eq("kind", "local"))
           .filter(q => q.and(q.eq(q.field("accountId"), actor.accountId), q.neq(q.field("state"), "unavailable"))).first();
         if (replica) {
@@ -176,7 +199,8 @@ export const preparePlan = action({
         ...(target.previousOperationId ? { baseProducerOperationId: target.previousOperationId } : {}),
         ...(kind === "create" ? { creationSourceIdentity: await artifactCreationIdentity(target.artifact) } : {}),
       };
-      prepared.push({ operationId: operation._id, scope, ...(kind === "archive" ? { reason: "Archive the selected artifact" } : wipe?.reason ? { reason: wipe.reason } : {}) });
+      const removedPages = kind === "update" ? removedPageNames(type, before, after) : [];
+      prepared.push({ operationId: operation._id, scope, ...(removedPages.length ? { removedPages } : {}), ...(kind === "archive" ? { reason: "Archive the selected artifact" } : wipe?.reason ? { reason: wipe.reason } : {}) });
       target.content = after;
       target.authoredContent = resolved.resolvedContent;
       target.previousOperationId = operation._id;

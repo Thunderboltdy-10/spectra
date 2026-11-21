@@ -6,6 +6,8 @@ import { shapeKind, shapePath } from "./shapes";
 /** Above this many objects a thumbnail draws a fair sample, not every one. */
 const MOST = 240;
 const PAD = 40;
+/** The least a thumbnail frames: about a page of a OneNote notebook across. */
+const PAGE_WIDTH = 900;
 
 /**
  * A board page as the rail shows it: its objects drawn as blocks in their
@@ -29,7 +31,12 @@ export function PageThumbnail({
   // A text box not yet written holds nothing to draw; its placeholder is not
   // on the page.
   const shown = nodes.filter((node) => !node.hidden && (node.type !== "text" || whiteboardNodeText(node).trim()));
-  const sample = shown.length > MOST ? shown.filter((_, index) => index % Math.ceil(shown.length / MOST) === 0) : shown;
+  // Pictures are kept whole: a printout is what tells a page apart, and
+  // sampling it away would leave only the ink written on it.
+  const pictures = shown.filter((node) => node.type === "image");
+  const rest = shown.filter((node) => node.type !== "image");
+  const room = Math.max(1, MOST - pictures.length);
+  const sample = shown.length > MOST ? [...pictures, ...rest.filter((_, index) => index % Math.ceil(rest.length / room) === 0)] : shown;
   if (!sample.length)
     return <div className={`${className} rail-thumb`} data-thumb="page" data-empty />;
   const onPaper = drawingsOnPictures(sample);
@@ -39,17 +46,25 @@ export function PageThumbnail({
   const bottom = Math.max(...sample.map((node) => node.y + node.height)) + PAD;
   // Keep the page's proportion: a lone note sits in the middle of a page,
   // not stretched across the thumbnail.
-  const width = Math.max(right - left, ((bottom - top) * 16) / 10);
-  const height = Math.max(bottom - top, (width * 10) / 16);
-  const x = left - (width - (right - left)) / 2;
-  const y = top - (height - (bottom - top)) / 2;
+  // A page far taller than wide (a OneNote page of printouts) shows its top
+  // at full width, as it opens, rather than the whole of it as a sliver.
+  const tall = bottom - top > ((right - left) * 10 / 16) * 1.8;
+  // A page with only a few lines on it is still a page: framed at least a
+  // page wide, its words sit at the top left at their size, not blown up.
+  // (A OneNote page starts at its top left; a board keeps its work centred.)
+  const narrow = !tall && Math.max(right - left, ((bottom - top) * 16) / 10) < PAGE_WIDTH &&
+    sample.some((node) => node.provenance?.source === "onenote");
+  const width = tall ? right - left : Math.max(PAGE_WIDTH, right - left, ((bottom - top) * 16) / 10);
+  const height = tall ? (width * 10) / 16 : Math.max(bottom - top, (width * 10) / 16);
+  const x = narrow ? left : left - (width - (right - left)) / 2;
+  const y = tall || narrow ? top : top - (height - (bottom - top)) / 2;
   const byId = new Map(sample.map((node) => [node.id, node]));
   return (
     <svg
       className={`${className} rail-thumb`}
       data-thumb="page"
       viewBox={`${x} ${y} ${width} ${height}`}
-      preserveAspectRatio="xMidYMid meet"
+      preserveAspectRatio={tall ? "xMidYMin slice" : "xMidYMid meet"}
       aria-hidden
     >
       {edges.map((edge) => {

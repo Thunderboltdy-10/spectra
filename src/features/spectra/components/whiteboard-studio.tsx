@@ -38,7 +38,6 @@ import {
   Repeat2,
   Scan,
   Search,
-  SlidersHorizontal,
   StickyNote,
   Table2,
   TextCursorInput,
@@ -61,6 +60,8 @@ import {
   PenLine,
   Shapes,
   PaintBucket,
+  Square,
+  Map as MapIcon,
 } from "lucide-react";
 import { createPortal, flushSync } from "react-dom";
 import { useMutation } from "convex/react";
@@ -72,6 +73,7 @@ import {
   useContext,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -81,7 +83,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   type FocusEvent as ReactFocusEvent,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from "react";
 import { useModalFocus } from "@/components/ui/use-modal-focus";
 import {
@@ -110,7 +111,6 @@ import {
   importWhiteboardFile,
 } from "../whiteboard/io";
 import { uniqueToken } from "@/lib/unique-token";
-import { SelectField } from "@/components/ui/select";
 import { getWorkDefinition } from "../work/registry";
 import { isArtifactTypeKey } from "../artifacts/registry";
 import { suggestedEmbedInteraction } from "../capabilities";
@@ -145,10 +145,13 @@ import {
   downloadDocumentBlob,
 } from "./artifact-studio-file-utils";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
-import { pastedFiles } from "../rich-content/clipboard";
+import { cleanOfficeHtml, pastedFiles } from "../rich-content/clipboard";
+import { generateJSON } from "@tiptap/core";
+import { richContentFromProseMirror, richContentFromStored, richContentToMarkdown, richContentToPlainText } from "../rich-content";
+import { fieldExtensions } from "../editor/field-extensions";
 import { isSafeIntakeMediaType, SAFE_INTAKE_MEDIA_TYPES } from "../../../../shared/intake-integrity";
 import { drawingsOnPictures, HIGHLIGHTER_OPACITY, isDarkInk, InkDrawing, LiveStroke } from "../whiteboard/ink-view";
-import { BoardArtifactContext, nativePictureUrl, onenoteMediaUrl, onenoteObjectMediaUrl, withOnenotePictures } from "../whiteboard/onenote-media";
+import { BoardArtifactContext, nativePictureUrl, onenoteMediaUrl, onenoteObjectMediaUrl, onenotePictureSrc, withOnenotePictures } from "../whiteboard/onenote-media";
 import { addInkStroke, eraseInkAt, HIGHLIGHTER_COLORS, PEN_COLORS, PEN_WIDTHS, type EraserMode } from "../whiteboard/ink-edit";
 import { SHAPE_DEFAULT_SIZE, SHAPE_KINDS, SHAPE_NAMES, shapeKind, shapePath, shapeTextInset, type ShapeKind } from "../whiteboard/shapes";
 import { BOX_HANDLES, handleCursor, resizeRotatedBox, type BoxHandle } from "../whiteboard/resize";
@@ -363,7 +366,7 @@ const BOARD_OBJECTS = [
   ["table", Table2, "Table"],
   // D15: "artifact" is not a user-facing word. This inserts a live reference to
   // other work, which is what the label now says.
-  ["embed", Link2, "Embed artifact"],
+  ["embed", Link2, "Linked work"],
 ] as const satisfies readonly (readonly [Tool, LucideIcon, string])[];
 
 /** The side panels, in the order the menu lists them. `true` means it edits. */
@@ -412,6 +415,29 @@ function centerX(node: WhiteboardNode) {
 }
 function centerY(node: WhiteboardNode) {
   return node.y + node.height / 2;
+}
+
+/**
+ * Where a connector leaves one object and meets the other: on their edges, a
+ * little off them, so both ends and the arrow show instead of running under
+ * the objects to their centres. Overlapping objects fall back to the centres.
+ */
+function connectorEnds(from: WhiteboardNode, to: WhiteboardNode) {
+  const cx1 = centerX(from), cy1 = centerY(from), cx2 = centerX(to), cy2 = centerY(to);
+  const dx = cx2 - cx1, dy = cy2 - cy1;
+  const length = Math.hypot(dx, dy);
+  if (length < 1) return { x1: cx1, y1: cy1, x2: cx2, y2: cy2 };
+  // How far along the centre line the line leaves a box of this size.
+  const exit = (node: WhiteboardNode) =>
+    Math.min(
+      dx ? node.width / 2 / Math.abs(dx) : Infinity,
+      dy ? node.height / 2 / Math.abs(dy) : Infinity,
+    );
+  const gap = 6 / length;
+  const start = exit(from) + gap;
+  const end = 1 - exit(to) - gap;
+  if (start >= end) return { x1: cx1, y1: cy1, x2: cx2, y2: cy2 };
+  return { x1: cx1 + dx * start, y1: cy1 + dy * start, x2: cx1 + dx * end, y2: cy1 + dy * end };
 }
 
 /**
@@ -567,6 +593,8 @@ function WhiteboardText({
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   onDoubleClick: (event: ReactMouseEvent<HTMLElement>) => void;
 }) {
+  const artifactId = useContext(BoardArtifactContext);
+  const pictureSrc = useMemo(() => onenotePictureSrc(artifactId), [artifactId]);
   return (
     <div
       className="whiteboard-node-text"
@@ -583,6 +611,8 @@ function WhiteboardText({
           value={value}
           format="markdown"
           variant="bare"
+          resolveImageSrc={pictureSrc}
+          styles
           autoFocus
           label={label}
           placeholder={placeholder ?? "Write something"}
@@ -596,6 +626,19 @@ function WhiteboardText({
       )}
     </div>
   );
+}
+
+/**
+ * A OneNote outline in OneNote's own type, so its words wrap inside the width
+ * OneNote gave it. Pages opened before the font was kept read 15px: that is
+ * OneNote's 11pt Calibri, the default for a page.
+ */
+function oneNoteType(node: WhiteboardNode) {
+  const style = node.style ?? {};
+  const family = typeof style.fontFamily === "string" && style.fontFamily ? style.fontFamily : "Calibri";
+  const stored = Number(style.fontSize);
+  const size = typeof style.fontFamily === "string" && stored > 0 ? stored : 44 / 3;
+  return { size, name: family, family: `"${family}", Carlito, var(--font-sans)` };
 }
 
 /** Stored text, with OneNote's pictures shown where its paragraphs hold them. */
@@ -670,7 +713,8 @@ function BoardNode({
   aiActive: boolean;
   readOnly: boolean;
   compact: boolean;
-  onSelect: (additive: boolean) => void;
+  /** `focus` when a field inside took focus, which is not a press of its own. */
+  onSelect: (additive: boolean, focus?: boolean) => void;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onResizePointerDown: (event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) => void;
   onTextChange: (value: string) => void;
@@ -701,6 +745,43 @@ function BoardNode({
   useEffect(() => {
     if (!selected) setEditingText(false);
   }, [selected]);
+  // While words are typed, the format bar stays where it can be reached:
+  // when the object's top is scrolled above the board, the bar comes down
+  // to the board's top edge, as a sticky header would.
+  useEffect(() => {
+    const element = nodeElementRef.current;
+    if (!editingText || !element) return;
+    let frame = 0;
+    let last = 0;
+    let lastShift = 0;
+    const place = () => {
+      frame = window.requestAnimationFrame(place);
+      const canvas = element.closest(".whiteboard-canvas");
+      const bar = element.querySelector<HTMLElement>('[role="toolbar"]');
+      if (!canvas || !bar) return;
+      const frameRect = canvas.getBoundingClientRect();
+      const objectRect = element.getBoundingClientRect();
+      const room = frameRect.top + 8;
+      const natural = objectRect.top - bar.offsetHeight - 14;
+      // Down to the edge, but never past the object's own end.
+      const drop = Math.max(0, Math.min(room - natural, objectRect.bottom - natural - bar.offsetHeight));
+      // Sideways, it slides back inside the board rather than running off it.
+      const left = objectRect.left - 15;
+      const over = left + bar.offsetWidth - (frameRect.right - 8);
+      const shift = over > 0 ? Math.max(frameRect.left + 8 - left, -over) : Math.max(0, frameRect.left + 8 - left);
+      if (Math.abs(drop - last) + Math.abs(shift - lastShift) < 0.5) return;
+      last = drop;
+      lastShift = shift;
+      element.style.setProperty("--bar-drop", `${drop}px`);
+      element.style.setProperty("--bar-shift", `${shift}px`);
+    };
+    place();
+    return () => {
+      window.cancelAnimationFrame(frame);
+      element.style.removeProperty("--bar-drop");
+      element.style.removeProperty("--bar-shift");
+    };
+  }, [editingText]);
   useEffect(() => {
     if (!editNonce || readOnly || node.locked || compact) return;
     setEditingText(true);
@@ -718,6 +799,9 @@ function BoardNode({
   const nativeAtRest = node.provenance?.source === "onenote" && !editingText;
   const fitHeight = !readOnly && !compact && !node.locked && !nativeAtRest && fitsText(node) ? node.height : undefined;
   const fitKind = node.type;
+  // A OneNote outline only grows, and only once its words change: opening it
+  // to type must not write a new size back to OneNote.
+  const fitNative = node.provenance?.source === "onenote";
   // The field that holds the words changes when editing starts or ends, so the
   // watch is set again on the one that is there now.
   const fitSource = editingText ? "editing" : whiteboardNodeText(node);
@@ -733,7 +817,7 @@ function BoardNode({
       // taken out of the whole rather than added on: one step, no creeping.
       const share = fitKind === "shape" && fitHeight > 0 ? Math.min(0.4, (host.offsetTop * 2) / fitHeight) : 0;
       const needed = Math.ceil((inner + padding) / (1 - share));
-      if (fitKind === "text" ? Math.abs(needed - fitHeight) > 1 : needed > fitHeight + 1) onFit(Math.max(fitKind === "text" ? 32 : 40, needed));
+      if (fitKind === "text" && !fitNative ? Math.abs(needed - fitHeight) > 1 : needed > fitHeight + 1) onFit(Math.max(fitKind === "text" ? 32 : 40, needed));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(host);
@@ -742,13 +826,15 @@ function BoardNode({
     // away: what was typed is watched instead.
     const typed = new MutationObserver(measure);
     typed.observe(host, { childList: true, characterData: true, subtree: true });
-    measure();
+    if (!fitNative) measure();
     return () => {
       observer.disconnect();
       typed.disconnect();
     };
-  }, [fitHeight, fitKind, fitSource, onFit]);
+  }, [fitHeight, fitKind, fitNative, fitSource, onFit]);
   if (node.hidden) return null;
+  const nativeType = node.type === "text" && (node.provenance?.source === "onenote" || typeof node.style?.fontFamily === "string")
+    ? oneNoteType(node) : undefined;
   const shape = node.type === "shape" ? shapeKind(objectRecord(node.content).shape) : undefined;
   const shapeInset = shape ? shapeTextInset(shape) : undefined;
   const content =
@@ -778,7 +864,7 @@ function BoardNode({
       data-ai-region={aiRegionAttr(aiActive)}
       {...(path ? targetAttrs(path) : {})}
       data-type={node.type}
-      data-native={node.provenance?.source === "onenote" || undefined}
+      data-native={node.provenance?.source === "onenote" || Boolean(nativeType) || undefined}
       data-on-paper={onPaper || undefined}
       data-selected={selected || undefined}
       data-locked={node.locked || undefined}
@@ -869,6 +955,18 @@ function BoardNode({
         }
         onSelect(event.shiftKey);
       }}
+      onDoubleClick={(event) => {
+        // A double-click anywhere on an object with words opens them, not only
+        // on the words' own box: a OneNote line's box is wider than its text.
+        // Objects without words let it through, to start a text box there.
+        if (editingText || readOnly || node.locked || compact) return;
+        const textControl = event.currentTarget.querySelector<HTMLElement>(".whiteboard-node-text, input, textarea");
+        if (!textControl) return;
+        event.preventDefault();
+        event.stopPropagation();
+        flushSync(() => setEditingText(true));
+        focusTextControlAtEnd(textControl);
+      }}
       onPointerDown={onPointerDown}
     >
       {node.type === "frame" ? (
@@ -904,7 +1002,7 @@ function BoardNode({
                         aria-label={`Row ${rowIndex + 1}, column ${cellIndex + 1}`}
                         onPointerDown={textPointerDown}
                         onDoubleClick={beginTextEditing}
-                        onFocus={() => onSelect(false)}
+                        onFocus={() => onSelect(false, true)}
                         onChange={(event) => {
                           const rows = (
                             Array.isArray(content.rows) ? content.rows : []
@@ -998,7 +1096,7 @@ function BoardNode({
             aria-label={`${node.semanticLabel || "Card"} title`}
             onPointerDown={textPointerDown}
             onDoubleClick={beginTextEditing}
-            onFocus={() => onSelect(false)}
+            onFocus={() => onSelect(false, true)}
             onChange={(event) =>
               onContentChange({ header: event.target.value })
             }
@@ -1020,7 +1118,7 @@ function BoardNode({
             label={`${node.semanticLabel || "Card"} body`}
             onPointerDown={textPointerDown}
             onDoubleClick={beginTextEditing}
-            onFocus={() => onSelect(false)}
+            onFocus={() => onSelect(false, true)}
             onChange={(body) => onContentChange({ body })}
             style={{
               color:
@@ -1047,7 +1145,9 @@ function BoardNode({
           editing={editingText && !readOnly && !node.locked && !compact}
           label={node.semanticLabel || `${node.type} text`}
           placeholder={
-            readOnly || compact
+            // An empty box says what goes in it once it is chosen; until then
+            // its words would sit on whatever is under it.
+            readOnly || compact || (node.type === "text" && !selected)
               ? undefined
               : node.type === "note"
                 ? "Write a thought"
@@ -1057,10 +1157,10 @@ function BoardNode({
           }
           onPointerDown={textPointerDown}
           onDoubleClick={beginTextEditing}
-          onFocus={() => onSelect(false)}
+          onFocus={() => onSelect(false, true)}
           onChange={onTextChange}
           style={{
-            "--prose-size": `${Number(
+            "--prose-size": `${nativeType ? nativeType.size : Number(
               visual(
                 node,
                 content,
@@ -1069,6 +1169,7 @@ function BoardNode({
                 node.type === "text" ? 20 : 14,
               ),
             )}px`,
+            ...(nativeType ? { "--prose-font": nativeType.family, "--prose-heading-font": nativeType.family } : {}),
             fontWeight: nodeFontWeight(node, content),
             fontStyle: content.fontStyle === "italic" ? "italic" : undefined,
             textAlign:
@@ -1112,7 +1213,7 @@ const HANDLE_NAMES: Record<BoxHandle, string> = {
 /** What a board node asks of the studio, by node id, so the functions never change. */
 type BoardNodeActions = {
   /** A compact canvas is a preview: its nodes neither select nor drag. */
-  select: (nodeId: string, additive: boolean, compact: boolean) => void;
+  select: (nodeId: string, additive: boolean, compact: boolean, focus?: boolean) => void;
   pointerDown: (nodeId: string, event: ReactPointerEvent<HTMLDivElement>, compact: boolean) => void;
   resize: (nodeId: string, event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) => void;
   text: (nodeId: string, value: string) => void;
@@ -1136,7 +1237,7 @@ const BoardNodeItem = memo(function BoardNodeItem({
 }) {
   const { compact } = props;
   const id = props.node.id;
-  const onSelect = useCallback((additive: boolean) => actions.select(id, additive, compact), [actions, id, compact]);
+  const onSelect = useCallback((additive: boolean, focus?: boolean) => actions.select(id, additive, compact, focus), [actions, id, compact]);
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => actions.pointerDown(id, event, compact),
     [actions, id, compact],
@@ -1237,7 +1338,11 @@ export function WhiteboardStudio({
   /** The text or note just put down, which opens already being written. */
   const [freshNodeId, setFreshNodeId] = useState<string>();
   useEffect(() => {
-    if (freshNodeId && !selectedNodeIds.includes(freshNodeId)) setFreshNodeId(undefined);
+    if (!freshNodeId || selectedNodeIds.includes(freshNodeId)) return;
+    // Put down and left without a word (a click elsewhere, another page):
+    // the box goes, as it does when writing in it ends empty.
+    nodeActionsRef.current?.discard(freshNodeId);
+    setFreshNodeId(undefined);
   }, [freshNodeId, selectedNodeIds]);
   const selectedNodeId = selectedNodeIds.at(-1);
   const setSelectedNodeId = useCallback((nodeId?: string) => {
@@ -1275,7 +1380,8 @@ export function WhiteboardStudio({
     open: presenting && canPresent,
     onClose: () => setPresenting(false),
   });
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  // A connector's words are written on the line itself, where they will show.
+  const [labelingEdge, setLabelingEdge] = useState(false);
   const [assets, setAssets] = useState<SpectraArtifactAsset[]>([]);
   const [assetsLoading, setAssetsLoading] = useState(true);
   const [assetError, setAssetError] = useState<string>();
@@ -1286,6 +1392,8 @@ export function WhiteboardStudio({
   const [canvasSize, setCanvasSize] = useState({ width: 1280, height: 800 });
   const canvasSizeRef = useRef(canvasSize);
   const [guides, setGuides] = useState<Guides>({});
+  /** Objects are being carried: they lift while they move. */
+  const [moving, setMoving] = useState(false);
   const [marquee, setMarquee] = useState<Marquee>();
   const dragRef = useRef<Drag | undefined>(undefined);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -1305,6 +1413,12 @@ export function WhiteboardStudio({
     board.pages.find((candidate) => candidate.id === viewport.pageId) ??
     board.pages[0]!;
   const layers = board.layers.filter((layer) => layer.pageId === page.id);
+  // A OneNote page OneNote will not let Spectra write to (a class Content
+  // Library, a shared read-only notebook) opens with its own "My notes" layer.
+  // Say so where the student writes, or their notes look lost in OneNote.
+  const oneNoteReadOnly =
+    layers.some((layer) => layer.origin === "native" && layer.locked) &&
+    layers.some((layer) => layer.origin !== "native" && layer.id.endsWith("_mine"));
   const visibleLayerIds = new Set(
     layers.filter((layer) => layer.visible).map((layer) => layer.id),
   );
@@ -1372,8 +1486,8 @@ export function WhiteboardStudio({
   const assetMap = new Map(assets.map((asset) => [asset.assetId, asset]));
 
   useEffect(() => {
-    if (!selectedNodeId && !selectedEdgeId) setInspectorOpen(false);
-  }, [selectedEdgeId, selectedNodeId]);
+    setLabelingEdge(false);
+  }, [selectedEdgeId]);
 
   // The saved view is taken up when it really changes, not whenever an edit
   // copies the board: otherwise every edit threw the reader back to the saved
@@ -1477,7 +1591,15 @@ export function WhiteboardStudio({
   const nodeActionsRef = useRef<BoardNodeActions | null>(null);
   useEffect(() => {
     nodeActionsRef.current = {
-      select: (nodeId, additive, compact) => {
+      select: (nodeId, additive, compact, focus) => {
+        // A field taking focus (a box just put down opening to be written in)
+        // is not a press: it must not use up the note that the gesture before
+        // it was already handled, or that gesture's click clears the box.
+        if (focus) {
+          const node = nodeById.get(nodeId);
+          if (node && !compact && !selectedNodeIds.includes(nodeId)) selectNode(node, additive);
+          return;
+        }
         if (selectionHandledRef.current) {
           selectionHandledRef.current = false;
           return;
@@ -1508,6 +1630,8 @@ export function WhiteboardStudio({
         }),
       // Not an undo step of its own: undoing goes back past the empty box.
       discard: (nodeId) => {
+        const placed = boardRef.current.nodes.find((item) => item.id === nodeId);
+        if (placed?.type !== "text" || whiteboardNodeText(placed).trim()) return;
         mutate((draft) => {
           const candidate = draft.nodes.find((item) => item.id === nodeId);
           if (candidate?.type !== "text" || whiteboardNodeText(candidate).trim()) return;
@@ -1532,7 +1656,7 @@ export function WhiteboardStudio({
   });
   const boardNodeActions = useMemo<BoardNodeActions>(
     () => ({
-      select: (nodeId, additive, compact) => nodeActionsRef.current?.select(nodeId, additive, compact),
+      select: (nodeId, additive, compact, focus) => nodeActionsRef.current?.select(nodeId, additive, compact, focus),
       pointerDown: (nodeId, event, compact) =>
         nodeActionsRef.current?.pointerDown(nodeId, event, compact),
       resize: (nodeId, event, handle) => nodeActionsRef.current?.resize(nodeId, event, handle),
@@ -1848,6 +1972,35 @@ export function WhiteboardStudio({
    * when you panned. Now both come from real geometry, and clicking it moves the
    * view, which is the only reason to draw a map at all.
    */
+  // The overview shows while the view moves, the way overlay scrollbars do,
+  // then fades: at rest it would sit over the work at the page's edge.
+  const [overviewAwake, setOverviewAwake] = useState(false);
+  // Whether the map shows at all is the viewer's own choice, kept on this device.
+  const [overviewShown, setOverviewShown] = useState(() => {
+    try {
+      return window.localStorage.getItem("spectra.board.overview") !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  const toggleOverview = () =>
+    setOverviewShown((shown) => {
+      try {
+        window.localStorage.setItem("spectra.board.overview", shown ? "hidden" : "shown");
+      } catch {
+        // Private windows keep the choice for this visit only.
+      }
+      return !shown;
+    });
+  const viewKey = `${viewport.pageId}:${Math.round(viewport.x)}:${Math.round(viewport.y)}:${viewport.zoom.toFixed(3)}`;
+  const firstViewRef = useRef(viewKey);
+  useEffect(() => {
+    if (firstViewRef.current === viewKey) return;
+    firstViewRef.current = "";
+    setOverviewAwake(true);
+    const timer = window.setTimeout(() => setOverviewAwake(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [viewKey]);
   const minimap = useMemo(() => {
     const box = boundsOf(nodes);
     if (!box) return undefined;
@@ -1859,13 +2012,17 @@ export function WhiteboardStudio({
     const top = Math.min(box.top, viewport.y) - 60;
     const right = Math.max(box.right, viewport.x + width) + 60;
     const bottom = Math.max(box.bottom, viewport.y + height) + 60;
-    const scale = Math.min(114 / (right - left), 74 / (bottom - top));
+    // The map takes the board's shape: a tall OneNote page of printouts is a
+    // slim strip down the side, like a scrollbar that shows what is where.
+    const scale = Math.min(132 / (right - left), 132 / (bottom - top));
+    const size = { width: Math.max(40, (right - left) * scale), height: Math.max(40, (bottom - top) * scale) };
     const project = (x: number, y: number) => ({
       x: (x - left) * scale,
       y: (y - top) * scale,
     });
     const selected = new Set(selectedNodeIds);
     return {
+      size,
       view: {
         ...project(viewport.x, viewport.y),
         width: width * scale,
@@ -1930,11 +2087,89 @@ export function WhiteboardStudio({
     [canvasSize.height, canvasSize.width],
   );
 
-  /** `0` and the bar's Fit control: every object on the page, in frame, once. */
+  /** `0` and the bar's Fit control: every object on the page, in frame, once.
+   *  A page much taller than the view (a OneNote page of printouts) is fitted
+   *  to its width from the top instead, as OneNote's page width does: the
+   *  whole of it would be too small to read. Pressing again shows it all. */
   const fitToContent = useCallback(() => {
     const box = boundsOf(nodes);
-    if (box) frameBox(box, { zoom: true });
-  }, [frameBox, nodes]);
+    if (!box) return;
+    const width = Math.max(1, canvasSize.width);
+    const height = Math.max(1, canvasSize.height);
+    const widthZoom = Math.max(0.1, Math.min(1.5, width / Math.max(1, box.right - box.left + 160)));
+    const wholeZoom = Math.min(widthZoom, height / Math.max(1, box.bottom - box.top + 160));
+    const atPageWidth = Math.abs(viewport.zoom - widthZoom) < 0.005 && Math.abs(viewport.y - (box.top - 48 / widthZoom)) < 2;
+    if (wholeZoom >= widthZoom * 0.6 || atPageWidth) {
+      frameBox(box, { zoom: true });
+      return;
+    }
+    setViewport((current) => ({
+      ...current,
+      zoom: widthZoom,
+      x: (box.left + box.right) / 2 - width / widthZoom / 2,
+      y: box.top - 48 / widthZoom,
+    }));
+  }, [canvasSize.height, canvasSize.width, frameBox, nodes, viewport.y, viewport.zoom]);
+
+  // Following the AI's pen: when it writes something out of view, the board
+  // glides to it (and to its page) the way a collaborator's cursor is
+  // followed, once per object, never while the person is holding something
+  // or typing, and without a zoom unless what it wrote would not fit.
+  const followedRef = useRef(new Set<string>());
+  const glideRef = useRef(0);
+  const aiTouchedKey = aiChangedPaths.join("|");
+  useEffect(() => {
+    if (!aiChangedPaths.length) {
+      followedRef.current.clear();
+      return;
+    }
+    // Only objects the AI named one by one: a change to the whole board (or
+    // to every node) says nothing about where to look.
+    const named = new Set(aiChangedPaths.flatMap((path) => /^\/?nodes\/([^/]+)/.exec(path)?.[1] ?? []));
+    const all = board.nodes;
+    const touched = all.filter((node, index) =>
+      !node.hidden && !followedRef.current.has(node.id) && (named.has(node.id) || named.has(String(index))));
+    if (!touched.length || touched.length > 12) return;
+    for (const node of touched) followedRef.current.add(node.id);
+    if (dragRef.current || document.activeElement?.closest?.(".whiteboard-node-text[data-editing='true'], .ProseMirror")) return;
+    const pageId = touched.some((node) => node.pageId === viewport.pageId) ? viewport.pageId : touched[0]!.pageId;
+    const box = boundsOf(touched.filter((node) => node.pageId === pageId));
+    if (!box) return;
+    const width = Math.max(1, canvasSize.width), height = Math.max(1, canvasSize.height);
+    const seen = pageId === viewport.pageId &&
+      box.left >= viewport.x && box.top >= viewport.y &&
+      box.right <= viewport.x + width / viewport.zoom && box.bottom <= viewport.y + height / viewport.zoom;
+    if (seen) return;
+    // The composer and its reply float over the bottom of the board, so what
+    // the AI wrote is framed in the clear part above them, and brought up to
+    // a size that can be read when the board is zoomed far out.
+    const clear = Math.max(160, height - 150);
+    const fitZoom = Math.min(width / (box.right - box.left + 160), clear / (box.bottom - box.top + 160));
+    const zoom = Math.max(0.1, viewport.zoom > fitZoom ? fitZoom : viewport.zoom < 0.6 ? Math.min(0.8, fitZoom) : viewport.zoom);
+    const target = { x: (box.left + box.right) / 2 - width / zoom / 2, y: (box.top + box.bottom) / 2 - clear / zoom / 2, zoom };
+    window.cancelAnimationFrame(glideRef.current);
+    if (pageId !== viewport.pageId || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setViewport((current) => ({ ...current, pageId, ...target }));
+      return;
+    }
+    const from = { x: viewport.x, y: viewport.y, zoom: viewport.zoom };
+    const started = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - started) / 480);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setViewport((current) => ({
+        ...current,
+        x: from.x + (target.x - from.x) * eased,
+        y: from.y + (target.y - from.y) * eased,
+        zoom: from.zoom + (target.zoom - from.zoom) * eased,
+      }));
+      if (t < 1) glideRef.current = window.requestAnimationFrame(step);
+    };
+    glideRef.current = window.requestAnimationFrame(step);
+    // Only a new touch moves the view; the rest are read at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aiTouchedKey]);
+  useEffect(() => () => window.cancelAnimationFrame(glideRef.current), []);
 
   /** Reveals one object: selects it and brings it into view without a zoom jump. */
   const revealNode = useCallback(
@@ -2060,6 +2295,14 @@ export function WhiteboardStudio({
       Object.assign(node, SHAPE_DEFAULT_SIZE[shapeChoice]);
     }
     if (box) Object.assign(node, { width: Math.max(24, box.width), height: Math.max(24, box.height) });
+    if (type === "text" && layer.origin === "native") {
+      // Words put on a OneNote page start in the page's own type, as they
+      // would in OneNote, not in the board's larger heading size.
+      const sibling = board.nodes.find((other) => other.pageId === page.id && other.type === "text" && other.provenance?.source === "onenote");
+      const type = sibling ? oneNoteType(sibling) : oneNoteType({ ...node, style: {} });
+      node.style = { ...node.style, fontSize: type.size, fontFamily: type.name };
+      node.height = Math.max(24, Math.ceil(type.size * 1.4));
+    }
     mutate((draft) => draft.nodes.push(node));
     setSelectedNodeId(node.id);
     setFreshNodeId(type === "text" || type === "note" ? node.id : undefined);
@@ -2138,7 +2381,7 @@ export function WhiteboardStudio({
           // label field ready rather than left as an anonymous line.
           setSelectedNodeIds([]);
           setSelectedEdgeId(edgeId);
-          setInspectorOpen(true);
+          window.requestAnimationFrame(() => setLabelingEdge(true));
         }
       }
       setConnectorFrom(undefined);
@@ -2267,6 +2510,59 @@ export function WhiteboardStudio({
    * pans, the select tool rubber-bands. Both were missing, so the only way to
    * select several objects was to shift-click each one.
    */
+  // Fingers on a touch screen: two move and pinch the view, as in OneNote,
+  // and take over from whatever the first finger began.
+  const touchesRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ distance: number; zoom: number; anchor: { x: number; y: number } } | undefined>(undefined);
+  function touchPinch(): { distance: number; midX: number; midY: number } | undefined {
+    const [a, b] = [...touchesRef.current.values()];
+    if (!a || !b) return undefined;
+    return { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), midX: (a.x + b.x) / 2, midY: (a.y + b.y) / 2 };
+  }
+  function touchDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== "touch") return;
+    touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touchesRef.current.size !== 2) return;
+    const pinch = touchPinch()!;
+    // The first finger's stroke, box or drag was the start of this pinch.
+    const drag = dragRef.current;
+    if (drag && (drag.mode === "ink" || drag.mode === "create" || drag.mode === "marquee" || drag.mode === "pan")) {
+      dragRef.current = undefined;
+      inkRef.current = undefined;
+      setLiveStroke(undefined);
+      setCreating(undefined);
+      setMarquee(undefined);
+    }
+    pinchRef.current = { distance: pinch.distance, zoom: viewport.zoom, anchor: worldPoint(pinch.midX, pinch.midY) };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.stopPropagation();
+    event.preventDefault();
+  }
+  function touchMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== "touch" || !touchesRef.current.has(event.pointerId)) return;
+    touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const start = pinchRef.current;
+    const pinch = start && touchPinch();
+    if (!start || !pinch) return;
+    event.stopPropagation();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const zoom = Math.max(0.1, Math.min(4, start.zoom * (pinch.distance / start.distance)));
+    setViewport((current) => ({
+      ...current,
+      zoom,
+      x: start.anchor.x - (pinch.midX - bounds.left) / zoom,
+      y: start.anchor.y - (pinch.midY - bounds.top) / zoom,
+    }));
+  }
+  function touchUp(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== "touch") return;
+    touchesRef.current.delete(event.pointerId);
+    if (!pinchRef.current) return;
+    event.stopPropagation();
+    // Lifting one finger ends the pinch; the other does nothing until it lifts too.
+    if (touchesRef.current.size === 0) pinchRef.current = undefined;
+    selectionHandledRef.current = true;
+  }
   function beginCanvasPointer(event: ReactPointerEvent<HTMLDivElement>) {
     // Ink paths accept pointer events so they can be selected. A press on
     // that same path must reach the pen or eraser when an ink tool is active.
@@ -2314,7 +2610,8 @@ export function WhiteboardStudio({
       };
       return;
     }
-    const panning = tool === "hand" || event.button === 1;
+    // A finger with Select moves the page, as it scrolls one in OneNote.
+    const panning = tool === "hand" || event.button === 1 || (tool === "select" && event.pointerType === "touch");
     if (!panning && (tool !== "select" || event.button !== 0)) return;
     event.preventDefault();
     event.currentTarget.focus({ preventScroll: true });
@@ -2470,12 +2767,17 @@ export function WhiteboardStudio({
         Object.assign(node, box);
       }, false);
     else {
+      // A press that wobbles is still a click: nothing moves (or is written
+      // back to OneNote) until the pointer has really travelled.
+      if (!drag.moved && Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY) < 3) return;
+      if (!drag.moved) setMoving(true);
       const starts = drag.nodeStarts ?? {};
-      const aligned = alignDrag(
-        starts,
-        (event.clientX - drag.startClientX) / viewport.zoom,
-        (event.clientY - drag.startClientY) / viewport.zoom,
-      );
+      const deltaX = (event.clientX - drag.startClientX) / viewport.zoom;
+      const deltaY = (event.clientY - drag.startClientY) / viewport.zoom;
+      // Alt moves freely: no guides, no grid.
+      const aligned = event.altKey
+        ? { deltaX, deltaY, guides: {} as Guides, lockedX: true, lockedY: true }
+        : alignDrag(starts, deltaX, deltaY);
       setGuides(aligned.guides);
       mutate((draft) => {
         for (const [nodeId, start] of Object.entries(starts)) {
@@ -2518,6 +2820,7 @@ export function WhiteboardStudio({
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = undefined;
     setGuides({});
+    setMoving(false);
     setMarquee(undefined);
     if (drag.moved) selectionHandledRef.current = true;
     if (drag.mode === "create") {
@@ -2597,23 +2900,45 @@ export function WhiteboardStudio({
     setUndo((stack) => [...stack.slice(-79), { before: drag.snapshot, after }]);
     setRedo([]);
   }
-  function wheel(event: ReactWheelEvent<HTMLDivElement>) {
-    if (!event.ctrlKey && Math.abs(event.deltaY) < Math.abs(event.deltaX))
-      return;
+  // Scrolling moves the board, as on a page; Ctrl or Cmd with the wheel, or
+  // a pinch (which arrives as Ctrl), zooms around the pointer. Attached
+  // without React so the page itself never zooms or scrolls instead.
+  const wheel = useEffectEvent((event: WheelEvent) => {
+    const target = event.currentTarget as HTMLElement;
+    // Text being edited and lists inside an object scroll on their own.
+    const scroller = (event.target as HTMLElement | null)?.closest?.("[data-wheel-scroll], .ProseMirror");
+    if (scroller && target.contains(scroller) && !event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
+    if (!event.ctrlKey && !event.metaKey) {
+      const lines = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? target.clientHeight : 1;
+      const dx = (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * lines;
+      const dy = (event.shiftKey && !event.deltaX ? 0 : event.deltaY) * lines;
+      setViewport((current) => ({ ...current, x: current.x + dx / current.zoom, y: current.y + dy / current.zoom }));
+      return;
+    }
     const before = worldPoint(event.clientX, event.clientY);
-    const zoom = Math.max(
-      0.1,
-      Math.min(4, viewport.zoom * Math.exp(-event.deltaY * 0.0015)),
-    );
-    const bounds = event.currentTarget.getBoundingClientRect();
+    // A wheel notch is about 100; a pinch sends many small steps.
+    const delta = event.deltaY * (event.deltaMode === 1 ? 33 : 1);
+    const zoom = Math.max(0.1, Math.min(4, viewport.zoom * Math.exp(-delta * (Math.abs(delta) < 40 ? 0.01 : 0.0015))));
+    const bounds = target.getBoundingClientRect();
     setViewport((current) => ({
       ...current,
       zoom,
       x: before.x - (event.clientX - bounds.left) / zoom,
       y: before.y - (event.clientY - bounds.top) / zoom,
     }));
-  }
+  });
+  const [wheelTarget, setWheelTarget] = useState<HTMLDivElement | null>(null);
+  const attachCanvas = useCallback((element: HTMLDivElement | null) => {
+    canvasRef.current = element;
+    setWheelTarget(element);
+  }, []);
+  useEffect(() => {
+    if (!wheelTarget) return;
+    const listener = (event: WheelEvent) => wheel(event);
+    wheelTarget.addEventListener("wheel", listener, { passive: false });
+    return () => wheelTarget.removeEventListener("wheel", listener);
+  }, [wheelTarget]);
   async function reconcileEmbedRows(next: WhiteboardContent) {
     const ids = (value: WhiteboardContent) =>
       new Set(
@@ -2691,15 +3016,6 @@ export function WhiteboardStudio({
     );
     boardRef.current = settled;
     onChange(settled);
-  }
-  function updateSelected(recipe: (node: WhiteboardNode) => void) {
-    if (!selectedNodeId) return;
-    mutate((draft) => {
-      const node = draft.nodes.find(
-        (candidate) => candidate.id === selectedNodeId,
-      );
-      if (node) recipe(node);
-    });
   }
   async function deleteSelected() {
     if (selectedEdgeId && !selectedNodeIds.length) {
@@ -2886,10 +3202,23 @@ export function WhiteboardStudio({
       originals.map((node) => [node.id, `${node.type}-${uniqueToken()}`]),
     );
     const top = board.nodes.length + 1;
+    // A copy is a new object: OneNote's ids stay with the original, or both
+    // would write to the one object OneNote holds. It lands on a layer here.
+    const landing = layers.find((candidate) => !candidate.locked && candidate.visible) ?? layers[0];
+    const fresh = (node: WhiteboardNode): WhiteboardNode => {
+      const copy = clone(node);
+      if (copy.provenance?.source === "onenote") delete copy.provenance;
+      if (copy.locked && copy.layerId.startsWith("ly_")) delete copy.locked;
+      if (!layers.some((layer) => layer.id === copy.layerId && !layer.locked) && landing) copy.layerId = landing.id;
+      const content = copy.content as { strokes?: Array<Record<string, unknown>> } | undefined;
+      if (copy.type === "drawing" && Array.isArray(content?.strokes))
+        content.strokes = content.strokes.map(({ n: _native, ...stroke }) => ({ ...stroke, id: `k-${uniqueToken()}` }));
+      return copy;
+    };
     mutate((draft) => {
       originals.forEach((node, index) => {
         draft.nodes.push({
-          ...clone(node),
+          ...fresh(node),
           id: idMap.get(node.id)!,
           pageId: page.id,
           x: node.x + offset,
@@ -2946,7 +3275,6 @@ export function WhiteboardStudio({
       const to = nodeById.get(edge.to);
       setSelectedNodeIds([]);
       setSelectedEdgeId(edge.id);
-      setInspectorOpen(true);
       const box = boundsOf([from, to].filter(Boolean) as WhiteboardNode[]);
       if (box) frameBox(box);
     },
@@ -3132,9 +3460,14 @@ export function WhiteboardStudio({
         insertCopies(copied.nodes, copied.edges, gridSize * 2 * copied.pastes);
         return;
       }
-      if (!text.trim()) return;
+      // Text from a document or a page keeps its headings, lists, emphasis and colour.
+      const html = event.clipboardData.getData("text/html");
+      const rich = html && /<(b|strong|i|em|u|s|h[1-6]|ul|ol|li|a|code|pre|table|span[^>]*style)[\s>]/i.test(html)
+        ? richContentToMarkdown(richContentFromProseMirror(generateJSON(cleanOfficeHtml(html), fieldExtensions({ placeholder: "", host: () => null })))).trim()
+        : "";
+      if (!text.trim() && !rich) return;
       event.preventDefault();
-      pasteTextNode(text.trim());
+      pasteTextNode(rich || text.trim(), text.trim() || undefined);
       return;
     }
     const originals = board.nodes.filter((node) =>
@@ -3149,7 +3482,8 @@ export function WhiteboardStudio({
         const label = [content.text, content.title, node.semanticLabel].find(
           (value): value is string => typeof value === "string" && Boolean(value.trim()),
         );
-        return label ?? node.type;
+        // Words read elsewhere as words, not as the Markdown the board keeps.
+        return label ? richContentToPlainText(richContentFromStored(label)).trim() || label : node.type;
       })
       .join("\n");
     boardClipboardRef.current = {
@@ -3164,22 +3498,27 @@ export function WhiteboardStudio({
     if (action === "cut" && !readOnly) void deleteSelected();
   }
 
-  function pasteTextNode(text: string) {
+  /** `words` is what the text reads as, to size it, when its Markdown says more. */
+  function pasteTextNode(text: string, words = text) {
     const layer = layers.find(
       (candidate) => !candidate.locked && candidate.visible,
     );
     if (!layer || readOnly) return;
-    const long = text.length > 60 || text.includes("\n");
+    const long = words.length > 60 || text.includes("\n");
     const at = landingPoint();
-    const size = pastedTextSize(text, long);
-    const node = createWhiteboardNode(
-      long ? "note" : "text",
-      page.id,
-      layer.id,
-      snap(at.x - size.width / 2),
-      snap(at.y - size.height / 2),
-      board.nodes.length + 1,
-    );
+    const size = pastedTextSize(words, long);
+    // A second paste at the same spot steps down and right, as a copy does,
+    // rather than hiding under the first.
+    let x = snap(at.x - size.width / 2);
+    let y = snap(at.y - size.height / 2);
+    const step = gridSize * 2;
+    const taken = (left: number, top: number) =>
+      board.nodes.some((other) => other.pageId === page.id && Math.abs(other.x - left) < step / 2 && Math.abs(other.y - top) < step / 2);
+    for (let tries = 0; tries < 20 && taken(x, y); tries += 1) {
+      x += step;
+      y += step;
+    }
+    const node = createWhiteboardNode(long ? "note" : "text", page.id, layer.id, x, y, board.nodes.length + 1);
     Object.assign(node, size);
     node.content = { ...((node.content ?? {}) as Record<string, unknown>), text };
     mutate((draft) => draft.nodes.push(node));
@@ -3755,7 +4094,7 @@ export function WhiteboardStudio({
   function renderCanvas(compact = false) {
     return (
       <div
-        ref={compact ? undefined : canvasRef}
+        ref={compact ? undefined : attachCanvas}
         tabIndex={compact ? undefined : 0}
         className="whiteboard-canvas"
         data-tool={compact ? "present" : tool}
@@ -3768,11 +4107,13 @@ export function WhiteboardStudio({
             : undefined
         }
         data-dots={board.settings?.showGrid === true || undefined}
+        data-moving={moving || undefined}
         style={
           {
             ...dotGrid(board.settings?.gridSize ?? 24, viewport.zoom),
             "--board-x": `${-viewport.x * viewport.zoom}px`,
             "--board-y": `${-viewport.y * viewport.zoom}px`,
+            "--board-zoom": viewport.zoom,
             backgroundColor: boardColor(
               page.background ?? board.settings?.canvasColor,
             ),
@@ -3780,13 +4121,16 @@ export function WhiteboardStudio({
         }
         onClick={compact ? undefined : canvasClick}
         onDoubleClick={compact ? undefined : canvasDoubleClick}
+        onPointerDownCapture={compact ? undefined : touchDown}
+        onPointerMoveCapture={compact ? undefined : touchMove}
+        onPointerUpCapture={compact ? undefined : touchUp}
+        onPointerCancelCapture={compact ? undefined : touchUp}
         onPointerDown={compact ? undefined : beginCanvasPointer}
         onPointerMove={compact ? undefined : movePointer}
         onPointerUp={compact ? undefined : finishPointer}
         onPointerCancel={compact ? undefined : finishPointer}
         onFocus={compact ? undefined : beginTyping}
         onBlur={compact ? undefined : finishTyping}
-        onWheel={compact ? undefined : wheel}
         onKeyDown={compact ? undefined : canvasKeyDown}
         onCopy={compact ? undefined : (event) => canvasClipboard(event, "copy")}
         onCut={compact ? undefined : (event) => canvasClipboard(event, "cut")}
@@ -3844,11 +4188,9 @@ export function WhiteboardStudio({
               // Both ends are read from the live nodes, so a connector follows
               // whatever it is attached to, and the label sits on the midpoint of
               // the line that is actually drawn rather than floating beside it.
-              const x1 = centerX(from);
-              const y1 = centerY(from);
-              const x2 = centerX(to);
-              const y2 = centerY(to);
+              const { x1, y1, x2, y2 } = connectorEnds(from, to);
               const selected = !compact && selectedEdgeId === edge.id;
+              const angle = Math.atan2(y2 - y1, x2 - x1);
               return (
                 <g
                   key={edge.id}
@@ -3867,10 +4209,10 @@ export function WhiteboardStudio({
                         : undefined
                     }
                   />
-                  <circle
-                    cx={x2}
-                    cy={y2}
-                    r="3"
+                  {/* The arrow says which way it reads. */}
+                  <path
+                    className="whiteboard-edge-arrow"
+                    d={`M ${x2} ${y2} L ${x2 - 9 * Math.cos(angle - 0.42)} ${y2 - 9 * Math.sin(angle - 0.42)} L ${x2 - 9 * Math.cos(angle + 0.42)} ${y2 - 9 * Math.sin(angle + 0.42)} Z`}
                     style={
                       selected ? { fill: "var(--brand-primary)" } : undefined
                     }
@@ -3900,7 +4242,10 @@ export function WhiteboardStudio({
                         selectionHandledRef.current = true;
                         setSelectedNodeIds([]);
                         setSelectedEdgeId(edge.id);
-                        setInspectorOpen(true);
+                      }}
+                      onDoubleClick={(event) => {
+                        event.stopPropagation();
+                        if (canEdit) setLabelingEdge(true);
                       }}
                     >
                       <title>
@@ -3988,6 +4333,40 @@ export function WhiteboardStudio({
               />
             ) : null}
           </svg>
+          {labelingEdge && selectedEdge && canEdit && !compact ? (() => {
+            const from = nodeById.get(selectedEdge.from);
+            const to = nodeById.get(selectedEdge.to);
+            if (!from || !to) return null;
+            return (
+              <input
+                key={selectedEdge.id}
+                className="whiteboard-edge-label-input"
+                aria-label="Connector label"
+                placeholder="How these connect"
+                autoFocus
+                defaultValue={selectedEdge.label ?? ""}
+                style={(({ x1, y1, x2, y2 }) => ({ left: (x1 + x2) / 2, top: (y1 + y2) / 2 }))(connectorEnds(from, to))}
+                onPointerDown={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => {
+                  event.stopPropagation();
+                  if (event.key === "Enter" || event.key === "Escape") {
+                    event.preventDefault();
+                    if (event.key === "Escape") event.currentTarget.value = selectedEdge.label ?? "";
+                    event.currentTarget.blur();
+                  }
+                }}
+                onBlur={(event) => {
+                  const label = event.currentTarget.value.trim();
+                  if (label !== (selectedEdge.label ?? ""))
+                    updateEdge(selectedEdge.id, (edge) => {
+                      edge.label = label || undefined;
+                    });
+                  setLabelingEdge(false);
+                }}
+              />
+            );
+          })() : null}
           {[...renderedNodes]
             .sort((a, b) => a.zIndex - b.zIndex)
             .map((node) => {
@@ -4038,16 +4417,24 @@ export function WhiteboardStudio({
             <LiveStroke points={liveStroke} tool={tool} color={inkStyle[tool].color} width={inkStyle[tool].width} pictures={inkPictures} />
           ) : null}
         </div>
-        {!compact && minimap ? (
+        {!compact && oneNoteReadOnly ? (
+          <p className="whiteboard-readonly-note" role="note">
+            OneNote has this page as read-only. What you add here stays in Spectra.
+          </p>
+        ) : null}
+        {!compact && minimap && overviewShown ? (
           <button
             type="button"
             className="whiteboard-minimap"
+            data-awake={overviewAwake || undefined}
             aria-label="Board overview"
             title="Click to move the view. Enter fits the whole board."
             style={{
               // The composer floats over the canvas, so a fixed 15px inset put
               // the overview underneath it. The shell publishes its height.
               bottom: "calc(15px + var(--spectra-composer-safe-area, 0px))",
+              width: minimap.size.width + 2,
+              height: minimap.size.height + 2,
               cursor: "pointer",
             }}
             onPointerDown={(event) => event.stopPropagation()}
@@ -4396,6 +4783,16 @@ export function WhiteboardStudio({
           draft.settings = { ...draft.settings, snapToGrid: !snapToGrid };
         }),
     },
+    {
+      id: "overview-map",
+      label: "Overview map",
+      icon: MapIcon,
+      tab: "View",
+      group: "Grid",
+      active: overviewShown,
+      hint: "The small map of the board in the corner",
+      onSelect: toggleOverview,
+    },
     ...BOARD_PANELS.filter(([id]) => id !== "templates").map(([id, icon, label, needsEdit]) => ({
       id: `panel-${id}`,
       label,
@@ -4434,15 +4831,34 @@ export function WhiteboardStudio({
     })),
     // Object: whatever is picked.
     {
-      id: "object-details",
-      label: "Details",
-      icon: SlidersHorizontal,
+      id: "edge-label",
+      label: selectedEdge?.label ? "Edit label" : "Add label",
+      icon: TextCursorInput,
       contextualTab: "Object",
-      group: "Details",
-      active: inspectorOpen,
-      disabled: selectedNodeIds.length !== 1 && !selectedEdge,
-      hint: "Position, size, colours and label",
-      onSelect: () => setInspectorOpen((open) => !open),
+      group: "Connector",
+      requires: "edit",
+      active: labelingEdge,
+      disabled: !canEdit || !selectedEdge,
+      hint: "Double-click the line",
+      onSelect: () => setLabelingEdge(true),
+    },
+    {
+      id: "edge-reverse",
+      label: "Reverse",
+      icon: Repeat2,
+      contextualTab: "Object",
+      group: "Connector",
+      requires: "edit",
+      disabled: !canEdit || !selectedEdge,
+      hint: "Points the arrow the other way",
+      onSelect: () => {
+        if (!selectedEdge) return;
+        updateEdge(selectedEdge.id, (edge) => {
+          const from = edge.from;
+          edge.from = edge.to;
+          edge.to = from;
+        });
+      },
     },
     {
       id: "duplicate",
@@ -4602,6 +5018,89 @@ export function WhiteboardStudio({
         });
       },
     },
+    {
+      id: "border",
+      label: "Border",
+      icon: Square,
+      contextualTab: "Object",
+      group: "Style",
+      requires: "edit",
+      priority: "secondary",
+      disabled: !editingSelection || !selectedNodes.some((node) => FILLABLE.has(node.type)),
+      control: {
+        kind: "color",
+        value: selectedNode ? String(styleValue(selectedNode, "stroke", "")) || undefined : undefined,
+        swatches: FILL_SWATCHES,
+        clearLabel: "No border",
+      },
+      onSelect: (value) => {
+        if (typeof value !== "string" && value !== undefined && value !== null) return;
+        const ids = new Set(selectedNodeIds);
+        mutate((draft) => {
+          for (const node of draft.nodes) {
+            if (!ids.has(node.id) || !FILLABLE.has(node.type) || node.locked) continue;
+            const style = { ...node.style };
+            if (typeof value === "string" && value) style.stroke = value;
+            else delete style.stroke;
+            node.style = style;
+          }
+        });
+      },
+    },
+    {
+      id: "layer",
+      label: "Layer",
+      icon: Layers3,
+      contextualTab: "Object",
+      group: "Layer",
+      requires: "edit",
+      priority: "secondary",
+      disabled: !canEdit || (!selectedNodes.length && !selectedEdge),
+      control: {
+        kind: "select",
+        value: selectedEdge?.layerId ?? selectedNode?.layerId,
+        options: layers.map((layer) => ({ value: layer.id, label: layer.name })),
+      },
+      onSelect: (value) => {
+        if (typeof value !== "string" || !layers.some((layer) => layer.id === value)) return;
+        if (selectedEdge && !selectedNodes.length) {
+          updateEdge(selectedEdge.id, (edge) => {
+            edge.layerId = value;
+          });
+          return;
+        }
+        const ids = new Set(selectedNodeIds);
+        mutate((draft) => {
+          for (const node of draft.nodes) if (ids.has(node.id) && !node.locked) node.layerId = value;
+        });
+      },
+    },
+    {
+      id: "embed-source",
+      label: "Shows",
+      icon: Link2,
+      contextualTab: "Object",
+      group: "Embed",
+      requires: "edit",
+      priority: "essential",
+      disabled: !canEdit || linkingEmbed,
+      control: {
+        kind: "select",
+        value: (() => {
+          const content = (selectedNode?.content ?? {}) as Record<string, unknown>;
+          return String(content.sourceArtifactId ?? content.artifactId ?? "") || "none";
+        })(),
+        options: [
+          { value: "none", label: "Nothing yet" },
+          ...artifacts
+            .filter((artifact) => artifact._id !== artifactId && artifact.status === "active")
+            .map((artifact) => ({ value: String(artifact._id), label: artifact.title })),
+        ],
+      },
+      onSelect: (value) => {
+        if (typeof value === "string") void linkSelectedEmbed(value);
+      },
+    },
   ];
   // The Object tab offers what applies to what is picked: lining up needs two,
   // spacing three, ungrouping a group, and the style controls their kind.
@@ -4610,7 +5109,12 @@ export function WhiteboardStudio({
     ...(selectedNodeIds.length < 3 ? ["distribute"] : []),
     ...(selectedNode?.type === "group" ? [] : ["ungroup"]),
     ...(pickedShape ? [] : ["shape-kind"]),
-    ...(selectedNodes.some((node) => FILLABLE.has(node.type)) ? [] : ["fill"]),
+    ...(selectedNodes.some((node) => FILLABLE.has(node.type)) ? [] : ["fill", "border"]),
+    ...(selectedEdge && !selectedNodes.length ? [] : ["edge-label", "edge-reverse"]),
+    ...(selectedEdge && !selectedNodes.length ? ["duplicate", "bring-front", "send-back", "lock"] : []),
+    // Layers are a choice only once a page has more than one.
+    ...(layers.length > 1 ? [] : ["layer"]),
+    ...(selectedNode?.type === "embed" && selectedNodeIds.length === 1 ? [] : ["embed-source"]),
   ]);
   const shownBoardActions = boardActions.filter((action) => !notApplicable.has(action.id));
 
@@ -5075,219 +5579,6 @@ export function WhiteboardStudio({
         <main>
           {renderCanvas()}
           {!readOnly && isInkTool(tool) ? renderInkTray(tool) : null}
-          {selectedEdge && inspectorOpen ? (
-            /* A connector is editable in the same panel its objects are, so
-               labelling the line joining two notes does not mean deleting it. */
-            <StudioToolPane id="board-object" title="Object details" onClose={() => setInspectorOpen(false)}>
-            <div className="whiteboard-inspector" data-in-pane>
-              <div>
-                <strong>Connector</strong>
-                <button
-                  type="button"
-                  title="Reverse direction"
-                  disabled={!canEdit}
-                  onClick={() =>
-                    updateEdge(selectedEdge.id, (edge) => {
-                      const from = edge.from;
-                      edge.from = edge.to;
-                      edge.to = from;
-                    })
-                  }
-                >
-                  <Repeat2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  title="Delete connector"
-                  disabled={!canEdit}
-                  onClick={() => deleteEdge(selectedEdge.id)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <label>
-                Label
-                <input
-                  value={selectedEdge.label ?? ""}
-                  disabled={!canEdit}
-                  placeholder="How these connect"
-                  onChange={(event) =>
-                    updateEdge(selectedEdge.id, (edge) => {
-                      edge.label = event.target.value || undefined;
-                    })
-                  }
-                />
-              </label>
-              <label>
-                Layer
-                <SelectField
-                  ariaLabel="Connector layer"
-                  size="sm"
-                  value={selectedEdge.layerId}
-                  disabled={!canEdit}
-                  options={layers.map((layer) => ({
-                    value: layer.id,
-                    label: layer.name,
-                  }))}
-                  onChange={(value) =>
-                    updateEdge(selectedEdge.id, (edge) => {
-                      edge.layerId = value;
-                    })
-                  }
-                />
-              </label>
-            </div>
-            </StudioToolPane>
-          ) : null}
-          {selectedNode && selectedNodeIds.length === 1 && inspectorOpen ? (
-            <StudioToolPane id="board-object" title="Object details" onClose={() => setInspectorOpen(false)}>
-            <div className="whiteboard-inspector" data-in-pane>
-              <div>
-                <strong>
-                  {selectedNode.semanticLabel || NODE_NOUNS[selectedNode.type]}
-                </strong>
-                <button
-                  type="button"
-                  title={selectedNode.locked ? "Unlock object" : "Lock object"}
-                  onClick={() =>
-                    updateSelected((node) => {
-                      node.locked = !node.locked;
-                    })
-                  }
-                >
-                  {selectedNode.locked ? (
-                    <Unlock className="h-3.5 w-3.5" />
-                  ) : (
-                    <Lock className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  title="Delete object"
-                  onClick={deleteSelected}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <label>
-                Semantic label
-                <input
-                  value={selectedNode.semanticLabel ?? ""}
-                  disabled={readOnly}
-                  onChange={(event) =>
-                    updateSelected((node) => {
-                      node.semanticLabel = event.target.value;
-                    })
-                  }
-                />
-              </label>
-              <div>
-                {(["x", "y", "width", "height"] as const).map((key) => (
-                  <label key={key}>
-                    {key}
-                    <input
-                      type="number"
-                      value={Math.round(selectedNode[key])}
-                      disabled={readOnly || selectedNode.locked}
-                      onChange={(event) =>
-                        updateSelected((node) => {
-                          node[key] = Number(event.target.value);
-                        })
-                      }
-                    />
-                  </label>
-                ))}
-              </div>
-              <label>
-                Layer
-                <SelectField
-                  ariaLabel="Object layer"
-                  size="sm"
-                  value={selectedNode.layerId}
-                  disabled={readOnly || selectedNode.locked}
-                  options={layers.map((layer) => ({
-                    value: layer.id,
-                    label: layer.name,
-                  }))}
-                  onChange={(value) =>
-                    updateSelected((node) => {
-                      node.layerId = value;
-                    })
-                  }
-                />
-              </label>
-              <div className="whiteboard-color-fields">
-                <label>
-                  Fill
-                  <input
-                    type="color"
-                    value={String(styleValue(selectedNode, "fill", "var(--bg-elevated)"))}
-                    disabled={readOnly || selectedNode.locked}
-                    onChange={(event) =>
-                      updateSelected((node) => {
-                        node.style = {
-                          ...node.style,
-                          fill: event.target.value,
-                        };
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Border
-                  <input
-                    type="color"
-                    value={String(
-                      styleValue(selectedNode, "stroke", "#d5d7d2"),
-                    )}
-                    disabled={readOnly || selectedNode.locked}
-                    onChange={(event) =>
-                      updateSelected((node) => {
-                        node.style = {
-                          ...node.style,
-                          stroke: event.target.value,
-                        };
-                      })
-                    }
-                  />
-                </label>
-              </div>
-              {selectedNode.type === "embed" ? (
-                <label>
-                  Linked artifact
-                  <SelectField
-                    ariaLabel="Linked artifact"
-                    size="sm"
-                    disabled={readOnly || linkingEmbed}
-                    value={
-                      String(
-                        (selectedNode.content as Record<string, unknown>)
-                          ?.sourceArtifactId ??
-                          (selectedNode.content as Record<string, unknown>)
-                            ?.artifactId ??
-                          "",
-                      ) || "none"
-                    }
-                    options={[
-                      { value: "none", label: "No source" },
-                      ...artifacts
-                        .filter(
-                          (artifact) =>
-                            artifact._id !== artifactId &&
-                            artifact.status === "active",
-                        )
-                        .map((artifact) => ({
-                          value: artifact._id,
-                          label: artifact.title,
-                        })),
-                    ]}
-                    onChange={(value) => void linkSelectedEmbed(value)}
-                  />
-                </label>
-              ) : null}
-            </div>
-            </StudioToolPane>
-          ) : null}
         </main>
       </div>
 

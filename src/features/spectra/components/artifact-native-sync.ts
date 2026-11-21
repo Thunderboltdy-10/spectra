@@ -7,6 +7,9 @@ import {
   useState,
   type MutableRefObject,
 } from "react";
+import { useMutation } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
 import {
   canonicalJsonEqual,
   type ArtifactLiveValue,
@@ -25,7 +28,7 @@ import {
 import type { RecentNativeOperation } from "../lenses/native-reconciliation";
 import type { NativeSaveReceipt } from "../../../../shared/native-office-contract";
 import { syncRetryDelayMs } from "../../../../shared/sync-retry-policy";
-import { lensRouteFor, NATIVE_FORMATS } from "../../../../shared/native-formats";
+import { isOneNoteFormat, lensRouteFor, NATIVE_FORMATS } from "../../../../shared/native-formats";
 
 export type NativeMaterialization =
   | { state: "queueing"; artifactId: string }
@@ -170,6 +173,17 @@ export function useArtifactNativeSync({
   const lastPromotedLiveKeyRef = useRef<string | undefined>(undefined);
   const lastFailedPromotionKeyRef = useRef<string | undefined>(undefined);
   const nativeMaterializationInFlightRef = useRef(new Set<string>());
+  /** Works OneNote holds as read-only: edits stay in Spectra, so none is sent again. */
+  const nativeReadOnlyRef = useRef(new Set<string>());
+  const requestNativeExport = useMutation(api.bridgeSync.requestExport);
+  // Opening a OneNote page asks its computer to read it again: OneNote does
+  // not date every change (another add-in's edits keep the page's time), so
+  // what Spectra holds may be older than the page looks. The server limits
+  // how often a page is asked for.
+  useEffect(() => {
+    if (!isOneNoteFormat(nativeFormat) || !bridgeAvailable) return;
+    void requestNativeExport({ workId: artifactId as Id<"spectraArtifacts">, refresh: true }).catch(() => undefined);
+  }, [artifactId, nativeFormat, bridgeAvailable, requestNativeExport]);
   const nativeMaterializationRetryAttemptsRef = useRef(new Map<string, number>());
   const activeArtifactIdRef = useRef(artifactId);
   activeArtifactIdRef.current = artifactId;
@@ -404,6 +418,7 @@ export function useArtifactNativeSync({
         // cloud_saved / deferred_native: Spectra kept the edit; there is no
         // local Bridge replica (or no retained native payload URL yet). Do not
         // toast NATIVE_PAYLOAD_UNAVAILABLE as a false Word/Office writeback.
+        if (result?.state === "read_only") nativeReadOnlyRef.current.add(artifactId);
         if (
           result?.state === "unchanged" ||
           result?.state === "cloud_saved" ||
@@ -768,6 +783,7 @@ export function useArtifactNativeSync({
     )
       return;
     if (nativeLocalReplica.state === "pending") return;
+    if (nativeReadOnlyRef.current.has(artifactId)) return;
     // An Office save not yet taken in comes first; promoting now would write
     // over it.
     if (
@@ -797,6 +813,7 @@ export function useArtifactNativeSync({
       return;
     void queueNativeMaterialization(liveValue);
   }, [
+    artifactId,
     bridgeAvailable,
     dirty,
     live.modelSnapshot.initialized,

@@ -32,9 +32,11 @@ function stroke(x0: number, y0: number, length: number, highlighter = false) {
   });
 }
 
-function family(access: "read-write" | "read-only" = "read-write") {
+function family(access: "read-write" | "read-only" = "read-write", unreadable?: Uint8Array, picture?: Uint8Array) {
   const ink = stroke(40, 200, 90);
   const inkSha = sha(ink);
+  const other = unreadable && { bytes: unreadable, sha: sha(unreadable) };
+  const shot = picture && { bytes: picture, sha: sha(picture) };
   const page = (id: string, title: string, body: string) => `<?xml version="1.0"?>
 <one:Page xmlns:one="${ONE}" xmlns:spectra="${SPECTRA}" ID="${id}" name="${title}">
   <one:QuickStyleDef index="0" name="PageTitle" fontColor="automatic" highlightColor="automatic" font="Calibri Light" fontSize="20.0" spaceBefore="0.0" spaceAfter="0.0"/>
@@ -52,7 +54,12 @@ function family(access: "read-write" | "read-only" = "read-write") {
       <one:OE objectID="{E2}{1}{B0}" quickStyleIndex="1"><one:List><one:Bullet bullet="2" fontSize="11.0"/></one:List><one:T><![CDATA[Nucleus]]></one:T></one:OE>
     </one:OEChildren>
   </one:Outline>
-  <one:InkDrawing objectID="{K1}{1}{B0}"><one:Position x="40.0" y="200.0" z="1"/><one:Size width="90.0" height="8.0"/><one:Data><spectra:Blob sha256="${inkSha}" size="${ink.length}"/></one:Data></one:InkDrawing>`,
+  <one:InkDrawing objectID="{K1}{1}{B0}"><one:Position x="40.0" y="200.0" z="1"/><one:Size width="90.0" height="8.0"/><one:Data><spectra:Blob sha256="${inkSha}" size="${ink.length}"/></one:Data></one:InkDrawing>
+  ${shot ? `<one:Outline objectID="{O3}{1}{B0}"><one:Position x="400.0" y="86.0" z="3"/><one:Size width="200.0" height="120.0"/><one:OEChildren>
+    <one:OE objectID="{E5}{1}{B0}" quickStyleIndex="1"><one:T><![CDATA[Diagram]]></one:T></one:OE>
+    <one:OE objectID="{E6}{1}{B0}"><one:Image format="png"><one:Size width="100.0" height="80.0"/><spectra:Blob sha256="${shot.sha}" size="${shot.bytes.length}"/></one:Image></one:OE>
+  </one:OEChildren></one:Outline>` : ""}
+  ${other ? `<one:InkDrawing objectID="{K2}{1}{B0}"><one:Position x="200.0" y="260.0" z="2"/><one:Size width="40.0" height="8.0"/><one:Data><spectra:Blob sha256="${other.sha}" size="${other.bytes.length}"/></one:Data></one:InkDrawing>` : ""}`,
   );
   const second = page(
     "{P2}{1}{B0}",
@@ -72,13 +79,15 @@ function family(access: "read-write" | "read-only" = "read-write") {
       { entry: "pages/000.xml", level: 1, title: "Cells" },
       { entry: "pages/001.xml", level: 2, title: "Mitosis" },
     ],
-    blobs: [{ sha256: inkSha, size: ink.length, kind: "ink", format: "isf" }],
+    blobs: [{ sha256: inkSha, size: ink.length, kind: "ink", format: "isf" }, ...(other ? [{ sha256: other.sha, size: other.bytes.length, kind: "ink", format: "isf" }] : []), ...(shot ? [{ sha256: shot.sha, size: shot.bytes.length, kind: "image", format: "png" }] : [])],
   };
   const bytes = zipSync({
     "manifest.json": encoder.encode(JSON.stringify(manifest)),
     "pages/000.xml": encoder.encode(first),
     "pages/001.xml": encoder.encode(second),
     [`blobs/${inkSha}`]: ink,
+    ...(other ? { [`blobs/${other.sha}`]: other.bytes } : {}),
+    ...(shot ? { [`blobs/${shot.sha}`]: shot.bytes } : {}),
   });
   const pkg = readFamilyPackage(bytes);
   return { pkg, opened: openFamily(pkg) };
@@ -158,6 +167,32 @@ describe("OneNote lens (synthetic families)", () => {
     expect(manifest.steps.filter((step) => step.kind === "delete").map((step) => step.objectId)).toEqual(["{E2}{1}{B0}"]);
   });
 
+  it("never deletes ink the board could not show", async () => {
+    const { pkg, opened } = family("read-write", Uint8Array.from([0, 6, 3, 9, 1, 2, 3, 4, 5, 6]));
+    expect(opened.content.nodes.filter((node) => node.type === "drawing")).toHaveLength(1);
+    const target = edit(opened.content, (nodes) => {
+      const text = nodes.find((node) => node.type === "text")!;
+      text.content = { text: "Cells are the unit of life\n- Nucleus\n- Ribosomes" };
+    });
+    const built = (await buildChangeSet(pkg, "base", opened, target, { expectedDigest: "d" }))!;
+    expect(changeSet(built.bytes).manifest.steps.filter((step) => step.kind === "delete")).toEqual([]);
+  });
+
+  it("sends a paragraph's picture back inside one:Data, with its bytes, when the words beside it change", async () => {
+    const picture = Uint8Array.from([137, 80, 78, 71, 1, 2, 3, 4]);
+    const { pkg, opened } = family("read-write", undefined, picture);
+    const target = edit(opened.content, (nodes) => {
+      const text = nodes.find((node) => node.type === "text" && whiteboardText(node).startsWith("Diagram"))!;
+      text.content = { text: String((text.content as { text: string }).text).replace("Diagram", "Diagram of a cell") };
+    });
+    const built = (await buildChangeSet(pkg, "base", opened, target, { expectedDigest: "d" }))!;
+    const { manifest, xml } = changeSet(built.bytes);
+    const update = xml(manifest.steps.find((step) => step.kind === "update")!.entry!);
+    expect(update).toMatch(/<one:Image[^>]*>[\s\S]*<one:Data><spectra:Blob sha256="[a-f0-9]{64}"/);
+    expect(manifest.steps.filter((step) => step.kind === "delete")).toEqual([]);
+    expect(Object.keys(unzipSync(built.bytes)).some((name) => name === `blobs/${sha(picture)}`)).toBe(true);
+  });
+
   it("creates a subpage and new ink, and never writes to a read-only family", async () => {
     const { pkg, opened } = family();
     const target = normalizeWhiteboardContent(structuredClone(opened.content)) as OnenoteBoard;
@@ -210,6 +245,23 @@ describe("OneNote lens (synthetic families)", () => {
     expect(content).toMatchObject({ text: "Ours", fontWeight: 600, nativeBlob: "sha-new" });
   });
 
+  it("keeps a sticky note's box when OneNote reads it back as a shorter outline", () => {
+    const { opened } = family();
+    const asNote = edit(opened.content, (nodes) => {
+      const text = nodes.find((node) => node.type === "text")!;
+      text.type = "note";
+      text.height = 160;
+    });
+    const shorter = edit(opened.content, (nodes) => {
+      nodes.find((node) => node.type === "text")!.height = 18;
+    });
+    expect(mergeBoards(asNote, asNote, shorter).content.nodes.find((node) => node.type === "note")!.height).toBe(160);
+    const taller = edit(opened.content, (nodes) => {
+      nodes.find((node) => node.type === "text")!.height = 400;
+    });
+    expect(mergeBoards(asNote, asNote, taller).content.nodes.find((node) => node.type === "note")!.height).toBe(400);
+  });
+
   it("drops OneNote's copy of an object Spectra wrote and removed before taking that copy in", async () => {
     const { pkg, opened } = family();
     const written = edit(opened.content, (nodes) => {
@@ -228,10 +280,13 @@ describe("OneNote lens (synthetic families)", () => {
     const merged = mergeBoards(written, removed, readback, true);
     expect(merged.content.nodes.some((node) => whiteboardText(node) === "Spectra sync check")).toBe(false);
     expect(merged.theirsChanged).not.toContain("on_written");
+    // OneNote still has it, so the board owes one more write to remove it there.
+    expect(merged.owed).toBe(true);
     // Kept in Spectra it is OneNote's object from then on, written in place.
     const kept = mergeBoards(written, written, readback, true).content;
     expect(kept.nodes.filter((node) => whiteboardText(node) === "Spectra sync check")).toHaveLength(1);
     expect(kept.nodes.find((node) => whiteboardText(node) === "Spectra sync check")!.id).toBe("mine");
+    expect(mergeBoards(written, written, readback, true).owed).toBe(false);
     expect(pkg).toBeTruthy();
   });
 
@@ -256,6 +311,19 @@ describe("OneNote lens (synthetic families)", () => {
     ]);
   });
 
+  it("reads a pen width with a fraction, as OneNote writes it", () => {
+    // eslint-disable-next-line spectra/no-raw-hex-in-styles -- an ink colour OneNote stores, not a UI style
+    const plain = encodeIsf({ x: [0, 500, 1000], y: [0, 200, 0], color: "#1f1f1f", width: 38 });
+    // Small enough that every size is one byte: [0, size, 3, attrs size, ...attrs, ...rest].
+    expect(plain[1]!).toBeLessThan(120);
+    const attrsEnd = 4 + plain[3]!;
+    const mantissa = [27, 2, 0, 0x0c, 0xfe];
+    const withFraction = Uint8Array.from([0, plain[1]! + mantissa.length, 3, plain[3]! + mantissa.length, ...plain.slice(4, attrsEnd), ...mantissa, ...plain.slice(attrsEnd)]);
+    const [read] = decodeIsf(withFraction);
+    expect(read!.attrs.width).toBe(38);
+    expect(Array.from(read!.x)).toEqual([0, 500, 1000]);
+  });
+
   it("round-trips outline Markdown and ink", () => {
     const outline = parseXml(`<one:Outline xmlns:one="${ONE}" objectID="{O}"><one:OEChildren>
       <one:OE><one:T><![CDATA[<span style='font-weight:bold'>Key</span> idea]]></one:T></one:OE>
@@ -269,5 +337,23 @@ describe("OneNote lens (synthetic families)", () => {
     expect(decoded!.attrs.highlighter).toBe(true);
     expect(decoded!.x[0]).toBeCloseTo(10 * HIMETRIC_PER_POINT, -1);
     expect(decoded!.x.length).toBe(13);
+  });
+});
+
+describe("printouts", () => {
+  it("reads OneNote's words in a printout line by line, placed in the picture's own points", async () => {
+    const { printoutLines, pixelSize } = await import("../board");
+    // A 400 x 200 px PNG header: OneNote reads its words at 96 dpi, 300 x 150 pt.
+    const png = new Uint8Array(32);
+    png.set([0x89, 0x50, 0x4e, 0x47], 0);
+    new DataView(png.buffer).setUint32(16, 400);
+    new DataView(png.buffer).setUint32(20, 200);
+    expect(pixelSize(png)).toEqual({ width: 400, height: 200 });
+    const image = parseXml(`<one:Image xmlns:one="${ONE}"><one:Size width="600" height="300"/><one:OCRData><one:OCRText>Two words then more</one:OCRText>`
+      + `<one:OCRToken startPos="0" line="0" x="30" y="15" width="30" height="15"/><one:OCRToken startPos="4" line="0" x="66" y="15" width="40" height="15"/>`
+      + `<one:OCRToken startPos="10" line="1" x="30" y="75" width="40" height="15"/><one:OCRToken startPos="15" line="1" x="75" y="75" width="40" height="15"/></one:OCRData></one:Image>`);
+    expect(printoutLines(image)?.map((line) => line.text)).toEqual(["Two words", "then more"]);
+    // Without the bytes, the shown size stands in.
+    expect(printoutLines(image)?.[1]?.box).toEqual([0.05, 0.25, 0.1417, 0.05]);
   });
 });

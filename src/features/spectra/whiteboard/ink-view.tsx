@@ -84,14 +84,17 @@ export const InkDrawing = memo(function InkDrawing({ content, width, height, lab
 });
 
 /** The stroke being drawn, in board coordinates, before it is let go. */
-export function LiveStroke({ points, tool, color, width }: { points: number[]; tool: InkTool; color: string; width: number }) {
+export function LiveStroke({ points, tool, color, width, pictures }: { points: number[]; tool: InkTool; color: string; width: number; pictures: readonly Box[] }) {
   const xs: number[] = [], ys: number[] = [];
   for (let index = 0; index + 1 < points.length; index += 2) {
     xs.push(points[index]!);
     ys.push(points[index + 1]!);
   }
+  const onPaper = xs.filter((x, index) => pictures.some((picture) =>
+    x >= picture.x && x <= picture.x + picture.width &&
+    ys[index]! >= picture.y && ys[index]! <= picture.y + picture.height)).length * 2 >= xs.length;
   return (
-    <svg className="whiteboard-ink whiteboard-ink-live" aria-hidden="true">
+    <svg className="whiteboard-ink whiteboard-ink-live" data-on-paper={onPaper || undefined} aria-hidden="true">
       <path d={strokePath(xs, ys)} stroke={color} strokeWidth={width} data-tool={tool} data-dark-ink={tool === "pen" && isDarkInk(color) ? "" : undefined} opacity={tool === "highlighter" ? HIGHLIGHTER_OPACITY : undefined} />
     </svg>
   );

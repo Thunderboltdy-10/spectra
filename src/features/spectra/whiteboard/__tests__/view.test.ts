@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { nativePictureUrl } from "../onenote-media";
 import { isDefaultView, openingView } from "../view";
 
 describe("openingView", () => {
@@ -24,4 +25,15 @@ describe("openingView", () => {
     expect(isDefaultView({ x: 0, y: 0, zoom: 1 })).toBe(true);
     expect(isDefaultView({ x: 0, y: 10, zoom: 1 })).toBe(false);
   });
+});
+
+it("lets a OneNote thumbnail request a picture before its hash is known", () => {
+  const pictureUrl = nativePictureUrl("board");
+  const provenance = { source: "onenote", sourceId: "0123456789abcdef" };
+  expect(pictureUrl({ type: "image", content: {}, provenance })).toBe(
+    "/api/spectra/lenses/onenote/media?artifactId=board&object=0123456789abcdef",
+  );
+  const sha = "a".repeat(64);
+  expect(pictureUrl({ type: "image", content: { nativeBlob: sha }, provenance })).toContain(`&sha=${sha}`);
+  expect(pictureUrl({ type: "image", content: {}, provenance: { ...provenance, sourceId: "local-path" } })).toBeUndefined();
 });

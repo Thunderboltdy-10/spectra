@@ -483,6 +483,7 @@ export const exchange = action({
       return ctx.runMutation(makeFunctionReference<"mutation">("nativeReconciliation:commit"), {
         append: { ...envelope, update: update.buffer.slice(update.byteOffset, update.byteOffset + update.byteLength) },
         external: payload.external,
+        ...(payload.nativeProjectionBase ? { nativeProjectionBase: payload.nativeProjectionBase } : {}),
         operationId: payload.operationId,
         expectedArtifactUpdatedAt: payload.expectedArtifactUpdatedAt,
         expectedContentHash: payload.expectedContentHash,

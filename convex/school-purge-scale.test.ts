@@ -114,9 +114,12 @@ it("keeps purging after the cron starts it instead of one batch per tick", async
   const f = await purgeFixture({ queued: true });
   await f.t.mutation(internal.administration.processLifecycleJobs, {});
   expect((await f.t.run(ctx => ctx.db.get(f.jobId)))?.status).toBe("running");
-  // The runtime accepts an iteration cap that the published types omit.
-  const finishAll = f.t.finishAllScheduledFunctions as (advance: () => void, maxIterations: number) => Promise<void>;
-  await finishAll(vi.runAllTimers, 5_000);
+  // Each scheduled mutation can enqueue another batch. Await the mutation
+  // before advancing to that batch so module loading runs on the real clock.
+  for (let batch = 0; batch < 2_000 && vi.getTimerCount() > 0; batch++) {
+    vi.runOnlyPendingTimers();
+    await f.t.finishInProgressScheduledFunctions();
+  }
   expect((await f.t.run(ctx => ctx.db.get(f.jobId)))?.status).toBe("completed");
   expect(await remaining(f.t, f.target)).toEqual({ messages: 0, calendar: 0 });
   expect(await remaining(f.t, f.kept)).toEqual({ messages: 450, calendar: 450 });

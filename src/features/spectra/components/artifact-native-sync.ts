@@ -250,6 +250,7 @@ export function useArtifactNativeSync({
         const result = (await response.json().catch(() => null)) as {
           state?: string;
           durableNative?: boolean;
+          attribution?: string;
           receipt?: NativeSaveReceipt;
           content?: unknown;
           projection?: unknown;
@@ -283,7 +284,7 @@ export function useArtifactNativeSync({
             pendingNativeProjectionRef.current = undefined;
             setNativeLensProjection(undefined);
             setNativeProjectionReady(false);
-            setNativeAttribution(`Edited in ${nativeOfficeApplication}`);
+            setNativeAttribution(result.attribution ?? `Edited in ${nativeOfficeApplication}`);
             return;
           }
           const projection = result?.content ?? result?.projection;
@@ -406,6 +407,7 @@ export function useArtifactNativeSync({
         if (
           result?.state === "unchanged" ||
           result?.state === "cloud_saved" ||
+          result?.state === "read_only" ||
           result?.state === "deferred_native"
         ) {
           nativeMaterializationRetryAttemptsRef.current.delete(contentKey);
@@ -670,6 +672,8 @@ export function useArtifactNativeSync({
           result.attribution ?? `Edited in ${nativeOfficeApplication}`,
         );
         setNativeConflict(null);
+      } else if (result?.state === "current" && result.durableNative && result.attribution) {
+        setNativeAttribution(result.attribution);
       }
       else if (result?.state === "conflicted")
         setNativeConflict({

@@ -9,6 +9,7 @@ import {
   type StudioContract,
 } from "../components/artifact-studio-shell";
 import { normalizeWhiteboardContent, whiteboardNodeText } from "../whiteboard/model";
+import { addInkStroke } from "../whiteboard/ink-edit";
 
 vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => ({})) }));
 let finishUpload: ((value: { assetId: string }) => void) | undefined;
@@ -71,8 +72,8 @@ const initialBoard = normalizeWhiteboardContent({
 });
 
 type Harness = { content: unknown; setContent: (next: unknown) => void };
-function Host({ harness }: { harness: Harness }) {
-  const [content, setContent] = useState<unknown>(initialBoard);
+function Host({ harness, initial = initialBoard }: { harness: Harness; initial?: typeof initialBoard }) {
+  const [content, setContent] = useState<unknown>(initial);
   harness.content = content;
   harness.setContent = setContent;
   return (
@@ -126,4 +127,37 @@ describe("whiteboard edits that finish after an upload", () => {
     );
     expect(nodeText(harness.content, "theirs")).toBe("Theirs, edited");
   });
+});
+
+it("focuses a new text box in the double-click event on a cold board", async () => {
+  const harness: Harness = { content: null, setContent: () => {} };
+  const { container, getByRole } = render(<Host harness={harness} />);
+  const canvas = container.querySelector<HTMLElement>(".whiteboard-canvas")!;
+  const hitTest = document.elementFromPoint;
+  document.elementFromPoint = () => canvas;
+  try {
+    fireEvent.doubleClick(canvas, { clientX: 250, clientY: 200 });
+    expect(document.activeElement).toBe(getByRole("textbox", { name: "Text" }));
+  } finally {
+    document.elementFromPoint = hitTest;
+  }
+  await act(async () => {});
+});
+
+it("erases a stroke when the press lands directly on its SVG path", async () => {
+  const harness: Harness = { content: null, setContent: () => {} };
+  const initial = structuredClone(initialBoard);
+  initial.viewport = { pageId: "page-1", x: 10, y: 0, zoom: 1 };
+  const stroke = addInkStroke(initial, {
+    pageId: "page-1", layerId: "layer-1", tool: "pen", color: "red", width: 2,
+    points: { x: Float64Array.of(100, 200), y: Float64Array.of(100, 100) },
+  });
+  const { container } = render(<Host harness={harness} initial={initial} />);
+  const canvas = container.querySelector<HTMLElement>(".whiteboard-canvas")!;
+  const path = canvas.querySelector(".whiteboard-ink path")!;
+  canvas.setPointerCapture = vi.fn();
+  fireEvent.keyDown(canvas, { key: "e" });
+  fireEvent(path, new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 140, clientY: 100 }));
+  expect(normalizeWhiteboardContent(harness.content).nodes.some(node => node.id === stroke)).toBe(false);
+  await act(async () => {});
 });

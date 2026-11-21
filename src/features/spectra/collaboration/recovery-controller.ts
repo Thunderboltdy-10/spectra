@@ -231,7 +231,7 @@ export function useLocalRecoveryController(args: {
   const recovery = useMemo<LocalRecoveryState>(() => {
     const branches: RecoveryBranch[] = [];
     if (persistence && activePending)
-      branches.push(branchFromMeta({ key: persistence.key, bytes: durability.bytes, lastOpenedAt: Date.now(),
+      branches.push(branchFromMeta({ key: persistence.key, bytes: durability.bytes, lastOpenedAt: durability.updatedAt ?? 0,
         recoveryConflict: durability.recoveryConflict, recoveryAnchor: durability.recoveryAnchor,
         authoredRegionIds: durability.authoredRegionIds, generation: durability.generation }, access, currentAnchor));
     for (const record of archived ?? []) branches.push(branchFromMeta(record, access, currentAnchor));

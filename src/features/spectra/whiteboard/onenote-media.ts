@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import type { WhiteboardNode } from "./model";
 
 /** The board's own id, for pictures the board reads from its OneNote family. */
 export const BoardArtifactContext = createContext<string | undefined>(undefined);
@@ -7,11 +8,13 @@ export function onenoteMediaUrl(artifactId: string, sha: string) {
   return `/api/spectra/lenses/onenote/media?artifactId=${encodeURIComponent(artifactId)}&sha=${sha}`;
 }
 
-/** For a thumbnail: where a board's OneNote picture reads, by the hash it knows. */
+/** For a thumbnail: also resolve by object while the picture hash is unknown. */
 export function nativePictureUrl(artifactId: string) {
-  return (node: { type: string; content: unknown }) => {
+  return (node: Pick<WhiteboardNode, "type" | "content" | "provenance">) => {
     const sha = node.type === "image" && node.content && typeof node.content === "object" ? (node.content as { nativeBlob?: unknown }).nativeBlob : undefined;
-    return typeof sha === "string" && /^[a-f0-9]{64}$/.test(sha) ? onenoteMediaUrl(artifactId, sha) : undefined;
+    if (typeof sha === "string" && /^[a-f0-9]{64}$/.test(sha)) return onenoteMediaUrl(artifactId, sha);
+    const object = node.type === "image" && node.provenance?.source === "onenote" ? node.provenance.sourceId : undefined;
+    return object && /^[a-f0-9]{16}$/.test(object) ? onenoteObjectMediaUrl(artifactId, object) : undefined;
   };
 }
 

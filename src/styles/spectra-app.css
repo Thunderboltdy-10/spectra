@@ -957,10 +957,12 @@ body {
 /* On a dark board, multiply muddies a highlight; screen lights it instead, and
    ink as dark as the board shows in the text colour, as OneNote shows it,
    unless it is written on a printout, which stays white. */
-.dark .whiteboard-ink path[data-tool="highlighter"] {
+.dark .whiteboard-node:not([data-on-paper]) .whiteboard-ink path[data-tool="highlighter"],
+.dark .whiteboard-ink-live:not([data-on-paper]) path[data-tool="highlighter"] {
   mix-blend-mode: screen;
 }
 .dark .whiteboard-node:not([data-on-paper]) .whiteboard-ink path[data-dark-ink],
+.dark .whiteboard-ink-live:not([data-on-paper]) path[data-dark-ink],
 .dark .whiteboard-ink-colors button[data-dark-ink]::after {
   stroke: var(--text-primary);
   background: var(--text-primary);
@@ -11281,6 +11283,13 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
 
 .spectra-rich-text-editor[data-rich-text-variant="bare"] > form {
   bottom: calc(100% + 54px);
+}
+
+@container spectra-studio (max-width: 760px) {
+  .spectra-rich-text-editor[data-rich-text-variant="bare"] [role="toolbar"] {
+    max-width: calc(100cqi - 48px);
+    flex-wrap: wrap;
+  }
 }
 
 .spectra-rich-text-editor[data-rich-text-variant="card"] {

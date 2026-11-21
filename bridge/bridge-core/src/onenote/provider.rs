@@ -290,7 +290,9 @@ pub fn apply_write(
         .ok_or(OneNoteError::NotFound)?;
     let package = exporter.export(api, now)?;
     let _ = api.sync_hierarchy(&now.section_id);
-    let _ = outcome == ApplyOutcome::ChangedBetweenSteps;
+    if outcome == ApplyOutcome::ChangedBetweenSteps {
+        return Ok(WriteOutcome::Stale { package });
+    }
     Ok(WriteOutcome::Verified { package, resource_id: now.resource_id.clone() })
 }
 
@@ -332,6 +334,9 @@ pub fn retitle_family(api: &dyn OneNoteApi, family: &ScannedFamily, title: &str,
 pub fn delete_family(api: &dyn OneNoteApi, family: &ScannedFamily) -> Result<(), OneNoteError> {
     if family.read_only {
         return Err(OneNoteError::ReadOnly);
+    }
+    if family.future_content() {
+        return Err(OneNoteError::FutureContent);
     }
     for page in family.pages.iter().rev() {
         match api.delete_hierarchy(&page.id, None) {

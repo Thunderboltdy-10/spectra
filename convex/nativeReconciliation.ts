@@ -8,6 +8,7 @@ import { requireArtifactCapabilityByAuthority } from "./authorityShared";
 import { appendRoomUpdate, appendRoomUpdateArgs, parseGatewayProjection } from "./collaborationGatewayStore";
 import { commitHumanCheckpoint, commitNativeReconciliationVersion } from "./changeGroups";
 import { patchReplica } from "./replicaProjectionBase";
+import { validateContentAdoption } from "./collaborationDurablePayload";
 import { storedFidelityMap } from "../shared/fidelity-map-storage";
 import { nativeFormatFor, nativeSchemaVersionFor, nativeTypeKeyFor } from "../shared/native-formats";
 
@@ -27,6 +28,7 @@ export const externalReconciliationArgs = {
   localReplicaId: v.optional(v.id("workReplicas")),
   localPayloadRef: v.string(),
   localRevision: v.string(),
+  observationId: v.optional(v.id("syncOperations")),
   content: v.any(),
   fidelityMap: v.any(),
   regionIds: v.array(v.string()),
@@ -49,9 +51,10 @@ async function authorizedArtifact(ctx: ReadCtx, workId: Id<"spectraArtifacts">, 
 
 async function exactOperation(ctx: ReadCtx, accountId: Id<"accounts">, args: {
   workId: Id<"spectraArtifacts">; localReplicaId: Id<"workReplicas">; localRevision: string;
-  operationId?: Id<"syncOperations">;
+  operationId?: Id<"syncOperations">; observationId?: Id<"syncOperations">;
 }) {
-  const operation = args.operationId ? await ctx.db.get(args.operationId) : await ctx.db.query("syncOperations")
+  const operationId = args.operationId ?? args.observationId;
+  const operation = operationId ? await ctx.db.get(operationId) : await ctx.db.query("syncOperations")
     .withIndex("by_work_created", q => q.eq("workId", args.workId)).order("desc")
     .filter(q => q.and(q.eq(q.field("replicaId"), args.localReplicaId),
       q.eq(q.field("direction"), "external"), q.eq(q.field("revisionAfter"), args.localRevision))).first();
@@ -77,6 +80,7 @@ function matchingReceipt(operation: Doc<"syncOperations">, args: {
 
 async function nativeReplicas(ctx: ReadCtx, accountId: Id<"accounts">, args: {
   workId: Id<"spectraArtifacts">; localReplicaId: Id<"workReplicas">; localPayloadRef: string; localRevision: string;
+  observationId?: Id<"syncOperations">;
 }) {
   const [local, cloud] = await Promise.all([
     ctx.db.get(args.localReplicaId),
@@ -84,7 +88,8 @@ async function nativeReplicas(ctx: ReadCtx, accountId: Id<"accounts">, args: {
   ]);
   if (!local || !cloud || local.accountId !== accountId || cloud.accountId !== accountId ||
       local.workId !== args.workId || local.kind !== "local" || local.payloadRef !== args.localPayloadRef ||
-      local.revision !== args.localRevision) throw new Error("EXTERNAL_REVISION_CHANGED");
+      local.revision !== args.localRevision || local.nativeObservationId !== args.observationId)
+    throw new Error("EXTERNAL_REVISION_CHANGED");
   const payloadId = ctx.db.normalizeId("payloadObjects", args.localPayloadRef);
   const payload = payloadId ? await ctx.db.get(payloadId) : null;
   if (!payload || payload.state !== "active" || payload.accountId !== accountId ||
@@ -95,7 +100,7 @@ async function nativeReplicas(ctx: ReadCtx, accountId: Id<"accounts">, args: {
 
 export const head = query({
   args: { workId: v.id("spectraArtifacts"), localReplicaId: v.id("workReplicas"),
-    localPayloadRef: v.string(), localRevision: v.string() },
+    localPayloadRef: v.string(), localRevision: v.string(), observationId: v.optional(v.id("syncOperations")) },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
@@ -179,6 +184,7 @@ export const commit = internalMutation({
     activation: v.optional(v.object({ typeKey: v.union(v.literal("document"), v.literal("sheets"), v.literal("presentation"), v.literal("whiteboard")),
       schemaVersion: v.number() })),
     nativeBasePayloadHash: v.string(),
+    nativeProjectionBase: v.optional(v.object({ content: v.any(), hash: v.string() })),
     beforeProjectionJson: v.string(), beforeProjectionHash: v.string(),
   },
   handler: async (ctx, args) => {
@@ -193,6 +199,10 @@ export const commit = internalMutation({
     if (receipt) return { state: "applied" as const, duplicate: true, receipt };
     if (!["pending", "applied", "conflicted"].includes(operation.state)) throw new Error("EXTERNAL_RECEIPT_MISSING");
     const { local, cloud, payload } = await nativeReplicas(ctx, actor.accountId, input);
+    if (args.nativeProjectionBase) {
+      if (nativeType(local.nativeFormat) !== "whiteboard") throw new Error("NATIVE_RECONCILIATION_TYPE_MISMATCH");
+      await validateContentAdoption(ctx, input.workId, actor.accountId, args.nativeProjectionBase.content);
+    }
     let room = await ctx.db.query("collaborationRooms")
       .withIndex("by_artifact_partition", q => q.eq("artifactId", input.workId).eq("partitionKey", "root")).unique();
     if (!room || room._id !== append.expectedRoomId || room.nextSequence !== append.expectedNextSequence ||
@@ -270,8 +280,9 @@ export const commit = internalMutation({
     });
     const now = Date.now();
     const projectionBase = { projectionBasePayloadRef: local.payloadRef,
-      projectionBaseRevision: local.revision, projectionBaseContent: updated.content,
-      projectionBaseContentHash: updated.contentHash, projectionBaseTextIndex: updated.textIndex,
+      projectionBaseRevision: local.revision, projectionBaseContent: args.nativeProjectionBase?.content ?? updated.content,
+      projectionBaseContentHash: args.nativeProjectionBase?.hash ?? updated.contentHash,
+      projectionBaseTextIndex: args.nativeProjectionBase ? undefined : updated.textIndex,
       projectionBaseFidelityMap: storedFidelityMap(input.fidelityMap), baseRevision: local.revision,
       state: "current" as const, lastVerifiedAt: now, updatedAt: now };
     await patchReplica(ctx.db, cloud._id, { ...projectionBase, payloadRef: local.payloadRef,

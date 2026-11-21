@@ -152,6 +152,7 @@ export type LocalDurabilitySnapshot = {
   authoredRegionIds?: string[];
   generation?: string;
   branchKey?: string;
+  updatedAt?: number;
 };
 
 const UNSUPPORTED: LocalDurabilitySnapshot = {
@@ -583,7 +584,7 @@ export class BoundedYjsLocalPersistence {
           recoveryConflict: record.recoveryConflict,
           recoveryAnchor: this.recoveryAnchor,
           authoredRegionIds: this.authoredRegionIds,
-          generation: localRecordGeneration(record), branchKey: record.key,
+          generation: localRecordGeneration(record), branchKey: record.key, updatedAt: record.updatedAt,
         };
       } else {
         this.snapshot = {
@@ -788,7 +789,7 @@ export class BoundedYjsLocalPersistence {
           recoveryConflict: committed.recoveryConflict,
           recoveryAnchor: committed.recoveryAnchor,
           authoredRegionIds: committed.authoredRegionIds,
-          generation: localRecordGeneration(committed), branchKey: committed.key,
+          generation: localRecordGeneration(committed), branchKey: committed.key, updatedAt: committed.updatedAt,
         });
     } catch (error) {
       this.dirty = true;

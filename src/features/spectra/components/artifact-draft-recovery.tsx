@@ -352,7 +352,7 @@ function ArtifactDraftRecoveryView({
                     {branchDescription(branch)}
                   </span>
                   <span className="text-[var(--text-secondary)]">
-                    {new Date(branch.createdAt).toLocaleString()} ·{" "}
+                    {branch.createdAt ? `${new Date(branch.createdAt).toLocaleString()} · ` : ""}
                     {formatByteCount(branch.bytes)}
                   </span>
                 </button>

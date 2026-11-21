@@ -461,7 +461,10 @@ describe("P9.I3 summary-writer integration", () => {
       workspaceId,
       confirmation: "Remove Temporary project permanently",
     });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    for (let batch = 0; batch < 100 && vi.getTimerCount() > 0; batch++) {
+      vi.runOnlyPendingTimers();
+      await t.finishInProgressScheduledFunctions();
+    }
     expect(await t.run(ctx => ctx.db.get(deletion.jobId))).toMatchObject({
       phase: "complete", detachedArtifactCount: 1,
     });

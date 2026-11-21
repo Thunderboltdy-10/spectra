@@ -72,8 +72,9 @@ retried write never repeats one.
 ## 3. The guard is UTC
 
 `UpdatePageContent` / `DeletePageContent` compare the expected time with the page's
-`lastModifiedTime` as a **UTC** OLE date (run 3). After each step the next guard is re-read with
-`GetHierarchy(pageId, hsSelf)`.
+`lastModifiedTime` as a **UTC** OLE date (run 3). Read the guard from `GetPageContent` with
+`piBasic`. A live scratch-page check found that `GetHierarchy(pageId, hsSelf)` can report an
+older time and cause OneNote to reject the write even when the page has settled.
 
 ## 4. Capability gate, not a protocol version
 

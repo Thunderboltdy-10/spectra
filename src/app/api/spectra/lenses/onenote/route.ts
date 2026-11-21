@@ -21,7 +21,7 @@ function errorCode(error: unknown) {
   const data = (error as { data?: unknown } | null)?.data;
   const message = typeof data === "string" ? data : error instanceof Error ? error.message : String(error);
   // Convex wraps a function's error: "[Request ID: …] Server Error", then "Uncaught Error: CODE".
-  return /(?:^|Error: )([A-Z][A-Z0-9_]{2,80})/m.exec(message)?.[1] ?? "ONENOTE_LENS_FAILED";
+  return /(?:^|Error: )([A-Z][A-Z0-9_]{2,80})\b/m.exec(message)?.[1] ?? "ONENOTE_LENS_FAILED";
 }
 
 export async function POST(request: Request) {
@@ -31,10 +31,10 @@ export async function POST(request: Request) {
     if (input.action === "open") return NextResponse.json(await openOnenoteArtifact(workId));
     if (input.action === "materialize") return NextResponse.json(await materializeOnenoteArtifact(workId, input.content));
     const recorded = await reconcileOnenote(workId);
-    if (recorded.duplicate) return NextResponse.json({ state: "current", durableNative: true, receipt: recorded.receipt });
+    if (recorded.duplicate) return NextResponse.json({ state: "current", durableNative: true, receipt: recorded.receipt, attribution: recorded.attribution });
     return NextResponse.json({
       state: recorded.state, durableNative: true, receipt: recorded.receipt,
-      ...(recorded.state === "applied" ? { projection: recorded.content, attribution: "Edited in OneNote" } : {
+      ...(recorded.state === "applied" ? { projection: recorded.content, attribution: recorded.attribution } : {
         conflict: { regionIds: recorded.conflictRegionIds, message: "OneNote and Spectra changed the same notes. Choose which version to keep." },
       }),
     });
@@ -43,7 +43,7 @@ export async function POST(request: Request) {
     console.error("[onenote lens]", code);
     return NextResponse.json(
       { error: code, message: humanizePublicFailure(error, "OneNote") },
-      { status: /NATIVE_RECONCILIATION_BUSY|EXTERNAL_RESOLUTION_STALE|EXTERNAL_NATIVE_BASE_CHANGED/.test(String(error)) ? 409 : 400 },
+      { status: code === "MATERIALIZATION_BASE_STALE" ? 425 : /NATIVE_RECONCILIATION_BUSY|EXTERNAL_RESOLUTION_STALE|EXTERNAL_NATIVE_BASE_CHANGED/.test(String(error)) ? 409 : 400 },
     );
   }
 }

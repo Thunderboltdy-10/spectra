@@ -796,6 +796,8 @@ export const payloadForWork = query({
       payloadRef: String(payload._id),
       replicaId: selected._id,
       replicaKind: selected.kind,
+      nativeObservationId: selected.nativeObservationId,
+      ...(selected.nativeObservationId ? { nativeReadback: Boolean((await ctx.db.get(selected.nativeObservationId))?.readbackOf) } : {}),
       revision: selected.revision,
       baseRevision: selected.baseRevision,
       state: selected.state,

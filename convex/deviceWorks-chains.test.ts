@@ -162,7 +162,9 @@ describe("artifact kept on computers", () => {
     await me.mutation(api.deviceWorks.movedToDevice, { artifactId: brought, storeId: "store-A" });
     expect((await t.run((ctx) => ctx.db.get(brought)))?.storageEpoch).toBe(2);
     expect((await t.run((ctx) => ctx.db.get(cloudRoom)))?.status).toBe("closed");
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    // Neither room has updates, so one scheduled compaction per room drains it.
+    vi.runOnlyPendingTimers();
+    await t.finishInProgressScheduledFunctions();
     vi.useRealTimers();
   });
 

@@ -41,7 +41,7 @@ export function onenoteFidelityMap(family: OpenedFamily) {
     entries: [
       ...(family.readOnly ? [{ regionId: "onenote:family", class: "PRESERVED", readOnly: true }] : []),
       ...family.content.nodes.filter((node) => node.locked && node.layerId.startsWith("ly_"))
-        .map((node) => ({ regionId: `whiteboard:node:${node.id}`, class: "PRESERVED", readOnly: true })),
+        .map((node) => ({ regionId: node.id, class: "PRESERVED", readOnly: true })),
     ],
     stats: family.stats,
   };
@@ -67,7 +67,7 @@ async function ancestorBoard(workId: Id<"spectraArtifacts">, truth: NativePayloa
 
 export type OnenoteOpenResult =
   | { state: "opened"; deferredNative: true; exportRequested: boolean }
-  | { state: "opened"; content?: unknown; fidelityMap?: unknown; readOnly?: boolean }
+  | { state: "opened"; content?: unknown; fidelityMap?: unknown; readOnly?: boolean; durableNative?: true; attribution?: string }
   | { state: "conflicted"; conflict: { regionIds: string[]; message: string } };
 
 export async function openOnenoteArtifact(workId: Id<"spectraArtifacts">): Promise<OnenoteOpenResult> {
@@ -87,7 +87,7 @@ export async function openOnenoteArtifact(workId: Id<"spectraArtifacts">): Promi
     if (shouldActivateExternalNativeRevision({ operations: workTruth.recentOperations, localHash: local.truth.hash, localState: local.truth.state, cloudHash: cloud.truth.hash })) {
       const recorded = await reconcileOnenote(workId, local, cloud);
       return recorded.state === "applied"
-        ? { state: "opened", content: recorded.content, fidelityMap: recorded.fidelityMap }
+        ? { state: "opened", durableNative: true, attribution: recorded.attribution, fidelityMap: recorded.fidelityMap }
         : { state: "conflicted", conflict: { regionIds: recorded.conflictRegionIds, message: "OneNote and Spectra changed the same notes. Choose which version to keep." } };
     }
   } catch (error) {
@@ -117,10 +117,12 @@ export async function reconcileOnenote(workId: Id<"spectraArtifacts">, local?: V
   const theirs = open(local.payload).family;
   const ancestor = await ancestorBoard(workId, local.truth, cloud.payload, () => theirs.content);
   const nativeBaseRevision = local.truth.projectionBaseRevision ?? local.truth.baseRevision ?? null;
+  const readback = local.truth.nativeReadback ?? nativeBaseRevision === local.truth.revision;
   const fidelityMap = onenoteFidelityMap(theirs);
   const recorded = await reconcileNativeRevision({
     workId, localReplicaId: local.truth.replicaId as Id<"workReplicas">,
     localPayloadRef: local.truth.payloadRef, localRevision: local.truth.revision,
+    ...(local.truth.nativeObservationId ? { observationId: local.truth.nativeObservationId } : {}),
   }, {
     typeKey: "whiteboard",
     fidelityMap,
@@ -129,15 +131,18 @@ export async function reconcileOnenote(workId: Id<"spectraArtifacts">, local?: V
     nativeBasePayloadHash: nativeBaseRevision ?? cloud.truth.hash,
     initialContent: open(cloud.payload).family.content,
     cloudSource: cloud.truth,
+    // The current board can include edits made while the write was in flight.
+    // Only the native readback belongs in the next three-way merge's ancestor.
+    nativeProjectionBase: mergeBoards(ancestor, ancestor, theirs.content, readback).content,
     merge: (current) => {
       // OneNote never conflicts with Spectra: each side's change to a field
       // wins over the base, and a clash goes to Spectra's, which then writes
       // back. Nobody has to choose.
-      const merged = mergeBoards(ancestor, normalizeWhiteboardContent(current ?? theirs.content) as OnenoteBoard, theirs.content);
-      return { content: merged.content, regionIds: merged.theirsChanged.map((id) => `whiteboard:node:${id}`), conflictRegionIds: [] };
+      const merged = mergeBoards(ancestor, normalizeWhiteboardContent(current ?? theirs.content) as OnenoteBoard, theirs.content, readback);
+      return { content: merged.content, regionIds: merged.theirsChanged, conflictRegionIds: [] };
     },
   });
-  return { ...recorded, fidelityMap };
+  return { ...recorded, fidelityMap, attribution: local.truth.nativeReadback ? "Saved to OneNote" : "Edited in OneNote" };
 }
 
 export type OnenoteMaterialization =
@@ -163,16 +168,25 @@ export async function materializeOnenoteArtifact(workId: Id<"spectraArtifacts">,
   const workTruth = await convexQuery<{ workId: Id<"spectraArtifacts"> }, WorkTruth | null>("replicas:forWork", { workId });
   if (!workTruth) throw new Error("WORK_NOT_FOUND");
   if (!(await writableNativeReplica(workId, workTruth.replicas))) return { state: "deferred_native", status: WAITING_FOR_COMPUTER };
+  // Reconciliation binds new OneNote object IDs before another change set is
+  // built. A second write against the unnamed overlay would add them again.
+  if (local.truth.nativeReadback && local.truth.state === "ahead") {
+    const reconciled = await reconcileOnenote(workId, local);
+    if (reconciled.state === "applied" && attempt < 2)
+      return materializeOnenoteArtifact(workId, undefined, attempt + 1);
+    throw new Error("MATERIALIZATION_BASE_STALE");
+  }
   const { pkg, family: theirs } = open(local.payload);
   if (theirs.readOnly) return { state: "read_only", status: "This notebook is read-only in OneNote. Your notes stay in Spectra." };
   const ancestor = await ancestorBoard(workId, local.truth, local.payload, () => theirs.content);
   const ours = normalizeWhiteboardContent(content) as OnenoteBoard;
-  const merged = mergeBoards(ancestor, ours, theirs.content).content;
+  const merged = local.truth.projectionBaseRevision === local.truth.revision && local.truth.state !== "ahead"
+    ? ours : mergeBoards(ancestor, ours, theirs.content).content;
   const expectedDigest = await boardDigest(merged);
   const built = await buildChangeSet(pkg, local.truth.revision, theirs, merged, { expectedDigest });
   if (!built) return { state: "unchanged" };
   const hash = await sha256Payload(built.bytes);
-  const regionIds = [...new Set(built.nodeIds.map((id) => `whiteboard:node:${id}`))].slice(0, 10_000);
+  const regionIds = [...built.nodeIds].slice(0, 10_000);
   const objects = theirs.content.nodes.length;
   const replaced = built.summary.outlines + built.summary.strokes + built.summary.images;
   const deleted = built.summary.deletes + built.summary.pagesDeleted;
@@ -203,11 +217,13 @@ export async function materializeOnenoteArtifact(workId: Id<"spectraArtifacts">,
       workId, payloadRef: stored.payloadRef, contentHash: hash, baseRevision: local.truth.revision,
       fidelityMap: onenoteFidelityMap(theirs), regionIds, partNames: [],
       localReplicaId: local.truth.replicaId as Id<"workReplicas">,
+      ...(local.truth.nativeObservationId ? { nativeObservationId: local.truth.nativeObservationId } : {}),
       baseContent: theirs.content, baseContentHash: receipt.semantic.baseDigest,
       projectionContent: merged, projectionContentHash: expectedDigest,
       nativeReceipt: receipt,
     });
-    if (queued.state !== "pending") throw new Error(`MATERIALIZATION_NOT_PENDING:${queued.state}`);
+    if (queued.state === "verified") return { state: "unchanged" };
+    if (queued.state !== "pending" && queued.state !== "claimed") throw new Error(`MATERIALIZATION_NOT_PENDING:${queued.state}`);
     return { state: "pending", requestId: queued.requestId, hash, projectionContent: merged, status: "Waiting for OneNote" };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

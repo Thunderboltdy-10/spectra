@@ -216,15 +216,20 @@ pub enum Guard {
     Off,
 }
 
-/// The guard for a page now, read with `GetHierarchy(pageId, hsSelf)`.
+/// The guard for a page now. OneNote can expose an older timestamp in its
+/// hierarchy even after the current content is readable.
 pub fn page_time(api: &dyn OneNoteApi, page_id: &str, guard: Guard) -> Result<Option<f64>, OneNoteError> {
     if guard == Guard::Off {
         return Ok(None);
     }
-    let xml = api.hierarchy(page_id, Scope::SelfOnly)?;
+    let xml = api.page_content(page_id, super::PageInfo::Basic)?;
     let hierarchy = Hierarchy::parse(&xml).map_err(|error| OneNoteError::Unavailable(error.0))?;
-    let page = hierarchy.loose_pages.first().or_else(|| hierarchy.sections.iter().flat_map(|section| &section.pages).find(|page| page.id == page_id));
-    Ok(page.and_then(|page| ole_date(&page.last_modified)))
+    let page = hierarchy.loose_pages.iter().chain(hierarchy.sections.iter().flat_map(|section| &section.pages))
+        .find(|page| page.id == page_id).ok_or(OneNoteError::NotFound)?;
+    if page.future_content {
+        return Err(OneNoteError::FutureContent);
+    }
+    ole_date(&page.last_modified).map(Some).ok_or(OneNoteError::Changed)
 }
 
 pub struct ApplyTarget<'a> {
@@ -288,18 +293,27 @@ pub fn apply(target: &ApplyTarget<'_>, change_set: &ChangeSet, journal: &mut dyn
             }
             StepSpec::CreatePage { key, after, level, .. } => {
                 let after_id = resolve(after, &created)?;
-                let page_id = api.create_page(target.section_id)?;
+                let page_id = match journal.step_result(&format!("{}:created", step.id())) {
+                    Some(id) => id,
+                    None => {
+                        let id = api.create_page(target.section_id)?;
+                        journal.record_step(&format!("{}:created", step.id()), &id);
+                        id
+                    }
+                };
                 // Record the new page before positioning it: a crash after this
                 // point resumes with the same page instead of creating another.
-                journal.record_step(step.id(), &page_id);
                 created.insert(key.clone(), page_id.clone());
                 place_page(api, target.section_id, &page_id, &after_id, *level)?;
+                journal.record_step(step.id(), &page_id);
                 first = false;
                 continue;
             }
             StepSpec::DeletePage { page, .. } => {
                 let page_id = resolve(page, &created)?;
-                match api.delete_hierarchy(&page_id, None) {
+                let deleted = page_time(api, &page_id, target.guard)
+                    .and_then(|expected| api.delete_hierarchy(&page_id, expected));
+                match deleted {
                     Err(OneNoteError::NotFound) => Ok(page_id),
                     other => other.map(|_| page_id),
                 }
@@ -446,6 +460,18 @@ mod tests {
         assert!(bad(step(r#"<one:Image><one:Data><spectra:Blob sha256="abc"/></one:Data></one:Image>"#)).0.contains("not in the change set"));
         let unknown = parse_change_set(&change_set(serde_json::json!([{ "id": "s1", "kind": "delete", "page": "n1", "objectId": "{X}" }]), vec![])).unwrap_err();
         assert!(unknown.0.contains("before it is created"));
+    }
+
+    #[test]
+    fn guard_uses_current_page_content_when_hierarchy_is_older() {
+        let hierarchy = format!(r#"<one:Page {NS} ID="{{P1}}" lastModifiedTime="2026-11-20T12:00:00.000Z"/>"#);
+        let fake = FakeOneNote::new(&hierarchy);
+        let current = "2026-11-20T12:00:30.000Z";
+        let page = format!(r#"<one:Page {NS} ID="{{P1}}" lastModifiedTime="{current}"/>"#);
+        fake.state.lock().unwrap().pages.insert("{P1}".into(), page.clone());
+        assert_eq!(page_time(&fake, "{P1}", Guard::Utc).unwrap(), ole_date(current));
+        fake.state.lock().unwrap().pages.insert("{P1}".into(), page.replace("/>", " hasFutureContent=\"true\"/>"));
+        assert!(matches!(page_time(&fake, "{P1}", Guard::Utc), Err(OneNoteError::FutureContent)));
     }
 
     #[test]

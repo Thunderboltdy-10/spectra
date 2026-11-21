@@ -13,6 +13,8 @@ export type NativePayloadTruth = {
   payloadRef: string;
   replicaId: string;
   replicaKind: "cloud" | "local";
+  nativeObservationId?: Id<"syncOperations">;
+  nativeReadback?: boolean;
   revision: string;
   baseRevision?: string;
   state: string;

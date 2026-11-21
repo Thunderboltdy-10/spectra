@@ -39,6 +39,7 @@ export const queueMaterializationArgs = v.object({
   regionIds: v.array(v.string()),
   partNames: v.array(v.string()),
   localReplicaId: v.optional(v.id("workReplicas")),
+  nativeObservationId: v.optional(v.id("syncOperations")),
   // I2 persists the materialized projection beside the payload so Keep Spectra
   // and conflict previews can restore after reload without a second lens open.
   baseContent: v.optional(v.any()),
@@ -118,6 +119,8 @@ export async function queueMaterializationInTransaction(
   ]);
   if (!activeReplicaWriteTarget(local, mount, device))
     throw new Error("LOCAL_REPLICA_UNAVAILABLE");
+  if (args.nativeObservationId !== undefined && local.nativeObservationId !== args.nativeObservationId)
+    throw new Error("MATERIALIZATION_BASE_STALE");
   let nativeReceipt: NativeSaveReceipt | undefined;
   if (args.nativeReceipt !== undefined) {
     nativeReceipt = validateNativeSaveReceipt(args.nativeReceipt, {
@@ -151,7 +154,8 @@ export async function queueMaterializationInTransaction(
     throw new Error("MATERIALIZATION_BASE_STALE");
   const baseIdempotencyKey = await deriveSyncIdempotencyKey({
     workId: String(args.workId),
-    target: localMaterializationTarget(String(local.mountId), local.relativePath),
+    target: localMaterializationTarget(String(local.mountId), local.relativePath) +
+      (local.nativeObservationId ? `:${local.nativeObservationId}` : ""),
     baseRevision: input.baseRevision,
     targetRevision: input.contentHash,
     direction: "cloud-to-local",

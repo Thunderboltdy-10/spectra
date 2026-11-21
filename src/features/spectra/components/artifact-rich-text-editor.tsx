@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cleanOfficeHtml } from "../rich-content/clipboard";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { fieldExtensions, INCOMING_META } from "../editor/field-extensions";
@@ -69,8 +69,8 @@ export function ArtifactRichTextEditor({
     extensions: fieldExtensions({ placeholder, host: () => hostRef.current }),
     content: initialContent,
     editable: !disabled,
-    autofocus: autoFocus ? "end" : false,
-    immediatelyRender: false,
+    autofocus: autoFocus && variant !== "bare" ? "end" : false,
+    immediatelyRender: variant === "bare" && typeof window !== "undefined",
     editorProps: {
       transformPastedHTML: cleanOfficeHtml,
       attributes: {
@@ -111,6 +111,14 @@ export function ArtifactRichTextEditor({
       emitRichTextChange(next);
     },
   });
+
+  useLayoutEffect(() => {
+    // A board opens this field in a pointer event. Its caret must be ready
+    // before the next keystroke, including when there is no next animation frame.
+    if (variant !== "bare" || !autoFocus || !editor) return;
+    editor.commands.setTextSelection(editor.state.doc.content.size);
+    editor.view.focus();
+  }, [autoFocus, editor, variant]);
 
   useEffect(() => {
     editor?.setEditable(!disabled, false);

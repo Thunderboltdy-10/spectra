@@ -29,6 +29,7 @@ type NativeIdentity = {
   localReplicaId: Id<"workReplicas">;
   localPayloadRef: string;
   localRevision: string;
+  observationId?: Id<"syncOperations">;
 };
 type NativeReceipt = {
   versionId: string; roomId: string; sequence: number; updateDigest: string;
@@ -91,6 +92,7 @@ export async function reconcileNativeRevision(
     nativeBasePayloadHash: string;
     initialContent?: unknown;
     cloudSource?: { payloadRef: string; hash: string; revision: string };
+    nativeProjectionBase?: unknown;
     resolution?: "local" | "merged";
     merge: (currentContent: unknown) => NativeMerge | Promise<NativeMerge>;
   },
@@ -164,6 +166,11 @@ export async function reconcileNativeRevision(
         storeCommitContent(encodeArtifactContentForStorage(options.typeKey, beforeProjection.content), context, activeBridge),
         storeCommitContent(encodeArtifactContentForStorage(options.typeKey, afterProjection.content), context, activeBridge),
       ]);
+      const nativeProjectionBase = options.nativeProjectionBase === undefined ? undefined : {
+        content: JSON.stringify(options.nativeProjectionBase) === JSON.stringify(afterProjection.content)
+          ? afterContent : await storeCommitContent(options.nativeProjectionBase, context, activeBridge),
+        hash: digest(JSON.stringify(options.nativeProjectionBase)),
+      };
       const update = updates.length ? Y.mergeUpdates(updates) : new Uint8Array([0, 0]);
       let updatePayload: Record<string, unknown> = { update: Buffer.from(update).toString("base64") };
       const spillUpdate = async () => {
@@ -191,6 +198,7 @@ export async function reconcileNativeRevision(
         expectedCloudRevision: head.cloudRevision,
         expectedCloudPayloadRef: head.cloudPayloadRef, expectedCloudPayloadHash: head.cloudPayloadHash,
         ...(activation ? { activation } : {}),
+        ...(nativeProjectionBase ? { nativeProjectionBase } : {}),
         nativeBasePayloadHash: options.nativeBasePayloadHash,
         beforeProjectionJson: JSON.stringify({ ...beforeProjection, content: beforeContent }),
         beforeProjectionHash: digest(JSON.stringify(beforeProjection)),

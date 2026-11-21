@@ -2732,6 +2732,7 @@ export default defineSchema({
     // Someone opened a work whose native content was never read (a OneNote
     // page family discovered without a payload): the Bridge reads it next.
     exportRequestedAt: v.optional(v.number()),
+    nativeObservationId: v.optional(v.id("syncOperations")),
     updatedAt: v.number(),
   })
     .index("by_work", ["workId"])
@@ -2778,6 +2779,7 @@ export default defineSchema({
     ),
     runId: v.optional(v.id("spectraAiRuns")),
     nativeReceipt: v.optional(v.any()),
+    readbackOf: v.optional(v.id("bridgeWriteRequests")),
     reconciliationReceipt: v.optional(v.object({
       versionId: v.id("spectraArtifactVersions"),
       roomId: v.id("collaborationRooms"),

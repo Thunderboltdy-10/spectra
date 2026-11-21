@@ -225,11 +225,11 @@ describe("OneNote lens (synthetic families)", () => {
     const removed = edit(written, (nodes) => {
       nodes.splice(nodes.findIndex((node) => node.id === "mine"), 1);
     });
-    const merged = mergeBoards(written, removed, readback);
+    const merged = mergeBoards(written, removed, readback, true);
     expect(merged.content.nodes.some((node) => whiteboardText(node) === "Spectra sync check")).toBe(false);
     expect(merged.theirsChanged).not.toContain("on_written");
     // Kept in Spectra it is OneNote's object from then on, written in place.
-    const kept = mergeBoards(written, written, readback).content;
+    const kept = mergeBoards(written, written, readback, true).content;
     expect(kept.nodes.filter((node) => whiteboardText(node) === "Spectra sync check")).toHaveLength(1);
     expect(kept.nodes.find((node) => whiteboardText(node) === "Spectra sync check")!.id).toBe("mine");
     expect(pkg).toBeTruthy();
@@ -250,8 +250,8 @@ describe("OneNote lens (synthetic families)", () => {
       drawing.content = { ...ink, strokes: ink.strokes.map((one) => one.id === "mine" ? { ...one, id: "on_mine", n: "0123456789abcdef" } : one) };
     });
     expect(strokes(written)).toHaveLength(2);
-    expect(strokes(mergeBoards(written, opened.content, readback).content)).toHaveLength(1);
-    expect(strokes(mergeBoards(written, written, readback).content)).toEqual([
+    expect(strokes(mergeBoards(written, opened.content, readback, true).content)).toHaveLength(1);
+    expect(strokes(mergeBoards(written, written, readback, true).content)).toEqual([
       expect.anything(), expect.objectContaining({ id: "mine", n: "0123456789abcdef" }),
     ]);
   });

@@ -131,10 +131,35 @@ function repack(node: Node, strokes: PlacedStroke[]): Node | undefined {
 
 export type BoardMerge = { content: OnenoteBoard; theirsChanged: string[] };
 
-export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: OnenoteBoard): BoardMerge {
-  const ancestor = normalizeWhiteboardContent(ancestorValue ?? theirs) as OnenoteBoard;
-  const ours = normalizeWhiteboardContent(oursValue) as OnenoteBoard;
+export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: OnenoteBoard, readback = false): BoardMerge {
+  let ancestor = normalizeWhiteboardContent(ancestorValue ?? theirs) as OnenoteBoard;
+  let ours = normalizeWhiteboardContent(oursValue) as OnenoteBoard;
   const theirsChanged = new Set<string>();
+
+  if (readback) {
+    // An added page receives a native identity, just as an added outline does.
+    // Match from the page name sent in the write, even if it was renamed again.
+    const added = ancestor.pages.filter((page) => !/^pg_[a-f0-9]{16}$/.test(page.id));
+    const nativeIds = new Set(ancestor.pages.map((page) => page.id));
+    const newPages = theirs.pages.filter((page) => !nativeIds.has(page.id));
+    const pageIds = new Map<string, string>();
+    for (const page of added) {
+      const matching = newPages.filter((candidate) => candidate.name === page.name);
+      if (matching.length === 1 && added.filter((candidate) => candidate.name === page.name).length === 1)
+        pageIds.set(page.id, matching[0]!.id);
+    }
+    if (pageIds.size) {
+      const remap = (board: OnenoteBoard): OnenoteBoard => ({
+        ...board,
+        pages: board.pages.map((page) => ({ ...page, id: pageIds.get(page.id) ?? page.id })),
+        layers: board.layers.map((layer) => ({ ...layer, pageId: pageIds.get(layer.pageId) ?? layer.pageId })),
+        nodes: board.nodes.map((node) => ({ ...node, pageId: pageIds.get(node.pageId) ?? node.pageId })),
+        viewport: { ...board.viewport, pageId: pageIds.get(board.viewport.pageId) ?? board.viewport.pageId },
+      });
+      ancestor = remap(ancestor);
+      ours = remap(ours);
+    }
+  }
 
   // Pages: OneNote owns which native pages exist and their titles unless
   // Spectra renamed one; pages Spectra added stay.
@@ -158,7 +183,7 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
   const claimed = new Set<string>();
   // Spectra wrote it, then removed it before OneNote's copy was taken in:
   // that copy is the object Spectra removed, not something new from OneNote.
-  const removedHere = [...A.values()].filter((node) => !native(node) && !O.has(nodeKey(node)));
+  const written = readback ? [...A.values()].filter((node) => !native(node)) : [];
   const sameObject = (candidate: Node, node: Node, text: string) => {
     if (candidate.pageId !== node.pageId) return false;
     const near = Math.abs(candidate.x - node.x) < 4 && Math.abs(candidate.y - node.y) < 4;
@@ -168,15 +193,10 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
   for (const [theirKey, node] of T) {
     if (A.has(theirKey) || O.has(theirKey)) continue;
     const text = normalText(whiteboardNodeText(node));
-    const match = [...O.values()].find((candidate) => !native(candidate) && !adopted.has(nodeKey(candidate)) && sameObject(candidate, node, text));
-    if (match) {
-      adopted.set(nodeKey(match), theirKey);
-      claimed.add(theirKey);
-      continue;
-    }
-    const removed = removedHere.findIndex((candidate) => sameObject(candidate, node, text));
-    if (removed >= 0) {
-      removedHere.splice(removed, 1);
+    const match = written.findIndex((candidate) => sameObject(candidate, node, text));
+    if (match >= 0) {
+      const [before] = written.splice(match, 1);
+      adopted.set(nodeKey(before!), theirKey);
       claimed.add(theirKey);
     }
   }
@@ -224,9 +244,7 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
   const SA = placedStrokes(ancestor.nodes), SO = placedStrokes(ours.nodes), ST = placedStrokes(theirs.nodes);
   const strokeAdopted = new Map<string, PlacedStroke>(); // ours key → theirs stroke
   const strokeClaimed = new Set<string>();
-  const unnamed = [...SO.values()].filter((placed) => !placed.stroke.n);
-  // Strokes Spectra wrote and erased before OneNote's copy was taken in.
-  const erasedHere = [...SA.values()].filter((placed) => !placed.stroke.n && !SO.has(placed.key));
+  const unnamed = readback ? [...SA.values()].filter((placed) => !placed.stroke.n) : [];
   for (const [key, placed] of ST) {
     if (SA.has(key) || SO.has(key)) continue;
     const index = unnamed.findIndex((candidate) => strokeSignature(candidate, placed));
@@ -234,12 +252,6 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
       strokeAdopted.set(unnamed[index]!.key, placed);
       strokeClaimed.add(key);
       unnamed.splice(index, 1);
-      continue;
-    }
-    const erased = erasedHere.findIndex((candidate) => strokeSignature(candidate, placed));
-    if (erased >= 0) {
-      erasedHere.splice(erased, 1);
-      strokeClaimed.add(key);
     }
   }
   const keep = new Map<string, PlacedStroke[]>(); // node id → strokes

@@ -1647,6 +1647,18 @@ export const commitPayloadUpload = mutation({
       .withIndex("by_work_kind", (q) => q.eq("workId", replica.workId).eq("kind", "cloud"))
       .unique();
     const uploadedPayloadRef = String(payload._id);
+    const oneNote = isOneNoteFormat(replica.nativeFormat);
+    const repeatsCurrentPayload = replica.payloadRef === uploadedPayloadRef &&
+      replica.revision === input.hash && replica.contentHash === input.hash;
+    if (oneNote && replica.nativeObservationId && repeatsCurrentPayload) {
+      const observation = await ctx.db.get(replica.nativeObservationId);
+      await ctx.db.patch(device._id, { lastSeenAt: now });
+      return {
+        payloadRef: uploadedPayloadRef,
+        externalChange: !observation?.readbackOf && observation?.revisionBefore !== input.hash,
+        ...(observation?.state === "conflicted" ? { conflicted: true as const } : {}),
+      };
+    }
     // The retained base is the last verified agreement, not the local
     // revision observed immediately before this upload. Keeping it stable is
     // what lets later local saves distinguish an unchanged cloud from a real
@@ -1654,7 +1666,7 @@ export const commitPayloadUpload = mutation({
     const retainedBaseRevision = replica.baseRevision ?? replica.contentHash ?? replica.revision;
     const externalKey = await deriveSyncIdempotencyKey({
       workId: String(replica.workId),
-      target: String(replica.deviceId ?? device._id),
+      target: oneNote ? `${replica._id}:${replica.nativeObservationId ?? "initial"}` : String(replica.deviceId ?? device._id),
       baseRevision: retainedBaseRevision,
       targetRevision: input.hash,
       direction: "external",
@@ -1664,9 +1676,7 @@ export const commitPayloadUpload = mutation({
       .unique();
     const exactReplay = Boolean(
       existingExternal &&
-      replica.payloadRef === uploadedPayloadRef &&
-      replica.revision === input.hash &&
-      replica.contentHash === input.hash,
+      repeatsCurrentPayload,
     );
     await retireSupersededExternalOperations(ctx, {
       workId: replica.workId,
@@ -1703,7 +1713,7 @@ export const commitPayloadUpload = mutation({
         updatedAt: now,
       });
       if (!existingExternal) {
-        await ctx.db.insert("syncOperations", {
+        const observation = await ctx.db.insert("syncOperations", {
           accountId: device.accountId,
           workId: replica.workId,
           replicaId: replica._id,
@@ -1717,6 +1727,7 @@ export const commitPayloadUpload = mutation({
           createdAt: now,
           updatedAt: now,
         });
+        if (oneNote) await ctx.db.patch(replica._id, { nativeObservationId: observation });
       } else if (existingExternal.state !== "conflicted") {
         await ctx.db.patch(existingExternal._id, {
           state: "conflicted",
@@ -1887,7 +1898,7 @@ export const commitPayloadUpload = mutation({
       });
     }
     if (!existingExternal) {
-      await ctx.db.insert("syncOperations", {
+      const observation = await ctx.db.insert("syncOperations", {
         accountId: device.accountId,
         workId: replica.workId,
         replicaId: replica._id,
@@ -1900,6 +1911,7 @@ export const commitPayloadUpload = mutation({
         createdAt: now,
         updatedAt: now,
       });
+      if (oneNote) await ctx.db.patch(replica._id, { nativeObservationId: observation });
     }
     await ctx.db.patch(device._id, { lastSeenAt: now });
     return { payloadRef: uploadedPayloadRef, externalChange };
@@ -2392,6 +2404,7 @@ export const completeWrite = mutation({
         return completion("failed", { ignored: true, reason: errorCode });
       }
       const base = await writeRequestBase(ctx.db, request);
+      const needsReadback = changeSet && !hasNewerWrite && result.revision !== request.baseRevision;
       await patchReplica(ctx.db, request.replicaId, {
         payloadRef: result.payloadRef,
         baseRevision: result.revision,
@@ -2405,7 +2418,7 @@ export const completeWrite = mutation({
         projectionBaseFidelityMap: base.projectionBaseFidelityMap,
         // A change set's readback may hold what OneNote added (its own ids,
         // edits made meanwhile): the lens takes it in before calling it current.
-        state: hasNewerWrite ? "pending" : changeSet ? "ahead" : "current",
+        state: hasNewerWrite ? "pending" : needsReadback ? "ahead" : "current",
         lastVerifiedAt: now,
         errorCode: undefined,
         errorMessage: undefined,
@@ -2479,13 +2492,9 @@ export const completeWrite = mutation({
           now,
         });
       }
-      // OneNote's copy of what was written carries its own ids and times: the
-      // lens takes it in as an edit from OneNote, so the next write updates
-      // those objects instead of adding them again. Discovery may have seen the
-      // readback first and opened that edit already. A page can return to an
-      // earlier revision (an added line deleted again), so only this write's
-      // edits count.
-      if (changeSet && !hasNewerWrite && result.revision !== request.baseRevision) {
+      // OneNote assigned object IDs. Reconcile this write's own readback so
+      // the next write updates those objects instead of adding them again.
+      if (needsReadback) {
         // Keyed by this write: the same pair of revisions can come round
         // again, and taking it in is keyed by the operation.
         const readbackKey = await deriveSyncIdempotencyKey({
@@ -2495,13 +2504,10 @@ export const completeWrite = mutation({
           targetRevision: result.revision,
           direction: "external",
         });
-        const seen = (await ctx.db.query("syncOperations")
-          .withIndex("by_work_created", (q) => q.eq("workId", request.workId))
-          .order("desc")
-          .take(20)).find((candidate) => candidate.direction === "external" && candidate.createdAt >= request.createdAt &&
-            candidate.replicaId === request.replicaId && candidate.revisionAfter === result.revision);
-        if (!seen) {
-          await ctx.db.insert("syncOperations", {
+        const observed = replica?.nativeObservationId ? await ctx.db.get(replica.nativeObservationId) : null;
+        const observation = observed?.revisionAfter === result.revision && observed.createdAt >= request.createdAt && observed.state === "applied"
+          ? observed._id
+          : await ctx.db.insert("syncOperations", {
             accountId: device.accountId,
             workId: request.workId,
             replicaId: request.replicaId,
@@ -2511,10 +2517,12 @@ export const completeWrite = mutation({
             revisionAfter: result.revision,
             state: "applied",
             actorKind: "external-edit",
+            readbackOf: request._id,
             createdAt: now,
             updatedAt: now,
           });
-        }
+        if (observation === observed?._id) await ctx.db.patch(observation, { readbackOf: request._id });
+        await ctx.db.patch(request.replicaId, { nativeObservationId: observation });
       }
       if (strategyTransition) {
         if (strategyTransition.toPreset === "device" || strategyTransition.toPreset === "linked") {
@@ -2539,7 +2547,7 @@ export const completeWrite = mutation({
         .map((conflict) => ctx.db.patch(conflict._id, { state: "resolved-spectra", resolvedAt: now, updatedAt: now })));
       // The base is now the replica's; the finished request no longer needs its copy.
       await dropWriteRequestBase(ctx.db, request);
-      if (changeSet && !hasNewerWrite) await enqueueNativeOutbox(ctx, request.workId, "reconcile");
+      if (needsReadback) await enqueueNativeOutbox(ctx, request.workId, "reconcile");
       return completion("verified", changeSet ? { revision: result.revision } : {});
     }
     const conflicted = args.outcome === "conflicted";
@@ -2616,8 +2624,8 @@ export const detachGrant = mutation({
       }
       const [replicas, pending, claimed] = await Promise.all([
         ctx.db.query("workReplicas")
-          .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId))
-          .filter((q) => q.eq(q.field("mountId"), mount._id))
+          .withIndex("by_mount", (q) => q.eq("mountId", mount._id))
+          .filter((q) => q.eq(q.field("accountId"), actor.accountId))
           .take(2_000),
         ctx.db.query("bridgeWriteRequests")
           .withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending"))
@@ -2651,7 +2659,10 @@ export const setMountAvailability = mutation({
     if (!mount || mount.accountId !== actor.accountId) throw new Error("MOUNT_NOT_FOUND");
     const now = Date.now();
     await ctx.db.patch(mount._id, { state: args.available ? "active" : "detached", updatedAt: now });
-    const replicas = await ctx.db.query("workReplicas").withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId)).filter((q) => q.eq(q.field("mountId"), mount._id)).take(2_000);
+    const replicas = await ctx.db.query("workReplicas")
+      .withIndex("by_mount", (q) => q.eq("mountId", mount._id))
+      .filter((q) => q.eq(q.field("accountId"), actor.accountId))
+      .take(2_000);
     for (const replica of replicas) await ctx.db.patch(replica._id, args.available ? { state: "behind", unavailableReason: undefined, updatedAt: now } : { state: "unavailable", unavailableReason: "mount-unavailable", updatedAt: now });
     return { state: args.available ? "active" as const : "detached" as const };
   },

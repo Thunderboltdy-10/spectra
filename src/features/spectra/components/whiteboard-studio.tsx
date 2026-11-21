@@ -62,7 +62,7 @@ import {
   Shapes,
   PaintBucket,
 } from "lucide-react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useMutation } from "convex/react";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { api } from "../../../../convex/_generated/api";
@@ -138,7 +138,7 @@ import {
 import { projectBindingsFromIr } from "../capabilities";
 import { enforcePdfInput } from "../../../../shared/parser-limits";
 import { ArtifactEmbedById } from "./artifact-embed-host";
-import { ArtifactRichTextEditor } from "./artifact-studio";
+import { ArtifactRichTextEditor } from "./artifact-rich-text-editor";
 import { SpectraStoredText } from "./spectra-rich-content";
 import {
   artifactBlobSha256,
@@ -616,6 +616,12 @@ function NativePicture({ node, sha }: { node: WhiteboardNode; sha?: string }) {
     ? [sha ? onenoteMediaUrl(artifactId, sha) : undefined, object ? onenoteObjectMediaUrl(artifactId, object) : undefined].filter((url): url is string => Boolean(url))
     : [];
   const src = candidates.find((url) => !failed.includes(url));
+  useEffect(() => {
+    if (src || !failed.length) return;
+    // Object URLs can start working as soon as the Bridge fetches the picture.
+    const timer = window.setTimeout(() => setFailed([]), 30_000);
+    return () => window.clearTimeout(timer);
+  }, [src, failed.length]);
   if (!src)
     return (
       <div className="whiteboard-empty-media" title="OneNote has not downloaded this picture yet. The Bridge asks for it again every few minutes while OneNote is online.">
@@ -755,7 +761,7 @@ function BoardNode({
     if (readOnly || node.locked || compact) return;
     event.preventDefault();
     event.stopPropagation();
-    setEditingText(true);
+    flushSync(() => setEditingText(true));
     focusTextControlAtEnd(event.currentTarget);
   };
   const textPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
@@ -1330,6 +1336,7 @@ export function WhiteboardStudio({
     nodes,
   ]);
   const inkOnPaper = useMemo(() => drawingsOnPictures(renderedNodes), [renderedNodes]);
+  const inkPictures = useMemo(() => renderedNodes.filter((node) => node.type === "image"), [renderedNodes]);
   const renderedNodeIds = useMemo(
     () => new Set(renderedNodes.map((node) => node.id)),
     [renderedNodes],
@@ -2096,12 +2103,12 @@ export function WhiteboardStudio({
       ?.closest<HTMLElement>(".whiteboard-node[data-anchor-region]");
     if (under && !wordless(under)) {
       const id = under.dataset.anchorRegion;
-      if (id) setEditRequest({ id, nonce: Date.now() });
+      if (id) flushSync(() => setEditRequest({ id, nonce: Date.now() }));
       return;
     }
     const point = worldPoint(event.clientX, event.clientY);
     // The caret lands where the pointer was: the box's padding to the left, half a line above.
-    addNode("text", point.x - 12, point.y - 24);
+    flushSync(() => addNode("text", point.x - 12, point.y - 24));
   }
   function selectNode(node: WhiteboardNode, additive = false) {
     if (tool === "connector") {
@@ -2261,7 +2268,9 @@ export function WhiteboardStudio({
    * select several objects was to shift-click each one.
    */
   function beginCanvasPointer(event: ReactPointerEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest(".whiteboard-node")) return;
+    // Ink paths accept pointer events so they can be selected. A press on
+    // that same path must reach the pen or eraser when an ink tool is active.
+    if (!isInkTool(tool) && (event.target as HTMLElement).closest(".whiteboard-node")) return;
     // Self-heal: a drag released outside the window never produces a click, so
     // the suppression flag from the last gesture is cleared on the next press
     // rather than swallowing it.
@@ -3025,7 +3034,7 @@ export function WhiteboardStudio({
       setEditRequest((current) => ({ id: selectedNodeId, nonce: (current?.nonce ?? 0) + 1 }));
       return;
     }
-    if (!accel && !event.altKey && !event.shiftKey && TOOL_KEYS[key.toLowerCase()]) {
+    if (event.target === event.currentTarget && !event.nativeEvent.isComposing && !accel && !event.altKey && !event.shiftKey && TOOL_KEYS[key.toLowerCase()]) {
       const next = TOOL_KEYS[key.toLowerCase()]!;
       if (readOnly && next !== "select" && next !== "hand") return;
       event.preventDefault();
@@ -4026,7 +4035,7 @@ export function WhiteboardStudio({
               );
             })}
           {!compact && liveStroke && (tool === "pen" || tool === "highlighter") ? (
-            <LiveStroke points={liveStroke} tool={tool} color={inkStyle[tool].color} width={inkStyle[tool].width} />
+            <LiveStroke points={liveStroke} tool={tool} color={inkStyle[tool].color} width={inkStyle[tool].width} pictures={inkPictures} />
           ) : null}
         </div>
         {!compact && minimap ? (

@@ -66,6 +66,8 @@ struct WorkerState {
     settled: HashMap<String, String>,
     /// When each family's current change token was first seen.
     seen: HashMap<String, (String, Instant)>,
+    /// Change token of the last export successfully reported to Spectra.
+    exported: HashMap<String, String>,
     mounts: HashMap<String, String>,
     last_export_poll: Option<Instant>,
     /// Families shown in OneNote from Spectra, read again once OneNote has
@@ -602,22 +604,28 @@ async fn notebook_pass(
         .filter(|(id, at)| **at <= Instant::now() && scan.family(id).is_some())
         .map(|(id, _)| id.clone())
         .collect();
-    if requested.is_empty() && retry_due.is_empty() && state.settled.get(&grant.id) == Some(&token) && state.mounts.contains_key(&grant.id) {
+    let refresh_due = state.refresh.iter().any(|(id, at)| *at <= Instant::now() && scan.family(id).is_some());
+    if requested.is_empty() && retry_due.is_empty() && !refresh_due && state.settled.get(&grant.id) == Some(&token) && state.mounts.contains_key(&grant.id) {
         return Ok(false);
     }
     let mount_id = ensure_mount(cloud, grant, scan.families.len(), state).await?;
     let now = Instant::now();
     let mut loaded: HashSet<String> = read_json(journal, &loaded_key(&grant.id));
     let mut reported: Reported = read_json(journal, &reported_key(&grant.id));
-    let due: Vec<String> = state.refresh.iter().filter(|(_, at)| **at <= now).map(|(id, _)| id.clone()).collect();
-    let waiting_refresh = state.refresh.len() > due.len();
+    let due: Vec<String> = state.refresh.iter().filter(|(id, at)| **at <= now && scan.family(id).is_some()).map(|(id, _)| id.clone()).collect();
     let mut wanted: HashSet<&str> = requested.iter().map(|export| export.local_resource_id.as_str()).collect();
     wanted.extend(due.iter().map(String::as_str));
     wanted.extend(retry_due.iter().map(String::as_str));
     let recent: HashSet<String> = scan.recent(RECENT_FAMILIES).into_iter().map(|family| family.resource_id.clone()).collect();
-    let mut settled = !waiting_refresh;
+    let mut settled = true;
     let mut resources: Vec<(DiscoveredResource, Option<Vec<u8>>)> = Vec::new();
     for family in &scan.families {
+        if !wanted.contains(family.resource_id.as_str())
+            && reported.0.contains_key(&family.resource_id)
+            && state.exported.get(&family.resource_id) == Some(&family.change_token)
+        {
+            continue;
+        }
         let first_seen = match state.seen.get(&family.resource_id) {
             Some((seen_token, at)) if *seen_token == family.change_token => *at,
             _ => {
@@ -646,7 +654,7 @@ async fn notebook_pass(
                 }
                 Err(error) => {
                     // Never the page itself: the family's id and what OneNote said.
-                    eprintln!("[onenote] export {}: {error:?}", family.resource_id);
+                    eprintln!("[onenote] export {}: {}", family.resource_id, error.code());
                     (None, None)
                 }
             }
@@ -660,6 +668,9 @@ async fn notebook_pass(
         };
         let key = format!("{}|{}", family.relative_path, hash.clone().unwrap_or_default());
         if previous.as_ref().map(|(known, _)| known) == Some(&key) {
+            if bytes.is_some() {
+                state.exported.insert(family.resource_id.clone(), family.change_token.clone());
+            }
             continue;
         }
         resources.push((
@@ -690,10 +701,14 @@ async fn notebook_pass(
             ) {
                 upload_resource_payload(&cloud.deployment, &cloud.credential, replica, bytes, hash, FAMILY_MEDIA_TYPE).await?;
             }
-            if resource.content_hash.is_some() {
+            let family = scan.family(&resource.local_resource_id);
+            if bytes.is_some() {
                 loaded.insert(resource.local_resource_id.clone());
+                if let Some(family) = family {
+                    state.exported.insert(resource.local_resource_id.clone(), family.change_token.clone());
+                }
             }
-            let section = scan.family(&resource.local_resource_id).map(|family| family.section_id.clone()).unwrap_or_default();
+            let section = family.map(|family| family.section_id.clone()).unwrap_or_default();
             reported.0.insert(
                 resource.local_resource_id.clone(),
                 (format!("{}|{}", resource.relative_path, resource.content_hash.clone().unwrap_or_default()), section),
@@ -716,7 +731,9 @@ async fn notebook_pass(
             reported.0.remove(id);
             loaded.remove(id);
             state.seen.remove(id);
+            state.exported.remove(id);
             state.retry.remove(id);
+            state.refresh.remove(id);
         }
     }
     for id in &due {

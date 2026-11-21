@@ -9,7 +9,9 @@ import type { MutationCtx } from "./_generated/server";
 import { BRIDGE_CLAIM_REDRIVE_MS, deriveSyncIdempotencyKey } from "../shared/replica-truth";
 import { syncRetryAt } from "../shared/sync-retry-policy";
 import { nativeOperationId, type NativeSaveReceipt } from "../shared/native-office-contract";
+import { observeDatabase } from "../scripts/perf-read-ledger";
 import { enqueueStructureRequest } from "./bridgeStructure";
+import { detachGrant } from "./bridgeSync";
 import { findPrimaryNode } from "./orgTreeShared";
 import { readProjectionBase } from "./replicaProjectionBase";
 
@@ -47,7 +49,13 @@ describe("individual file mounts", () => {
     expect(first?.rootOrgNodeId).toBe(second?.rootOrgNodeId);
     const general = await t.run(ctx => ctx.db.get(first!.rootOrgNodeId!));
     expect(general?.name).toBe("General");
-    await t.mutation(api.bridgeSync.detachGrant, { credential, grantId: "grant_f1" });
+    const reads = await t.run(async ctx => {
+      const observed = observeDatabase(ctx.db);
+      const detach = Reflect.get(detachGrant, "_handler") as (ctx: MutationCtx, args: { credential: string; grantId: string }) => Promise<boolean>;
+      await detach({ ...ctx, db: observed.db }, { credential, grantId: "grant_f1" });
+      return observed.snapshot().reads;
+    });
+    expect(reads.filter(read => read.table === "workReplicas").map(read => read.index)).toEqual(["by_mount"]);
     expect((await t.run(ctx => ctx.db.get(general!._id)))?.deletedAt).toBeUndefined();
     expect((await t.run(ctx => ctx.db.get(b)))?.state).toBe("active");
     expect((await t.run(ctx => ctx.db.get(a)))?.state).toBe("detached");
@@ -543,7 +551,7 @@ describe("OneNote notebooks under an account rule", () => {
     expect(skipped).toMatchObject({ skipped: true, reason: "explicit-only" });
   });
 
-  it("takes OneNote's readback of a change set in as one edit from OneNote", async () => {
+  it("takes in one readback per OneNote write, attributed to that write", async () => {
     const t = setupTest();
     const fixture = await seedBridge(t);
     const notebook = await t.mutation(api.bridgeSync.registerMount, {
@@ -603,9 +611,38 @@ describe("OneNote notebooks under an account rule", () => {
     expect(edits.filter(edit => edit.direction === "external")).toEqual([
       expect.objectContaining({ idempotencyKey: "earlier-onenote-edit", state: "verified" }),
       expect.objectContaining({ revisionBefore: base, revisionAfter: readback, state: "verified" }),
-      expect.objectContaining({ replicaId, revisionBefore: base, revisionAfter: readback, state: "applied", actorKind: "external-edit" }),
+      expect.objectContaining({ replicaId, revisionBefore: base, revisionAfter: readback, state: "applied", actorKind: "external-edit", readbackOf: requestId }),
     ]);
-    expect((await t.run(ctx => ctx.db.get(replicaId)))).toMatchObject({ revision: readback, state: "ahead" });
+    expect((await t.run(ctx => ctx.db.get(replicaId)))).toMatchObject({ revision: readback, state: "ahead", nativeObservationId: edits.at(-1)?._id });
+  });
+
+  it("distinguishes repeated visits to a OneNote revision from upload retries", async () => {
+    const t = setupTest();
+    await seedBridge(t);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Notebook", grantId: "grant_0d", rootKey: "d".repeat(64), scanId: crypto.randomUUID(),
+      fileCount: 1, doubleSyncRisk: false, ownerLockPaths: [], provider: "onenote",
+    });
+    const [registration] = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [
+      { localResourceId: "lr_" + "e".repeat(32), relativePath: "Page.onepage", size: 0, nativeFormat: "onepage" },
+    ] })).registrations;
+    if (!("replicaId" in registration) || !registration.replicaId) throw new Error("Expected a page");
+    const { replicaId } = registration;
+    const upload = async (body: string) => {
+      const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))),
+        byte => byte.toString(16).padStart(2, "0")).join("");
+      const storageId = await t.run(ctx => ctx.storage.store(new Blob([body])));
+      await t.mutation(api.bridgeSync.commitPayloadUpload, { credential, replicaId, hash, bytes: body.length, mediaType: "application/json", storageId });
+      return (await t.run(ctx => ctx.db.get(replicaId)))!.nativeObservationId;
+    };
+    const firstA = await upload("A");
+    const firstB = await upload("B");
+    expect(await upload("B")).toBe(firstB);
+    expect(await upload("A")).not.toBe(firstA);
+    const secondB = await upload("B");
+    expect(secondB).toBeDefined();
+    expect(secondB).not.toBe(firstB);
+    expect(await upload("B")).toBe(secondB);
   });
 });
 

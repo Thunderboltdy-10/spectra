@@ -12,8 +12,7 @@ import { normalizeWhiteboardContent, whiteboardNodeText } from "../whiteboard/mo
 
 vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => ({})) }));
 // The shared field is covered by its own tests; here a textarea stands in for it.
-vi.mock("../components/artifact-studio", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../components/artifact-studio")>()),
+vi.mock("../components/artifact-rich-text-editor", () => ({
   ArtifactRichTextEditor: ({ value, label, onChange, onFocus }: { value: string; label?: string; onChange: (value: string) => void; onFocus?: () => void }) => (
     <textarea aria-label={label} value={value} onFocus={onFocus} onChange={(event) => onChange(event.target.value)} />
   ),

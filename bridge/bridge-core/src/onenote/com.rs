@@ -201,7 +201,13 @@ impl ComOneNote {
             (worker.jobs.clone(), worker.running.clone())
         };
         let (reply, answer) = mpsc::channel();
+        let queued = Instant::now();
         jobs.send(Box::new(move |session| {
+            // A caller may already have timed out behind a stuck COM call.
+            // In particular, never start a write its caller is retrying.
+            if queued.elapsed() >= CALL_TIMEOUT {
+                return;
+            }
             let began = Instant::now();
             *running.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((began, what));
             let result = job(session);
@@ -212,7 +218,7 @@ impl ComOneNote {
             let _ = reply.send(result);
         }))
         .map_err(|_| OneNoteError::Unavailable("OneNote connection stopped".into()))?;
-        answer.recv_timeout(CALL_TIMEOUT).unwrap_or(Err(OneNoteError::Busy(format!("{what} timed out"))))
+        answer.recv_timeout(CALL_TIMEOUT.saturating_sub(queued.elapsed())).unwrap_or(Err(OneNoteError::Busy(format!("{what} timed out"))))
     }
 }
 

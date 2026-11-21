@@ -7,9 +7,53 @@
 //! with fixed prefixes. Exporting the same page twice gives the same bytes.
 
 use std::fmt::Write as _;
+use std::sync::OnceLock;
+
+use regex::{Captures, Regex};
 
 pub const ONE_NS: &str = "http://schemas.microsoft.com/office/onenote/2013/onenote";
 pub const SPECTRA_NS: &str = "urn:spectra:onenote-package:1";
+
+/// The two UTF-16 hash lanes used by the lens. Prefixing the digest lets the
+/// lens keep the board identities it previously derived from raw COM ids.
+pub fn opaque_id(value: &str) -> String {
+    fn lane(value: &str, seed: u32) -> u32 {
+        let mut hash = seed;
+        for unit in value.encode_utf16() {
+            hash = (hash ^ u32::from(unit)).wrapping_mul(0x01000193);
+        }
+        hash = (hash ^ (hash >> 16)).wrapping_mul(0x85ebca6b);
+        hash = (hash ^ (hash >> 13)).wrapping_mul(0xc2b2ae35);
+        hash ^ (hash >> 16)
+    }
+    format!("onekey:{:08x}{:08x}", lane(value, 0x811c9dc5), lane(value, 0x9747b28c))
+}
+
+pub fn is_opaque_id(value: &str) -> bool {
+    value.strip_prefix("onekey:").is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+/// COM links can carry local file paths, page ids and section ids. Keep their
+/// labels and round-trip the destination using only an opaque key on the wire.
+pub fn map_links(html: &str, mut map: impl FnMut(&str) -> Option<String>) -> String {
+    static HREF: OnceLock<Regex> = OnceLock::new();
+    HREF.get_or_init(|| Regex::new(r#"(?i)(<a\s+[^<>]*?\bhref\s*=\s*)(?:"([^"]*)"|'([^']*)')"#).expect("href pattern"))
+        .replace_all(html, |captures: &Captures<'_>| {
+            let (quote, link) = if let Some(value) = captures.get(2) { ('"', value.as_str()) } else { ('\'', &captures[3]) };
+            match map(link) {
+                Some(value) => format!("{}{quote}{}{quote}", &captures[1], value.replace(quote, if quote == '"' { "&quot;" } else { "&#39;" })),
+                None => captures[0].to_string(),
+            }
+        }).into_owned()
+}
+
+pub fn local_link_key(link: &str) -> Option<String> {
+    let lower = link.trim_start().to_ascii_lowercase();
+    (lower.starts_with("onenote:") || lower.starts_with("file:") || lower.starts_with("\\\\") ||
+        (lower.as_bytes().get(1) == Some(&b':') && lower.as_bytes().get(2).is_some_and(|value| matches!(value, b'\\' | b'/'))) ||
+        (lower.contains("section-id=") && lower.contains("page-id=")))
+        .then(|| format!("onenote:{}", opaque_id(link)))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Node {

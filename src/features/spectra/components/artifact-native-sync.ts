@@ -176,13 +176,21 @@ export function useArtifactNativeSync({
   /** Works OneNote holds as read-only: edits stay in Spectra, so none is sent again. */
   const nativeReadOnlyRef = useRef(new Set<string>());
   const requestNativeExport = useMutation(api.bridgeSync.requestExport);
-  // Opening a OneNote page asks its computer to read it again: OneNote does
-  // not date every change (another add-in's edits keep the page's time), so
-  // what Spectra holds may be older than the page looks. The server limits
-  // how often a page is asked for.
+  // OneNote does not date every change. Refresh a board while it is visible,
+  // and when someone returns to its tab. Convex coalesces requests per device.
   useEffect(() => {
     if (!isOneNoteFormat(nativeFormat) || !bridgeAvailable) return;
-    void requestNativeExport({ workId: artifactId as Id<"spectraArtifacts">, refresh: true }).catch(() => undefined);
+    const refresh = () => {
+      if (document.visibilityState !== "visible") return;
+      void requestNativeExport({ workId: artifactId as Id<"spectraArtifacts">, refresh: true }).catch(() => undefined);
+    };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    const interval = window.setInterval(refresh, 120_000);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.clearInterval(interval);
+    };
   }, [artifactId, nativeFormat, bridgeAvailable, requestNativeExport]);
   const nativeMaterializationRetryAttemptsRef = useRef(new Map<string, number>());
   const activeArtifactIdRef = useRef(artifactId);

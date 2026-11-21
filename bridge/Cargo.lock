@@ -4302,6 +4302,7 @@ dependencies = [
  "keyring",
  "notify",
  "rand",
+ "regex",
  "reqwest",
  "roxmltree",
  "rusqlite",

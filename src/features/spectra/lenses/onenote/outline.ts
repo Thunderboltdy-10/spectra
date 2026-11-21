@@ -310,7 +310,7 @@ const MARKDOWN_STYLES = new Set(["font-weight", "font-style", "text-decoration"]
  * font, size, colour and highlight stay on each unchanged character, and new
  * words take the style of the word they are typed after.
  */
-export function restyledText(oldHtml: string, markdown: string) {
+export function restyledText(oldHtml: string, markdown: string, runStyles = false) {
   const old = styledChars(oldHtml);
   const next = styledChars(markdownToHtml(markdown));
   if (!old.length) return markdownToHtml(markdown);
@@ -336,7 +336,7 @@ export function restyledText(oldHtml: string, markdown: string) {
   };
   // Markdown read before Spectra wrote colours and underlines says nothing
   // about them: then OneNote's stay as they were on the words.
-  const styled = /<span\s+style=|<u>/i.test(markdown);
+  const styled = runStyles || /<span\s+style=|<u>/i.test(markdown);
   next.forEach((char, index) => {
     const style = new Map([...source(index).style].filter(([key, value]) => {
       if (key === "text-decoration") return !styled && /underline/i.test(value) && !/line-through/i.test(value);
@@ -594,7 +594,7 @@ function tableElement(markdown: string, base?: XmlElement) {
 }
 
 /** A paragraph for a line: the old one when nothing changed, else rebuilt around its id. */
-function paragraphFor(line: OutlineLine, base: OutlineLine | undefined, same: boolean, styles: PageStyles): XmlElement {
+function paragraphFor(line: OutlineLine, base: OutlineLine | undefined, same: boolean, styles: PageStyles, runStyles: boolean): XmlElement {
   if (base?.oe && same) {
     return { ...base.oe, children: base.oe.children.filter((node) => typeof node === "string" || node.name !== "one:OEChildren") };
   }
@@ -629,7 +629,7 @@ function paragraphFor(line: OutlineLine, base: OutlineLine | undefined, same: bo
     if (base?.oe) children.push(...elements(base.oe).filter((element) => ["one:Image", "one:InkWord", "one:InsertedFile", "one:MediaFile"].includes(element.name)));
     const oldText = base?.oe && base.kind !== "table" && base.kind !== "object"
       ? elements(base.oe, "one:T").map(textOf).join("") : "";
-    children.push(el("one:T", {}, [oldText ? restyledText(oldText, line.text) : markdownToHtml(line.text)]));
+    children.push(el("one:T", {}, [oldText ? restyledText(oldText, line.text, runStyles) : markdownToHtml(line.text)]));
   }
   return el("one:OE", attrs, children);
 }
@@ -661,7 +661,7 @@ export type OutlinePlacement = { x: number; y: number; width: number; height?: n
  * The outline element a change set sends for this Markdown. With a base, the
  * outline keeps its id and every unchanged paragraph; without, it is new.
  */
-export function writeOutline(base: XmlElement | undefined, markdown: string, styles: PageStyles, placement: OutlinePlacement) {
+export function writeOutline(base: XmlElement | undefined, markdown: string, styles: PageStyles, placement: OutlinePlacement, runStyles = false) {
   const allOld = base ? outlineLines(base, styles) : [];
   // OneNote's empty paragraphs space a page out. Markdown has no empty
   // lines to carry them, so they stay where they were: after the line they
@@ -703,11 +703,11 @@ export function writeOutline(base: XmlElement | undefined, markdown: string, sty
     if (line.kind === "object") {
       const old = byObject.get(line.object!);
       if (!old?.oe) return; // A placeholder for nothing on this page.
-      paragraphs.push(paragraphFor(line, old, true, styles));
+      paragraphs.push(paragraphFor(line, old, true, styles, runStyles));
       depths.push(line.depth);
       return;
     }
-    paragraphs.push(paragraphFor(line, matched.get(index), same.has(index), styles));
+    paragraphs.push(paragraphFor(line, matched.get(index), same.has(index), styles, runStyles));
     depths.push(line.depth);
   });
   // Each kept line's new place, for the empty paragraphs that follow it.
@@ -733,7 +733,7 @@ export function writeOutline(base: XmlElement | undefined, markdown: string, sty
     const at = after + 1;
     // No deeper than the line before it allows.
     const depth = Math.min(line.depth, at > 0 ? depths[at - 1]! + 1 : 0);
-    paragraphs.splice(at, 0, paragraphFor(line, line, true, styles));
+    paragraphs.splice(at, 0, paragraphFor(line, line, true, styles, runStyles));
     depths.splice(at, 0, depth);
   }
   if (!paragraphs.length) paragraphs.push(el("one:OE", styles.paragraph !== undefined ? { quickStyleIndex: styles.paragraph } : {}, [el("one:T", {}, [""])]));

@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::apply::{apply, page_time, parse_change_set, ApplyOutcome, ApplyTarget, Guard, StepJournal};
+use super::apply::{apply, parse_change_set, ApplyOutcome, ApplyTarget, Guard, StepJournal};
 use super::xml::{self, Element, Node};
-use super::hierarchy::{Hierarchy, PageNode};
+use super::hierarchy::{ole_date, Hierarchy, PageNode};
 use super::package::{build_family_package, export_page_fetching, BlobCache, ExportedPage, FamilyPackage};
 use super::{OneNoteApi, OneNoteError, PageInfo, Scope};
 
@@ -244,6 +244,7 @@ impl WriteError {
 }
 
 const PAGES_KEY: &str = "$pages";
+const PAGE_TIMES_KEY: &str = "$page-times";
 
 /// Applies one change-set write to a family and reads the result back.
 ///
@@ -279,11 +280,14 @@ pub fn apply_write(
                 return Ok(WriteOutcome::Stale { package: current });
             }
             let pages: Vec<String> = family.pages.iter().map(|page| page.id.clone()).collect();
+            journal.record_step(PAGE_TIMES_KEY, &serde_json::to_string(&current.page_times).expect("timestamps serialise"));
             journal.record_step(PAGES_KEY, &serde_json::to_string(&pages).expect("ids serialise"));
             pages
         }
     };
-    let target = ApplyTarget { api, section_id: &family.section_id, pages: pages.clone(), guard };
+    let page_times = journal.step_result(PAGE_TIMES_KEY).map(|saved| serde_json::from_str(&saved))
+        .transpose().map_err(|_| WriteError::Invalid("the write's guard is damaged".into()))?.unwrap_or_default();
+    let target = ApplyTarget { api, section_id: &family.section_id, pages: pages.clone(), guard, page_times };
     let outcome = apply(&target, &change_set, journal)?;
     // Read back what OneNote now holds. A created page joins the family, a
     // deleted root hands the family to its next page.
@@ -304,7 +308,7 @@ pub fn apply_write(
 }
 
 /// Renames a family: its root page's title. OneNote names the page after it.
-pub fn retitle_family(api: &dyn OneNoteApi, family: &ScannedFamily, title: &str, guard: Guard) -> Result<(), OneNoteError> {
+pub fn retitle_family(api: &dyn OneNoteApi, family: &ScannedFamily, title: &str, base_time: &str) -> Result<(), OneNoteError> {
     if family.read_only {
         return Err(OneNoteError::ReadOnly);
     }
@@ -333,12 +337,13 @@ pub fn retitle_family(api: &dyn OneNoteApi, family: &ScannedFamily, title: &str,
     }
     let mut update = Element::new("one:Page").with_attr("ID", page_id);
     update.children.push(Node::Element(heading));
-    let expected = page_time(api, page_id, guard)?;
-    api.update_page(&xml::serialize(&update), expected)
+    if page.attr("lastModifiedTime") != Some(base_time) { return Err(OneNoteError::Changed); }
+    let expected = ole_date(base_time).ok_or(OneNoteError::Changed)?;
+    api.update_page(&xml::serialize(&update), Some(expected))
 }
 
 /// Deletes a family: every page goes to OneNote's recycle bin, deepest first.
-pub fn delete_family(api: &dyn OneNoteApi, family: &ScannedFamily) -> Result<(), OneNoteError> {
+pub fn delete_family(api: &dyn OneNoteApi, family: &ScannedFamily, page_times: &BTreeMap<String, String>) -> Result<(), OneNoteError> {
     if family.read_only {
         return Err(OneNoteError::ReadOnly);
     }
@@ -346,7 +351,8 @@ pub fn delete_family(api: &dyn OneNoteApi, family: &ScannedFamily) -> Result<(),
         return Err(OneNoteError::FutureContent);
     }
     for page in family.pages.iter().rev() {
-        match api.delete_hierarchy(&page.id, None) {
+        let expected = page_times.get(&page.id).and_then(|time| ole_date(time)).ok_or(OneNoteError::Changed)?;
+        match api.delete_hierarchy(&page.id, Some(expected)) {
             Ok(()) | Err(OneNoteError::NotFound) => {}
             Err(error) => return Err(error),
         }
@@ -527,10 +533,13 @@ mod tests {
     fn renames_and_deletes_whole_families() {
         let fake = fake();
         let scan = scan_notebook(&fake, "{NB}", "k").unwrap();
-        retitle_family(&fake, &scan.families[1], "Circles & arcs", Guard::Off).unwrap();
+        let mut exporter = Exporter::default();
+        let read = exporter.export(&fake, &scan.families[1]).unwrap();
+        retitle_family(&fake, &scan.families[1], "Circles & arcs", &read.page_times["{P3}"]).unwrap();
         let page = fake.state.lock().unwrap().pages["{P3}"].clone();
         assert!(page.contains("Circles &amp;amp; arcs"), "{page}");
-        delete_family(&fake, &scan.families[0]).unwrap();
+        let read = exporter.export(&fake, &scan.families[0]).unwrap();
+        delete_family(&fake, &scan.families[0], &read.page_times).unwrap();
         let calls = fake.state.lock().unwrap().calls.clone();
         assert!(calls.ends_with(&["delete-page:{P2}".to_string(), "delete-page:{P1}".to_string()]), "{calls:?}");
     }

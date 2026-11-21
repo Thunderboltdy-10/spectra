@@ -75,6 +75,8 @@ pub struct FamilyPackage {
     pub revision: String,
     pub complete: bool,
     pub future_content: bool,
+    /// Device-local. The guard must come from the same read as the revision.
+    pub page_times: BTreeMap<String, String>,
 }
 
 /// Binary content by hash, and which callback id gave which hash. Callback ids
@@ -355,8 +357,31 @@ fn export_page_once(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) 
     }
     resolver.resolve(&mut page);
     let (blobs, complete) = (resolver.blobs.into_values().collect(), resolver.complete);
+    let id = page.attr("ID").unwrap_or(page_id).to_string();
+    page.walk_mut(&mut |element| {
+        if element.is_one("T") {
+            for child in &mut element.children {
+                if let Node::Text(text) = child {
+                    *text = xml::map_links(text, xml::local_link_key);
+                }
+            }
+        }
+        for (name, value) in &mut element.attrs {
+            if name == "ID" || name == "objectID" {
+                *value = xml::opaque_id(value);
+            }
+        }
+        if let Some(path) = element.attr("pathSource") {
+            if element.attr("preferredName").is_none() {
+                if let Some(name) = path.rsplit(['/', '\\']).next().filter(|name| !name.is_empty()) {
+                    element.set_attr("preferredName", name.to_owned());
+                }
+            }
+            element.remove_attr("pathSource");
+        }
+    });
     Ok(ExportedPage {
-        id: page.attr("ID").unwrap_or(page_id).to_string(),
+        id,
         level: page.attr("pageLevel").and_then(|value| value.parse().ok()).unwrap_or(1),
         title: page.attr("name").unwrap_or_default().to_string(),
         last_modified: page.attr("lastModifiedTime").unwrap_or_default().to_string(),
@@ -404,7 +429,8 @@ pub fn build_family_package(pages: &[ExportedPage], read_only: bool, cache: &Blo
     }
     let bytes = write_zip(&entries);
     let revision = hex::encode(Sha256::digest(&bytes));
-    Ok(FamilyPackage { bytes, revision, complete, future_content: pages.iter().any(|page| page.future_content) })
+    Ok(FamilyPackage { bytes, revision, complete, future_content: pages.iter().any(|page| page.future_content),
+        page_times: pages.iter().map(|page| (page.id.clone(), page.last_modified.clone())).collect() })
 }
 
 pub fn page_entry(index: usize) -> String {

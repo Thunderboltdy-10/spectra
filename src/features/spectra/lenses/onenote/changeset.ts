@@ -136,7 +136,7 @@ export async function buildChangeSet(
   baseRevision: string,
   family: OpenedFamily,
   target: OnenoteBoard,
-  options: { expectedDigest: string; resolveImage?: ImageResolver },
+  options: { expectedDigest: string; ancestor?: OnenoteBoard; resolveImage?: ImageResolver },
 ): Promise<BuiltChangeSet | undefined> {
   if (family.readOnly) return undefined;
   const steps: ChangeStep[] = [];
@@ -147,6 +147,11 @@ export async function buildChangeSet(
   const base = family.content;
   const baseNodes = new Map(base.nodes.map((node) => [node.id, node]));
   const baseByKey = new Map(base.nodes.filter((node) => native(node)).map((node) => [native(node)!, node]));
+  const ancestorByKey = new Map(options.ancestor?.nodes.flatMap((node) => {
+    const key = native(node);
+    return key ? [[key, node] as const] : [];
+  }));
+  const blobFormats = new Map(pkg.manifest.blobs.map((blob) => [blob.sha256, blob.format]));
   const baseStrokes = new Set(base.nodes.filter((node) => node.type === "drawing").flatMap((node) => inkContent(node.content).strokes.flatMap((stroke) => (stroke.n ? [stroke.n] : []))));
   const openedByBoardId = new Map(family.pages.map((page) => [page.boardId, page]));
   const targetPageIds = new Set(target.pages.map((page) => page.id));
@@ -263,9 +268,18 @@ export async function buildChangeSet(
         const before = baseByKey.get(key!) ?? baseNodes.get(node.id);
         const markdown = nodeMarkdown(node);
         const moved = !before || !near(before.x, node.x) || !near(before.y, node.y) || !near(before.width, node.width) || !near(before.height, node.height);
-        const changed = !before || !sameWordsBeforeRunStyles(markdown, whiteboardNodeText(before));
+        const beforeText = before ? whiteboardNodeText(before) : undefined;
+        const ancestor = ancestorByKey.get(key!);
+        const ancestorText = ancestor ? whiteboardNodeText(ancestor) : beforeText;
+        const legacy = ancestorText !== undefined && beforeText !== undefined &&
+          ancestorText !== beforeText && sameWordsBeforeRunStyles(ancestorText, beforeText);
+        if (legacy && markdown === ancestorText && !moved) continue;
+        // Carry omitted legacy formatting through a move. When the board had
+        // the styles, removing even its last styled run is an explicit change.
+        const text = legacy && markdown === ancestorText ? beforeText! : markdown;
+        const changed = text !== beforeText;
         if (!moved && !changed && !recognised.has(node.id)) continue;
-        const written = withBinaries(writeOutline(element, markdown, pageWork.styles, placement));
+        const written = withBinaries(writeOutline(element, text, pageWork.styles, placement, !legacy));
         if (!written) continue;
         pageWork.children.push(written);
         // Removed lines are deleted by name too: OneNote may keep a paragraph
@@ -292,10 +306,14 @@ export async function buildChangeSet(
         pageWork.children.push(writeOutline(undefined, markdown, pageWork.styles, { ...placement, z: ++z }));
         summary.outlines += 1;
         nodeIds.add(node.id);
-      } else if (!element && node.type === "image" && options.resolveImage) {
-        const image = await options.resolveImage(node);
+      } else if (!element && node.type === "image") {
+        const sha = (node.content as { nativeBlob?: unknown } | undefined)?.nativeBlob;
+        const bytes = typeof sha === "string" ? pkg.blobs.get(sha) : undefined;
+        const nativeFormat = typeof sha === "string" ? blobFormats.get(sha) : undefined;
+        const image = bytes && nativeFormat ? { bytes, format: nativeFormat } : await options.resolveImage?.(node);
         if (!image) continue;
-        const format = /png|jpe?g|gif|bmp|emf/.exec(image.format)?.[0]?.replace("jpeg", "jpg") ?? "png";
+        const format = /^(?:image\/)?(png|jpe?g|gif|bmp|emf)$/.exec(image.format)?.[1]?.replace("jpeg", "jpg");
+        if (!format) continue;
         pageWork.children.push(el("one:Image", { format }, [
           el("one:Position", { x: ROUND(placement.x), y: ROUND(placement.y), z: String(++z) }),
           el("one:Size", { width: ROUND(placement.width), height: ROUND(placement.height), isSetByUser: "true" }),

@@ -574,7 +574,7 @@ svg.rail-thumb {
   stroke-linejoin: round;
 }
 .dark .rail-thumb-ink:not([data-on-paper]) > path[data-dark-ink] {
-  stroke: var(--text-primary);
+  filter: invert(1);
 }
 .rail-thumb-text > rect {
   fill: color-mix(in oklab, var(--text-primary) 55%, transparent);

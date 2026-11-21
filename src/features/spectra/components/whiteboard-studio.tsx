@@ -183,7 +183,7 @@ function keepsAspect(node: WhiteboardNode) {
  * offsets compare directly.
  */
 function wordsHeight(host: HTMLElement) {
-  const field = host.querySelector<HTMLElement>(".ProseMirror") ?? host;
+  const field = host.querySelector<HTMLElement>(".ProseMirror, :scope > .spectra-prose") ?? host;
   const blocks = [...field.children].filter((child): child is HTMLElement => child instanceof HTMLElement);
   if (!blocks.length) return 0;
   const first = blocks[0]!;
@@ -813,10 +813,12 @@ function BoardNode({
       const style = getComputedStyle(host);
       const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
       const inner = wordsHeight(host);
+      const outer = nodeElementRef.current;
+      const border = outer ? outer.offsetHeight - outer.clientHeight : 0;
       // A shape's words sit inset by a share of its height, so the share is
       // taken out of the whole rather than added on: one step, no creeping.
       const share = fitKind === "shape" && fitHeight > 0 ? Math.min(0.4, (host.offsetTop * 2) / fitHeight) : 0;
-      const needed = Math.ceil((inner + padding) / (1 - share));
+      const needed = Math.ceil((inner + padding + border) / (1 - share));
       if (fitKind === "text" && !fitNative ? Math.abs(needed - fitHeight) > 1 : needed > fitHeight + 1) onFit(Math.max(fitKind === "text" ? 32 : 40, needed));
     };
     const observer = new ResizeObserver(measure);
@@ -843,6 +845,8 @@ function BoardNode({
     !Array.isArray(node.content)
       ? (node.content as Record<string, unknown>)
       : {};
+  const nativeFile = node.provenance?.source === "onenote" && typeof content.title === "string";
+  const fileName = String(content.name ?? (nativeFile ? content.title : undefined) ?? "File");
   const beginTextEditing = (event: ReactMouseEvent<HTMLElement>) => {
     if (readOnly || node.locked || compact) return;
     event.preventDefault();
@@ -1056,17 +1060,19 @@ function BoardNode({
         )
       ) : node.type === "group" ? (
         <span className="whiteboard-group-label">Group</span>
-      ) : node.type === "card" && content.kind === "file" ? (
+      ) : node.type === "card" && (content.kind === "file" || nativeFile) ? (
         <div className="whiteboard-file-node" data-unavailable={!asset?.downloadUrl || undefined}>
           <span className="whiteboard-file-icon" aria-hidden="true">
             <Paperclip className="h-4 w-4" />
           </span>
           <span className="whiteboard-file-text">
-            <strong title={String(content.name ?? "")}>{String(content.name ?? "File")}</strong>
+            <strong title={fileName}>{fileName}</strong>
             <small>
-              {[fileKindName(String(content.mediaType ?? ""), String(content.name ?? "")), typeof content.size === "number" ? formatBytes(content.size) : undefined]
-                .filter(Boolean)
-                .join(", ")}
+              {nativeFile
+                ? String(content.text ?? "In OneNote")
+                : [fileKindName(String(content.mediaType ?? ""), fileName), typeof content.size === "number" ? formatBytes(content.size) : undefined]
+                    .filter(Boolean)
+                    .join(", ")}
             </small>
           </span>
           {asset?.downloadUrl && !compact ? (
@@ -1313,6 +1319,7 @@ export function WhiteboardStudio({
   // Viewport is personal presence, never shared artifact content. Panning or
   // zooming in one differently-sized pane must not move every collaborator.
   const [viewport, setViewport] = useState(board.viewport);
+  const addedPageView = useRef<{ id: string; name: string } | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   /** Each pen keeps its own colour and width, as a pencil case does. */
   const [inkStyle, setInkStyle] = useState<Record<InkTool, { color: string; width: number }>>({
@@ -1494,22 +1501,59 @@ export function WhiteboardStudio({
   // page and zoom.
   const savedView = board.viewport;
   const savedViewKey = `${savedView.pageId}:${savedView.x}:${savedView.y}:${savedView.zoom}`;
+  const viewportStorageKey = artifactId ? `spectra.board.viewport:${artifactId}` : undefined;
+  const restoringViewport = useRef<WhiteboardContent["viewport"] | null>(null);
   // A view nobody chose opens on the page's content, read from its top, once
   // the canvas has its real size: a OneNote page rarely starts at the origin.
   const [canvasReady, setCanvasReady] = useState(false);
   useEffect(() => {
-    if (!isDefaultView(savedView)) {
-      setViewport(savedView);
-      return;
-    }
     if (!canvasReady) return;
+    if (viewportStorageKey) {
+      try {
+        const stored = JSON.parse(sessionStorage.getItem(viewportStorageKey) ?? "null") as Partial<WhiteboardContent["viewport"]> | null;
+        if (stored && typeof stored.x === "number" && typeof stored.y === "number" && typeof stored.zoom === "number" &&
+          stored.zoom >= 0.05 && stored.zoom <= 8 && typeof stored.pageId === "string" && board.pages.some((page) => page.id === stored.pageId)) {
+          const restored = { x: stored.x, y: stored.y, zoom: stored.zoom, pageId: stored.pageId };
+          restoringViewport.current = restored;
+          setViewport(restored);
+          return;
+        }
+      } catch {
+        // Storage can be unavailable in a private window.
+      }
+    }
     const pageId = savedView.pageId;
-    setViewport({
+    const initial = isDefaultView(savedView) ? {
       pageId,
       ...openingView(boundsOf(board.nodes.filter((node) => node.pageId === pageId)), canvasSizeRef.current),
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by value, above
-  }, [artifactId, savedViewKey, canvasReady]);
+    } : savedView;
+    restoringViewport.current = initial;
+    setViewport(initial);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by the saved view's value
+  }, [artifactId, savedViewKey, canvasReady, viewportStorageKey]);
+
+  useEffect(() => {
+    if (!canvasReady) return;
+    if (restoringViewport.current) {
+      if (restoringViewport.current === viewport) restoringViewport.current = null;
+      return;
+    }
+    if (!viewportStorageKey) return;
+    try {
+      sessionStorage.setItem(viewportStorageKey, JSON.stringify(viewport));
+    } catch {
+      // The board still pans and zooms when browser storage is unavailable.
+    }
+  }, [canvasReady, viewport, viewportStorageKey]);
+
+  useEffect(() => {
+    const added = addedPageView.current;
+    if (!added || viewport.pageId !== added.id || board.pages.some((page) => page.id === added.id)) return;
+    const matches = board.pages.filter((page) => page.id.startsWith("pg_") && page.name === added.name);
+    if (matches.length !== 1) return;
+    addedPageView.current = null;
+    setViewport((view) => ({ ...view, pageId: matches[0]!.id }));
+  }, [board.pages, viewport.pageId]);
 
   const thumbnailPicture = artifactId ? nativePictureUrl(artifactId) : undefined;
 
@@ -3308,9 +3352,9 @@ export function WhiteboardStudio({
    */
   function canvasKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (
-      (event.target as HTMLElement).matches(
+      (event.target as Element).closest(
         // A work edited in place on the board answers its own keys.
-        "input, textarea, [contenteditable='true'], [data-embed-editor] *",
+        "input, textarea, select, button, a[href], [contenteditable='true'], [data-embed-editor]",
       )
     )
       return;
@@ -3998,8 +4042,10 @@ export function WhiteboardStudio({
   function addPage() {
     const token = Date.now().toString(36);
     const pageId = `page-${token}`;
+    const name = `Page ${boardRef.current.pages.length + 1}`;
+    addedPageView.current = { id: pageId, name };
     mutate((draft) => {
-      draft.pages.push({ id: pageId, name: `Page ${draft.pages.length + 1}` });
+      draft.pages.push({ id: pageId, name });
       draft.layers.push({
         id: `layer-${token}`,
         pageId,

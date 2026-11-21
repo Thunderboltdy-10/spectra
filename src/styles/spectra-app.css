@@ -985,9 +985,8 @@ body {
   stroke-linecap: square;
   mix-blend-mode: multiply;
 }
-/* On a dark board, multiply muddies a highlight; screen lights it instead, and
-   ink as dark as the board shows in the text colour, as OneNote shows it,
-   unless it is written on a printout, which stays white. */
+/* On a dark board, screen keeps highlights visible and inversion lifts dark
+   pen strokes. A printout keeps the original ink and paper colours. */
 .dark .whiteboard-node:not([data-on-paper]) .whiteboard-ink path[data-tool="highlighter"],
 .dark .whiteboard-ink-live:not([data-on-paper]) path[data-tool="highlighter"] {
   mix-blend-mode: screen;
@@ -995,8 +994,7 @@ body {
 .dark .whiteboard-node:not([data-on-paper]) .whiteboard-ink path[data-dark-ink],
 .dark .whiteboard-ink-live:not([data-on-paper]) path[data-dark-ink],
 .dark .whiteboard-ink-colors button[data-dark-ink]::after {
-  stroke: var(--text-primary);
-  background: var(--text-primary);
+  filter: invert(1);
 }
 .whiteboard-ink-live {
   position: absolute;

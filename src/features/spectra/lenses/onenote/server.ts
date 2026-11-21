@@ -203,7 +203,7 @@ export async function materializeOnenoteArtifact(workId: Id<"spectraArtifacts">,
   const merged = local.truth.projectionBaseRevision === local.truth.revision && local.truth.state !== "ahead"
     ? ours : mergeBoards(ancestor, ours, theirs.content).content;
   const expectedDigest = await boardDigest(merged);
-  const built = await buildChangeSet(pkg, local.truth.revision, theirs, merged, { expectedDigest, resolveImage: resolvePicture });
+  const built = await buildChangeSet(pkg, local.truth.revision, theirs, merged, { expectedDigest, ancestor, resolveImage: resolvePicture });
   if (!built) return { state: "unchanged" };
   const hash = await sha256Payload(built.bytes);
   const regionIds = [...built.nodeIds].slice(0, 10_000);

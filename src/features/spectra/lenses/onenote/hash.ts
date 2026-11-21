@@ -19,6 +19,8 @@ function lane(value: string, seed: number) {
 }
 
 export function nativeKey(value: string) {
+  const exported = /^onekey:([a-f0-9]{16})$/.exec(value);
+  if (exported) return exported[1]!;
   return lane(value, 0x811c9dc5) + lane(value, 0x9747b28c);
 }
 

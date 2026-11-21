@@ -12,7 +12,7 @@ import {
   activeReplicaWriteTarget,
   chooseReplicaContinuity,
 } from "./bridgeIdentity";
-import { artifactLifecycle, evaluateArtifactWriteAuthority } from "./authorityShared";
+import { artifactLifecycle, evaluateArtifactWriteAuthority, loadArtifactAuthority } from "./authorityShared";
 import { enqueueNativeOutbox } from "./nativeOutbox";
 import { assertPayloadWriteAllowed, computeEffectivePolicy } from "./syncPolicy";
 import { decideMissingResourceAction, policyIncludesPath } from "../shared/sync-policy";
@@ -1286,8 +1286,8 @@ export const requestExport = mutation({
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
-    const work = await ctx.db.get(args.workId);
-    if (!work || work.status === "deleted" || work.ownerAccountId !== actor.accountId) throw new Error("WORK_NOT_FOUND");
+    const work = await loadArtifactAuthority(ctx, args.workId);
+    if (!work || work.lifecycle === "deleted" || work.ownerAccountId !== actor.accountId) throw new Error("WORK_NOT_FOUND");
     const locals = await ctx.db.query("workReplicas")
       .withIndex("by_work_kind_account", (q) => q.eq("workId", args.workId).eq("kind", "local").eq("accountId", actor.accountId))
       .take(10);

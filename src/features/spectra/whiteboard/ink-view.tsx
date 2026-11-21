@@ -6,14 +6,13 @@ import { inkContent, inkScale, strokePath, strokePoints, type InkTool } from "./
 export const HIGHLIGHTER_OPACITY = 0.45;
 
 /**
- * Ink dark enough to vanish on a dark board. In dark mode it shows in the
- * text colour, as OneNote shows black ink; the stroke itself keeps its colour.
+ * Ink dark enough to invert on a dark board. The stored stroke keeps its colour.
  */
 export function isDarkInk(color: string) {
   const hex = /^#?([0-9a-f]{6})$/i.exec(color.trim())?.[1];
   if (!hex) return false;
   const [r, g, b] = [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
-  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 0.22;
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 0.5;
 }
 
 type Box = { id: string; type: string; x: number; y: number; width: number; height: number };

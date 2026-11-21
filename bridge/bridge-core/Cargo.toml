@@ -33,6 +33,7 @@ uuid.workspace = true
 walkdir.workspace = true
 windows-sys.workspace = true
 roxmltree = "0.20"
+regex = "1"
 crc32fast = "1"
 
 [target.'cfg(windows)'.dependencies]

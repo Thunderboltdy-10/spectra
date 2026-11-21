@@ -865,15 +865,21 @@ export function whiteboardReadback(content: unknown, previous?: unknown) {
   if (previous) {
     const before = normalizeWhiteboardContent(previous);
     const signature = (node: WhiteboardNode) => (node.type === "drawing" ? `ink:${drawingSummary(node)}` : whiteboardNodeText(node));
-    const prior = new Map(before.nodes.map((node) => [node.id, signature(node)]));
-    const changed = board.nodes.filter((node) => prior.get(node.id) !== signature(node));
-    const removed = before.nodes.filter((node) => !board.nodes.some((entry) => entry.id === node.id));
+    const prior = new Map(before.nodes.map((node) => [node.id, node]));
+    const currentIds = new Set(board.nodes.map((node) => node.id));
+    const changed = board.nodes.flatMap((node) => {
+      const old = prior.get(node.id);
+      if (!old || signature(old) !== signature(node)) {
+        const label = node.type === "drawing" ? `ink, ${drawingSummary(node)}` : truncate(whiteboardNodeText(node), 80);
+        return [`${node.id}: ${label}`];
+      }
+      const moved = old.x !== node.x || old.y !== node.y || old.pageId !== node.pageId;
+      const resized = old.width !== node.width || old.height !== node.height;
+      return moved || resized ? [`${node.id}: ${[moved && "moved", resized && "resized"].filter(Boolean).join(" and ")}`] : [];
+    });
+    const removed = before.nodes.filter((node) => !currentIds.has(node.id));
     if (changed.length)
-      lines.push(
-        `Changed or new: ${changed
-          .map((node) => `${node.id}: ${node.type === "drawing" ? `ink, ${drawingSummary(node)}` : truncate(whiteboardNodeText(node), 80)}`)
-          .join("; ")}`,
-      );
+      lines.push(`Changed or new: ${changed.slice(0, 16).join("; ")}${changed.length > 16 ? `; ${changed.length - 16} more` : ""}`);
     const pagesBefore = before.pages.map((page) => page.name).join("|"), pagesAfter = board.pages.map((page) => page.name).join("|");
     if (pagesBefore !== pagesAfter) lines.push(`Pages: ${board.pages.map((page, index) => `${index + 1}. ${page.name}`).join("; ")}.`);
     if (removed.length) lines.push(`Removed: ${removed.map((node) => node.id).join(", ")}`);

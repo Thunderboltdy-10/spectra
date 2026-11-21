@@ -417,7 +417,7 @@ fn exported_key(grant_id: &str) -> String {
 }
 /// What a stored export token is only good for: this build's page format.
 fn exported_format() -> String {
-    format!("{}|{}", env!("CARGO_PKG_VERSION"), spectra_bridge_core::onenote::package::PACKAGE_VERSION)
+    format!("{}|{}|opaque-ids", env!("CARGO_PKG_VERSION"), spectra_bridge_core::onenote::package::PACKAGE_VERSION)
 }
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct StoredExports {
@@ -546,8 +546,9 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
                 state.settled.remove(&grant.id);
                 // The cause, for "Show logs" and the console; the person sees a sentence.
                 // A windowed build has no console: "Show logs" reads this.
-                eprintln!("[onenote] {}: {error:#}", grant.id);
-                let _ = journal.set_config("last_runtime_error", &format!("OneNote {}: {error:#}", grant.label).chars().take(400).collect::<String>());
+                let code = error.downcast_ref::<OneNoteError>().map_or("sync-failed", OneNoteError::code);
+                eprintln!("[onenote] {code}");
+                let _ = journal.set_config("last_runtime_error", &format!("OneNote: {code}"));
                 let detail = match error.downcast_ref::<OneNoteError>() {
                     Some(OneNoteError::NotFound) => "Open this notebook in OneNote to keep syncing it.".to_owned(),
                     Some(other) => person_message(other),
@@ -823,7 +824,7 @@ async fn notebook_pass(
         state.settled.remove(&grant.id);
     }
     if sent {
-        crate::log_sync(journal, &grant.label, "toSpectra", &format!("{} pages up to date", synced));
+        crate::log_sync(journal, "OneNote", "toSpectra", &format!("{} pages up to date", synced));
     }
     Ok(sent)
 }
@@ -933,7 +934,9 @@ pub async fn process_write(
     };
     crate::record_write_progress(journal, "applying", Some(&request), None);
     let mut exporter = state.exporter.take().unwrap_or_default();
-    exporter.background = false;
+    // Verifying a write uses the current package without rendering it. A
+    // cloud image should never block a change to an unrelated outline.
+    exporter.background = true;
     // The guard compares with the page as it is, not as OneNote last dated it.
     exporter.fresh = true;
     let (notebook, key, base) = (grant.notebook_id.clone(), grant.root_key.clone(), request.base_revision.clone());
@@ -960,16 +963,16 @@ pub async fn process_write(
             write_json(journal, &reported_key(&grant.id), &reported);
             drop(state);
             complete("verified", Some(package.revision), None).await?;
-            crate::log_sync(journal, &grant.label, "fromSpectra", "Saved to OneNote");
+            crate::log_sync(journal, "OneNote", "fromSpectra", "Saved to OneNote");
             Ok(true)
         }
         Ok(WriteOutcome::Stale { package }) => {
             drop(state);
             // Spectra takes in what changed in OneNote first; the write is
             // rebuilt from there, so nobody is asked to choose.
-            let _ = upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await;
-            acknowledged(journal, &request.request_id);
+            upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
             complete("conflicted", Some(package.revision), Some(("stale-revision".into(), "The page changed in OneNote first.".into()))).await?;
+            acknowledged(journal, &request.request_id);
             Ok(true)
         }
         Err(error) => {
@@ -1040,10 +1043,32 @@ pub async fn process_structure(
         return finish("conflicted", None, Some(("externally-deleted", "The page was removed in OneNote.".into()))).await;
     };
     state.settled.remove(&grant.id);
+    let expected = request.base_revision.clone();
+    let mut exporter = state.exporter.take().unwrap_or_default();
+    exporter.background = true;
+    exporter.fresh = true;
+    let read_family = family.clone();
+    let (exporter, current) = one.blocking(move |api| {
+        let current = exporter.export(api, &read_family);
+        (exporter, current)
+    }).await;
+    state.exporter = Some(exporter);
+    let times = match current {
+        Ok(package) if expected.as_deref() == Some(package.revision.as_str()) => package.page_times,
+        Ok(_) => {
+            drop(state);
+            return finish("conflicted", None, Some(("stale-revision", "The page changed in OneNote first.".into()))).await;
+        }
+        Err(error) => {
+            drop(state);
+            let outcome = if error.is_transient() { "waiting" } else { "failed" };
+            return finish(outcome, None, Some((error.code(), person_message(&error)))).await;
+        }
+    };
     let result = match request.kind.as_str() {
         "delete" => {
             let family = family.clone();
-            one.blocking(move |api| delete_family(api, &family)).await.map(|_| None)
+            one.blocking(move |api| delete_family(api, &family, &times)).await.map(|_| None)
         }
         "rename" | "move" => {
             let target = request.target_relative_path.clone().unwrap_or_default();
@@ -1064,13 +1089,17 @@ pub async fn process_structure(
                 return finish("failed", None, Some(("structure-operation-failed", "A page needs a title.".into()))).await;
             }
             let family = family.clone();
-            one.blocking(move |api| retitle_family(api, &family, &title, Guard::Utc)).await.map(|_| Some(target))
+            one.blocking(move |api| {
+                let time = times.get(family.root_id()).ok_or(OneNoteError::Changed)?;
+                retitle_family(api, &family, &title, time)
+            }).await.map(|_| Some(target))
         }
         _ => Err(OneNoteError::Refused("unknown structure operation".into())),
     };
     drop(state);
     match result {
         Ok(path) => finish("verified", path, None).await,
+        Err(OneNoteError::Changed) => finish("conflicted", None, Some(("stale-revision", "The page changed in OneNote first.".into()))).await,
         Err(error) if error.is_transient() => finish("waiting", None, Some((error.code(), person_message(&error)))).await,
         Err(error) => finish("failed", None, Some((error.code(), person_message(&error)))).await,
     }

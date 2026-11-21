@@ -13,12 +13,12 @@
 //! hierarchy elements, every blob present. OneNote is never called with
 //! `force`, and pages are only ever deleted to its recycle bin.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use base64::Engine as _;
 use serde::Deserialize;
 
-use super::hierarchy::{ole_date, Hierarchy};
+use super::hierarchy::ole_date;
 use super::package::read_zip;
 use super::xml::{self, Element, Node};
 use super::{OneNoteApi, OneNoteError, Scope};
@@ -176,7 +176,7 @@ pub fn parse_change_set(bytes: &[u8]) -> Result<ChangeSet, ChangeSetInvalid> {
 }
 
 fn looks_like_object_id(value: &str) -> bool {
-    value.starts_with('{') && value.ends_with('}') && value.len() < 200 && !value.contains(['<', '>', '"', '&'])
+    xml::is_opaque_id(value) || (value.starts_with('{') && value.ends_with('}') && value.len() < 200 && !value.contains(['<', '>', '"', '&']))
 }
 
 /// Which steps already ran for one write, so a crash never applies one twice.
@@ -222,14 +222,77 @@ pub fn page_time(api: &dyn OneNoteApi, page_id: &str, guard: Guard) -> Result<Op
     if guard == Guard::Off {
         return Ok(None);
     }
-    let xml = api.page_content(page_id, super::PageInfo::Basic)?;
-    let hierarchy = Hierarchy::parse(&xml).map_err(|error| OneNoteError::Unavailable(error.0))?;
-    let page = hierarchy.loose_pages.iter().chain(hierarchy.sections.iter().flat_map(|section| &section.pages))
-        .find(|page| page.id == page_id).ok_or(OneNoteError::NotFound)?;
-    if page.future_content {
+    let page = read_page(api, page_id)?;
+    ole_date(checked_time(&page)?).map(Some).ok_or(OneNoteError::Changed)
+}
+
+fn read_page(api: &dyn OneNoteApi, page_id: &str) -> Result<Element, OneNoteError> {
+    let source = api.page_content(page_id, super::PageInfo::Basic)?;
+    let page = xml::parse(&source).map_err(|_| OneNoteError::Unavailable("could not read the page".into()))?;
+    if !page.is_one("Page") || page.attr("ID") != Some(page_id) {
+        return Err(OneNoteError::NotFound);
+    }
+    Ok(page)
+}
+
+fn checked_time(page: &Element) -> Result<&str, OneNoteError> {
+    if page.attr("hasFutureContent") == Some("true") {
         return Err(OneNoteError::FutureContent);
     }
-    ole_date(&page.last_modified).map(Some).ok_or(OneNoteError::Changed)
+    page.attr("lastModifiedTime").ok_or(OneNoteError::Changed)
+}
+
+fn object_ids(page: &Element) -> Result<HashMap<String, String>, OneNoteError> {
+    let mut ids = HashMap::new();
+    let mut collision = false;
+    page.walk(&mut |element| {
+        if let Some(id) = element.attr("objectID") {
+            if let Some(previous) = ids.insert(xml::opaque_id(id), id.to_owned()) {
+                collision |= previous != id;
+            }
+        }
+    });
+    if collision {
+        return Err(OneNoteError::Refused("two OneNote objects share a key".into()));
+    }
+    Ok(ids)
+}
+
+fn restore_links(current: &Element, update: &mut Element) {
+    let mut links = HashMap::new();
+    current.walk(&mut |element| {
+        if element.is_one("T") {
+            xml::map_links(&element.text(), |link| {
+                if let Some(key) = xml::local_link_key(link) { links.insert(key, link.to_owned()); }
+                None
+            });
+        }
+    });
+    if links.is_empty() { return; }
+    update.walk_mut(&mut |element| {
+        if element.is_one("T") {
+            for child in &mut element.children {
+                if let Node::Text(text) = child {
+                    *text = xml::map_links(text, |link| links.get(link).cloned());
+                }
+            }
+        }
+    });
+}
+
+fn deleting_unchanged_objects(before: &Element, now: &Element, keys: &HashSet<&str>) -> bool {
+    fn selected<'a>(page: &'a Element, keys: &HashSet<&str>) -> HashMap<String, &'a Element> {
+        let mut found = HashMap::new();
+        page.walk(&mut |element| {
+            if let Some(id) = element.attr("objectID") {
+                let key = xml::opaque_id(id);
+                if keys.contains(key.as_str()) || keys.contains(id) { found.insert(key, element); }
+            }
+        });
+        found
+    }
+    let previous = selected(before, keys);
+    selected(now, keys).into_iter().all(|(key, object)| previous.get(&key) == Some(&object))
 }
 
 pub struct ApplyTarget<'a> {
@@ -238,6 +301,7 @@ pub struct ApplyTarget<'a> {
     /// The family's page ids now, in order. Index `n` is page `n` of the base package.
     pub pages: Vec<String>,
     pub guard: Guard,
+    pub page_times: BTreeMap<String, String>,
 }
 
 /// Run the steps in order. The caller has already checked that the family's
@@ -245,51 +309,67 @@ pub struct ApplyTarget<'a> {
 pub fn apply(target: &ApplyTarget<'_>, change_set: &ChangeSet, journal: &mut dyn StepJournal) -> Result<ApplyOutcome, OneNoteError> {
     let api = target.api;
     let mut created: HashMap<String, String> = HashMap::new();
-    let mut first = true;
-    let mut next_guard: HashMap<String, Option<f64>> = HashMap::new();
+    let mut times = target.page_times.clone();
     let resolve = |page: &PageRef, created: &HashMap<String, String>| -> Result<String, OneNoteError> {
         match page {
             PageRef::Index(index) => target.pages.get(*index).cloned().ok_or_else(|| OneNoteError::Refused("page index outside the family".into())),
             PageRef::New(key) => created.get(key).cloned().ok_or_else(|| OneNoteError::Refused(format!("page {key} was not created"))),
         }
     };
-    for step in &change_set.spec.steps {
+    for (index, step) in change_set.spec.steps.iter().enumerate() {
         if let Some(result) = journal.step_result(step.id()) {
             if let StepSpec::CreatePage { key, .. } = step {
-                created.insert(key.clone(), result);
+                created.insert(key.clone(), result.clone());
             }
-            first = false;
+            match journal.step_result(&format!("{}:time", step.id())) {
+                Some(time) => { times.insert(result, time); }
+                None => { times.remove(&result); }
+            }
             continue;
         }
-        let outcome = match step {
+        let guarded = |page_id: &str| -> Result<(Option<f64>, Element), OneNoteError> {
+            let page = read_page(api, page_id)?;
+            if target.guard == Guard::Off {
+                return Ok((None, page));
+            }
+            let actual = checked_time(&page)?;
+            if times.get(page_id).map(String::as_str) != Some(actual) {
+                return Err(OneNoteError::Changed);
+            }
+            Ok((Some(ole_date(actual).ok_or(OneNoteError::Changed)?), page))
+        };
+        let outcome = (|| match step {
             StepSpec::Update { page, entry, .. } => {
                 let page_id = resolve(page, &created)?;
-                let expected = match next_guard.remove(&page_id) {
-                    Some(time) => time,
-                    None => page_time(api, &page_id, target.guard)?,
-                };
-                let xml = change_set.xml[entry].replacen("ID=\"$PAGE\"", &format!("ID=\"{}\"", escape_attr(&page_id)), 1);
-                let result = api.update_page(&xml, expected);
-                if result.is_ok() {
-                    next_guard.insert(page_id.clone(), page_time(api, &page_id, target.guard)?);
-                }
-                result.map(|_| page_id)
+                let (expected, current) = guarded(&page_id)?;
+                let mut update = xml::parse(&change_set.xml[entry]).map_err(|_| OneNoteError::Refused("could not read the update".into()))?;
+                let ids = object_ids(&current)?;
+                let mut missing = false;
+                update.walk_mut(&mut |element| {
+                    let Some(key) = element.attr("objectID").filter(|id| xml::is_opaque_id(id)) else { return };
+                    match ids.get(key) {
+                        Some(id) => element.set_attr("objectID", id),
+                        None => missing = true,
+                    }
+                });
+                if missing { return Err(OneNoteError::Changed); }
+                update.set_attr("ID", &page_id);
+                restore_links(&current, &mut update);
+                api.update_page(&xml::serialize(&update), expected).map(|_| (page_id, Some(current)))
             }
             StepSpec::Delete { page, object_id, .. } => {
                 let page_id = resolve(page, &created)?;
-                let expected = match next_guard.remove(&page_id) {
-                    Some(time) => time,
-                    None => page_time(api, &page_id, target.guard)?,
-                };
-                let result = match api.delete_page_object(&page_id, object_id, expected) {
+                let (expected, current) = guarded(&page_id)?;
+                let ids = object_ids(&current)?;
+                let id = if xml::is_opaque_id(object_id) {
+                    let Some(id) = ids.get(object_id) else { return Ok((page_id, Some(current))) };
+                    id
+                } else { object_id };
+                match api.delete_page_object(&page_id, id, expected) {
                     // Already gone (deleted in OneNote too): the intent holds.
-                    Err(OneNoteError::NotFound) => Ok(()),
-                    other => other,
-                };
-                if result.is_ok() {
-                    next_guard.insert(page_id.clone(), page_time(api, &page_id, target.guard)?);
+                    Ok(()) | Err(OneNoteError::NotFound) => Ok((page_id, Some(current))),
+                    Err(error) => Err(error),
                 }
-                result.map(|_| page_id)
             }
             StepSpec::CreatePage { key, after, level, .. } => {
                 let after_id = resolve(after, &created)?;
@@ -303,28 +383,40 @@ pub fn apply(target: &ApplyTarget<'_>, change_set: &ChangeSet, journal: &mut dyn
                 };
                 // Record the new page before positioning it: a crash after this
                 // point resumes with the same page instead of creating another.
-                created.insert(key.clone(), page_id.clone());
                 place_page(api, target.section_id, &page_id, &after_id, *level)?;
-                journal.record_step(step.id(), &page_id);
-                first = false;
-                continue;
+                created.insert(key.clone(), page_id.clone());
+                Ok((page_id, None))
             }
             StepSpec::DeletePage { page, .. } => {
                 let page_id = resolve(page, &created)?;
-                let deleted = page_time(api, &page_id, target.guard)
-                    .and_then(|expected| api.delete_hierarchy(&page_id, expected));
+                let deleted = guarded(&page_id).and_then(|(expected, _)| api.delete_hierarchy(&page_id, expected));
                 match deleted {
-                    Err(OneNoteError::NotFound) => Ok(page_id),
-                    other => other.map(|_| page_id),
+                    Err(OneNoteError::NotFound) => Ok((page_id, None)),
+                    other => other.map(|_| (page_id, None)),
                 }
             }
-        };
+        })();
         match outcome {
-            Ok(page_id) => journal.record_step(step.id(), &page_id),
-            Err(OneNoteError::Changed) if !first => return Ok(ApplyOutcome::ChangedBetweenSteps),
+            Ok((page_id, before)) => {
+                journal.record_step(step.id(), &page_id);
+                times.remove(&page_id);
+                if target.guard == Guard::Off { continue; }
+                let deletes: HashSet<&str> = change_set.spec.steps[index + 1..].iter().filter_map(|later| {
+                    let StepSpec::Delete { page, object_id, .. } = later else { return None };
+                    (resolve(page, &created).ok().as_deref() == Some(page_id.as_str())).then_some(object_id.as_str())
+                }).collect();
+                if deletes.is_empty() && !matches!(step, StepSpec::CreatePage { .. }) { continue; }
+                let page = read_page(api, &page_id)?;
+                if before.as_ref().is_some_and(|before| !deleting_unchanged_objects(before, &page, &deletes)) {
+                    return Ok(ApplyOutcome::ChangedBetweenSteps);
+                }
+                let time = checked_time(&page)?;
+                journal.record_step(&format!("{}:time", step.id()), time);
+                times.insert(page_id, time.to_owned());
+            }
+            Err(OneNoteError::Changed) => return Ok(ApplyOutcome::ChangedBetweenSteps),
             Err(error) => return Err(error),
         }
-        first = false;
     }
     Ok(ApplyOutcome::Applied)
 }
@@ -359,10 +451,6 @@ pub fn place_page(api: &dyn OneNoteApi, section_id: &str, page_id: &str, after_i
     }
     section.children.insert(insert_at, Node::Element(moved));
     api.update_hierarchy(&xml::serialize(&section))
-}
-
-fn escape_attr(value: &str) -> String {
-    value.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;")
 }
 
 // ---- The fake OneNote's page store: enough of UpdatePageContent to test against ----
@@ -475,6 +563,22 @@ mod tests {
     }
 
     #[test]
+    fn refuses_to_adopt_a_newer_guard_after_verifying_a_base() {
+        let fake = FakeOneNote::new("");
+        let base = "2026-11-20T12:00:00.000Z";
+        let newer = "2026-11-20T12:00:30.000Z";
+        let page = format!(r#"<one:Page {NS} ID="{{P1}}" lastModifiedTime="{newer}"/>"#);
+        fake.state.lock().unwrap().pages.insert("{P1}".into(), page);
+        let update = step("<one:Outline/>");
+        let bytes = change_set(serde_json::json!([{ "id": "s1", "kind": "update", "page": 0, "entry": "steps/0001.xml" }]), vec![("steps/0001.xml", &update)]);
+        let target = ApplyTarget { api: &fake, section_id: "{S1}", pages: vec!["{P1}".into()], guard: Guard::Utc,
+            page_times: BTreeMap::from([("{P1}".into(), base.into())]) };
+        let outcome = apply(&target, &parse_change_set(&bytes).unwrap(), &mut MemoryStepJournal::default()).unwrap();
+        assert_eq!(outcome, ApplyOutcome::ChangedBetweenSteps);
+        assert!(!fake.state.lock().unwrap().calls.iter().any(|call| call == "update"));
+    }
+
+    #[test]
     fn applies_updates_and_deletes_once_even_when_resumed() {
         let fake = FakeOneNote::new("");
         fake.state.lock().unwrap().pages.insert(
@@ -492,7 +596,7 @@ mod tests {
                 "package": CHANGESET_KIND, "version": 1, "baseRevision": "base", "expectedDigest": "digest",
                 "steps": [
                     { "id": "s1", "kind": "update", "page": 0, "entry": "steps/0001.xml" },
-                    { "id": "s2", "kind": "delete", "page": 0, "objectId": "{K1}{1}{B0}" },
+                    { "id": "s2", "kind": "delete", "page": 0, "objectId": xml::opaque_id("{K1}{1}{B0}") },
                 ],
             }))
             .unwrap(),
@@ -501,7 +605,7 @@ mod tests {
         entries.push(("steps/0001.xml".into(), xml.into_bytes(), true));
         entries.push((format!("blobs/{sha}"), ink.to_vec(), false));
         let change_set = parse_change_set(&write_zip(&entries)).unwrap();
-        let target = ApplyTarget { api: &fake, section_id: "{S1}", pages: vec!["{P1}".into()], guard: Guard::Off };
+        let target = ApplyTarget { api: &fake, section_id: "{S1}", pages: vec!["{P1}".into()], guard: Guard::Off, page_times: BTreeMap::new() };
         let mut journal = MemoryStepJournal::default();
         assert_eq!(apply(&target, &change_set, &mut journal).unwrap(), ApplyOutcome::Applied);
         let page = fake.state.lock().unwrap().pages["{P1}"].clone();

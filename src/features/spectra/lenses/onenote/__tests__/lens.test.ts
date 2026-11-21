@@ -9,7 +9,7 @@ import { decodeIsf, encodeIsf, HIMETRIC_PER_POINT } from "../isf";
 import { mergeBoards } from "../merge";
 import { linesMarkdown, outlineLines, pageStyles, parseMarkdownLines } from "../outline";
 import { readFamilyPackage } from "../package";
-import { parseXml } from "../xml";
+import { child, parseXml } from "../xml";
 
 /*
  * Synthetic families only: nothing here comes from a real notebook. The
@@ -131,6 +131,39 @@ describe("OneNote lens (synthetic families)", () => {
     expect(await buildChangeSet(pkg, "base", opened, same, { expectedDigest: "d" })).toBeUndefined();
     const merged = mergeBoards(opened.content, opened.content, opened.content).content;
     expect(JSON.stringify(normalizeWhiteboardContent(merged))).toBe(JSON.stringify(same));
+  });
+
+  it("writes a copied native picture using the family bytes and no object ID", async () => {
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const { pkg } = family("read-write", undefined, bytes);
+    const page = pkg.pages[0]!;
+    page.xml.children.push(parseXml(`<one:Image xmlns:one="${ONE}" xmlns:spectra="${SPECTRA}" objectID="{I1}"><one:Position x="8" y="8"/><one:Size width="80" height="80"/><spectra:Blob sha256="${sha(bytes)}"/></one:Image>`));
+    const opened = openFamily(pkg);
+    const image = opened.content.nodes.find((node) => node.type === "image")!;
+    const target = edit(opened.content, (nodes) => nodes.push({ ...image, id: "copy", x: image.x + 30, provenance: undefined }));
+    const built = await buildChangeSet(pkg, "base", opened, target, { expectedDigest: "d" });
+    expect(built?.summary.images).toBe(1);
+    const entries = unzipSync(built!.bytes);
+    expect(entries[`blobs/${sha(bytes)}`]).toEqual(bytes);
+    const change = changeSet(built!.bytes);
+    expect(change.xml(change.manifest.steps[0]!.entry!)).toContain('<one:Image format="png">');
+  });
+
+  it("clears the only explicitly tracked color while leaving an untouched legacy outline alone", async () => {
+    const { pkg } = family();
+    const outline = pkg.pages[0]!.xml.children.find((element) => typeof element !== "string" && element.name === "one:Outline");
+    if (!outline || typeof outline === "string") throw new Error("missing outline");
+    child(outline, "one:OEChildren")!.children.push(parseXml(`<one:OE xmlns:one="${ONE}"><one:T><![CDATA[<span style='color:red'>Colored</span>]]></one:T></one:OE>`));
+    const opened = openFamily(pkg);
+    const target = edit(opened.content, (nodes) => {
+      const node = nodes.find((entry) => whiteboardText(entry).includes("Colored"))!;
+      node.content = { text: whiteboardText(node).replace('<span style="color:red">Colored</span>', "Colored") };
+    });
+    expect(await buildChangeSet(pkg, "base", opened, target, { expectedDigest: "d", ancestor: target })).toBeUndefined();
+    const built = await buildChangeSet(pkg, "base", opened, target, { expectedDigest: "d", ancestor: opened.content });
+    expect(built?.summary.outlines).toBe(1);
+    const change = changeSet(built!.bytes);
+    expect(change.xml(change.manifest.steps[0]!.entry!)).not.toContain("color:red");
   });
 
   it("sends a text edit as one guarded page update", async () => {

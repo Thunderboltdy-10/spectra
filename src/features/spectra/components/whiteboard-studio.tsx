@@ -311,7 +311,7 @@ function pastedTextSize(text: string, note: boolean) {
 }
 
 type Drag = {
-  mode: "node" | "pan" | "resize" | "marquee" | "lasso" | "ink" | "erase" | "create";
+  mode: "node" | "pan" | "resize" | "rotate" | "marquee" | "lasso" | "ink" | "erase" | "create";
   /** The handle a resize pulls. */
   handle?: BoxHandle;
   pointerId: number;
@@ -327,7 +327,9 @@ type Drag = {
   /** Several picked objects resized together: each one's box at the start. */
   groupStarts?: Record<string, Marquee>;
   snapshot: WhiteboardContent;
-  boxes?: ReadonlyMap<string, Partial<Marquee>>;
+  boxes?: ReadonlyMap<string, GestureBox>;
+  /** A rotation: the angle of the pointer about the object's centre at the press. */
+  startAngle?: number;
   erased?: WhiteboardContent;
   initialSelection?: string[];
   /** True once a node drag has actually moved, so a click is not a no-op edit. */
@@ -336,6 +338,9 @@ type Drag = {
 /** Live alignment guides in world coordinates, shown only while dragging. */
 type Guides = { x?: number; y?: number };
 type Marquee = { x: number; y: number; width: number; height: number };
+/** What a live gesture changes on an object until it is let go. */
+type GestureBox = Partial<Marquee & { rotation: number }>;
+type NodeHandle = BoxHandle | "rotate";
 
 /**
  * User-facing nouns for the object types. The type key is a schema key, and
@@ -722,6 +727,7 @@ function BoardNode({
   handleZoom,
   onOpenOnenotePage,
   previewing,
+  rotatable,
 }: {
   /** Pictures under a drawing: ink written on them keeps its colour in dark mode. */
   paper?: string;
@@ -737,7 +743,7 @@ function BoardNode({
   /** `focus` when a field inside took focus, which is not a press of its own. */
   onSelect: (additive: boolean, focus?: boolean) => void;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onResizePointerDown: (event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) => void;
+  onResizePointerDown: (event: ReactPointerEvent<HTMLButtonElement>, handle: NodeHandle) => void;
   onTextChange: (value: string) => void;
   onContentChange: (change: Record<string, unknown>) => void;
   /** The height the words being written need, so the object grows with them. */
@@ -755,6 +761,8 @@ function BoardNode({
   handleZoom?: number;
   onOpenOnenotePage?: (pageKey: string) => void;
   previewing?: boolean;
+  /** Shows the knob that turns it. OneNote keeps no rotation, so only Spectra's own objects turn. */
+  rotatable?: boolean;
 }) {
   const [editingText, setEditingText] = useState(Boolean(startEditing));
   const nodeElementRef = useRef<HTMLDivElement>(null);
@@ -1257,6 +1265,18 @@ function BoardNode({
             />
           ))
         : null}
+      {rotatable && resizable && selected && !readOnly && !compact && !node.locked ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          className="whiteboard-node-rotate"
+          aria-label="Rotate"
+          title="Rotate (Shift snaps to 15°)"
+          {...(path ? targetAttrs(path, "handle:rotate") : {})}
+          onPointerDown={(event) => onResizePointerDown(event, "rotate")}
+          onClick={(event) => event.stopPropagation()}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1271,7 +1291,7 @@ type BoardNodeActions = {
   /** A compact canvas is a preview: its nodes neither select nor drag. */
   select: (nodeId: string, additive: boolean, compact: boolean, focus?: boolean) => void;
   pointerDown: (nodeId: string, event: ReactPointerEvent<HTMLDivElement>, compact: boolean) => void;
-  resize: (nodeId: string, event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) => void;
+  resize: (nodeId: string, event: ReactPointerEvent<HTMLButtonElement>, handle: NodeHandle) => void;
   text: (nodeId: string, value: string) => void;
   content: (nodeId: string, change: Record<string, unknown>) => void;
   fit: (nodeId: string, height: number) => void;
@@ -1299,7 +1319,7 @@ const BoardNodeItem = memo(function BoardNodeItem({
     [actions, id, compact],
   );
   const onResizePointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) => actions.resize(id, event, handle),
+    (event: ReactPointerEvent<HTMLButtonElement>, handle: NodeHandle) => actions.resize(id, event, handle),
     [actions, id],
   );
   const onFit = useCallback((height: number) => actions.fit(id, height), [actions, id]);
@@ -1453,10 +1473,32 @@ export function WhiteboardStudio({
   const [panel, setPanel] = useState<
     "none" | "layers" | "outline" | "templates" | "search"
   >("none");
-  const [pageRailCollapsed, setPageRailCollapsed] = useState(false);
-  // On a phone the page list would take the whole width: start with the page itself.
+  const [pageRailCollapsed, setPageRailCollapsedState] = useState(false);
+  // The page list stays as it was left, remembered apart for a phone and a
+  // wider screen. A phone starts with the page itself: the list would take
+  // the whole width.
+  const railKey = useRef("");
   useEffect(() => {
-    if (window.matchMedia("(max-width: 640px)").matches) setPageRailCollapsed(true);
+    const phone = window.matchMedia("(max-width: 640px)").matches;
+    railKey.current = `spectra.board.pages.${phone ? "phone" : "wide"}`;
+    let stored: string | null = null;
+    try {
+      stored = window.localStorage.getItem(railKey.current);
+    } catch {
+      // Storage can be unavailable; the defaults stand.
+    }
+    setPageRailCollapsedState(stored ? stored === "hidden" : phone);
+  }, []);
+  const setPageRailCollapsed = useCallback((update: (collapsed: boolean) => boolean) => {
+    setPageRailCollapsedState((collapsed) => {
+      const next = update(collapsed);
+      try {
+        if (railKey.current) window.localStorage.setItem(railKey.current, next ? "hidden" : "shown");
+      } catch {
+        // Not remembered this time.
+      }
+      return next;
+    });
   }, []);
   const [search, setSearch] = useState("");
   const [undo, setUndo] = useState<StudioHistoryEntry<WhiteboardContent>[]>(
@@ -1816,7 +1858,7 @@ export function WhiteboardStudio({
     },
     [emit],
   );
-  function previewBoxes(drag: Drag, boxes: ReadonlyMap<string, Partial<Marquee>>) {
+  function previewBoxes(drag: Drag, boxes: ReadonlyMap<string, GestureBox>) {
     drag.boxes = boxes;
     drag.moved = true;
     setGestureBoxes(boxes);
@@ -1848,7 +1890,8 @@ export function WhiteboardStudio({
       },
       resize: (nodeId, event, handle) => {
         const node = nodeById.get(nodeId);
-        if (node) beginResize(node, event, handle);
+        if (node && handle === "rotate") beginRotate(node, event);
+        else if (node && handle !== "rotate") beginResize(node, event, handle);
       },
       // Following the words is geometry, not an edit of its own: it rides
       // with the typing it answers instead of taking an undo step.
@@ -2381,7 +2424,13 @@ export function WhiteboardStudio({
     // The composer and its reply float over the bottom of the board, so what
     // the AI wrote is framed in the clear part above them, and brought up to
     // a size that can be read when the board is zoomed far out.
-    const clear = Math.max(160, height - 150);
+    // Measured, since a long reply can stand much taller than the composer.
+    const canvasBox = canvasRef.current?.getBoundingClientRect();
+    const island = document.querySelector<HTMLElement>("[data-island-root]")?.getBoundingClientRect();
+    const covered = canvasBox && island && island.height && island.left < canvasBox.right && island.right > canvasBox.left
+      ? Math.max(0, canvasBox.bottom - island.top) + 24
+      : 150;
+    const clear = Math.max(160, height - Math.min(height * 0.6, Math.max(110, covered)));
     const fitZoom = Math.min(width / (box.right - box.left + 160), clear / (box.bottom - box.top + 160));
     const zoom = Math.max(0.1, viewport.zoom > fitZoom ? fitZoom : viewport.zoom < 0.6 ? Math.min(0.8, fitZoom) : viewport.zoom);
     const target = { x: (box.left + box.right) / 2 - width / zoom / 2, y: (box.top + box.bottom) / 2 - clear / zoom / 2, zoom };
@@ -2670,7 +2719,10 @@ export function WhiteboardStudio({
     if (
       readOnly ||
       event.button !== 0 ||
-      event.pointerType === "touch" ||
+      // A finger pans the page, except on what is already picked: tap to
+      // pick, then drag to move, as on a phone. Once a pen is in use, a
+      // touch is a resting palm and never moves anything.
+      (event.pointerType === "touch" && (penSeenRef.current || !selectedIds.has(node.id))) ||
       node.locked ||
       // The lasso carries what it picked; a press elsewhere draws a new loop.
       !(tool === "select" || (tool === "lasso" && selectedNodeIds.includes(node.id) && !event.shiftKey)) ||
@@ -2747,6 +2799,29 @@ export function WhiteboardStudio({
       snapshot: board,
     };
   }
+  /** Turns one object about its centre, from the knob above it. */
+  function beginRotate(node: WhiteboardNode, event: ReactPointerEvent<HTMLButtonElement>) {
+    if (readOnly || node.locked || layers.find((layer) => layer.id === node.layerId)?.locked) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    canvasRef.current?.focus({ preventScroll: true });
+    selectionHandledRef.current = true;
+    const centre = { x: node.x + node.width / 2, y: node.y + node.height / 2 };
+    const point = worldPoint(event.clientX, event.clientY);
+    dragRef.current = {
+      mode: "rotate",
+      pointerId: event.pointerId,
+      nodeId: node.id,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startX: centre.x,
+      startY: centre.y,
+      startWidth: node.rotation,
+      startAngle: Math.atan2(point.y - centre.y, point.x - centre.x) * 180 / Math.PI,
+      snapshot: board,
+    };
+  }
   /** Resizes everything picked as one, from a corner of the frame around it. */
   function beginGroupResize(event: ReactPointerEvent<HTMLButtonElement>, handle: BoxHandle) {
     if (readOnly || !groupFrame) return;
@@ -2796,7 +2871,7 @@ export function WhiteboardStudio({
     const pinch = touchPinch()!;
     // Discard the first finger's edit preview when it becomes a pinch.
     const drag = dragRef.current;
-    if (drag && (drag.mode === "ink" || drag.mode === "erase" || drag.mode === "create" || drag.mode === "marquee" || drag.mode === "pan")) {
+    if (drag && (drag.mode === "ink" || drag.mode === "erase" || drag.mode === "create" || drag.mode === "marquee" || drag.mode === "pan" || drag.mode === "node")) {
       dragRef.current = undefined;
       inkRef.current = undefined;
       clearLiveStroke();
@@ -2804,6 +2879,9 @@ export function WhiteboardStudio({
       setMarquee(undefined);
       setEraserPreview(undefined);
       setEraserRing(undefined);
+      setGestureBoxes(undefined);
+      setMoving(false);
+      setGuides({});
     }
     pinchRef.current = { distance: pinch.distance, zoom: camera.current.zoom, anchor: worldPoint(pinch.midX, pinch.midY) };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -3073,6 +3151,17 @@ export function WhiteboardStudio({
           .map((node) => node.id);
       setSelectedNodeIds(event.shiftKey ? [...new Set([...(drag.initialSelection ?? []), ...caught])] : caught);
       setSelectedEdgeId(undefined);
+    } else if (drag.mode === "rotate" && drag.nodeId) {
+      const point = worldPoint(event.clientX, event.clientY);
+      const angle = Math.atan2(point.y - drag.startY, point.x - drag.startX) * 180 / Math.PI;
+      let rotation = (drag.startWidth ?? 0) + angle - (drag.startAngle ?? 0);
+      rotation = ((rotation % 360) + 540) % 360 - 180;
+      // Shift turns in 15° steps; without it, square angles still catch.
+      const square = Math.round(rotation / 90) * 90;
+      rotation = event.shiftKey ? Math.round(rotation / 15) * 15 : Math.abs(rotation - square) < 4 ? square : Math.round(rotation * 10) / 10;
+      if (rotation === -180) rotation = 180;
+      if (!drag.moved) setMoving(true);
+      previewBoxes(drag, new Map([[drag.nodeId, { rotation }]]));
     } else if (drag.mode === "resize" && drag.groupStarts) {
       // Corners scale the whole selection evenly about the opposite corner.
       const handle = drag.handle ?? "se";
@@ -3269,7 +3358,7 @@ export function WhiteboardStudio({
     // Panning and rubber-banding change what you are looking at, not the board,
     // so they must never consume an undo step. Neither must a click that moved
     // nothing: the bar's Undo used to walk back through identical states.
-    if (drag.mode !== "node" && drag.mode !== "resize") return;
+    if (drag.mode !== "node" && drag.mode !== "resize" && drag.mode !== "rotate") return;
     if (!drag.moved) {
       // A click on one of several picked objects picks it alone, once it is
       // clear the press was not the start of carrying them all.
@@ -3281,7 +3370,7 @@ export function WhiteboardStudio({
     const changed = current.nodes.map((node) => {
       const box = drag.boxes?.get(node.id);
       if (!box || node.locked || locked.has(node.layerId)) return node;
-      if (Object.entries(box).every(([key, value]) => node[key as keyof Marquee] === value)) return node;
+      if (Object.entries(box).every(([key, value]) => node[key as keyof GestureBox] === value)) return node;
       return { ...node, ...box };
     });
     if (changed.some((node, index) => node !== current.nodes[index])) emit({ ...current, nodes: changed });
@@ -4788,6 +4877,7 @@ export function WhiteboardStudio({
                   resizable={!compact && selectedNodeIds.length === 1}
                   handleZoom={node.type === "drawing" && selectedNodeId === node.id ? viewport.zoom : undefined}
                   previewing={committedBoard !== null || gestureBoxes?.has(node.id)}
+                  rotatable={node.type !== "group" && node.provenance?.source !== "onenote" && !/^pg_[a-f0-9]{16}$/.test(node.pageId)}
                   onOpenOnenotePage={!compact && node.type === "card" && /^pg_[a-f0-9]{16}$/.test(node.pageId) ? onOpenOnenotePage : undefined}
                   actions={boardNodeActions}
                   aiActive={nodeAiActive}

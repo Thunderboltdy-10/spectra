@@ -1450,6 +1450,51 @@ body {
   background: var(--brand-primary);
 }
 
+/* The knob that turns an object: a round grip on a short stem above its
+   top edge, kept the same size on screen at any zoom. */
+.whiteboard-node-rotate {
+  --knob: calc(12px / var(--board-zoom, 1));
+  position: absolute;
+  z-index: 6;
+  top: calc(var(--knob) * -2.6);
+  left: 50%;
+  width: var(--knob);
+  height: var(--knob);
+  padding: 0;
+  border: calc(1.5px / var(--board-zoom, 1)) solid var(--brand-primary);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 3px rgba(34, 28, 80, 0.22);
+  transform: translateX(-50%);
+  cursor: grab;
+  touch-action: none;
+}
+.whiteboard-node-rotate::before {
+  position: absolute;
+  inset: calc(-8px / var(--board-zoom, 1));
+  content: "";
+}
+.whiteboard-node-rotate::after {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  width: calc(1.5px / var(--board-zoom, 1));
+  height: calc(var(--knob) * 1.6 - 1.5px / var(--board-zoom, 1));
+  background: var(--brand-primary);
+  transform: translateX(-50%);
+  content: "";
+}
+.whiteboard-node-rotate:hover,
+.whiteboard-node-rotate:focus-visible {
+  background: var(--brand-primary);
+}
+.whiteboard-node-rotate:active {
+  cursor: grabbing;
+}
+.whiteboard-canvas[data-moving] .whiteboard-node-rotate {
+  opacity: 0;
+}
+
 /* The box a placing tool is being dragged out to. */
 .whiteboard-creating {
   fill: color-mix(in srgb, var(--brand-primary) 8%, transparent);

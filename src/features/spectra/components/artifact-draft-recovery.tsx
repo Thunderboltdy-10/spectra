@@ -86,6 +86,7 @@ function ArtifactDraftRecoveryView({
   const [message, setMessage] = useState<string>();
   const [reviewRequired, setReviewRequired] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [confirmDiscardAll, setConfirmDiscardAll] = useState(false);
   const mounted = useRef(false);
   const request = useRef<{ action: Action; abort: AbortController } | null>(
     null,
@@ -113,6 +114,7 @@ function ArtifactDraftRecoveryView({
       setMessage(undefined);
       setReviewRequired(false);
       setConfirmDiscard(false);
+      setConfirmDiscardAll(false);
     }
   }, [open]);
 
@@ -269,6 +271,52 @@ function ArtifactDraftRecoveryView({
     }
   }
 
+  /** Deletes every kept draft except the one in use, each at the generation listed. */
+  async function discardRetained() {
+    if (request.current || recovery.state === "saving") return;
+    const kept = current.current.recovery.branches.filter(
+      (branch) => branch.id !== current.current.recovery.activeBranchId,
+    );
+    if (!kept.length) return;
+    const token = { action: "discard" as const, abort: new AbortController() };
+    request.current = token;
+    setBusy("discard");
+    setError(undefined);
+    setMessage(undefined);
+    let deleted = 0;
+    try {
+      for (const branch of kept) {
+        await controller.discardLocalRecovery({
+          branchId: branch.id,
+          expectedGeneration: branch.generation,
+          signal: token.abort.signal,
+        });
+        deleted += 1;
+      }
+      if (mounted.current && request.current === token)
+        setMessage(deleted === 1 ? "1 draft deleted from this device." : `${deleted} drafts deleted from this device.`);
+    } catch (cause) {
+      if (mounted.current && request.current === token)
+        setError(`${deleted ? `${deleted} deleted. ` : ""}${describeLocalRecoveryFailure(cause, "discard")}`);
+    } finally {
+      if (request.current === token) {
+        request.current = null;
+        if (mounted.current) {
+          setBusy(null);
+          setConfirmDiscardAll(false);
+          if (kept.some((branch) => branch.id === current.current.selectedId)) {
+            current.current = { ...current.current, selectedId: undefined };
+            setSelectedId(undefined);
+            setInspection(null);
+          }
+        }
+      }
+    }
+  }
+
+  const retained = recovery.branches.filter(
+    (branch) => branch.id !== recovery.activeBranchId,
+  );
   const active = recovery.branches.find(
     (branch) => branch.id === recovery.activeBranchId,
   );
@@ -337,6 +385,51 @@ function ArtifactDraftRecoveryView({
             <p className="text-caption text-[var(--text-secondary)]">
               No local drafts need recovery on this device.
             </p>
+          ) : null}
+          {retained.length > 1 ? (
+            confirmDiscardAll ? (
+              <div
+                role="group"
+                aria-label="Delete kept drafts"
+                className="flex flex-wrap items-center justify-end gap-2 rounded-control bg-[var(--bg-secondary)] px-3 py-2 text-caption text-[var(--text-secondary)]"
+              >
+                <span className="min-w-0 flex-1">
+                  Delete {retained.length} kept drafts from this device? This
+                  can’t be undone. The draft in use stays.
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={Boolean(busy)}
+                  onClick={() => setConfirmDiscardAll(false)}
+                >
+                  Keep them
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={Boolean(busy) || saving}
+                  onClick={() => void discardRetained()}
+                >
+                  {busy === "discard" ? "Deleting…" : `Delete ${retained.length} drafts`}
+                </Button>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 text-caption text-[var(--text-secondary)]">
+                <span>{recovery.branches.length} drafts on this device</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={Boolean(busy) || saving}
+                  onClick={() => {
+                    setConfirmDiscard(false);
+                    setConfirmDiscardAll(true);
+                  }}
+                >
+                  Delete kept drafts…
+                </Button>
+              </div>
+            )
           ) : null}
           <ul className="divide-y divide-[var(--border-subtle)]">
             {recovery.branches.map((branch) => (

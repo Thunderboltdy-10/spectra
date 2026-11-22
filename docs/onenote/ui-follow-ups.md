@@ -32,15 +32,16 @@ Screenshot filenames refer to the local captures in `.spectra-local/onenote-priv
 - Approval for removing a page includes pages just added in the live board. Denying approval preserves the page. See `run8-live-page-approval-question.png` and `run8-live-page-approval-denied.png`.
 - Attachments without a download show **Open in OneNote** when the paired Bridge can open the source page. Older Bridges keep the attachment label. See `run2-attachment-before-open.png`.
 - Text highlights use the same 45% wash in a field and on the saved board. See `run15-highlight-edit-before.png` and `run15-highlight-edit-after.png`.
+- The page rail stays shown or hidden as it was left, remembered separately on a phone and on a wider screen. A phone still starts with it hidden.
+- A finger pans the board, but it can drag an object that is already selected: tap to select, then drag. Once a pen has been used, touch never moves objects.
+- Objects made in Spectra turn from a knob above their top edge. Shift snaps to 15°, and square angles catch. OneNote keeps no rotation, so objects from OneNote show no knob.
+- When the AI writes out of view, the board frames the new work above the composer and its reply, using their measured height.
+- Local drafts can be deleted together. The draft in use stays.
 
 ## Still open
 
 | Where | Follow-up | Why | Screenshot |
 | --- | --- | --- | --- |
-| Side panel and page rail | Restore the last workspace layout and rail state at the same viewport size. Give the phone layout its own defaults. | A deliberately collapsed page rail reopened after reload at 1920 × 1080. | `run15-rail-collapsed-1920.png`, `run15-rail-reloaded-1920.png`, `run15-workspace-390.png` |
 | Native files and recordings | Design how attachments and recordings with available bytes are previewed and played in the board. | A native recording card opened the exact source page. Its export carried a reference without audio bytes, so the card needs **Open in OneNote** in that case. | `run15-audio-card-1920.png` |
-| Local drafts | Let several drafts be reviewed and removed together. | Reviewing drafts one at a time is slow. | `qa-fast-after.png` |
 | Board composer in the side panel | Decide how opening another board and returning to this one should restore the corresponding thread. | The library and the open board share a composer. Its current target is hard to read while moving between them. | `continuation-ai-approval-1920.png` |
-| AI lessons and floating replies | Reserve room for the composer when fitting newly written content. Keep enough space for users to read the reply and see the full diagram. | The reply can cover an arrow or a display equation on the board. | `run2-ai-fractions-verified.png`, `run2-ai-water-native.png` |
 | Physical pen | Compare pressure, stroke ends, palm rejection, and the pen eraser with OneNote on Windows pen hardware. | Windows reported no ready digitizer. Browser emulation verified the input and collaboration paths. | `run15-ai-pen-during-1920.png` |
-| Object rotation | Add a rotation control and define how rotated objects should be represented in OneNote. | The board renders stored rotations. The selection bar offers no way to rotate a picture. | `run2-rotation-controls.png` |

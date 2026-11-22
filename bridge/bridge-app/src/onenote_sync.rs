@@ -106,14 +106,13 @@ static HERE: OnceLock<Option<Arc<OneNoteHere>>> = OnceLock::new();
 static INK_CACHE: OnceLock<InkCache> = OnceLock::new();
 
 pub fn initialize_ink_cache(path: &Path, journal: &Journal) {
-    if cfg!(windows) {
-        if let Ok(cache) = InkCache::open(path) {
+    if cfg!(windows)
+        && let Ok(cache) = InkCache::open(path) {
             let notebooks = grants(journal).into_iter().map(|grant| grant.root_key).collect();
             if cache.set_notebooks(notebooks).is_ok() {
                 let _ = INK_CACHE.set(cache);
             }
         }
-    }
 }
 
 fn new_exporter() -> Exporter {
@@ -297,6 +296,7 @@ pub fn mount_views(journal: &Journal) -> Vec<LocalMountStatus> {
                 synced: value.get("synced").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
                 total: value.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
                 double_sync_risk: false,
+                not_included: Vec::new(),
                 id: grant.id,
                 label: grant.label,
             }
@@ -527,44 +527,6 @@ pub fn acknowledged(journal: &Journal, request_id: &str, completion: &WriteCompl
     }
     let _ = journal.delete_config(&readback_key(request_id));
     let _ = journal.delete_config(&steps_key(request_id));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stale_acknowledgement_keeps_the_write_checkpoint_for_the_next_claim() {
-        let journal = Journal::in_memory().unwrap();
-        let request = "scratch-write";
-        let steps = steps_key(request);
-        let readback = readback_key(request);
-        journal.set_configs(&[(&steps, "checkpoint"), (&readback, "readback")]).unwrap();
-
-        acknowledged(&journal, request, &WriteCompletion {
-            state: "pending".into(), ignored: true, reason: Some("stale-claim".into()),
-        });
-        assert_eq!(journal.config(&steps).unwrap().as_deref(), Some("checkpoint"));
-        assert_eq!(journal.config(&readback).unwrap().as_deref(), Some("readback"));
-
-        acknowledged(&journal, request, &WriteCompletion {
-            state: "verified".into(), ignored: false, reason: None,
-        });
-        assert!(journal.config(&steps).unwrap().is_none());
-        assert!(journal.config(&readback).unwrap().is_none());
-    }
-
-    #[test]
-    fn discovery_waits_for_recent_checkpoints_and_recovers_legacy_steps_on_startup() {
-        let journal = Journal::in_memory().unwrap();
-        let recent = serde_json::json!({"$pages": "[\"first\",\"second\"]", (WRITE_RECOVERY_UNTIL): "1000"});
-        let legacy = serde_json::json!({"$pages": "[\"legacy\"]"});
-        journal.set_config(&steps_key("recent"), &recent.to_string()).unwrap();
-        journal.set_config(&steps_key("legacy"), &legacy.to_string()).unwrap();
-        assert_eq!(recovering_pages(&journal, false, 999).unwrap(), HashSet::from(["first".into(), "second".into()]));
-        assert!(recovering_pages(&journal, false, 1000).unwrap().is_empty());
-        assert_eq!(recovering_pages(&journal, true, 1000).unwrap(), HashSet::from(["first".into(), "second".into(), "legacy".into()]));
-    }
 }
 
 /// Keeps OneNote notebooks in sync for as long as Spectra runs.
@@ -841,7 +803,7 @@ async fn notebook_pass(
                 Ok(package) => {
                     if package.complete {
                         state.retry.remove(&family.resource_id);
-                    } else if !state.retry.get(&family.resource_id).is_some_and(|at| *at > now) {
+                    } else if state.retry.get(&family.resource_id).is_none_or(|at| *at <= now) {
                         state.retry.insert(family.resource_id.clone(), now + PICTURES_RETRY);
                     }
                     (Some(package.revision), Some(package.bytes))
@@ -1256,5 +1218,43 @@ pub async fn process_structure(
         Err(OneNoteError::Changed) => finish("conflicted", None, Some(("stale-revision", "The page changed in OneNote first.".into()))).await,
         Err(error) if error.is_transient() => finish("waiting", None, Some((error.code(), person_message(&error)))).await,
         Err(error) => finish("failed", None, Some((error.code(), person_message(&error)))).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_acknowledgement_keeps_the_write_checkpoint_for_the_next_claim() {
+        let journal = Journal::in_memory().unwrap();
+        let request = "scratch-write";
+        let steps = steps_key(request);
+        let readback = readback_key(request);
+        journal.set_configs(&[(&steps, "checkpoint"), (&readback, "readback")]).unwrap();
+
+        acknowledged(&journal, request, &WriteCompletion {
+            state: "pending".into(), ignored: true, reason: Some("stale-claim".into()),
+        });
+        assert_eq!(journal.config(&steps).unwrap().as_deref(), Some("checkpoint"));
+        assert_eq!(journal.config(&readback).unwrap().as_deref(), Some("readback"));
+
+        acknowledged(&journal, request, &WriteCompletion {
+            state: "verified".into(), ignored: false, reason: None,
+        });
+        assert!(journal.config(&steps).unwrap().is_none());
+        assert!(journal.config(&readback).unwrap().is_none());
+    }
+
+    #[test]
+    fn discovery_waits_for_recent_checkpoints_and_recovers_legacy_steps_on_startup() {
+        let journal = Journal::in_memory().unwrap();
+        let recent = serde_json::json!({"$pages": "[\"first\",\"second\"]", (WRITE_RECOVERY_UNTIL): "1000"});
+        let legacy = serde_json::json!({"$pages": "[\"legacy\"]"});
+        journal.set_config(&steps_key("recent"), &recent.to_string()).unwrap();
+        journal.set_config(&steps_key("legacy"), &legacy.to_string()).unwrap();
+        assert_eq!(recovering_pages(&journal, false, 999).unwrap(), HashSet::from(["first".into(), "second".into()]));
+        assert!(recovering_pages(&journal, false, 1000).unwrap().is_empty());
+        assert_eq!(recovering_pages(&journal, true, 1000).unwrap(), HashSet::from(["first".into(), "second".into(), "legacy".into()]));
     }
 }

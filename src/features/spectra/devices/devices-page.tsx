@@ -1,9 +1,9 @@
 "use client";
 
-import { NETWORK_PERMISSION_FIX, useNetworkPermission } from "../bridge/network-permission";
-import { BridgeInstallSteps, IntelMacLink } from "./bridge-install-steps";
+import { useNetworkPermission } from "../bridge/network-permission";
 import { useDesktop } from "../desktop/desktop";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import { useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useSyncBacklog } from "./sync-backlog";
@@ -11,6 +11,7 @@ import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
+import { PanelTabs } from "@/components/ui/side-panel";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
@@ -18,39 +19,51 @@ import { POLICY_PRESETS } from "../../../../shared/sync-policy";
 import {
   bridgeDownloadUrl,
   bridgePlatform,
-  bridgeReachabilityCopy,
-  bridgeRemovedHere,
   DEVICES_HREF,
   setBridgeRemovedHere,
   unpairBridge,
   type BridgeFile,
   type BridgeReachability,
 } from "../bridge/client";
-import { Icon } from "@/components/icons";
 import { useBridgeHealth } from "../bridge/use-bridge";
 import { spectraBus } from "../events";
 import { permissionChoicePatch } from "../settings/schema/ai-permissions";
 import { useSpectraPreferences } from "../settings/preference-store";
 import type { LocalDeviceRequest } from "./actions";
 import { AlreadySyncedNotice } from "./already-synced-notice";
-import { DeviceCard } from "./device-card";
 import { runLocalDeviceAction } from "./device-actions";
-import { devicesModel, nativeWritesChoice, nativeWritesPlan, type CloudOverview, type DeviceView, type NativeWrites } from "./devices-model";
-import { NativeWritesChoice } from "./native-writes-choice";
-import { NewFilesChoice, newFilesPolicy } from "./new-files-choice";
-import { WorkHomeChoice } from "./work-home-choice";
-import { SubscriptionSetup } from "../ai/provider-setup";
-import { PairingPanel, THIS_COMPUTER_LIFE_KEY } from "./pairing-panel";
+import { devicesModel, nativeWritesChoice, nativeWritesPlan, timeAgo, type CloudOverview, type DeviceView, type NativeWrites } from "./devices-model";
+import { newFilesPolicy } from "./new-files-choice";
 import { devicePairing } from "./pairing";
 import { firstTipMoment } from "../onboarding/first-tips";
 import { accountStorageMatches, accountStorageRevision } from "@/lib/account-storage-scope";
+import { buildQueue, folderInks, hubSummary, type HubCloud, type HubPlace, type QueueRun } from "./hub-model";
+import { HubContext, isHubTab, type Hub, type HubFocus, type HubTab } from "./hub-context";
+import { OverviewSection } from "./sections/overview-section";
+import { ActivitySection } from "./sections/activity-section";
+import { FilesSection } from "./sections/files-section";
+import { OfficeSection } from "./sections/office-section";
+import { SettingsSection } from "./sections/settings-section";
 
-const BAR_PLAN: readonly CollapseStep[] = [{ hideLabel: "pause" }, { toMenu: "pause" }, { hideLabel: "add" }, { hideLabel: "add-files" }];
+const BAR_PLAN: readonly CollapseStep[] = [{ hideLabel: "pause" }, { hideLabel: "sync" }, { toMenu: "pause" }, { hideLabel: "add" }, { hideLabel: "add-files" }];
+
+/** While something moves (or Activity is open), the Bridge is asked this often; otherwise less. */
+const LIVE_POLL_MS = 2_500;
+const QUIET_POLL_MS = 10_000;
 
 /** A Convex or Bridge failure as one plain sentence, without its code. */
 function failureSentence(error: unknown): string {
   const message = error instanceof Error ? readConvexError(error).message || error.message : String(error ?? "");
   return message.replace(/^[A-Z][A-Z0-9_]+:\s*/, "").trim() || "That didn't work. Try again.";
+}
+
+function subscribeOnline(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
 }
 
 type Confirm =
@@ -59,9 +72,10 @@ type Confirm =
   | { kind: "native-writes"; choice: NativeWrites };
 
 /*
- * Devices: the user's computers connected through Bridge, in one
- * list led by the one they are on. Here they connect a computer and see and
- * set what is bridged; using those files happens in the Library. Connecting
+ * Devices, the hub (docs/devices/PLAN.md): the user's computers and what
+ * syncs between them and Spectra, in five sections under one header. This
+ * shell owns what every section shares: the Bridge on this computer, the
+ * cloud's view, the queue, the status line and the confirmations. Connecting
  * starts here (or from the command bar and Spectra AI, which ask this page
  * to), and every action is also an app command.
  */
@@ -71,15 +85,24 @@ export function DevicesPage() {
   const { isAuthenticated } = useConvexAuth();
   const cloudEnabled = local.online && isAuthenticated;
   const cloud = useQuery(api.bridge.overview, cloudEnabled ? {} : "skip") as CloudOverview | null | undefined;
+  const cloudHub = useQuery(api.bridge.hub, cloudEnabled ? {} : "skip") as HubCloud | null | undefined;
   const policy = useQuery(api.syncPolicy.effective, cloudEnabled ? {} : "skip");
   const backlog = useSyncBacklog(cloudEnabled);
   const requestPairing = useMutation(api.bridge.requestPairing);
   const revokeDevice = useMutation(api.bridge.revokeDevice);
   const overridePolicy = useMutation(api.syncPolicy.overrideAccount);
+  const resolveDiscovery = useMutation(api.bridgeSync.resolveDiscovery);
+  const approveMove = useMutation(api.bridgeStructure.approve);
+  const declineMove = useMutation(api.bridgeStructure.decline);
+  const linkSameFolder = useMutation(api.bridgeSync.linkSameFolder);
+  const router = useRouter();
+  const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
   const { preferences, update } = useSpectraPreferences();
   const pairing = devicePairing();
   const pairingState = useSyncExternalStore(pairing.subscribe, pairing.get, pairing.get);
 
+  const [tab, setTab] = useState<HubTab>("overview");
+  const [focus, setFocus] = useState<HubFocus>({});
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState<string | null>(null);
   const [alreadySynced, setAlreadySynced] = useState<BridgeFile[] | null>(null);
@@ -117,6 +140,25 @@ export function DevicesPage() {
     permissionDeny: preferences.ai.permissionDeny,
   };
   const nativeWrites = nativeWritesChoice(policy?.contentDirection, stored);
+  const queue = useMemo(
+    () => buildQueue({ model, status: local.status, reachability: local.reachability, backlog, cloud: cloudHub, online, now }),
+    [backlog, cloudHub, local.reachability, local.status, model, now, online],
+  );
+  const inks = useMemo(() => folderInks(model), [model]);
+  const places = useMemo(() => new Map<string, HubPlace>((cloudHub?.places ?? []).map((place) => [place.grantId, place])), [cloudHub]);
+
+  const go = useCallback((next: HubTab, nextFocus: HubFocus = {}) => {
+    setTab(next);
+    setFocus(nextFocus);
+    const url = new URL(window.location.href);
+    for (const key of ["tab", "folder", "filter", "group"]) url.searchParams.delete(key);
+    if (next !== "overview") url.searchParams.set("tab", next);
+    if (nextFocus.folder) url.searchParams.set("folder", nextFocus.folder);
+    if (nextFocus.filter) url.searchParams.set("filter", nextFocus.filter);
+    if (nextFocus.group) url.searchParams.set("group", nextFocus.group);
+    window.history.replaceState(window.history.state, "", url);
+    document.querySelector(".devices-scroll")?.scrollTo({ top: 0 });
+  }, []);
 
   const connect = useCallback(() => {
     setNotice(undefined);
@@ -131,11 +173,22 @@ export function DevicesPage() {
     void local.refresh().finally(connect);
   }, [connect, local]);
 
-  // The command bar, Spectra AI and ?connect=1 ask this page to connect.
+  // The command bar, Spectra AI and ?connect=1 ask this page to connect; ?tab= opens a section.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("connect") === "1") {
+    const query = new URLSearchParams(window.location.search);
+    const asked = query.get("tab");
+    if (isHubTab(asked)) {
+      const filter = query.get("filter");
+      setTab(asked);
+      setFocus({
+        folder: query.get("folder") ?? undefined,
+        filter: filter === "needs" || filter === "next" || filter === "now" || filter === "done" ? filter : undefined,
+        group: query.get("group") === "workspace" ? "workspace" : undefined,
+      });
+    }
+    if (query.get("connect") === "1") {
       connectParam.current = true;
-      selectFilesParam.current = new URLSearchParams(window.location.search).get("select") === "files";
+      selectFilesParam.current = query.get("select") === "files";
       window.history.replaceState(window.history.state, "", DEVICES_HREF);
     }
     return pairing.subscribe(() => setWantTick((tick) => tick + 1));
@@ -174,11 +227,30 @@ export function DevicesPage() {
     });
   }, [here?.live]);
 
-  async function act(request: LocalDeviceRequest) {
+  const connecting = pairingState.phase !== "idle" && pairingState.phase !== "paired";
+  const summary = hubSummary({ model, queue, online, connecting, timeAgo: (at) => timeAgo(at, now) });
+
+  // Live while anything moves or Activity is open: the Bridge is asked again every few seconds.
+  const lively = tab === "activity" || queue.now.length > 0 || Boolean(here?.folders.some((folder) => folder.tone === "busy"));
+  useEffect(() => {
+    if (!here?.live) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, lively ? LIVE_POLL_MS : QUIET_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [here?.live, lively, refresh]);
+  // The clock keeps up too, so "just now" stays true.
+  useEffect(() => {
+    if (!lively) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 5_000);
+    return () => window.clearInterval(timer);
+  }, [lively]);
+
+  async function act(request: LocalDeviceRequest): Promise<boolean> {
     if (request.action === "remove_folder" && request.grantId) {
       const folder = here?.folders.find((entry) => entry.id === request.grantId);
       setConfirm({ kind: "remove-folder", grantId: request.grantId, name: folder?.path ?? "this selection", selection: folder?.kind ?? "folder" });
-      return;
+      return false;
     }
     setBusy(request.grantId ? `${request.action}:${request.grantId}` : request.action);
     const outcome = await runLocalDeviceAction(request);
@@ -186,6 +258,51 @@ export function DevicesPage() {
     if (request.action === "update") setUpdateMessage(outcome.message);
     else setNotice(outcome.message);
     if (request.action === "add_files") noteAlreadySynced(outcome);
+    return outcome.status !== "failed";
+  }
+
+  /** Every folder on this computer, looked through again at once. */
+  async function syncNow() {
+    if (!here?.live) return;
+    const folders = here.folders.filter((folder) => folder.actionable && !folder.paused);
+    if (!folders.length) return;
+    setBusy("sync_now");
+    const outcomes = await Promise.all(folders.map((folder) => runLocalDeviceAction({ action: "retry_folder", grantId: folder.id })));
+    setBusy(null);
+    const failed = outcomes.find((outcome) => outcome.status === "failed");
+    setNotice(failed ? failed.message : folders.length === 1 ? `Looking through ${folders[0]!.name} again.` : `Looking through ${folders.length} folders again.`);
+    void refresh();
+  }
+
+  async function run(action: QueueRun): Promise<boolean> {
+    try {
+      if (action.kind === "device") return await act(action.request);
+      if (action.kind === "open") {
+        router.push(action.href);
+        return true;
+      }
+      if (action.kind === "reconnect") {
+        reconnect();
+        return true;
+      }
+      if (action.kind === "discovery") {
+        await resolveDiscovery({ requestIds: action.requestIds as Id<"syncDiscoveryRequests">[], action: action.approve ? "approve" : "ignore" });
+        setNotice(action.approve ? "Bringing them into Spectra." : "Left out. They stay on the computer.");
+        return true;
+      }
+      if (action.kind === "move") {
+        if (action.approve) await approveMove({ requestId: action.requestId as Id<"bridgeFsRequests"> });
+        else await declineMove({ requestId: action.requestId as Id<"bridgeFsRequests"> });
+        setNotice(action.approve ? "Doing the same on the computer." : "The computer stays as it is.");
+        return true;
+      }
+      await linkSameFolder({ mountId: action.mountId as Id<"bridgeMounts">, twinMountId: action.twinMountId as Id<"bridgeMounts"> });
+      setNotice("Treated as one folder. Its files come into Spectra once.");
+      return true;
+    } catch (error) {
+      setNotice(failureSentence(error));
+      return false;
+    }
   }
 
   function noteAlreadySynced(outcome: { data?: unknown }) {
@@ -219,7 +336,7 @@ export function DevicesPage() {
   }
 
   // With no choice made, Bridge brings new files in by itself (the default policy does not gate them).
-  const newFilesBothWays = policy?.source?.kind === "default" || (policy?.discovery === "auto" && policy?.structure === "mirror-both");
+  const newFilesBothWays = policy?.source?.kind === "default" || policy?.discovery === "auto";
 
   async function chooseNewFiles(on: boolean) {
     if (!policy) return;
@@ -288,27 +405,19 @@ export function DevicesPage() {
     }
   }
 
-  const connecting = pairingState.phase !== "idle" && pairingState.phase !== "paired";
-  // Bridge reports to Spectra from a computer like this one, yet this browser
-  // can't reach any Bridge: most likely this computer, blocked from the browser.
-  const likelyHere =
-    !here && platform !== "other" && bridgeMissing(local.reachability)
-      ? model.others.find((device) => device.online && device.platformLabel === (platform === "macos" ? "Mac" : "Windows"))
-      : undefined;
-  const likelyHereHint = likelyHere ? (
-    <p className="device-problem-hint" data-likely-here>
-      {likelyHere.name} is connected to Spectra. If that&apos;s this computer, this browser can&apos;t reach its Bridge:{" "}
-      {permission === "denied" ? NETWORK_PERMISSION_FIX : "allow Spectra to reach apps on this device when the browser asks, then try again."}
-    </p>
-  ) : null;
-  // Read on each render: removing and pairing again both change it.
-  const removedHere = bridgeRemovedHere();
   const selecting = busy === "add_folder" || busy === "add_files";
   const commands: BarCommand[] = [
     ...(here?.live
       ? [
           { id: "add", icon: "add", label: "Add folder", disabled: selecting, onSelect: () => void act({ action: "add_folder" }) },
           { id: "add-files", icon: "document", label: "Add files", disabled: selecting, onSelect: () => void act({ action: "add_files" }) },
+          {
+            id: "sync",
+            icon: "syncing",
+            label: "Sync now",
+            disabled: busy === "sync_now" || here.paused || !here.folders.length,
+            onSelect: () => void syncNow(),
+          },
           {
             id: "pause",
             icon: here.paused ? "play" : "pause",
@@ -336,160 +445,124 @@ export function DevicesPage() {
       : []),
   ];
 
-  const deviceCard = (device: DeviceView) => (
-    <DeviceCard
-      key={device.id ?? "this-computer"}
-      device={device}
-      now={now}
-      busy={busy}
-      fresh={device.isThisComputer && justPaired}
-      lifeKey={device.isThisComputer ? THIS_COMPUTER_LIFE_KEY : `device:${device.id}`}
-      onAction={(request) => void act(request)}
-      onRemove={() => setConfirm({ kind: "remove-device", device })}
-      onReconnect={device.isThisComputer && !connecting && isAuthenticated ? reconnect : undefined}
-      downloadUrl={local.reachability === "not-running" || device.updateRequired || updateMessage ? downloadUrl : null}
-      backlog={backlog}
-      latestVersion={latestVersion}
-      updateMessage={device.isThisComputer ? updateMessage : undefined}
-    />
-  );
+  const hub: Hub = {
+    local,
+    model,
+    here,
+    now,
+    busy,
+    queue,
+    summary,
+    cloud: cloudHub,
+    backlog,
+    inks,
+    places,
+    online,
+    isAuthenticated,
+    platform,
+    downloadUrl,
+    desktop: Boolean(desktop),
+    pairing: pairingState,
+    connecting,
+    justPaired,
+    latestVersion,
+    updateMessage,
+    focus,
+    act,
+    run,
+    go,
+    connect,
+    cancelPairing: () => pairing.cancel(),
+    reconnect,
+    notify: setNotice,
+    removeDevice: (device) => setConfirm({ kind: "remove-device", device }),
+  };
+  const moving = queue.now.length > 0;
+  const tabs = [
+    { id: "overview", label: "Overview", icon: "home" as const },
+    { id: "activity", label: "Activity", icon: "syncing" as const, count: queue.needs.length || undefined, busy: moving, alert: queue.needs.length > 0 },
+    { id: "files", label: "Files", icon: "folder" as const },
+    { id: "office", label: "Office", icon: "document" as const },
+    { id: "settings", label: "Settings", icon: "settings" as const },
+  ];
 
   return (
-    <div className="spectra-wave-y relative isolate flex h-full min-h-0 flex-1" data-spectra-app-surface="true" data-devices-page>
-      <div className="devices-scroll min-w-0 flex-1 overflow-y-auto">
-        <PageBody>
-          <PageHeader
-            title="Devices"
-            commands={commands}
-            plan={BAR_PLAN}
-            barLabel="Devices commands"
-            description="Use files from your computers in Spectra. Choose individual files or whole folders to keep in sync."
-          />
-          <p role="status" aria-live="polite" className="mb-4 mt-3 min-h-5 text-caption text-[var(--text-secondary)]">
-            {notice}
-          </p>
+    <HubContext.Provider value={hub}>
+      <div className="spectra-wave-y relative isolate flex h-full min-h-0 flex-1" data-spectra-app-surface="true" data-devices-page>
+        <div className="devices-scroll min-w-0 flex-1 overflow-y-auto">
+          <PageBody className="hub-body">
+            <PageHeader title="Devices" commands={commands} plan={BAR_PLAN} barLabel="Devices commands" description={tab === "overview" ? undefined : summary.sentence} />
+            <PanelTabs label="Devices sections" tabs={tabs} value={tab} onChange={(id) => go(id as HubTab)} className="hub-tabs" />
+            <p role="status" aria-live="polite" className="hub-notice">
+              {notice}
+            </p>
+            {alreadySynced ? (
+              <div className="mb-4">
+                <AlreadySyncedNotice files={alreadySynced} onDismiss={() => setAlreadySynced(null)} />
+              </div>
+            ) : null}
+            <div className="hub-section" key={tab} data-hub-section={tab}>
+              {tab === "overview" ? <OverviewSection permission={permission} bridgeMissing={bridgeMissing(local.reachability)} /> : null}
+              {tab === "activity" ? <ActivitySection /> : null}
+              {tab === "files" ? <FilesSection /> : null}
+              {tab === "office" ? <OfficeSection /> : null}
+              {tab === "settings" ? (
+                <SettingsSection
+                  nativeWrites={nativeWrites}
+                  policyReady={Boolean(policy)}
+                  onNativeWrites={chooseNativeWrites}
+                  newFilesOn={newFilesBothWays}
+                  onNewFiles={(on) => void chooseNewFiles(on)}
+                />
+              ) : null}
+            </div>
+          </PageBody>
+        </div>
 
-          <div className="devices-columns">
-            {/* One list of the user's computers: the one they are on leads, marked as such. */}
-            <section aria-labelledby="devices-list" className="min-w-0 space-y-4">
-              <h2 id="devices-list" className="device-section-heading">
-                Your computers
-              </h2>
-              {alreadySynced ? <AlreadySyncedNotice files={alreadySynced} onDismiss={() => setAlreadySynced(null)} /> : null}
-              {permission === "denied" && local.reachability !== "connected" ? (
-                <div className="device-problem" role="alert">
-                  <p className="device-problem-title">Your browser is blocking Spectra from reaching Spectra for desktop</p>
-                  <p>
-                    Spectra talks to Bridge on this computer, and the browser was told not to allow that. {NETWORK_PERMISSION_FIX}
-                  </p>
-                </div>
-              ) : permission === "prompt" && bridgeMissing(local.reachability) && !here ? (
-                <p className="device-problem-hint">
-                  Once Bridge is open, your browser asks to let Spectra reach apps on this device. Choose Allow.
-                </p>
-              ) : null}
-              <PairingPanel state={pairingState} onCancel={() => pairing.cancel()} onRetry={connect} />
-              {here ? (
-                deviceCard(here)
-              ) : !connecting && isAuthenticated && bridgeMissing(local.reachability) && downloadUrl && !desktop ? (
-                // No Bridge here yet: the download is the first step. Pressing it
-                // also starts connecting, which carries on once Bridge opens.
-                <div className="device-connect" data-step="download">
-                  <p className="text-ui font-medium text-[var(--text-primary)]">Get Spectra for desktop</p>
-                  <p className="max-w-xl text-ui leading-6 text-[var(--text-secondary)]">
-                    Install Spectra for desktop to sync local files: Bridge, inside it, keeps the files and folders you choose on this computer in step with Spectra. Download it, then:
-                  </p>
-                  {likelyHereHint}
-                  <BridgeInstallSteps platform={platform} />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button asChild variant={likelyHere ? "ghost" : "primary"} size="sm">
-                      <a href={downloadUrl} rel="noopener" onClick={connect}>
-                        <Icon name="download" size={16} />
-                        Download for {platform === "macos" ? "Mac" : "Windows"}
-                      </a>
-                    </Button>
-                    <Button variant={likelyHere ? "primary" : "ghost"} size="sm" onClick={reconnect}>
-                      {likelyHere ? "Try again" : "I already have it"}
-                    </Button>
-                    <IntelMacLink href={downloadUrl} platform={platform} />
-                  </div>
-                </div>
-              ) : !connecting ? (
-                <div className="device-connect">
-                  <p className="max-w-xl text-ui leading-6 text-[var(--text-secondary)]">
-                    {isAuthenticated && local.discovery.kind === "running" && local.discovery.health.disconnectedHere
-                      ? "This computer was disconnected. Spectra for desktop is still running here; connect it again to use its files."
-                      : isAuthenticated && removedHere && local.discovery.kind === "running"
-                      ? "You removed this computer. Spectra for desktop is still running here; connect it again to use its files."
-                      : isAuthenticated
-                      ? // Pairing is per browser: Bridge can be running, even paired, while this browser isn't connected to it.
-                        bridgeReachabilityCopy(local.reachability).detail
-                      : "Sign in to connect this computer."}
-                  </p>
-                  <Button variant="primary" size="sm" disabled={!isAuthenticated} onClick={connect}>
-                    {removedHere ? "Pair again" : "Connect this computer"}
-                  </Button>
-                </div>
-              ) : null}
-              {model.others.map(deviceCard)}
-              {!here && !model.others.length && cloud === undefined && cloudEnabled ? (
-                <p className="text-caption text-[var(--text-secondary)]">Loading your computers.</p>
-              ) : null}
-            </section>
-
-            <aside aria-label="For every device" className="min-w-0 space-y-4">
-              <SubscriptionSetup />
-              <WorkHomeChoice />
-              <NativeWritesChoice value={nativeWrites} disabled={!policy} onChange={chooseNativeWrites} />
-              <NewFilesChoice on={newFilesBothWays} disabled={!policy} onChange={(on) => void chooseNewFiles(on)} />
-            </aside>
-          </div>
-        </PageBody>
+        <ConfirmDialog
+          open={confirm !== null}
+          pending={confirming}
+          destructive={confirm?.kind !== "native-writes"}
+          title={
+            confirm?.kind === "native-writes"
+              ? "Let Spectra write to desktop files?"
+              : confirm?.kind === "remove-folder"
+                ? `Stop using this ${confirm.selection === "onenote" ? "notebook" : confirm.selection} in Spectra?`
+                : confirm?.device.isThisComputer
+                  ? "Remove this device?"
+                  : `Remove ${confirm?.device.name ?? "this device"}?`
+          }
+          detail={
+            confirm?.kind === "native-writes"
+              ? confirm.choice === "always"
+                ? "Spectra saves your changes back to the files on your computers. This applies to every device."
+                : "Spectra may save changes back to the files on your computers, and Spectra AI asks first. This applies to every device."
+              : confirm?.kind === "remove-folder"
+                ? `${confirm.name} stops syncing. ${confirm.selection === "file" ? "The file stays on this computer." : confirm.selection === "onenote" ? "It stays in OneNote." : "Its files stay on this computer."}`
+                : (
+                  <span className="flex flex-col gap-3">
+                    <span>It stops syncing. Files stay on the computer, and you can connect it again later.</span>
+                    <label className="flex cursor-pointer items-center gap-2 text-[var(--text-primary)]">
+                      <input type="checkbox" checked={removeFiles} onChange={(event) => setRemoveFiles(event.target.checked)} />
+                      Also move its files in Spectra to the Trash
+                    </label>
+                  </span>
+                )
+          }
+          confirmLabel={confirm?.kind === "native-writes" ? "Allow writes" : confirm?.kind === "remove-folder" ? "Stop using it" : "Remove"}
+          onCancel={() => {
+            setRemoveFiles(false);
+            setConfirm(null);
+          }}
+          onConfirm={() => void confirmAction()}
+        />
       </div>
-
-      <ConfirmDialog
-        open={confirm !== null}
-        pending={confirming}
-        destructive={confirm?.kind !== "native-writes"}
-        title={
-          confirm?.kind === "native-writes"
-            ? "Let Spectra write to desktop files?"
-            : confirm?.kind === "remove-folder"
-              ? `Stop using this ${confirm.selection === "onenote" ? "notebook" : confirm.selection} in Spectra?`
-              : confirm?.device.isThisComputer
-                ? "Remove this device?"
-                : `Remove ${confirm?.device.name ?? "this device"}?`
-        }
-        detail={
-          confirm?.kind === "native-writes"
-            ? confirm.choice === "always"
-              ? "Spectra saves your changes back to the files on your computers. This applies to every device."
-              : "Spectra may save changes back to the files on your computers, and Spectra AI asks first. This applies to every device."
-            : confirm?.kind === "remove-folder"
-              ? `${confirm.name} stops syncing. ${confirm.selection === "file" ? "The file stays on this computer." : confirm.selection === "onenote" ? "It stays in OneNote." : "Its files stay on this computer."}`
-              : (
-                <span className="flex flex-col gap-3">
-                  <span>It stops syncing. Files stay on the computer, and you can connect it again later.</span>
-                  <label className="flex cursor-pointer items-center gap-2 text-[var(--text-primary)]">
-                    <input type="checkbox" checked={removeFiles} onChange={(event) => setRemoveFiles(event.target.checked)} />
-                    Also move its files in Spectra to the Trash
-                  </label>
-                </span>
-              )
-        }
-        confirmLabel={confirm?.kind === "native-writes" ? "Allow writes" : confirm?.kind === "remove-folder" ? "Stop using it" : "Remove"}
-        onCancel={() => {
-          setRemoveFiles(false);
-          setConfirm(null);
-        }}
-        onConfirm={() => void confirmAction()}
-      />
-    </div>
+    </HubContext.Provider>
   );
 }
 
 /** Bridge is not on this computer (or not started): the page leads with the download. */
-function bridgeMissing(reachability: BridgeReachability) {
+export function bridgeMissing(reachability: BridgeReachability) {
   return reachability === "not-running" || reachability === "not-set-up";
 }
 

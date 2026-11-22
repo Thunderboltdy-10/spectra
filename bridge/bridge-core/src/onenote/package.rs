@@ -407,8 +407,8 @@ fn export_page_once(
     let archive = ink_cache.filter(|_| ink_callbacks.len() > INLINE_READ_FROM &&
         ink_callbacks.iter().any(|callback| cache.by_callback(callback).is_none()));
     let mut save_ink = None;
-    if let Some((disk, notebook)) = archive {
-        if let Some(cached) = disk.read_page(notebook, page_id) {
+    if let Some((disk, notebook)) = archive
+        && let Some(cached) = disk.read_page(notebook, page_id) {
             let callbacks: HashMap<[u8; 32], &str> = ink_callbacks.iter()
                 .map(|id| (Sha256::digest(id).into(), id.as_str())).collect();
             for (key, bytes) in cached.strokes {
@@ -422,7 +422,6 @@ fn export_page_once(
                 save_ink = Some((disk, notebook, cached.generation, missing));
             }
         }
-    }
     let mut resolver = Resolver {
         api, page_id, last_modified: last_modified.as_deref(), future_content,
         basic_fingerprint: fingerprint(&page),
@@ -467,11 +466,10 @@ fn export_page_once(
             }
         }
         if let Some(path) = element.attr("pathSource") {
-            if element.attr("preferredName").is_none() {
-                if let Some(name) = path.rsplit(['/', '\\']).next().filter(|name| !name.is_empty()) {
+            if element.attr("preferredName").is_none()
+                && let Some(name) = path.rsplit(['/', '\\']).next().filter(|name| !name.is_empty()) {
                     element.set_attr("preferredName", name.to_owned());
                 }
-            }
             element.remove_attr("pathSource");
         }
     });
@@ -534,7 +532,7 @@ pub fn page_entry(index: usize) -> String {
 
 // ---- ZIP, written by hand so the bytes depend on nothing but the content ----
 
-const DOS_DATE_1980_01_01: u16 = (0 << 9) | (1 << 5) | 1;
+const DOS_DATE_1980_01_01: u16 = (1 << 5) | 1;
 
 pub fn write_zip(entries: &[(String, Vec<u8>, bool)]) -> Vec<u8> {
     let mut out = Vec::new();

@@ -19,7 +19,7 @@ use spectra_bridge_core::identity::{AdoptionCandidate, adopt, local_resource_id}
 use spectra_bridge_core::journal::{Journal, NativeAckItem, OpState, ResourceRecord};
 use spectra_bridge_core::platform::{HostPlatform, OsFileIdentity, Platform};
 use spectra_bridge_core::protocol::{
-    LocalControlSnapshot, LocalMountStatus, LocalOfficeFile, PairingOffer, SyncLogEntry,
+    LocalControlSnapshot, LocalMountStatus, LocalOfficeFile, NotIncludedFile, PairingOffer, SyncLogEntry,
 };
 use spectra_bridge_core::retry::bridge_mount_repair_delay_ms;
 use spectra_bridge_core::server::{FilesSelected, LocalBridgeControl, ServerState, serve};
@@ -202,6 +202,8 @@ struct SpectraLocalControl {
     wake: PollWake,
     active_mount_syncs: ActiveMountSyncs,
     selection_gate: Arc<tokio::sync::Mutex<()>>,
+    /// The recent Office files last listed, by the handle the page was given.
+    office_handles: Arc<Mutex<HashMap<String, std::path::PathBuf>>>,
 }
 
 /// Everything the Devices page does on this computer arrives here through the
@@ -288,6 +290,50 @@ impl LocalBridgeControl for SpectraLocalControl {
             &self.active_mount_syncs,
         )
         .await;
+        refresh_tray(&self.app);
+        result
+    }
+
+    async fn office_recent(&self) -> Result<serde_json::Value, String> {
+        let grants = self.grants.device_grants();
+        let found = tokio::task::spawn_blocking(office_recent_items)
+            .await
+            .map_err(|error| error.to_string())?;
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
+        let mut handles = HashMap::new();
+        let mut files = Vec::new();
+        for (app, items) in found {
+            for item in items {
+                files.extend(office_recent_entry(app, item, &grants, home.as_deref(), &mut handles));
+            }
+        }
+        *self.office_handles.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = handles;
+        Ok(serde_json::json!({ "files": files }))
+    }
+
+    async fn office_add(&self, handle: &str) -> Result<Option<String>, String> {
+        let path = self
+            .office_handles
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(handle)
+            .cloned()
+            .ok_or_else(|| "That list is out of date. Look again and choose the file once more.".to_string())?;
+        if !path.is_file() {
+            return Err("That file isn't on this computer any more.".into());
+        }
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Finish the current connection or file selection first.".to_string())?;
+        let result = add_files_at(&[path], &self.grants, &self.journal, &self.wake, &self.active_mount_syncs).map(|files| {
+            files
+                .added
+                .into_iter()
+                .chain(files.existing)
+                .next()
+                .map(|file| file.grant_id)
+        });
         refresh_tray(&self.app);
         result
     }
@@ -570,6 +616,95 @@ fn friendly_path(path: &std::path::Path) -> String {
     }
 }
 
+/// Office's recent lists for Word, PowerPoint and Excel, newest first.
+#[cfg(windows)]
+fn office_recent_items() -> Vec<(&'static str, Vec<spectra_bridge_core::office_recent::RecentItem>)> {
+    use spectra_bridge_core::office_recent::{newest_unique, parse_mru_item, OFFICE_APPS};
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let read_list = |key: &RegKey, into: &mut Vec<_>| {
+        for (name, _) in key.enum_values().flatten() {
+            if !name.starts_with("Item") {
+                continue;
+            }
+            if let Some(item) = key.get_value::<String, _>(&name).ok().as_deref().and_then(parse_mru_item) {
+                into.push(item);
+            }
+        }
+    };
+    OFFICE_APPS
+        .iter()
+        .map(|(id, key_name)| {
+            let mut items = Vec::new();
+            if let Ok(app) = user.open_subkey(format!("Software\\Microsoft\\Office\\16.0\\{key_name}")) {
+                if let Ok(list) = app.open_subkey("File MRU") {
+                    read_list(&list, &mut items);
+                }
+                // Signed in to Office, each account keeps its own list.
+                if let Ok(users) = app.open_subkey("User MRU") {
+                    for account in users.enum_keys().flatten() {
+                        if let Ok(list) = users.open_subkey(format!("{account}\\File MRU")) {
+                            read_list(&list, &mut items);
+                        }
+                    }
+                }
+            }
+            (*id, newest_unique(items))
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn office_recent_items() -> Vec<(&'static str, Vec<spectra_bridge_core::office_recent::RecentItem>)> {
+    Vec::new()
+}
+
+/// One recent file as the Devices page sees it: no path, only a handle.
+fn office_recent_entry(
+    app: &str,
+    item: spectra_bridge_core::office_recent::RecentItem,
+    grants: &[Grant],
+    home: Option<&std::path::Path>,
+    handles: &mut HashMap<String, std::path::PathBuf>,
+) -> Option<serde_json::Value> {
+    use spectra_bridge_core::office_recent::{inside, is_web_target, new_handle, plain_place, same_path, web_name};
+    let handle = new_handle();
+    if is_web_target(&item.target) {
+        return Some(serde_json::json!({
+            "app": app,
+            "name": web_name(&item.target).unwrap_or_else(|| "A file in OneDrive".into()),
+            "place": "OneDrive or SharePoint",
+            "openedAt": item.opened_at,
+            "handle": handle,
+            "local": false,
+        }));
+    }
+    let path = std::path::PathBuf::from(&item.target);
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or(&item.target).to_owned();
+    let synced = grants.iter().find_map(|grant| match grant.selected_file() {
+        Some(file) => same_path(&grant.device_root().join(file), &path).then(|| (grant.id.clone(), name.clone())),
+        None => inside(grant.device_root(), &path).map(|relative| (grant.id.clone(), relative)),
+    });
+    // A file since deleted or moved is no longer worth offering.
+    if !path.is_file() {
+        return None;
+    }
+    let open = office_lock_exists(&path);
+    handles.insert(handle.clone(), path.clone());
+    Some(serde_json::json!({
+        "app": app,
+        "name": name,
+        "place": plain_place(&path, home),
+        "openedAt": item.opened_at,
+        "handle": handle,
+        "local": true,
+        "open": open,
+        "grantId": synced.as_ref().map(|(grant_id, _)| grant_id),
+        "relativePath": synced.as_ref().map(|(_, relative)| relative),
+    }))
+}
+
 /// The files Office holds open right now in the selected folders.
 fn office_files(grants: &GrantRegistry, journal: &Journal) -> Vec<LocalOfficeFile> {
     let grants = grants.device_grants();
@@ -624,6 +759,7 @@ fn forget_mount_config(journal: &Journal, grant_id: &str) -> Result<(), String> 
         "cloud_mount:",
         "mount_paused:",
         "mount_synced_at:",
+        "mount_left_out:",
     ] {
         journal
             .delete_config(&format!("{prefix}{grant_id}"))
@@ -1205,11 +1341,32 @@ fn read_sync_log(journal: &Journal) -> Vec<SyncLogEntry> {
 /// and the tray's "Show sync log". The same line again in a row only moves
 /// its time, so an idle folder rescanned all day stays one line.
 fn log_sync(journal: &Journal, folder: &str, kind: &str, detail: &str) {
+    log_sync_in(journal, None, None, folder, kind, detail);
+}
+
+/// A log line that also names its selection and, for one file, the file, so
+/// the Devices page can link it to the work and group it with its folder.
+fn log_sync_in(
+    journal: &Journal,
+    grant_id: Option<&str>,
+    path: Option<&str>,
+    folder: &str,
+    kind: &str,
+    detail: &str,
+) {
     let mut entries = read_sync_log(journal);
     let now = current_time_ms();
     let detail = detail.chars().take(400).collect::<String>();
+    let grant_id = grant_id.map(str::to_owned);
+    let path = path.map(|path| path.replace('\\', "/"));
     match entries.last_mut() {
-        Some(last) if last.folder == folder && last.kind == kind && last.detail == detail => {
+        Some(last)
+            if last.folder == folder
+                && last.kind == kind
+                && last.detail == detail
+                && last.grant_id == grant_id
+                && last.path == path =>
+        {
             last.at = now;
             last.repeats = last.repeats.saturating_add(1);
         }
@@ -1219,6 +1376,8 @@ fn log_sync(journal: &Journal, folder: &str, kind: &str, detail: &str) {
             kind: kind.to_owned(),
             detail,
             repeats: 0,
+            grant_id,
+            path,
         }),
     }
     if entries.len() > SYNC_LOG_LIMIT {
@@ -1296,6 +1455,7 @@ fn mount_views(grants: &GrantRegistry, journal: &Journal) -> Vec<LocalMountStatu
         .device_grants()
         .into_iter()
         .map(|grant| {
+            let grant_id = grant.id.clone();
             let value = journal
                 .config(&format!("mount_status:{}", grant.id))
                 .ok()
@@ -1342,6 +1502,7 @@ fn mount_views(grants: &GrantRegistry, journal: &Journal) -> Vec<LocalMountStatu
                 synced: value.get("synced").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
                 total: value.get("total").and_then(|v| v.as_u64()).unwrap_or(0) as usize,
                 double_sync_risk,
+                not_included: read_left_out(journal, &grant_id),
             }
         })
         .chain(onenote_sync::mount_views(journal))
@@ -2160,7 +2321,7 @@ async fn finish_delivered_change(
 ) -> anyhow::Result<()> {
     let post_hash = delivery.envelope.change.hash.as_deref();
     if let Some(path) = delivery.envelope.change.relative_path.as_deref() {
-        log_sync(journal, &grant_label(grants, &delivery.envelope.grant_id), "toSpectra", &format!("Sent the change to {path} to Spectra"));
+        log_sync_in(journal, Some(&delivery.envelope.grant_id), Some(path), &grant_label(grants, &delivery.envelope.grant_id), "toSpectra", &format!("Sent the change to {path} to Spectra"));
     }
     if !delivery.result.needs_payload {
         return journal.acknowledge_change(
@@ -2588,6 +2749,8 @@ struct MountPass {
     oversized: usize,
     online_only: usize,
     complete: bool,
+    /// Files this pass left on the computer, each with why (`NotIncludedFile`).
+    left_out: Vec<(String, &'static str)>,
 }
 
 impl MountPass {
@@ -2805,6 +2968,9 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
             processed += 1;
             let name = || resource.relative_path.clone();
             if registration.skipped {
+                if let Some(reason) = left_out_reason(registration.reason.as_deref()) {
+                    pass.left_out.push((name(), reason));
+                }
                 match classify_discovery_skip(registration.reason.as_deref()) {
                     DiscoverySkip::Policy => {}
                     DiscoverySkip::Held => {
@@ -2827,6 +2993,7 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
                 // A repair retry cannot shrink the file; say so once instead
                 // of re-reading it on every repair scan.
                 pass.oversized += 1;
+                pass.left_out.push((name(), "too-large"));
                 let _ = journal.mark_resource_reported(
                     &resource.local_resource_id,
                     resource.content_hash.as_deref(),
@@ -2908,7 +3075,8 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
     };
     let (detail, synced, total) = mount_pass_status(&pass, repair_delay_ms);
     set_mount_status(journal, &grant.id, "active", &detail, synced, total)?;
-    log_sync(journal, &grant.label, "scan", &format!("Checked {total} {}. {detail}", file_word(total)));
+    log_sync_in(journal, Some(&grant.id), None, &grant.label, "scan", &format!("Checked {total} {}. {detail}", file_word(total)));
+    remember_left_out(journal, &grant.id, &pass.left_out, !trust_reported, &files);
     remember_waiting_files(
         journal,
         &grant.id,
@@ -2924,6 +3092,61 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
         &current_time_ms().to_string(),
     );
     Ok(())
+}
+
+/// What the Devices page calls a file the cloud declined, when it stays out
+/// for good rather than waiting on something.
+fn left_out_reason(reason: Option<&str>) -> Option<&'static str> {
+    match reason? {
+        "filtered" => Some("excluded"),
+        "ignored-by-user" => Some("ignored"),
+        "explicit-only" => Some("waiting"),
+        "resource-metadata-invalid" => Some("unsupported"),
+        _ => None,
+    }
+}
+
+const LEFT_OUT_LIMIT: usize = 200;
+
+/// Keeps the folder's list of files left out. A pass that read every file
+/// replaces it; a pass that trusted unchanged files keeps the earlier entries
+/// for files still in the folder, since it did not look at them again.
+fn remember_left_out(
+    journal: &Journal,
+    grant_id: &str,
+    found: &[(String, &'static str)],
+    whole: bool,
+    files: &[DiscoveredResource],
+) {
+    let key = format!("mount_left_out:{grant_id}");
+    let mut list: Vec<NotIncludedFile> = found
+        .iter()
+        .map(|(path, reason)| NotIncludedFile { path: path.replace('\\', "/"), reason: (*reason).to_owned() })
+        .collect();
+    if !whole {
+        let present = files.iter().map(|file| file.relative_path.replace('\\', "/")).collect::<HashSet<_>>();
+        for earlier in read_left_out(journal, grant_id) {
+            if present.contains(&earlier.path) && !list.iter().any(|entry| entry.path == earlier.path) {
+                list.push(earlier);
+            }
+        }
+    }
+    list.sort_by(|left, right| left.path.cmp(&right.path));
+    list.truncate(LEFT_OUT_LIMIT);
+    let _ = if list.is_empty() {
+        journal.delete_config(&key)
+    } else {
+        journal.set_config(&key, &serde_json::to_string(&list).unwrap_or_default())
+    };
+}
+
+fn read_left_out(journal: &Journal, grant_id: &str) -> Vec<NotIncludedFile> {
+    journal
+        .config(&format!("mount_left_out:{grant_id}"))
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default()
 }
 
 const OVERSIZED_FILE_DETAIL: &str = "Files over 100 MB stay on this computer only; compress their pictures and videos to sync them.";
@@ -3134,7 +3357,7 @@ async fn process_write_request(
     match result {
         Ok(write_result) => {
             record_write_progress(journal, "safe-writer-verified", Some(&request), None);
-            log_sync(journal, &grant_label(grants, &request.grant_id), "fromSpectra", &format!("Saved Spectra's changes to {}", request.relative_path));
+            log_sync_in(journal, Some(&request.grant_id), Some(&request.relative_path), &grant_label(grants, &request.grant_id), "fromSpectra", &format!("Saved Spectra's changes to {}", request.relative_path));
             complete_claimed_write(
                 deployment,
                 credential,
@@ -3163,7 +3386,7 @@ async fn process_write_request(
         }
         Err(FsError::StaleRevision) => {
             record_write_progress(journal, "safe-writer-stale", Some(&request), None);
-            log_sync(journal, &grant_label(grants, &request.grant_id), "conflict", &format!("{} changed here and in Spectra at once; both versions are kept", request.relative_path));
+            log_sync_in(journal, Some(&request.grant_id), Some(&request.relative_path), &grant_label(grants, &request.grant_id), "conflict", &format!("{} changed here and in Spectra at once; both versions are kept", request.relative_path));
             complete_claimed_write(
                 deployment,
                 credential,
@@ -3181,7 +3404,7 @@ async fn process_write_request(
         }
         Err(error) => {
             record_write_progress(journal, "safe-writer-failed", Some(&request), None);
-            log_sync(journal, &grant_label(grants, &request.grant_id), "error", &format!("Couldn't save {}: {error}", request.relative_path));
+            log_sync_in(journal, Some(&request.grant_id), Some(&request.relative_path), &grant_label(grants, &request.grant_id), "error", &format!("Couldn't save {}: {error}", request.relative_path));
             complete_claimed_write(
                 deployment,
                 credential,
@@ -4158,7 +4381,7 @@ async fn sync_grant(
         Some(Ok(())) => Ok(MountSyncOutcome::Completed),
         Some(Err(error)) => {
             record_runtime_error(journal, "Mount repair scan failed", &error);
-            log_sync(journal, &grant.label, "error", &format!("Sync stopped: {error}"));
+            log_sync_in(journal, Some(&grant.id), None, &grant.label, "error", &format!("Sync stopped: {error}"));
             match schedule_mount_repair_retry(journal, &grant.id, &error, 0, 0) {
                 Ok(_) => Ok(MountSyncOutcome::RetryScheduled),
                 Err(schedule_error) => {
@@ -6097,6 +6320,7 @@ fn main() {
                 wake: sync_wake.clone(),
                 active_mount_syncs: active_mount_syncs.clone(),
                 selection_gate: Arc::new(tokio::sync::Mutex::new(())),
+                office_handles: Arc::new(Mutex::new(HashMap::new())),
             });
             state.install_local_control(local_control.clone());
             for grant in restored_grants {
@@ -6440,6 +6664,7 @@ mod devices_tests {
             synced: 0,
             total: 0,
             double_sync_risk: false,
+            not_included: Vec::new(),
             paused,
             last_sync_at: None,
         }

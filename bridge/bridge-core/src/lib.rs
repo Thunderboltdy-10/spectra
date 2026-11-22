@@ -8,6 +8,7 @@ pub mod identity;
 pub mod journal;
 mod locks;
 pub mod native_formats;
+pub mod office_recent;
 pub mod onenote;
 pub mod platform;
 pub mod protocol;

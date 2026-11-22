@@ -56,6 +56,12 @@ const mountSchema = z
     friendlyPath: z.string().optional().default(""),
     paused: z.boolean().optional().default(false),
     lastSyncAt: z.number().nullable().optional(),
+    /** Files the folder holds that Spectra leaves out, each with why (Spectra for desktop after 0.1.3). */
+    notIncluded: z
+      .array(z.object({ path: z.string(), reason: z.string() }).passthrough())
+      .optional()
+      .default([])
+      .catch([]),
   })
   .passthrough();
 export type BridgeMount = z.infer<typeof mountSchema>;
@@ -68,8 +74,28 @@ const syncLogSchema = z
     kind: z.string(),
     detail: z.string(),
     repeats: z.number().optional().default(0),
+    /** Structured fields (Spectra for desktop after 0.1.3); older Bridges say it all in `detail`. */
+    grantId: z.string().optional().catch(undefined),
+    path: z.string().optional().catch(undefined),
+    count: z.number().optional().catch(undefined),
   })
   .passthrough();
+/** One thing Bridge is doing or about to do. No Bridge reports it yet; read when one does. */
+const activitySchema = z
+  .object({
+    id: z.string(),
+    grantId: z.string().optional(),
+    folder: z.string().optional().default(""),
+    path: z.string().optional().default(""),
+    direction: z.enum(["toSpectra", "fromSpectra", "scan"]).catch("scan"),
+    phase: z.enum(["queued", "running"]).catch("queued"),
+    synced: z.number().optional(),
+    total: z.number().optional(),
+    reason: z.string().optional(),
+    startedAt: z.number().optional(),
+  })
+  .passthrough();
+export type BridgeActivity = z.infer<typeof activitySchema>;
 export type BridgeSyncLogEntry = z.infer<typeof syncLogSchema>;
 const statusSchema = z
   .object({
@@ -95,6 +121,8 @@ const statusSchema = z
       .nullable()
       .optional()
       .catch(undefined),
+    /** What Bridge is doing and about to do, live (Spectra for desktop after 0.1.3). */
+    activity: z.array(activitySchema).optional().default([]).catch([]),
   })
   .passthrough();
 export type BridgeStatus = z.infer<typeof statusSchema>;
@@ -866,3 +894,58 @@ export function bridgeDownloadUrl(platform: BridgePlatform): string | null {
   if (platform === "other") return null;
   return `${BRIDGE_DOWNLOAD_BASE.replace(/\/+$/, "")}/${platform}`;
 }
+
+const officeRecentSchema = z
+  .object({
+    app: z.enum(["word", "powerpoint", "excel"]),
+    name: z.string(),
+    /** Where it is on the computer, said plainly ("Documents", "Desktop"); never the full path. */
+    place: z.string().optional().default(""),
+    openedAt: z.number().nullable().optional(),
+    /** Opaque to the page: Bridge maps it back to the file when it is added. */
+    handle: z.string(),
+    /** Only in OneDrive or SharePoint, with no copy on this computer. */
+    local: z.boolean().optional().default(true),
+    /** Office holds it open right now. */
+    open: z.boolean().optional().default(false),
+    /** Already syncing: the grant that carries it (its own, or the folder it sits in). */
+    grantId: z.string().nullable().optional(),
+    /** Inside a synced folder, its path there. */
+    relativePath: z.string().nullable().optional(),
+  })
+  .passthrough();
+export type BridgeOfficeRecent = z.infer<typeof officeRecentSchema>;
+
+/**
+ * What was opened lately in Word, PowerPoint and Excel on this computer, newest
+ * first (Spectra for desktop after 0.1.3). An older Bridge throws BRIDGE_OUTDATED; a computer
+ * without Office answers an empty list.
+ */
+export async function bridgeOfficeRecents(): Promise<BridgeOfficeRecent[]> {
+  const response = await authorizedBridgeRequest(
+    "/v1/office/recent",
+    { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+  );
+  if (!response) throw new Error("Reconnect this computer to see its Office files.");
+  // One file this page can't read (from a newer Bridge) is left out, not the whole list.
+  const { files } = z.object({ files: z.array(z.unknown()).default([]) }).parse(await response.json());
+  return files.flatMap((file) => {
+    const parsed = officeRecentSchema.safeParse(file);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+
+/** Sync one of the recent Office files: the same as choosing it in Add files. */
+export async function addBridgeOfficeRecent(handle: string): Promise<string | null> {
+  const revision = accountStorageRevision();
+  const response = await authorizedBridgeRequest(
+    "/v1/office/add",
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ handle }) },
+    BRIDGE_FOLDER_PICKER_TIMEOUT_MS,
+  );
+  if (!response) throw new Error("Reconnect this computer before adding a file.");
+  const grantId = z.object({ grantId: z.string().nullable().optional() }).parse(await response.json()).grantId ?? null;
+  assertAccountStorageRevision(revision);
+  return grantId;
+}
+

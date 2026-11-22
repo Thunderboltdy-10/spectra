@@ -70,13 +70,12 @@ fn main() {
             attr(element, "Size", "width"), attr(element, "Size", "height"),
             element.contains("callbackID"),
         );
-        if let Some(callback) = element.split("callbackID=\"").nth(1).and_then(|tail| tail.split('"').next()) {
-            if let Ok(data) = onenote.binary(&page, callback) {
+        if let Some(callback) = element.split("callbackID=\"").nth(1).and_then(|tail| tail.split('"').next())
+            && let Ok(data) = onenote.binary(&page, callback) {
                 let bytes = base64::engine::general_purpose::STANDARD.decode(data.split_whitespace().collect::<String>()).unwrap_or_default();
                 std::fs::write(spike.join(format!("readback-{index}.isf")), &bytes).unwrap();
                 println!("  stroke {index}: {} bytes back (sent {})", bytes.len(), if index == 0 { pen.len() } else { highlighter.len() });
             }
-        }
     }
     let Some((first, _)) = strokes.first().cloned() else { return };
 

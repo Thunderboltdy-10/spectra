@@ -232,6 +232,19 @@ export const approve = mutation({
   },
 });
 
+/** Keep the computer as it is: a move made in Spectra stays in Spectra only. */
+export const decline = mutation({
+  args: { requestId: v.id("bridgeFsRequests") },
+  handler: async (ctx, args) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
+    const request = await ctx.db.get(args.requestId);
+    if (!request || request.accountId !== actor.accountId || request.state !== "approval-required") throw new Error("STRUCTURE_REQUEST_NOT_APPROVABLE");
+    await ctx.db.patch(request._id, { state: "ignored", updatedAt: Date.now() });
+    return { declined: true };
+  },
+});
+
 function matchesStructureClaim(request: Doc<"bridgeFsRequests">, args: { claimGeneration?: number; claimToken?: string }) {
   return request.state === "claimed" && request.claimGeneration === args.claimGeneration && request.claimToken === args.claimToken;
 }

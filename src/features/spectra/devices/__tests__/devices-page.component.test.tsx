@@ -28,7 +28,7 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: unknown, args: unknown) => {
     if (args === "skip") return undefined;
     const name = String((ref as { _name?: string })?._name ?? ref);
-    if (/deviceWorks/.test(name)) return undefined;
+    if (/deviceWorks|bridge:hub/.test(name)) return undefined;
     if (/identity:session/.test(name)) return { catalog: { accountId: "account", schoolId: "school", membershipId: "membership" }, hasDevice: true };
     return /syncPolicy/.test(name) ? { contentDirection: "manual" } : h.cloud;
   },
@@ -43,8 +43,9 @@ vi.mock("../../../../../convex/_generated/api", () => {
   const ref = (name: string) => ({ _name: name });
   return {
     api: {
-      bridge: { syncBacklog: ref("bridge:syncBacklog"), syncedNodes: ref("bridge:syncedNodes"), overview: ref("bridge:overview"), requestPairing: ref("bridge:requestPairing"), revokeDevice: ref("bridge:revokeDevice") },
-      bridgeSync: { linkSameFolder: ref("bridgeSync:linkSameFolder"), unlinkSameFolder: ref("bridgeSync:unlinkSameFolder") },
+      bridge: { syncBacklog: ref("bridge:syncBacklog"), syncedNodes: ref("bridge:syncedNodes"), overview: ref("bridge:overview"), hub: ref("bridge:hub"), requestPairing: ref("bridge:requestPairing"), revokeDevice: ref("bridge:revokeDevice") },
+      bridgeSync: { linkSameFolder: ref("bridgeSync:linkSameFolder"), unlinkSameFolder: ref("bridgeSync:unlinkSameFolder"), resolveDiscovery: ref("bridgeSync:resolveDiscovery") },
+      bridgeStructure: { approve: ref("bridgeStructure:approve"), decline: ref("bridgeStructure:decline") },
       catalogGraph: { identity: ref("catalogGraph:identity") },
       identity: { session: ref("identity:session") },
       syncPolicy: { effective: ref("syncPolicy:effective"), overrideAccount: ref("syncPolicy:overrideAccount"), setFolderNewFiles: ref("syncPolicy:setFolderNewFiles") },
@@ -52,6 +53,7 @@ vi.mock("../../../../../convex/_generated/api", () => {
     },
   };
 });
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/devices" }));
 vi.mock("../place-in-menu", () => ({ PlaceInMenu: ({ children }: { children: unknown }) => children }));
 vi.mock("../../bridge/use-bridge", () => ({ useBridgeHealth: () => h.local }));
 vi.mock("../../bridge/client", async (original) => ({
@@ -173,7 +175,7 @@ describe("Devices page", () => {
     expect(screen.getByRole("heading", { name: "Your computers" })).toBeTruthy();
     expect(screen.getByText("This computer")).toBeTruthy();
     expect(screen.getAllByText("Pablo's laptop").length).toBeGreaterThan(0);
-    expect(screen.getByText("Desk PC")).toBeTruthy();
+    expect(screen.getAllByText("Desk PC").length).toBeGreaterThan(0);
     expect(screen.getByText("in Documents")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Pause Biology" }));
@@ -190,9 +192,9 @@ describe("Devices page", () => {
     ] };
     render(<DevicesPage />);
     const lanes = screen.getByLabelText("Still to sync");
-    expect(within(lanes).getByText("Spectra's edits to 2 files on the way to this computer")).toBeTruthy();
-    expect(within(lanes).getByText("Edits to 1 file on the way to Spectra")).toBeTruthy();
-    expect(within(lanes).getByText("1 file edited in both places, open in Spectra to combine")).toBeTruthy();
+    expect(within(lanes).getByLabelText("2 files on the way to this computer")).toBeTruthy();
+    expect(within(lanes).getByLabelText("1 file on the way to Spectra")).toBeTruthy();
+    expect(within(lanes).getByLabelText("1 file in both places, open in Spectra to combine")).toBeTruthy();
   });
 
   it("keeps the page when the backlog can't be read", () => {
@@ -244,7 +246,9 @@ describe("Devices page", () => {
   it("offers Try again on this computer when Bridge is unreachable: it looks again, then reconnects", async () => {
     h.local = { ...bridge(true), reachability: "not-running", status: status({ paired: false }), discovery: { kind: "not-running" } };
     render(<DevicesPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    // One on the card that needs it, one on this computer's own row.
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Try again" }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
     await waitFor(() => expect(h.local.refresh).toHaveBeenCalled());
     expect(await screen.findByText("Connecting this computer.")).toBeTruthy();
   });
@@ -281,6 +285,7 @@ describe("Devices page", () => {
   });
 
   it("removes this device: Spectra forgets it and Bridge unpairs", async () => {
+    window.history.replaceState(null, "", "/devices?tab=settings");
     render(<DevicesPage />);
     fireEvent.click(screen.getByRole("button", { name: "Remove this device" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -296,6 +301,7 @@ describe("Devices page", () => {
     h.revokeDevice.mockReturnValue(stage === "revoke" ? pending : Promise.resolve());
     h.unpairBridge.mockReturnValue(stage === "unpair" ? pending : Promise.resolve());
     const local = h.local;
+    window.history.replaceState(null, "", "/devices?tab=settings");
     const view = render(<DevicesPage />);
     fireEvent.click(screen.getByRole("button", { name: "Remove this device" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -312,6 +318,7 @@ describe("Devices page", () => {
   it.each([false, true])("finishes a pending native-write choice only for its original account (changed: %s)", async (changed) => {
     let finish!: () => void;
     h.overrideAccount.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
+    window.history.replaceState(null, "", "/devices?tab=settings");
     const view = render(<DevicesPage />);
     fireEvent.click(screen.getByRole("radio", { name: /^Always/ }));
     const dialog = await screen.findByRole("alertdialog");
@@ -324,6 +331,7 @@ describe("Devices page", () => {
   });
 
   it("shows native writes for the account, Never by default", () => {
+    window.history.replaceState(null, "", "/devices?tab=settings");
     render(<DevicesPage />);
     expect(screen.getByText("Applies to every device.", { exact: false })).toBeTruthy();
     expect(screen.getByText("Desktop files stay as they are. Changes stay in Spectra.")).toBeTruthy();

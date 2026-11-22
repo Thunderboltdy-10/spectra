@@ -23,15 +23,15 @@ export function NewFilesChoice({
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h2 id="new-files" className="device-slip-heading">
-            New files sync both ways
+            New files come in by themselves
           </h2>
           <p className="device-slip-about">
             {on
-              ? "A file or folder added to a synced folder comes into Spectra by itself, and moving or renaming one on either side does the same on the other. A folder's Details can set it differently."
-              : "New files in a synced folder wait for you to pick them with Add files, so you choose each one. Moves and renames stay on their own side. A folder's Details can set it differently."}
+              ? "A file or folder added to a synced folder shows up in Spectra on its own. A folder's Details can set it differently."
+              : "A file added to a synced folder waits in Needs you until you bring it in, so you choose each one."}
           </p>
         </div>
-        <Switch aria-label="New files sync both ways" checked={on} disabled={disabled} onCheckedChange={onChange} />
+        <Switch aria-label="New files come in by themselves" checked={on} disabled={disabled} onCheckedChange={onChange} />
       </div>
     </section>
   );
@@ -39,7 +39,7 @@ export function NewFilesChoice({
 
 type EffectivePolicy = NonNullable<FunctionReturnType<typeof api.syncPolicy.effective>>;
 
-/** The account policy with the new-files choice applied, everything else kept. */
+/** The account policy with the new-files choice applied, everything else (moves and renames too) kept. */
 export function newFilesPolicy(policy: EffectivePolicy, on: boolean) {
   return {
     preset: policy.preset,
@@ -51,6 +51,6 @@ export function newFilesPolicy(policy: EffectivePolicy, on: boolean) {
     protectedOriginal: policy.protectedOriginal,
     ...(policy.localMirrorGrantId ? { localMirrorGrantId: policy.localMirrorGrantId } : {}),
     discovery: on ? ("auto" as const) : ("explicit" as const),
-    structure: on ? ("mirror-both" as const) : ("independent" as const),
+    structure: policy.structure,
   };
 }

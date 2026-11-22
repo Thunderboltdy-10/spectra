@@ -37,6 +37,20 @@ pub struct LocalMountStatus {
     pub paused: bool,
     /// When this folder last finished a sync pass, in Unix milliseconds.
     pub last_sync_at: Option<u64>,
+    /// Files the folder holds that Spectra leaves out, each with why. Absent
+    /// on older Bridges, so it reads as none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_included: Vec<NotIncludedFile>,
+}
+
+/// A file a synced folder holds that stays on this computer only.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotIncludedFile {
+    /// Its path inside the folder, with forward slashes.
+    pub path: String,
+    /// too-large, excluded, ignored, waiting or unsupported.
+    pub reason: String,
 }
 
 /// A file Office holds open in a selected folder right now.
@@ -95,6 +109,12 @@ pub struct SyncLogEntry {
     /// How many more times the same line happened in a row.
     #[serde(default)]
     pub repeats: u32,
+    /// The folder or file selection it happened in, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<String>,
+    /// The file inside that selection, with forward slashes, when it was one file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

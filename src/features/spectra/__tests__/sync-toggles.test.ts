@@ -291,7 +291,7 @@ describe("sync toggles (P1.I4)", () => {
   it("exits Disconnecting without waiting on a hung Bridge refresh", () => {
     const disconnect = settings.slice(
       settings.indexOf("async function confirmAction"),
-      settings.indexOf("const connecting ="),
+      settings.indexOf("} finally {", settings.indexOf("async function confirmAction")),
     );
     expect(disconnect).toContain("forgetSession");
     expect(disconnect).toContain("void local.refresh()");

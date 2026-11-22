@@ -41,6 +41,7 @@ function mount(overrides: Partial<BridgeStatus["mounts"][number]> = {}) {
     doubleSyncRisk: false,
     friendlyPath: "Documents › Biology",
     paused: false,
+    notIncluded: [],
     lastSyncAt: NOW - 60_000,
     ...overrides,
   };

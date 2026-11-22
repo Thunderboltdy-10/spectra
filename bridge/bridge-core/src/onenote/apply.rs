@@ -279,11 +279,10 @@ fn object_ids(page: &Element) -> Result<HashMap<String, String>, OneNoteError> {
     let mut ids = HashMap::new();
     let mut collision = false;
     page.walk(&mut |element| {
-        if let Some(id) = element.attr("objectID") {
-            if let Some(previous) = ids.insert(xml::opaque_id(id), id.to_owned()) {
+        if let Some(id) = element.attr("objectID")
+            && let Some(previous) = ids.insert(xml::opaque_id(id), id.to_owned()) {
                 collision |= previous != id;
             }
-        }
     });
     if collision {
         return Err(OneNoteError::Refused("two OneNote objects share a key".into()));

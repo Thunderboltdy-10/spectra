@@ -142,6 +142,15 @@ pub trait LocalBridgeControl: Send + Sync {
     async fn open_onenote_page(&self, _grant_id: &str, _relative_path: &str, _page_key: &str) -> Result<(), String> {
         Err("Update Spectra for desktop to open this OneNote page.".into())
     }
+    /// The Word, PowerPoint and Excel files opened lately here, as
+    /// `{ files: [...] }`. Each names its file by an opaque handle.
+    async fn office_recent(&self) -> Result<serde_json::Value, String> {
+        Ok(serde_json::json!({ "files": [] }))
+    }
+    /// Syncs one of those files, as choosing it in Add files would; its grant id.
+    async fn office_add(&self, _handle: &str) -> Result<Option<String>, String> {
+        Err("Update Spectra for desktop to add recent Office files.".into())
+    }
 }
 
 impl ServerState {
@@ -531,6 +540,8 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/v1/logs/open", post(open_logs))
         .route("/v1/file/open", post(open_file))
         .route("/v1/file/reveal", post(reveal_file))
+        .route("/v1/office/recent", post(office_recent))
+        .route("/v1/office/add", post(office_add))
         .route("/v1/onenote/notebooks", post(onenote_notebooks))
         .route("/v1/onenote/select", post(select_onenote))
         .route("/v1/onenote/open-link", post(open_notebook_link))
@@ -844,6 +855,31 @@ async fn onenote_notebooks(State(state): State<Arc<ServerState>>, Json(input): J
     match state.control() {
         Some(control) => match control.onenote_notebooks(input.start).await {
             Ok(list) => Json(list).into_response(),
+            Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+        },
+        None => controls_not_ready(),
+    }
+}
+
+async fn office_recent(State(state): State<Arc<ServerState>>) -> Response {
+    match state.control() {
+        Some(control) => match control.office_recent().await {
+            Ok(list) => Json(list).into_response(),
+            Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+        },
+        None => controls_not_ready(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct OfficeHandle {
+    handle: String,
+}
+
+async fn office_add(State(state): State<Arc<ServerState>>, Json(input): Json<OfficeHandle>) -> Response {
+    match state.control() {
+        Some(control) => match control.office_add(&input.handle).await {
+            Ok(grant_id) => Json(serde_json::json!({ "grantId": grant_id })).into_response(),
             Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
         },
         None => controls_not_ready(),
@@ -1361,6 +1397,7 @@ mod tests {
                     synced: 3,
                     total: 3,
                     double_sync_risk: false,
+                    not_included: Vec::new(),
                     paused: false,
                     last_sync_at: Some(41),
                 }],
@@ -1631,6 +1668,8 @@ mod tests {
         for path in [
             "/v1/mount/select",
             "/v1/files/select",
+            "/v1/office/recent",
+            "/v1/office/add",
             "/v1/sync/pause",
             "/v1/logs/open",
             "/v1/file/open",

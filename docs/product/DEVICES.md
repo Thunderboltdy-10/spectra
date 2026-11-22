@@ -56,7 +56,7 @@ code path.
 ## Synced folders
 
 - **New files.** Files added later to a synced folder come into Spectra by themselves unless the person says
-  otherwise. The account's choice is **New files sync both ways** on the Devices page. Each folder's **Details** can
+  otherwise. The account's choice is **New files come in by themselves** in the hub's Settings. Each folder's **Details** can
   set it differently ("Set for this folder only") or follow the account again. This is a `mount`-scope sync policy
   (`syncPolicy.setFolderNewFiles`); with no choice made anywhere, discovery is ungated.
 - **Picking a file inside a synced folder** (Add files) brings that one file in without changing the folder:
@@ -70,14 +70,31 @@ code path.
 
 ## The Devices page
 
-- **This computer.** Its name, state (connected, paused, out of date, problem) and the Spectra for desktop version.
-  Its folders, with Add folder, Add files, Retry, Pause, Remove and Details.
-- **Other devices.** The person's other computers, when each was last seen, and their folders (changed on that
-  computer).
-- **New files sync both ways** and **Native writes** (always, ask first, never) for the account.
-- **Health.** The last sync and any problem in plain words with a fix. Show logs opens the log on that computer.
-- **Updates.** Check for updates; Update now when one is ready.
-- **Remove this device.** Unpairs it and stops syncing. Files on the computer stay.
+A hub with five tabs (`?tab=`), kept in the URL so links can open any of them (`?folder=`, `?filter=`,
+`?group=workspace` focus a part). Design and reasoning: [docs/devices/PLAN.md](../devices/PLAN.md).
+
+- **Overview.** The band: each computer as a node joined to Spectra by a pipe whose flow shows what moves each way,
+  pausing, going offline or straining on a problem, and one sentence that says how things are. Without Spectra for
+  desktop it is the setup: download, "I already have it", and the steps. Below it: **Needs you** (at most three cards,
+  each with the button that fixes it), the computers with their folders (brief lane marks: arrows each way, both
+  ways, couldn't sync), and the recent sync activity, collapsed by default.
+- **Activity.** The queue as four columns: Needs you, Up next (each row says why it waits: offline, paused, the
+  computer is off, open in Word), Now (spinning, with progress) and Done (today; routine checks hidden unless asked).
+  Rows travel between columns as their state changes.
+- **Files.** Every synced folder and file, by computer or by workspace ("Not in a workspace yet" first). Each row
+  says where it is in Spectra (a link into the Library), and has Open in Library, Put in…, Sync now, Pause, Details
+  (with the files left out and why: over 100 MB, left out in Settings, Not now, waiting, a name or type that can't
+  sync) and Stop syncing. Add a folder and Add files are here.
+- **Office.** Word, PowerPoint and Excel's recent files on this computer, newest first, each marked open or online
+  only, with Add (or In Spectra once synced); and OneNote's notebooks. Paths stay on the computer: the page gets a
+  name, a plain place and a handle (`/v1/office/recent`, `/v1/office/add`; older Bridges list nothing and say to
+  update).
+- **Settings.** Native writes (always, ask first, never), New files come in by themselves, how moves and renames
+  follow (each side on its own, mirrored, or ask), kinds of file to leave out (videos, archives, installers), where
+  work is kept, the AI subscription, and the computers: update, show logs, remove (unpairs it; files on the computer
+  stay).
+
+The Library's sync strip opens Activity, or Files on the folder that needs attention.
 
 Each artifact linked to a desktop file shows its own state in its status control (see
 [EDITORS.md](../design/EDITORS.md#the-status-control)).

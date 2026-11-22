@@ -18,13 +18,19 @@ export function LibrarySyncStrip() {
   if (folders.length === 0) return null;
 
   let line: string | null = null;
+  // Where the strip leads in the Devices hub: the folder that needs you, or the live queue.
+  let href = `${DEVICES_HREF}?tab=activity`;
   let progress: { synced: number; total: number } | null = null;
   if (!status.paired || reachability !== "connected") {
     line = `${folders[0].name}${folders.length > 1 ? ` and ${folders.length - 1} more` : ""} can't sync until Bridge is connected.`;
+    href = DEVICES_HREF;
   } else {
     const problem = folders.find((folder) => folder.tone === "attention");
     const busy = folders.filter((folder) => folder.tone === "busy");
-    if (problem) line = `${problem.name}: ${problem.detail ?? problem.label}`;
+    if (problem) {
+      line = `${problem.name}: ${problem.detail ?? problem.label}`;
+      href = `${DEVICES_HREF}?tab=files&folder=${encodeURIComponent(problem.id)}`;
+    }
     else if (busy.length) {
       const synced = busy.reduce((sum, folder) => sum + (folder.progress?.synced ?? 0), 0);
       const total = busy.reduce((sum, folder) => sum + (folder.progress?.total ?? 0), 0);
@@ -36,7 +42,7 @@ export function LibrarySyncStrip() {
   if (!line) return null;
   return (
     <Link
-      href={DEVICES_HREF}
+      href={href}
       className="relative mb-2 flex h-8 shrink-0 items-center gap-2 overflow-hidden rounded-control border border-[var(--border-subtle)] px-3 text-caption text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
     >
       <Icon name="syncing" size={13} />

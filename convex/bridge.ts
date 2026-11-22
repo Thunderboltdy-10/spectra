@@ -271,6 +271,81 @@ export const syncBacklog = query({ args: {}, handler: async (ctx) => {
 } });
 
 /**
+ * The Devices hub's cloud side in one read: where each synced folder or file
+ * stands in the Library (and the workspace it is in, if any), new files
+ * waiting to be brought in, grouped by folder, and moves made in Spectra
+ * waiting for a yes before the computer does the same. Bounded: 100 folders,
+ * 50 waiting files per folder, 25 moves.
+ */
+export const hub = query({ args: {}, handler: async (ctx) => {
+  const actor = await getOptionalAuthenticatedActor(ctx);
+  if (!actor) return null;
+  const mounts = await ctx.db.query("bridgeMounts")
+    .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active"))
+    .take(100);
+  const workspaceTitles = new Map<string, { title: string; color?: string } | null>();
+  const workspaceOf = async (id: Id<"spectraWorkspaces"> | undefined) => {
+    if (!id) return null;
+    const key = String(id);
+    if (!workspaceTitles.has(key)) {
+      const workspace = await ctx.db.get(id);
+      workspaceTitles.set(key, workspace ? { title: workspace.title, color: workspace.color } : null);
+    }
+    return workspaceTitles.get(key) ?? null;
+  };
+  const places = [];
+  const discovery = [];
+  for (const mount of mounts) {
+    let node: Doc<"orgNodes"> | null = null;
+    if (!mount.selectedFile && mount.rootOrgNodeId) node = await ctx.db.get(mount.rootOrgNodeId);
+    else if (mount.selectedFile) {
+      const replica = await ctx.db.query("workReplicas")
+        .withIndex("by_device_mount_path", (q) => q.eq("deviceId", mount.deviceId).eq("mountId", mount._id).eq("relativePath", mount.selectedFile!))
+        .first();
+      node = replica ? await findPrimaryNode(ctx, actor.accountId, "work", String(replica.workId)) : null;
+    }
+    if (node && node.deletedAt === undefined) {
+      const parent = node.parentId ? await ctx.db.get(node.parentId) : null;
+      places.push({
+        grantId: mount.grantId,
+        nodeId: node._id,
+        name: node.name,
+        parentId: node.parentId,
+        parentName: parent && parent.deletedAt === undefined ? parent.name : null,
+        workspace: await workspaceOf(node.workspaceContextId),
+      });
+    }
+    const pending = await ctx.db.query("syncDiscoveryRequests")
+      .withIndex("by_mount_state", (q) => q.eq("mountId", mount._id).eq("state", "pending"))
+      .take(50);
+    if (pending.length)
+      discovery.push({
+        grantId: mount.grantId,
+        label: mount.rootLabel,
+        count: pending.length,
+        requestIds: pending.map((request) => request._id),
+        sample: pending.slice(0, 4).map((request) => request.relativePath.split("/").pop() || request.relativePath),
+      });
+  }
+  const grantOfMount = new Map(mounts.map((mount) => [String(mount._id), mount.grantId]));
+  const moves = await ctx.db.query("bridgeFsRequests")
+    .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "approval-required"))
+    .take(25);
+  return {
+    places,
+    discovery,
+    moves: moves.map((request) => ({
+      id: request._id,
+      grantId: grantOfMount.get(String(request.mountId)) ?? null,
+      kind: request.kind,
+      source: request.sourceRelativePath,
+      target: request.targetRelativePath ?? null,
+      at: request.createdAt,
+    })),
+  };
+} });
+
+/**
  * Where files from this account's computers stand in the Library. An empty
  * path asks for the synced folder itself. A file still arriving has no answer
  * yet, so it reads as null.

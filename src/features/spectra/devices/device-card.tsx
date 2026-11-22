@@ -1,8 +1,7 @@
 "use client";
 
 import { Fragment, useRef, useState, type CSSProperties } from "react";
-import { useMutation } from "convex/react";
-import type { Id } from "../../../../convex/_generated/dataModel";
+import Link from "next/link";
 import { Icon, type IconName } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -17,7 +16,8 @@ import { useLifeArrival, useLifeDeparture, useLifeJoin } from "../life/use-life"
 import type { LocalDeviceRequest } from "./actions";
 import { timeAgo, type DeviceTone, type DeviceView, type FolderView } from "./devices-model";
 import { EMPTY_BACKLOG, files as fileCount, type FolderBacklog, type SyncBacklog } from "./sync-backlog";
-import { bridgeVersionOlder, type BridgeSyncLogEntry } from "../bridge/client";
+import { bridgeVersionOlder } from "../bridge/client";
+import { FOLDER_INKS, type HubPlace } from "./hub-model";
 
 export const TONE_GLYPH: Record<DeviceTone, IconName> = {
   ok: "done",
@@ -27,15 +27,14 @@ export const TONE_GLYPH: Record<DeviceTone, IconName> = {
   offline: "offline",
 };
 
-/** The folders on a computer take the desk's inks in turn, so each reads as its own. */
-const FOLDER_INKS = ["--ink-blue", "--ink-green", "--ink-orange", "--ink-violet", "--ink-red", "--ink-yellow"];
 const DEVICE_FIGURE = { bars: "[data-device-name], [data-device-meta]" };
 
 /*
- * One computer, whole (DEVICES.md): its name and whether it is connected, the
- * folders it keeps in sync as folders on the page, the Office files open
- * there, and at its foot its health, its Bridge and removing it. Folder
- * actions run on this computer only; for another computer the card says so.
+ * One computer on the hub's Overview: its name and whether it is connected,
+ * the folders and files it keeps in sync as folders on the page (each saying
+ * where it is in Spectra), and at its foot its health and its update. What is
+ * on its way lives on the bridge band and in Activity; removing it and its
+ * log live in Settings. Folder actions run on this computer only.
  */
 export function DeviceCard({
   device,
@@ -44,12 +43,12 @@ export function DeviceCard({
   fresh,
   lifeKey,
   onAction,
-  onRemove,
   onReconnect,
   downloadUrl,
   backlog,
   latestVersion,
   updateMessage,
+  places,
 }: {
   device: DeviceView;
   now: number;
@@ -58,7 +57,6 @@ export function DeviceCard({
   fresh: boolean;
   lifeKey: string;
   onAction: (request: LocalDeviceRequest) => void;
-  onRemove: () => void;
   /** Look for this computer's Bridge again and rejoin it; offered while it isn't connected. */
   onReconnect?: () => void;
   /** Where to get Bridge, offered while this computer's Bridge is not running. */
@@ -69,6 +67,8 @@ export function DeviceCard({
   latestVersion?: string | null;
   /** What pressing Check for update said, shown beside the button. */
   updateMessage?: string;
+  /** Where each folder or file stands in the Library, by its grant. */
+  places?: ReadonlyMap<string, HubPlace>;
 }) {
   const ref = useRef<HTMLElement>(null);
   const [browsing, setBrowsing] = useState<string | null>(null);
@@ -90,6 +90,7 @@ export function DeviceCard({
     <article
       ref={ref}
       data-device-row={device.isThisComputer ? "this" : "other"}
+      data-device-key={device.isThisComputer ? "this" : (device.id ?? device.name)}
       data-tone={device.tone}
       aria-labelledby={`device-${lifeKey}`}
       className="device-card"
@@ -121,6 +122,7 @@ export function DeviceCard({
                 onBrowse={() => setBrowsing((current) => (current === folder.id ? null : folder.id))}
                 backlog={backlog?.byFolder.get(folder.id) ?? EMPTY_BACKLOG}
                 computer={device.isThisComputer ? "this computer" : device.name}
+                place={places?.get(folder.id)}
               />
               {browsing === folder.id && folder.rootNodeId && folder.kind !== "file" ? (
                 <DeviceFolderBrowser
@@ -164,7 +166,7 @@ export function DeviceCard({
         {!device.folders.length && !local ? <p className="device-card-quiet">No files or folders yet.</p> : null}
         {!device.folders.length && local ? (
           <p className="device-card-quiet">
-            Nothing syncs from this computer yet. Folders synced here before come back when you add them again: each file finds the artifact it already has, so nothing comes in twice.
+            Nothing syncs from this computer yet. Add a folder or files: anything synced here before comes back as it was.
           </p>
         ) : null}
         {!local ? (
@@ -173,24 +175,6 @@ export function DeviceCard({
           </p>
         ) : null}
       </section>
-
-      {device.officeFiles.length ? (
-        <section aria-label="Open in Office" className="mt-5">
-          <h4 className="device-card-subhead">Open in Office now</h4>
-          <ul className="space-y-1">
-            {device.officeFiles.map((file) => (
-              <li key={`${file.folder}/${file.name}`} className="flex items-center gap-2 text-caption text-[var(--text-secondary)]">
-                <Icon name="document" size={14} />
-                <span className="min-w-0 flex-1 truncate">{file.name}</span>
-                <span className="shrink-0 truncate text-micro text-[var(--text-tertiary)]">{file.folder}</span>
-              </li>
-            ))}
-          </ul>
-          <p className="device-card-quiet">Spectra syncs them when you save.</p>
-        </section>
-      ) : null}
-
-      {device.isThisComputer && device.syncLog.length ? <SyncActivity entries={device.syncLog} now={now} /> : null}
 
       {older || updateNote ? (
         <p className="device-card-update" role="status" data-problem={manualUpdate || undefined}>
@@ -209,11 +193,6 @@ export function DeviceCard({
           {facts.join(", ")}
           {device.updateRequired ? ". Its Spectra for desktop is out of date." : "."}
         </span>
-        {local ? (
-          <Button variant="ghost" size="sm" disabled={busy === "show_logs"} onClick={() => onAction({ action: "show_logs" })}>
-            Show logs
-          </Button>
-        ) : null}
         {device.isThisComputer && (local || device.updateRequired) ? (
           <Button variant={device.updateRequired ? "primary" : "ghost"} size="sm" disabled={busy === "update"} onClick={() => onAction({ action: "update" })}>
             {busy === "update" ? "Checking…" : device.updateRequired ? "Update" : "Check for update"}
@@ -238,11 +217,6 @@ export function DeviceCard({
               <Icon name="download" size={16} />
               Download Spectra for desktop
             </a>
-          </Button>
-        ) : null}
-        {device.id ? (
-          <Button variant="ghost" size="sm" className="text-[var(--danger)]" onClick={onRemove}>
-            {device.isThisComputer ? "Remove this device" : `Remove ${device.name}`}
           </Button>
         ) : null}
       </footer>
@@ -291,6 +265,7 @@ function FolderTile({
   onBrowse,
   backlog,
   computer,
+  place,
 }: {
   folder: FolderView;
   ink: string;
@@ -302,6 +277,7 @@ function FolderTile({
   backlog: FolderBacklog;
   /** "this computer", or the other computer's name. */
   computer: string;
+  place?: HubPlace;
 }) {
   const act = local && folder.actionable;
   const isFile = folder.kind === "file";
@@ -324,14 +300,14 @@ function FolderTile({
           {folder.detail ? `, ${folder.detail}` : ""}
         </span>
       </span>
-      <FolderTwin folder={folder} />
+      {place ? <PlaceLine place={place} /> : null}
       {progress ? (
         <span className="device-folder-sync">
           <span className="device-folder-progress" role="progressbar" aria-valuemin={0} aria-valuemax={progress.total} aria-valuenow={progress.synced} aria-label={`${progress.synced} of ${progress.total} files`}>
             <span style={{ width: `${percent(progress)}%` }} />
           </span>
           <span className="device-folder-count">
-            {percent(progress)}%, {fileCount(progress.total - progress.synced)} left to bring into Spectra
+            {progress.synced.toLocaleString()} of {progress.total.toLocaleString()}
           </span>
           {act && folder.syncing && !folder.paused ? (
             <button type="button" className="device-folder-cancel" disabled={working} onClick={() => onAction({ action: "pause_folder", grantId: folder.id })}>
@@ -359,8 +335,14 @@ function FolderTile({
           ) : folder.rootNodeId ? (
             <PlaceFolder nodeId={folder.rootNodeId} name={folder.name} />
           ) : null}
-          {act && folder.tone === "attention" ? (
-            <IconButton icon="syncing" label={`Retry ${folder.name}`} size="compact" disabled={working} onClick={() => onAction({ action: "retry_folder", grantId: folder.id })} />
+          {act && !folder.paused ? (
+            <IconButton
+              icon="syncing"
+              label={folder.tone === "attention" ? `Try ${folder.name} again` : `Sync ${folder.name} now`}
+              size="compact"
+              disabled={working}
+              onClick={() => onAction({ action: "retry_folder", grantId: folder.id })}
+            />
           ) : null}
           {act ? (
             <>
@@ -381,68 +363,21 @@ function FolderTile({
   );
 }
 
-/*
- * The same folder on two computers (OneDrive, Dropbox or iCloud keep it on
- * both). Found by its path, it is one folder already; at different paths, a
- * shared name is the hint, and linking makes it one: duplicates brought in
- * from both go to the Trash.
- */
-function FolderTwin({ folder }: { folder: FolderView }) {
-  const link = useMutation(api.bridgeSync.linkSameFolder);
-  const unlink = useMutation(api.bridgeSync.unlinkSameFolder);
-  const [working, setWorking] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const run = async (action: () => Promise<unknown>) => {
-    setWorking(true);
-    setFailed(false);
-    try {
-      await action();
-    } catch {
-      setFailed(true);
-    } finally {
-      setWorking(false);
-    }
-  };
-  if (folder.sameAs)
-    return (
-      <span className="device-folder-twin">
-        The same folder as on {folder.sameAs.computer}, so its files come into Spectra once.
-        {folder.sameAs.byHand && folder.mountId ? (
-          <>
-            {" "}
-            <button type="button" className="device-folder-twin-action" disabled={working} onClick={() => void run(() => unlink({ mountId: folder.mountId as Id<"bridgeMounts"> }))}>
-              Unlink
-            </button>
-          </>
-        ) : null}
-      </span>
-    );
-  if (!folder.alsoOn) return null;
+/** Where it is in Spectra, as a link into the Library. */
+function PlaceLine({ place }: { place: HubPlace }) {
+  const where = place.workspace?.title ?? null;
   return (
-    <span className="device-folder-twin">
-      {folder.alsoOn} also syncs a folder called {folder.name}. If it&apos;s the same folder kept on both by OneDrive, Dropbox or iCloud, link them so its files come into Spectra once.
-      {folder.mountId && folder.alsoOnMountId ? (
-        <>
-          {" "}
-          <button
-            type="button"
-            className="device-folder-twin-action"
-            disabled={working}
-            onClick={() => void run(() => link({ mountId: folder.mountId as Id<"bridgeMounts">, twinMountId: folder.alsoOnMountId as Id<"bridgeMounts"> }))}
-          >
-            {working ? "Linking…" : `Same folder as on ${folder.alsoOn}`}
-          </button>
-        </>
-      ) : null}
-      {failed ? <span className="block text-[var(--text-danger,var(--text-secondary))]">Couldn&apos;t link the folders. Try again.</span> : null}
-    </span>
+    <Link href={`/library?nodeId=${place.nodeId}`} className="device-folder-place" data-unsorted={!where || undefined} title={place.parentName ? `In ${place.parentName}` : undefined}>
+      <Icon name={where ? "layers" : "inbox"} size={12} />
+      <span className="min-w-0 truncate">{where ? `In ${where}` : "Not in a workspace yet"}</span>
+    </Link>
   );
 }
 
 /*
- * What is still on its way, each way, said as two lanes with arrows: down to
- * the computer, up to Spectra, and what needs a person (changed on both
- * sides, or a write that failed). Nothing waiting: one quiet line saying so.
+ * What is still on its way, as small marks: arrows each way, both-ways for
+ * edits made in both places, a warning for what couldn't sync. The names are
+ * in the tooltip; the queue in Activity has the rest.
  */
 function SyncLanes({ backlog, computer, single }: { backlog: FolderBacklog; computer: string; single: boolean }) {
   const down = backlog.toComputer.length;
@@ -452,82 +387,18 @@ function SyncLanes({ backlog, computer, single }: { backlog: FolderBacklog; comp
   const names = (list: FolderBacklog[keyof FolderBacklog]) =>
     list.slice(0, 6).map((file) => file.path.split("/").pop() || file.path).join(", ") + (list.length > 6 ? ", and more" : "");
   if (!down && !up && !both && !failed) return null;
-  return (
-    <span className="device-folder-lanes" aria-label="Still to sync">
-      {down ? (
-        <span className="device-folder-lane" data-way="down" title={`${names(backlog.toComputer)}. Saved here once ${computer} is on and the file isn't open in Office.`}>
-          <Icon name="arrowDown" size={12} />
-          <span className="min-w-0 truncate">{single ? "Spectra's edits" : `Spectra's edits to ${fileCount(down)}`} on the way to {computer}</span>
-        </span>
-      ) : null}
-      {up ? (
-        <span className="device-folder-lane" data-way="up" title={`${names(backlog.toSpectra)}. Spectra takes in the saved file within a minute, or when it's next opened there.`}>
-          <Icon name="arrowUp" size={12} />
-          <span className="min-w-0 truncate">{single ? "Edits made here" : `Edits to ${fileCount(up)}`} on the way to Spectra</span>
-        </span>
-      ) : null}
-      {both ? (
-        <span
-          className="device-folder-lane"
-          data-way="both"
-          title={`${names(backlog.conflict)}. Edited here and in Spectra since they last matched. Nothing is lost: open ${single ? "it" : "each"} in Spectra to keep both sets of changes.`}
-        >
-          <Icon name="info" size={12} />
-          <span className="min-w-0 truncate">
-            {single ? "Edited in both places" : `${fileCount(both)} edited in both places`}, open in Spectra to combine
-          </span>
-        </span>
-      ) : null}
-      {failed ? (
-        <span className="device-folder-lane" data-way="stuck" title={names(backlog.problem)}>
-          <Icon name="problem" size={12} />
-          <span className="min-w-0 truncate">{single ? "Couldn't sync" : `${fileCount(failed)} couldn't sync`}, retry the folder</span>
-        </span>
-      ) : null}
+  const chip = (way: string, icon: IconName, count: number, label: string, list: FolderBacklog[keyof FolderBacklog]) => (
+    <span className="device-folder-lane" data-way={way} title={single ? label : `${label}: ${names(list)}`} aria-label={label}>
+      <Icon name={icon} size={12} />
+      {single ? null : <span>{count}</span>}
     </span>
   );
-}
-
-const ACTIVITY_GLYPH: Record<string, IconName> = {
-  scan: "done",
-  toSpectra: "arrowUp",
-  fromSpectra: "arrowDown",
-  conflict: "info",
-  error: "problem",
-};
-const ACTIVITY_SHOWN = 6;
-
-/*
- * What Bridge did lately on this computer, kept on the computer itself (the
- * tray's Show sync log opens the same record as a file). A quiet folder's
- * repeated checks are one line saying how often they happened.
- */
-function SyncActivity({ entries, now }: { entries: BridgeSyncLogEntry[]; now: number }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? entries : entries.slice(0, ACTIVITY_SHOWN);
   return (
-    <section aria-label="Sync activity" className="device-activity">
-      <h4 className="device-card-subhead">Sync activity</h4>
-      <ol className="device-activity-list">
-        {shown.map((entry, index) => (
-          <li key={`${entry.at}:${index}`} className="device-activity-row" data-kind={entry.kind}>
-            <Icon name={ACTIVITY_GLYPH[entry.kind] ?? "syncing"} size={13} />
-            <span className="device-activity-folder">{entry.folder}</span>
-            <span className="device-activity-detail">
-              {entry.detail}
-              {entry.repeats ? <span className="device-activity-repeats"> ({entry.repeats + 1} times)</span> : null}
-            </span>
-            <time className="device-activity-when" dateTime={new Date(entry.at).toISOString()} title={new Date(entry.at).toLocaleString()}>
-              {timeAgo(entry.at, now)}
-            </time>
-          </li>
-        ))}
-      </ol>
-      {entries.length > ACTIVITY_SHOWN ? (
-        <button type="button" className="device-folder-browse" aria-expanded={all} onClick={() => setAll((value) => !value)}>
-          {all ? "Show less" : `Show all ${entries.length}`}
-        </button>
-      ) : null}
-    </section>
+    <span className="device-folder-lanes" aria-label="Still to sync">
+      {up ? chip("up", "arrowUp", up, `${single ? "Edits" : fileCount(up)} on the way to Spectra`, backlog.toSpectra) : null}
+      {down ? chip("down", "arrowDown", down, `${single ? "Spectra's edits" : fileCount(down)} on the way to ${computer}`, backlog.toComputer) : null}
+      {both ? chip("both", "compare", both, `${single ? "Edited" : fileCount(both)} in both places, open in Spectra to combine`, backlog.conflict) : null}
+      {failed ? chip("stuck", "problem", failed, single ? "Couldn't sync" : `${fileCount(failed)} couldn't sync`, backlog.problem) : null}
+    </span>
   );
 }

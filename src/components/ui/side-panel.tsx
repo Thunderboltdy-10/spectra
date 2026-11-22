@@ -100,7 +100,16 @@ export function PanelHeader({
   );
 }
 
-export type PanelTab = { id: string; label: string; icon: IconName; count?: number };
+export type PanelTab = {
+  id: string;
+  label: string;
+  icon: IconName;
+  count?: number;
+  /** Its glyph moves while the section has something going on (syncing turns). */
+  busy?: boolean;
+  /** The count asks for attention rather than just counting. */
+  alert?: boolean;
+};
 
 /**
  * A panel's or a page's tabs. With room each shows its name; in a narrow
@@ -170,9 +179,21 @@ export function PanelTabs({
                 : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
             )}
           >
-            <Icon name={tab.icon} size={16} />
+            <Icon name={tab.icon} size={16} animate={tab.busy} />
             <span className={cn(selected ? "inline" : "hidden @min-[420px]/tabs:inline")}>{tab.label}</span>
-            {tab.count ? <span className="text-micro text-[var(--text-tertiary)]">{tab.count}</span> : null}
+            {tab.count ? (
+              <span
+                data-alert={tab.alert || undefined}
+                className={cn(
+                  "text-micro tabular-nums",
+                  tab.alert
+                    ? "inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--warning)] px-1 font-semibold text-[var(--text-on-accent,#fff)]"
+                    : "text-[var(--text-tertiary)]",
+                )}
+              >
+                {tab.count}
+              </span>
+            ) : null}
           </button>
           </Tooltip>
         );

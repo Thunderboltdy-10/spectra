@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use super::apply::{apply, parse_change_set, ApplyOutcome, ApplyTarget, Guard, StepJournal, StepSpec};
 use super::ink_cache::InkCache;
 use super::xml::{self, Element, Node};
-use super::hierarchy::{ole_date, Hierarchy, PageNode};
+use super::hierarchy::{ole_date, page_title, Hierarchy, PageNode};
 use super::package::{build_family_package, export_page_cached, BlobCache, ExportedPage, FamilyPackage};
 use super::{OneNoteApi, OneNoteError, PageInfo, Scope};
 
@@ -240,7 +240,7 @@ impl Exporter {
 pub enum WriteOutcome {
     /// Applied (or partly applied when OneNote changed a page between steps);
     /// the package is what OneNote holds now.
-    Verified { package: FamilyPackage, resource_id: String },
+    Verified { package: FamilyPackage, resource_id: String, title: String },
     /// The family changed in OneNote since Spectra read it; nothing was
     /// applied. The package is the family now.
     Stale { package: FamilyPackage },
@@ -337,7 +337,11 @@ pub fn apply_write(
     if outcome == ApplyOutcome::ChangedBetweenSteps {
         return Ok(WriteOutcome::Stale { package });
     }
-    Ok(WriteOutcome::Verified { package, resource_id: now.resource_id.clone() })
+    Ok(WriteOutcome::Verified {
+        package,
+        resource_id: now.resource_id.clone(),
+        title: page_title(&now.pages[0]),
+    })
 }
 
 /// Renames a family: its root page's title. OneNote names the page after it.
@@ -559,9 +563,10 @@ mod tests {
         let base = exporter.export(&fake, family).unwrap().revision;
         let mut steps = StoredSteps::default();
         let outcome = apply_write(&fake, &mut exporter, "{NB}", "k", family, &base, &change_set(&base, "Renamed"), Guard::Off, &mut steps).unwrap();
-        let WriteOutcome::Verified { package, resource_id: id } = outcome else { panic!("not verified") };
+        let WriteOutcome::Verified { package, resource_id: id, title } = outcome else { panic!("not verified") };
         assert_ne!(package.revision, base);
         assert_eq!(id, family.resource_id);
+        assert_eq!(title, "Quadratics");
         assert!(fake.state.lock().unwrap().pages["{P2}"].contains(r#"name="Renamed""#));
         // Resumed after a crash: no step runs twice.
         let updates = fake.state.lock().unwrap().calls.iter().filter(|call| *call == "update").count();

@@ -68,7 +68,7 @@ function pastMonths(tasks: readonly PastTask[], now: number) {
 }
 
 /** A class's tasks from School, split into what is still to do and what is past by month. */
-export function useClassTasks(providerClassId: string | null, now: number) {
+export function useClassTasks(providerClassId: string | null, _now: number) {
   const school = useQuery(api.school.tasks, useAuthedArgs(providerClassId ? { view: "all" as const, providerClassId } : "skip"));
   const split_ = useMemo(() => split(school?.tasks ?? []), [school]);
   return { loading: Boolean(providerClassId) && school === undefined, ...split_ };

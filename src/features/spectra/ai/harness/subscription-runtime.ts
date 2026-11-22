@@ -6,6 +6,7 @@ import { localBridgeRelay } from "@/lib/local-bridge-relay";
 import type { SpectraReasoningProfile } from "../model-config";
 import { getSpectraReasoningProfile, getSpectraModelId } from "../model-config";
 import type { ModelCaller } from "./loop";
+import type { SubscriptionUsage, SubscriptionWindow } from "../use-agent-runtime";
 import { jsonSize, traceEvent, traceRaw } from "./run-trace";
 import {
   ProviderUnavailableError,
@@ -55,6 +56,7 @@ export type RuntimeProviderStatus = {
   state: "ready" | "signed-out" | "not-installed" | "no-bridge" | "error";
   account?: string;
   plan?: string;
+  usage?: SubscriptionUsage;
   models: Array<{ id: string; label: string }>;
 };
 
@@ -969,7 +971,7 @@ function claudeEffort(profile: SpectraReasoningProfile) {
  * refuses anything else; `args` is kept only for Bridges older than that rule.
  */
 type ClaudeIntent = { mode: "prompt"; model: string; tools?: boolean; effort?: string } | { mode: "auth-status" };
-type RelayStart = { args: string[]; system?: string; mcp?: boolean; claude?: ClaudeIntent; setup?: RuntimeSetupAction };
+type RelayStart = { args: string[]; system?: string; mcp?: boolean; claude?: ClaudeIntent | { mode: "usage" }; setup?: RuntimeSetupAction };
 
 function claudeStart(intent: ClaudeIntent, system?: string): RelayStart {
   if (intent.mode === "auth-status") return { args: ["auth", "status"], claude: intent };
@@ -1218,10 +1220,10 @@ function statusFromError(error: unknown): RuntimeProviderStatus {
   return { state: "error", models: [] };
 }
 
-function withinStatusTime<T>(work: Promise<T>) {
+function withinStatusTime<T>(work: Promise<T>, timeout = STATUS_TIMEOUT_MS) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("Took too long.")), STATUS_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error("Took too long.")), timeout);
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
@@ -1250,13 +1252,32 @@ export function newestInEachFamily<T extends { id: string }>(models: readonly T[
   return models.filter((model) => shown.has(model));
 }
 
-async function codexStatus(accountId: string | undefined): Promise<RuntimeProviderStatus> {
+function usageWindow(used: unknown, resetMs: number): SubscriptionWindow | undefined {
+  if (typeof used !== "number" || !Number.isFinite(used) || used < 0) return;
+  return { usedPercent: Math.min(used, 100), ...(Number.isFinite(resetMs) && resetMs > 0 ? { resetsAt: resetMs } : {}) };
+}
+
+function codexSubscriptionUsage(result: Record<string, unknown>): SubscriptionUsage {
+  type Window = { usedPercent?: number; windowDurationMins?: number; resetsAt?: number };
+  const limits = result.rateLimits as { primary?: Window; secondary?: Window } | null | undefined;
+  const usage: SubscriptionUsage = {};
+  for (const window of [limits?.primary, limits?.secondary]) {
+    if (!window) continue;
+    const value = usageWindow(window.usedPercent, (window.resetsAt ?? 0) * 1000);
+    if (value && window.windowDurationMins === 300) usage.fiveHour = value;
+    if (value && window.windowDurationMins === 10_080) usage.weekly = value;
+  }
+  return usage;
+}
+
+async function codexStatus(accountId: string | undefined, includeUsage: boolean): Promise<RuntimeProviderStatus> {
   const relay = new RelaySocket("codex", { args: ["app-server"] }, accountId);
   const waiting = new Map<number, Deferred<Record<string, unknown>>>();
   let nextId = 1;
   relay.onFrame = (frame) => {
     const entry = waiting.get(frame.id as number);
     if (!entry) return;
+    waiting.delete(frame.id as number);
     if (frame.error) entry.reject(new Error("Codex refused."));
     else entry.resolve((frame.result ?? {}) as Record<string, unknown>);
   };
@@ -1279,6 +1300,7 @@ async function codexStatus(accountId: string | undefined): Promise<RuntimeProvid
         const read = await request("account/read", { refreshToken: false });
         const account = read.account as { email?: string; planType?: string } | null | undefined;
         if (!account) return { state: "signed-out", models: [] };
+        const usage = includeUsage ? withinStatusTime(request("account/rateLimits/read", {}), 5000).then(codexSubscriptionUsage, () => undefined) : undefined;
         const rows: Array<{ id?: string; model?: string; displayName?: string; hidden?: boolean }> = [];
         let cursor: unknown;
         // The list comes in pages; a model on a later one is still theirs to pick.
@@ -1295,7 +1317,7 @@ async function codexStatus(accountId: string | undefined): Promise<RuntimeProvid
         );
         const small = smallestCodexModel(models);
         if (small) smallestCodexModels.set(accountId ?? "", small);
-        return { state: "ready", account: account.email, plan: account.planType, models };
+        return { state: "ready", account: account.email, plan: account.planType, models, usage: await usage };
       })(),
     );
   } catch (error) {
@@ -1313,7 +1335,28 @@ const CLAUDE_MODELS = [
   { id: "haiku", label: "Haiku" },
 ];
 
-async function claudeStatus(accountId: string | undefined): Promise<RuntimeProviderStatus> {
+async function claudeUsage(accountId: string | undefined): Promise<SubscriptionUsage | undefined> {
+  const relay = new RelaySocket("claude", { args: [], claude: { mode: "usage" } }, accountId);
+  const response = deferred<SubscriptionUsage | undefined>();
+  relay.onClose = () => response.resolve(undefined);
+  relay.onFrame = (frame) => {
+    type Window = { utilization?: number; resets_at?: string };
+    const envelope = frame.response as { request_id?: string; response?: { rate_limits?: { five_hour?: Window; seven_day?: Window } } } | undefined;
+    if (frame.type !== "control_response" || envelope?.request_id !== "spectra-usage") return;
+    const limits = envelope.response?.rate_limits;
+    const read = (window?: Window) => usageWindow(window?.utilization, Date.parse(window?.resets_at ?? ""));
+    response.resolve(limits ? { fiveHour: read(limits.five_hour), weekly: read(limits.seven_day) } : undefined);
+  };
+  try {
+    return await withinStatusTime(relay.ready.then(() => response.promise), 18_000);
+  } catch {
+    return undefined;
+  } finally {
+    relay.close();
+  }
+}
+
+async function claudeStatus(accountId: string | undefined, includeUsage: boolean): Promise<RuntimeProviderStatus> {
   const relay = new RelaySocket("claude", claudeStart({ mode: "auth-status" }), accountId);
   const lines: string[] = [];
   const ended = deferred<void>();
@@ -1321,7 +1364,7 @@ async function claudeStatus(accountId: string | undefined): Promise<RuntimeProvi
   relay.onFrame = (frame) => lines.push(JSON.stringify(frame));
   relay.onClose = () => ended.resolve();
   try {
-    return await withinStatusTime(
+    const status = await withinStatusTime(
       (async (): Promise<RuntimeProviderStatus> => {
         await relay.ready;
         await ended.promise;
@@ -1330,6 +1373,8 @@ async function claudeStatus(accountId: string | undefined): Promise<RuntimeProvi
         return { state: "ready", account: status.email, plan: status.subscriptionType, models: CLAUDE_MODELS };
       })(),
     );
+    if (status.state === "ready" && includeUsage) status.usage = await claudeUsage(accountId);
+    return status;
   } catch (error) {
     return statusFromError(error);
   } finally {
@@ -1363,8 +1408,8 @@ export async function setupRuntime(provider: SubscriptionProvider, action: Runti
 }
 
 /** What this person's computer offers now: installed, logged in, which models. */
-export async function runtimeStatus(accountId: string | undefined) {
-  const [codex, claude] = await Promise.all([codexStatus(accountId), claudeStatus(accountId)]);
+export async function runtimeStatus(accountId: string | undefined, includeUsage = false) {
+  const [codex, claude] = await Promise.all([codexStatus(accountId, includeUsage), claudeStatus(accountId, includeUsage)]);
   return { codex, claude };
 }
 

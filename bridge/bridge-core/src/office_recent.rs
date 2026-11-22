@@ -6,6 +6,11 @@
 
 use std::path::Path;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::open_targets;
+
 /// Windows FILETIME (100 ns ticks since 1601) to Unix milliseconds.
 pub fn filetime_ms(ticks: u64) -> Option<u64> {
     const UNIX_EPOCH_MS: u64 = 11_644_473_600_000;

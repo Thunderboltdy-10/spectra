@@ -540,10 +540,14 @@ export const ensureApproved = mutation({
       }
       const categories = operationCategories(operation);
       if (!categories.length && !approvedByUser) throw new Error("AI_PERMISSION_REQUIRED: Ask the user first.");
+      // Bind routine desktop saves to the prepared edit without asking. Edits
+      // that remove pages or wipe content also carry a destructive category.
+      const routineDesktopSave = artifactScope?.scope.kind === "update" &&
+        categories.length === 1 && categories[0] === "bridge_files";
       for (const category of categories) {
         const decision = await storedPermissionDecision(ctx, actor._id, run, category);
         if (decision === "deny") throw new Error("AI_PERMISSION_REQUIRED: This change is set to Never in Settings.");
-        if (!approvedByUser && decision !== "allow") throw new Error("AI_PERMISSION_REQUIRED: Ask the user first.");
+        if (!approvedByUser && decision !== "allow" && !routineDesktopSave) throw new Error("AI_PERMISSION_REQUIRED: Ask the user first.");
       }
       if (approvedByUser) continue;
       if (operation.type === "app.command") {

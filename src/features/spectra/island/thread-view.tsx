@@ -190,7 +190,7 @@ export const ThreadView = forwardRef<
           key={edge}
           aria-hidden
           data-island-thread-resize={edge}
-          className={cn("absolute z-10 touch-none", className)}
+          className={cn("absolute z-chrome touch-none", className)}
           style={{ cursor }}
           onPointerDown={(event) => startResize(edge, event)}
           onDoubleClick={(event) => {

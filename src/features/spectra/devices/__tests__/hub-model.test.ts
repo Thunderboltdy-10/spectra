@@ -48,17 +48,29 @@ describe("hub queue", () => {
   it("names files in the log from the path newer Bridges send, or from the sentence older ones write", () => {
     expect(readLogEntry(log({ kind: "toSpectra", path: "Labs/Cells.docx", detail: "anything" }))).toEqual({ way: "up", title: "Cells.docx", words: "Sent to Spectra" });
     expect(readLogEntry(log({ kind: "toSpectra", detail: "Sent the change to Labs/Cells.docx to Spectra" })).title).toBe("Cells.docx");
+    expect(readLogEntry(log({ kind: "fromSpectra", path: "Labs\\Results.xlsx" }))).toEqual({ way: "down", title: "Results.xlsx", words: "Saved here" });
     expect(readLogEntry(log({ kind: "conflict", detail: "Essay.docx changed here and in Spectra at once; both versions are kept" }))).toMatchObject({ way: "both", title: "Essay.docx" });
+    expect(readLogEntry(log({ kind: "error", detail: "Couldn't save Slides/Talk.pptx: file unavailable" }))).toEqual({ way: "stuck", title: "Talk.pptx", words: "Couldn't save" });
     expect(readLogEntry(log({ kind: "error", detail: "Sync stopped: disk full" }))).toMatchObject({ way: "stuck", title: "Biology", words: "Stopped syncing" });
     expect(readLogEntry(log({ detail: "Checked 12 files. Nothing new." })).words).toBe("12 files checked");
   });
 
+  it("shows OneNote page titles as written and handles older saves without titles", () => {
+    const page = { folder: "Biology notebook", path: "Labs/Cells ∕ Tissues.onepage" };
+    const save = log({ ...page, kind: "fromSpectra", detail: "Saved to OneNote: Cells / Tissues" });
+    const upload = log({ ...page, kind: "toSpectra", detail: "Sent to Spectra: Cells / Tissues" });
+    expect(readLogEntry(save)).toEqual({ way: "down", title: "Cells / Tissues", words: "Saved to OneNote" });
+    expect(readLogEntry(upload)).toEqual({ way: "up", title: "Cells / Tissues", words: "Sent to Spectra" });
+    expect(readLogEntry(log({ folder: "OneNote", kind: "fromSpectra", detail: "Saved to OneNote" }))).toEqual({ way: "down", title: "OneNote page", words: "Saved to OneNote" });
+    expect(isRoutineCheck(log({ folder: page.folder, detail: "5 pages up to date" }))).toBe(true);
+  });
+
   it("hides routine checks from Done unless asked for", () => {
-    const entries = [log({ at: NOW - 2, detail: "Checked 12 files. Nothing new." }), log({ at: NOW - 1, kind: "toSpectra", path: "Cells.docx", detail: "" })];
+    const entries = [log({ at: NOW - 3, detail: "Checked 12 files. Nothing new." }), log({ at: NOW - 2, kind: "toSpectra", folder: "OneNote", detail: "5 pages up to date" }), log({ at: NOW - 1, kind: "toSpectra", path: "Cells.docx", detail: "" })];
     expect(isRoutineCheck(entries[0]!)).toBe(true);
     const queue = buildQueue(input({ status: status({ syncLog: entries } as Partial<BridgeStatus>) }));
     expect(visibleDone(queue, entries, false).map((item) => item.title)).toEqual(["Cells.docx"]);
-    expect(visibleDone(queue, entries, true)).toHaveLength(2);
+    expect(visibleDone(queue, entries, true)).toHaveLength(3);
   });
 
   it("shows a few waiting files as their own rows and many as one", () => {

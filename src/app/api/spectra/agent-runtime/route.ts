@@ -5,9 +5,9 @@ import { runtimeStatus, setupRuntime, warmRuntime } from "@/features/spectra/ai/
 export const dynamic = "force-dynamic";
 
 /* What this person's computer offers: Codex and Claude Code, installed, logged in, which models. */
-export async function GET() {
+export async function GET(request: Request) {
   const actor = await requireActor();
-  return NextResponse.json(await runtimeStatus(String(actor.accountId)));
+  return NextResponse.json(await runtimeStatus(String(actor.accountId), new URL(request.url).searchParams.get("usage") === "1"));
 }
 
 /*

@@ -1056,7 +1056,7 @@ pub async fn exchange_pairing(
                 "challenge": offer.challenge, "shortCode": offer.short_code,
                 "installationId": installation_id,
                 "deviceName": device_name, "platform": std::env::consts::OS,
-                "appVersion": env!("CARGO_PKG_VERSION"), "protocolVersion": crate::PROTOCOL_VERSION
+                "appVersion": crate::app_version(), "protocolVersion": crate::PROTOCOL_VERSION
         }),
     )
     .await
@@ -1079,7 +1079,7 @@ pub async fn resume_pairing(
             "installationId": installation_id,
             "deviceName": device_name,
             "platform": std::env::consts::OS,
-            "appVersion": env!("CARGO_PKG_VERSION"),
+            "appVersion": crate::app_version(),
             "protocolVersion": crate::PROTOCOL_VERSION
         }),
     )
@@ -1164,7 +1164,7 @@ fn health_args(credential: &str, report: &DeviceHealthReport) -> serde_json::Val
         "credential": credential,
         "paused": report.paused,
         "folders": report.folders,
-        "appVersion": env!("CARGO_PKG_VERSION"),
+        "appVersion": crate::app_version(),
     });
     if let Some(problem) = &report.problem {
         args["problem"] = problem.clone().into();

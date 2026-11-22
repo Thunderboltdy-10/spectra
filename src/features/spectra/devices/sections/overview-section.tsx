@@ -40,7 +40,8 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
       tone: device.tone,
       pipe: pipeState(device, flow, hub.online),
       flow,
-      inks: device.folders.map((folder) => inks.get(folder.id)).filter((ink): ink is string => Boolean(ink)),
+      folders: device.folders.map((folder) => ({ id: folder.id, name: folder.name, ink: inks.get(folder.id) })),
+      canAdd: device.isThisComputer && device.live,
     };
   });
   if (!here)
@@ -51,7 +52,7 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
       tone: "offline",
       pipe: "setup",
       flow: NO_FLOW,
-      inks: [],
+      folders: [],
     });
 
   // What just happened on this computer crosses its pipe once.
@@ -93,6 +94,8 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
         onReview={() => hub.go("activity", { filter: "needs" })}
         onComputer={scrollToComputer}
         onPipe={() => hub.go("activity")}
+        onFolder={(folder) => hub.go("files", { folder })}
+        onAdd={() => void hub.act({ action: "add_folder" })}
         setupStep={setupStep}
       >
         {!here ? <SetUp permission={permission} bridgeMissing={bridgeMissing} /> : null}
@@ -131,11 +134,11 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
                 places={hub.places}
               />
             ))}
+            {here?.live ? <RecentActivity fullWidth={devices.length % 2 === 0} /> : null}
           </div>
         </section>
       ) : null}
 
-      {here?.live ? <RecentActivity /> : null}
       {here?.live ? <Suggestions /> : null}
     </div>
   );
@@ -290,7 +293,7 @@ function NeedsYou({ items }: { items: QueueItem[] }) {
  * turning glyph, or the last thing done, and today's counts. Opened, the last
  * few things done, one line each.
  */
-function RecentActivity() {
+function RecentActivity({ fullWidth }: { fullWidth: boolean }) {
   const hub = useHub();
   const { queue, now } = hub;
   const [open, setOpen] = useState(false);
@@ -316,7 +319,7 @@ function RecentActivity() {
   const latest = live ?? done[0];
   const body = useRef<HTMLDivElement>(null);
   return (
-    <section className="hub-recent" data-open={open || undefined} aria-label="Recent activity">
+    <section className="hub-recent" data-full-width={fullWidth || undefined} data-open={open || undefined} aria-label="Recent activity">
       <button type="button" className="hub-recent-line" aria-expanded={open} onClick={toggle}>
         {latest ? <QueueGlyph item={latest} /> : <Icon name="done" size={14} />}
         <span className="hub-recent-what">

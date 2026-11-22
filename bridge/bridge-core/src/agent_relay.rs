@@ -397,6 +397,7 @@ enum ClaudeIntent {
         tools: bool,
     },
     AuthStatus,
+    Usage,
 }
 
 const CLAUDE_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -427,6 +428,10 @@ fn claude_command(start: &StartFrame) -> Result<(Vec<String>, bool), &'static st
     };
     let (model, effort, tools) = match intent {
         ClaudeIntent::AuthStatus => return Ok((vec!["auth".into(), "status".into()], false)),
+        ClaudeIntent::Usage => return Ok(([
+            "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+            "--tools", "", "--setting-sources", "", "--no-session-persistence", "--strict-mcp-config",
+        ].into_iter().map(str::to_owned).collect(), false)),
         ClaudeIntent::Prompt { model, effort, tools } => (model, effort, *tools),
     };
     if !model_name_allowed(model) {
@@ -466,6 +471,7 @@ fn codex_allowed_fields(method: &str) -> Option<&'static [&'static str]> {
         "initialize" => &["clientInfo", "capabilities"],
         "initialized" => &[],
         "account/read" => &["refreshToken"],
+        "account/rateLimits/read" => &[],
         "config/read" => &[],
         "model/list" => &["cursor", "limit"],
         "thread/start" => &["model", "ephemeral", "baseInstructions", "serviceName", "config", "dynamicTools"],
@@ -837,6 +843,7 @@ async fn run_cli(
     }
     let _live = LiveSession::start();
     let codex = program == "codex";
+    let claude_usage = !codex && matches!(start.claude, Some(ClaudeIntent::Usage));
     let (template, mcp) = if codex {
         (vec!["app-server".to_string()], false)
     } else {
@@ -937,10 +944,22 @@ async fn run_cli(
     let mut stderr = BufReader::new(stderr).lines();
     let mut stderr_open = true;
     let _ = to_far.send(relay_note("started", program)).await;
+    if claude_usage {
+        // Initialize the CLI's control session before requesting its quota.
+        // These are the only frames this read-only mode sends to Claude.
+        let frames = concat!(
+            "{\"type\":\"control_request\",\"request_id\":\"spectra-usage-init\",\"request\":{\"subtype\":\"initialize\"}}\n",
+            "{\"type\":\"control_request\",\"request_id\":\"spectra-usage\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n",
+        );
+        if stdin.write_all(frames.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+            return;
+        }
+    }
     loop {
         tokio::select! {
             incoming = from_far.recv() => match incoming {
                 Some(text) => {
+                    if claude_usage { continue; }
                     // Answers to the CLI's tool requests never reach its stdin.
                     if text.starts_with("{\"relayReply\"") {
                         if let Ok(reply) = serde_json::from_str::<McpReply>(&text)

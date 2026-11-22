@@ -5,6 +5,9 @@ import { docxLens } from "../lenses/docx-lens";
 import { docxProjectionFromContent, documentBlocksFromJson, documentContentToProseMirrorJson } from "../lenses/document-projection";
 
 type JsonNode = { type: string; attrs?: Record<string, unknown>; content?: JsonNode[]; text?: string };
+const blueBorder = "#2E74B5";
+const redBorder = "#C00000";
+const yellowFill = "#FFF2CC";
 const cell = (type: string, text: string, attrs: Record<string, unknown> = {}): JsonNode => ({ type, attrs, content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
 const table = (attrs: Record<string, unknown> = {}, fills: (string | null)[][] = []): JsonNode => ({
   type: "table",
@@ -22,7 +25,7 @@ async function documentXml(bytes: Uint8Array) {
 
 describe("a table's look in Word", () => {
   it("exports the lines, their colour and the cell fills it was given", async () => {
-    const { bytes } = await exportDocxCopy({ type: "doc", content: [table({ lines: "horizontal", lineColor: "#2E74B5" }, [["#D9E2F3", "#D9E2F3"]])] });
+    const { bytes } = await exportDocxCopy({ type: "doc", content: [table({ lines: "horizontal", lineColor: blueBorder }, [["#D9E2F3", "#D9E2F3"]])] });
     const xml = await documentXml(bytes);
     expect(xml).toMatch(/<w:top w:val="single"[^>]*w:color="2E74B5"/u);
     expect(xml).toMatch(/<w:left w:val="nil"/u);
@@ -31,7 +34,7 @@ describe("a table's look in Word", () => {
     const opened = await docxLens.open(bytes, "strict-native");
     expect(opened.projection.blocks[0]!.attrs).toMatchObject({ borders: "horizontal", borderColor: "2E74B5", cellShading: [["D9E2F3", "D9E2F3"], [null, null], [null, null]] });
     const json = documentContentToProseMirrorJson(opened.projection) as { content: JsonNode[] };
-    expect(json.content[0]!.attrs).toMatchObject({ lines: "horizontal", lineColor: "#2E74B5" });
+    expect(json.content[0]!.attrs).toMatchObject({ lines: "horizontal", lineColor: blueBorder });
   });
 
   it("restyled in Spectra, saves into the Word file and reads back, and an untouched table is left alone", async () => {
@@ -39,8 +42,8 @@ describe("a table's look in Word", () => {
     const opened = await docxLens.open(bytes, "strict-native");
     const json = documentContentToProseMirrorJson(opened.projection) as { type: string; content: JsonNode[] };
     const target = json.content[0]!;
-    target.attrs = { ...target.attrs, lines: "outer", lineColor: "#C00000", fillsSet: true };
-    target.content![2]!.content![0]!.attrs = { ...target.content![2]!.content![0]!.attrs, background: "#FFF2CC" };
+    target.attrs = { ...target.attrs, lines: "outer", lineColor: redBorder, fillsSet: true };
+    target.content![2]!.content![0]!.attrs = { ...target.content![2]!.content![0]!.attrs, background: yellowFill };
     const update = docxProjectionFromContent({ ...opened.projection, blocks: documentBlocksFromJson(json as never) }, opened.projection);
     const looks = update.operations.filter((operation) => operation.kind === "set-table-look");
     expect(looks).toEqual([{ kind: "set-table-look", regionId: opened.projection.blocks[0]!.id, borders: "outer", borderColor: "C00000", cellShading: [[null, null], [null, null], ["FFF2CC", null]] }]);

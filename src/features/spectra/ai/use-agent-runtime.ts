@@ -8,10 +8,14 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
  * window, since logging in happens in a terminal.
  */
 
+export type SubscriptionWindow = { usedPercent: number; resetsAt?: number };
+export type SubscriptionUsage = Partial<Record<"fiveHour" | "weekly", SubscriptionWindow>>;
+
 export type AgentProviderStatus = {
   state: "ready" | "signed-out" | "not-installed" | "no-bridge" | "error";
   account?: string;
   plan?: string;
+  usage?: SubscriptionUsage;
   models: Array<{ id: string; label: string }>;
 };
 

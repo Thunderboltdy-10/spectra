@@ -1407,7 +1407,7 @@
 
 .hub-heading {
   font-family: var(--font-display);
-  font-size: 21px;
+  font-size: 20px;
   font-weight: 500;
   line-height: 1.25;
   color: var(--text-primary);
@@ -1463,59 +1463,66 @@
 }
 
 /* ---------------------------------------------------------------------
- * The bridge band
+ * The bridge: a sentence over a drawing, sitting on the page itself
  * ------------------------------------------------------------------ */
 
 .hub-band {
-  --band-glow: color-mix(in oklab, var(--accent-cyan) 10%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.hub-band-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.hub-band-status {
+  min-width: 0;
+  max-width: 46ch;
+}
+
+.hub-band-sentence {
+  font-family: var(--font-display);
+  font-size: clamp(22px, 2.4vw, 28px);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-primary);
+  text-wrap: balance;
+}
+
+.hub-band-facts {
+  margin-top: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.hub-band-diagram {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(200px, 300px) minmax(96px, 1fr) minmax(280px, 420px);
-  grid-template-areas:
-    "computers gap spectra"
-    "below below below";
+  grid-template-columns: minmax(170px, 300px) minmax(120px, 1fr) auto;
+  grid-template-areas: "computers gap spectra";
   align-items: center;
-  gap: 0;
-  min-height: 236px;
-  padding: 28px 32px;
-  overflow: hidden;
-  border-radius: 22px;
-  background:
-    radial-gradient(120% 140% at 88% 50%, var(--band-glow), transparent 60%),
-    radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--text-tertiary) 22%, transparent) 1px, transparent 1.4px) 0 0 / 18px 18px,
-    var(--card-paper);
-  box-shadow:
-    0 0 0 1px var(--card-border),
-    0 1px 2px rgb(52 40 28 / 0.05),
-    0 22px 44px -32px rgb(52 40 28 / 0.4);
+  min-height: 112px;
+  padding: 6px 0;
 }
 
-.hub-band[data-tone="busy"] {
-  --band-glow: color-mix(in oklab, var(--accent-cyan) 18%, transparent);
-}
-.hub-band[data-tone="attention"] {
-  --band-glow: color-mix(in oklab, var(--warning) 16%, transparent);
-}
-.hub-band[data-tone="offline"],
-.hub-band[data-tone="paused"],
-.hub-band[data-tone="setup"] {
-  --band-glow: color-mix(in oklab, var(--text-tertiary) 8%, transparent);
-}
-
-.hub-band[data-stacked] {
+.hub-band-diagram[data-stacked] {
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
     "computers"
     "gap"
-    "spectra"
-    "below";
-  padding: 22px 18px;
+    "spectra";
 }
 
-.hub-band[data-stacked]::before {
+.hub-band-diagram[data-stacked]::before {
   content: "";
   grid-area: gap;
-  height: 84px;
+  height: 76px;
 }
 
 .hub-pipes {
@@ -1528,91 +1535,91 @@
 .hub-pipe path {
   fill: none;
   stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
 }
 
-.hub-pipe-track {
-  stroke: color-mix(in oklab, var(--text-tertiary) 12%, transparent);
+/* One line per synced folder, in its colour. */
+.hub-strand {
+  --line: var(--strand-ink, var(--text-tertiary));
+  stroke: color-mix(in oklab, var(--line) 50%, transparent);
+  stroke-width: 1.6;
+  transition:
+    stroke var(--motion-base) var(--ease-standard),
+    stroke-width var(--motion-base) var(--ease-standard);
+}
+
+.hub-pipe g[data-empty] .hub-strand {
+  stroke: color-mix(in oklab, var(--text-tertiary) 55%, transparent);
+  stroke-dasharray: 0.7 1.4;
+}
+
+.hub-pipe g:has(.hub-strand-hit:hover) .hub-strand,
+.hub-strand[data-lit] {
+  stroke: var(--line);
+  stroke-width: 2.6;
+}
+
+.hub-strand-hit {
+  stroke: transparent;
   stroke-width: 12;
+  cursor: pointer;
+  pointer-events: stroke;
 }
 
-.hub-pipe-core {
-  stroke: color-mix(in oklab, var(--text-tertiary) 45%, transparent);
-  stroke-width: 2;
-  transition: stroke var(--motion-base) var(--ease-standard);
+.hub-pipe[data-state="flow"] .hub-strand {
+  stroke: color-mix(in oklab, var(--line) 80%, transparent);
+  stroke-width: 1.8;
 }
 
-.hub-pipe[data-state="flow"] .hub-pipe-track {
-  stroke: color-mix(in oklab, var(--accent-cyan) 14%, transparent);
+/* Files on their way: beads riding each line in the direction they go. */
+.hub-strand-flow {
+  stroke: var(--strand-ink, var(--hub-up));
+  stroke-width: 3.4;
+  stroke-dasharray: 0.01 6;
+  animation: hub-flow 1.4s linear infinite;
 }
 
-.hub-pipe[data-state="flow"] .hub-pipe-core {
-  stroke: color-mix(in oklab, var(--accent-cyan) 35%, transparent);
-}
-
-.hub-pipe-flow {
-  stroke-width: 2.5;
-  stroke-dasharray: 1.2 3.2;
-  animation: hub-flow 1.6s linear infinite;
-}
-
-.hub-pipe-flow[data-way="up"] {
-  stroke: var(--hub-up);
-}
-
-.hub-pipe-flow[data-way="down"] {
-  stroke: var(--hub-down);
+.hub-strand-flow[data-way="down"] {
+  stroke-dashoffset: 3;
   animation-direction: reverse;
-  opacity: 0.85;
-}
-
-.hub-pipe-flow[data-way="down"] + .hub-pipe-flow,
-.hub-pipe-flow[data-way="up"] + .hub-pipe-flow[data-way="down"] {
-  stroke-dashoffset: 2.2;
 }
 
 @keyframes hub-flow {
   to {
-    stroke-dashoffset: -8.8;
+    stroke-dashoffset: -12;
   }
 }
 
-.hub-pipe[data-state="paused"] .hub-pipe-core {
-  stroke-dasharray: 0.6 2.4;
-  stroke-width: 2.5;
+.hub-pipe[data-state="paused"] .hub-strand {
+  stroke-dasharray: 0.4 1.6;
 }
 
-/* Offline: the pipe is broken in the middle. */
-.hub-pipe[data-state="offline"] .hub-pipe-core {
-  stroke-dasharray: 40 20 40;
+/* Offline: the lines are broken in the middle. */
+.hub-pipe[data-state="offline"] .hub-strand {
   stroke: color-mix(in oklab, var(--text-tertiary) 40%, transparent);
+  stroke-dasharray: 42 16 42;
 }
 
-.hub-pipe[data-state="offline"] .hub-pipe-track {
-  stroke-dasharray: 40 20 40;
-}
-
-.hub-pipe[data-state="problem"] .hub-pipe-core {
-  stroke: var(--warning);
+.hub-pipe[data-state="problem"] .hub-strand {
+  stroke: color-mix(in oklab, var(--warning) 70%, var(--line));
   animation: hub-strain 2.4s var(--ease-standard) infinite;
 }
 
 @keyframes hub-strain {
   50% {
-    stroke-width: 3.5;
-    stroke: color-mix(in oklab, var(--warning) 60%, transparent);
+    stroke-width: 2.6;
+    opacity: 0.55;
   }
 }
 
-/* Setup: a bridge being built, plank by plank. */
-.hub-pipe[data-state="setup"] .hub-pipe-core {
-  stroke-dasharray: 1.6 2.2;
-  stroke: color-mix(in oklab, var(--text-tertiary) 35%, transparent);
+/* Setup: the line is drawn as each step is done. */
+.hub-pipe[data-state="setup"] .hub-strand {
+  stroke: color-mix(in oklab, var(--text-tertiary) 45%, transparent);
+  stroke-dasharray: 0.7 1.4;
 }
 
-.hub-pipe-planks {
+.hub-strand-built {
   stroke: var(--brand-primary);
-  stroke-width: 4;
+  stroke-width: 2.4;
   stroke-dasharray: calc(var(--laid, 0) * 33.4) 100;
   transition: stroke-dasharray 900ms var(--ease-spring, var(--ease-standard));
 }
@@ -1623,11 +1630,13 @@
   display: flex;
   grid-area: computers;
   flex-direction: column;
-  gap: 12px;
+  align-items: flex-start;
+  gap: 10px;
 }
 
-.hub-band[data-stacked] .hub-band-computers {
+.hub-band-diagram[data-stacked] .hub-band-computers {
   flex-flow: row wrap;
+  align-items: center;
   justify-content: center;
 }
 
@@ -1635,26 +1644,23 @@
   --device-light: var(--success);
   position: relative;
   display: flex;
+  max-width: 100%;
   min-width: 0;
   align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--card-paper);
-  box-shadow:
-    0 0 0 1px var(--card-border),
-    0 8px 18px -14px rgb(52 40 28 / 0.45);
+  gap: 11px;
+  margin-left: -10px;
+  padding: 8px 10px;
+  border-radius: 12px;
   text-align: left;
-  transition:
-    transform var(--motion-fast) var(--ease-standard),
-    box-shadow var(--motion-fast) var(--ease-standard);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.hub-band-diagram[data-stacked] .hub-node {
+  margin-left: 0;
 }
 
 .hub-node:hover {
-  transform: translateY(-1px);
-  box-shadow:
-    0 0 0 1px var(--border-strong),
-    0 12px 22px -14px rgb(52 40 28 / 0.5);
+  background: color-mix(in oklab, var(--text-tertiary) 9%, transparent);
 }
 
 .hub-node:focus-visible {
@@ -1675,12 +1681,12 @@
 
 .hub-node-light {
   position: relative;
-  width: 10px;
-  height: 10px;
+  width: 9px;
+  height: 9px;
   flex-shrink: 0;
   border-radius: 999px;
   background: var(--device-light);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--device-light) 18%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--device-light) 9%, transparent);
 }
 
 .hub-node[data-tone="busy"] .hub-node-light::after,
@@ -1689,8 +1695,8 @@
   position: absolute;
   inset: -4px;
   border-radius: inherit;
-  border: 1.5px solid var(--device-light);
-  animation: hub-beacon 2s var(--ease-standard) infinite;
+  border: 1px solid color-mix(in oklab, var(--device-light) 45%, transparent);
+  animation: hub-beacon 2.4s var(--ease-standard) infinite;
 }
 
 @keyframes hub-beacon {
@@ -1707,7 +1713,6 @@
 .hub-node-text {
   display: flex;
   min-width: 0;
-  flex: 1;
   flex-direction: column;
 }
 
@@ -1715,10 +1720,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 500;
-  line-height: 1.25;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
   color: var(--text-primary);
 }
 
@@ -1730,31 +1734,13 @@
   color: var(--text-secondary);
 }
 
-/* Its folders, as a fan of tabs in their inks. */
-.hub-node-inks {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 18px;
-}
-
-.hub-node-inks > span {
-  width: 5px;
-  height: 14px;
-  border-radius: 2px 2px 1px 1px;
-  background: color-mix(in oklab, var(--folder-ink) 70%, var(--card-paper));
-}
-
-.hub-node-inks > span:nth-child(odd) {
-  height: 18px;
-}
-
 .hub-pipe-marks {
   display: contents;
 }
 
 .hub-pipe-count,
-.hub-pipe-badge {
+.hub-pipe-badge,
+.hub-pipe-add {
   position: absolute;
   z-index: 2;
   translate: -50% -50%;
@@ -1766,8 +1752,8 @@
   gap: 8px;
   padding: 3px 9px;
   border-radius: var(--radius-pill);
-  background: var(--card-paper);
-  box-shadow: 0 0 0 1px var(--card-border), 0 4px 10px -6px rgb(52 40 28 / 0.4);
+  background: var(--bg-primary);
+  box-shadow: 0 0 0 1px var(--card-border);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1775,7 +1761,7 @@
 }
 
 .hub-pipe-count:hover {
-  box-shadow: 0 0 0 1px var(--border-strong), 0 4px 10px -6px rgb(52 40 28 / 0.4);
+  box-shadow: 0 0 0 1px var(--border-strong);
 }
 
 .hub-pipe-count > span,
@@ -1796,13 +1782,13 @@
   height: 26px;
   place-items: center;
   border-radius: 999px;
-  background: var(--card-paper);
+  background: var(--bg-primary);
   box-shadow: 0 0 0 1px var(--card-border);
   color: var(--text-tertiary);
 }
 
 .hub-pipe-badge[data-kind="problem"] {
-  background: color-mix(in oklab, var(--warning) 14%, var(--card-paper));
+  background: color-mix(in oklab, var(--warning) 14%, var(--bg-primary));
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--warning) 45%, transparent);
   color: var(--warning);
 }
@@ -1816,6 +1802,36 @@
   animation: hub-beacon 2.2s var(--ease-standard) infinite;
 }
 
+/* Nothing synced yet: the empty line asks for its first folder. */
+.hub-pipe-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px 4px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-primary);
+  box-shadow: 0 0 0 1px var(--card-border);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.hub-pipe-add:hover {
+  box-shadow: 0 0 0 1px var(--border-strong);
+  color: var(--text-primary);
+}
+
+.hub-pipe-add:focus-visible,
+.hub-pipe-count:focus-visible,
+.hub-pipe-badge:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
 .hub-slips {
   position: absolute;
   inset: 0;
@@ -1823,33 +1839,20 @@
   pointer-events: none;
 }
 
-/* A slip of paper with its folder's ink along one edge. */
+/* A file crossing: a bead in its folder's colour. */
 .hub-slip {
   position: absolute;
   top: 0;
   left: 0;
-  width: 18px;
-  height: 12px;
-  margin: -6px 0 0 -9px;
-  border-radius: 2px;
-  background:
-    linear-gradient(var(--card-paper), var(--card-paper)) padding-box,
-    linear-gradient(90deg, var(--slip-ink, var(--way)) 0 3px, var(--card-border) 3px) border-box;
-  border: 1px solid transparent;
-  border-left-width: 3px;
-  box-shadow: 0 3px 8px -3px rgb(52 40 28 / 0.45);
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 999px;
+  background: var(--slip-ink, var(--way));
+  box-shadow:
+    0 0 0 2px var(--bg-primary),
+    0 0 6px color-mix(in oklab, var(--slip-ink, var(--way)) 22%, transparent);
   will-change: transform, opacity;
-}
-
-.hub-slip::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  right: 4px;
-  height: 1px;
-  background: color-mix(in oklab, var(--text-tertiary) 45%, transparent);
-  box-shadow: 0 3px 0 color-mix(in oklab, var(--text-tertiary) 30%, transparent);
 }
 
 .hub-slip[data-way="up"] {
@@ -1862,9 +1865,9 @@
 
 .hub-ripple {
   position: absolute;
-  inset: -2px;
-  border-radius: inherit;
-  border: 2px solid var(--slip-ink, var(--accent-cyan));
+  inset: -3px;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in oklab, var(--slip-ink, var(--accent-cyan)) 45%, transparent);
   pointer-events: none;
   animation: hub-ripple 720ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
 }
@@ -1872,11 +1875,11 @@
 @keyframes hub-ripple {
   from {
     opacity: 0.85;
-    transform: scale(0.92);
+    transform: scale(0.9);
   }
   to {
     opacity: 0;
-    transform: scale(1.35);
+    transform: scale(1.5);
   }
 }
 
@@ -1885,81 +1888,32 @@
   z-index: 1;
   display: flex;
   grid-area: spectra;
-  align-items: center;
-  gap: 22px;
-}
-
-.hub-band[data-stacked] .hub-band-spectra {
   flex-direction: column;
-  text-align: center;
+  align-items: center;
+  gap: 2px;
 }
 
 .hub-lens {
   position: relative;
   display: grid;
-  width: 104px;
-  height: 104px;
-  flex-shrink: 0;
+  width: 64px;
+  height: 64px;
   place-items: center;
   border-radius: 999px;
-  background:
-    radial-gradient(circle at 50% 38%, color-mix(in oklab, var(--card-paper) 70%, white), var(--card-paper) 70%);
-  box-shadow:
-    0 0 0 1px var(--card-border),
-    inset 0 -6px 14px -8px rgb(52 40 28 / 0.25),
-    0 14px 28px -18px rgb(52 40 28 / 0.5);
 }
 
-/* The spectrum ring around the prism: still when calm, turning while busy. */
-.hub-lens-ring {
+/* The prism's canvas has room around the body for its turns; let it spill. */
+.hub-lens > .sp-prism {
   position: absolute;
-  inset: -5px;
-  border-radius: inherit;
-  background: conic-gradient(from 0deg, #e7524a, #f29c3a, #f3d248, #5cc38a, #3fa7d6, #6b6fd6, #b45ad0, #e7524a);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
-  opacity: 0.45;
-  transition:
-    opacity var(--motion-slow) var(--ease-standard),
-    filter var(--motion-slow) var(--ease-standard);
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
 }
 
-.hub-lens[data-mood="busy"] .hub-lens-ring {
-  opacity: 1;
-  animation: hub-turn 5s linear infinite;
-}
-
-.hub-lens[data-mood="busy"]::before {
-  content: "";
-  position: absolute;
-  inset: -14px;
-  border-radius: inherit;
-  background: conic-gradient(from 90deg, transparent, color-mix(in oklab, var(--accent-cyan) 22%, transparent), transparent 40%);
-  filter: blur(8px);
-  animation: hub-turn 3.2s linear infinite;
-}
-
-.hub-lens[data-mood="warm"] .hub-lens-ring {
-  background: conic-gradient(from 0deg, var(--warning), #f3d248, var(--warning), #f29c3a, var(--warning));
-  opacity: 0.9;
-  animation: hub-breathe 2.6s var(--ease-standard) infinite;
-}
-
-.hub-lens[data-mood="muted"] .hub-lens-ring {
-  filter: grayscale(1);
-  opacity: 0.3;
-}
-
-@keyframes hub-turn {
-  to {
-    rotate: 1turn;
-  }
-}
-
-@keyframes hub-breathe {
-  50% {
-    opacity: 0.45;
-  }
+.hub-lens-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-tertiary);
 }
 
 .hub-prism-solid {
@@ -1967,32 +1921,8 @@
   z-index: 1;
 }
 
-.hub-band-status {
-  min-width: 0;
-}
-
-.hub-band-sentence {
-  font-family: var(--font-display);
-  font-size: clamp(21px, 2.1cqi, 28px);
-  font-weight: 500;
-  line-height: 1.2;
-  color: var(--text-primary);
-  text-wrap: balance;
-}
-
-.hub-band-facts {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--text-tertiary);
-}
-
 .hub-band-below {
-  position: relative;
-  z-index: 1;
-  grid-area: below;
-  margin-top: 26px;
-  padding-top: 22px;
-  border-top: 1px dashed var(--card-border);
+  padding-top: 4px;
 }
 
 .hub-setup {
@@ -2158,15 +2088,19 @@
 
 .hub-computer-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
 
-@container (min-width: 1100px) {
-  .hub-computer-grid > [data-device-key="this"] {
-    grid-column: span 2;
+@container (min-width: 778px) {
+  .hub-computer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+.hub-recent[data-full-width] {
+  grid-column: 1 / -1;
 }
 
 .device-folder-place {
@@ -2493,9 +2427,35 @@
 .hub-conveyor {
   position: relative;
   display: grid;
+  flex: 1;
+  min-height: 0;
   grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr);
+  grid-auto-rows: minmax(0, 1fr);
   gap: 14px;
-  align-items: start;
+}
+
+.devices-scroll[data-activity] {
+  overflow: clip;
+}
+
+.hub-body[data-activity] {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  padding-bottom: max(12px, calc(var(--spectra-composer-safe-area, 0px) - 6px));
+}
+
+.hub-body[data-activity] > :not(.hub-section),
+.hub-activity > :not(.hub-conveyor) {
+  flex-shrink: 0;
+}
+
+.hub-section[data-hub-section="activity"],
+.hub-activity {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 0;
 }
 
 .hub-conveyor[data-filter="needs"] {
@@ -2533,12 +2493,30 @@
   position: relative;
   display: flex;
   min-width: 0;
+  min-height: 0;
   flex-direction: column;
   gap: 8px;
   padding: 0 0 10px;
   border-radius: 16px;
   background: color-mix(in oklab, var(--text-tertiary) 5%, var(--card-paper));
   box-shadow: inset 0 0 0 1px var(--card-border);
+}
+
+.hub-lane > :not(.hub-lane-scroll) {
+  flex-shrink: 0;
+}
+
+.hub-lane-scroll.morning-scroll {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  margin-inline: 0;
+  padding-inline: 0;
+  overscroll-behavior: contain;
+}
+
+.hub-lane-scroll[data-fade] {
+  --morning-fade: clamp(20px, 8vh, 110px);
 }
 
 .hub-lane[data-column="needs"] {
@@ -2633,8 +2611,8 @@
 
 .hub-row[data-column="now"] {
   box-shadow:
-    0 0 0 1px color-mix(in oklab, var(--accent-cyan) 40%, var(--card-border)),
-    0 8px 18px -12px color-mix(in oklab, var(--accent-cyan) 60%, transparent);
+    0 0 0 1px color-mix(in oklab, var(--accent-cyan) 22%, var(--card-border)),
+    0 8px 18px -14px color-mix(in oklab, var(--accent-cyan) 22%, transparent);
 }
 
 .hub-row[data-column="now"]::after {
@@ -2642,7 +2620,7 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--accent-cyan) 12%, transparent) 50%, transparent 70%) 0 0 / 250% 100%;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--accent-cyan) 5%, transparent) 50%, transparent 70%) 0 0 / 250% 100%;
   pointer-events: none;
   animation: hub-sheen 2.4s linear infinite;
 }
@@ -2700,7 +2678,7 @@
 
 .hub-row-reason {
   padding-left: 22px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: color-mix(in oklab, var(--way, var(--text-secondary)) 55%, var(--text-secondary));
 }
 
@@ -2845,9 +2823,11 @@
   }
 }
 
-@container (max-width: 640px) {
-  .hub-conveyor {
-    grid-template-columns: minmax(0, 1fr);
+@media (min-height: 760px) {
+  @container (max-width: 640px) {
+    .hub-conveyor {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 }
 
@@ -2895,7 +2875,7 @@
 
 .hub-files-group-title {
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: 20px;
   font-weight: 500;
   color: var(--text-primary);
 }
@@ -3194,7 +3174,7 @@
 .hub-shelf-head h2 {
   flex: 1;
   font-family: var(--font-display);
-  font-size: 18px;
+  font-size: var(--text-title);
   font-weight: 500;
   color: var(--text-primary);
 }
@@ -3213,9 +3193,23 @@
   color: color-mix(in oklab, var(--app) 85%, var(--text-primary));
 }
 
+.hub-shelf-files {
+  min-height: 120px;
+}
+
+.hub-shelf-current h3 {
+  margin: 10px 16px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.hub-shelf-current + .hub-shelf-list {
+  border-top: 1px solid var(--border-subtle);
+}
+
 .hub-shelf-list {
   display: flex;
-  min-height: 120px;
   flex-direction: column;
   padding: 4px 8px;
 }
@@ -3234,15 +3228,26 @@
   background: var(--bg-hover);
 }
 
+.hub-shelf-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
 .hub-shelf-row[data-adding] {
   background: color-mix(in oklab, var(--app) 8%, var(--card-paper));
 }
 
-.hub-shelf-name {
+.hub-shelf-title {
   display: flex;
-  min-width: 0;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+}
+
+.hub-shelf-name {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3439,10 +3444,8 @@ a.hub-shelf-in:hover {
   .hub-file-extra {
     animation: none;
   }
-  .hub-pipe-flow,
-  .hub-pipe[data-state="problem"] .hub-pipe-core,
-  .hub-lens-ring,
-  .hub-lens::before,
+  .hub-strand-flow,
+  .hub-pipe[data-state="problem"] .hub-strand,
   .hub-node-light::after,
   .hub-pipe-badge::after,
   .hub-open-dot::after,
@@ -3453,7 +3456,8 @@ a.hub-shelf-in:hover {
   .hub-fold,
   .hub-need,
   .hub-need-tick > svg,
-  .hub-pipe-planks,
+  .hub-strand-built,
+  .hub-strand,
   .hub-recent-chevron,
   .hub-node {
     transition: none;

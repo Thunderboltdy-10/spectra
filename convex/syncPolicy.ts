@@ -4,6 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedActor, getOptionalAuthenticatedActor } from "./identityShared";
 import {
+  addNewBridgeExclusionDefaults,
   resolveEffectivePolicy,
   type EffectiveSyncPolicy,
   type ScopedSyncPolicy,
@@ -129,9 +130,10 @@ export async function computeEffectivePolicy(
       accountId: _accountId,
       createdAt: _createdAt,
       updatedAt: _updatedAt,
+      hasNewExclusionDefaults,
       ...values
     } = policy;
-    policies.push(values);
+    policies.push({ ...values, excludeGlobs: hasNewExclusionDefaults ? values.excludeGlobs : addNewBridgeExclusionDefaults(values.excludeGlobs) });
   }
   return resolveEffectivePolicy(requested, policies);
 }
@@ -205,6 +207,7 @@ async function writeOverride(
   const now = Date.now();
   const next = {
     ...args.values,
+    hasNewExclusionDefaults: true,
     includeGlobs: [...new Set(args.values.includeGlobs.map((glob) => glob.trim()).filter(Boolean))],
     excludeGlobs: [...new Set(args.values.excludeGlobs.map((glob) => glob.trim()).filter(Boolean))],
   };
@@ -334,7 +337,7 @@ export const overrideAccount = mutation({
     if (existingChange) return { changed: false, changeId: existingChange._id };
     const existing = await ctx.db.query("syncPolicies").withIndex("by_account_scope", (q) => q.eq("accountId", actor.accountId).eq("scopeKind", "account").eq("scopeId", scopeId)).unique();
     const now = Date.now();
-    const next = { ...args.values, includeGlobs: [...new Set(args.values.includeGlobs.map((glob) => glob.trim()).filter(Boolean))], excludeGlobs: [...new Set(args.values.excludeGlobs.map((glob) => glob.trim()).filter(Boolean))] };
+    const next = { ...args.values, hasNewExclusionDefaults: true, includeGlobs: [...new Set(args.values.includeGlobs.map((glob) => glob.trim()).filter(Boolean))], excludeGlobs: [...new Set(args.values.excludeGlobs.map((glob) => glob.trim()).filter(Boolean))] };
     const policyId = existing
       ? (await ctx.db.patch(existing._id, { ...next, updatedAt: now }), existing._id)
       : await ctx.db.insert("syncPolicies", { accountId: actor.accountId, scopeKind: "account", scopeId, ...next, createdAt: now, updatedAt: now });
@@ -377,6 +380,7 @@ export const patchItems = mutation({
       const next = {
         ...effective,
         ...args.patch,
+        hasNewExclusionDefaults: true,
         localMirrorGrantId: args.patch.localMirrorGrantId === null
           ? undefined
           : (args.patch.localMirrorGrantId ?? effective.localMirrorGrantId),

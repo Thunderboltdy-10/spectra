@@ -203,7 +203,18 @@ struct SpectraLocalControl {
     active_mount_syncs: ActiveMountSyncs,
     selection_gate: Arc<tokio::sync::Mutex<()>>,
     /// The recent Office files last listed, by the handle the page was given.
-    office_handles: Arc<Mutex<HashMap<String, std::path::PathBuf>>>,
+    office_handles: Arc<Mutex<HashMap<String, OfficeTarget>>>,
+}
+
+impl SpectraLocalControl {
+    fn office_target(&self, handle: &str) -> Result<OfficeTarget, String> {
+        self.office_handles
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(handle)
+            .cloned()
+            .ok_or_else(|| "That list is out of date. Look again and choose the file once more.".to_string())
+    }
 }
 
 /// Everything the Devices page does on this computer arrives here through the
@@ -302,9 +313,9 @@ impl LocalBridgeControl for SpectraLocalControl {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
         let mut handles = HashMap::new();
         let mut files = Vec::new();
-        for (app, items) in found {
+        for (app, items, open) in found {
             for item in items {
-                files.extend(office_recent_entry(app, item, &grants, home.as_deref(), &mut handles));
+                files.extend(office_recent_entry(app, item, &open, &grants, home.as_deref(), &mut handles));
             }
         }
         *self.office_handles.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = handles;
@@ -312,13 +323,9 @@ impl LocalBridgeControl for SpectraLocalControl {
     }
 
     async fn office_add(&self, handle: &str) -> Result<Option<String>, String> {
-        let path = self
-            .office_handles
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(handle)
-            .cloned()
-            .ok_or_else(|| "That list is out of date. Look again and choose the file once more.".to_string())?;
+        let OfficeTarget::Local { path, .. } = self.office_target(handle)? else {
+            return Err("That file is only online. Open it in Office before adding it.".into());
+        };
         if !path.is_file() {
             return Err("That file isn't on this computer any more.".into());
         }
@@ -336,6 +343,26 @@ impl LocalBridgeControl for SpectraLocalControl {
         });
         refresh_tray(&self.app);
         result
+    }
+
+    async fn office_open(&self, handle: &str) -> Result<(), String> {
+        let target = self.office_target(handle)?;
+        match target {
+            OfficeTarget::Local { app, path } => {
+                let path = path.canonicalize().ok().filter(|path| path.is_file() && office_document_for(app, path))
+                    .ok_or_else(|| "That Office file isn't on this computer any more.".to_string())?;
+                open_office_document(app, &shell_path(&path))
+            }
+            OfficeTarget::Online { app, url } => {
+                let uri = format!("ms-{app}:ofe|u|{url}");
+                open_with_system(uri.as_ref())
+            }
+        }
+        .map_err(|error| format!("Could not open the Office file: {error}"))
+    }
+
+    async fn open_notebook(&self, notebook_id: &str) -> Result<(), String> {
+        onenote_sync::open_notebook(notebook_id).await
     }
 
     async fn retry_mount(&self, grant_id: &str) -> Result<(), String> {
@@ -370,7 +397,7 @@ impl LocalBridgeControl for SpectraLocalControl {
     }
 
     async fn open_logs(&self) -> Result<(), String> {
-        open_logs_impl(&self.app, &self.journal)
+        open_sync_log(&self.app)
     }
 
     async fn open_file(&self, grant_id: &str, relative_path: &str) -> Result<(), String> {
@@ -616,10 +643,18 @@ fn friendly_path(path: &std::path::Path) -> String {
     }
 }
 
-/// Office's recent lists for Word, PowerPoint and Excel, newest first.
+#[derive(Clone)]
+enum OfficeTarget {
+    Local { app: &'static str, path: std::path::PathBuf },
+    Online { app: &'static str, url: String },
+}
+
+type OfficeShelf = (&'static str, Vec<spectra_bridge_core::office_recent::RecentItem>, HashSet<String>);
+
+/// Office's recent lists and open files for Word, PowerPoint and Excel.
 #[cfg(windows)]
-fn office_recent_items() -> Vec<(&'static str, Vec<spectra_bridge_core::office_recent::RecentItem>)> {
-    use spectra_bridge_core::office_recent::{newest_unique, parse_mru_item, OFFICE_APPS};
+fn office_recent_items() -> Vec<OfficeShelf> {
+    use spectra_bridge_core::office_recent::{newest_unique, open_targets, parse_mru_item, RecentItem, OFFICE_APPS};
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
     let user = RegKey::predef(HKEY_CURRENT_USER);
@@ -650,27 +685,44 @@ fn office_recent_items() -> Vec<(&'static str, Vec<spectra_bridge_core::office_r
                     }
                 }
             }
-            (*id, newest_unique(items))
+            let mut items = newest_unique(items);
+            let mut listed: HashSet<_> = items.iter().map(|item| item.target.to_lowercase()).collect();
+            let mut open = HashSet::new();
+            for target in open_targets(id) {
+                let key = target.to_lowercase();
+                open.insert(key.clone());
+                if listed.insert(key) {
+                    items.push(RecentItem { target, opened_at: None });
+                }
+            }
+            (*id, items, open)
         })
         .collect()
 }
 
 #[cfg(not(windows))]
-fn office_recent_items() -> Vec<(&'static str, Vec<spectra_bridge_core::office_recent::RecentItem>)> {
+fn office_recent_items() -> Vec<OfficeShelf> {
     Vec::new()
 }
 
 /// One recent file as the Devices page sees it: no path, only a handle.
 fn office_recent_entry(
-    app: &str,
+    app: &'static str,
     item: spectra_bridge_core::office_recent::RecentItem,
+    open: &HashSet<String>,
     grants: &[Grant],
     home: Option<&std::path::Path>,
-    handles: &mut HashMap<String, std::path::PathBuf>,
+    handles: &mut HashMap<String, OfficeTarget>,
 ) -> Option<serde_json::Value> {
     use spectra_bridge_core::office_recent::{inside, is_web_target, new_handle, plain_place, same_path, web_name};
     let handle = new_handle();
+    let is_open = open.contains(&item.target.to_lowercase());
     if is_web_target(&item.target) {
+        let url = reqwest::Url::parse(&item.target).ok()?;
+        if url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() || item.target.contains('|') {
+            return None;
+        }
+        handles.insert(handle.clone(), OfficeTarget::Online { app, url: url.to_string() });
         return Some(serde_json::json!({
             "app": app,
             "name": web_name(&item.target).unwrap_or_else(|| "A file in OneDrive".into()),
@@ -678,6 +730,7 @@ fn office_recent_entry(
             "openedAt": item.opened_at,
             "handle": handle,
             "local": false,
+            "open": is_open,
         }));
     }
     let path = std::path::PathBuf::from(&item.target);
@@ -687,11 +740,11 @@ fn office_recent_entry(
         None => inside(grant.device_root(), &path).map(|relative| (grant.id.clone(), relative)),
     });
     // A file since deleted or moved is no longer worth offering.
-    if !path.is_file() {
+    if !path.is_absolute() || !office_document_for(app, &path) || !path.is_file() {
         return None;
     }
-    let open = office_lock_exists(&path);
-    handles.insert(handle.clone(), path.clone());
+    let is_open = is_open || office_lock_exists(&path);
+    handles.insert(handle.clone(), OfficeTarget::Local { app, path: path.clone() });
     Some(serde_json::json!({
         "app": app,
         "name": name,
@@ -699,7 +752,7 @@ fn office_recent_entry(
         "openedAt": item.opened_at,
         "handle": handle,
         "local": true,
-        "open": open,
+        "open": is_open,
         "grantId": synced.as_ref().map(|(grant_id, _)| grant_id),
         "relativePath": synced.as_ref().map(|(_, relative)| relative),
     }))
@@ -1337,15 +1390,8 @@ fn read_sync_log(journal: &Journal) -> Vec<SyncLogEntry> {
         .unwrap_or_default()
 }
 
-/// The local record of what syncing did, newest last, for the Devices page
-/// and the tray's "Show sync log". The same line again in a row only moves
-/// its time, so an idle folder rescanned all day stays one line.
-fn log_sync(journal: &Journal, folder: &str, kind: &str, detail: &str) {
-    log_sync_in(journal, None, None, folder, kind, detail);
-}
-
-/// A log line that also names its selection and, for one file, the file, so
-/// the Devices page can link it to the work and group it with its folder.
+/// The local record for Devices and the tray's "Show sync log", with the
+/// selection and file when known. Consecutive repeats share one line.
 fn log_sync_in(
     journal: &Journal,
     grant_id: Option<&str>,
@@ -1354,6 +1400,8 @@ fn log_sync_in(
     kind: &str,
     detail: &str,
 ) {
+    static LOG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _lock = LOG_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let mut entries = read_sync_log(journal);
     let now = current_time_ms();
     let detail = detail.chars().take(400).collect::<String>();
@@ -1407,7 +1455,7 @@ fn open_sync_log(app: &tauri::AppHandle) -> Result<(), String> {
     let path = dir.join("Spectra sync log.txt");
     let mut text = format!(
         "Spectra {} sync log (Bridge), newest first. Times are UTC.\n\n",
-        env!("CARGO_PKG_VERSION")
+        spectra_bridge_core::app_version()
     );
     for entry in read_sync_log(&runtime.journal).iter().rev() {
         let again = if entry.repeats > 0 {
@@ -4860,6 +4908,9 @@ fn restart_for_update(app: &tauri::AppHandle) -> Result<String, String> {
 
 /// "Check for updates": an update someone asked for does not wait for the window.
 async fn request_bridge_update(app: &tauri::AppHandle) -> Result<String, String> {
+    if spectra_bridge_core::development_build() {
+        return Ok("This is a development build. Build from source to update it.".into());
+    }
     if UPDATE_INSTALLING.load(std::sync::atomic::Ordering::Acquire) {
         return restart_for_update(app).or_else(|_| Ok("Spectra is downloading an update.".into()));
     }
@@ -4889,14 +4940,10 @@ async fn request_bridge_update(app: &tauri::AppHandle) -> Result<String, String>
     }
 }
 
-/// Keeps an installed app current without asking, never in the middle of
-/// work: a look every half hour, sooner after waking from sleep or when a
-/// window comes to the front. A build from source is never replaced.
+/// A look every half hour, sooner after waking from sleep or when a
+/// window comes to the front. Work in progress and source builds are left alone.
 fn start_update_checks(app: tauri::AppHandle) {
-    let from_source = std::env::current_exe()
-        .map(|path| path.components().any(|part| part.as_os_str() == "target"))
-        .unwrap_or(true);
-    if from_source {
+    if spectra_bridge_core::development_build() {
         return;
     }
     tauri::async_runtime::spawn(async move {
@@ -5158,7 +5205,11 @@ impl PickerOwner {
             .focused(true);
         // Every webview of the app shares one WebView2 environment, so one set of arguments.
         #[cfg(windows)]
-        let builder = builder.additional_browser_args(desktop::BROWSER_ARGS);
+        let builder = builder
+            .transparent(true)
+            .background_color(tauri::webview::Color(0, 0, 0, 0))
+            .shadow(false)
+            .additional_browser_args(desktop::BROWSER_ARGS);
         let window = builder.build().ok();
         if let Some(window) = &window {
             let _ = window.set_focus();
@@ -5597,6 +5648,48 @@ async fn remove_mount_impl(
     Ok(())
 }
 
+fn office_document_for(app: &str, path: &std::path::Path) -> bool {
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if let Some(format) = spectra_bridge_core::native_formats::native_format(&extension) {
+        return matches!((app, format.family), ("word", "docx") | ("excel", "xlsx") | ("powerpoint", "pptx"));
+    }
+    // Office can also open these older and interchangeable formats locally.
+    match app {
+        "word" => matches!(extension.as_str(), "doc" | "dot" | "rtf" | "odt"),
+        "excel" => matches!(extension.as_str(), "xls" | "xlsb" | "xlt" | "csv" | "ods"),
+        "powerpoint" => matches!(extension.as_str(), "ppt" | "pot" | "pps" | "odp"),
+        _ => false,
+    }
+}
+
+fn open_office_document(app: &str, path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use winreg::{RegKey, enums::HKEY_LOCAL_MACHINE};
+        let exe = match app {
+            "word" => "WINWORD.EXE",
+            "excel" => "EXCEL.EXE",
+            "powerpoint" => "POWERPNT.EXE",
+            _ => return Err(std::io::ErrorKind::InvalidInput.into()),
+        };
+        let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+        if let Ok(installed) = RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(key)
+            .and_then(|key| key.get_value::<String, _>(""))
+        {
+            let installed = std::path::Path::new(installed.trim_matches('"'));
+            if installed.is_absolute() && installed.is_file() {
+                std::process::Command::new(installed).arg(path).creation_flags(WINDOWS_CREATE_NO_WINDOW).spawn()?;
+                return Ok(());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+    open_with_system(path.as_os_str())
+}
+
 fn open_with_system(path: &std::ffi::OsStr) -> std::io::Result<()> {
     #[cfg(windows)]
     {
@@ -5680,37 +5773,6 @@ fn reveal_in_file_manager(path: &std::path::Path) -> std::io::Result<()> {
             .spawn()?;
     }
     Ok(())
-}
-
-fn open_logs_impl(app: &tauri::AppHandle, journal: &Journal) -> Result<(), String> {
-    let directory = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-    let path = directory.join("bridge-diagnostics.log");
-    let contents = journal
-        .diagnostic_log(200)
-        .map_err(|error| error.to_string())?;
-    let last_runtime_error = journal
-        .config("last_runtime_error")
-        .ok()
-        .flatten()
-        .map(|error| format!("runtime: {error}"));
-    let contents = if contents.is_empty() && last_runtime_error.is_none() {
-        "No bridge operations have been recorded yet.\n".to_owned()
-    } else {
-        format!(
-            "{}{}\n",
-            contents,
-            last_runtime_error
-                .map(|error| format!("{error}\n"))
-                .unwrap_or_default()
-        )
-    };
-    std::fs::write(&path, contents).map_err(|error| error.to_string())?;
-    open_with_system(path.as_os_str())
-        .map_err(|error| format!("Could not open the sync log: {error}"))
 }
 
 async fn run_sync_iteration(
@@ -6405,8 +6467,12 @@ fn main() {
             let check = MenuItem::with_id(
                 app,
                 "update",
-                format!("Check for updates (version {})", env!("CARGO_PKG_VERSION")),
-                true,
+                if spectra_bridge_core::development_build() {
+                    "Development build".to_owned()
+                } else {
+                    format!("Check for updates (version {})", spectra_bridge_core::app_version())
+                },
+                !spectra_bridge_core::development_build(),
                 None::<&str>,
             )?;
             let disconnect = MenuItem::with_id(app, "disconnect", "Disconnect this computer", true, None::<&str>)?;

@@ -739,6 +739,11 @@ export async function openBridgeNotebookLink(link: string) {
   await onenoteRequest("/v1/onenote/open-link", { link }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
 }
 
+/** Focus a notebook from this computer's open OneNote list. */
+export async function openBridgeNotebook(notebookId: string) {
+  await onenoteRequest("/v1/onenote/open", { notebookId }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+}
+
 /** Links a notebook can be opened from: OneDrive, SharePoint, or OneNote's own. The Bridge checks again. */
 export function isNotebookLink(value: string) {
   const link = value.trim();
@@ -902,7 +907,7 @@ const officeRecentSchema = z
     /** Where it is on the computer, said plainly ("Documents", "Desktop"); never the full path. */
     place: z.string().optional().default(""),
     openedAt: z.number().nullable().optional(),
-    /** Opaque to the page: Bridge maps it back to the file when it is added. */
+    /** Opaque to the page: Bridge maps it back to the file when opened or added. */
     handle: z.string(),
     /** Only in OneDrive or SharePoint, with no copy on this computer. */
     local: z.boolean().optional().default(true),
@@ -947,5 +952,13 @@ export async function addBridgeOfficeRecent(handle: string): Promise<string | nu
   const grantId = z.object({ grantId: z.string().nullable().optional() }).parse(await response.json()).grantId ?? null;
   assertAccountStorageRevision(revision);
   return grantId;
+}
+
+/** Open a document from the local Office list, without adding it to Spectra. */
+export async function openBridgeOfficeRecent(handle: string) {
+  const response = await authorizedBridgeRequest("/v1/office/open", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ handle }),
+  });
+  if (!response) throw new Error("Reconnect this computer before opening an Office file.");
 }
 

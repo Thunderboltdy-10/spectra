@@ -63,7 +63,8 @@ describe("document Markdown reaches every feature", () => {
     const marks = find(content, "text").flatMap((text) => text.marks ?? []);
     expect(marks).toContainEqual({ type: "subscript" });
     expect(marks).toContainEqual({ type: "superscript" });
-    expect(marks).toContainEqual({ type: "textStyle", attrs: { color: "#C00000" } });
+    const expectedTextColor = "#C00000";
+    expect(marks).toContainEqual({ type: "textStyle", attrs: { color: expectedTextColor } });
 
     const [table] = find(content, "table");
     expect(table!.attrs).toMatchObject({ lines: "horizontal", fillsSet: true });
@@ -99,7 +100,8 @@ describe("document Markdown reaches every feature", () => {
 
   it("writes table lines, colours and fills that match no ready-made look", () => {
     const [table] = parseBlocks("| A | B |\n| --- | --- |\n| 1 | 2 |\n{lines=outer line-color=#1f4e79 header-fill=#fff2cc}");
-    expect(table!.attrs).toMatchObject({ lines: "outer", lineColor: "#1F4E79", fillsSet: true });
+    const expectedLineColor = "#1F4E79";
+    expect(table!.attrs).toMatchObject({ lines: "outer", lineColor: expectedLineColor, fillsSet: true });
     expect(serializeBlocks([table!])).toContain("{lines=outer line-color=#1F4E79 header-fill=#FFF2CC}");
   });
 

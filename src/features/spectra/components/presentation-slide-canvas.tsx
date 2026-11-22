@@ -401,9 +401,10 @@ function PresentationObjectView({
         : textFontSize >= 18
           ? "body"
           : "caption";
+  const hasText = object.type === "text" && Boolean(presentationObjectText(object).trim());
   useEffect(() => {
     // An empty box (a PowerPoint line or band) has no words to overflow.
-    if (object.type !== "text" || compact || object.hidden || !presentationObjectText(object).trim()) {
+    if (!hasText || compact || object.hidden) {
       setTextOverflow(false);
       return;
     }
@@ -422,10 +423,10 @@ function PresentationObjectView({
     return () => window.cancelAnimationFrame(frame);
   }, [
     compact,
+    hasText,
     object.height,
     object.hidden,
     object.style,
-    object.type,
     object.width,
     paragraphs,
   ]);

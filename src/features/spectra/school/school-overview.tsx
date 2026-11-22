@@ -74,7 +74,6 @@ export function Overview({
     if (askedReview.current || new URLSearchParams(window.location.search).get("review") !== "changes") return;
     askedReview.current = true;
     void openReview();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const searching = Boolean(query.trim());
   const groups = useMemo(() => groupCurrentTasks((tasks ?? []).filter((task) => taskMatches(task, query)), now), [now, query, tasks]);

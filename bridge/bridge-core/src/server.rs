@@ -139,6 +139,9 @@ pub trait LocalBridgeControl: Send + Sync {
     async fn open_notebook_link(&self, _link: &str) -> Result<(), String> {
         Err("Update Spectra for desktop to sync OneNote.".into())
     }
+    async fn open_notebook(&self, _notebook_id: &str) -> Result<(), String> {
+        Err("Update Spectra for desktop to open a notebook from Devices.".into())
+    }
     async fn open_onenote_page(&self, _grant_id: &str, _relative_path: &str, _page_key: &str) -> Result<(), String> {
         Err("Update Spectra for desktop to open this OneNote page.".into())
     }
@@ -150,6 +153,9 @@ pub trait LocalBridgeControl: Send + Sync {
     /// Syncs one of those files, as choosing it in Add files would; its grant id.
     async fn office_add(&self, _handle: &str) -> Result<Option<String>, String> {
         Err("Update Spectra for desktop to add recent Office files.".into())
+    }
+    async fn office_open(&self, _handle: &str) -> Result<(), String> {
+        Err("Update Spectra for desktop to open a recent Office file.".into())
     }
 }
 
@@ -497,7 +503,7 @@ impl ServerState {
             .map(|control| control.snapshot())
             .unwrap_or_default();
         LocalBridgeStatus {
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: crate::app_version().into(),
             protocol_version: crate::PROTOCOL_VERSION.into(),
             paired: self.is_paired(),
             cloud_connected: self.cloud_connected(),
@@ -542,9 +548,11 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/v1/file/reveal", post(reveal_file))
         .route("/v1/office/recent", post(office_recent))
         .route("/v1/office/add", post(office_add))
+        .route("/v1/office/open", post(office_open))
         .route("/v1/onenote/notebooks", post(onenote_notebooks))
         .route("/v1/onenote/select", post(select_onenote))
         .route("/v1/onenote/open-link", post(open_notebook_link))
+        .route("/v1/onenote/open", post(open_notebook))
         .route("/v1/onenote/open-page", post(open_onenote_page))
         .route("/v1/unpair", post(unpair))
         .route("/v1/agent/hub", post(set_agent_hub))
@@ -602,7 +610,7 @@ where
 
 async fn health(State(state): State<Arc<ServerState>>) -> Json<HealthResponse> {
     Json(HealthResponse {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: crate::app_version().into(),
         paired: *state.paired.reading(),
         protocol_version: crate::PROTOCOL_VERSION.into(),
         port: crate::BRIDGE_PORT,
@@ -886,10 +894,18 @@ async fn office_add(State(state): State<Arc<ServerState>>, Json(input): Json<Off
     }
 }
 
+async fn office_open(State(state): State<Arc<ServerState>>, Json(input): Json<OfficeHandle>) -> Response {
+    act(&state, |control| async move { control.office_open(&input.handle).await }).await
+}
+
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NotebookChoice {
     notebook_id: String,
+}
+
+async fn open_notebook(State(state): State<Arc<ServerState>>, Json(input): Json<NotebookChoice>) -> Response {
+    act(&state, |control| async move { control.open_notebook(&input.notebook_id).await }).await
 }
 
 async fn select_onenote(State(state): State<Arc<ServerState>>, Json(input): Json<NotebookChoice>) -> Response {

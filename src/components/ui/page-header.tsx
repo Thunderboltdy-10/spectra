@@ -23,6 +23,7 @@ export function PageHeader({
   commands = [],
   plan,
   barLabel,
+  accessory,
   description,
   className,
   lifeKey,
@@ -40,6 +41,8 @@ export function PageHeader({
   plan?: readonly CollapseStep[];
   /** The toolbar's accessible name, e.g. "School commands". */
   barLabel?: string;
+  /** Persistent content beside the adaptive toolbar. */
+  accessory?: React.ReactNode;
   /** One quiet sentence under the line, only when the page needs it. */
   description?: React.ReactNode;
   className?: string;
@@ -68,6 +71,7 @@ export function PageHeader({
         {commands.length ? (
           <AdaptiveBar commands={commands} plan={plan} label={barLabel ?? "Page commands"} className="min-w-12" />
         ) : null}
+        {accessory ? <div className={cn("shrink-0", !commands.length && "ml-auto")}>{accessory}</div> : null}
       </div>
       {description ? (
         <p className={level !== "nested" ? "page-greeting-line mt-2" : "mt-1.5 max-w-2xl text-caption leading-5 text-[var(--text-secondary)]"}>{description}</p>

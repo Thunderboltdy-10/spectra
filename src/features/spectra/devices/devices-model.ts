@@ -383,7 +383,7 @@ export type NativeWrites = "always" | "ask" | "never";
 
 export const NATIVE_WRITES_OPTIONS: ReadonlyArray<{ value: NativeWrites; label: string; description: string }> = [
   { value: "always", label: "Always", description: "Spectra saves changes to your desktop files." },
-  { value: "ask", label: "Ask first", description: "Spectra AI asks before it changes a desktop file." },
+  { value: "ask", label: "Ask first", description: "Normal edits save automatically. Spectra AI asks before destructive changes." },
   { value: "never", label: "Never", description: "Desktop files stay as they are. Changes stay in Spectra." },
 ];
 

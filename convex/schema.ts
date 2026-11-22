@@ -2547,6 +2547,7 @@ export default defineSchema({
     localMirrorGrantId: v.optional(v.string()),
     includeGlobs: v.array(v.string()),
     excludeGlobs: v.array(v.string()),
+    hasNewExclusionDefaults: v.optional(v.boolean()),
     timing: v.union(
       v.literal("continuous"),
       v.literal("on-save-open"),

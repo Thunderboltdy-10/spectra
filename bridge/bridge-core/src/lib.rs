@@ -21,3 +21,18 @@ pub mod rooms;
 
 pub const BRIDGE_PORT: u16 = 47_615;
 pub const PROTOCOL_VERSION: &str = "1.0";
+
+pub fn development_build() -> bool {
+    cfg!(debug_assertions)
+        || std::env::current_exe()
+            .map(|path| path.components().any(|part| part.as_os_str() == "target"))
+            .unwrap_or(true)
+}
+
+pub fn app_version() -> &'static str {
+    if development_build() {
+        concat!(env!("CARGO_PKG_VERSION"), "+dev")
+    } else {
+        env!("CARGO_PKG_VERSION")
+    }
+}

@@ -160,7 +160,7 @@ fn spectra_window_builder<'a>(
     let builder = WebviewWindowBuilder::new(app, label, url)
         .title("Spectra")
         .min_inner_size(720.0, 520.0)
-        .initialization_script(marker_script(env!("CARGO_PKG_VERSION"), site))
+        .initialization_script(marker_script(spectra_bridge_core::app_version(), site))
         // Spectra's own drag and drop (files into the library, blocks, tabs) must reach the page.
         .disable_drag_drop_handler()
         .on_navigation(move |url| {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { timeAgo } from "../devices-model";
 import { useHub } from "../hub-context";
@@ -16,7 +16,7 @@ const COLUMNS: Array<{ id: QueueColumn; title: string; empty: string }> = [
   { id: "done", title: "Done", empty: "Nothing yet" },
 ];
 
-const DONE_SHOWN = 40;
+const LANE_PAGE_SIZE = 12;
 
 /*
  * Activity (PLAN.md): a live queue laid out as a conveyor that reads left to
@@ -46,7 +46,7 @@ export function ActivitySection() {
     needs: queue.needs.filter(keep),
     next: filter === "needs" ? [] : queue.next.filter(keep),
     now: filter === "needs" ? [] : queue.now.filter(keep),
-    done: filter === "needs" ? [] : visibleDone(queue, here?.syncLog ?? [], showChecks).filter(keep).slice(0, DONE_SHOWN),
+    done: filter === "needs" ? [] : visibleDone(queue, here?.syncLog ?? [], showChecks).filter(keep),
   };
 
   useConveyor(board);
@@ -99,7 +99,7 @@ export function ActivitySection() {
           const items = columns[column.id];
           if (filter === "needs" && column.id !== "needs") return null;
           return (
-            <section key={column.id} className="hub-lane" data-column={column.id} aria-labelledby={`hub-lane-${column.id}`}>
+            <section key={column.id} className="hub-lane" data-column={column.id}>
               <header className="hub-lane-head">
                 <h3 id={`hub-lane-${column.id}`}>
                   {column.id === "now" && items.length ? <Icon name="syncing" size={15} animate /> : null}
@@ -108,16 +108,18 @@ export function ActivitySection() {
                 {column.id !== "done" && items.length ? <span className="hub-lane-count">{items.length}</span> : null}
                 {column.id === "done" && queue.lastCheckedAt ? <span className="hub-lane-note">Checked {timeAgo(queue.lastCheckedAt, now)}</span> : null}
               </header>
-              {column.id === "done" ? (
-                <DoneList items={items} now={now} openRow={openRow} onOpen={setOpenRow} otherComputer={chosen && !chosen.isThisComputer ? chosen.name : null} />
-              ) : (
-                <ol className="hub-lane-list">
-                  {items.map((item) => (
-                    <QueueRow key={item.id} item={item} now={now} open={openRow === item.id || column.id === "needs"} onOpen={setOpenRow} />
-                  ))}
-                  {!items.length ? <li className="hub-lane-empty">{column.empty}</li> : null}
-                </ol>
-              )}
+              <ActivityLane key={`${filter}:${computer}:${column.id === "done" && showChecks}`} id={column.id} items={items}>
+                {(page) => column.id === "done" ? (
+                  <DoneList items={page} now={now} openRow={openRow} onOpen={setOpenRow} otherComputer={chosen && !chosen.isThisComputer ? chosen.name : null} />
+                ) : (
+                  <ol className="hub-lane-list">
+                    {page.map((item) => (
+                      <QueueRow key={item.id} item={item} now={now} open={openRow === item.id || column.id === "needs"} onOpen={setOpenRow} />
+                    ))}
+                    {!items.length ? <li className="hub-lane-empty">{column.empty}</li> : null}
+                  </ol>
+                )}
+              </ActivityLane>
               {column.id === "done" && here?.live ? (
                 <label className="hub-check">
                   <input type="checkbox" checked={showChecks} onChange={(event) => setShowChecks(event.target.checked)} />
@@ -128,6 +130,48 @@ export function ActivitySection() {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+function ActivityLane({ id, items, children }: {
+  id: QueueColumn;
+  items: QueueItem[];
+  children: (page: QueueItem[]) => ReactNode;
+}) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(LANE_PAGE_SIZE);
+  const [overflowing, setOverflowing] = useState(false);
+  const [atStart, setAtStart] = useState(true);
+  const more = shown < items.length;
+
+  useLayoutEffect(() => {
+    const box = scroll.current;
+    const inner = content.current;
+    if (!box || !inner) return;
+    const measure = () => {
+      if (!box.clientHeight) return;
+      const overflows = box.scrollHeight > box.clientHeight + 1;
+      setOverflowing(overflows);
+      setAtStart(box.scrollTop <= 1);
+      if (more && !overflows) setShown((previous) => previous + LANE_PAGE_SIZE);
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(box);
+    observer?.observe(inner);
+    return () => observer?.disconnect();
+  }, [more, shown]);
+
+  return (
+    <div ref={scroll} className="morning-scroll hub-lane-scroll spectra-thin-scrollbar" data-fade={atStart && (overflowing || more) || undefined}
+      role="region" aria-labelledby={`hub-lane-${id}`} tabIndex={overflowing || more ? 0 : undefined} onScroll={(event) => {
+        const box = event.currentTarget;
+        setAtStart(box.scrollTop <= 1);
+        if (more && box.scrollHeight - box.clientHeight - box.scrollTop <= 48) setShown(shown + LANE_PAGE_SIZE);
+      }}>
+      <div ref={content}>{children(items.slice(0, shown))}</div>
     </div>
   );
 }
@@ -246,7 +290,9 @@ function useConveyor(board: React.RefObject<HTMLDivElement | null>) {
       const key = row.dataset.track!;
       if (next.has(key)) return;
       const rect = row.getBoundingClientRect();
-      const at = { x: rect.left - origin.left, y: rect.top - origin.top };
+      if (!rect.height) return;
+      const scrolled = row.closest<HTMLElement>(".hub-lane-scroll")?.scrollTop ?? 0;
+      const at = { x: rect.left - origin.left, y: rect.top - origin.top + scrolled };
       next.set(key, at);
       const before = rects.current.get(key);
       if (reduced || !primed.current || typeof row.animate !== "function") return;

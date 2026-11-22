@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 
 use spectra_bridge_core::journal::Journal;
 use spectra_bridge_core::onenote::apply::{Guard, StepJournal};
+use spectra_bridge_core::onenote::hierarchy::page_title;
 use spectra_bridge_core::onenote::ink_cache::InkCache;
 use spectra_bridge_core::onenote::provider::{
     self, apply_write, delete_family, retitle_family, scan_notebook, Exporter, NotebookScan,
@@ -367,6 +368,26 @@ pub async fn select(journal: &Journal, notebook_id: &str) -> Result<String, Stri
     Ok(grant.id)
 }
 
+/// Brings a notebook from the live list to the front in OneNote.
+pub async fn open_notebook(notebook_id: &str) -> Result<(), String> {
+    let Some(one) = here() else {
+        return Err("Install OneNote for Windows to open notebooks.".into());
+    };
+    if !one.running() {
+        return Err("Open OneNote to see your notebooks.".into());
+    }
+    let _work = one.lock_for_person().await;
+    let id = notebook_id.to_owned();
+    one.blocking(move |api| {
+        if !provider::open_notebooks(api)?.iter().any(|(notebook, _)| notebook.id == id) {
+            return Err(OneNoteError::NotFound);
+        }
+        api.navigate_to(&id)
+    })
+    .await
+    .map_err(|error| person_message(&error))
+}
+
 /// Opens a shared notebook in OneNote (the link is checked by the caller).
 pub async fn open_link(link: &str) -> Result<(), String> {
     let Some(one) = here() else {
@@ -628,8 +649,7 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
             Ok(sent) => worked |= sent,
             Err(error) => {
                 state.settled.remove(&grant.id);
-                // The cause, for "Show logs" and the console; the person sees a sentence.
-                // A windowed build has no console: "Show logs" reads this.
+                // Keep the error code for diagnostics. The mount shows a plain sentence.
                 let code = error.downcast_ref::<OneNoteError>().map_or("sync-failed", OneNoteError::code);
                 eprintln!("[onenote] {code}");
                 let _ = journal.set_config("last_runtime_error", &format!("OneNote: {code}"));
@@ -639,7 +659,7 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
                     None if error.chain().any(|cause| cause.downcast_ref::<reqwest::Error>().is_some_and(|http| http.is_connect() || http.is_timeout())) => {
                         "Spectra could not reach the cloud. It will try again.".to_owned()
                     }
-                    None => "Spectra could not take these pages yet. It will try again, and Show logs has the reason.".to_owned(),
+                    None => "Spectra could not take these pages yet. It will try again.".to_owned(),
                 };
                 let unavailable = matches!(error.downcast_ref::<OneNoteError>(), Some(OneNoteError::NotFound | OneNoteError::Locked));
                 let _ = crate::set_mount_status(
@@ -855,6 +875,7 @@ async fn notebook_pass(
     }
     resources.sort_by_key(|(resource, _)| !requested.contains(&resource.local_resource_id));
     let mut sent = false;
+    let mut uploaded = false;
     for page in resources.chunks(100) {
         let listed: Vec<DiscoveredResource> = page.iter().map(|(resource, _)| resource.clone()).collect();
         let registrations = discover_resources_page(&cloud.deployment, &cloud.credential, &mount_id, &listed).await?;
@@ -867,6 +888,7 @@ async fn notebook_pass(
                 }
                 continue;
             }
+            let family = scan.family(&resource.local_resource_id);
             if let (true, Some(bytes), Some(hash), Some(replica)) = (
                 registration.needs_payload,
                 bytes,
@@ -874,8 +896,11 @@ async fn notebook_pass(
                 registration.replica_id.as_deref(),
             ) {
                 upload_resource_payload(&cloud.deployment, &cloud.credential, replica, bytes, hash, FAMILY_MEDIA_TYPE).await?;
+                uploaded = true;
+                if let Some(family) = family {
+                    log_page_sent(journal, grant, family);
+                }
             }
-            let family = scan.family(&resource.local_resource_id);
             if bytes.is_some() {
                 state.refresh.remove(&resource.local_resource_id);
                 answered.insert(resource.local_resource_id.clone());
@@ -934,13 +959,25 @@ async fn notebook_pass(
     } else {
         state.settled.remove(&grant.id);
     }
-    if sent {
-        crate::log_sync(journal, "OneNote", "toSpectra", &format!("{} pages up to date", synced));
+    if sent && !uploaded {
+        crate::log_sync_in(journal, Some(&grant.id), None, &grant.label, "scan", &format!("{synced} pages up to date"));
     }
     Ok(sent)
 }
 
 /* ------------------------------------------------------------ requests */
+
+fn log_page_sent(journal: &Journal, grant: &OneNoteGrant, family: &ScannedFamily) {
+    let title = page_title(&family.pages[0]).replace(char::is_control, " ");
+    crate::log_sync_in(
+        journal,
+        Some(&grant.id),
+        Some(&family.relative_path),
+        &grant.label,
+        "toSpectra",
+        &format!("Sent to Spectra: {title}"),
+    );
+}
 
 /// Spectra asked for a family's content (it has none, or not the latest).
 pub async fn upload_requested(journal: &Arc<Journal>, deployment: &str, credential: &str, request: &ClaimedPayloadUpload) -> anyhow::Result<bool> {
@@ -957,6 +994,7 @@ pub async fn upload_requested(journal: &Arc<Journal>, deployment: &str, credenti
     }
     let package = export(&one, &mut state, &family, true, true, || false).await?;
     upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
+    log_page_sent(journal, &grant, &family);
     let mut loaded: HashSet<String> = read_json(journal, &loaded_key(&grant.id));
     loaded.insert(family.resource_id.clone());
     write_json(journal, &loaded_key(&grant.id), &loaded);
@@ -1072,7 +1110,7 @@ pub async fn process_write(
     state.settled.remove(&grant.id);
     drop(step_journal);
     match result {
-        Ok(WriteOutcome::Verified { package, resource_id }) => {
+        Ok(WriteOutcome::Verified { package, resource_id, title }) => {
             crate::record_write_progress(journal, "readback-upload", Some(&request), None);
             let staged = stage_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
             write_json(journal, &readback_key(&request.request_id), &staged);
@@ -1083,7 +1121,15 @@ pub async fn process_write(
             write_json(journal, &reported_key(&grant.id), &reported);
             drop(state);
             complete("verified", Some(package.revision), None).await?;
-            crate::log_sync(journal, "OneNote", "fromSpectra", "Saved to OneNote");
+            let title = title.replace(char::is_control, " ");
+            crate::log_sync_in(
+                journal,
+                Some(&grant.id),
+                Some(&family.relative_path),
+                &grant.label,
+                "fromSpectra",
+                &format!("Saved to OneNote: {title}"),
+            );
             Ok(true)
         }
         Ok(WriteOutcome::Stale { package }) => {
@@ -1091,6 +1137,7 @@ pub async fn process_write(
             // Spectra takes in what changed in OneNote first; the write is
             // rebuilt from there, so nobody is asked to choose.
             upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
+            log_page_sent(journal, &grant, &family);
             complete("conflicted", Some(package.revision), Some(("stale-revision".into(), "The page changed in OneNote first.".into()))).await?;
             Ok(true)
         }

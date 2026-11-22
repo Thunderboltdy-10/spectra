@@ -38,7 +38,6 @@
     transparent calc(var(--board-dot-size) + 0.25px)
   );
   background-size: var(--board-grid) var(--board-grid);
-  background-position: var(--board-x) var(--board-y);
 }
 
 /* Connectors are drawn in pencil, not in a flat grey. */

@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { WorkingMark } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { bridgePlatform, type BridgePlatform } from "../bridge/client";
 import { bridgeUnavailableReason, useBridgeAvailability } from "../bridge/availability";
-import { PROVIDER_LABEL, agentRuntimeNow, recheckAgentRuntime, useAgentRuntime, type AgentProviderStatus } from "./use-agent-runtime";
+import { PROVIDER_LABEL, agentRuntimeNow, recheckAgentRuntime, useAgentRuntime, type AgentProviderStatus, type AgentRuntimeStatus, type SubscriptionUsage } from "./use-agent-runtime";
 
 /*
  * Getting Codex or Claude Code onto this computer, for someone who pays for
@@ -247,7 +249,7 @@ export function ProviderLoginSteps({ provider, platform }: { provider: Provider;
   );
 }
 
-function ProviderRow({ provider, entry, checking }: { provider: Provider; entry: AgentProviderStatus | undefined; checking: boolean }) {
+function ProviderRow({ provider, entry, checking, usage }: { provider: Provider; entry: AgentProviderStatus | undefined; checking: boolean; usage?: SubscriptionUsage | null }) {
   const installingNow = useInstalling(provider);
   const [platform, setPlatform] = useState<BridgePlatform>("other");
   useEffect(() => setPlatform(bridgePlatform()), []);
@@ -261,6 +263,7 @@ function ProviderRow({ provider, entry, checking }: { provider: Provider; entry:
         </div>
         <ProviderSetupButton provider={provider} state={entry?.state} />
       </div>
+      {entry?.state === "ready" && usage !== undefined ? <ProviderUsage usage={usage} /> : null}
       {loginNext ? <ProviderLoginSteps provider={provider} platform={platform} /> : null}
     </li>
   );
@@ -270,7 +273,7 @@ function providerLine(entry: AgentProviderStatus | undefined, checking = false) 
   if (!entry || (checking && entry.state !== "ready")) return "Checking this computer…";
   if (entry.state === "ready") {
     const plan = entry.plan ? ` (${entry.plan.charAt(0).toUpperCase()}${entry.plan.slice(1)})` : "";
-    return entry.account ? `Logged in as ${entry.account}${plan}` : "Ready";
+    return entry.account ? `Logged in as ${entry.account}${plan}` : `Ready${plan}`;
   }
   if (entry.state === "not-installed") return "Not installed";
   if (entry.state === "signed-out") return "Installed, not logged in";
@@ -278,44 +281,121 @@ function providerLine(entry: AgentProviderStatus | undefined, checking = false) 
   return "Didn't answer. Try again in a moment.";
 }
 
-/**
- * Codex and Claude Code on this computer, each with the step it still needs.
- * Devices shows it, and the tour asks it right after Bridge.
- */
-export function SubscriptionSetup({ compact = false }: { compact?: boolean }) {
+function ProviderUsage({ usage }: { usage: SubscriptionUsage | null }) {
+  const windows = [["fiveHour", "5-hour usage"], ["weekly", "Weekly usage"]] as const;
+  return (
+    <dl className="grid gap-2 pt-1 text-micro text-[var(--text-secondary)]">
+      {windows.map(([key, label]) => {
+        const window = usage?.[key];
+        const reset = window?.resetsAt ? new Date(window.resetsAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }) : null;
+        return (
+          <div key={key} className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+            <dt>{label}</dt>
+            <dd className="text-right tabular-nums">{window ? `${Math.round(window.usedPercent)}% used` : usage ? "Unavailable" : "Checking…"}</dd>
+            {reset ? <dd className="col-span-2 text-right text-[var(--text-tertiary)]">Resets {reset}</dd> : null}
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+const PROVIDERS = ["codex", "claude"] as const;
+
+/** Both connections at a glance, with the existing setup view on demand. */
+export function SubscriptionStatus() {
   const { status, checking, recheck } = useAgentRuntime();
   const unavailable = bridgeUnavailableReason(useBridgeAvailability());
-  const body = unavailable ? (
+  const [measurement, setMeasurement] = useState<{ forStatus: AgentRuntimeStatus; result: AgentRuntimeStatus | null }>();
+  const canMeasure = status && !unavailable && PROVIDERS.some((provider) => status[provider].state === "ready");
+  const measuring = Boolean(canMeasure && measurement?.forStatus !== status);
+
+  useEffect(() => {
+    if (!status || !canMeasure) return;
+    const controller = new AbortController();
+    fetch("/api/spectra/agent-runtime?usage=1", { cache: "no-store", signal: controller.signal })
+      .then((response) => response.ok ? response.json() as Promise<AgentRuntimeStatus> : null)
+      .catch(() => null)
+      .then((result) => {
+        if (!controller.signal.aborted) setMeasurement({ forStatus: status, result });
+      });
+    return () => controller.abort();
+  }, [canMeasure, status]);
+
+  const usage = (provider: Provider) => {
+    const entry = status?.[provider];
+    const measured = measurement?.result?.[provider];
+    if (unavailable || entry?.state !== "ready" || measured?.state !== "ready") return;
+    if (entry.account === measured.account && entry.plan === measured.plan) return measured.usage;
+  };
+  const states = PROVIDERS.map((provider) => {
+    const windows = usage(provider);
+    return {
+      provider,
+      label: provider === "codex" ? "Codex" : "Claude",
+      fiveHour: percentUsed(windows?.fiveHour),
+      weekly: percentUsed(windows?.weekly),
+    };
+  });
+  const checkingStatus = checking || measuring;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={`AI subscriptions. ${states.map(({ label, fiveHour, weekly }) => `${label}: 5-hour ${fiveHour ?? "unavailable"}, weekly ${weekly ?? "unavailable"}`).join(". ")}`} title="5-hour usage / weekly usage" className="flex min-h-10 items-center gap-2 rounded-control px-2.5 text-caption text-[var(--text-primary)] outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] sm:gap-3 sm:px-3">
+          {states.map(({ provider, label, fiveHour, weekly }) => (
+            <span key={provider} className="grid justify-items-start whitespace-nowrap">
+              {label}
+              <span className="text-micro tabular-nums text-[var(--text-secondary)]">{fiveHour ?? "–"} / {weekly ?? "–"}</span>
+            </span>
+          ))}
+          <Icon name="chevronDown" size={14} className="text-[var(--text-tertiary)]" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="max-h-[75vh] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto border-0 p-4" aria-label="AI subscription details">
+        <h2 className="device-slip-heading">Your AI subscription</h2>
+        <div className="mt-4">
+          <SubscriptionRows status={status} checking={checking} unavailable={unavailable} usage={(provider) => usage(provider) ?? (measuring ? null : {})} />
+        </div>
+        {!unavailable ? (
+          <button
+            type="button"
+            className="mt-3 inline-flex items-center gap-1.5 text-micro text-[var(--text-tertiary)] underline-offset-2 enabled:hover:underline disabled:cursor-default"
+            disabled={checkingStatus}
+            aria-busy={checkingStatus}
+            onClick={() => void recheck()}
+          >
+            {checkingStatus ? <WorkingMark /> : null}
+            {checkingStatus ? "Checking…" : "Check again"}
+          </button>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function percentUsed(window?: SubscriptionUsage["fiveHour"]) {
+  return window ? `${Math.round(window.usedPercent)}%` : undefined;
+}
+
+/** Codex and Claude Code setup in the tour. */
+export function SubscriptionSetup({ compact = false }: { compact?: boolean }) {
+  const { status, checking } = useAgentRuntime();
+  const unavailable = bridgeUnavailableReason(useBridgeAvailability());
+  const body = <SubscriptionRows status={status} checking={checking} unavailable={unavailable} />;
+  return compact ? body : <section className="device-slip">{body}</section>;
+}
+
+function SubscriptionRows({ status, checking, unavailable, usage }: {
+  status: AgentRuntimeStatus | null;
+  checking: boolean;
+  unavailable: ReturnType<typeof bridgeUnavailableReason>;
+  usage?: (provider: Provider) => SubscriptionUsage | null;
+}) {
+  return unavailable ? (
     <p className="text-caption leading-5 text-[var(--text-secondary)]">Set up Spectra for desktop first: Codex and Claude Code run through it.</p>
   ) : (
     <ul className="grid gap-3">
-      {(["codex", "claude"] as const).map((provider) => (
-        <ProviderRow key={provider} provider={provider} entry={status?.[provider]} checking={checking} />
-      ))}
+      {PROVIDERS.map((provider) => <ProviderRow key={provider} provider={provider} entry={status?.[provider]} checking={checking} usage={usage?.(provider)} />)}
     </ul>
-  );
-  if (compact) return body;
-  return (
-    <section aria-labelledby="ai-subscriptions" className="device-slip" data-ai-subscriptions>
-      <h2 id="ai-subscriptions" className="device-slip-heading">
-        Your AI subscription
-      </h2>
-      <p className="device-slip-about">
-        Pay for ChatGPT or Claude? Spectra can run on it through Codex or Claude Code, with the same tools, instead of its own model.
-      </p>
-      <div className="mt-4">{body}</div>
-      {unavailable ? null : (
-        <button
-          type="button"
-          className="mt-3 inline-flex items-center gap-1.5 text-micro text-[var(--text-tertiary)] underline-offset-2 enabled:hover:underline disabled:cursor-default"
-          disabled={checking}
-          aria-busy={checking}
-          onClick={() => void recheck()}
-        >
-          {checking ? <WorkingMark /> : null}
-          {checking ? "Checking…" : "Check again"}
-        </button>
-      )}
-    </section>
   );
 }

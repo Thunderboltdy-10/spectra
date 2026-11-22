@@ -16,11 +16,27 @@ class Socket extends EventTarget {
   constructor(url: string) { super(); io.urls.push(url); queueMicrotask(() => this.dispatchEvent(new Event("open"))); }
   send(text: string) {
     const frame = JSON.parse(text);
+    if (frame.claude?.mode === "auth-status" || frame.claude?.mode === "usage") {
+      const usage = frame.claude.mode === "usage";
+      queueMicrotask(() => {
+        const emit = (value: unknown) => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) }));
+        emit({ relay: "started" });
+        if (usage) emit({ type: "control_response", response: { request_id: "spectra-usage", response: { rate_limits: {
+          five_hour: { utilization: 8.5, resets_at: "2026-11-22T21:00:00Z" }, seven_day: { utilization: 0 },
+        } } } });
+        else {
+          emit({ loggedIn: true, email: "claude@example.test", subscriptionType: "pro" });
+          emit({ relay: "exit", detail: "0" });
+        }
+      });
+      return;
+    }
     if (frame.method === "thread/start") io.starts.push(frame.params);
     if (frame.method === "turn/start") io.turns.push(frame.params);
     if (frame.method === "turn/interrupt") io.interrupts.push(frame.params);
     const reply = frame.args ? { relay: "started" }
       : frame.method === "thread/start" ? io.inference ? { id: frame.id, result: { thread: { id: `thread-${io.starts.length}` } } } : { id: frame.id, error: { message: "fixture stops before inference" } }
+      : frame.method === "account/rateLimits/read" ? { id: frame.id, result: { rateLimits: { primary: { usedPercent: 14, windowDurationMins: 300, resetsAt: 1_800_000_000 }, secondary: { usedPercent: 25, windowDurationMins: 10_080 } } } }
       : frame.id ? { id: frame.id, result: frame.method === "account/read" ? { account: { email: "fixture@example.test" } } : frame.method === "turn/start" ? { turn: { id: `turn-${io.turns.length}` } } : {} }
       : null;
     const emit = (value: unknown) => this.created(() => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) })));
@@ -151,6 +167,16 @@ it("does not open a CLI socket after status disposal during async preflight", as
   resolve({ token: "dummy", accountId: "owner", query: "deviceId=owner&generation=1" });
   await vi.runAllTimersAsync();
   expect(io.urls).toEqual([]);
+});
+
+it("returns both providers' subscription usage only when requested", async () => {
+  const regular = await runtimeStatus("owner");
+  expect(regular.codex.usage).toBeUndefined();
+  expect(regular.claude.usage).toBeUndefined();
+  expect(io.urls).toHaveLength(2);
+  const status = await runtimeStatus("owner", true);
+  expect(status.codex.usage).toEqual({ fiveHour: { usedPercent: 14, resetsAt: 1_800_000_000_000 }, weekly: { usedPercent: 25 } });
+  expect(status.claude.usage).toEqual({ fiveHour: { usedPercent: 8.5, resetsAt: Date.parse("2026-11-22T21:00:00Z") }, weekly: { usedPercent: 0 } });
 });
 
 it("warms a Codex connection on composer focus so the first turn reuses it", async () => {

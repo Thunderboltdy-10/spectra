@@ -126,9 +126,10 @@ describe("artifact preparation and archive approval boundary", () => {
     expect((await f.operation())?.requiresConfirmation).toBe(preset === "both");
     if (preset === "both") {
       expect((await f.operation())?.output.artifactWriteScope.approvalCategories).toEqual(["bridge_files"]);
-      await expect(f.actor.mutation(api.spectraHarness.ensureApproved, { ...f.attempt, toolCallId: "native-edit" })).rejects.toThrow("AI_PERMISSION_REQUIRED");
-      await f.t.run(ctx => ctx.db.insert("accountPreferences", { accountId: f.ids.accountId, scope: "account", scopeKey: "account", schemaVersion: 1, values: { ai: { permissionAllow: ["bridge_files"] } }, updatedAt: Date.now() }));
       await expect(f.actor.mutation(api.spectraHarness.ensureApproved, { ...f.attempt, toolCallId: "native-edit" })).resolves.toBeNull();
+      expect((await f.operation())?.output.approvedArtifactScope).toEqual(expect.any(String));
+      await f.t.run(ctx => ctx.db.insert("accountPreferences", { accountId: f.ids.accountId, scope: "account", scopeKey: "account", schemaVersion: 1, values: { ai: { permissionDeny: ["bridge_files"] } }, updatedAt: Date.now() }));
+      await expect(f.actor.mutation(api.spectraHarness.ensureApproved, { ...f.attempt, toolCallId: "native-edit" })).rejects.toThrow("Never");
     }
   });
 

@@ -187,7 +187,7 @@ export function PanelTabs({
                 className={cn(
                   "text-micro tabular-nums",
                   tab.alert
-                    ? "inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--warning)] px-1 font-semibold text-[var(--text-on-accent,#fff)]"
+                    ? "inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--warning)] px-1 font-semibold text-white"
                     : "text-[var(--text-tertiary)]",
                 )}
               >

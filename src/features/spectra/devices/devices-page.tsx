@@ -2,6 +2,7 @@
 
 import { useNetworkPermission } from "../bridge/network-permission";
 import { useDesktop } from "../desktop/desktop";
+import { SubscriptionStatus } from "../ai/provider-setup";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useConvexAuth, useMutation } from "convex/react";
@@ -157,7 +158,8 @@ export function DevicesPage() {
     if (nextFocus.filter) url.searchParams.set("filter", nextFocus.filter);
     if (nextFocus.group) url.searchParams.set("group", nextFocus.group);
     window.history.replaceState(window.history.state, "", url);
-    document.querySelector(".devices-scroll")?.scrollTo({ top: 0 });
+    const scroll = document.querySelector<HTMLElement>(".devices-scroll");
+    if (scroll) scroll.scrollTop = 0;
   }, []);
 
   const connect = useCallback(() => {
@@ -323,20 +325,19 @@ export function DevicesPage() {
     try {
       if (plan.preset)
         await overridePolicy({
-          // A preset carries its own discovery and structure; the new-files choice is kept.
-          values: { ...POLICY_PRESETS[plan.preset], ...(policy ? { discovery: policy.discovery, structure: policy.structure } : {}) },
+          values: { ...POLICY_PRESETS[plan.preset], ...(policy ? { discovery: policy.discovery, structure: policy.structure, includeGlobs: policy.includeGlobs, excludeGlobs: policy.excludeGlobs } : {}) },
           idempotencyKey: `devices:native-writes:${choice}:${Date.now()}`,
         });
       if (!accountStorageMatches(revision)) return;
       if (plan.permission) update("ai", permissionChoicePatch(stored, "bridge_files", plan.permission));
-      setNotice(choice === "never" ? "Desktop files stay as they are." : choice === "ask" ? "Spectra AI asks before it changes a desktop file." : "Spectra saves changes to your desktop files.");
+      setNotice(choice === "never" ? "Desktop files stay as they are." : choice === "ask" ? "Spectra AI asks before destructive changes." : "Spectra saves changes to your desktop files.");
     } catch (error) {
       if (accountStorageMatches(revision)) setNotice(failureSentence(error));
     }
   }
 
   // With no choice made, Bridge brings new files in by itself (the default policy does not gate them).
-  const newFilesBothWays = policy?.source?.kind === "default" || policy?.discovery === "auto";
+  const newFilesOn = !policy || policy.source?.kind === "default" || policy.discovery === "auto";
 
   async function chooseNewFiles(on: boolean) {
     if (!policy) return;
@@ -347,7 +348,7 @@ export function DevicesPage() {
         idempotencyKey: `devices:new-files:${on}:${Date.now()}`,
       });
       if (accountStorageMatches(revision))
-        setNotice(on ? "New files and folders now sync both ways." : "New files wait for you to bring them in.");
+        setNotice(on ? "New files come into Spectra automatically." : "New files wait for you to bring them in.");
     } catch (error) {
       if (accountStorageMatches(revision)) setNotice(failureSentence(error));
     }
@@ -489,9 +490,9 @@ export function DevicesPage() {
   return (
     <HubContext.Provider value={hub}>
       <div className="spectra-wave-y relative isolate flex h-full min-h-0 flex-1" data-spectra-app-surface="true" data-devices-page>
-        <div className="devices-scroll min-w-0 flex-1 overflow-y-auto">
-          <PageBody className="hub-body">
-            <PageHeader title="Devices" commands={commands} plan={BAR_PLAN} barLabel="Devices commands" description={tab === "overview" ? undefined : summary.sentence} />
+        <div className="devices-scroll min-w-0 flex-1 overflow-y-auto" data-activity={tab === "activity" || undefined}>
+          <PageBody className="hub-body" data-activity={tab === "activity" || undefined}>
+            <PageHeader title="Devices" commands={commands} plan={BAR_PLAN} barLabel="Devices commands" accessory={<SubscriptionStatus />} description={tab === "overview" ? undefined : summary.sentence} />
             <PanelTabs label="Devices sections" tabs={tabs} value={tab} onChange={(id) => go(id as HubTab)} className="hub-tabs" />
             <p role="status" aria-live="polite" className="hub-notice">
               {notice}
@@ -511,7 +512,7 @@ export function DevicesPage() {
                   nativeWrites={nativeWrites}
                   policyReady={Boolean(policy)}
                   onNativeWrites={chooseNativeWrites}
-                  newFilesOn={newFilesBothWays}
+                  newFilesOn={newFilesOn}
                   onNewFiles={(on) => void chooseNewFiles(on)}
                 />
               ) : null}

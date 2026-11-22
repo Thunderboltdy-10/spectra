@@ -47,6 +47,25 @@ export type EffectiveSyncPolicy = SyncPolicyValues & {
     | { kind: "default"; id: "account" };
 };
 
+export const BRIDGE_EXCLUSION_CHOICES = [
+  { id: "pdf", label: "PDFs", about: "PDF documents.", extensions: ["pdf"] },
+  { id: "image", label: "Images", about: "PNG, JPEG and other image files.", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg", "heic", "heif", "avif", "bmp", "tiff", "tif", "ico"] },
+  { id: "video", label: "Videos", about: "MP4, MOV and other video files.", extensions: ["mp4", "mov", "avi", "mkv", "webm", "wmv"] },
+  { id: "archive", label: "Archives", about: "ZIP, RAR and 7Z files.", extensions: ["zip", "rar", "7z", "tar", "gz"] },
+  { id: "installer", label: "Installers", about: "EXE, MSI, DMG and PKG files.", extensions: ["exe", "msi", "dmg", "pkg", "iso"] },
+  { id: "audio", label: "Audio", about: "MP3, WAV and other audio files.", extensions: ["mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "wma", "aiff"] },
+] as const;
+
+export const bridgeExclusionGlobs = (extensions: readonly string[]) =>
+  extensions.flatMap((extension) => [`*.${extension}`, `**/*.${extension}`]);
+
+const DEFAULT_EXCLUDE_GLOBS = BRIDGE_EXCLUSION_CHOICES.flatMap(({ extensions }) => bridgeExclusionGlobs(extensions));
+
+export function addNewBridgeExclusionDefaults(globs: string[]) {
+  const newChoices = BRIDGE_EXCLUSION_CHOICES.filter(({ id }) => id === "pdf" || id === "image" || id === "audio");
+  return [...new Set([...globs, ...newChoices.flatMap(({ extensions }) => bridgeExclusionGlobs(extensions))])];
+}
+
 export const POLICY_PRESETS: Record<SyncPolicyPreset, SyncPolicyValues> = {
   spectra: {
     preset: "spectra",
@@ -55,7 +74,7 @@ export const POLICY_PRESETS: Record<SyncPolicyPreset, SyncPolicyValues> = {
     structure: "independent",
     cloudContent: "full",
     includeGlobs: [],
-    excludeGlobs: [],
+    excludeGlobs: DEFAULT_EXCLUDE_GLOBS,
     timing: "continuous",
     protectedOriginal: false,
   },
@@ -66,7 +85,7 @@ export const POLICY_PRESETS: Record<SyncPolicyPreset, SyncPolicyValues> = {
     structure: "independent",
     cloudContent: "metadata-only",
     includeGlobs: [],
-    excludeGlobs: [],
+    excludeGlobs: DEFAULT_EXCLUDE_GLOBS,
     timing: "continuous",
     protectedOriginal: false,
   },
@@ -77,7 +96,7 @@ export const POLICY_PRESETS: Record<SyncPolicyPreset, SyncPolicyValues> = {
     structure: "independent",
     cloudContent: "full",
     includeGlobs: [],
-    excludeGlobs: [],
+    excludeGlobs: DEFAULT_EXCLUDE_GLOBS,
     timing: "continuous",
     protectedOriginal: false,
   },
@@ -88,7 +107,7 @@ export const POLICY_PRESETS: Record<SyncPolicyPreset, SyncPolicyValues> = {
     structure: "independent",
     cloudContent: "metadata-only",
     includeGlobs: [],
-    excludeGlobs: [],
+    excludeGlobs: DEFAULT_EXCLUDE_GLOBS,
     timing: "manual",
     protectedOriginal: true,
   },
@@ -110,6 +129,7 @@ export function resolveEffectivePolicy(
   }
   return {
     ...POLICY_PRESETS.spectra,
+    discovery: "auto",
     source: { kind: "default", id: "account" },
   };
 }

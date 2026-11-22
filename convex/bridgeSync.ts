@@ -1210,7 +1210,7 @@ async function discoverResourceForMount(
     // pick" or "ask me" rule never holds back a page of it, one by one. A rule
     // set on the notebook itself still does.
     const choseNotebook = mount.provider === "onenote" && mountPolicy.source.kind !== "mount";
-    if (mountPolicy.source.kind !== "default" && discoveryRequest?.state !== "approved") {
+    if (!mount.selectedFile && discoveryRequest?.state !== "approved") {
       if (!policyIncludesPath(mountPolicy, input.relativePath)) return { skipped: true as const, reason: "filtered" as const };
       if (mountPolicy.discovery === "explicit" && !choseNotebook) return { skipped: true as const, reason: "explicit-only" as const };
       if (mountPolicy.discovery === "ask" && !choseNotebook) {

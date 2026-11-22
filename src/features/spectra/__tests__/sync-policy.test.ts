@@ -24,6 +24,16 @@ function policy(
 }
 
 describe("N6 effective sync policy", () => {
+  it("discovers supported files automatically and excludes the selected file types by default", () => {
+    const effective = resolveEffectivePolicy({ account: "a" }, []);
+    expect(effective.discovery).toBe("auto");
+    expect(policyIncludesPath(effective, "Class/Notes.docx")).toBe(true);
+    for (const filename of ["Lesson.mp4", "Files.zip", "Setup.exe", "Handout.PDF", "Diagram.png", "Recording.mp3"]) {
+      expect(policyIncludesPath(effective, filename)).toBe(false);
+      expect(policyIncludesPath(effective, `Class/${filename}`)).toBe(false);
+    }
+  });
+
   it("uses the one item > folder > workspace > mount > account lattice", () => {
     const policies = [
       policy("account", "a", "spectra"),

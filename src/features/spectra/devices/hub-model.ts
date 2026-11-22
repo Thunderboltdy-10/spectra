@@ -112,21 +112,29 @@ export function officeApp(name: string): string | undefined {
 
 export type DoneEntry = { way: QueueWay; title: string; words: string };
 
+const checkedPages = (detail: string) => /^(\d[\d,]*) pages? up to date$/.exec(detail)?.[1];
+
 /**
- * One log line as a glyph, a name and two words. Newer Bridges send the path;
- * older ones say it inside the sentence, which is read with the same phrases
- * Bridge writes ("Sent the change to … to Spectra").
+ * One log line as a glyph, a title and a short status. The path names regular
+ * files, while OneNote and older Bridges supply the name in the detail.
  */
 export function readLogEntry(entry: BridgeSyncLogEntry): DoneEntry {
   const detail = entry.detail;
   const path = entry.path;
   switch (entry.kind) {
     case "toSpectra": {
+      const pages = !path && checkedPages(detail);
+      if (pages) return { way: "check", title: entry.folder, words: `${pages} ${pages === "1" ? "page" : "pages"} checked` };
+      const title = /^Sent to Spectra: (.+)$/.exec(detail)?.[1];
       const named = path ?? /^Sent the change to (.+) to Spectra/.exec(detail)?.[1];
-      return { way: "up", title: named ? baseName(named) : entry.folder, words: "Sent to Spectra" };
+      return { way: "up", title: title ?? (named ? baseName(named) : entry.folder), words: "Sent to Spectra" };
     }
     case "fromSpectra": {
-      if (/^Saved to OneNote/.test(detail)) return { way: "down", title: entry.folder, words: "Saved to OneNote" };
+      if (detail.startsWith("Saved to OneNote")) {
+        const title = /^Saved to OneNote: (.+)$/.exec(detail)?.[1];
+        const name = path ? baseName(path).replace(/\.onepage$/i, "") : "OneNote page";
+        return { way: "down", title: title ?? name, words: "Saved to OneNote" };
+      }
       const named = path ?? /^Saved Spectra's changes to (.+?)\.?$/.exec(detail)?.[1];
       return { way: "down", title: named ? baseName(named) : entry.folder, words: "Saved here" };
     }
@@ -140,8 +148,8 @@ export function readLogEntry(entry: BridgeSyncLogEntry): DoneEntry {
       return { way: "stuck", title: entry.folder, words: /^Sync stopped/.test(detail) ? "Stopped syncing" : "Something went wrong" };
     }
     default: {
-      const pages = /^(\d[\d,]*) pages? up to date/.exec(detail)?.[1];
-      if (pages) return { way: "check", title: entry.folder, words: `${pages} pages checked` };
+      const pages = checkedPages(detail);
+      if (pages) return { way: "check", title: entry.folder, words: `${pages} ${pages === "1" ? "page" : "pages"} checked` };
       const checked = /^Checked (\d[\d,]*) (files?)/.exec(detail);
       return { way: "check", title: entry.folder, words: checked ? `${checked[1]} ${checked[2]} checked` : "Checked" };
     }
@@ -150,7 +158,8 @@ export function readLogEntry(entry: BridgeSyncLogEntry): DoneEntry {
 
 /** A log line found nothing new: a routine check, hidden unless asked for. */
 export function isRoutineCheck(entry: BridgeSyncLogEntry) {
-  return entry.kind === "scan" && !/could not|couldn't|will sync once|check again|renaming|were kept/i.test(entry.detail);
+  return (entry.kind === "scan" && !/could not|couldn't|will sync once|check again|renaming|were kept/i.test(entry.detail)) ||
+    (entry.kind === "toSpectra" && !entry.path && checkedPages(entry.detail) !== undefined);
 }
 
 export function startOfDay(now: number) {
@@ -397,7 +406,7 @@ export function buildQueue(input: QueueInput): HubQueue {
   for (const [index, entry] of (here?.syncLog ?? []).entries()) {
     const read = readLogEntry(entry);
     const grant = entry.grantId ?? here?.folders.find((folder) => folder.name === entry.folder)?.id;
-    if (entry.kind === "scan") queue.lastCheckedAt = Math.max(queue.lastCheckedAt ?? 0, entry.at);
+    if (read.way === "check") queue.lastCheckedAt = Math.max(queue.lastCheckedAt ?? 0, entry.at);
     if (entry.at >= today && (read.way === "up" || read.way === "down")) queue.today[read.way] += 1 + (entry.repeats ?? 0);
     push({
       id: `done:${entry.at}:${index}`,

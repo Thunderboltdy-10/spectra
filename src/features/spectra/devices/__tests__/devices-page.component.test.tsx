@@ -17,6 +17,8 @@ const h = vi.hoisted(() => ({
   updatePreferences: vi.fn(),
   runLocalDeviceAction: vi.fn(),
   unpairBridge: vi.fn(),
+  officeRecents: vi.fn(),
+  openOffice: vi.fn(),
   pairing: null as unknown as Pairing,
   backlog: undefined as unknown,
 }));
@@ -29,6 +31,7 @@ vi.mock("convex/react", () => ({
     if (args === "skip") return undefined;
     const name = String((ref as { _name?: string })?._name ?? ref);
     if (/deviceWorks|bridge:hub/.test(name)) return undefined;
+    if (/bridge:syncedNodes/.test(name)) return [{ grantId: "grant_a", relativePath: "Labs/Results.xlsx", nodeId: "results" }];
     if (/identity:session/.test(name)) return { catalog: { accountId: "account", schoolId: "school", membershipId: "membership" }, hasDevice: true };
     return /syncPolicy/.test(name) ? { contentDirection: "manual" } : h.cloud;
   },
@@ -54,11 +57,14 @@ vi.mock("../../../../../convex/_generated/api", () => {
   };
 });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/devices" }));
+vi.mock("@/app/landing/spectra/prism/live-prism", () => ({ LivePrism: () => null }));
 vi.mock("../place-in-menu", () => ({ PlaceInMenu: ({ children }: { children: unknown }) => children }));
 vi.mock("../../bridge/use-bridge", () => ({ useBridgeHealth: () => h.local }));
 vi.mock("../../bridge/client", async (original) => ({
   ...(await original<typeof import("../../bridge/client")>()),
   unpairBridge: h.unpairBridge,
+  bridgeOfficeRecents: h.officeRecents,
+  openBridgeOfficeRecent: h.openOffice,
 }));
 vi.mock("../../settings/preference-store", async () => {
   const { DEFAULT_SPECTRA_PREFERENCES } = await import("../../settings/schema");
@@ -125,6 +131,8 @@ beforeEach(() => {
   h.cloud = cloud;
   h.backlog = undefined;
   h.local = bridge(true);
+  h.officeRecents.mockReset().mockResolvedValue([]);
+  h.openOffice.mockReset().mockResolvedValue(undefined);
   for (const mock of [h.requestPairing, h.revokeDevice, h.overrideAccount, h.updatePreferences, h.runLocalDeviceAction, h.unpairBridge]) mock.mockReset();
   h.runLocalDeviceAction.mockResolvedValue({ status: "completed", message: "Paused the folder." });
   h.requestPairing.mockResolvedValue({ challenge: "c1", shortCode: "K7Q2", expiresAt: NOW + 120_000 });
@@ -200,8 +208,75 @@ describe("Devices page", () => {
   it("keeps the page when the backlog can't be read", () => {
     h.backlog = new Error("Could not find public function for 'bridge:syncBacklog'");
     render(<DevicesPage />);
-    expect(screen.getByText("Biology")).toBeTruthy();
+    expect(screen.getByText("Biology", { selector: ".device-folder-name" })).toBeTruthy();
     expect(screen.queryByLabelText("Still to sync")).toBeNull();
+  });
+
+  it("shows titles for regular files and OneNote and loads more rows within the Done lane", () => {
+    h.local = { ...bridge(true), status: status({
+      syncLog: [
+        { at: NOW, folder: "OneNote", kind: "toSpectra", detail: "38 pages up to date", repeats: 0 },
+        { at: NOW - 1, folder: "Biology", kind: "fromSpectra", path: "Labs/Results.xlsx", detail: "Saved Spectra's changes", repeats: 0 },
+        ...Array.from({ length: 25 }, (_, index) => ({
+          at: NOW - index - 2, folder: "OneNote", kind: "fromSpectra" as const,
+          detail: `Saved to OneNote: Biology notes ${index + 1}`, repeats: 0,
+        })),
+      ],
+    }) };
+    render(<DevicesPage />);
+    const recent = screen.getByRole("region", { name: "Recent activity" });
+    expect(within(recent).getByRole("button", { name: /Results.xlsx/ })).toBeTruthy();
+    expect(within(recent).getByText("Biology notes 1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+    const done = screen.getByRole("region", { name: "Done" });
+    expect(within(done).getAllByRole("listitem")).toHaveLength(12);
+    expect(within(done).getByText("Biology notes 1")).toBeTruthy();
+    expect(within(done).getByText("Results.xlsx")).toBeTruthy();
+    expect(within(done).queryByText("38 pages checked")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
+    expect(done.hasAttribute("data-fade")).toBe(true);
+    Object.defineProperties(done, {
+      clientHeight: { value: 400 }, scrollHeight: { value: 700 }, scrollTop: { value: 280 },
+    });
+    fireEvent.scroll(done);
+    expect(within(done).getAllByRole("listitem")).toHaveLength(24);
+    expect(done.hasAttribute("data-fade")).toBe(false);
+  });
+
+  it("tiles recent activity beside the last card on an odd row or across a complete row", () => {
+    const view = render(<DevicesPage />);
+    const recent = () => screen.getByRole("region", { name: "Recent activity" });
+    expect(recent().parentElement?.classList.contains("hub-computer-grid")).toBe(true);
+    expect(recent().hasAttribute("data-full-width")).toBe(true);
+
+    h.cloud = { ...cloud, devices: [cloud.devices[0]] };
+    view.rerender(<DevicesPage />);
+    expect(recent().hasAttribute("data-full-width")).toBe(false);
+    expect(recent().previousElementSibling?.getAttribute("data-device-key")).toBe("this");
+  });
+
+  it("keeps open Office files at the top, including synced files, and opens them by handle", async () => {
+    h.officeRecents.mockResolvedValue([
+      ...Array.from({ length: 8 }, (_, index) => ({
+        app: "excel", name: `Recent ${index}.xlsx`, handle: `recent-${index}`, local: true, open: false,
+      })),
+      { app: "excel", name: "Results.xlsx", handle: "open-synced", local: true, open: true, grantId: "grant_a", relativePath: "Labs/Results.xlsx" },
+      { app: "excel", name: "Cloud.xlsx", handle: "open-cloud", local: false, open: true },
+    ]);
+    render(<DevicesPage />);
+    fireEvent.click(screen.getByRole("tab", { name: "Office" }));
+    const shelf = screen.getByRole("region", { name: "Excel" });
+    await within(shelf).findByText("Results.xlsx");
+    const open = within(shelf).getByRole("region", { name: "Currently open" });
+    expect(within(open).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(open).queryByText("Recent 0.xlsx")).toBeNull();
+    const rows = within(shelf).getAllByRole("listitem");
+    expect(rows).toHaveLength(8);
+    expect(within(rows[0]!).getByRole("link", { name: "In Spectra" })).toBeTruthy();
+    expect(within(rows[1]!).getByText("Cloud.xlsx")).toBeTruthy();
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: "Open in Excel" }));
+    fireEvent.click(within(rows[1]!).getByRole("button", { name: "Open in Excel" }));
+    await waitFor(() => expect(h.openOffice.mock.calls).toEqual([["open-synced"], ["open-cloud"]]));
   });
 
   it("asks before it stops using a folder", async () => {

@@ -5,21 +5,12 @@ import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { api } from "../../../../../convex/_generated/api";
-import type { StructureMode } from "../../../../../shared/sync-policy";
-import { SubscriptionSetup } from "../../ai/provider-setup";
+import { BRIDGE_EXCLUSION_CHOICES, bridgeExclusionGlobs, type StructureMode } from "../../../../../shared/sync-policy";
 import { timeAgo, type DeviceView, type NativeWrites } from "../devices-model";
 import { useHub } from "../hub-context";
 import { NativeWritesChoice } from "../native-writes-choice";
 import { NewFilesChoice } from "../new-files-choice";
 import { WorkHomeChoice } from "../work-home-choice";
-
-/** Kinds people rarely want in Spectra, skipped with a tick. Globs match the whole path, at the top or deeper. */
-const SKIPPABLE: Array<{ id: string; label: string; about: string; extensions: string[] }> = [
-  { id: "video", label: "Videos", about: "MP4, MOV and the like: large, and Spectra can't edit them.", extensions: ["mp4", "mov", "avi", "mkv", "webm", "wmv"] },
-  { id: "archive", label: "Archives", about: "ZIP, RAR and 7Z files.", extensions: ["zip", "rar", "7z", "tar", "gz"] },
-  { id: "installer", label: "Installers", about: "EXE, MSI, DMG and PKG files.", extensions: ["exe", "msi", "dmg", "pkg", "iso"] },
-];
-const globsFor = (extensions: string[]) => extensions.flatMap((extension) => [`*.${extension}`, `**/*.${extension}`]);
 
 const STRUCTURE_CHOICES: Array<{ value: "independent" | "mirror" | "ask"; label: string; about: string }> = [
   { value: "independent", label: "Leave the computer as it is", about: "Moving or renaming in Spectra changes Spectra only." },
@@ -58,7 +49,6 @@ export function SettingsSection({
       <div className="hub-settings-column">
         <h2 className="hub-heading">Your work</h2>
         <WorkHomeChoice />
-        <SubscriptionSetup />
         <h2 className="hub-heading mt-4">Computers</h2>
         <ComputersPanel devices={[...(hub.here ? [hub.here] : []), ...hub.model.others]} />
       </div>
@@ -144,11 +134,11 @@ function SkipChoice() {
       <h2 id="hub-skip" className="device-slip-heading">
         What to leave out
       </h2>
-      <p className="device-slip-about">Files over 100 MB always stay on the computer. Tick more to leave out.</p>
+      <p className="device-slip-about">Spectra syncs supported files up to 100 MB. Ticked types are left out of automatic sync.</p>
       <div className="mt-4 space-y-1.5">
-        {SKIPPABLE.map((kind) => {
-          const kindGlobs = globsFor(kind.extensions);
-          const on = kindGlobs.every((glob) => globs.has(glob));
+        {BRIDGE_EXCLUSION_CHOICES.map((kind) => {
+          const kindGlobs = bridgeExclusionGlobs(kind.extensions);
+          const on = !policy || kindGlobs.every((glob) => globs.has(glob));
           return (
             <label key={kind.id} className="device-choice cursor-pointer" data-checkbox>
               <input
@@ -162,7 +152,7 @@ function SkipChoice() {
                     if (on) next.delete(glob);
                     else next.add(glob);
                   }
-                  void save({ excludeGlobs: [...next] }, on ? `${kind.label} sync again.` : `${kind.label} stay on the computer.`);
+                  void save({ excludeGlobs: [...next] }, on ? `${kind.label} removed from the exclusion list.` : `${kind.label} stay on the computer.`);
                 }}
               />
               <span className="min-w-0">
@@ -196,7 +186,8 @@ function ComputersPanel({ devices }: { devices: DeviceView[] }) {
               <p className="hub-computer-facts">
                 {[
                   device.platformLabel,
-                  device.version ? `Spectra for desktop ${device.version}` : null,
+                  device.version?.endsWith("+dev") ? "Spectra for desktop (development build)" :
+                    device.version ? `Spectra for desktop ${device.version}` : null,
                   device.isThisComputer ? device.label : device.online ? "On" : device.lastSeenAt ? `Last on ${timeAgo(device.lastSeenAt, hub.now)}` : "Off",
                 ]
                   .filter(Boolean)

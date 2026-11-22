@@ -19,9 +19,9 @@ import { child, elements, textOf, walk, type XmlElement } from "./xml";
 
 export const PX_PER_PT = 4 / 3;
 /** Strokes closer than this (18 pt) are one drawing. */
-const TOUCH_PX = 24;
-const MAX_GROUP_STROKES = 400;
-const MAX_GROUP_PX = { width: 1600, height: 1070 };
+const INK_GAP = { x: 12, y: 8 };
+const MAX_GROUP_STROKES = 80;
+const MAX_GROUP_PX = { width: 360, height: 96 };
 
 export type OnenoteBoardPage = WhiteboardContent["pages"][number] & { level?: number };
 export type OnenoteLayer = WhiteboardContent["layers"][number] & { origin?: "native" };
@@ -102,10 +102,14 @@ export function nativeStrokes(pkg: FamilyPackage, page: FamilyPage): Map<string,
 }
 
 /** Strokes that touch are one drawing, within a size a person would move as one. */
-export function groupStrokes(strokes: NativeStroke[]) {
+export function groupStrokes(strokes: NativeStroke[], printouts: readonly { x: number; y: number; width: number; height: number }[] = []) {
   const parent = strokes.map((_, index) => index);
   const find = (index: number): number => (parent[index] === index ? index : (parent[index] = find(parent[index]!)));
   const bounds = strokes.map((stroke) => boundsOf(stroke.points));
+  const paper = bounds.map((box) => {
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    return printouts.findIndex((rect) => x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height);
+  });
   const groups = strokes.map((_, index) => ({ ...bounds[index]!, count: 1 }));
   const order = strokes.map((_, index) => index).sort((a, b) => bounds[a]!.x - bounds[b]!.x);
   for (let a = 0; a < order.length; a += 1) {
@@ -114,8 +118,9 @@ export function groupStrokes(strokes: NativeStroke[]) {
     for (let b = a + 1; b < order.length; b += 1) {
       const j = order[b]!;
       const bj = bounds[j]!;
-      if (bj.x > bi.x + bi.width + TOUCH_PX) break;
-      if (bj.y > bi.y + bi.height + TOUCH_PX || bi.y > bj.y + bj.height + TOUCH_PX) continue;
+      if (bj.x > bi.x + bi.width + INK_GAP.x) break;
+      if (paper[i] !== paper[j] || strokes[i]!.tool !== strokes[j]!.tool) continue;
+      if (bj.y > bi.y + bi.height + INK_GAP.y || bi.y > bj.y + bj.height + INK_GAP.y) continue;
       const ri = find(i), rj = find(j);
       if (ri === rj) continue;
       const gi = groups[ri]!, gj = groups[rj]!;
@@ -130,7 +135,9 @@ export function groupStrokes(strokes: NativeStroke[]) {
   const byRoot = new Map<number, NativeStroke[]>();
   strokes.forEach((stroke, index) => {
     const root = find(index);
-    byRoot.set(root, [...(byRoot.get(root) ?? []), stroke]);
+    const group = byRoot.get(root);
+    if (group) group.push(stroke);
+    else byRoot.set(root, [stroke]);
   });
   return [...byRoot.values()];
 }
@@ -256,6 +263,7 @@ export function openPage(pkg: FamilyPackage, page: FamilyPage, readOnly: boolean
   const styles = pageStyles(page.xml);
   const body = bodyType(page.xml);
   const nodes: WhiteboardNode[] = [];
+  const printouts: Array<{ x: number; y: number; width: number; height: number }> = [];
   const objects = new Map<string, XmlElement>();
   const provenance = (key: string) => ({ source: ONENOTE_SOURCE, sourceId: key });
   const text: string[] = [];
@@ -272,6 +280,10 @@ export function openPage(pkg: FamilyPackage, page: FamilyPage, readOnly: boolean
       const width = Math.max(40, box.width || 320), height = Math.max(28, box.height || lines * 22);
       const printed = outlinePrintout(element, width, height, pkg);
       if (printed) text.push(printed.printoutLines.map((line) => line.text).join(" "));
+      if (printed?.printoutFrame) {
+        const [x, y, w, h] = printed.printoutFrame;
+        printouts.push({ x: box.x + x * width, y: box.y + y * height, width: w * width, height: h * height });
+      }
       nodes.push({
         id: nodeIdFor(id), type: "text", pageId: boardId, layerId,
         x: box.x, y: box.y,
@@ -286,6 +298,7 @@ export function openPage(pkg: FamilyPackage, page: FamilyPage, readOnly: boolean
       const blob = blobOf(pkg, element);
       const lines = printoutLines(element, pkg);
       if (lines) text.push(lines.map((line) => line.text).join(" "));
+      printouts.push({ x: box.x, y: box.y, width: Math.max(20, box.width || 160), height: Math.max(20, box.height || 120) });
       nodes.push({
         id: nodeIdFor(id), type: "image", pageId: boardId, layerId,
         x: box.x, y: box.y, width: Math.max(20, box.width || 160), height: Math.max(20, box.height || 120),
@@ -302,7 +315,7 @@ export function openPage(pkg: FamilyPackage, page: FamilyPage, readOnly: boolean
       nodes.push({
         id: nodeIdFor(id), type: "card", pageId: boardId, layerId,
         x: box.x, y: box.y, width: 240, height: 96, rotation: 0, zIndex: box.z,
-        content: { title: fileName(element), text: element.name === "one:MediaFile" ? "Recording in OneNote" : "File in OneNote" },
+        content: { kind: "onenote-attachment", title: fileName(element), text: element.name === "one:MediaFile" ? "Recording in OneNote" : "File in OneNote" },
         style: { fill: "var(--card-paper)", stroke: "var(--card-border)" },
         semanticLabel: fileName(element),
         locked: true,
@@ -311,7 +324,7 @@ export function openPage(pkg: FamilyPackage, page: FamilyPage, readOnly: boolean
     }
   }
   const strokes = nativeStrokes(pkg, page);
-  for (const group of groupStrokes([...strokes.values()])) {
+  for (const group of groupStrokes([...strokes.values()], printouts)) {
     const first = group.map((stroke) => stroke.key).sort()[0]!;
     nodes.push({
       ...inkNode(group.map((stroke) => ({ key: stroke.key, id: `k_${stroke.key}`, points: stroke.points, tool: stroke.tool, color: stroke.color, width: stroke.width })),

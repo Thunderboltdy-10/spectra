@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildAiArtifactContentEvidence } from "./spectraArtifactWriteScope";
 import { canonicalArtifactWriteContent, normalizeAiArtifactWriteContent } from "../src/features/spectra/operations/artifact-write-content";
 import { normalizePlanContent } from "../src/features/spectra/plan/model";
+import { normalizeWhiteboardContent } from "../src/features/spectra/whiteboard/model";
 
 const identity = { operationDigest: "server-operation-digest", sourceContentIdentity: "server-physical-source", prompt: "Update this artifact" };
 const body = (text: string) => ({ blocks: [{ id: "p", type: "paragraph", text }] });
@@ -12,6 +13,18 @@ describe("shared signed AI content evidence", () => {
     expect(evidence).toMatchObject({ version: 1, operationDigest: identity.operationDigest, sourceContentIdentity: identity.sourceContentIdentity, fullContentDeletion: true });
     expect(evidence.baseContentDigest).not.toEqual(evidence.resultContentDigest);
     await expect(buildAiArtifactContentEvidence({ ...identity, blueprintKey: "document", input: { content: body("") }, beforeContent: body("Authored explanation"), afterContent: body("Different result") })).rejects.toThrow("RESULT_SCOPE_MISMATCH");
+  });
+
+  it("reports a live page removal even when the rest of the board remains", async () => {
+    const main = { id: "main", name: "Forces" };
+    const scratch = { id: "draft", name: "Scratch" };
+    const nodes = [{ id: "note", type: "text", pageId: main.id, content: { text: "Net force" } }];
+    const before = normalizeWhiteboardContent({ pages: [main, scratch], nodes });
+    const after = normalizeWhiteboardContent({ pages: [main], nodes });
+    const evidence = await buildAiArtifactContentEvidence({
+      ...identity, blueprintKey: "whiteboard", input: { content: after }, beforeContent: before, afterContent: after,
+    });
+    expect(evidence).toMatchObject({ removesPages: true, fullContentDeletion: false });
   });
 
   it.each(["beforeContent", "afterContent"] as const)("rejects a durable wrapper in %s instead of treating it as empty content", async field => {

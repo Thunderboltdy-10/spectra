@@ -12,12 +12,12 @@
  * A Spectra object that OneNote already holds from an earlier write (read
  * back but not yet merged) is recognised and updated, never written twice.
  */
-import { boundsOf, inkContent, strokeToBoard, type InkPoints } from "../../whiteboard/ink";
+import { boundsOf, inkContent, inkScale, strokeToBoard, type InkPoints } from "../../whiteboard/ink";
 import { whiteboardNodeText, type WhiteboardNode } from "../../whiteboard/model";
 import { notesLayerId, PX_PER_PT, type OnenoteBoard, type OpenedFamily, type OpenedPage } from "./board";
 import { nativeKey, ONENOTE_SOURCE } from "./hash";
 import { encodeIsf, HIMETRIC_PER_POINT } from "./isf";
-import { linesMarkdown, outlineLines, pageStyles, sameWordsBeforeRunStyles, writeOutline, type PageStyles } from "./outline";
+import { linesMarkdown, normalizeOutlineMath, outlineLines, pageStyles, sameWordsBeforeRunStyles, writeOutline, type PageStyles } from "./outline";
 import { blobOf, writeChangeSet, type ChangeStep, type FamilyPackage, type PageRef } from "./package";
 import { child, el, elements, serializeXml, textOf, walk, type XmlElement } from "./xml";
 
@@ -44,10 +44,10 @@ async function sha256Hex(bytes: Uint8Array) {
 /** What a board node says, as outline Markdown. */
 export function nodeMarkdown(node: WhiteboardNode) {
   const content = (node.content && typeof node.content === "object" ? node.content : {}) as Record<string, unknown>;
-  if (node.type === "card" && !native(node)) {
+  if (node.type === "card") {
     const title = typeof content.title === "string" ? content.title.trim() : "";
     const body = typeof content.text === "string" ? content.text.trim() : "";
-    return [title && `**${title}**`, body].filter(Boolean).join("\n");
+    return normalizeOutlineMath([title && `**${title}**`, body].filter(Boolean).join("\n"));
   }
   if (node.type === "table" && Array.isArray(content.rows)) {
     const rows = (content.rows as unknown[][]).map((row) => row.map((cell) => String(cell ?? "").replace(/\|/g, "\\|")));
@@ -60,7 +60,7 @@ export function nodeMarkdown(node: WhiteboardNode) {
     const url = typeof content.url === "string" && /^https:/.test(content.url) ? content.url : "";
     return url ? `[${title}](${url})` : title;
   }
-  return whiteboardNodeText(node);
+  return normalizeOutlineMath(whiteboardNodeText(node));
 }
 
 function near(a: number, b: number, tolerance = 0.5) {
@@ -80,7 +80,14 @@ function sameShape(a: InkPoints, b: InkPoints) {
   return true;
 }
 
-function inkElement(points: InkPoints, stroke: { tool: string; color: string; width: number }, z: number | undefined, objectID: string | undefined, data: XmlElement) {
+function samePressure(a: InkPoints, b: InkPoints) {
+  if (!a.pressure && !b.pressure) return true;
+  if (!a.pressure || !b.pressure || a.pressure.length !== b.pressure.length) return false;
+  const other = b.pressure;
+  return a.pressure.every((value, index) => near(value, other[index]!, 0.01));
+}
+
+function inkElement(points: InkPoints, z: number | undefined, objectID: string | undefined, data: XmlElement) {
   const bounds = boundsOf(points);
   return el("one:InkDrawing", objectID ? { objectID } : {}, [
     el("one:Position", { x: ROUND(pt(bounds.x)), y: ROUND(pt(bounds.y)), ...(z === undefined ? {} : { z: String(z) }) }),
@@ -104,10 +111,30 @@ function encodeStroke(points: InkPoints, stroke: { tool: string; color: string; 
 type PageWork = {
   ref: PageRef;
   opened?: OpenedPage;
+  create?: { key: string; after: PageRef; level: number };
   styles: PageStyles;
   children: XmlElement[];
   deletes: string[];
 };
+
+/** OneNote resolves style and checklist indexes against the update itself. */
+function updateDefinitions({ children, opened, styles }: PageWork) {
+  const quickStyles = new Set<string>();
+  const tags = new Set<string>();
+  for (const root of children) {
+    walk(root, (element) => {
+      if (element.attrs.quickStyleIndex !== undefined) quickStyles.add(element.attrs.quickStyleIndex);
+      if (element.name === "one:Tag" && element.attrs.index !== undefined) tags.add(element.attrs.index);
+    });
+  }
+  return (["one:TagDef", "one:QuickStyleDef"] as const).flatMap((name) => {
+    const referenced = name === "one:TagDef" ? tags : quickStyles;
+    if (!referenced.size) return [];
+    const existing = opened ? elements(opened.page.xml, name) : [];
+    const added = styles.added.filter((definition) => definition.name === name);
+    return [...existing, ...added].filter((definition) => referenced.has(definition.attrs.index ?? ""));
+  });
+}
 
 /** The paragraphs an outline had that its rewrite no longer holds, outermost first. */
 export function droppedParagraphs(before: XmlElement, after: XmlElement): string[] {
@@ -214,20 +241,18 @@ export async function buildChangeSet(
       previous = opened.page.index;
     } else {
       const key = page.id;
-      steps.push({ id: stepId(), kind: "create-page", key, after: previous, level: Math.max(1, Math.min(3, (page as { level?: number }).level ?? 2)) });
       summary.pagesCreated += 1;
-      const pageWork: PageWork = { ref: key, styles: pageStyles(el("one:Page")), children: [el("one:Title", {}, [el("one:OE", {}, [el("one:T", {}, [page.name.trim() || "Untitled page"])])])], deletes: [] };
+      const pageWork: PageWork = {
+        ref: key,
+        create: { key, after: previous, level: Math.max(1, Math.min(3, page.level ?? 2)) },
+        styles: pageStyles(el("one:Page")),
+        children: [el("one:Title", {}, [el("one:OE", {}, [el("one:T", {}, [page.name.trim() || "Untitled page"])])])],
+        deletes: [],
+      };
       work.push(pageWork);
       previous = key;
     }
   }
-  for (const opened of family.pages) {
-    // The first page is the family itself: it is never removed from here.
-    if (opened.page.index === 0 || targetPageIds.has(opened.boardId)) continue;
-    steps.push({ id: stepId(), kind: "delete-page", page: opened.page.index });
-    summary.pagesDeleted += 1;
-  }
-
   // Objects and ink, page by page.
   for (const [pageIndex, page] of target.pages.entries()) {
     const pageWork = work[pageIndex]!;
@@ -267,10 +292,12 @@ export async function buildChangeSet(
       if (element?.name === "one:Outline") {
         const before = baseByKey.get(key!) ?? baseNodes.get(node.id);
         const markdown = nodeMarkdown(node);
-        const moved = !before || !near(before.x, node.x) || !near(before.y, node.y) || !near(before.width, node.width) || !near(before.height, node.height);
-        const beforeText = before ? whiteboardNodeText(before) : undefined;
+        // OneNote lays out the outline height from its words and width. A
+        // taller Spectra note preserves its box locally across readbacks.
+        const moved = !before || !near(before.x, node.x) || !near(before.y, node.y) || !near(before.width, node.width);
+        const beforeText = before ? nodeMarkdown(before) : undefined;
         const ancestor = ancestorByKey.get(key!);
-        const ancestorText = ancestor ? whiteboardNodeText(ancestor) : beforeText;
+        const ancestorText = ancestor ? nodeMarkdown(ancestor) : beforeText;
         const legacy = ancestorText !== undefined && beforeText !== undefined &&
           ancestorText !== beforeText && sameWordsBeforeRunStyles(ancestorText, beforeText);
         if (legacy && markdown === ancestorText && !moved) continue;
@@ -331,7 +358,9 @@ export async function buildChangeSet(
     for (const node of nodes) {
       if (node.type !== "drawing") continue;
       const ink = inkContent(node.content);
-      for (const stroke of ink.strokes) {
+      const scale = inkScale(node, ink.box);
+      for (const packed of ink.strokes) {
+        const stroke = { ...packed, width: packed.width * scale };
         const points = strokeToBoard(node, ink.box, stroke);
         let nativeStroke = stroke.n ? opened?.strokes.get(stroke.n) : undefined;
         if (!stroke.n) {
@@ -349,15 +378,15 @@ export async function buildChangeSet(
         if (nativeStroke) {
           strokesNow.add(nativeStroke.key);
           const before = boundsOf(nativeStroke.points), after = boundsOf(points);
-          const sameLook = nativeStroke.tool === stroke.tool && nativeStroke.color === stroke.color && near(nativeStroke.width, stroke.width, 0.05);
+          const sameLook = nativeStroke.tool === stroke.tool && nativeStroke.color === stroke.color && near(nativeStroke.width, stroke.width, 0.05) && samePressure(nativeStroke.points, points);
           const shape = sameShape(nativeStroke.points, points);
           const moved = !(near(before.x, after.x) && near(before.y, after.y) && near(before.width, after.width) && near(before.height, after.height));
           if (sameLook && shape && !moved) continue;
           const data = sameLook && shape ? originalData(nativeStroke.element) : await blobRef(encodeStroke(points, stroke));
           if (!data) continue;
-          pageWork.children.push(inkElement(points, stroke, undefined, nativeStroke.element.attrs.objectID, data));
+          pageWork.children.push(inkElement(points, undefined, nativeStroke.element.attrs.objectID, data));
         } else {
-          pageWork.children.push(inkElement(points, stroke, ++z, undefined, await blobRef(encodeStroke(points, stroke))));
+          pageWork.children.push(inkElement(points, ++z, undefined, await blobRef(encodeStroke(points, stroke))));
         }
         summary.strokes += 1;
         nodeIds.add(node.id);
@@ -383,11 +412,13 @@ export async function buildChangeSet(
     }
   }
 
-  // Steps: one update a page, then its deletes.
-  for (const pageWork of work) {
+  // Changing the hierarchy can advance the clock of an existing page.
+  // Apply guarded content edits first, then populate each new page as it is created.
+  for (const pageWork of [...work.filter((page) => !page.create), ...work.filter((page) => page.create)]) {
+    if (pageWork.create) steps.push({ id: stepId(), kind: "create-page", ...pageWork.create });
     if (pageWork.children.length) {
       const entry = `steps/${String(steps.length + 1).padStart(4, "0")}.xml`;
-      const page = el("one:Page", { ID: "$PAGE" }, [...pageWork.styles.added.filter((def) => def.name === "one:TagDef"), ...pageWork.styles.added.filter((def) => def.name === "one:QuickStyleDef"), ...pageWork.children]);
+      const page = el("one:Page", { ID: "$PAGE" }, [...updateDefinitions(pageWork), ...pageWork.children]);
       xml.set(entry, serializeXml(page));
       steps.push({ id: stepId(), kind: "update", page: pageWork.ref, entry });
     }
@@ -395,6 +426,12 @@ export async function buildChangeSet(
       steps.push({ id: stepId(), kind: "delete", page: pageWork.ref, objectId });
       summary.deletes += 1;
     }
+  }
+  for (const opened of family.pages) {
+    // The first page is the family itself: it is never removed from here.
+    if (opened.page.index === 0 || targetPageIds.has(opened.boardId)) continue;
+    steps.push({ id: stepId(), kind: "delete-page", page: opened.page.index });
+    summary.pagesDeleted += 1;
   }
   if (!steps.length) return undefined;
   return {

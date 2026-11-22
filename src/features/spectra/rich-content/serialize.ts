@@ -45,7 +45,7 @@ function destination(url: string) {
 }
 
 /** Inline content as Markdown, with marks nested across neighbouring runs. */
-function inlinesToMarkdown(content: readonly RichInline[]): string {
+function inlinesToMarkdown(content: readonly RichInline[], lineBreak = "\n"): string {
   const dollars = content.reduce((count, inline) => count + (inline.type === "text" ? (inline.text.match(/\$/g) ?? []).length : 0), 0) > 1;
   let output = "";
   let open: RichMark[] = [];
@@ -123,7 +123,7 @@ function inlinesToMarkdown(content: readonly RichInline[]): string {
       case "comment_ref":
         break;
       case "break":
-        output += "\n";
+        output += lineBreak;
         break;
     }
   }
@@ -149,7 +149,7 @@ function prefixLines(text: string, first: string, rest: string) {
 }
 
 function tableCell(content: readonly RichInline[]) {
-  return inlinesToMarkdown(content.map((inline) => (inline.type === "break" ? { type: "text", text: " " } : inline))).replace(/\|/g, "\\|").replace(/\n/g, " ");
+  return inlinesToMarkdown(content, "<br>").replace(/\|/g, "\\|").replace(/\n/g, " ");
 }
 
 function blockToMarkdown(block: RichBlock): string {

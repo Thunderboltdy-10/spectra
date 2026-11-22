@@ -13,6 +13,7 @@
  * id and attributes with new text; a new line is a new paragraph; a line that
  * is gone is left out.
  */
+import { normalizeMath } from "../../rich-content/markdown";
 import { nativeKey } from "./hash";
 import { child, el, elements, textOf, type XmlElement, type XmlNode } from "./xml";
 
@@ -71,8 +72,13 @@ function decodeEntities(value: string) {
 
 function escapeMarkdown(value: string) {
   // A "<u>" or "<span" typed as words stays words.
-  return value.replace(/([\\`*_[\]~|])/g, "\\$1").replace(/<(?=\/?(?:u>|span\b))/gi, "\\<");
+  return value.split(new RegExp(`(?<!\\\\)(${MATH_SOURCE})`, "g")).map((part, index) =>
+    index % 2 ? part : part.replace(/([\\`*_[\]~|])/g, "\\$1").replace(/<(?=\/?(?:u>|span\b|br\s*\/?\s*>))/gi, "\\<"),
+  ).join("");
 }
+
+const MATH_SOURCE = String.raw`\$\$[^$]+\$\$|\$(?!\s|\$)(?:\\.|[^$\\\n])+(?<!\s)\$(?![\d$])`;
+const LEADING_MATH = new RegExp(`^(?:${MATH_SOURCE})`);
 
 /** A colour Markdown can carry (the same test Spectra's Markdown reads with). */
 const RUN_COLOR = /^(#[0-9a-f]{3,8}|[a-z]{3,24}|rgba?\([\d\s.,%]+\))$/i;
@@ -192,6 +198,12 @@ export function markdownToHtml(markdown: string) {
   };
   while (at < markdown.length) {
     const rest = markdown.slice(at);
+    const math = rest[0] === "$" ? LEADING_MATH.exec(rest)?.[0] : undefined;
+    if (math) {
+      out += escapeHtml(math);
+      at += math.length;
+      continue;
+    }
     if (rest[0] === "\\" && rest.length > 1) {
       out += escapeHtml(rest[1]!);
       at += 2;
@@ -385,12 +397,14 @@ function oeText(oe: XmlElement) {
   return elements(oe, "one:T").map((t) => htmlToMarkdown(textOf(t))).join("").trim();
 }
 
+function tableCellText(cell: XmlElement) {
+  const children = child(cell, "one:OEChildren");
+  return children ? elements(children, "one:OE").filter((paragraph) => child(paragraph, "one:T")).map(oeText).join("<br>") : "";
+}
+
 function tableMarkdown(table: XmlElement) {
   const rows = elements(table, "one:Row").map((row) =>
-    elements(row, "one:Cell").map((cell) => {
-      const children = child(cell, "one:OEChildren");
-      return (children ? elements(children, "one:OE").map(oeText).filter(Boolean).join(" ") : "").replace(/\|/g, "\\|") || " ";
-    }),
+    elements(row, "one:Cell").map((cell) => tableCellText(cell).replace(/\|/g, "\\|") || " "),
   );
   if (!rows.length) return "";
   const width = Math.max(...rows.map((row) => row.length));
@@ -470,10 +484,17 @@ export function linesMarkdown(lines: OutlineLine[]) {
   return lines.map(lineMarkdown).join("\n");
 }
 
+/** A display equation stays in one native outline line. */
+export function normalizeOutlineMath(markdown: string) {
+  return normalizeMath(markdown.replace(/\r\n?/g, "\n"))
+    .replace(/^[ \t]*\$\$[ \t]*\n([\s\S]+?)\n[ \t]*\$\$[ \t]*$/gm, (_, math: string) =>
+      `$$${math.trim().replace(/\s*\n\s*/g, " ")}$$`);
+}
+
 /** Markdown as lines. A run of table rows is one line. Blank lines separate nothing. */
 export function parseMarkdownLines(markdown: string): OutlineLine[] {
   const out: OutlineLine[] = [];
-  const source = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const source = normalizeOutlineMath(markdown).split("\n");
   for (let index = 0; index < source.length; index += 1) {
     const raw = source[index]!;
     if (!raw.trim()) continue;
@@ -577,19 +598,125 @@ function todoTag(styles: PageStyles) {
   return index;
 }
 
-function tableElement(markdown: string, base?: XmlElement) {
+const PARAGRAPH_REVISION_ATTRS = new Set(["lastModifiedTime", "creationTime", "lastModifiedBy", "lastModifiedByInitials", "lastModifiedByResolutionID"]);
+
+/** Keep existing rows or columns on either side of a structural edit. In
+ * equally sized grids, a cell edit keeps the identity at that position. */
+function tableOffsets(before: string[], after: string[]) {
+  if (before.length === after.length) return after.map((_, index) => index);
+  const mapped: Array<number | undefined> = Array.from({ length: after.length });
+  let oldStart = 0, newStart = 0;
+  for (const [oldEnd, newEnd] of [...align(before, after), [before.length, after.length] as const]) {
+    for (let offset = 0; oldStart + offset < oldEnd && newStart + offset < newEnd; offset++)
+      mapped[newStart + offset] = oldStart + offset;
+    if (newEnd < after.length) mapped[newEnd] = oldEnd;
+    oldStart = oldEnd + 1;
+    newStart = newEnd + 1;
+  }
+  return mapped;
+}
+
+function tableParagraphEdits(markdown: string, before: string[]) {
+  const after = markdown.replace(/\\[\s\S]|<br\s*\/?>/gi, (match) => match[0] === "\\" ? match : "\n").split("\n");
+  if (after.length > 1 || before.length < 2) return after;
+  // A single-line draft from an older board can still keep its surrounding native paragraphs.
+  let first = 0, last = before.length - 1;
+  let remainder = markdown;
+  while (first < last) {
+    const line = `${before[first]} `;
+    if (!before[first] || !remainder.startsWith(line)) break;
+    remainder = remainder.slice(line.length);
+    first += 1;
+  }
+  while (first < last) {
+    const line = ` ${before[last]}`;
+    if (!before[last] || !remainder.endsWith(line)) break;
+    remainder = remainder.slice(0, -line.length);
+    last -= 1;
+  }
+  return first === last ? [...before.slice(0, first), remainder, ...before.slice(last + 1)] : after;
+}
+
+function writeTableCell(markdown: string, base: XmlElement | undefined, runStyles: boolean): XmlElement {
+  const children = base && child(base, "one:OEChildren");
+  const paragraphs = children ? elements(children, "one:OE").filter((paragraph) => child(paragraph, "one:T")) : [];
+  const before = paragraphs.map(oeText);
+  // Older boards represented these paragraphs on a single line.
+  if (base && (before.join("<br>") === markdown || before.filter(Boolean).join(" ") === markdown)) return base;
+  const after = tableParagraphEdits(markdown, before);
+  const offsets = tableOffsets(before, after);
+  const replacements = after.map((line, index) => {
+    const offset = offsets[index];
+    if (offset === undefined) return el("one:OE", {}, [el("one:T", {}, [markdownToHtml(line)])]);
+    const paragraph = paragraphs[offset]!;
+    if (before[offset] === line) return paragraph;
+    const attrs = Object.fromEntries(Object.entries(paragraph.attrs).filter(([key]) => !PARAGRAPH_REVISION_ATTRS.has(key)));
+    const first = child(paragraph, "one:T");
+    const html = restyledText(elements(paragraph, "one:T").map(textOf).join(""), line, runStyles);
+    return { ...paragraph, attrs, children: paragraph.children.flatMap((part): XmlNode[] => {
+      if (typeof part === "string" || part.name !== "one:T") return [part];
+      return part === first ? [{ ...part, children: [html] }] : [];
+    }) };
+  });
+  const newPositions = new Map(offsets.flatMap((oldIndex, newIndex) => oldIndex === undefined ? [] : [[paragraphs[oldIndex]!, newIndex] as const]));
+  const oldParagraphs = new Set(paragraphs);
+  const next: XmlNode[] = [];
+  let cursor = 0;
+  for (const node of children?.children ?? []) {
+    if (typeof node === "string" || !oldParagraphs.has(node)) {
+      next.push(node);
+      continue;
+    }
+    const position = newPositions.get(node);
+    if (position !== undefined) {
+      next.push(...replacements.slice(cursor, position + 1));
+      cursor = position + 1;
+    } else {
+      const objects = elements(node).filter((element) => element.name !== "one:T");
+      if (objects.length) next.push({ ...node, children: objects });
+    }
+  }
+  next.push(...replacements.slice(cursor));
+  const nextChildren = el("one:OEChildren", children?.attrs, next);
+  return base
+    ? { ...base, children: children ? base.children.map((node) => node === children ? nextChildren : node) : [...base.children, nextChildren] }
+    : el("one:Cell", {}, [nextChildren]);
+}
+
+function tableElement(markdown: string, base: XmlElement | undefined, runStyles: boolean) {
   const rows = markdown.split("\n")
     .filter((row) => !/^\|?(\s*:?-{3,}:?\s*\|)*\s*:?-{3,}:?\s*\|?$/.test(row.trim()))
     .map((row) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, "|")));
   const width = Math.max(1, ...rows.map((row) => row.length));
+  const oldRows = base ? elements(base, "one:Row") : [];
+  const oldCells = oldRows.map((row) => elements(row, "one:Cell"));
+  const prior = oldCells.map((row) => row.map(tableCellText));
+  const rowOffsets = tableOffsets(prior.map((row) => JSON.stringify(row)), rows.map((row) => JSON.stringify(row)));
+  const oldWidth = Math.max(0, ...prior.map((row) => row.length));
+  const oldAlignedRows: string[][] = [], newAlignedRows: string[][] = [];
+  rowOffsets.forEach((oldIndex, newIndex) => {
+    if (oldIndex === undefined) return;
+    oldAlignedRows.push(prior[oldIndex]!);
+    newAlignedRows.push(rows[newIndex]!);
+  });
+  const columnsOf = (source: string[][], length: number) => Array.from({ length }, (_, index) =>
+    JSON.stringify(source.map((row) => row[index] ?? "")),
+  );
+  const columnOffsets = tableOffsets(columnsOf(oldAlignedRows, oldWidth), columnsOf(newAlignedRows, width));
   const baseColumns = base && child(base, "one:Columns");
-  const columns = baseColumns && elements(baseColumns, "one:Column").length === width
-    ? baseColumns
-    : el("one:Columns", {}, Array.from({ length: width }, (_, index) => el("one:Column", { index, width: "120" })));
-  return el("one:Table", { bordersVisible: base?.attrs.bordersVisible ?? "true" }, [
+  const oldColumns = baseColumns ? elements(baseColumns, "one:Column") : [];
+  const columns = el("one:Columns", baseColumns?.attrs, columnOffsets.map((offset, index) =>
+    el("one:Column", { width: "120", ...(offset === undefined ? undefined : oldColumns[offset]?.attrs), index }),
+  ));
+  return el("one:Table", base?.attrs ?? { bordersVisible: "true" }, [
     columns,
-    ...rows.map((row) => el("one:Row", {}, Array.from({ length: width }, (_, index) =>
-      el("one:Cell", {}, [el("one:OEChildren", {}, [el("one:OE", {}, [el("one:T", {}, [markdownToHtml(row[index] ?? "")])])])])))),
+    ...rows.map((row, rowIndex) => {
+      const oldIndex = rowOffsets[rowIndex];
+      const oldRow = oldIndex === undefined ? undefined : oldRows[oldIndex];
+      return el("one:Row", oldRow?.attrs, columnOffsets.map((offset, index) =>
+        writeTableCell(row[index] ?? "", oldIndex === undefined || offset === undefined ? undefined : oldCells[oldIndex]?.[offset], runStyles),
+      ));
+    }),
   ]);
 }
 
@@ -602,7 +729,7 @@ function paragraphFor(line: OutlineLine, base: OutlineLine | undefined, same: bo
   const attrs: Record<string, string> = {};
   if (base?.oe) {
     for (const [key, value] of Object.entries(base.oe.attrs))
-      if (!["lastModifiedTime", "creationTime", "lastModifiedBy", "lastModifiedByInitials", "lastModifiedByResolutionID", "quickStyleIndex"].includes(key)) attrs[key] = value;
+      if (key !== "quickStyleIndex" && !PARAGRAPH_REVISION_ATTRS.has(key)) attrs[key] = value;
   }
   if (line.kind === "heading") attrs.quickStyleIndex = headingStyle(line.level ?? 1, styles);
   else if (base?.oe?.attrs.quickStyleIndex && base.kind !== "heading") attrs.quickStyleIndex = base.oe.attrs.quickStyleIndex;
@@ -623,7 +750,7 @@ function paragraphFor(line: OutlineLine, base: OutlineLine | undefined, same: bo
     children.push(baseList && child(baseList, "one:Number") ? baseList : el("one:List", {}, [el("one:Number", { numberSequence: "0", numberFormat: "##.", fontSize: "11.0" })]));
   }
   if (line.kind === "table") {
-    children.push(tableElement(line.text, base?.oe && child(base.oe, "one:Table")));
+    children.push(tableElement(line.text, base?.oe && child(base.oe, "one:Table"), runStyles));
   } else {
     // Pictures and handwriting inside a paragraph stay; its text is replaced.
     if (base?.oe) children.push(...elements(base.oe).filter((element) => ["one:Image", "one:InkWord", "one:InsertedFile", "one:MediaFile"].includes(element.name)));

@@ -1,6 +1,6 @@
 import { WORK_TYPE_KEYS, type ArtifactTypeKey } from "../../../artifacts/types";
 import { lengthNote } from "../authoring/page-estimate";
-import { classifyArtifactContentWipe } from "../../../operations/artifact-content-wipe";
+import { classifyArtifactContentWipe, removedArtifactPageNames } from "../../../operations/artifact-content-wipe";
 import { normalizeAiArtifactWriteContent } from "../../../operations/artifact-write-content";
 import { AuthoringError, authorEdit, authorNew, isAuthoredType, readAuthored, type AuthoredContent, type ReadRange } from "../authoring";
 import { formatCheatSheet } from "../authoring/formats";
@@ -153,7 +153,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
   return {
     name: "edit_artifact",
     description: [
-      "Change an existing artifact with a list of operations, applied in order. Those that work are saved; the result names any that did not and why, so send only those again.",
+      "Change an existing artifact with a list of operations, applied in order. When some edits fail, follow the result to see what was saved and what to send again. A whiteboard batch that removes objects or pages is saved only if every edit applies.",
       "Operations by type:",
       formatCheatSheet("edit"),
       "Read the artifact first unless you have just created or read it, or know its exact text. Edits merge with what collaborators are typing. A result that says saved means it is saved: nothing needs reading again to check it.",
@@ -200,6 +200,8 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
         return { ok: false, content: `edit_artifact: ${errorText(error)}` };
       }
       const wipe = classifyArtifactContentWipe(current.type, current.content, authored.content);
+      const removesPages = removedArtifactPageNames(current.type, current.content, authored.content).length > 0;
+      const prepareFromLive = removesPages || (current.type === "whiteboard" && wipe.fullContentDeletion);
       if (wipe.fullContentDeletion && !ctx.approved) {
         // Record the exact edit first, so the approval binds to it.
         const staged = await session.backend.stageArtifactUpdate?.(
@@ -209,6 +211,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
             ...(args.title ? { title: args.title } : {}),
             content: authored.content,
             toolCallId: ctx.toolCallId,
+            ...(prepareFromLive ? { prepareFromLive } : {}),
           },
           ctx.signal,
         );
@@ -231,6 +234,7 @@ export function editArtifactTool(session: HarnessSession): HarnessTool<EditArgs>
           content: authored.content,
           toolCallId: ctx.toolCallId,
           approved: Boolean(ctx.approved),
+          ...(prepareFromLive ? { prepareFromLive } : {}),
         },
         ctx.signal,
       );

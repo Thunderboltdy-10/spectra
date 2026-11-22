@@ -19,12 +19,14 @@
 //!   does not read every page again.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use spectra_bridge_core::journal::Journal;
 use spectra_bridge_core::onenote::apply::{Guard, StepJournal};
+use spectra_bridge_core::onenote::ink_cache::InkCache;
 use spectra_bridge_core::onenote::provider::{
     self, apply_write, delete_family, retitle_family, scan_notebook, Exporter, NotebookScan,
     OneNoteGrant, ScannedFamily, StoredSteps, WriteOutcome, FAMILY_FORMAT, FAMILY_MEDIA_TYPE,
@@ -35,7 +37,7 @@ use spectra_bridge_core::protocol::{LocalMountStatus, LocalOneNoteStatus};
 use spectra_bridge_core::sync::{
     claim_exports, discover_resources_page, register_provider_mount, report_missing_resources,
     stage_payload, upload_resource_payload, ClaimedFsRequest, ClaimedPayloadUpload, ClaimedWrite,
-    DiscoveredResource, ProviderAvailability, RequestedExport, StagedPayload,
+    DiscoveredResource, ProviderAvailability, StagedPayload, WriteCompletion,
 };
 
 const GRANTS_KEY: &str = "onenote_grants";
@@ -48,6 +50,7 @@ const TICK_MIN: Duration = Duration::from_secs(3);
 const TICK_MAX: Duration = Duration::from_secs(30);
 /// Without the work signal, ask for requested exports this often.
 const EXPORT_POLL_WITHOUT_SIGNAL: Duration = Duration::from_secs(60);
+const WRITE_RECOVERY_UNTIL: &str = "$recovery-until";
 
 /* ------------------------------------------------------------ OneNote here */
 
@@ -63,6 +66,16 @@ pub struct OneNoteHere {
     /// Writes and other requests a person is waiting for, queued for the lock.
     people_waiting: AtomicUsize,
     wake: tokio::sync::Notify,
+    started: Instant,
+}
+
+/// A dropped request must stop counting as soon as it leaves the lock queue.
+struct WaitingPerson<'a>(&'a AtomicUsize);
+
+impl Drop for WaitingPerson<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Default)]
@@ -78,6 +91,9 @@ struct WorkerState {
     exported_restored: HashSet<String>,
     mounts: HashMap<String, String>,
     last_export_poll: Option<Instant>,
+    export_claim_failed: bool,
+    /// Claimed exports, kept until answered even when a person interrupts a pass.
+    requested_exports: HashMap<String, HashSet<String>>,
     /// Families shown in OneNote from Spectra, read again once OneNote has
     /// downloaded their pictures (it only does when a page is viewed).
     refresh: HashMap<String, Instant>,
@@ -87,6 +103,22 @@ struct WorkerState {
 }
 
 static HERE: OnceLock<Option<Arc<OneNoteHere>>> = OnceLock::new();
+static INK_CACHE: OnceLock<InkCache> = OnceLock::new();
+
+pub fn initialize_ink_cache(path: &Path, journal: &Journal) {
+    if cfg!(windows) {
+        if let Ok(cache) = InkCache::open(path) {
+            let notebooks = grants(journal).into_iter().map(|grant| grant.root_key).collect();
+            if cache.set_notebooks(notebooks).is_ok() {
+                let _ = INK_CACHE.set(cache);
+            }
+        }
+    }
+}
+
+fn new_exporter() -> Exporter {
+    INK_CACHE.get().cloned().map_or_else(Exporter::default, Exporter::with_ink_cache)
+}
 
 /// OneNote on this computer, when it is installed and this build can talk to it.
 pub fn here() -> Option<Arc<OneNoteHere>> {
@@ -105,6 +137,7 @@ pub fn here() -> Option<Arc<OneNoteHere>> {
                 exports_waiting: AtomicBool::new(true),
                 people_waiting: AtomicUsize::new(0),
                 wake: tokio::sync::Notify::new(),
+                started: Instant::now(),
             }))
         }
         #[cfg(not(windows))]
@@ -147,15 +180,12 @@ impl OneNoteHere {
     /// sees it queued and stops exporting so this goes next.
     async fn lock_for_person(&self) -> tokio::sync::MutexGuard<'_, WorkerState> {
         self.people_waiting.fetch_add(1, Ordering::SeqCst);
-        let state = self.state.lock().await;
-        self.people_waiting.fetch_sub(1, Ordering::SeqCst);
-        state
+        let _waiting = WaitingPerson(&self.people_waiting);
+        self.state.lock().await
     }
 
-    /// A write is queued for the lock, or Spectra asked for a page someone
-    /// opened (claimed at the start of the next pass).
-    fn person_waiting(&self) -> bool {
-        self.people_waiting.load(Ordering::SeqCst) > 0 || self.exports_waiting.load(Ordering::Relaxed)
+    fn local_request_waiting(&self) -> bool {
+        self.people_waiting.load(Ordering::SeqCst) > 0
     }
 
     /// Spectra's work signal named an export to make.
@@ -170,8 +200,8 @@ pub fn local_status() -> Option<LocalOneNoteStatus> {
     #[cfg(windows)]
     {
         Some(match here() {
-            Some(one) => LocalOneNoteStatus { available: true, running: one.running(), reason: None },
-            None => LocalOneNoteStatus { available: false, running: false, reason: Some("not-installed".into()) },
+            Some(one) => LocalOneNoteStatus { available: true, running: one.running(), can_open_page: true, reason: None },
+            None => LocalOneNoteStatus { available: false, running: false, can_open_page: false, reason: Some("not-installed".into()) },
         })
     }
     #[cfg(not(windows))]
@@ -206,7 +236,11 @@ pub fn grants(journal: &Journal) -> Vec<OneNoteGrant> {
 fn save_grants(journal: &Journal, grants: &[OneNoteGrant]) -> Result<(), String> {
     journal
         .set_config(GRANTS_KEY, &serde_json::to_string(grants).expect("grants serialise"))
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    if let Some(cache) = INK_CACHE.get() {
+        let _ = cache.set_notebooks(grants.iter().map(|grant| grant.root_key.clone()).collect());
+    }
+    Ok(())
 }
 
 pub fn grant(journal: &Journal, grant_id: &str) -> Option<OneNoteGrant> {
@@ -348,16 +382,17 @@ pub async fn open_link(link: &str) -> Result<(), String> {
         .map_err(|error| person_message(&error))
 }
 
-/// Shows a family's first page in OneNote.
-pub async fn open_family(journal: &Journal, grant_id: &str, relative_path: &str) -> Result<(), String> {
+/// Shows the requested page of a synced family, or its root for older clients.
+pub async fn open_family(journal: &Journal, grant_id: &str, relative_path: &str, page_key: Option<&str>) -> Result<(), String> {
     let (Some(one), Some(grant)) = (here(), grant(journal, grant_id)) else {
         return Err("This notebook is not synced on this computer.".into());
     };
     if !one.running() {
         one.start().map_err(|error| person_message(&error))?;
     }
-    let mut state = one.state.lock().await;
+    let mut state = one.lock_for_person().await;
     let path = relative_path.to_owned();
+    let target = page_key.map(|key| format!("onekey:{key}"));
     let grant_id = grant.id.clone();
     let shown = one
         .blocking(move |api| {
@@ -367,7 +402,12 @@ pub async fn open_family(journal: &Journal, grant_id: &str, relative_path: &str)
                 .iter()
                 .find(|family| family.relative_path == path)
                 .ok_or(OneNoteError::NotFound)?;
-            api.navigate_to(family.root_id())?;
+            let page_id = match target {
+                Some(key) => family.pages.iter().find(|page| spectra_bridge_core::onenote::xml::opaque_id(&page.id) == key)
+                    .map(|page| page.id.as_str()).ok_or(OneNoteError::NotFound)?,
+                None => family.root_id(),
+            };
+            api.navigate_to(page_id)?;
             Ok::<_, OneNoteError>(family.resource_id.clone())
         })
         .await
@@ -445,6 +485,30 @@ fn write_json<T: serde::Serialize>(journal: &Journal, key: &str, value: &T) {
     let _ = journal.set_config(key, &serde_json::to_string(value).expect("serialises"));
 }
 
+fn write_recovery_window() -> Duration {
+    spectra_bridge_core::retry::bridge_claim_lease() + TICK_MAX
+}
+
+fn epoch_millis() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()
+}
+
+/// Publish a recovering write through its own readback. Discovery would make
+/// the cloud mistake the partially applied edit for a new external save.
+fn recovering_pages(journal: &Journal, starting_up: bool, now: u128) -> anyhow::Result<HashSet<String>> {
+    let checkpoints = journal.config_prefix("onenote_steps:")?;
+    Ok(checkpoints.into_iter()
+        .filter_map(|(_, checkpoint)| serde_json::from_str::<StoredSteps>(&checkpoint).ok())
+        .filter(|steps| starting_up || steps.step_result(WRITE_RECOVERY_UNTIL)
+            .and_then(|until| until.parse::<u128>().ok()).is_some_and(|until| until > now))
+        .flat_map(|steps| steps.original_pages())
+        .collect())
+}
+
+fn family_is_recovering(family: &ScannedFamily, pages: &HashSet<String>) -> bool {
+    family.pages.iter().any(|page| pages.contains(&page.id))
+}
+
 /// The readback a change-set write is acknowledged with, kept until the
 /// acknowledgement lands so a retried acknowledgement carries it too.
 pub fn readback_for(journal: &Journal, request_id: &str) -> Option<StagedPayload> {
@@ -455,9 +519,52 @@ pub fn readback_for(journal: &Journal, request_id: &str) -> Option<StagedPayload
         .and_then(|value| serde_json::from_str(&value).ok())
 }
 
-pub fn acknowledged(journal: &Journal, request_id: &str) {
+pub fn acknowledged(journal: &Journal, request_id: &str, completion: &WriteCompletion) {
+    // An obsolete claim can have written some of the page before its lease
+    // expired. Keep the steps and readback for the claim that takes over.
+    if !matches!(completion.state.as_str(), "verified" | "failed" | "conflicted") {
+        return;
+    }
     let _ = journal.delete_config(&readback_key(request_id));
     let _ = journal.delete_config(&steps_key(request_id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_acknowledgement_keeps_the_write_checkpoint_for_the_next_claim() {
+        let journal = Journal::in_memory().unwrap();
+        let request = "scratch-write";
+        let steps = steps_key(request);
+        let readback = readback_key(request);
+        journal.set_configs(&[(&steps, "checkpoint"), (&readback, "readback")]).unwrap();
+
+        acknowledged(&journal, request, &WriteCompletion {
+            state: "pending".into(), ignored: true, reason: Some("stale-claim".into()),
+        });
+        assert_eq!(journal.config(&steps).unwrap().as_deref(), Some("checkpoint"));
+        assert_eq!(journal.config(&readback).unwrap().as_deref(), Some("readback"));
+
+        acknowledged(&journal, request, &WriteCompletion {
+            state: "verified".into(), ignored: false, reason: None,
+        });
+        assert!(journal.config(&steps).unwrap().is_none());
+        assert!(journal.config(&readback).unwrap().is_none());
+    }
+
+    #[test]
+    fn discovery_waits_for_recent_checkpoints_and_recovers_legacy_steps_on_startup() {
+        let journal = Journal::in_memory().unwrap();
+        let recent = serde_json::json!({"$pages": "[\"first\",\"second\"]", (WRITE_RECOVERY_UNTIL): "1000"});
+        let legacy = serde_json::json!({"$pages": "[\"legacy\"]"});
+        journal.set_config(&steps_key("recent"), &recent.to_string()).unwrap();
+        journal.set_config(&steps_key("legacy"), &legacy.to_string()).unwrap();
+        assert_eq!(recovering_pages(&journal, false, 999).unwrap(), HashSet::from(["first".into(), "second".into()]));
+        assert!(recovering_pages(&journal, false, 1000).unwrap().is_empty());
+        assert_eq!(recovering_pages(&journal, true, 1000).unwrap(), HashSet::from(["first".into(), "second".into(), "legacy".into()]));
+    }
 }
 
 /// Keeps OneNote notebooks in sync for as long as Spectra runs.
@@ -503,22 +610,30 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
     }
     let Some(cloud) = cloud(journal) else { return false };
     let mut state = one.state.lock().await;
-    let poll_due = !signal_live
+    if one.local_request_waiting() {
+        return false;
+    }
+    let poll_due = (!signal_live || state.export_claim_failed)
         && state.last_export_poll.is_none_or(|at| at.elapsed() >= EXPORT_POLL_WITHOUT_SIGNAL);
-    let requested = if one.exports_waiting.swap(false, Ordering::Relaxed) || poll_due {
+    if one.exports_waiting.swap(false, Ordering::Relaxed) || poll_due {
         state.last_export_poll = Some(Instant::now());
         match claim_exports(&cloud.deployment, &cloud.credential).await {
-            Ok(exports) => exports,
+            Ok(exports) => {
+                state.export_claim_failed = false;
+                for export in exports {
+                    state.requested_exports.entry(export.grant_id).or_default().insert(export.local_resource_id);
+                }
+            }
             Err(_) => {
-                // Older Spectra, or offline: look again later.
-                Vec::new()
+                // The signal may stay connected when this call fails.
+                state.export_claim_failed = true;
             }
         }
-    } else {
-        Vec::new()
-    };
+    }
+    state.requested_exports.retain(|grant, pending| !pending.is_empty() && all.iter().any(|known| known.id == *grant));
     if !one.running() {
-        if requested.is_empty() {
+        let requested = state.requested_exports.keys().any(|id| !crate::flag(journal, &crate::mount_paused_key(id)));
+        if !requested {
             for grant in &all {
                 let _ = crate::set_mount_status(journal, &grant.id, "waiting", "OneNote is closed", current_count(journal, &grant.id), current_total(journal, &grant.id));
             }
@@ -531,16 +646,23 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
         }
     }
     let mut worked = false;
+    let recovering = match recovering_pages(journal, one.started.elapsed() < write_recovery_window(), epoch_millis()) {
+        Ok(pages) => pages,
+        Err(_) => return false,
+    };
     // A notebook with a page someone is waiting for goes first: a notebook just
     // added can take minutes to read, and the open page should not wait on it.
     let mut all = all;
-    all.sort_by_key(|grant| !requested.iter().any(|export| export.grant_id == grant.id));
+    all.sort_by_key(|grant| !state.requested_exports.contains_key(&grant.id));
     for grant in all {
+        if one.local_request_waiting() ||
+            (!state.requested_exports.contains_key(&grant.id) && one.exports_waiting.load(Ordering::Relaxed)) {
+            break;
+        }
         if crate::flag(journal, &crate::mount_paused_key(&grant.id)) {
             continue;
         }
-        let wanted: Vec<&RequestedExport> = requested.iter().filter(|export| export.grant_id == grant.id).collect();
-        match notebook_pass(one, journal, &cloud, &grant, &wanted, &mut state).await {
+        match notebook_pass(one, journal, &cloud, &grant, &mut state, &recovering).await {
             Ok(sent) => worked |= sent,
             Err(error) => {
                 state.settled.remove(&grant.id);
@@ -621,14 +743,15 @@ async fn export(
     family: &ScannedFamily,
     waited_for: bool,
     fresh: bool,
+    should_yield: impl Fn() -> bool + Send + 'static,
 ) -> Result<spectra_bridge_core::onenote::package::FamilyPackage, OneNoteError> {
-    let mut exporter = state.exporter.take().unwrap_or_default();
+    let mut exporter = state.exporter.take().unwrap_or_else(new_exporter);
     exporter.background = !waited_for;
     exporter.fresh = fresh;
     let family = family.clone();
     let (exporter, result) = one
         .blocking(move |api| {
-            let result = exporter.export(api, &family);
+            let result = exporter.export_until(api, &family, should_yield);
             (exporter, result)
         })
         .await;
@@ -641,10 +764,12 @@ async fn notebook_pass(
     journal: &Arc<Journal>,
     cloud: &Cloud,
     grant: &OneNoteGrant,
-    requested: &[&RequestedExport],
     state: &mut WorkerState,
+    recovering: &HashSet<String>,
 ) -> anyhow::Result<bool> {
     let scan = scan(one, grant).await?;
+    let mut requested = state.requested_exports.get(&grant.id).cloned().unwrap_or_default();
+    requested.retain(|id| !scan.family(id).is_some_and(|family| family_is_recovering(family, recovering)));
     let token = scan.token();
     if state.exported_restored.insert(grant.id.clone()) {
         let stored: StoredExports = read_json(journal, &exported_key(&grant.id));
@@ -669,7 +794,7 @@ async fn notebook_pass(
     let mut loaded: HashSet<String> = read_json(journal, &loaded_key(&grant.id));
     let mut reported: Reported = read_json(journal, &reported_key(&grant.id));
     let due: Vec<String> = state.refresh.iter().filter(|(id, at)| **at <= now && scan.family(id).is_some()).map(|(id, _)| id.clone()).collect();
-    let mut wanted: HashSet<&str> = requested.iter().map(|export| export.local_resource_id.as_str()).collect();
+    let mut wanted: HashSet<&str> = requested.iter().map(String::as_str).collect();
     wanted.extend(due.iter().map(String::as_str));
     // Asked for in Spectra or shown in OneNote from it: worth fetching pictures for.
     let waited: HashSet<&str> = wanted.clone();
@@ -677,7 +802,16 @@ async fn notebook_pass(
     let recent: HashSet<String> = scan.recent(RECENT_FAMILIES).into_iter().map(|family| family.resource_id.clone()).collect();
     let mut settled = true;
     let mut resources: Vec<(DiscoveredResource, Option<Vec<u8>>)> = Vec::new();
+    let mut answered = HashSet::new();
     for family in &scan.families {
+        if one.local_request_waiting() {
+            state.settled.remove(&grant.id);
+            return Ok(false);
+        }
+        if family_is_recovering(family, recovering) {
+            settled = false;
+            continue;
+        }
         if !wanted.contains(family.resource_id.as_str())
             && reported.0.contains_key(&family.resource_id)
             && state.exported.get(&family.resource_id) == Some(&family.change_token)
@@ -696,14 +830,14 @@ async fn notebook_pass(
             || (family.being_viewed() && now.duration_since(first_seen) >= EXPORT_ANYWAY_AFTER)
             || wanted.contains(family.resource_id.as_str());
         let previous = reported.0.get(&family.resource_id).cloned();
-        // Someone is waiting for a write or a page: leave the rest of this
-        // round for the next pass.
         // A page asked for in this pass is sent before any other is read.
-        let asked_first = !requested.is_empty() && !wanted.contains(family.resource_id.as_str());
-        let yielding = exportable && stable && (one.person_waiting() || asked_first);
+        let fresh = requested.contains(&family.resource_id);
+        let yielding = !fresh && (!requested.is_empty() || one.exports_waiting.load(Ordering::Relaxed));
         let (hash, bytes) = if exportable && stable && !yielding {
-            let fresh = requested.iter().any(|export| export.local_resource_id == family.resource_id);
-            match export(one, state, family, waited.contains(family.resource_id.as_str()), fresh).await {
+            let waiting = one.clone();
+            match export(one, state, family, waited.contains(family.resource_id.as_str()), fresh, move || {
+                waiting.local_request_waiting() || (!fresh && waiting.exports_waiting.load(Ordering::Relaxed))
+            }).await {
                 Ok(package) => {
                     if package.complete {
                         state.retry.remove(&family.resource_id);
@@ -717,6 +851,7 @@ async fn notebook_pass(
                     continue;
                 }
                 Err(error) => {
+                    if fresh { answered.insert(family.resource_id.clone()); }
                     // Never the page itself: the family's id and what OneNote said.
                     eprintln!("[onenote] export {}: {}", family.resource_id, error.code());
                     (None, None)
@@ -733,9 +868,10 @@ async fn notebook_pass(
         let key = format!("{}|{}", family.relative_path, hash.clone().unwrap_or_default());
         // A page someone asked for is sent even when Spectra heard this
         // revision before: its copy there may be gone, and they are waiting.
-        let asked = bytes.is_some() && requested.iter().any(|export| export.local_resource_id == family.resource_id);
+        let asked = bytes.is_some() && fresh;
         if previous.as_ref().map(|(known, _)| known) == Some(&key) && !asked {
             if bytes.is_some() {
+                state.refresh.remove(&family.resource_id);
                 state.exported.insert(family.resource_id.clone(), family.change_token.clone());
             }
             continue;
@@ -751,6 +887,11 @@ async fn notebook_pass(
             bytes,
         ));
     }
+    if one.local_request_waiting() {
+        state.settled.remove(&grant.id);
+        return Ok(false);
+    }
+    resources.sort_by_key(|(resource, _)| !requested.contains(&resource.local_resource_id));
     let mut sent = false;
     for page in resources.chunks(100) {
         let listed: Vec<DiscoveredResource> = page.iter().map(|(resource, _)| resource.clone()).collect();
@@ -758,6 +899,10 @@ async fn notebook_pass(
         sent = true;
         for ((resource, bytes), registration) in page.iter().zip(registrations) {
             if registration.skipped {
+                if bytes.is_some() {
+                    state.refresh.remove(&resource.local_resource_id);
+                    answered.insert(resource.local_resource_id.clone());
+                }
                 continue;
             }
             if let (true, Some(bytes), Some(hash), Some(replica)) = (
@@ -770,6 +915,8 @@ async fn notebook_pass(
             }
             let family = scan.family(&resource.local_resource_id);
             if bytes.is_some() {
+                state.refresh.remove(&resource.local_resource_id);
+                answered.insert(resource.local_resource_id.clone());
                 loaded.insert(resource.local_resource_id.clone());
                 if let Some(family) = family {
                     state.exported.insert(resource.local_resource_id.clone(), family.change_token.clone());
@@ -803,8 +950,10 @@ async fn notebook_pass(
             state.refresh.remove(id);
         }
     }
-    for id in &due {
-        state.refresh.remove(id);
+    if let Some(pending) = state.requested_exports.get_mut(&grant.id) {
+        pending.retain(|id| !answered.contains(id) && (present.contains(id.as_str()) ||
+            reported.0.get(id).is_some_and(|(_, section)| unreadable.contains(section.as_str()))));
+        if pending.is_empty() { state.requested_exports.remove(&grant.id); }
     }
     write_json(journal, &reported_key(&grant.id), &reported);
     write_json(journal, &loaded_key(&grant.id), &loaded);
@@ -840,7 +989,11 @@ pub async fn upload_requested(journal: &Arc<Journal>, deployment: &str, credenti
     let mut state = one.lock_for_person().await;
     let scan = scan(&one, &grant).await?;
     let Some(family) = scan.family(&request.local_resource_id).cloned() else { return Ok(false) };
-    let package = export(&one, &mut state, &family, true, true).await?;
+    let recovering = recovering_pages(journal, one.started.elapsed() < write_recovery_window(), epoch_millis())?;
+    if family_is_recovering(&family, &recovering) {
+        return Ok(false);
+    }
+    let package = export(&one, &mut state, &family, true, true, || false).await?;
     upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
     let mut loaded: HashSet<String> = read_json(journal, &loaded_key(&grant.id));
     loaded.insert(family.resource_id.clone());
@@ -860,9 +1013,11 @@ impl StepJournal for JournalSteps {
     fn step_result(&self, step_id: &str) -> Option<String> {
         self.steps.step_result(step_id)
     }
-    fn record_step(&mut self, step_id: &str, result: &str) {
-        self.steps.record_step(step_id, result);
-        write_json(&self.journal, &self.key, &self.steps);
+    fn record_step(&mut self, step_id: &str, result: &str) -> Result<(), OneNoteError> {
+        self.steps.record_step(step_id, result)?;
+        let unavailable = || OneNoteError::Busy("The Bridge could not save its write checkpoint.".into());
+        let encoded = serde_json::to_string(&self.steps).map_err(|_| unavailable())?;
+        self.journal.set_config(&self.key, &encoded).map_err(|_| unavailable())
     }
 }
 
@@ -920,7 +1075,7 @@ pub async fn process_write(
     let mut state = one.lock_for_person().await;
     let scan = scan(&one, &grant).await;
     let steps_key = steps_key(&request.request_id);
-    let steps: StoredSteps = read_json(journal, &steps_key);
+    let mut steps: StoredSteps = read_json(journal, &steps_key);
     let family = match scan {
         Ok(scan) => scan.family(&request.local_resource_id).cloned(),
         Err(error) => {
@@ -932,8 +1087,11 @@ pub async fn process_write(
         complete("conflicted", None, Some(("externally-deleted".into(), "The page was removed in OneNote.".into()))).await?;
         return Ok(true);
     };
+    let recovery_until = epoch_millis() + write_recovery_window().as_millis();
+    steps.record_step(WRITE_RECOVERY_UNTIL, &recovery_until.to_string())?;
+    journal.set_config(&steps_key, &serde_json::to_string(&steps)?)?;
     crate::record_write_progress(journal, "applying", Some(&request), None);
-    let mut exporter = state.exporter.take().unwrap_or_default();
+    let mut exporter = state.exporter.take().unwrap_or_else(new_exporter);
     // Verifying a write uses the current package without rendering it. A
     // cloud image should never block a change to an unrelated outline.
     exporter.background = true;
@@ -972,14 +1130,10 @@ pub async fn process_write(
             // rebuilt from there, so nobody is asked to choose.
             upload_resource_payload(deployment, credential, &request.replica_id, &package.bytes, &package.revision, FAMILY_MEDIA_TYPE).await?;
             complete("conflicted", Some(package.revision), Some(("stale-revision".into(), "The page changed in OneNote first.".into()))).await?;
-            acknowledged(journal, &request.request_id);
             Ok(true)
         }
         Err(error) => {
             drop(state);
-            if !error.is_transient() {
-                acknowledged(journal, &request.request_id);
-            }
             park_or_fail(&complete, &error).await
         }
     }
@@ -1044,7 +1198,7 @@ pub async fn process_structure(
     };
     state.settled.remove(&grant.id);
     let expected = request.base_revision.clone();
-    let mut exporter = state.exporter.take().unwrap_or_default();
+    let mut exporter = state.exporter.take().unwrap_or_else(new_exporter);
     exporter.background = true;
     exporter.fresh = true;
     let read_family = family.clone();

@@ -139,6 +139,9 @@ pub trait LocalBridgeControl: Send + Sync {
     async fn open_notebook_link(&self, _link: &str) -> Result<(), String> {
         Err("Update Spectra for desktop to sync OneNote.".into())
     }
+    async fn open_onenote_page(&self, _grant_id: &str, _relative_path: &str, _page_key: &str) -> Result<(), String> {
+        Err("Update Spectra for desktop to open this OneNote page.".into())
+    }
 }
 
 impl ServerState {
@@ -531,6 +534,7 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/v1/onenote/notebooks", post(onenote_notebooks))
         .route("/v1/onenote/select", post(select_onenote))
         .route("/v1/onenote/open-link", post(open_notebook_link))
+        .route("/v1/onenote/open-page", post(open_onenote_page))
         .route("/v1/unpair", post(unpair))
         .route("/v1/agent/hub", post(set_agent_hub))
         .route("/v1/works/call", post(works_call))
@@ -806,6 +810,27 @@ async fn reveal_file(
         control.reveal_file(&input.grant_id, &input.relative_path).await
     })
     .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OneNotePageAction {
+    grant_id: String,
+    relative_path: String,
+    page_key: String,
+}
+
+async fn open_onenote_page(
+    State(state): State<Arc<ServerState>>,
+    Json(input): Json<OneNotePageAction>,
+) -> Response {
+    let key = &input.page_key;
+    if key.len() != 16 || !key.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) {
+        return (StatusCode::BAD_REQUEST, "This page is still syncing from OneNote.").into_response();
+    }
+    act(&state, |control| async move {
+        control.open_onenote_page(&input.grant_id, &input.relative_path, &input.page_key).await
+    }).await
 }
 
 #[derive(serde::Deserialize, Default)]

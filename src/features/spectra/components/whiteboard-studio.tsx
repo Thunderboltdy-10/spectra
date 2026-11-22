@@ -75,6 +75,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -314,6 +315,7 @@ type Drag = {
   /** The handle a resize pulls. */
   handle?: BoxHandle;
   pointerId: number;
+  usingPen?: boolean;
   nodeId?: string;
   startClientX: number;
   startClientY: number;
@@ -325,6 +327,9 @@ type Drag = {
   /** Several picked objects resized together: each one's box at the start. */
   groupStarts?: Record<string, Marquee>;
   snapshot: WhiteboardContent;
+  boxes?: ReadonlyMap<string, Partial<Marquee>>;
+  erased?: WhiteboardContent;
+  initialSelection?: string[];
   /** True once a node drag has actually moved, so a click is not a no-op edit. */
   moved?: boolean;
 };
@@ -341,7 +346,7 @@ const NODE_NOUNS: Record<WhiteboardNodeType, string> = {
   note: "Sticky note",
   shape: "Shape",
   image: "Image",
-  embed: "Linked artifact",
+  embed: "Linked work",
   frame: "Frame",
   group: "Group",
   table: "Table",
@@ -496,6 +501,10 @@ function boardColor(chosen: string | undefined) {
  * and once they would crowd into a haze the grid shows every second step, then
  * every fourth, as a map drops its finer lines when zoomed out.
  */
+function worldTransform({ x, y, zoom }: WhiteboardContent["viewport"]) {
+  return `translate3d(${-x * zoom}px, ${-y * zoom}px, 0) scale(${zoom})`;
+}
+
 function dotGrid(gridSize: number, zoom: number) {
   let step = gridSize * zoom;
   while (step < 14) step *= 2;
@@ -579,6 +588,7 @@ function WhiteboardText({
   value,
   editing,
   label,
+  heading,
   placeholder,
   style,
   onChange,
@@ -590,6 +600,7 @@ function WhiteboardText({
   value: string;
   editing: boolean;
   label: string;
+  heading?: string;
   /** Shown, quietly, where an empty field would otherwise be nothing at all. */
   placeholder?: string;
   style: CSSProperties;
@@ -606,11 +617,13 @@ function WhiteboardText({
       {...(path ? targetAttrs(path) : {})}
       data-editing={editing || undefined}
       data-empty={!value.trim() || undefined}
+      data-wheel-scroll={heading ? "" : undefined}
       {...(editing ? {} : { role: "group", "aria-label": label })}
       style={style}
       onPointerDown={onPointerDown}
       onDoubleClick={editing ? undefined : onDoubleClick}
     >
+      {heading ? <strong className="whiteboard-card-heading">{heading}</strong> : null}
       {editing ? (
         <ArtifactRichTextEditor
           value={value}
@@ -706,6 +719,9 @@ function BoardNode({
   onDiscard,
   resizable,
   paper,
+  handleZoom,
+  onOpenOnenotePage,
+  previewing,
 }: {
   /** Pictures under a drawing: ink written on them keeps its colour in dark mode. */
   paper?: string;
@@ -736,6 +752,9 @@ function BoardNode({
   onDiscard?: () => void;
   /** The one object picked: it shows its eight handles. */
   resizable: boolean;
+  handleZoom?: number;
+  onOpenOnenotePage?: (pageKey: string) => void;
+  previewing?: boolean;
 }) {
   const [editingText, setEditingText] = useState(Boolean(startEditing));
   const nodeElementRef = useRef<HTMLDivElement>(null);
@@ -809,7 +828,7 @@ function BoardNode({
   // OneNote sizes its own outlines, so opening a page never resizes them (that
   // would be an edit nobody made, written back): they follow only while typed in.
   const nativeAtRest = node.provenance?.source === "onenote" && !editingText;
-  const fitHeight = !readOnly && !compact && !node.locked && !nativeAtRest && fitsText(node) ? node.height : undefined;
+  const fitHeight = !readOnly && !compact && !node.locked && !nativeAtRest && !previewing && fitsText(node) ? node.height : undefined;
   const fitKind = node.type;
   // A OneNote outline only grows, and only once its words change: opening it
   // to type must not write a new size back to OneNote.
@@ -857,7 +876,10 @@ function BoardNode({
     !Array.isArray(node.content)
       ? (node.content as Record<string, unknown>)
       : {};
-  const nativeFile = node.provenance?.source === "onenote" && typeof content.title === "string";
+  const nativeFile = node.provenance?.source === "onenote" && (
+    content.kind === "onenote-attachment" ||
+    (node.locked && (content.text === "File in OneNote" || content.text === "Recording in OneNote"))
+  );
   const fileName = String(content.name ?? (nativeFile ? content.title : undefined) ?? "File");
   const beginTextEditing = (event: ReactMouseEvent<HTMLElement>) => {
     if (readOnly || node.locked || compact) return;
@@ -1072,7 +1094,7 @@ function BoardNode({
       ) : node.type === "group" ? (
         <span className="whiteboard-group-label">Group</span>
       ) : node.type === "card" && (content.kind === "file" || nativeFile) ? (
-        <div className="whiteboard-file-node" data-unavailable={!asset?.downloadUrl || undefined}>
+        <div className="whiteboard-file-node" data-unavailable={!asset?.downloadUrl && !(nativeFile && onOpenOnenotePage) || undefined} data-open-onenote={Boolean(nativeFile && onOpenOnenotePage) || undefined}>
           <span className="whiteboard-file-icon" aria-hidden="true">
             <Paperclip className="h-4 w-4" />
           </span>
@@ -1098,7 +1120,19 @@ function BoardNode({
             >
               Open
             </a>
-          ) : assetsLoading ? (
+          ) : nativeFile && onOpenOnenotePage ? (
+            <button
+              type="button"
+              className="whiteboard-file-open"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenOnenotePage(node.pageId.slice(3));
+              }}
+            >
+              Open in OneNote
+            </button>
+          ) : assetsLoading && !nativeFile ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : null}
         </div>
@@ -1159,6 +1193,7 @@ function BoardNode({
         <WhiteboardText
           path={path ? `${path}/content/text` : undefined}
           value={whiteboardNodeText(node)}
+          heading={node.type === "card" && typeof content.title === "string" ? content.title : undefined}
           editing={editingText && !readOnly && !node.locked && !compact}
           label={node.semanticLabel || `${node.type} text`}
           placeholder={
@@ -1203,7 +1238,11 @@ function BoardNode({
         </>
       )}
       {resizable && selected && !readOnly && !compact && !node.locked && node.type !== "group"
-        ? BOX_HANDLES.map((handle) => (
+        ? BOX_HANDLES.filter((handle) => {
+            if (node.type !== "drawing" || handle.length === 2) return true;
+            const span = handle === "n" || handle === "s" ? node.width : node.height;
+            return span * (handleZoom ?? 1) >= 54;
+          }).map((handle) => (
             <button
               key={handle}
               type="button"
@@ -1288,20 +1327,25 @@ export function WhiteboardStudio({
   artifactId,
   artifacts,
   content,
+  committedContent,
   onChange,
   aiChangedPaths = [],
   readOnly: readOnlyProp,
   synchronizationReady: _synchronizationReady = true,
   onActiveRegionChange,
+  onOpenOnenotePage,
 }: {
   artifactId: string;
   artifacts: SpectraArtifact[];
   content: unknown;
+  /** The editable draft when content is showing the assistant's staged animation. */
+  committedContent?: unknown;
   onChange: (content: unknown) => void;
   aiChangedPaths?: string[];
   readOnly: boolean;
   synchronizationReady?: boolean;
   onActiveRegionChange?: (regionId: string) => void;
+  onOpenOnenotePage?: (pageKey: string) => void;
 }) {
   // Registry truth, resolved once by the shell: what this viewer may do, how
   // wide the pane actually is, and which inspectors exist. A studio that
@@ -1322,6 +1366,12 @@ export function WhiteboardStudio({
   const removeReferences = useMutation(api.artifactEmbeds.removeMany);
   const restoreReference = useMutation(api.artifactEmbeds.restore);
   const board = useMemo(() => normalizeWhiteboardContent(content), [content]);
+  const committedBoard = useMemo(
+    () => committedContent === undefined ? null : normalizeWhiteboardContent(committedContent),
+    [committedContent],
+  );
+  const committedBoardRef = useRef(committedBoard);
+  committedBoardRef.current = committedBoard;
   // The board an edit applies to. Async work (an upload, an import) edits it
   // after an await, when the render that started it holds a stale board;
   // applying there would silently revert everything since, peers included.
@@ -1329,8 +1379,11 @@ export function WhiteboardStudio({
   boardRef.current = board;
   // Viewport is personal presence, never shared artifact content. Panning or
   // zooming in one differently-sized pane must not move every collaborator.
-  const [viewport, setViewport] = useState(board.viewport);
-  const addedPageView = useRef<{ id: string; name: string } | null>(null);
+  const [viewport, setRenderedViewport] = useState(board.viewport);
+  const camera = useRef(viewport);
+  const lastRenderedCamera = useRef(viewport);
+  const cameraTimer = useRef<number | undefined>(undefined);
+  const localPageView = useRef<{ id: string; name: string } | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   /** Each pen keeps its own colour and width, as a pencil case does. */
   const [inkStyle, setInkStyle] = useState<Record<InkTool, { color: string; width: number }>>({
@@ -1349,13 +1402,11 @@ export function WhiteboardStudio({
   const [editRequest, setEditRequest] = useState<{ id: string; nonce: number }>();
   /** The last board point under the pointer: where a paste lands. */
   const lastPointerRef = useRef<{ x: number; y: number } | undefined>(undefined);
-  /** The stroke under the pen, as x,y pairs in board px, until it is let go. */
-  /** A stroke is being drawn; its path is drawn by `drawLiveStroke`, not React. */
-  const [liveStroke, setLiveStroke] = useState<{ onPaper: boolean }>();
   const livePathRef = useRef<SVGPathElement>(null);
   const liveFrameRef = useRef(0);
   /** A pen has been used here: from then on a finger or palm moves the page instead of drawing. */
   const penSeenRef = useRef(false);
+  /** The stroke under the pen, as x,y pairs in board px, until it is let go. */
   const inkRef = useRef<{ x: number[]; y: number[]; pressure: number[]; pen: boolean; predicted?: { x: number[]; y: number[] } }>(undefined);
   /** Draws the stroke in progress on the next frame, with where the pen is about to be. */
   const drawLiveStroke = useCallback(() => {
@@ -1381,7 +1432,7 @@ export function WhiteboardStudio({
       }
     });
   }, []);
-  const inkStyleRef = useRef<{ tool: "pen" | "highlighter"; color: string; width: number }>({ tool: "pen", color: "#1f1f1f", width: 2.5 });
+  const inkStyleRef = useRef<{ tool: "pen" | "highlighter"; color: string; width: number }>({ tool: "pen", color: PEN_COLORS[0], width: PEN_WIDTHS.pen[1] });
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   /** The text or note just put down, which opens already being written. */
   const [freshNodeId, setFreshNodeId] = useState<string>();
@@ -1442,12 +1493,60 @@ export function WhiteboardStudio({
   const [guides, setGuides] = useState<Guides>({});
   /** Objects are being carried: they lift while they move. */
   const [moving, setMoving] = useState(false);
+  const [gestureBoxes, setGestureBoxes] = useState<Drag["boxes"]>();
+  const [eraserPreview, setEraserPreview] = useState<WhiteboardContent["nodes"]>();
   const [marquee, setMarquee] = useState<Marquee>();
   /** The loop being drawn, kept off React state: it changes every pointer move. */
   const lassoRef = useRef<LassoPoint[]>([]);
   const lassoPathRef = useRef<SVGPathElement>(null);
   const dragRef = useRef<Drag | undefined>(undefined);
   const canvasRef = useRef<HTMLDivElement>(null);
+  function clearLiveStroke() {
+    window.cancelAnimationFrame(liveFrameRef.current);
+    liveFrameRef.current = 0;
+    livePathRef.current?.removeAttribute("d");
+    canvasRef.current?.removeAttribute("data-drawing");
+  }
+  const worldRef = useRef<HTMLDivElement>(null);
+  const paintCamera = useCallback((view: WhiteboardContent["viewport"]) => {
+    const world = worldRef.current;
+    if (world) world.style.transform = worldTransform(view);
+    const style = canvasRef.current?.style;
+    if (!style) return;
+    const zoom = String(view.zoom);
+    if (style.getPropertyValue("--board-zoom") === zoom) return;
+    style.setProperty("--board-zoom", zoom);
+    const grid = dotGrid(boardRef.current.settings?.gridSize ?? 24, view.zoom);
+    style.setProperty("--board-grid", grid["--board-grid"]);
+    style.setProperty("--board-dot-size", grid["--board-dot-size"]);
+  }, []);
+  const setViewport = useCallback((update: WhiteboardContent["viewport"] | ((current: WhiteboardContent["viewport"]) => WhiteboardContent["viewport"])) => {
+    window.clearTimeout(cameraTimer.current);
+    const next = typeof update === "function" ? update(camera.current) : update;
+    camera.current = next;
+    lastRenderedCamera.current = next;
+    setRenderedViewport(next);
+  }, []);
+  function previewCamera(view: WhiteboardContent["viewport"]) {
+    camera.current = view;
+    paintCamera(view);
+    // Keep objects rendered beyond the visible area as the transform moves.
+    // Short pan and zoom gestures can reuse the same objects throughout.
+    const previous = lastRenderedCamera.current;
+    const size = canvasSizeRef.current;
+    const shift = Math.max(Math.abs(view.x - previous.x), Math.abs(view.y - previous.y)) * previous.zoom;
+    const zoomedOutBy = Math.max(0, previous.zoom / view.zoom - 1) * Math.max(size.width, size.height);
+    if (shift + zoomedOutBy > 260) {
+      lastRenderedCamera.current = view;
+      setRenderedViewport(view);
+    }
+    window.clearTimeout(cameraTimer.current);
+    cameraTimer.current = window.setTimeout(() => setViewport(camera.current), 120);
+  }
+  useEffect(() => () => window.clearTimeout(cameraTimer.current), []);
+  useEffect(() => {
+    if (camera.current !== viewport) paintCamera(camera.current);
+  });
   const boardClipboardRef = useRef<{
     text: string;
     nodes: WhiteboardNode[];
@@ -1460,45 +1559,51 @@ export function WhiteboardStudio({
   const [dropping, setDropping] = useState(false);
   const boardInputRef = useRef<HTMLInputElement>(null);
   const selectionHandledRef = useRef(false);
-  const page =
-    board.pages.find((candidate) => candidate.id === viewport.pageId) ??
-    board.pages[0]!;
-  const layers = board.layers.filter((layer) => layer.pageId === page.id);
+  const viewPage = board.pages.find((candidate) => candidate.id === viewport.pageId);
+  const page = viewPage ?? board.pages[0]!;
+  const layers = useMemo(() => board.layers.filter((layer) => layer.pageId === page.id), [board.layers, page.id]);
+  const layerById = useMemo(() => new Map(layers.map((layer) => [layer.id, layer])), [layers]);
   // A OneNote page OneNote will not let Spectra write to (a class Content
   // Library, a shared read-only notebook) opens with its own "My notes" layer.
   // Say so where the student writes, or their notes look lost in OneNote.
   const oneNoteReadOnly =
     layers.some((layer) => layer.origin === "native" && layer.locked) &&
     layers.some((layer) => layer.origin !== "native" && layer.id.endsWith("_mine"));
-  const visibleLayerIds = new Set(
-    layers.filter((layer) => layer.visible).map((layer) => layer.id),
-  );
-  const nodes = board.nodes.filter(
-    (node) => node.pageId === page.id && visibleLayerIds.has(node.layerId),
-  );
-  const edges = board.edges.filter(
-    (edge) => edge.pageId === page.id && visibleLayerIds.has(edge.layerId),
-  );
+  const nodes = useMemo(() => board.nodes.filter((node) =>
+    node.pageId === page.id && !node.hidden && layerById.get(node.layerId)?.visible,
+  ), [board.nodes, page.id, layerById]);
+  const edges = useMemo(() => board.edges.filter((edge) =>
+    edge.pageId === page.id && layerById.get(edge.layerId)?.visible,
+  ), [board.edges, page.id, layerById]);
+  const previewNodes = useMemo(() => eraserPreview
+    ? eraserPreview.filter((node) => node.pageId === page.id && !node.hidden && layerById.get(node.layerId)?.visible)
+    : nodes,
+  [eraserPreview, layerById, nodes, page.id]);
   const renderedNodes = useMemo(() => {
     const margin = 520 / Math.max(viewport.zoom, 0.05);
     const left = viewport.x - margin;
     const top = viewport.y - margin;
     const right = viewport.x + canvasSize.width / viewport.zoom + margin;
     const bottom = viewport.y + canvasSize.height / viewport.zoom + margin;
-    return nodes.filter(
-      (node) =>
-        node.x + node.width >= left &&
+    const visible: WhiteboardNode[] = [];
+    for (const base of previewNodes) {
+      const box = gestureBoxes?.get(base.id);
+      const node = box ? { ...base, ...box } : base;
+      if (box ||
+        (node.x + node.width >= left &&
         node.y + node.height >= top &&
         node.x <= right &&
-        node.y <= bottom,
-    );
+        node.y <= bottom)) visible.push(node);
+    }
+    return visible.sort((a, b) => a.zIndex - b.zIndex);
   }, [
     viewport.x,
     viewport.y,
     viewport.zoom,
     canvasSize.height,
     canvasSize.width,
-    nodes,
+    previewNodes,
+    gestureBoxes,
   ]);
   const inkOnPaper = useMemo(() => paperUnderInk(renderedNodes), [renderedNodes]);
   const inkPictures = useMemo(() => renderedNodes.filter((node) => node.type === "image"), [renderedNodes]);
@@ -1522,25 +1627,16 @@ export function WhiteboardStudio({
     () => new Map(board.edges.map((edge, index) => [edge.id, index])),
     [board.edges],
   );
-  const selectedNode = board.nodes.find((node) => node.id === selectedNodeId);
-  const selectedNodes = board.nodes.filter((node) =>
-    selectedNodeIds.includes(node.id),
-  );
+  const selectedIds = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
+  const selectedNodes = useMemo(() => board.nodes.filter((node) => selectedIds.has(node.id)), [board.nodes, selectedIds]);
+  const selectedNode = selectedNodes.find((node) => node.id === selectedNodeId);
   const selectedEdge = board.edges.find((edge) => edge.id === selectedEdgeId);
   /** The frame around several picked objects, whose corners resize them all. */
-  const groupFrame: Marquee | undefined =
-    !readOnly && selectedNodes.length > 1 && selectedNodes.every((node) => node.pageId === page.id && !node.locked)
-      ? (() => {
-          const left = Math.min(...selectedNodes.map((node) => node.x));
-          const top = Math.min(...selectedNodes.map((node) => node.y));
-          return {
-            x: left,
-            y: top,
-            width: Math.max(...selectedNodes.map((node) => node.x + node.width)) - left,
-            height: Math.max(...selectedNodes.map((node) => node.y + node.height)) - top,
-          };
-        })()
-      : undefined;
+  const groupBounds = !readOnly && selectedNodes.length > 1
+    ? boundsOf(selectedNodes.filter((node) => node.pageId === page.id && !node.locked && !layerById.get(node.layerId)?.locked)
+      .map((node) => ({ ...node, ...gestureBoxes?.get(node.id) })))
+    : undefined;
+  const groupFrame = groupBounds && { x: groupBounds.left, y: groupBounds.top, width: groupBounds.right - groupBounds.left, height: groupBounds.bottom - groupBounds.top };
   const nodeById = useMemo(
     () => new Map(board.nodes.map((node) => [node.id, node])),
     [board.nodes],
@@ -1604,16 +1700,35 @@ export function WhiteboardStudio({
     }
   }, [canvasReady, viewport, viewportStorageKey]);
 
-  useEffect(() => {
-    const added = addedPageView.current;
-    if (!added || viewport.pageId !== added.id || board.pages.some((page) => page.id === added.id)) return;
-    const matches = board.pages.filter((page) => page.id.startsWith("pg_") && page.name === added.name);
+  useLayoutEffect(() => {
+    if (viewPage) {
+      localPageView.current = /^pg_[a-f0-9]{16}$/.test(viewPage.id) ? null : viewPage;
+      return;
+    }
+    const local = localPageView.current;
+    if (!local || viewport.pageId !== local.id) return;
+    const matches = board.pages.filter((page) => /^pg_[a-f0-9]{16}$/.test(page.id) && page.name === local.name);
     if (matches.length !== 1) return;
-    addedPageView.current = null;
+    localPageView.current = null;
     setViewport((view) => ({ ...view, pageId: matches[0]!.id }));
-  }, [board.pages, viewport.pageId]);
+  }, [board.pages, setViewport, viewPage, viewport.pageId]);
 
-  const thumbnailPicture = artifactId ? nativePictureUrl(artifactId) : undefined;
+  // Page previews use the saved objects. A pan or an in-progress drag has
+  // no effect on them and should not decode their ink again.
+  const pageRailItems = useMemo(() => {
+    if (contract.surface !== "full") return [];
+    const pictureUrl = artifactId ? nativePictureUrl(artifactId) : undefined;
+    return board.pages.map((candidate) => {
+      const pageNodes = board.nodes.filter((node) => node.pageId === candidate.id);
+      const pageEdges = board.edges.filter((edge) => edge.pageId === candidate.id);
+      return {
+        id: candidate.id,
+        title: candidate.name,
+        subtitle: objectCount(pageNodes.length),
+        preview: <PageThumbnail nodes={pageNodes} edges={pageEdges} pictureUrl={pictureUrl} />,
+      };
+    });
+  }, [artifactId, board.edges, board.nodes, board.pages, contract.surface]);
 
   /** Turns to a page, framed on its content. */
   const showPage = (pageId: string) =>
@@ -1661,14 +1776,27 @@ export function WhiteboardStudio({
     return () => observer.disconnect();
   }, []);
 
+  const publishBoard = useCallback((before: WhiteboardContent, next: WhiteboardContent) => {
+    const committed = committedBoardRef.current;
+    if (!committed) {
+      onChange(next);
+      return;
+    }
+    // Replay the user's gesture on the editable draft. Ink that is still
+    // being animated can be absent from both visual snapshots.
+    const edited = commitStudioGesture(before, next, committed);
+    if (edited === committed) return;
+    committedBoardRef.current = edited;
+    onChange(edited);
+  }, [onChange]);
   const emit = useCallback(
     (next: WhiteboardContent, record = true) => {
       if (readOnly) return;
+      const before = boardRef.current;
       const session = typingSessionRef.current;
       if (record && session) {
-        session.after = commitStudioGesture(boardRef.current, next, session.after);
+        session.after = commitStudioGesture(before, next, session.after);
       } else if (record) {
-        const before = clone(boardRef.current);
         setUndo((stack) => [...stack.slice(-79), { before, after: next }]);
         setRedo([]);
       }
@@ -1676,9 +1804,9 @@ export function WhiteboardStudio({
       // before onChange dirties the studio (sticky create/edit path).
       const normalized = normalizeWhiteboardContent(next);
       boardRef.current = normalized;
-      onChange(normalized);
+      publishBoard(before, normalized);
     },
-    [onChange, readOnly],
+    [publishBoard, readOnly],
   );
   const mutate = useCallback(
     (recipe: (draft: WhiteboardContent) => void, record = true) => {
@@ -1688,26 +1816,11 @@ export function WhiteboardStudio({
     },
     [emit],
   );
-  /**
-   * A live gesture on a few objects (a drag, a resize): only they are copied,
-   * and every other object keeps its identity, so the board re-draws only
-   * what moved. Copying and re-drawing the whole board on each pointer move
-   * made dragging on a full OneNote page stutter. Not an undo step.
-   */
-  const mutateNodes = useCallback(
-    (ids: ReadonlySet<string>, recipe: (draft: WhiteboardContent) => void) => {
-      if (readOnly) return;
-      const current = boardRef.current;
-      const draft = { ...current, nodes: current.nodes.map((node) => (ids.has(node.id) ? clone(node) : node)) };
-      recipe(draft);
-      const previous = new Map(current.nodes.map((node) => [node.id, node]));
-      const normalized = normalizeWhiteboardContent(draft);
-      normalized.nodes = normalized.nodes.map((node) => (ids.has(node.id) ? node : previous.get(node.id) ?? node));
-      boardRef.current = normalized;
-      onChange(normalized);
-    },
-    [onChange, readOnly],
-  );
+  function previewBoxes(drag: Drag, boxes: ReadonlyMap<string, Partial<Marquee>>) {
+    drag.boxes = boxes;
+    drag.moved = true;
+    setGestureBoxes(boxes);
+  }
   // Board nodes are memoised, so they get one set of functions for life; each
   // call reads the studio's handlers as of the latest render.
   const nodeActionsRef = useRef<BoardNodeActions | null>(null);
@@ -1739,11 +1852,13 @@ export function WhiteboardStudio({
       },
       // Following the words is geometry, not an edit of its own: it rides
       // with the typing it answers instead of taking an undo step.
-      fit: (nodeId, height) =>
+      fit: (nodeId, height) => {
+        if (dragRef.current?.boxes?.has(nodeId)) return;
         mutate((draft) => {
           const candidate = draft.nodes.find((item) => item.id === nodeId);
           if (candidate && Math.abs(candidate.height - height) > 1) candidate.height = height;
-        }, false),
+        }, false);
+      },
       text: (nodeId, value) =>
         mutate((draft) => {
           const candidate = draft.nodes.find((item) => item.id === nodeId);
@@ -2019,9 +2134,10 @@ export function WhiteboardStudio({
   }
   const worldPoint = (clientX: number, clientY: number) => {
     const bounds = canvasRef.current?.getBoundingClientRect();
+    const view = camera.current;
     return {
-      x: (clientX - (bounds?.left ?? 0)) / viewport.zoom + viewport.x,
-      y: (clientY - (bounds?.top ?? 0)) / viewport.zoom + viewport.y,
+      x: (clientX - (bounds?.left ?? 0)) / view.zoom + view.x,
+      y: (clientY - (bounds?.top ?? 0)) / view.zoom + view.y,
     };
   };
   const gridSize = board.settings?.gridSize ?? 24;
@@ -2206,7 +2322,7 @@ export function WhiteboardStudio({
         };
       });
     },
-    [canvasSize.height, canvasSize.width],
+    [canvasSize.height, canvasSize.width, setViewport],
   );
 
   /** `0` and the bar's Fit control: every object on the page, in frame, once.
@@ -2231,7 +2347,7 @@ export function WhiteboardStudio({
       x: (box.left + box.right) / 2 - width / widthZoom / 2,
       y: box.top - 48 / widthZoom,
     }));
-  }, [canvasSize.height, canvasSize.width, frameBox, nodes, viewport.y, viewport.zoom]);
+  }, [canvasSize.height, canvasSize.width, frameBox, nodes, setViewport, viewport.y, viewport.zoom]);
 
   // Following the AI's pen: when it writes something out of view, the board
   // glides to it (and to its page) the way a collaborator's cursor is
@@ -2325,6 +2441,7 @@ export function WhiteboardStudio({
       canvasSize.width,
       frameBox,
       onActiveRegionChange,
+      setViewport,
       viewport.pageId,
       viewport.x,
       viewport.y,
@@ -2552,6 +2669,8 @@ export function WhiteboardStudio({
   ) {
     if (
       readOnly ||
+      event.button !== 0 ||
+      event.pointerType === "touch" ||
       node.locked ||
       // The lasso carries what it picked; a press elsewhere draws a new loop.
       !(tool === "select" || (tool === "lasso" && selectedNodeIds.includes(node.id) && !event.shiftKey)) ||
@@ -2589,13 +2708,13 @@ export function WhiteboardStudio({
       startY: node.y,
       nodeStarts: Object.fromEntries(
         board.nodes
-          .filter((candidate) => movingNodeIds.has(candidate.id))
+          .filter((candidate) => movingNodeIds.has(candidate.id) && !candidate.locked && !layerById.get(candidate.layerId)?.locked)
           .map((candidate) => [
             candidate.id,
             { x: candidate.x, y: candidate.y },
           ]),
       ),
-      snapshot: clone(board),
+      snapshot: board,
     };
   }
   function beginResize(
@@ -2625,7 +2744,7 @@ export function WhiteboardStudio({
       startY: node.y,
       startWidth: node.width,
       startHeight: node.height,
-      snapshot: clone(board),
+      snapshot: board,
     };
   }
   /** Resizes everything picked as one, from a corner of the frame around it. */
@@ -2647,9 +2766,9 @@ export function WhiteboardStudio({
       startY: groupFrame.y,
       startWidth: groupFrame.width,
       startHeight: groupFrame.height,
-      groupStarts: Object.fromEntries(board.nodes.filter((node) => ids.has(node.id) && !node.locked)
+      groupStarts: Object.fromEntries(board.nodes.filter((node) => ids.has(node.id) && !node.locked && !layerById.get(node.layerId)?.locked)
         .map((node) => [node.id, { x: node.x, y: node.y, width: node.width, height: node.height }])),
-      snapshot: clone(board),
+      snapshot: board,
     };
   }
   /**
@@ -2668,19 +2787,25 @@ export function WhiteboardStudio({
   }
   function touchDown(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.pointerType !== "touch") return;
+    if (dragRef.current?.usingPen) {
+      event.stopPropagation();
+      return;
+    }
     touchesRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (touchesRef.current.size !== 2) return;
     const pinch = touchPinch()!;
-    // The first finger's stroke, box or drag was the start of this pinch.
+    // Discard the first finger's edit preview when it becomes a pinch.
     const drag = dragRef.current;
-    if (drag && (drag.mode === "ink" || drag.mode === "create" || drag.mode === "marquee" || drag.mode === "pan")) {
+    if (drag && (drag.mode === "ink" || drag.mode === "erase" || drag.mode === "create" || drag.mode === "marquee" || drag.mode === "pan")) {
       dragRef.current = undefined;
       inkRef.current = undefined;
-      setLiveStroke(undefined);
+      clearLiveStroke();
       setCreating(undefined);
       setMarquee(undefined);
+      setEraserPreview(undefined);
+      setEraserRing(undefined);
     }
-    pinchRef.current = { distance: pinch.distance, zoom: viewport.zoom, anchor: worldPoint(pinch.midX, pinch.midY) };
+    pinchRef.current = { distance: pinch.distance, zoom: camera.current.zoom, anchor: worldPoint(pinch.midX, pinch.midY) };
     event.currentTarget.setPointerCapture(event.pointerId);
     event.stopPropagation();
     event.preventDefault();
@@ -2694,12 +2819,12 @@ export function WhiteboardStudio({
     event.stopPropagation();
     const bounds = event.currentTarget.getBoundingClientRect();
     const zoom = Math.max(0.1, Math.min(4, start.zoom * (pinch.distance / start.distance)));
-    setViewport((current) => ({
-      ...current,
+    previewCamera({
+      ...camera.current,
       zoom,
       x: start.anchor.x - (pinch.midX - bounds.left) / zoom,
       y: start.anchor.y - (pinch.midY - bounds.top) / zoom,
-    }));
+    });
   }
   function touchUp(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.pointerType !== "touch") return;
@@ -2707,13 +2832,17 @@ export function WhiteboardStudio({
     if (!pinchRef.current) return;
     event.stopPropagation();
     // Lifting one finger ends the pinch; the other does nothing until it lifts too.
-    if (touchesRef.current.size === 0) pinchRef.current = undefined;
+    if (touchesRef.current.size === 0) {
+      pinchRef.current = undefined;
+      setViewport(camera.current);
+    }
     selectionHandledRef.current = true;
   }
   function beginCanvasPointer(event: ReactPointerEvent<HTMLDivElement>) {
     // Ink paths accept pointer events so they can be selected. A press on
     // that same path must reach the pen or eraser when an ink tool is active.
-    if (!isInkTool(tool) && tool !== "lasso" && (event.target as HTMLElement).closest(".whiteboard-node")) return;
+    const navigation = tool === "hand" || event.button === 1 || event.pointerType === "touch";
+    if (!navigation && tool === "select" && (event.target as Element).closest(".whiteboard-node")) return;
     if (tool === "lasso" && dragRef.current) return;
     // Self-heal: a drag released outside the window never produces a click, so
     // the suppression flag from the last gesture is cleared on the next press
@@ -2725,10 +2854,17 @@ export function WhiteboardStudio({
     const palm = event.pointerType === "touch" && penSeenRef.current;
     if (palm && dragRef.current) return;
     if (event.pointerType === "pen" && dragRef.current?.mode === "pan") dragRef.current = undefined;
+    if (dragRef.current) return;
     // The pen's eraser end, or its eraser button, rubs out while drawing.
     const penEraser = event.pointerType === "pen" && (event.button === 5 || (event.buttons & 32) !== 0);
     if (isInkTool(tool) && (event.button === 0 || penEraser) && !palm) {
       if (readOnly) return;
+      const usingPen = event.pointerType === "pen";
+      if (usingPen) {
+        // Palm contacts left over from a pan must not zoom under the pen or eraser.
+        touchesRef.current.clear();
+        pinchRef.current = undefined;
+      }
       event.preventDefault();
       event.currentTarget.focus({ preventScroll: true });
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -2736,23 +2872,24 @@ export function WhiteboardStudio({
       dragRef.current = {
         mode: tool === "eraser" || penEraser ? "erase" : "ink",
         pointerId: event.pointerId,
+        usingPen,
         startClientX: event.clientX,
         startClientY: event.clientY,
         startX: point.x,
         startY: point.y,
-        snapshot: clone(boardRef.current),
+        snapshot: boardRef.current,
       };
       if (tool === "eraser" || penEraser) eraseAt(point.x, point.y);
       else {
-        const pen = event.pointerType === "pen";
-        inkRef.current = { x: [point.x], y: [point.y], pressure: [pen ? event.pressure : 0.5], pen };
+        inkRef.current = { x: [point.x], y: [point.y], pressure: [usingPen ? event.pressure : 0.5], pen: usingPen };
         if (tool === "pen" || tool === "highlighter") inkStyleRef.current = { tool, color: inkStyle[tool].color, width: inkStyle[tool].width };
-        setLiveStroke({ onPaper: strokeOnPaper(point.x, point.y, inkPictures) });
+        livePathRef.current?.ownerSVGElement?.toggleAttribute("data-on-paper", strokeOnPaper(point.x, point.y, inkPictures));
+        event.currentTarget.setAttribute("data-drawing", "");
         drawLiveStroke();
       }
       return;
     }
-    if (PLACING_TOOLS.has(tool) && event.button === 0) {
+    if (PLACING_TOOLS.has(tool) && event.button === 0 && !palm) {
       if (readOnly) return;
       event.preventDefault();
       event.currentTarget.focus({ preventScroll: true });
@@ -2798,9 +2935,9 @@ export function WhiteboardStudio({
         pointerId: event.pointerId,
         startClientX: event.clientX,
         startClientY: event.clientY,
-        startX: viewport.x,
-        startY: viewport.y,
-        snapshot: clone(board),
+        startX: camera.current.x,
+        startY: camera.current.y,
+        snapshot: board,
       };
       return;
     }
@@ -2812,17 +2949,20 @@ export function WhiteboardStudio({
       startClientY: event.clientY,
       startX: point.x,
       startY: point.y,
-      snapshot: clone(board),
+      snapshot: board,
+      initialSelection: selectedNodeIds,
     };
   }
   /** Rub out the strokes under a board point; only a real erasure is an edit. */
   function eraseAt(x: number, y: number) {
-    const draft = clone(boardRef.current);
+    const drag = dragRef.current;
+    if (!drag) return;
+    const draft = drag.erased ?? { ...drag.snapshot };
     // The ring keeps its size on screen, so the board radius follows the zoom.
     if (!eraseInkAt(draft, page.id, x, y, eraser.size / Math.max(0.25, viewport.zoom), eraser.mode)) return;
-    const drag = dragRef.current;
-    if (drag) drag.moved = true;
-    emit(draft, false);
+    drag.erased = draft;
+    drag.moved = true;
+    setEraserPreview(draft.nodes);
   }
   /** The box a create drag describes: Shift makes it square, as everywhere. */
   function creatingBox(drag: Drag, x: number, y: number, square: boolean): Marquee {
@@ -2857,9 +2997,15 @@ export function WhiteboardStudio({
       const samples = event.nativeEvent.getCoalescedEvents?.() ?? [];
       const events = samples.length ? samples : [event.nativeEvent];
       const ink = inkRef.current;
-      const minimum = 0.5 / viewport.zoom;
+      const view = camera.current;
+      const minimum = 0.5 / view.zoom;
+      const box = canvasRef.current?.getBoundingClientRect();
+      const toWorld = (sample: PointerEvent) => ({
+        x: (sample.clientX - (box?.left ?? 0)) / view.zoom + view.x,
+        y: (sample.clientY - (box?.top ?? 0)) / view.zoom + view.y,
+      });
       for (const sample of events) {
-        const point = worldPoint(sample.clientX, sample.clientY);
+        const point = toWorld(sample);
         if (drag.mode === "erase") {
           eraseAt(point.x, point.y);
           continue;
@@ -2876,7 +3022,7 @@ export function WhiteboardStudio({
         // Where the pen is predicted to be next frame, drawn but never kept,
         // so the line keeps up with the nib.
         const predicted = event.nativeEvent.getPredictedEvents?.() ?? [];
-        const ahead = predicted.slice(0, 2).map((sample) => worldPoint(sample.clientX, sample.clientY));
+        const ahead = predicted.slice(0, 2).map(toWorld);
         ink.predicted = { x: ahead.map((point) => point.x), y: ahead.map((point) => point.y) };
         drawLiveStroke();
       }
@@ -2896,12 +3042,14 @@ export function WhiteboardStudio({
       lassoPathRef.current?.setAttribute("d", `M${loop.map((point) => `${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join("L")}Z`);
       return;
     }
-    if (drag.mode === "pan")
-      setViewport((current) => ({
-        ...current,
-        x: drag.startX - (event.clientX - drag.startClientX) / current.zoom,
-        y: drag.startY - (event.clientY - drag.startClientY) / current.zoom,
-      }));
+    if (drag.mode === "pan") {
+      const view = camera.current;
+      previewCamera({
+        ...view,
+        x: drag.startX - (event.clientX - drag.startClientX) / view.zoom,
+        y: drag.startY - (event.clientY - drag.startClientY) / view.zoom,
+      });
+    }
     else if (drag.mode === "marquee") {
       const point = worldPoint(event.clientX, event.clientY);
       const box = {
@@ -2914,8 +3062,7 @@ export function WhiteboardStudio({
       drag.moved = true;
       setMarquee(box);
       // Selection follows the band live, so you can see what you are catching.
-      setSelectedNodeIds(
-        nodes
+      const caught = nodes
           .filter(
             (node) =>
               node.x + node.width >= box.x &&
@@ -2923,8 +3070,8 @@ export function WhiteboardStudio({
               node.x <= box.x + box.width &&
               node.y <= box.y + box.height,
           )
-          .map((node) => node.id),
-      );
+          .map((node) => node.id);
+      setSelectedNodeIds(event.shiftKey ? [...new Set([...(drag.initialSelection ?? []), ...caught])] : caught);
       setSelectedEdgeId(undefined);
     } else if (drag.mode === "resize" && drag.groupStarts) {
       // Corners scale the whole selection evenly about the opposite corner.
@@ -2932,28 +3079,20 @@ export function WhiteboardStudio({
       const width = drag.startWidth ?? 1, height = drag.startHeight ?? 1;
       const dx = (event.clientX - drag.startClientX) / viewport.zoom * (handle.includes("w") ? -1 : 1);
       const dy = (event.clientY - drag.startClientY) / viewport.zoom * (handle.includes("n") ? -1 : 1);
-      const scale = Math.max(0.1, Math.max((width + dx) / width, (height + dy) / height));
+      const horizontal = dx / width, vertical = dy / height;
+      const scale = Math.max(0.1, 1 + (Math.abs(horizontal) >= Math.abs(vertical) ? horizontal : vertical));
       const anchorX = handle.includes("w") ? drag.startX + width : drag.startX;
       const anchorY = handle.includes("n") ? drag.startY + height : drag.startY;
       const starts = drag.groupStarts;
-      drag.moved = true;
-      mutateNodes(new Set(Object.keys(starts)), (draft) => {
-        for (const node of draft.nodes) {
-          const start = starts[node.id];
-          if (!start) continue;
-          node.x = anchorX + (start.x - anchorX) * scale;
-          node.y = anchorY + (start.y - anchorY) * scale;
-          node.width = Math.max(8, start.width * scale);
-          node.height = Math.max(8, start.height * scale);
-        }
-      });
-    } else if (drag.mode === "resize")
-      mutateNodes(new Set(drag.nodeId ? [drag.nodeId] : []), (draft) => {
-        const node = draft.nodes.find(
-          (candidate) => candidate.id === drag.nodeId,
-        );
+      previewBoxes(drag, new Map(Object.entries(starts).map(([id, start]) => [id, {
+        x: anchorX + (start.x - anchorX) * scale,
+        y: anchorY + (start.y - anchorY) * scale,
+        width: Math.max(20, start.width * scale),
+        height: Math.max(20, start.height * scale),
+      }])));
+    } else if (drag.mode === "resize") {
+        const node = drag.nodeId ? nodeById.get(drag.nodeId) : undefined;
         if (!node) return;
-        drag.moved = true;
         const start = {
           x: drag.startX,
           y: drag.startY,
@@ -2982,9 +3121,8 @@ export function WhiteboardStudio({
           if (snappedRight - left >= 24 && snappedBottom - top >= 24)
             box = { x: left, y: top, width: snappedRight - left, height: snappedBottom - top };
         }
-        Object.assign(node, box);
-      });
-    else {
+        previewBoxes(drag, new Map([[node.id, box]]));
+    } else {
       // A press that wobbles is still a click: nothing moves (or is written
       // back to OneNote) until the pointer has really travelled.
       if (!drag.moved && Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY) < 3) return;
@@ -2997,21 +3135,9 @@ export function WhiteboardStudio({
         ? { deltaX, deltaY, guides: {} as Guides, lockedX: true, lockedY: true }
         : alignDrag(starts, deltaX, deltaY);
       setGuides(aligned.guides);
-      mutateNodes(new Set(Object.keys(starts)), (draft) => {
-        for (const [nodeId, start] of Object.entries(starts)) {
-          const node = draft.nodes.find((candidate) => candidate.id === nodeId);
-          if (!node || node.locked) continue;
-          drag.moved = true;
-          // An object snap already placed the edge exactly; re-rounding it to the
-          // grid would drag it back off the guide the user is looking at.
-          node.x = aligned.lockedX
-            ? start.x + aligned.deltaX
-            : snap(start.x + aligned.deltaX);
-          node.y = aligned.lockedY
-            ? start.y + aligned.deltaY
-            : snap(start.y + aligned.deltaY);
-        }
-      });
+      const dx = aligned.lockedX ? aligned.deltaX : snap(drag.startX + aligned.deltaX) - drag.startX;
+      const dy = aligned.lockedY ? aligned.deltaY : snap(drag.startY + aligned.deltaY) - drag.startY;
+      previewBoxes(drag, new Map(Object.entries(starts).map(([id, start]) => [id, { x: start.x + dx, y: start.y + dy }])));
     }
   }
   function isTypingTarget(target: EventTarget) {
@@ -3040,6 +3166,22 @@ export function WhiteboardStudio({
     setGuides({});
     setMoving(false);
     setMarquee(undefined);
+    setGestureBoxes(undefined);
+    setEraserPreview(undefined);
+    if (drag.mode === "pan") setViewport(camera.current);
+    if (event.type === "pointercancel") {
+      if (drag.mode === "marquee" && drag.initialSelection) setSelectedNodeIds(drag.initialSelection);
+      if (drag.mode === "create") setCreating(undefined);
+      if (drag.mode === "ink") {
+        inkRef.current = undefined;
+        clearLiveStroke();
+      }
+      if (drag.mode === "lasso") {
+        lassoRef.current = [];
+        lassoPathRef.current?.setAttribute("d", "");
+      }
+      return;
+    }
     if (drag.moved) selectionHandledRef.current = true;
     if (drag.mode === "create") {
       setCreating(undefined);
@@ -3073,13 +3215,11 @@ export function WhiteboardStudio({
         if (!event.shiftKey) setSelectedNodeIds([]);
         return;
       }
-      const lockedLayers = new Set(layers.filter((layer) => layer.locked || !layer.visible).map((layer) => layer.id));
-      const candidates = new Set(nodes.filter((node) => !node.hidden && !node.locked && !lockedLayers.has(node.layerId)).map((node) => node.id));
-      const draft = clone(boardRef.current);
+      const candidates = new Set(nodes.map((node) => node.id));
+      const current = boardRef.current;
+      const draft = { ...current, nodes: [...current.nodes] };
       const { ids, split } = lassoPick(draft, loop, candidates, !readOnly);
-      if (split) mutate((current) => {
-        current.nodes = draft.nodes;
-      });
+      if (split) emit(draft);
       const merged = event.shiftKey ? [...new Set([...selectedNodeIds, ...ids])] : ids;
       setSelectedNodeIds(merged);
       if (merged.length) canvasRef.current?.focus({ preventScroll: true });
@@ -3088,13 +3228,21 @@ export function WhiteboardStudio({
     if (drag.mode === "ink") {
       const ink = inkRef.current;
       inkRef.current = undefined;
-      setLiveStroke(undefined);
+      clearLiveStroke();
       // A tap is a dot, as on paper.
       selectionHandledRef.current = true;
       const layer = layers.find((candidate) => !candidate.locked && candidate.visible);
       if (!ink || !layer || (tool !== "pen" && tool !== "highlighter")) return;
       const style = inkStyle[tool];
-      const usePressure = event.pointerType === "pen" && ink.pressure.some((value) => value !== 0.5);
+      const usePressure = ink.pen && ink.pressure.some((value) => value !== 0.5);
+      const end = worldPoint(event.clientX, event.clientY);
+      const last = ink.x.length - 1;
+      if (Math.hypot(end.x - ink.x[last]!, end.y - ink.y[last]!) >= 0.5 / viewport.zoom) {
+        ink.x.push(end.x);
+        ink.y.push(end.y);
+        // Pointer up usually reports zero pressure even at the last contact.
+        ink.pressure.push(ink.pressure[last]!);
+      }
       if (ink.x.length === 1) {
         ink.x.push(ink.x[0]! + 0.01);
         ink.y.push(ink.y[0]!);
@@ -3106,17 +3254,16 @@ export function WhiteboardStudio({
         ...(usePressure ? { pressure: Float32Array.from(ink.pressure) } : {}),
       }, 0.35 / viewport.zoom);
       const pageId = page.id;
-      mutate((draft) => {
-        const nodeId = addInkStroke(draft, { pageId, layerId: layer.id, points, tool, color: style.color, width: style.width });
-        onActiveRegionChange?.(nodeId);
-      });
+      const current = boardRef.current;
+      const draft = { ...current, nodes: [...current.nodes] };
+      const nodeId = addInkStroke(draft, { pageId, layerId: layer.id, points, tool, color: style.color, width: style.width });
+      emit(draft);
+      onActiveRegionChange?.(nodeId);
       return;
     }
     if (drag.mode === "erase") {
       selectionHandledRef.current = true;
-      if (!drag.moved) return;
-      setUndo((stack) => [...stack.slice(-79), { before: drag.snapshot, after: clone(boardRef.current) }]);
-      setRedo([]);
+      if (drag.erased) emit(commitStudioGesture(drag.snapshot, drag.erased, boardRef.current));
       return;
     }
     // Panning and rubber-banding change what you are looking at, not the board,
@@ -3129,21 +3276,15 @@ export function WhiteboardStudio({
       if (drag.mode === "node" && drag.nodeId && selectedNodeIds.length > 1) setSelectedNodeIds([drag.nodeId]);
       return;
     }
-    // The undo entry holds only this gesture's geometry. Taking the whole
-    // board at drop time would fold in a collaborator's edit that landed
-    // during the drag, and undoing the drag would revert it too.
-    const gestureIds = new Set(
-      drag.mode === "resize" ? (drag.groupStarts ? Object.keys(drag.groupStarts) : [drag.nodeId]) : Object.keys(drag.nodeStarts ?? {}),
-    );
-    const after = clone(drag.snapshot);
-    for (const node of after.nodes) {
-      const live = gestureIds.has(node.id)
-        ? boardRef.current.nodes.find((candidate) => candidate.id === node.id)
-        : undefined;
-      if (live) Object.assign(node, { x: live.x, y: live.y, width: live.width, height: live.height });
-    }
-    setUndo((stack) => [...stack.slice(-79), { before: drag.snapshot, after }]);
-    setRedo([]);
+    const current = boardRef.current;
+    const locked = new Set(current.layers.filter((layer) => layer.locked).map((layer) => layer.id));
+    const changed = current.nodes.map((node) => {
+      const box = drag.boxes?.get(node.id);
+      if (!box || node.locked || locked.has(node.layerId)) return node;
+      if (Object.entries(box).every(([key, value]) => node[key as keyof Marquee] === value)) return node;
+      return { ...node, ...box };
+    });
+    if (changed.some((node, index) => node !== current.nodes[index])) emit({ ...current, nodes: changed });
   }
   // Scrolling moves the board, as on a page; Ctrl or Cmd with the wheel, or
   // a pinch (which arrives as Ctrl), zooms around the pointer. Attached
@@ -3158,20 +3299,21 @@ export function WhiteboardStudio({
       const lines = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? target.clientHeight : 1;
       const dx = (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * lines;
       const dy = (event.shiftKey && !event.deltaX ? 0 : event.deltaY) * lines;
-      setViewport((current) => ({ ...current, x: current.x + dx / current.zoom, y: current.y + dy / current.zoom }));
+      const view = camera.current;
+      previewCamera({ ...view, x: view.x + dx / view.zoom, y: view.y + dy / view.zoom });
       return;
     }
     const before = worldPoint(event.clientX, event.clientY);
     // A wheel notch is about 100; a pinch sends many small steps.
     const delta = event.deltaY * (event.deltaMode === 1 ? 33 : 1);
-    const zoom = Math.max(0.1, Math.min(4, viewport.zoom * Math.exp(-delta * (Math.abs(delta) < 40 ? 0.01 : 0.0015))));
+    const zoom = Math.max(0.1, Math.min(4, camera.current.zoom * Math.exp(-delta * (Math.abs(delta) < 40 ? 0.01 : 0.0015))));
     const bounds = target.getBoundingClientRect();
-    setViewport((current) => ({
-      ...current,
+    previewCamera({
+      ...camera.current,
       zoom,
       x: before.x - (event.clientX - bounds.left) / zoom,
       y: before.y - (event.clientY - bounds.top) / zoom,
-    }));
+    });
   });
   const [wheelTarget, setWheelTarget] = useState<HTMLDivElement | null>(null);
   const attachCanvas = useCallback((element: HTMLDivElement | null) => {
@@ -3234,11 +3376,10 @@ export function WhiteboardStudio({
     setRedo((stack) => [...stack.slice(-79), entry]);
     // Replay again on the board as it is now: it can have moved on while the
     // embed rows were reconciled.
-    const settled = normalizeWhiteboardContent(
-      applyStudioHistory(entry, "undo", boardRef.current),
-    );
+    const before = boardRef.current;
+    const settled = normalizeWhiteboardContent(applyStudioHistory(entry, "undo", before));
     boardRef.current = settled;
-    onChange(settled);
+    publishBoard(before, settled);
   }
   async function redoAction() {
     const entry = redo.at(-1);
@@ -3256,11 +3397,10 @@ export function WhiteboardStudio({
     setUndo((stack) => [...stack.slice(-79), entry]);
     // Replay again on the board as it is now: it can have moved on while the
     // embed rows were reconciled.
-    const settled = normalizeWhiteboardContent(
-      applyStudioHistory(entry, "redo", boardRef.current),
-    );
+    const before = boardRef.current;
+    const settled = normalizeWhiteboardContent(applyStudioHistory(entry, "redo", before));
     boardRef.current = settled;
-    onChange(settled);
+    publishBoard(before, settled);
   }
   async function deleteSelected() {
     if (selectedEdgeId && !selectedNodeIds.length) {
@@ -3538,7 +3678,7 @@ export function WhiteboardStudio({
     const moving = withDescendants(movable.map((node) => node.id));
     mutate((draft) => {
       for (const node of draft.nodes)
-        if (moving.has(node.id)) {
+        if (moving.has(node.id) && !node.locked && !layerById.get(node.layerId)?.locked) {
           node.x += deltaX;
           node.y += deltaY;
         }
@@ -3707,7 +3847,7 @@ export function WhiteboardStudio({
       }
       // Text from a document or a page keeps its headings, lists, emphasis and colour.
       const html = event.clipboardData.getData("text/html");
-      const rich = html && /<(b|strong|i|em|u|s|h[1-6]|ul|ol|li|a|code|pre|table|span[^>]*style)[\s>]/i.test(html)
+      const rich = html && /<(b|strong|i|em|u|s|mark|h[1-6]|ul|ol|li|a|code|pre|table|span\b[^>]*\bstyle(?=\s*=))[\s=>]/i.test(html)
         ? richContentToMarkdown(richContentFromProseMirror(generateJSON(cleanOfficeHtml(html), fieldExtensions({ placeholder: "", host: () => null })))).trim()
         : "";
       if (!text.trim() && !rich) return;
@@ -4244,7 +4384,7 @@ export function WhiteboardStudio({
     const token = Date.now().toString(36);
     const pageId = `page-${token}`;
     const name = `Page ${boardRef.current.pages.length + 1}`;
-    addedPageView.current = { id: pageId, name };
+    localPageView.current = { id: pageId, name };
     mutate((draft) => {
       draft.pages.push({ id: pageId, name });
       draft.layers.push({
@@ -4358,8 +4498,6 @@ export function WhiteboardStudio({
         style={
           {
             ...dotGrid(board.settings?.gridSize ?? 24, viewport.zoom),
-            "--board-x": `${-viewport.x * viewport.zoom}px`,
-            "--board-y": `${-viewport.y * viewport.zoom}px`,
             "--board-zoom": viewport.zoom,
             backgroundColor: boardColor(
               page.background ?? board.settings?.canvasColor,
@@ -4409,22 +4547,18 @@ export function WhiteboardStudio({
               }
         }
       >
-        <div
-          className="whiteboard-world"
-          style={{
-            transform: `translate(${-viewport.x * viewport.zoom}px, ${-viewport.y * viewport.zoom}px) scale(${viewport.zoom})`,
-            "--board-zoom": viewport.zoom,
-          } as CSSProperties}
-        >
+        <div ref={compact ? undefined : worldRef} className="whiteboard-world" style={{ transform: worldTransform(viewport) }}>
           <svg className="whiteboard-edges" aria-label="Connectors">
             {renderedEdges.map((edge) => {
-              const from = nodeById.get(edge.from);
-              const to = nodeById.get(edge.to);
+              const fromNode = nodeById.get(edge.from);
+              const toNode = nodeById.get(edge.to);
+              const from = fromNode && { ...fromNode, ...gestureBoxes?.get(fromNode.id) };
+              const to = toNode && { ...toNode, ...gestureBoxes?.get(toNode.id) };
               if (
                 !from ||
                 !to ||
-                !visibleLayerIds.has(from.layerId) ||
-                !visibleLayerIds.has(to.layerId)
+                !layerById.get(from.layerId)?.visible ||
+                !layerById.get(to.layerId)?.visible
               )
                 return null;
               const index = edgeIndexById.get(edge.id) ?? -1;
@@ -4615,9 +4749,7 @@ export function WhiteboardStudio({
               />
             );
           })() : null}
-          {[...renderedNodes]
-            .sort((a, b) => a.zIndex - b.zIndex)
-            .map((node) => {
+          {renderedNodes.map((node) => {
               const index = nodeIndexById.get(node.id) ?? -1;
               const source =
                 node.content &&
@@ -4646,7 +4778,7 @@ export function WhiteboardStudio({
                   assetsLoading={assetsLoading}
                   selected={
                     !compact &&
-                    (selectedNodeIds.includes(node.id) ||
+                    (selectedIds.has(node.id) ||
                       connectorFrom === node.id)
                   }
                   readOnly={readOnly || compact}
@@ -4654,6 +4786,9 @@ export function WhiteboardStudio({
                   startEditing={!compact && freshNodeId === node.id}
                   editNonce={editRequest?.id === node.id ? editRequest.nonce : undefined}
                   resizable={!compact && selectedNodeIds.length === 1}
+                  handleZoom={node.type === "drawing" && selectedNodeId === node.id ? viewport.zoom : undefined}
+                  previewing={committedBoard !== null || gestureBoxes?.has(node.id)}
+                  onOpenOnenotePage={!compact && node.type === "card" && /^pg_[a-f0-9]{16}$/.test(node.pageId) ? onOpenOnenotePage : undefined}
                   actions={boardNodeActions}
                   aiActive={nodeAiActive}
                   paper={inkOnPaper.get(node.id)}
@@ -4682,11 +4817,11 @@ export function WhiteboardStudio({
               ))}
             </div>
           ) : null}
-          {!compact && liveStroke && (tool === "pen" || tool === "highlighter") ? (
-            <LiveStroke pathRef={livePathRef} tool={tool} color={inkStyle[tool].color} width={inkStyle[tool].width} onPaper={liveStroke.onPaper} />
+          {!compact && (tool === "pen" || tool === "highlighter") ? (
+            <LiveStroke pathRef={livePathRef} tool={tool} color={inkStyle[tool].color} width={inkStyle[tool].width} />
           ) : null}
         </div>
-        {!compact && !readOnly && nodes.length === 0 && !liveStroke && !creating ? (
+        {!compact && !readOnly && nodes.length === 0 && !creating ? (
           <div className="whiteboard-invite" role="note">
             <p>Write, draw or paste to begin</p>
             <div>
@@ -5621,19 +5756,7 @@ export function WhiteboardStudio({
             onToggleCollapsed={() =>
               setPageRailCollapsed((collapsed) => !collapsed)
             }
-            items={board.pages.map((candidate) => ({
-              id: candidate.id,
-              title: candidate.name,
-              subtitle: objectCount(board.nodes.filter((node) => node.pageId === candidate.id).length),
-              active: candidate.id === page.id,
-              preview: (
-                <PageThumbnail
-                  nodes={board.nodes.filter((node) => node.pageId === candidate.id)}
-                  edges={board.edges.filter((edge) => edge.pageId === candidate.id)}
-                  pictureUrl={thumbnailPicture}
-                />
-              ),
-            }))}
+            items={pageRailItems.map((item) => ({ ...item, active: item.id === page.id }))}
             onSelect={showPage}
             onAdd={readOnly ? undefined : addPage}
             addLabel="Add page"

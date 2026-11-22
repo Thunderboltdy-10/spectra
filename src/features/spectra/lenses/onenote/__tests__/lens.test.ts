@@ -9,7 +9,7 @@ import { decodeIsf, encodeIsf, HIMETRIC_PER_POINT } from "../isf";
 import { mergeBoards } from "../merge";
 import { linesMarkdown, outlineLines, pageStyles, parseMarkdownLines } from "../outline";
 import { readFamilyPackage } from "../package";
-import { child, parseXml } from "../xml";
+import { child, el, elements, parseXml } from "../xml";
 
 /*
  * Synthetic families only: nothing here comes from a real notebook. The
@@ -186,6 +186,31 @@ describe("OneNote lens (synthetic families)", () => {
     expect(sha((await buildChangeSet(pkg, "base-sha", opened, target, { expectedDigest: "digest" }))!.bytes)).toBe(sha(built.bytes));
   });
 
+  it("sends the existing style and checklist definitions referenced by an updated outline", async () => {
+    const { pkg } = family();
+    const page = pkg.pages[0]!.xml;
+    page.children.push(
+      el("one:QuickStyleDef", { index: "2", name: "h2", fontColor: "automatic" }),
+      el("one:TagDef", { index: "0", symbol: "3", name: "To Do" }),
+    );
+    const outline = child(page, "one:Outline")!;
+    const [heading, todo] = elements(child(outline, "one:OEChildren")!, "one:OE");
+    heading!.attrs.quickStyleIndex = "2";
+    todo!.children.unshift(el("one:Tag", { index: "0", completed: "false" }));
+    const opened = openFamily(pkg);
+    const target = edit(opened.content, (nodes) => {
+      const note = nodes.find((node) => whiteboardText(node).includes("Nucleus"))!;
+      note.content = { text: whiteboardText(note).replace("Nucleus", "Nucleus and cytoplasm") };
+    });
+    const built = (await buildChangeSet(pkg, "base", opened, target, { expectedDigest: "d" }))!;
+    const { manifest, xml } = changeSet(built.bytes);
+    const updated = parseXml(xml(manifest.steps.find((step) => step.kind === "update")!.entry!));
+    expect(elements(updated, "one:QuickStyleDef").map((definition) => definition.attrs.name)).toEqual(["p", "h2"]);
+    expect(child(updated, "one:TagDef")?.attrs.name).toBe("To Do");
+    const readback = outlineLines(child(updated, "one:Outline")!, pageStyles(updated));
+    expect(readback.map((line) => line.kind)).toEqual(["heading", "todo"]);
+  });
+
   it("deletes a removed line by name, besides leaving it out of the update", async () => {
     const { pkg, opened } = family();
     const target = edit(opened.content, (nodes) => {
@@ -263,6 +288,24 @@ describe("OneNote lens (synthetic families)", () => {
     expect((text.content as { text: string }).text).toMatch(/smallest/);
   });
 
+  it("writes existing content before changing the hierarchy and fills each new page before creating the next", async () => {
+    const { pkg, opened } = family();
+    const target = edit(opened.content, (nodes) => {
+      const text = nodes.find((node) => node.type === "text")!;
+      text.content = { ...text.content as object, text: "Revised first outline" };
+    });
+    target.pages.push({ id: "lesson", name: "Lesson", level: 2 }, { id: "exercise", name: "Exercise", level: 3 });
+    const built = await buildChangeSet(pkg, "base", opened, target, { expectedDigest: "d" });
+    expect(changeSet(built!.bytes).manifest.steps).toMatchObject([
+      { kind: "update", page: 0 },
+      { kind: "delete", page: 0 },
+      { kind: "create-page", key: "lesson", after: 1 },
+      { kind: "update", page: "lesson" },
+      { kind: "create-page", key: "exercise", after: "lesson" },
+      { kind: "update", page: "exercise" },
+    ]);
+  });
+
   it("merges an object's content key by key: their new picture, our words", () => {
     const { opened } = family();
     const ours = edit(opened.content, (nodes) => {
@@ -293,6 +336,17 @@ describe("OneNote lens (synthetic families)", () => {
       nodes.find((node) => node.type === "text")!.height = 400;
     });
     expect(mergeBoards(asNote, asNote, taller).content.nodes.find((node) => node.type === "note")!.height).toBe(400);
+  });
+
+  it("skips an outline that only differs in Spectra's box height", async () => {
+    const { pkg, opened } = family();
+    const target = edit(opened.content, (nodes) => {
+      const text = nodes.find((node) => node.type === "text")!;
+      text.height += 80;
+    });
+    expect(await buildChangeSet(pkg, "base", opened, target, { expectedDigest: "d" })).toBeUndefined();
+    target.nodes.find((node) => node.type === "text")!.width += 80;
+    expect((await buildChangeSet(pkg, "base", opened, target, { expectedDigest: "d" }))?.summary.outlines).toBe(1);
   });
 
   it("drops OneNote's copy of an object Spectra wrote and removed before taking that copy in", async () => {
@@ -338,7 +392,9 @@ describe("OneNote lens (synthetic families)", () => {
       drawing.content = { ...ink, strokes: ink.strokes.map((one) => one.id === "mine" ? { ...one, id: "on_mine", n: "0123456789abcdef" } : one) };
     });
     expect(strokes(written)).toHaveLength(2);
-    expect(strokes(mergeBoards(written, opened.content, readback, true).content)).toHaveLength(1);
+    const erased = mergeBoards(written, opened.content, readback, true);
+    expect(strokes(erased.content)).toHaveLength(1);
+    expect(erased.owed).toBe(true);
     expect(strokes(mergeBoards(written, written, readback, true).content)).toEqual([
       expect.anything(), expect.objectContaining({ id: "mine", n: "0123456789abcdef" }),
     ]);

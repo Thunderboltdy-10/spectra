@@ -528,6 +528,38 @@ describe("Bridge structure receipts", () => {
 });
 
 describe("OneNote notebooks under an account rule", () => {
+  it("queues the next visible refresh despite a short difference in request arrival times", async () => {
+    const t = setupTest();
+    const { accountId } = await seedBridge(t);
+    const account = (await t.run(ctx => ctx.db.get(accountId)))!;
+    const asUser = t.withIdentity({ subject: account.clerkId, email: account.email, emailVerified: true });
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Notebook", grantId: "grant_0e", rootKey: "e".repeat(64), scanId: crypto.randomUUID(),
+      fileCount: 1, doubleSyncRisk: false, ownerLockPaths: [], provider: "onenote",
+    });
+    const [registration] = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [
+      { localResourceId: "lr_" + "e".repeat(32), relativePath: "Page.onepage", size: 0, nativeFormat: "onepage" },
+    ] })).registrations;
+    if (!("replicaId" in registration) || !registration.replicaId || !registration.workId) throw new Error("Expected a page");
+    const { replicaId, workId } = registration;
+    await t.run(ctx => ctx.db.patch(replicaId, { payloadRef: "existing-payload" }));
+    const refresh = () => asUser.mutation(api.bridgeSync.requestExport, { workId, refresh: true });
+    const claim = () => t.mutation(api.bridgeSync.claimExports, { credential });
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      expect(await refresh()).toEqual({ requested: true });
+      expect((await claim()).exports).toEqual([expect.objectContaining({ replicaId })]);
+      clock.mockReturnValue(start + 60_000);
+      expect(await refresh()).toEqual({ requested: false });
+      clock.mockReturnValue(start + 118_000);
+      expect(await refresh()).toEqual({ requested: true });
+      expect((await claim()).exports).toEqual([expect.objectContaining({ replicaId })]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("syncs every page of a chosen notebook when the account takes only chosen files, and a folder still waits", async () => {
     const t = setupTest();
     const fixture = await seedBridge(t);

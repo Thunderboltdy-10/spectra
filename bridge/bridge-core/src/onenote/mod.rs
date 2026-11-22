@@ -12,6 +12,7 @@
 #[cfg(windows)]
 pub mod com;
 pub mod hierarchy;
+pub mod ink_cache;
 pub mod package;
 pub mod provider;
 pub mod apply;
@@ -198,8 +199,12 @@ pub struct FakeState {
     pub hierarchy: String,
     pub pages: BTreeMap<String, String>,
     pub binaries: BTreeMap<(String, String), String>,
+    #[cfg(test)]
+    pub binary_errors: BTreeMap<(String, String), OneNoteError>,
     /// What a page reads as with inline binaries, when it differs.
     pub inline_pages: BTreeMap<String, String>,
+    #[cfg(test)]
+    pub edits_during_inline_read: BTreeMap<String, String>,
     /// Binaries OneNote only has once the page is rendered (`publish`).
     pub downloads: BTreeMap<(String, String), String>,
     pub next_id: u64,
@@ -227,6 +232,10 @@ impl OneNoteApi for FakeOneNote {
         let mut state = self.state.lock().unwrap();
         state.calls.push(format!("get:{page_id}"));
         if info == PageInfo::BinaryData {
+            #[cfg(test)]
+            if let Some(next) = state.edits_during_inline_read.remove(page_id) {
+                state.pages.insert(page_id.into(), next);
+            }
             if let Some(inline) = state.inline_pages.get(page_id) {
                 return Ok(inline.clone());
             }
@@ -248,7 +257,12 @@ impl OneNoteApi for FakeOneNote {
     }
     fn binary(&self, page_id: &str, callback_id: &str) -> Result<String, OneNoteError> {
         let state = self.state.lock().unwrap();
-        state.binaries.get(&(page_id.to_string(), callback_id.to_string())).cloned().ok_or(OneNoteError::NotFound)
+        let key = (page_id.to_owned(), callback_id.to_owned());
+        #[cfg(test)]
+        if let Some(error) = state.binary_errors.get(&key) {
+            return Err(error.clone());
+        }
+        state.binaries.get(&key).cloned().ok_or(OneNoteError::NotFound)
     }
     fn update_page(&self, xml: &str, _expected: Option<f64>) -> Result<(), OneNoteError> {
         let mut state = self.state.lock().unwrap();

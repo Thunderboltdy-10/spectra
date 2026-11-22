@@ -1,8 +1,9 @@
 /* eslint-disable spectra/no-raw-hex-in-styles -- ink colours here are OneNote stroke data, not styling. */
 import { describe, expect, it } from "vitest";
 import { normalizeWhiteboardContent, type WhiteboardContent } from "../model";
-import { inkContent } from "../ink";
+import { inkContent, simplifyPoints } from "../ink";
 import { addInkStroke, eraseInkAt, placedStrokes } from "../ink-edit";
+import { lassoPick } from "../lasso";
 
 function board(locked = false): WhiteboardContent {
   return normalizeWhiteboardContent({
@@ -20,6 +21,33 @@ const line = (x1: number, y1: number, x2: number, y2: number, steps = 8) => ({
 });
 
 describe("ink edits", () => {
+  it("keeps pressure changes and reversals on strokes with straight geometry", () => {
+    const points = simplifyPoints({
+      x: Float64Array.of(0, 30, 60, 30, 0),
+      y: Float64Array.of(0, 0, 0, 0, 0),
+      pressure: Float32Array.of(0.2, 0.8, 0.2, 0.8, 0.2),
+    });
+    expect([...points.x]).toEqual([0, 30, 60, 30, 0]);
+    expect(points.pressure?.[1]).toBeCloseTo(0.8);
+  });
+
+  it("lassos sparse strokes by distance and only splits unlocked drawings", () => {
+    const content = board();
+    for (const y of [22, 45]) {
+      addInkStroke(content, { pageId: "p1", layerId: "l1", points: line(0, y, 100, y, 1), tool: "pen", color: "#1f1f1f", width: 2 });
+    }
+    const drawing = content.nodes[0]!;
+    const points = [{ x: 5, y: 12 }, { x: 95, y: 12 }, { x: 95, y: 31 }, { x: 5, y: 31 }];
+    content.layers[0]!.locked = true;
+    expect(lassoPick(content, points, new Set([drawing.id]))).toEqual({ ids: [drawing.id], split: false });
+    content.layers[0]!.locked = false;
+    const result = lassoPick(content, points, new Set([drawing.id]));
+    expect(result.split).toBe(true);
+    const picked = content.nodes.find((node) => node.id === result.ids[0])!;
+    expect(placedStrokes(picked).map((stroke) => stroke.id)).toEqual([placedStrokes(drawing)[0]!.id]);
+    expect(placedStrokes(drawing)).toHaveLength(2);
+  });
+
   it("joins a stroke to a drawing near it and starts a new one far away", () => {
     const content = board();
     const first = addInkStroke(content, { pageId: "p1", layerId: "l1", points: line(100, 100, 200, 100), tool: "pen", color: "#1F1F1F", width: 2.5 });

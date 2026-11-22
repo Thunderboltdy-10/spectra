@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WhiteboardStudio } from "../components/whiteboard-studio";
@@ -144,6 +144,24 @@ it("focuses a new text box in the double-click event on a cold board", async () 
   await act(async () => {});
 });
 
+it("keeps the open subpage selected when OneNote assigns it a native key", async () => {
+  const harness: Harness = { content: null, setContent: () => {} };
+  const initial = structuredClone(initialBoard);
+  initial.pages.push({ id: "ai-lesson", name: "New lesson", level: 2 });
+  const { getByRole } = render(<Host harness={harness} initial={initial} />);
+  const rail = within(getByRole("complementary", { name: "Pages" }));
+  const lesson = rail.getByRole("button", { name: /New lesson/ });
+  fireEvent.click(lesson);
+  expect(lesson.getAttribute("aria-current")).toBe("true");
+  await act(async () => {
+    harness.setContent({
+      ...initial,
+      pages: initial.pages.map((page) => page.id === "ai-lesson" ? { ...page, id: "pg_1234567890abcdef" } : page),
+    });
+  });
+  expect(rail.getByRole("button", { name: /New lesson/ }).getAttribute("aria-current")).toBe("true");
+});
+
 it("erases a stroke when the press lands directly on its SVG path", async () => {
   const harness: Harness = { content: null, setContent: () => {} };
   const initial = structuredClone(initialBoard);
@@ -158,6 +176,9 @@ it("erases a stroke when the press lands directly on its SVG path", async () => 
   canvas.setPointerCapture = vi.fn();
   fireEvent.keyDown(canvas, { key: "e" });
   fireEvent(path, new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 140, clientY: 100 }));
+  expect(canvas.querySelector(".whiteboard-ink path")).toBeNull();
+  expect(normalizeWhiteboardContent(harness.content).nodes.some(node => node.id === stroke)).toBe(true);
+  fireEvent(canvas, new MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 140, clientY: 100 }));
   expect(normalizeWhiteboardContent(harness.content).nodes.some(node => node.id === stroke)).toBe(false);
   await act(async () => {});
 });

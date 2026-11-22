@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { richContentFromProseMirror, richContentFromStored, richContentToMarkdown, richContentToProseMirror } from "../../../rich-content";
 import { droppedParagraphs } from "../changeset";
 import { linesMarkdown, outlineLines, pageStyles, restyledText, sameWordsBeforeRunStyles, writeOutline } from "../outline";
-import { child, ONE_NS, parseXml } from "../xml";
+import { child, elements, ONE_NS, parseXml, type XmlElement } from "../xml";
 
 describe("a changed OneNote paragraph", () => {
   const highlighted = "<span style='font-family:Segoe UI;background:yellow'>Exam on Friday</span>";
@@ -36,6 +36,19 @@ describe("a changed OneNote paragraph", () => {
 
 describe("writing an outline back", () => {
   const styles = pageStyles(parseXml(`<one:Page xmlns:one="${ONE_NS}"/>`));
+  it("keeps inline and display LaTeX through the outline's editable text", () => {
+    const document = String.raw`Compare $x_1$ and $\frac{1}{2}$.
+
+\[
+  y = \frac{x_2}{3}
+\]`;
+    const outline = writeOutline(undefined, document, styles, { x: 0, y: 0, width: 360 });
+    const ast = richContentFromStored(linesMarkdown(outlineLines(outline, styles)));
+    expect(ast.blocks).toMatchObject([
+      { type: "paragraph", content: expect.arrayContaining([{ type: "inline_math", math: "x_1", complete: true }]) },
+      { type: "math_block", math: String.raw`y = \frac{x_2}{3}` },
+    ]);
+  });
   const existing = parseXml(
     `<one:Outline xmlns:one="${ONE_NS}" objectID="{O1}"><one:Position x="36" y="80" z="10"/><one:Size width="200" height="14"/>` +
       `<one:OEChildren><one:OE><one:T><![CDATA[Before]]></one:T></one:OE></one:OEChildren></one:Outline>`,
@@ -59,10 +72,10 @@ describe("editing an outline's words on the board", () => {
     `<one:Outline xmlns:one="${ONE_NS}" objectID="{O1}"><one:Position x="36" y="80" z="1"/><one:Size width="300" height="60"/><one:OEChildren>` +
       `<one:OE objectID="{E1}"><one:T><![CDATA[A poem]]></one:T></one:OE>` +
       `<one:OE objectID="{E2}"><one:Image format="png"><one:Size width="80" height="60"/><one:Data><spectra:Blob xmlns:spectra="urn:spectra:onenote-package:1" sha256="${sha}" size="10"/></one:Data></one:Image></one:OE>` +
-      `<one:OE objectID="{E3}"><one:Table><one:Row><one:Cell><one:OEChildren><one:OE objectID="{C1}"><one:T><![CDATA[x]]></one:T></one:OE></one:OEChildren></one:Cell>` +
+      `<one:OE objectID="{E3}"><one:Table objectID="{T1}" bordersVisible="false"><one:Columns><one:Column index="0" width="77"/><one:Column index="1" width="155"/></one:Columns><one:Row><one:Cell><one:OEChildren><one:OE objectID="{C1}"><one:T><![CDATA[x]]></one:T></one:OE></one:OEChildren></one:Cell>` +
       `<one:Cell><one:OEChildren><one:OE objectID="{C2}"><one:T><![CDATA[y]]></one:T></one:OE></one:OEChildren></one:Cell></one:Row>` +
       `<one:Row><one:Cell><one:OEChildren><one:OE objectID="{C3}"><one:T><![CDATA[1]]></one:T></one:OE></one:OEChildren></one:Cell>` +
-      `<one:Cell><one:OEChildren><one:OE objectID="{C4}"><one:T><![CDATA[2]]></one:T></one:OE></one:OEChildren></one:Cell></one:Row></one:Table></one:OE>` +
+      `<one:Cell shadingColor="#ffff00"><one:OEChildren><one:OE objectID="{C4}"><one:T><![CDATA[2]]></one:T><one:Image objectID="{I1}"/></one:OE></one:OEChildren></one:Cell></one:Row></one:Table></one:OE>` +
       `</one:OEChildren></one:Outline>`,
   );
 
@@ -80,6 +93,62 @@ describe("editing an outline's words on the board", () => {
     walk(written);
     expect(ids).toEqual(expect.arrayContaining(["{E1}", "{E2}", "{E3}"]));
     expect(child(child(written, "one:OEChildren")!, "one:OE")).toBeTruthy();
+  });
+
+  const tableIn = (element: XmlElement) => outlineLines(element, styles).find((line) => line.kind === "table")!.oe!.children
+    .find((node): node is XmlElement => typeof node !== "string" && node.name === "one:Table")!;
+  const cellsIn = (table: XmlElement) => elements(table, "one:Row").map((row) => elements(row, "one:Cell"));
+  const markdown = linesMarkdown(outlineLines(outline, styles));
+  const placement = { x: 36, y: 80, width: 300, height: 60 };
+
+  it("updates a table cell without dropping its picture or any native cell paragraph", () => {
+    const written = writeOutline(outline, markdown.replace("| 1 | 2 |", "| 1 | **3** |"), styles, placement);
+    const original = tableIn(outline);
+    const table = tableIn(written);
+    const cells = cellsIn(table);
+    expect(table.attrs).toEqual(original.attrs);
+    expect(cells[0]).toEqual(cellsIn(original)[0]);
+    expect(cells[1]![0]).toBe(cellsIn(original)[1]![0]);
+    expect(cells[1]![1]!.attrs.shadingColor).toBe("#ffff00");
+    const paragraph = child(child(cells[1]![1]!, "one:OEChildren")!, "one:OE")!;
+    expect(paragraph.attrs.objectID).toBe("{C4}");
+    expect(child(paragraph, "one:Image")?.attrs.objectID).toBe("{I1}");
+    expect(linesMarkdown(outlineLines(written, styles))).toContain("| 1 | **3** |");
+    expect(droppedParagraphs(outline, written)).toEqual([]);
+  });
+
+  it("edits one line in a cell without rewriting its other lines or nested table", () => {
+    const original = parseXml(`<one:Outline xmlns:one="${ONE_NS}" objectID="{O}"><one:OEChildren><one:OE objectID="{T}">` +
+      `<one:Table><one:Row><one:Cell><one:OEChildren>` +
+      `<one:OE objectID="{A}"><one:T>Change this line</one:T></one:OE>` +
+      `<one:OE objectID="{B}"><one:T><![CDATA[<span style='font-weight:bold'>Keep this line</span>]]></one:T></one:OE>` +
+      `<one:OE objectID="{N}"><one:Table><one:Row><one:Cell><one:OEChildren><one:OE objectID="{C}"><one:T>Nested</one:T></one:OE></one:OEChildren></one:Cell></one:Row></one:Table></one:OE>` +
+      `</one:OEChildren></one:Cell></one:Row></one:Table></one:OE></one:OEChildren></one:Outline>`);
+    const shown = linesMarkdown(outlineLines(original, styles));
+    expect(shown).toContain("Change this line<br>**Keep this line**");
+    const stored = richContentToMarkdown(richContentFromProseMirror(richContentToProseMirror(richContentFromStored(shown))));
+    expect(stored).toContain("Change this line<br>**Keep this line**");
+    const written = writeOutline(original, stored.replace("Change this line", "Edited line"), styles, placement);
+    const paragraphs = (element: XmlElement) => elements(child(cellsIn(tableIn(element))[0]![0]!, "one:OEChildren")!, "one:OE");
+    expect(paragraphs(written).map((paragraph) => paragraph.attrs.objectID)).toEqual(["{A}", "{B}", "{N}"]);
+    expect(paragraphs(written).slice(1)).toEqual(paragraphs(original).slice(1));
+    expect(droppedParagraphs(original, written)).toEqual([]);
+    expect(linesMarkdown(outlineLines(written, styles))).toContain("Edited line<br>**Keep this line**");
+    const legacy = writeOutline(original, stored.replace("Change this line<br>", "Edited line "), styles, placement);
+    expect(paragraphs(legacy).slice(1)).toEqual(paragraphs(original).slice(1));
+    expect(droppedParagraphs(original, legacy)).toEqual([]);
+  });
+
+  it("retains native cells and column widths when inserting a row or column", () => {
+    const original = cellsIn(tableIn(outline));
+    const rowInsert = writeOutline(outline, markdown.replace("| 1 | 2 |", "| 8 | 9 |\n| 1 | 2 |"), styles, placement);
+    expect(cellsIn(tableIn(rowInsert))[2]).toEqual(original[1]);
+    expect(droppedParagraphs(outline, rowInsert)).toEqual([]);
+    const columnInsert = writeOutline(outline, markdown.replace("| x | y |", "| x | middle | y |").replace("| --- | --- |", "| --- | --- | --- |").replace("| 1 | 2 |", "| 1 | 9 | 2 |"), styles, placement);
+    const table = tableIn(columnInsert);
+    expect(cellsIn(table)[1]![2]).toBe(original[1]![1]);
+    expect(elements(child(table, "one:Columns")!, "one:Column").map((column) => column.attrs.width)).toEqual(["77", "120", "155"]);
+    expect(droppedParagraphs(outline, columnInsert)).toEqual([]);
   });
 });
 

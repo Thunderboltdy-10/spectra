@@ -329,7 +329,7 @@ impl LocalBridgeControl for SpectraLocalControl {
 
     async fn open_file(&self, grant_id: &str, relative_path: &str) -> Result<(), String> {
         if onenote_sync::is_onenote_grant(&self.journal, grant_id) {
-            return onenote_sync::open_family(&self.journal, grant_id, relative_path).await;
+            return onenote_sync::open_family(&self.journal, grant_id, relative_path, None).await;
         }
         let path = local_document(&self.grants, grant_id, relative_path)?;
         if !opens_in_desktop_app(&path) {
@@ -341,7 +341,7 @@ impl LocalBridgeControl for SpectraLocalControl {
 
     async fn reveal_file(&self, grant_id: &str, relative_path: &str) -> Result<(), String> {
         if onenote_sync::is_onenote_grant(&self.journal, grant_id) {
-            return onenote_sync::open_family(&self.journal, grant_id, relative_path).await;
+            return onenote_sync::open_family(&self.journal, grant_id, relative_path, None).await;
         }
         let path = local_document(&self.grants, grant_id, relative_path)?;
         reveal_in_file_manager(&shell_path(&path))
@@ -350,6 +350,10 @@ impl LocalBridgeControl for SpectraLocalControl {
 
     async fn onenote_notebooks(&self, start: bool) -> Result<serde_json::Value, String> {
         onenote_sync::notebooks(&self.journal, start).await
+    }
+
+    async fn open_onenote_page(&self, grant_id: &str, relative_path: &str, page_key: &str) -> Result<(), String> {
+        onenote_sync::open_family(&self.journal, grant_id, relative_path, Some(page_key)).await
     }
 
     async fn select_onenote(&self, notebook_id: &str) -> Result<String, String> {
@@ -3610,9 +3614,7 @@ async fn complete_claimed_write(
                     .or(Some(completion.state.as_str())),
             );
             journal.acknowledge_native_ack(ack.id)?;
-            if ack.outcome != "waiting" {
-                onenote_sync::acknowledged(journal, &ack.request_id);
-            }
+            onenote_sync::acknowledged(journal, &ack.request_id, &completion);
             Ok(true)
         }
         Err(error) => {
@@ -3646,10 +3648,10 @@ async fn drain_native_ack_queue(
     for ack in journal.due_native_acks(100)? {
         let result = send_native_ack(journal, deployment, credential, &ack).await;
         match result {
-            Ok(_) => {
+            Ok(completion) => {
                 journal.acknowledge_native_ack(ack.id)?;
-                if ack.kind == "write" && ack.outcome != "waiting" {
-                    onenote_sync::acknowledged(journal, &ack.request_id);
+                if ack.kind == "write" {
+                    onenote_sync::acknowledged(journal, &ack.request_id, &completion);
                 }
                 handled += 1;
             }
@@ -5913,11 +5915,17 @@ async fn run_sync_worker(
     let mut deployment = None;
     let mut configuration_dirty = true;
     let mut health = HealthReporter::default();
+    // Work claimed before a restart is absent from the live work signal.
+    // Recheck once after those leases have expired, even on a quiet device.
+    let startup_claim_check = std::time::Instant::now()
+        + spectra_bridge_core::retry::bridge_claim_lease()
+        + std::time::Duration::from_secs(1);
 
     loop {
         if wake.is_shutdown() {
             break;
         }
+        let before_startup_claim_check = std::time::Instant::now() < startup_claim_check;
         if let Ok(current_device_id) = journal.config("device_id")
             && device_id != current_device_id {
                 scheduler.set_device_id(current_device_id.as_deref());
@@ -5948,11 +5956,14 @@ async fn run_sync_worker(
             restored_grants_reconciled.clear();
         }
         scheduler.record(result);
-        let delay = if signal.live.load(std::sync::atomic::Ordering::Relaxed) {
+        let mut delay = if signal.live.load(std::sync::atomic::Ordering::Relaxed) {
             scheduler.next_delay_signalled(signal.busy.load(std::sync::atomic::Ordering::Relaxed))
         } else {
             scheduler.next_delay()
         };
+        if before_startup_claim_check {
+            delay = delay.min(startup_claim_check.saturating_duration_since(std::time::Instant::now()));
+        }
         match wake.wait(delay).await {
             WaitResult::Shutdown => break,
             WaitResult::Woken => {
@@ -6015,6 +6026,7 @@ fn main() {
             let data_dir = resolve_bridge_data_dir(isolated_runtime, app.path().app_data_dir()?)?;
             std::fs::create_dir_all(&data_dir)?;
             let journal = Arc::new(Journal::open(&data_dir.join("bridge.sqlite"))?);
+            onenote_sync::initialize_ink_cache(&data_dir.join("onenote-ink-cache.sqlite"), &journal);
             let active_mount_syncs: ActiveMountSyncs = Arc::new(MountSyncs::default());
             let state = Arc::new(ServerState::unpaired());
             state.set_disconnected_here(journal.config(DISCONNECTED_HERE_KEY)?.is_some());

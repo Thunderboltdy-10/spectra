@@ -12,7 +12,7 @@
  * edits (by line, then by word); otherwise a field both sides changed keeps
  * Spectra's value, which the next change set writes back to OneNote.
  */
-import { boundsOf, inkContent, inkNodeFrame, packInto, strokePoints, strokeToBoard, type InkPoints, type InkStroke } from "../../whiteboard/ink";
+import { boundsOf, inkContent, inkNodeFrame, inkScale, packInto, strokeToBoard, type InkPoints, type InkStroke } from "../../whiteboard/ink";
 import { normalizeWhiteboardContent, whiteboardNodeText, type WhiteboardNode } from "../../whiteboard/model";
 import { ONENOTE_SOURCE } from "./hash";
 import type { OnenoteBoard } from "./board";
@@ -127,8 +127,10 @@ function placedStrokes(nodes: Node[]) {
   for (const node of nodes) {
     if (node.type !== "drawing") continue;
     const ink = inkContent(node.content);
+    const scale = inkScale(node, ink.box);
     for (const stroke of ink.strokes) {
-      out.set(strokeKey(stroke), { key: strokeKey(stroke), stroke, nodeId: node.id, pageId: node.pageId, points: strokeToBoard(node, ink.box, stroke) });
+      const key = strokeKey(stroke);
+      out.set(key, { key, stroke: { ...stroke, width: stroke.width * scale }, nodeId: node.id, pageId: node.pageId, points: strokeToBoard(node, ink.box, stroke) });
     }
   }
   return out;
@@ -141,10 +143,15 @@ function strokeSignature(a: PlacedStroke, b: PlacedStroke) {
   return Math.abs(ba.x - bb.x) < 2 && Math.abs(ba.y - bb.y) < 2 && Math.abs(ba.width - bb.width) < 2 && Math.abs(ba.height - bb.height) < 2;
 }
 
-function strokeGeometry(placed: PlacedStroke) {
-  const points = strokePoints(placed.stroke);
-  const bounds = boundsOf(placed.points);
-  return JSON.stringify([placed.stroke.tool, placed.stroke.color, Math.round(placed.stroke.width * 10), points.x.length, Math.round(bounds.x), Math.round(bounds.y), Math.round(bounds.width), Math.round(bounds.height)]);
+function sameStroke(a: PlacedStroke, b: PlacedStroke) {
+  const first = a.points, second = b.points;
+  if (a.stroke.tool !== b.stroke.tool || a.stroke.color !== b.stroke.color ||
+      Math.abs(a.stroke.width - b.stroke.width) > 0.05 || first.x.length !== second.x.length ||
+      Boolean(first.pressure) !== Boolean(second.pressure)) return false;
+  return first.x.every((x, index) =>
+    Math.abs(x - second.x[index]!) <= 0.5 &&
+    Math.abs(first.y[index]! - second.y[index]!) <= 0.5 &&
+    Math.abs((first.pressure?.[index] ?? 0.5) - (second.pressure?.[index] ?? 0.5)) <= 0.01);
 }
 
 function repack(node: Node, strokes: PlacedStroke[]): Node | undefined {
@@ -153,6 +160,7 @@ function repack(node: Node, strokes: PlacedStroke[]): Node | undefined {
   return {
     ...node,
     ...frame,
+    rotation: 0,
     content: packInto(frame, strokes.map(({ stroke, points }) => {
       const { p: _p, q: _q, ...rest } = stroke;
       return { ...rest, points };
@@ -234,7 +242,7 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
     }
   }
   const oursKeys = new Set(ours.nodes.map(nodeKey));
-  const owed = [...adopted.keys()].some((key) => !oursKeys.has(key));
+  let owed = [...adopted.keys()].some((key) => !oursKeys.has(key));
   const nodes: Node[] = [];
   const seen = new Set<string>();
   for (const node of ours.nodes) {
@@ -290,7 +298,12 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
     }
   }
   const keep = new Map<string, PlacedStroke[]>(); // node id → strokes
-  const add = (nodeId: string, placed: PlacedStroke) => keep.set(nodeId, [...(keep.get(nodeId) ?? []), placed]);
+  const add = (nodeId: string, placed: PlacedStroke) => {
+    const strokes = keep.get(nodeId);
+    if (strokes) strokes.push(placed);
+    else keep.set(nodeId, [placed]);
+  };
+  owed ||= [...strokeAdopted.keys()].some((key) => !SO.has(key));
   for (const [key, placed] of SO) {
     const adoptedStroke = strokeAdopted.get(key);
     if (adoptedStroke) {
@@ -307,7 +320,7 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
       else theirsChanged.add(placed.nodeId);
       continue;
     }
-    if (before && strokeGeometry(now) !== strokeGeometry(before) && strokeGeometry(placed) === strokeGeometry(before)) {
+    if (before && !sameStroke(now, before) && sameStroke(placed, before)) {
       add(placed.nodeId, { ...now, nodeId: placed.nodeId, stroke: { ...now.stroke, id: placed.stroke.id } });
       theirsChanged.add(placed.nodeId);
     } else add(placed.nodeId, placed);

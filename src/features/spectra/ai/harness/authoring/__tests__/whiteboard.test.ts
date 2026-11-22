@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { resolveArtifactWriteInput } from "../../../../operations/artifact-write-content";
-import { whiteboardNodeText } from "../../../../whiteboard/model";
+import { inkContent, strokeToBoard } from "../../../../whiteboard/ink";
+import { normalizeWhiteboardContent, whiteboardNodeText } from "../../../../whiteboard/model";
+import { authorEdit } from "..";
 import {
   applyWhiteboardEdits,
   whiteboardFromSpec,
   whiteboardOutline,
   whiteboardProblems,
   whiteboardReadback,
+  type WhiteboardEditOp,
 } from "../whiteboard";
 import { AuthoringError, sequentialIdFactory } from "../shared";
 
@@ -72,6 +75,67 @@ describe("whiteboard authoring", () => {
     expect(moved.x).toBeGreaterThanOrEqual(500 + 32);
     expect(() => applyWhiteboardEdits(start, [{ op: "move", nodes: ["a"] }], ids)).toThrow(/say where/);
     expect(() => applyWhiteboardEdits(start, [{ op: "move", nodes: ["a"], to: [1, 2], by: [1, 1] }], ids)).toThrow(/one of/);
+  });
+
+  it("keeps hand-set stacking order when adding a label or a drawing", () => {
+    const ids = sequentialIdFactory();
+    const board = whiteboardFromSpec({ nodes: [{ key: "front", text: "Front" }, { key: "back", text: "Back" }] }, ids);
+    board.zOrder = ["back", "front"];
+    const next = applyWhiteboardEdits(board, [
+      { op: "add_nodes", nodes: [{ key: "label", type: "text", text: "Label" }] },
+      { op: "draw", paths: ["M 0 0 L 120 30"] },
+    ], ids);
+    expect(next.zOrder).toEqual(["back", "front", "label", next.nodes.find((node) => node.type === "drawing")!.id]);
+  });
+
+  it("does not remove existing ink when its replacement cannot be drawn", () => {
+    const board = applyWhiteboardEdits(null, [{ op: "draw", paths: ["M 0 0 L 120 30"] }]);
+    const original = board.nodes[0]!;
+    expect(() => authorEdit("whiteboard", board, [
+      { op: "delete_nodes", nodes: [original.id] },
+      { op: "draw", paths: ["M 0 0 L 120 30"], color: "amber" },
+    ], { timeZone: "UTC" })).toThrow(/Nothing was saved/);
+    expect(board.nodes).toEqual([original]);
+  });
+
+  it("keeps the positions and relative lengths of separately coloured arrows in board coordinates", () => {
+    const arrows = applyWhiteboardEdits(null, [
+      { op: "draw", coordinates: "board", paths: ["M 220 120 L 380 120", "M 367 114 L 380 120 L 367 126"], color: "blue" },
+      { op: "draw", coordinates: "board", paths: ["M 190 120 L 130 120", "M 143 114 L 130 120 L 143 126"], color: "red" },
+      { op: "draw", coordinates: "board", paths: ["M 235 240 L 335 240", "M 322 234 L 335 240 L 322 246"], color: "green" },
+    ]);
+    const shafts = arrows.nodes.map((node) => {
+      const ink = inkContent(node.content);
+      const points = strokeToBoard(node, ink.box, ink.strokes[0]!);
+      return [Math.round(points.x[0]!), Math.round(points.x[1]!), Math.round(points.y[0]!)];
+    });
+    expect(shafts).toEqual([[220, 380, 120], [190, 130, 120], [235, 335, 240]]);
+    expect(() => applyWhiteboardEdits(null, [{ op: "draw", coordinates: "board", at: [220, 120], paths: ["M 0 0 L 160 0"] }])).toThrow(/Omit at/);
+  });
+
+  it("keeps the positions of new labels and ink in the same batch", () => {
+    const edits: WhiteboardEditOp[] = [
+      { op: "add_nodes", nodes: [
+        { key: "force", type: "text", text: "Applied force" },
+        { key: "friction", type: "text", text: "Friction" },
+      ] },
+      { op: "move", nodes: ["force"], to: [140, 320] },
+      { op: "move", nodes: ["friction"], to: [420, 320] },
+      { op: "draw", at: [140, 370], paths: ["M0 0 L120 0 M105 -10 L120 0 L105 10"] },
+    ];
+    const boards = [
+      applyWhiteboardEdits(null, edits, sequentialIdFactory()),
+      normalizeWhiteboardContent(authorEdit("whiteboard", null, edits, { timeZone: "UTC", ids: sequentialIdFactory() }).content),
+    ];
+    for (const board of boards) {
+      expect(board.nodes.find((node) => node.id === "force")).toMatchObject({ x: 140, y: 320 });
+      expect(board.nodes.find((node) => node.id === "friction")).toMatchObject({ x: 420, y: 320 });
+      const ink = board.nodes.find((node) => node.type === "drawing")!;
+      expect(ink.x).toBeGreaterThan(130);
+      expect(ink.x).toBeLessThanOrEqual(140);
+      expect(ink.y).toBeGreaterThan(360);
+      expect(ink.y).toBeLessThanOrEqual(370);
+    }
   });
 
   it("reads a printout's words and marks one printed line where it is", () => {

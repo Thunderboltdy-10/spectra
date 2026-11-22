@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { inkContent, inkScale, strokePath, strokePoints } from "./ink";
 import { drawingsOnPictures, HIGHLIGHTER_OPACITY, isDarkInk } from "./ink-view";
 import { whiteboardNodeText, type WhiteboardEdge, type WhiteboardNode } from "./model";
@@ -39,7 +40,6 @@ export function PageThumbnail({
   const sample = shown.length > MOST ? [...pictures, ...rest.filter((_, index) => index % Math.ceil(rest.length / room) === 0)] : shown;
   if (!sample.length)
     return <div className={`${className} rail-thumb`} data-thumb="page" data-empty />;
-  const onPaper = drawingsOnPictures(sample);
   const left = Math.min(...sample.map((node) => node.x)) - PAD;
   const top = Math.min(...sample.map((node) => node.y)) - PAD;
   const right = Math.max(...sample.map((node) => node.x + node.width)) + PAD;
@@ -59,6 +59,8 @@ export function PageThumbnail({
   const x = narrow ? left : left - (width - (right - left)) / 2;
   const y = tall || narrow ? top : top - (height - (bottom - top)) / 2;
   const byId = new Map(sample.map((node) => [node.id, node]));
+  const visible = tall ? sample.filter((node) => node.y <= y + height && node.y + node.height >= y) : sample;
+  const onPaper = drawingsOnPictures(visible);
   return (
     <svg
       className={`${className} rail-thumb`}
@@ -83,7 +85,7 @@ export function PageThumbnail({
           />
         );
       })}
-      {[...sample].sort((a, b) => a.zIndex - b.zIndex).map((node) => (
+      {[...visible].sort((a, b) => a.zIndex - b.zIndex).map((node) => (
         <ThumbnailNode key={node.id} node={node} picture={pictureUrl?.(node)} onPaper={onPaper.has(node.id)} />
       ))}
     </svg>
@@ -164,6 +166,7 @@ function ThumbnailInk({ node, onPaper }: { node: WhiteboardNode; onPaper: boolea
             d={strokePath(points.x.map((value) => value * sx), points.y.map((value) => value * sy))}
             stroke={stroke.color}
             strokeWidth={Math.max(1, stroke.width * scale)}
+            style={{ "--ink": stroke.color } as CSSProperties}
             data-dark-ink={stroke.tool === "pen" && isDarkInk(stroke.color) ? "" : undefined}
             opacity={stroke.tool === "highlighter" ? HIGHLIGHTER_OPACITY : undefined}
           />

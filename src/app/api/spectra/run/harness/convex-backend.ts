@@ -24,6 +24,7 @@ import type { EmbedRow, EmbedState } from "@/features/spectra/ai/harness/embeds"
 import type { IncomingInvitation, SharingInvitation, SharingLink, SharingMember, SharingState } from "@/features/spectra/ai/harness/sharing";
 import type { VersionRow, VersionSource } from "@/features/spectra/ai/harness/versions";
 import { deviceStoreCall } from "@/lib/device-store";
+import { checkpointArtifactDurableContent } from "@/lib/convex-server";
 import { readLiveArtifactValue } from "@/features/spectra/ai/yjs-artifact-operation";
 import { overlayLiveArtifactRecord } from "@/features/spectra/collaboration/artifact-yjs-model";
 import { parseModelOperation, type ModelOperation } from "@/features/spectra/operations/schema";
@@ -424,7 +425,8 @@ export class ConvexHarnessBackend implements HarnessBackend {
 
   /** Record (once) and prepare an update; returns why it needs approval. */
   private async stageUpdate(
-    input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown>; toolCallId: string },
+    input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown>; toolCallId: string; prepareFromLive?: boolean },
+    signal: AbortSignal,
   ) {
     const existing = this.toolOperations.get(input.toolCallId)?.[0];
     if (existing) {
@@ -432,14 +434,21 @@ export class ConvexHarnessBackend implements HarnessBackend {
       if (!row || row.status !== "proposed") throw new Error("This edit was already handled or cancelled.");
       const output = row.output as { allowedArtifactIntent?: unknown; approvedArtifactScope?: unknown } | undefined;
       // Allowed while the work was re-saved underneath: prepare it again on the work as it is now.
-      if (output?.allowedArtifactIntent && !output.approvedArtifactScope)
+      if (output?.allowedArtifactIntent && !output.approvedArtifactScope) {
+        if (input.prepareFromLive) await checkpointArtifactDurableContent(input.id);
+        signal.throwIfAborted();
         await act("spectraArtifactWrites:preparePlan", {
           actorClerkId: this.actorClerkId, runId: this.input.runId, executionId: this.input.executionId, operationId: existing,
         });
+      }
       const scope = (row.output as { artifactWriteScope?: { approvalCategories?: PermissionCategory[] } } | undefined)?.artifactWriteScope;
       return { operationId: existing, operation: parseModelOperation({ type: row.type, input: row.input }), requiresConfirmation: row.requiresConfirmation === true,
         approvalCategories: scope?.approvalCategories ?? ["permanent_delete" as const], approvalReasons: [] as string[] };
     }
+    // The user may just have added or drawn on a page in the room. Bind
+    // approval to the acknowledged room projection before classifying it.
+    if (input.prepareFromLive) await checkpointArtifactDurableContent(input.id);
+    signal.throwIfAborted();
     const operation = this.updateOperation(input);
     const [operationId] = await this.record(input.toolCallId, [{ operation, requiresConfirmation: false }]);
     const preparation = await act<unknown & object, { approvalReasons: string[]; approvalCategories?: PermissionCategory[] }>("spectraArtifactWrites:preparePlan", {
@@ -481,8 +490,9 @@ export class ConvexHarnessBackend implements HarnessBackend {
     title?: string;
     content: Record<string, unknown>;
     toolCallId: string;
+    prepareFromLive?: boolean;
   }, signal: AbortSignal) {
-    const staged = await this.stageUpdate(input);
+    const staged = await this.stageUpdate(input, signal);
     signal.throwIfAborted();
     return await this.authorizeUpdate(staged, input.toolCallId, false) ?? { ok: true, content: "" };
   }
@@ -495,10 +505,11 @@ export class ConvexHarnessBackend implements HarnessBackend {
       content: Record<string, unknown>;
       toolCallId: string;
       approved: boolean;
+      prepareFromLive?: boolean;
     },
     signal: AbortSignal,
   ) {
-    const staged = await this.stageUpdate(input);
+    const staged = await this.stageUpdate(input, signal);
     signal.throwIfAborted();
     const authorization = await this.authorizeUpdate(staged, input.toolCallId, input.approved);
     if (authorization) return authorization;
@@ -515,6 +526,8 @@ export class ConvexHarnessBackend implements HarnessBackend {
         : undefined;
     } catch (error) {
       await this.markFailed(staged.operationId, error);
+      if (String(error).includes("AI_ARTIFACT_PAGE_APPROVAL_SCOPE_REQUIRED"))
+        return { ok: false, content: "The live board changed before this page removal could be approved. The page is still there. Let the board finish saving before trying again." };
       throw error;
     }
   }

@@ -11,10 +11,11 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::apply::{apply, parse_change_set, ApplyOutcome, ApplyTarget, Guard, StepJournal};
+use super::apply::{apply, parse_change_set, ApplyOutcome, ApplyTarget, Guard, StepJournal, StepSpec};
+use super::ink_cache::InkCache;
 use super::xml::{self, Element, Node};
 use super::hierarchy::{ole_date, Hierarchy, PageNode};
-use super::package::{build_family_package, export_page_fetching, BlobCache, ExportedPage, FamilyPackage};
+use super::package::{build_family_package, export_page_cached, BlobCache, ExportedPage, FamilyPackage};
 use super::{OneNoteApi, OneNoteError, PageInfo, Scope};
 
 /// The native format of a family (`shared/native-formats.ts`).
@@ -66,6 +67,7 @@ pub struct ScannedFamily {
     pub read_only: bool,
     /// The newest `lastModifiedTime` among its pages (ISO, sorts as text).
     pub latest: String,
+    notebook_key: String,
 }
 
 impl ScannedFamily {
@@ -146,6 +148,7 @@ pub fn scan_from(hierarchy: &Hierarchy, root_key: &str) -> NotebookScan {
                 read_only: section.read_only,
                 pages: family.pages,
                 latest,
+                notebook_key: root_key.to_owned(),
             });
         }
     }
@@ -158,6 +161,7 @@ pub fn scan_from(hierarchy: &Hierarchy, root_key: &str) -> NotebookScan {
 pub struct Exporter {
     blobs: BlobCache,
     pages: HashMap<String, (String, ExportedPage)>,
+    ink_cache: Option<InkCache>,
     /// A background read: pictures OneNote has not downloaded stay marked
     /// instead of rendering the page to fetch them.
     pub background: bool,
@@ -168,21 +172,39 @@ pub struct Exporter {
 }
 
 impl Exporter {
+    pub fn with_ink_cache(ink_cache: InkCache) -> Self {
+        Self { ink_cache: Some(ink_cache), ..Self::default() }
+    }
+
     pub fn export(&mut self, api: &dyn OneNoteApi, family: &ScannedFamily) -> Result<FamilyPackage, OneNoteError> {
-        match self.export_once(api, family) {
+        self.export_until(api, family, || false)
+    }
+
+    /// Give a waiting operation the connection between page reads. Pages and
+    /// binaries already read remain cached, and no partial package is returned.
+    pub fn export_until(
+        &mut self,
+        api: &dyn OneNoteApi,
+        family: &ScannedFamily,
+        should_yield: impl Fn() -> bool,
+    ) -> Result<FamilyPackage, OneNoteError> {
+        match self.export_once(api, family, &should_yield) {
             // The blob cache was emptied between a page's export and now: read
             // the family again from OneNote.
             Err(OneNoteError::Unavailable(message)) if message.contains("left the cache") => {
                 self.pages.clear();
-                self.export_once(api, family)
+                self.export_once(api, family, &should_yield)
             }
             other => other,
         }
     }
 
-    fn export_once(&mut self, api: &dyn OneNoteApi, family: &ScannedFamily) -> Result<FamilyPackage, OneNoteError> {
+    fn export_once(&mut self, api: &dyn OneNoteApi, family: &ScannedFamily, should_yield: &impl Fn() -> bool) -> Result<FamilyPackage, OneNoteError> {
         let mut exported = Vec::with_capacity(family.pages.len());
         for page in &family.pages {
+            if should_yield() {
+                return Err(OneNoteError::Busy("a foreground OneNote request is waiting".into()));
+            }
             let cached = self
                 .pages
                 .get(&page.id)
@@ -191,7 +213,8 @@ impl Exporter {
             let export = match cached {
                 Some(export) => export,
                 None => {
-                    let export = export_page_fetching(api, &page.id, &mut self.blobs, !self.background)?;
+                    let disk = self.ink_cache.as_ref().map(|cache| (cache, family.notebook_key.as_str()));
+                    let export = export_page_cached(api, &page.id, &mut self.blobs, !self.background, disk)?;
                     self.pages.insert(page.id.clone(), (page.last_modified.clone(), export.clone()));
                     export
                 }
@@ -245,11 +268,13 @@ impl WriteError {
 
 const PAGES_KEY: &str = "$pages";
 const PAGE_TIMES_KEY: &str = "$page-times";
+const UPDATE_CHECKPOINTS_KEY: &str = "$update-checkpoints";
 
 /// Applies one change-set write to a family and reads the result back.
 ///
-/// The base check runs before the first step only: a resumed write (steps
-/// already journaled) continues with the page ids it started with.
+/// A resumed write continues with the page ids it started with. A journal
+/// from an older Bridge must recheck the base before replaying an update
+/// because its incomplete steps have no native checkpoints.
 pub fn apply_write(
     api: &dyn OneNoteApi,
     exporter: &mut Exporter,
@@ -271,17 +296,25 @@ pub fn apply_write(
     if family.future_content() {
         return Err(OneNoteError::FutureContent.into());
     }
-    let pages: Vec<String> = match journal.step_result(PAGES_KEY) {
-        Some(saved) => serde_json::from_str(&saved).map_err(|_| WriteError::Invalid("the write's journal is damaged".into()))?,
-        None => {
-            exporter.forget(&family.pages.iter().map(|page| page.id.clone()).collect::<Vec<_>>());
+    let saved_pages: Option<Vec<String>> = journal.step_result(PAGES_KEY).map(|saved| serde_json::from_str(&saved))
+        .transpose().map_err(|_| WriteError::Invalid("the write's journal is damaged".into()))?;
+    let legacy_update = guard != Guard::Off && journal.step_result(UPDATE_CHECKPOINTS_KEY).is_none()
+        && change_set.spec.steps.iter().any(|step| matches!(step, StepSpec::Update { .. }) && journal.step_result(step.id()).is_none());
+    let pages = match saved_pages {
+        Some(pages) if !legacy_update => pages,
+        saved => {
+            let pages: Vec<String> = family.pages.iter().map(|page| page.id.clone()).collect();
+            exporter.forget(&pages);
             let current = exporter.export(api, family)?;
-            if current.revision != base_revision {
+            if current.future_content {
+                return Err(OneNoteError::FutureContent.into());
+            }
+            if current.revision != base_revision || saved.is_some_and(|saved| saved != pages) {
                 return Ok(WriteOutcome::Stale { package: current });
             }
-            let pages: Vec<String> = family.pages.iter().map(|page| page.id.clone()).collect();
-            journal.record_step(PAGE_TIMES_KEY, &serde_json::to_string(&current.page_times).expect("timestamps serialise"));
-            journal.record_step(PAGES_KEY, &serde_json::to_string(&pages).expect("ids serialise"));
+            journal.record_step(PAGE_TIMES_KEY, &serde_json::to_string(&current.page_times).expect("timestamps serialise"))?;
+            journal.record_step(UPDATE_CHECKPOINTS_KEY, "1")?;
+            journal.record_step(PAGES_KEY, &serde_json::to_string(&pages).expect("ids serialise"))?;
             pages
         }
     };
@@ -365,12 +398,19 @@ pub fn delete_family(api: &dyn OneNoteApi, family: &ScannedFamily, page_times: &
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StoredSteps(pub BTreeMap<String, String>);
 
+impl StoredSteps {
+    pub fn original_pages(&self) -> Vec<String> {
+        self.0.get(PAGES_KEY).and_then(|saved| serde_json::from_str(saved).ok()).unwrap_or_default()
+    }
+}
+
 impl StepJournal for StoredSteps {
     fn step_result(&self, step_id: &str) -> Option<String> {
         self.0.get(step_id).cloned()
     }
-    fn record_step(&mut self, step_id: &str, result: &str) {
+    fn record_step(&mut self, step_id: &str, result: &str) -> Result<(), OneNoteError> {
         self.0.insert(step_id.into(), result.into());
+        Ok(())
     }
 }
 
@@ -480,6 +520,20 @@ mod tests {
         assert_eq!(fake.state.lock().unwrap().calls.len(), reads, "nothing re-read");
     }
 
+    #[test]
+    fn a_waiting_request_interrupts_the_family_without_discarding_pages() {
+        let fake = fake();
+        let scan = scan_notebook(&fake, "{NB}", "k").unwrap();
+        let family = &scan.families[0];
+        let mut exporter = Exporter::default();
+        let stopped = exporter.export_until(&fake, family, || !fake.state.lock().unwrap().calls.is_empty());
+        assert!(matches!(stopped, Err(OneNoteError::Busy(_))));
+        assert_eq!(fake.state.lock().unwrap().calls, ["get:{P1}"]);
+        let resumed = exporter.export(&fake, family).unwrap();
+        assert_eq!(fake.state.lock().unwrap().calls, ["get:{P1}", "get:{P2}"]);
+        assert_eq!(resumed.bytes, Exporter::default().export(&fake, family).unwrap().bytes);
+    }
+
     fn change_set(base: &str, title: &str) -> Vec<u8> {
         let step = format!(r#"<?xml version="1.0"?><one:Page {NS} ID="$PAGE" name="{title}"><one:Title><one:OE><one:T>{title}</one:T></one:OE></one:Title></one:Page>"#);
         write_zip(&[
@@ -527,6 +581,28 @@ mod tests {
         read_only.read_only = true;
         let error = apply_write(&fake, &mut exporter, "{NB}", "k", &read_only, "old", &change_set("old", "X"), Guard::Off, &mut StoredSteps::default()).unwrap_err();
         assert_eq!(error.code(), "onenote-read-only");
+    }
+
+    #[test]
+    fn a_family_with_future_content_in_the_page_read_is_not_written() {
+        let fake = fake();
+        let scan = scan_notebook(&fake, "{NB}", "k").unwrap();
+        let family = &scan.families[0];
+        assert!(!family.future_content());
+        {
+            let mut state = fake.state.lock().unwrap();
+            let page = state.pages.get_mut("{P1}").unwrap();
+            *page = page.replace("pageLevel=", "hasFutureContent=\"true\" pageLevel=");
+        }
+        let mut exporter = Exporter::default();
+        let read = exporter.export(&fake, family).unwrap();
+        assert!(read.future_content);
+        let steps = &mut StoredSteps::default();
+        let result = apply_write(&fake, &mut exporter, "{NB}", "k", family, &read.revision,
+            &change_set(&read.revision, "X"), Guard::Off, steps);
+        assert!(matches!(result, Err(WriteError::OneNote(OneNoteError::FutureContent))));
+        assert!(steps.step_result(PAGES_KEY).is_none());
+        assert!(!fake.state.lock().unwrap().calls.iter().any(|call| call == "update"));
     }
 
     #[test]

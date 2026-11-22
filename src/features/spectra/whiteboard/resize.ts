@@ -4,6 +4,16 @@ export type BoxHandle = (typeof BOX_HANDLES)[number];
 
 export type Box = { x: number; y: number; width: number; height: number };
 
+/** The screen-aligned bounds of a box rotated about its centre. */
+export function rotatedBounds(box: Box, rotation: number): Box {
+  if (!rotation) return box;
+  const angle = rotation * Math.PI / 180;
+  const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+  const width = box.width * cos + box.height * sin;
+  const height = box.width * sin + box.height * cos;
+  return { x: box.x + (box.width - width) / 2, y: box.y + (box.height - height) / 2, width, height };
+}
+
 export function isBoxHandle(value: unknown): value is BoxHandle {
   return typeof value === "string" && (BOX_HANDLES as readonly string[]).includes(value);
 }

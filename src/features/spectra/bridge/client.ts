@@ -10,6 +10,8 @@ export const BRIDGE_PROTOCOL_VERSION = "1.0";
 export const BRIDGE_REQUEST_TIMEOUT_MS = 2500;
 /** A status read waits for the journal, which a long sync can hold for a moment. */
 export const BRIDGE_STATUS_TIMEOUT_MS = 8000;
+/** An explicit OneNote open can wait for an in-flight native page read. */
+const BRIDGE_ONENOTE_OPEN_TIMEOUT_MS = 65_000;
 /** Folder selection waits for the user to choose or cancel in the native picker. */
 export const BRIDGE_FOLDER_PICKER_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -89,7 +91,7 @@ const statusSchema = z
     updateNote: z.string().nullable().optional(),
     /** OneNote on this computer (Windows, Bridge 0.3+): installed, and open now. */
     onenote: z
-      .object({ available: z.boolean(), running: z.boolean(), reason: z.string().optional() })
+      .object({ available: z.boolean(), running: z.boolean(), reason: z.string().optional(), canOpenPage: z.boolean().optional() })
       .nullable()
       .optional()
       .catch(undefined),
@@ -553,12 +555,12 @@ export async function bridgeStatus(
   }
 }
 
-async function bridgeControl(path: string, body: unknown, missing: string) {
+async function bridgeControl(path: string, body: unknown, missing: string, timeoutMs?: number) {
   const response = await authorizedBridgeRequest(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body ?? {}),
-  });
+  }, timeoutMs);
   if (!response) throw new Error(missing);
 }
 
@@ -588,6 +590,11 @@ export type BridgeFile = { grantId: string; relativePath: string };
 /** Open a work's Office file on this computer, in its desktop app. */
 export function openBridgeFile(file: BridgeFile) {
   return bridgeControl("/v1/file/open", file, "Connect this computer before opening its files.");
+}
+
+/** Open an explicitly requested notebook page on this computer. */
+export function openBridgeOnenotePage(file: BridgeFile, pageKey: string) {
+  return bridgeControl("/v1/onenote/open-page", { ...file, pageKey }, "Connect this computer before opening OneNote.", BRIDGE_ONENOTE_OPEN_TIMEOUT_MS);
 }
 
 /** Show a work's file selected in its folder on this computer. */

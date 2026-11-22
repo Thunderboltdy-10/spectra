@@ -105,7 +105,7 @@ import { documentContentFromJson } from "./document-content";
 import { mergeFallbackDocumentEdit } from "./document-fallback-merge";
 import { mountsForConnectedDevice } from "../bridge/mount-selection";
 import { useSyncPresentation } from "../bridge/use-sync-presentation";
-import { DEVICES_HREF, openBridgeFile, revealBridgeFile } from "../bridge/client";
+import { DEVICES_HREF, openBridgeFile, openBridgeOnenotePage, revealBridgeFile } from "../bridge/client";
 import {
   Dialog,
   DialogContent,
@@ -4307,14 +4307,14 @@ function ArtifactStudioEditor({
     return () => window.clearTimeout(timer);
   }, [artifact.aiEffects]);
   useEffect(() => {
-    if (!aiPreviewActive || !artifact.aiPreview) return;
+    if (artifact.blueprintKey === "whiteboard" || !aiPreviewActive || !artifact.aiPreview) return;
     aiMergeRef.current = {
       paths: artifact.aiPreview.changedPaths ?? [],
       title: artifact.aiPreview.title !== undefined,
       summary: artifact.aiPreview.summary !== undefined,
       tags: artifact.aiPreview.tags !== undefined,
     };
-  }, [aiPreviewActive, artifact.aiPreview]);
+  }, [aiPreviewActive, artifact.aiPreview, artifact.blueprintKey]);
 
   useEffect(() => {
     onDirtyChange(dirty);
@@ -4795,7 +4795,7 @@ function ArtifactStudioEditor({
         return;
       }
       const aiMerge = aiMergeRef.current;
-      if (aiMerge) {
+      if (aiMerge && artifact.blueprintKey !== "whiteboard") {
         const local = currentSnapshotRef.current;
         setTitle(aiMerge.title ? incomingSnapshot.title : local.title);
         setSummary(
@@ -4863,6 +4863,7 @@ function ArtifactStudioEditor({
     });
   }, [
     artifact._id,
+    artifact.blueprintKey,
     artifact.updatedAt,
     baseline,
     dismissedRemoteKey,
@@ -5465,6 +5466,37 @@ function ArtifactStudioEditor({
     }
     return null;
   }, [currentDeviceMounts, replicaTruth?.replicas]);
+  const statusLocalOnenote = useMemo(() => {
+    const status = bridge.status;
+    if (!isOneNoteFormat(artifact.nativeFormat) || bridge.state !== "connected" ||
+      !status?.deviceId || !status.onenote?.canOpenPage) return null;
+    for (const replica of replicaTruth?.replicas ?? []) {
+      if (replica.kind !== "local" || replica.deviceId !== status.deviceId ||
+        replica.state === "unavailable" || !replica.relativePath) continue;
+      const mount = activeBridgeMounts?.find((candidate) => candidate._id === replica.mountId &&
+        candidate.deviceId === status.deviceId);
+      if (mount && status.mounts.some((grant) => grant.id === mount.grantId && grant.selectionKind === "onenote")) {
+        return { grantId: mount.grantId, relativePath: replica.relativePath };
+      }
+    }
+    return null;
+  }, [activeBridgeMounts, artifact.nativeFormat, bridge.state, bridge.status, replicaTruth?.replicas]);
+  const openingOnenotePageRef = useRef(false);
+  const openOnenotePage = useCallback((pageKey: string) => {
+    if (!statusLocalOnenote || openingOnenotePageRef.current) return;
+    openingOnenotePageRef.current = true;
+    const pending = toast.info("Opening in OneNote…", { duration: Infinity });
+    void openBridgeOnenotePage(statusLocalOnenote, pageKey)
+      .catch((error: unknown) => {
+        const message = error instanceof Error && error.name !== "TimeoutError"
+          ? error.message : "This page could not be opened in OneNote.";
+        toast.error(message);
+      })
+      .finally(() => {
+        openingOnenotePageRef.current = false;
+        toast.dismiss(pending);
+      });
+  }, [statusLocalOnenote]);
   const artifactStatus = useMemo(
     () =>
       artifactStatusOf({
@@ -6482,11 +6514,13 @@ function ArtifactStudioEditor({
                   artifactId={artifact._id}
                   artifacts={artifacts}
                   content={editorContent}
-                  onChange={editorChange}
+                  committedContent={editorContent !== content ? content : undefined}
+                  onChange={changeContent}
                   aiChangedPaths={highlightPaths}
                   readOnly={readOnly}
                   synchronizationReady={presentation.ready}
                   onActiveRegionChange={handleActiveRegionChange}
+                  onOpenOnenotePage={statusLocalOnenote ? openOnenotePage : undefined}
                 />
               ) : null}
               {artifact.blueprintKey === "timetable" ? (

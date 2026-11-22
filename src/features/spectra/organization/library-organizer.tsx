@@ -1852,7 +1852,7 @@ function NodeMenu({
               New folder
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel>New artifact here</DropdownMenuLabel>
+            <DropdownMenuLabel>Create here</DropdownMenuLabel>
             {blueprintChoices.map((choice) => (
               <DropdownMenuItem
                 key={choice.key}

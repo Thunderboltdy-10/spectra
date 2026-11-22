@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { normalizeWhiteboardContent, type WhiteboardContent } from "../../../../whiteboard/model";
 import { inkContent } from "../../../../whiteboard/ink";
+import { placedStrokes } from "../../../../whiteboard/ink-edit";
 import { applyWhiteboardEdits, whiteboardOutline, whiteboardReadback } from "../whiteboard";
 import { pathPolylines } from "../whiteboard-ink";
 import { sequentialIdFactory } from "../shared";
+import { authorEdit } from "../index";
 
 /** A two-page notebook: the first page can be written, its subpage only read. */
 function notebook(): WhiteboardContent {
@@ -34,6 +36,19 @@ function notebook(): WhiteboardContent {
 }
 
 describe("whiteboard authoring on notebook pages", () => {
+  it("keeps the newly added page across individually applied authoring operations", () => {
+    const result = authorEdit("whiteboard", notebook(), [
+      { op: "add_page", name: "Worked example" },
+      { op: "update_node", node: "missing", text: "ignored" },
+      { op: "add_nodes", nodes: [{ key: "answer", type: "text", text: "Answer" }] },
+      { op: "draw", paths: ["M 0 0 L 10 10"] },
+    ], { timeZone: "Europe/Madrid", ids: sequentialIdFactory() });
+    const content = normalizeWhiteboardContent(result.content);
+    const page = content.pages.find((candidate) => candidate.name === "Worked example");
+    expect(result.failures).toHaveLength(1);
+    expect(content.nodes.find((node) => node.id === "answer")?.pageId).toBe(page?.id);
+    expect(content.nodes.find((node) => node.type === "drawing")?.pageId).toBe(page?.id);
+  });
   it("writes under the last line of a notebook page, on a layer that can be written", () => {
     const next = applyWhiteboardEdits(notebook(), [
       { op: "add_nodes", page: 1, nodes: [{ key: "summary", text: "Light reactions happen in the thylakoids", type: "text" }] },
@@ -56,6 +71,12 @@ describe("whiteboard authoring on notebook pages", () => {
     expect(() => applyWhiteboardEdits(notebook(), [{ op: "delete_page", page: 1 }])).toThrow(/notebook page itself/);
   });
 
+  it("protects a read-only subpage even if it contains no native objects", () => {
+    const board = notebook();
+    board.nodes = board.nodes.filter((node) => node.pageId !== "pg_b");
+    expect(() => applyWhiteboardEdits(board, [{ op: "delete_page", page: 2 }])).toThrow(/read-only notebook/);
+  });
+
   it("marks with ink in its own drawing, on the page's writable layer", () => {
     const next = applyWhiteboardEdits(notebook(), [
       { op: "mark", node: "on_2", as: "circle" },
@@ -68,7 +89,8 @@ describe("whiteboard authoring on notebook pages", () => {
     expect(circle.layerId).toBe("ly_b_mine");
     expect(circle.x).toBeLessThan(48);
     expect(circle.x + circle.width).toBeGreaterThan(548);
-    expect(inkContent(circle.content).strokes[0]).toMatchObject({ tool: "pen", color: "#c23b3b" });
+    const defaultMarkRed = "#c23b3b";
+    expect(inkContent(circle.content).strokes[0]).toMatchObject({ tool: "pen", color: defaultMarkRed });
     const highlight = drawings.find((node) => inkContent(node.content).strokes[0]!.tool === "highlighter")!;
     expect(inkContent(highlight.content).strokes.length).toBeGreaterThanOrEqual(3);
     expect(() => applyWhiteboardEdits(notebook(), [{ op: "mark", node: "on_1", as: "highlight", color: "red" }])).toThrow(/yellow, green, blue or pink/);
@@ -98,6 +120,16 @@ describe("whiteboard authoring on notebook pages", () => {
     expect(line).toEqual([[10, 10], [20, 10], [20, 20], [10, 10]]);
     expect(() => pathPolylines(["M0 0 A 10 10 0 0 1 20 0"], "draw")).toThrow(/arc/);
     expect(() => pathPolylines(["L 10 10"], "draw")).toThrow(/start with M/);
+  });
+
+  it("samples both sides of an SVG corner in final board coordinates", () => {
+    const next = applyWhiteboardEdits(notebook(), [
+      { op: "draw", page: 1, paths: ["M200 250 H300 V350", "M190 240 H300"], coordinates: "board" },
+    ], sequentialIdFactory());
+    const [corner, line] = placedStrokes(next.nodes.find((node) => node.type === "drawing")!);
+    expect([...corner!.points.x]).toEqual([200, 299.5, 300, 300, 300]);
+    expect([...corner!.points.y]).toEqual([250, 250, 250, 250.5, 350]);
+    expect([...line!.points.x]).toEqual([190, 300]);
   });
 
   it("adds subpages to a notebook and reads the board page by page", () => {

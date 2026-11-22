@@ -119,4 +119,32 @@ describe("whiteboard clipboard", () => {
     expect(board.nodes).toHaveLength(3);
     expect(whiteboardNodeText(board.nodes[2]!)).toBe("Photosynthesis");
   });
+
+  it("writes a paste onto the committed board when some AI ink is still staged", () => {
+    const stagedLabel = sticky("label", "Pre", 580);
+    const preview = normalizeWhiteboardContent({ ...initialBoard, nodes: [...initialBoard.nodes, stagedLabel] });
+    const ink = { ...sticky("ai-ink", "", 820), type: "drawing", content: { box: [50, 50], strokes: [{ id: "line", p: "AAAB", width: 2 }] } };
+    const committed = normalizeWhiteboardContent({ ...initialBoard, nodes: [...initialBoard.nodes, sticky("label", "Pressure", 580), ink] });
+    const onChange = vi.fn();
+    render(
+      <StudioContractProvider value={contract}>
+        <WhiteboardStudio artifactId="board-1" artifacts={[]} content={preview} committedContent={committed} onChange={onChange} readOnly={false} />
+      </StudioContractProvider>,
+    );
+    fireEvent.paste(canvas(), { clipboardData: clipboardData("Keep my note") });
+    expect(onChange).toHaveBeenCalledOnce();
+    const saved = normalizeWhiteboardContent(onChange.mock.calls[0]![0]);
+    expect(saved.nodes.find((node) => node.id === "ai-ink")?.content).toEqual(ink.content);
+    expect(texts(saved)).toEqual(expect.arrayContaining(["Pressure", "Keep my note"]));
+    expect(texts(saved)).not.toContain("Pre");
+  });
+
+  it("keeps foreground and highlight colours from an inline-style paste", () => {
+    const harness: Harness = { content: null, setContent: () => {} };
+    render(<Host harness={harness} />);
+    const clipboard = clipboardData("Highlighted");
+    clipboard.store.set("text/html", '<span style="background-color:yellow;color:blue">Highlighted</span>');
+    fireEvent.paste(canvas(), { clipboardData: clipboard });
+    expect(texts(harness.content).at(-1)).toBe('<span style="color:blue;background-color:yellow">Highlighted</span>');
+  });
 });

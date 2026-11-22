@@ -143,6 +143,13 @@ describe("artifact content deletion classification", () => {
     expect(classifyArtifactContentWipe("whiteboard", before, { nodes: [], edges: [] }).fullContentDeletion).toBe(true);
   });
 
+  it("treats packed pen strokes as authored whiteboard content", () => {
+    const drawing = { id: "ink", type: "drawing", content: { box: [20, 20], strokes: [{ id: "stroke", p: "AAAB", width: 2, tool: "pen" }] } };
+    const before = { nodes: [drawing] };
+    expect(classifyArtifactContentWipe("whiteboard", before, { nodes: [] }).fullContentDeletion).toBe(true);
+    expect(classifyArtifactContentWipe("whiteboard", before, before).fullContentDeletion).toBe(false);
+  });
+
   it("counts Foundry procedures and extracted source text while ignoring empty binding metadata", () => {
     const before = { foundry: { skills: [{ id: "s", name: "Research", procedure: [{ order: 1, action: "Compare the source arguments" }] }] } };
     const empty = { foundry: { evidenceBindings: [{ id: "e", sourceId: "retained-source", label: "Source" }] } };

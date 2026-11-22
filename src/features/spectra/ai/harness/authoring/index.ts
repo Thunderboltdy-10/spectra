@@ -276,12 +276,13 @@ function editor(type: AuthoredType, before: unknown, context: AuthoringContext, 
   }
   let content: Record<string, unknown> =
     type === "planner_task" ? { timezone: context.timeZone, ...record(before) } : (before as Record<string, unknown>);
+  const whiteboardSession: { pageId?: string } = {};
   const step: (op: unknown) => unknown = (op) => {
     switch (type) {
       case "presentation":
         return applyPresentationEdits(content, [op] as Ops<PresentationEditOp>, ids);
       case "whiteboard":
-        return applyWhiteboardEdits(content, [op] as Ops<WhiteboardEditOp>, ids);
+        return applyWhiteboardEdits(content, [op] as Ops<WhiteboardEditOp>, ids, whiteboardSession);
       case "flashcard_deck":
       case "quiz":
       case "timetable":
@@ -330,9 +331,11 @@ export function authorEdit(type: AuthoredType, before: unknown, ops: unknown, co
   const operations = asArray<Record<string, unknown>>(ops, "operations");
   const edit = editor(type, before, context, ids);
   const failures: string[] = [];
+  let removedBoardContent = false;
   operations.forEach((op, index) => {
     try {
       edit.apply(op);
+      if (type === "whiteboard" && (op.op === "delete_nodes" || op.op === "delete_page")) removedBoardContent = true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       failures.push(message.replace(/^Edit 1\b/, `Edit ${index + 1}`));
@@ -340,6 +343,8 @@ export function authorEdit(type: AuthoredType, before: unknown, ops: unknown, co
   });
   if (failures.length === operations.length)
     throw new AuthoringError(`${failures.join("\n")}${operations.length > 1 ? "\nNone of the edits applied." : ""}`);
+  if (removedBoardContent && failures.length)
+    throw new AuthoringError(`${failures.join("\n")}\nNothing was saved. Correct and send the whole set of edits again so the removal and replacement happen together.`);
   const { content, readback, listed } = edit.finish();
   const problems = problemsOf(type, content);
   return {

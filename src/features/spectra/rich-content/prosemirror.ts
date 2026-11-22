@@ -93,7 +93,7 @@ function wordRunsInline(runs: unknown, fallback: unknown): RichInline[] {
 function highlightOf(marks: NonNullable<Json["marks"]>) {
   const value = marks.find((mark) => mark.type === "highlight")?.attrs?.color;
   if (typeof value !== "string" || !value || value === "none") return undefined;
-  if (/^#[0-9a-f]{3,8}$/i.test(value)) return value;
+  if (/^#[0-9a-f]{3,8}$|^rgba?\([\d\s.,%]+\)$/i.test(value)) return value;
   if (!/^[a-z]{3,24}$/i.test(value)) return undefined;
   return value === "darkYellow" ? "olive" : value.toLowerCase();
 }

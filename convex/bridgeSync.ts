@@ -1269,8 +1269,9 @@ async function discoverResourceForMount(
 
 /** How soon the same work may ask its computer to read it again. */
 const EXPORT_REQUEST_REPEAT_MS = 30_000;
-/** How soon a visit may ask again for a page Spectra already has. */
-const EXPORT_REFRESH_REPEAT_MS = 120_000;
+// The visible board refreshes every 120 seconds. Allow for different request
+// arrival delays so the next refresh does not have to wait an extra interval.
+const EXPORT_REFRESH_REPEAT_MS = 115_000;
 
 /**
  * Someone opened a OneNote page Spectra has listed but never read. Asks the

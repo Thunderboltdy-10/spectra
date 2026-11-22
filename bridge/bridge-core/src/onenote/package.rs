@@ -7,12 +7,10 @@
 //! blobs/<sha256>       every binary (ink, images, files), deduplicated
 //! ```
 //!
-//! Binaries are fetched one by one with `GetBinaryPageContent` (the inline
-//! flags drop images, spike S-11) and replaced in the XML by
-//! `<spectra:Blob sha256 size/>`. A binary OneNote cannot hand over yet is
-//! `<spectra:Blob unavailable="true" code/>` and the package is incomplete:
-//! nothing is ever dropped silently, and no change set is applied on top of
-//! an incomplete read.
+//! The basic read preserves page structure, including images the inline flags
+//! can omit. Binaries from callbacks or an inline read of the same revision
+//! become `<spectra:Blob sha256 size/>`. A binary that OneNote has not
+//! downloaded is marked unavailable, and the package is incomplete.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
@@ -21,6 +19,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::ink_cache::InkCache;
 use super::xml::{self, Element, Node};
 use super::{OneNoteApi, OneNoteError, PageInfo};
 
@@ -153,11 +152,13 @@ fn blob_element(sha: &str, size: usize) -> Element {
 struct Resolver<'a> {
     api: &'a dyn OneNoteApi,
     page_id: &'a str,
+    last_modified: Option<&'a str>,
+    future_content: bool,
+    basic_fingerprint: [u8; 32],
     cache: &'a mut BlobCache,
     blobs: BTreeMap<String, BlobInfo>,
     complete: bool,
-    /// The page read once more with inline binaries, by object id: only when
-    /// a callback was refused.
+    /// Inline binaries by object id, if a bulk read or a fallback needed them.
     inline: Option<BTreeMap<String, String>>,
 }
 
@@ -172,26 +173,45 @@ impl Resolver<'_> {
         });
     }
 
-    /// Base64 of an object as the inline read has it. A picture in an outline
-    /// has no id of its own: its paragraph's (`one:OE`) names it.
-    fn inline_data(&mut self, key: &str) -> Option<String> {
-        if self.inline.is_none() {
-            let mut found = BTreeMap::new();
-            if let Ok(source) = self.api.page_content(self.page_id, PageInfo::BinaryData) {
+    fn load_inline(&mut self) -> Result<(), OneNoteError> {
+        if self.inline.is_some() {
+            return Ok(());
+        }
+        let mut found = BTreeMap::new();
+        match self.api.page_content(self.page_id, PageInfo::BinaryData) {
+            Ok(source) => {
                 if let Ok(page) = xml::parse(&source) {
+                    // The same object can keep its id after an edit. Do not
+                    // attach its new bytes to the older read's callback id.
+                    if page.attr("ID") != Some(self.page_id) ||
+                        page.attr("lastModifiedTime") != self.last_modified ||
+                        (page.attr("hasFutureContent") == Some("true")) != self.future_content {
+                        return Err(OneNoteError::Changed);
+                    }
+                    // Same-timestamp COM edits can change the callback behind
+                    // an object id. Check the current Basic snapshot before
+                    // keeping any bytes under the old callback key.
+                    let current = self.api.page_content(self.page_id, PageInfo::Basic)?;
+                    let mut current = xml::parse(&current).map_err(|_| OneNoteError::Changed)?;
+                    normalize_basic_page(&mut current);
+                    if fingerprint(&current) != self.basic_fingerprint {
+                        return Err(OneNoteError::Changed);
+                    }
                     collect_inline(&page, None, &mut found);
                 }
             }
-            self.inline = Some(found);
+            Err(error) if retry_binary_read(&error) => return Err(error),
+            Err(_) => {}
         }
-        self.inline.as_ref().and_then(|found| found.get(key)).cloned()
+        self.inline = Some(found);
+        Ok(())
     }
 
-    fn resolve(&mut self, element: &mut Element) {
-        self.resolve_in(element, None);
+    fn inline_data(&self, key: &str) -> Option<&str> {
+        self.inline.as_ref()?.get(key).map(String::as_str)
     }
 
-    fn resolve_in(&mut self, element: &mut Element, parent_id: Option<&str>) {
+    fn resolve(&mut self, element: &mut Element, parent_id: Option<&str>) -> Result<(), OneNoteError> {
         let kind = blob_kind(element.local());
         let key = element.attr("objectID").or(parent_id).map(str::to_owned);
         for child in element.children.iter_mut() {
@@ -215,32 +235,23 @@ impl Resolver<'_> {
                 }
             } else if child.is_one("CallbackID") {
                 let callback = child.attr("callbackID").unwrap_or_default().to_string();
-                let decode = |encoded: String| {
-                    let compact: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
-                    // An empty answer is a picture OneNote has not brought down yet.
-                    if compact.is_empty() {
-                        return Err(OneNoteError::NotDownloaded);
-                    }
-                    base64::engine::general_purpose::STANDARD
-                        .decode(compact.as_bytes())
-                        .map_err(|_| OneNoteError::Unavailable("undecodable binary".into()))
-                };
                 let fetched = match self.cache.by_callback(&callback) {
                     Some(sha) => Ok(sha),
                     None => {
                         // A page read whole already carries it: the same bytes as
                         // the callback answers, without a call per stroke.
-                        let prefetched = self.inline.as_ref().and_then(|found| key.as_deref().and_then(|key| found.get(key))).cloned();
-                        let read = match prefetched.map(decode) {
+                        let prefetched = key.as_deref().and_then(|key| self.inline_data(key));
+                        let read = match prefetched.map(decode_callback) {
                             Some(Ok(data)) => Ok(data),
-                            _ => self.api.binary(self.page_id, &callback).and_then(decode),
+                            _ => self.api.binary(self.page_id, &callback).and_then(|encoded| decode_callback(&encoded)),
                         };
                         // Refused: the inline read may still carry it (printouts do).
                         let read = match read {
-                            Err(error) if kind != "ink" => match key.as_deref().and_then(|key| self.inline_data(key)) {
-                                Some(encoded) => decode(encoded),
-                                None => Err(error),
-                            },
+                            Err(error) if retry_binary_read(&error) => return Err(error),
+                            Err(error) if kind != "ink" && self.inline.is_none() => {
+                                self.load_inline()?;
+                                key.as_deref().and_then(|key| self.inline_data(key)).map_or(Err(error), decode_callback)
+                            }
                             other => other,
                         };
                         read.map(|data| {
@@ -266,10 +277,30 @@ impl Resolver<'_> {
                     }
                 }
             } else {
-                self.resolve_in(child, key.as_deref());
+                self.resolve(child, key.as_deref())?;
             }
         }
+        Ok(())
     }
+}
+
+fn retry_binary_read(error: &OneNoteError) -> bool {
+    error.is_transient() && *error != OneNoteError::NotDownloaded
+}
+
+fn decode_callback(encoded: &str) -> Result<Vec<u8>, OneNoteError> {
+    let compact;
+    let encoded = if encoded.chars().any(char::is_whitespace) {
+        compact = encoded.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        compact.as_str()
+    } else {
+        encoded
+    };
+    if encoded.is_empty() {
+        return Err(OneNoteError::NotDownloaded);
+    }
+    base64::engine::general_purpose::STANDARD.decode(encoded.as_bytes())
+        .map_err(|_| OneNoteError::Unavailable("undecodable binary".into()))
 }
 
 /// Every object with inline `one:Data`, by its id (or its paragraph's).
@@ -296,11 +327,17 @@ pub fn export_page(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) -
 /// in the cloud. That can take minutes on a page of printouts, so only for a
 /// page someone is waiting to see.
 pub fn export_page_fetching(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache, fetch: bool) -> Result<ExportedPage, OneNoteError> {
-    let exported = export_page_once(api, page_id, cache)?;
+    export_page_cached(api, page_id, cache, fetch, None)
+}
+
+pub(super) fn export_page_cached(
+    api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache, fetch: bool, ink_cache: Option<(&InkCache, &str)>,
+) -> Result<ExportedPage, OneNoteError> {
+    let exported = export_page_once(api, page_id, cache, ink_cache)?;
     if exported.complete || !fetch || !exported.xml.contains(r#"code="not-downloaded""#) || !fetch_missing(api, page_id) {
         return Ok(exported);
     }
-    export_page_once(api, page_id, cache)
+    export_page_once(api, page_id, cache, ink_cache)
 }
 
 /// OneNote keeps some pictures and printouts in the cloud until the page is
@@ -332,31 +369,89 @@ fn fetch_missing(api: &dyn OneNoteApi, page_id: &str) -> bool {
 /// Binaries not cached above which a page is read once with them inline.
 const INLINE_READ_FROM: usize = 16;
 
-fn export_page_once(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) -> Result<ExportedPage, OneNoteError> {
-    let source = api.page_content(page_id, PageInfo::Basic)?;
-    let mut page = xml::parse(&source).map_err(|error| OneNoteError::Unavailable(error.0))?;
-    if !page.is_one("Page") {
-        return Err(OneNoteError::Unavailable("not a page".into()));
-    }
+fn normalize_basic_page(page: &mut Element) {
+    page.children.retain(|node| !matches!(node, Node::Element(element) if xml::is_write_checkpoint(element)));
     page.walk_mut(&mut |element| {
         for name in VOLATILE_ATTRIBUTES {
             element.remove_attr(name);
         }
     });
-    let mut resolver = Resolver { api, page_id, cache, blobs: BTreeMap::new(), complete: true, inline: None };
+}
+
+fn fingerprint(page: &Element) -> [u8; 32] {
+    Sha256::digest(xml::serialize(page)).into()
+}
+
+fn export_page_once(
+    api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache, ink_cache: Option<(&InkCache, &str)>,
+) -> Result<ExportedPage, OneNoteError> {
+    let source = api.page_content(page_id, PageInfo::Basic)?;
+    let mut page = xml::parse(&source).map_err(|error| OneNoteError::Unavailable(error.0))?;
+    if !page.is_one("Page") {
+        return Err(OneNoteError::Unavailable("not a page".into()));
+    }
+    normalize_basic_page(&mut page);
+    let last_modified = page.attr("lastModifiedTime").map(str::to_owned);
+    let future_content = page.attr("hasFutureContent") == Some("true");
+    let mut ink_callbacks = Vec::new();
+    if ink_cache.is_some() {
+        page.walk(&mut |element| {
+            if blob_kind(element.local()) == "ink" {
+                ink_callbacks.extend(element.elements().filter(|child| child.is_one("CallbackID"))
+                    .filter_map(|child| child.attr("callbackID")).map(str::to_owned));
+            }
+        });
+    }
+    // Dense ink is expensive even with the inline API. Seed the process
+    // cache only with callback keys OneNote still reports on this page.
+    let archive = ink_cache.filter(|_| ink_callbacks.len() > INLINE_READ_FROM &&
+        ink_callbacks.iter().any(|callback| cache.by_callback(callback).is_none()));
+    let mut save_ink = None;
+    if let Some((disk, notebook)) = archive {
+        if let Some(cached) = disk.read_page(notebook, page_id) {
+            let callbacks: HashMap<[u8; 32], &str> = ink_callbacks.iter()
+                .map(|id| (Sha256::digest(id).into(), id.as_str())).collect();
+            for (key, bytes) in cached.strokes {
+                if let Some(callback) = callbacks.get(key.as_slice()).filter(|id| cache.by_callback(id).is_none()) {
+                    let digest = cache.put(bytes);
+                    cache.by_callback.insert((*callback).to_owned(), digest);
+                }
+            }
+            let missing: Vec<_> = ink_callbacks.iter().filter(|callback| cache.by_callback(callback).is_none()).collect();
+            if !missing.is_empty() {
+                save_ink = Some((disk, notebook, cached.generation, missing));
+            }
+        }
+    }
+    let mut resolver = Resolver {
+        api, page_id, last_modified: last_modified.as_deref(), future_content,
+        basic_fingerprint: fingerprint(&page),
+        cache, blobs: BTreeMap::new(), complete: true, inline: None,
+    };
     // Many binaries not seen yet (a page of handwriting has one per stroke):
     // one read with them inline takes seconds where a call each takes minutes.
-    let mut uncached = 0;
+    let (mut callbacks, mut uncached) = (0, 0);
     page.walk(&mut |element| {
-        if element.is_one("CallbackID") && resolver.cache.by_callback(element.attr("callbackID").unwrap_or_default()).is_none() {
-            uncached += 1;
+        if element.is_one("CallbackID") {
+            callbacks += 1;
+            if resolver.cache.by_callback(element.attr("callbackID").unwrap_or_default()).is_none() {
+                uncached += 1;
+            }
         }
     });
-    if uncached > INLINE_READ_FROM {
-        resolver.inline_data("");
+    // A bulk read still fetches the strokes we already have.
+    if uncached > INLINE_READ_FROM && uncached * 2 >= callbacks {
+        resolver.load_inline()?;
     }
-    resolver.resolve(&mut page);
+    resolver.resolve(&mut page, None)?;
     let (blobs, complete) = (resolver.blobs.into_values().collect(), resolver.complete);
+    if let Some((disk, notebook, generation, missing)) = save_ink {
+        let strokes = missing.into_iter().filter_map(|callback| {
+            let digest = cache.by_callback.get(callback)?;
+            Some((callback.as_str(), cache.get(digest)?))
+        });
+        let _ = disk.remember_page(notebook, page_id, generation, strokes);
+    }
     let id = page.attr("ID").unwrap_or(page_id).to_string();
     page.walk_mut(&mut |element| {
         if element.is_one("T") {
@@ -384,8 +479,8 @@ fn export_page_once(api: &dyn OneNoteApi, page_id: &str, cache: &mut BlobCache) 
         id,
         level: page.attr("pageLevel").and_then(|value| value.parse().ok()).unwrap_or(1),
         title: page.attr("name").unwrap_or_default().to_string(),
-        last_modified: page.attr("lastModifiedTime").unwrap_or_default().to_string(),
-        future_content: page.attr("hasFutureContent").is_some_and(|value| value == "true"),
+        last_modified: last_modified.unwrap_or_default(),
+        future_content,
         xml: xml::serialize(&page),
         complete,
         blobs,
@@ -596,7 +691,102 @@ mod tests {
         assert!(exported.blobs.iter().any(|blob| blob.format == "jpeg"));
         assert!(exported.blobs.iter().any(|blob| blob.format == "gif"));
         assert_eq!(exported.xml.matches("not-downloaded").count(), 1, "a picture neither read gives stays marked");
-        assert_eq!(fake.state.lock().unwrap().calls.iter().filter(|call| call.as_str() == "get:{P3}").count(), 2, "one inline read for the page");
+        assert_eq!(fake.state.lock().unwrap().calls.iter().filter(|call| call.as_str() == "get:{P3}").count(), 3, "two Basic reads around one inline read");
+    }
+
+    #[test]
+    fn inline_bytes_from_a_newer_revision_do_not_enter_the_callback_cache() {
+        let fake = fake();
+        let basic = page("{Race}", r#"<one:Image objectID="{M1}{1}{B0}"><one:CallbackID callbackID="previous"/></one:Image>"#);
+        let inline = page("{Race}", r#"<one:Image objectID="{M1}{1}{B0}"><one:Data>iVBORw==</one:Data></one:Image>"#);
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.pages.insert("{Race}".into(), basic);
+            state.inline_pages.insert("{Race}".into(), inline.replace("T10:20:34", "T10:21:00"));
+        }
+        let mut cache = BlobCache::default();
+        assert!(matches!(export_page_fetching(&fake, "{Race}", &mut cache, false), Err(OneNoteError::Changed)));
+        assert!(cache.by_callback("previous").is_none());
+        fake.state.lock().unwrap().inline_pages.insert("{Race}".into(), inline);
+        assert!(export_page_fetching(&fake, "{Race}", &mut cache, false).unwrap().complete);
+        assert!(cache.by_callback("previous").is_some());
+    }
+
+    #[test]
+    fn a_same_timestamp_edit_during_inline_read_invalidates_the_old_callback() {
+        let fake = FakeOneNote::new("");
+        let old = page("{Race}", r#"<one:Image objectID="{M1}"><one:CallbackID callbackID="previous"/></one:Image>"#);
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.inline_pages.insert("{Race}".into(), page("{Race}", r#"<one:Image objectID="{M1}"><one:Data>iVBORw==</one:Data></one:Image>"#));
+            state.edits_during_inline_read.insert("{Race}".into(), old.replace("previous", "replacement"));
+            state.pages.insert("{Race}".into(), old);
+        }
+        let mut cache = BlobCache::default();
+        assert!(matches!(export_page_fetching(&fake, "{Race}", &mut cache, false), Err(OneNoteError::Changed)));
+        assert!(cache.by_callback("previous").is_none());
+        assert!(cache.by_callback("replacement").is_none());
+    }
+
+    #[test]
+    fn dense_ink_survives_a_restart_and_matches_current_callbacks_only() {
+        let fake = FakeOneNote::new("");
+        let page_id = "{Dense}";
+        let notebook = "test-notebook";
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cache.sqlite");
+        let open_cache = || {
+            let cache = InkCache::open(&file).unwrap();
+            cache.set_notebooks([notebook.to_owned()].into()).unwrap();
+            cache
+        };
+        let body = (0..24).map(|index| format!(
+            r#"<one:InkDrawing objectID="{{Ink{index}}}"><one:CallbackID callbackID="stroke{index}"/></one:InkDrawing>"#,
+        )).collect::<String>();
+        let original = page(page_id, &body);
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.pages.insert(page_id.into(), original.clone());
+            for index in 0..24 {
+                state.binaries.insert((page_id.into(), format!("stroke{index}")), format!("AA{index:02}"));
+            }
+        }
+        let first = export_page_cached(&fake, page_id, &mut BlobCache::default(), false, Some((&open_cache(), notebook))).unwrap();
+        assert!(first.complete);
+        fake.state.lock().unwrap().binaries.clear();
+
+        let disk = open_cache();
+        let reloaded = export_page_cached(&fake, page_id, &mut BlobCache::default(), false, Some((&disk, notebook))).unwrap();
+        assert!(reloaded.complete);
+        assert_eq!(reloaded.xml, first.xml);
+
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.pages.insert(page_id.into(), original.replace("stroke0\"", "replacement\""));
+            state.binaries.insert((page_id.into(), "replacement".into()), "AAAA".into());
+            state.calls.clear();
+        }
+        let edited = export_page_cached(&fake, page_id, &mut BlobCache::default(), false, Some((&disk, notebook))).unwrap();
+        assert!(edited.complete);
+        assert_ne!(edited.xml, first.xml);
+        assert_eq!(fake.state.lock().unwrap().calls, ["get:{Dense}"], "only one stroke was missing");
+
+        disk.set_notebooks(Default::default()).unwrap();
+        drop(disk);
+        assert!(open_cache().read_page(notebook, page_id).unwrap().strokes.is_empty());
+    }
+
+    #[test]
+    fn a_busy_callback_retries_without_exporting_a_missing_picture() {
+        let fake = fake();
+        let mut cache = BlobCache::default();
+        let busy = OneNoteError::Busy("callback timed out".into());
+        let key = ("{P1}".into(), "cb-1".into());
+        fake.state.lock().unwrap().binary_errors.insert(key, busy.clone());
+        let result = export_page_fetching(&fake, "{P1}", &mut cache, false);
+        assert!(matches!(result, Err(error) if error == busy));
+        assert!(cache.by_callback("cb-1").is_none());
+        assert_eq!(fake.state.lock().unwrap().calls, ["get:{P1}"]);
     }
 
     #[test]

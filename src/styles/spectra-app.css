@@ -921,8 +921,6 @@ body {
 
 .whiteboard-canvas {
   --board-grid: 24px;
-  --board-x: 0px;
-  --board-y: 0px;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -1007,16 +1005,22 @@ body {
   stroke-linecap: square;
   mix-blend-mode: multiply;
 }
-/* On a dark board, screen keeps highlights visible and inversion lifts dark
-   pen strokes. A printout keeps the original ink and paper colours. */
+/* Lift dark pen colours without changing their hue. Ink on printouts keeps
+   its original colour against the paper. */
 .dark .whiteboard-node .whiteboard-ink path[data-tool="highlighter"]:not([data-on-paper]),
 .dark .whiteboard-ink-live:not([data-on-paper]) path[data-tool="highlighter"] {
   mix-blend-mode: screen;
 }
 .dark .whiteboard-node .whiteboard-ink path[data-dark-ink]:not([data-on-paper]),
 .dark .whiteboard-ink-live:not([data-on-paper]) path[data-dark-ink],
-.dark .whiteboard-ink-colors button[data-dark-ink]::after {
-  filter: invert(1);
+.dark .whiteboard-ink-colors button[data-dark-ink] {
+  --visible-ink: color-mix(in oklab, var(--ink) 40%, var(--text-primary));
+}
+.whiteboard-ink path[data-dark-ink][stroke] {
+  stroke: var(--visible-ink, var(--ink));
+}
+.whiteboard-ink path[data-dark-ink][fill] {
+  fill: var(--visible-ink, var(--ink));
 }
 .whiteboard-ink-live {
   position: absolute;
@@ -1304,6 +1308,10 @@ body {
 .whiteboard-node[data-type="card"] {
   overflow: hidden;
 }
+.whiteboard-node[data-type="card"] .whiteboard-node-text[data-wheel-scroll]:not([data-editing]) {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 
 /* A file on the board: what it is, how big, and a way to open it. */
 .whiteboard-file-node {
@@ -1357,8 +1365,24 @@ body {
 .whiteboard-file-open:hover {
   background: var(--brand-wash);
 }
+.whiteboard-file-node[data-open-onenote] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 5px 11px;
+}
+.whiteboard-file-node[data-open-onenote] .whiteboard-file-open {
+  grid-column: 2;
+  justify-self: start;
+}
 .whiteboard-file-node[data-unavailable] {
   opacity: 0.7;
+}
+.whiteboard-card-heading {
+  display: block;
+  margin-bottom: 0.4em;
+  font-weight: 650;
 }
 
 /* Several picked objects: one frame around them all, with corners that
@@ -1585,6 +1609,10 @@ body {
   text-align: center;
   pointer-events: none;
 }
+.whiteboard-canvas[data-drawing] .whiteboard-invite {
+  visibility: hidden;
+}
+
 .whiteboard-invite p {
   margin: 0;
   color: var(--text-primary);
@@ -1998,13 +2026,13 @@ body {
   width: 16px;
   height: 16px;
   border-radius: 999px;
-  background: var(--ink);
+  background: var(--visible-ink, var(--ink));
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
   content: "";
   transition: transform var(--motion-fast) var(--ease-standard);
 }
 .whiteboard-ink-colors button[aria-pressed="true"]::after {
-  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--ink);
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--visible-ink, var(--ink));
   transform: scale(0.9);
 }
 .whiteboard-ink-modes button {

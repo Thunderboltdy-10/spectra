@@ -152,11 +152,21 @@ export function inkContent(value: unknown): InkContent {
 export type Rect = { x: number; y: number; width: number; height: number };
 
 /** A node's ink in board coordinates. */
-export function strokeToBoard(node: Rect, box: [number, number], stroke: InkStroke): InkPoints {
+export function strokeToBoard(node: Rect & { rotation?: number }, box: [number, number], stroke: InkStroke): InkPoints {
   const points = strokePoints(stroke);
   const sx = node.width / box[0], sy = node.height / box[1];
   const x = points.x.map((value) => node.x + value * sx);
   const y = points.y.map((value) => node.y + value * sy);
+  if (node.rotation) {
+    const angle = node.rotation * Math.PI / 180;
+    const cos = Math.cos(angle), sin = Math.sin(angle);
+    const cx = node.x + node.width / 2, cy = node.y + node.height / 2;
+    for (let index = 0; index < x.length; index += 1) {
+      const dx = x[index]! - cx, dy = y[index]! - cy;
+      x[index] = cx + dx * cos - dy * sin;
+      y[index] = cy + dx * sin + dy * cos;
+    }
+  }
   return { x, y, ...(points.pressure ? { pressure: points.pressure } : {}) };
 }
 
@@ -295,10 +305,16 @@ export function simplifyPoints(points: InkPoints, tolerance = 0.35): InkPoints {
   while (stack.length) {
     const [start, end] = stack.pop()!;
     const ax = points.x[start]!, ay = points.y[start]!, bx = points.x[end]!, by = points.y[end]!;
-    const dx = bx - ax, dy = by - ay, length = Math.hypot(dx, dy) || 1;
+    const dx = bx - ax, dy = by - ay, lengthSquared = dx * dx + dy * dy;
     let worst = -1, at = -1;
     for (let index = start + 1; index < end; index += 1) {
-      const distance = Math.abs(dy * points.x[index]! - dx * points.y[index]! + bx * ay - by * ax) / length;
+      const px = points.x[index]! - ax, py = points.y[index]! - ay;
+      const along = lengthSquared ? Math.max(0, Math.min(1, (px * dx + py * dy) / lengthSquared)) : 0;
+      const spatialError = Math.hypot(px - along * dx, py - along * dy);
+      const pressureError = points.pressure
+        ? Math.abs(points.pressure[index]! - (points.pressure[start]! * (1 - along) + points.pressure[end]! * along))
+        : 0;
+      const distance = Math.max(spatialError, pressureError * tolerance / 0.07);
       if (distance > worst) {
         worst = distance;
         at = index;

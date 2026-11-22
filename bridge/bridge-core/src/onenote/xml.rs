@@ -13,6 +13,11 @@ use regex::{Captures, Regex};
 
 pub const ONE_NS: &str = "http://schemas.microsoft.com/office/onenote/2013/onenote";
 pub const SPECTRA_NS: &str = "urn:spectra:onenote-package:1";
+pub(crate) const WRITE_CHECKPOINT: &str = "SpectraWriteCheckpoint";
+
+pub(crate) fn is_write_checkpoint(element: &Element) -> bool {
+    element.is_one("Meta") && element.attr("name").is_some_and(|name| name.eq_ignore_ascii_case(WRITE_CHECKPOINT))
+}
 
 /// The two UTF-16 hash lanes used by the lens. Prefixing the digest lets the
 /// lens keep the board identities it previously derived from raw COM ids.

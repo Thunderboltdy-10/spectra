@@ -45,6 +45,7 @@ export type PreparedCanonicalAiUpdate = {
     baseContentDigest: string;
     resultContentDigest: string;
     fullContentDeletion: boolean;
+    removesPages?: boolean;
   };
 };
 

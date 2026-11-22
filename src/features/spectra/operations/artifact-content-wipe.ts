@@ -2,6 +2,7 @@ import { normalizeArtifactContent } from "../ai/content-normalization";
 import type { ArtifactTypeKey } from "../artifacts/types";
 import { documentContentToProseMirrorJson } from "../../../../shared/document-projection.mjs";
 import { sheetCellEntries } from "../../../../shared/sheet-cells";
+import { inkContent } from "../whiteboard/ink";
 import { whiteboardNodeText, type WhiteboardNode } from "../whiteboard/model";
 
 type Row = Record<string, unknown>;
@@ -49,7 +50,7 @@ function whiteboardNodeBody(node: Row): boolean {
   const content = row(node.content);
   switch (node.type) {
     case "shape": return text(content.shape) || text(content.text);
-    case "drawing": return (Array.isArray(content.points) && content.points.length > 0) || text(content.path);
+    case "drawing": return inkContent(content).strokes.length > 0 || (Array.isArray(content.points) && content.points.length > 0) || text(content.path);
     case "image": return [content.src, content.url, content.assetId].some(text);
     case "embed": return [content.artifactId, content.workId, content.url, content.src].some(text);
     case "table": return tableBody(content.rows);
@@ -127,6 +128,19 @@ function hasBody(type: ArtifactTypeKey, canonical: Row, original: Row): boolean 
 }
 
 export type ArtifactContentWipe = { fullContentDeletion: boolean; reason?: string };
+
+export function removedArtifactPageNames(type: string, before: unknown, after: unknown): string[] {
+  const pages = (content: unknown) => {
+    if (!content || typeof content !== "object") return [];
+    const record = content as Record<string, unknown>;
+    const items = type === "whiteboard" ? record.pages : type === "presentation" ? record.slides : undefined;
+    return Array.isArray(items) ? items.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object") : [];
+  };
+  const kept = new Set(pages(after).map((item) => item.id));
+  return pages(before)
+    .filter((item) => typeof item.id === "string" && !kept.has(item.id))
+    .map((item, index) => String(item.name ?? item.title ?? `${type === "presentation" ? "Slide" : "Page"} ${index + 1}`).trim() || "Untitled");
+}
 
 /** A fresh blank artifact or a substantive replacement stays an ordinary edit.
  * For sheets, erasing every value/formula is data deletion even if a residual

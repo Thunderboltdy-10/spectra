@@ -75,6 +75,9 @@ pub struct LocalOneNoteStatus {
     pub available: bool,
     /// It is running now (Spectra never starts it on its own).
     pub running: bool,
+    /// The local endpoint accepts a specific, hashed page within a family.
+    #[serde(default)]
+    pub can_open_page: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }

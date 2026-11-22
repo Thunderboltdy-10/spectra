@@ -8,6 +8,7 @@ import {
   BRIDGE_URL,
   clearBridgeSession,
   openBridgeFile,
+  openBridgeOnenotePage,
   persistBridgeSession,
   revealBridgeFile,
 } from "../bridge/client";
@@ -39,6 +40,31 @@ describe("an artifact's file on this computer", () => {
     persistBridgeSession("session-token");
     vi.stubGlobal("fetch", vi.fn(async () => new Response("This file is no longer in its folder on this computer.", { status: 400 })));
     await expect(openBridgeFile(FILE)).rejects.toThrow("This file is no longer in its folder on this computer.");
+  });
+
+  it("keeps an explicit OneNote open pending while a native read finishes", async () => {
+    persistBridgeSession("session-token");
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
+      const reply = setTimeout(() => resolve(new Response(null, { status: 204 })), 3500);
+      init.signal?.addEventListener("abort", () => {
+        clearTimeout(reply);
+        reject(init.signal?.reason);
+      }, { once: true });
+    })));
+    try {
+      const opened = openBridgeOnenotePage(FILE, "b".repeat(16)).then(() => true, () => false);
+      await vi.advanceTimersByTimeAsync(3500);
+      expect(await opened).toBe(true);
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("says to update Bridge when it is too old to know the action", async () => {

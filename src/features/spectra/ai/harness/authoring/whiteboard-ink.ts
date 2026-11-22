@@ -280,6 +280,23 @@ export function fitPolylines(lines: Polyline[], box: Rect): Polyline[] {
   return lines.map((points) => points.map(([px, py]) => [offsetX + (px - minX) * scale, offsetY + (py - minY) * scale] as [number, number]));
 }
 
+/** Give sharp turns nearby samples so the ink's midpoint smoothing cannot cut across a corner. */
+export function sampleInkCorners(lines: Polyline[]): Polyline[] {
+  let remaining = MAX_PATH_POINTS - lines.reduce((sum, points) => sum + points.length, 0);
+  return lines.map((points) => points.flatMap((point, index): Polyline => {
+    const previous = points[index - 1], next = points[index + 1];
+    if (!previous || !next || remaining < 2) return [point];
+    const inX = point[0] - previous[0], inY = point[1] - previous[1];
+    const outX = next[0] - point[0], outY = next[1] - point[1];
+    const incoming = Math.hypot(inX, inY), outgoing = Math.hypot(outX, outY);
+    if (Math.min(incoming, outgoing) < 1 || inX * outX + inY * outY > 0.65 * incoming * outgoing) return [point];
+    const before = Math.min(0.5, incoming / 4) / incoming;
+    const after = Math.min(0.5, outgoing / 4) / outgoing;
+    remaining -= 2;
+    return [[point[0] - inX * before, point[1] - inY * before], point, [point[0] + outX * after, point[1] + outY * after]];
+  }));
+}
+
 export function toInkPoints(points: Polyline): InkPoints {
   return { x: Float64Array.from(points, (point) => point[0]), y: Float64Array.from(points, (point) => point[1]) };
 }

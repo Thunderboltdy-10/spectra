@@ -507,6 +507,14 @@ describe("atomic AI admission without a native binding", () => {
     expect(await f.t.run(ctx => ctx.db.query("spectraArtifactVersions").collect())).toEqual([]);
   });
 
+  it("stops a live page removal the prepared approval did not cover", async () => {
+    const f = await fixture("update", { native: false });
+    f.args.evidence.removesPages = true;
+    await expect(f.commit()).rejects.toThrow("AI_ARTIFACT_PAGE_APPROVAL_SCOPE_REQUIRED");
+    expect((await f.t.run(ctx => ctx.db.get(f.ids.roomId)))?.nextSequence).toBe(2);
+    expect((await f.t.run(ctx => ctx.db.get(f.ids.artifactId)))?.content).toEqual(f.before.content);
+  });
+
   it("refuses a stale room sequence so a newer human edit is never overwritten", async () => {
     const f = await fixture("update", { native: false });
     await f.t.run(ctx => ctx.db.patch(f.ids.roomId, { nextSequence: 3 }));

@@ -6,6 +6,7 @@
  * Pure: edits the board it is given (a draft).
  */
 import type { WhiteboardContent, WhiteboardNode } from "./model";
+import { rotatedBounds } from "./resize";
 import {
   inkContent,
   inkNodeFrame,
@@ -50,7 +51,7 @@ export function placedStrokes(node: WhiteboardNode): Placed[] {
 /** Put strokes (board coordinates) into a node, refitting its frame around them. */
 export function repackDrawing(node: WhiteboardNode, strokes: Placed[]) {
   const frame = inkNodeFrame(strokes);
-  Object.assign(node, { x: frame.x, y: frame.y, width: frame.width, height: frame.height, content: packInto(frame, strokes) });
+  Object.assign(node, { ...frame, rotation: 0, content: packInto(frame, strokes) });
 }
 
 function near(a: Rect, b: Rect, margin: number) {
@@ -81,11 +82,13 @@ export function addInkStroke(board: WhiteboardContent, input: NewStroke): string
     ? board.nodes.find((node) => node.id === input.nodeId && node.type === "drawing")
     : input.alone ? undefined : board.nodes
       .filter((node) => node.type === "drawing" && node.pageId === input.pageId && node.layerId === input.layerId &&
-        !node.locked && !node.hidden && !lockedLayers.has(node.layerId) && near(node, bounds, JOIN_PX) &&
+        !node.locked && !node.hidden && !lockedLayers.has(node.layerId) && near(rotatedBounds(node, node.rotation), bounds, JOIN_PX) &&
         inkContent(node.content).strokes.length < MAX_DRAWING_STROKES)
       .sort((a, b) => b.zIndex - a.zIndex)[0];
   if (target) {
-    repackDrawing(target, [...placedStrokes(target), stroke]);
+    const next = { ...target };
+    repackDrawing(next, [...placedStrokes(target), stroke]);
+    board.nodes[board.nodes.indexOf(target)] = next;
     return target.id;
   }
   const id = `ink-${token()}`;
@@ -115,8 +118,8 @@ export function eraseInkAt(board: WhiteboardContent, pageId: string, x: number, 
   const lockedLayers = new Set(board.layers.filter((layer) => layer.locked || !layer.visible).map((layer) => layer.id));
   let changed = 0;
   const point = { x: x - radius, y: y - radius, width: radius * 2, height: radius * 2 };
-  board.nodes = board.nodes.filter((node) => {
-    if (node.type !== "drawing" || node.pageId !== pageId || node.locked || node.hidden || lockedLayers.has(node.layerId) || !near(node, point, 0)) return true;
+  const nodes = board.nodes.flatMap((node) => {
+    if (node.type !== "drawing" || node.pageId !== pageId || node.locked || node.hidden || lockedLayers.has(node.layerId) || !near(rotatedBounds(node, node.rotation), point, 0)) return [node];
     const strokes = placedStrokes(node);
     const kept: Placed[] = [];
     let touched = 0;
@@ -129,12 +132,14 @@ export function eraseInkAt(board: WhiteboardContent, pageId: string, x: number, 
       touched += 1;
       if (mode === "area") kept.push(...cutStroke(stroke, x, y, reach));
     }
-    if (!touched) return true;
+    if (!touched) return [node];
     changed += touched;
-    if (!kept.length) return false;
-    repackDrawing(node, kept);
-    return true;
+    if (!kept.length) return [];
+    const next = { ...node };
+    repackDrawing(next, kept);
+    return [next];
   });
+  if (changed) board.nodes = nodes;
   return changed;
 }
 

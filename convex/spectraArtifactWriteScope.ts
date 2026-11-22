@@ -4,7 +4,7 @@ import { applicationOperationScope } from "./spectraApplicationWriteScope";
 import { getActorForAccountId } from "./identityShared";
 import { requireActorArtifactCapability } from "./authorityShared";
 import { canonicalArtifactWriteContent, resolveArtifactWriteInput } from "../src/features/spectra/operations/artifact-write-content";
-import { classifyArtifactContentWipe } from "../src/features/spectra/operations/artifact-content-wipe";
+import { classifyArtifactContentWipe, removedArtifactPageNames } from "../src/features/spectra/operations/artifact-content-wipe";
 import { isArtifactTypeKey } from "../src/features/spectra/artifacts/registry";
 import { withoutDerivedNativeBinding, withoutFileOwnedFields } from "../src/features/spectra/artifacts/native-binding";
 import { assertPlannerSourceEdit } from "../shared/planner-source.mjs";
@@ -198,6 +198,7 @@ export type AiArtifactContentEvidence = {
   resultContentDigest: string;
   requestedContentDigest?: string;
   fullContentDeletion: boolean;
+  removesPages?: boolean;
 };
 
 /** Receipt lookup for the already authenticated internal transport. Recheck
@@ -274,7 +275,9 @@ async function assertAdmissionEvidence(ctx: MutationCtx, admission: Awaited<Retu
   const destructive = scope.kind === "full_content_delete" ||
     ((beforeDigest !== scope.baseContentDigest || requestedDigest !== scope.resultContentDigest) &&
       evidence.fullContentDeletion);
-  if (destructive || operation.requiresConfirmation) {
+  if (evidence.removesPages && scope.kind !== "full_content_delete" && !scope.approvalCategories?.includes("remove_pages"))
+    throw new Error("AI_ARTIFACT_PAGE_APPROVAL_SCOPE_REQUIRED");
+  if (destructive || evidence.removesPages || operation.requiresConfirmation) {
     const sourceMatches = scope.kind === "create"
       ? scope.creationSourceIdentity === admission.creationIdentity
       : await artifactEffectSourceMatches(ctx, scope, run, sourceIdentity);
@@ -349,6 +352,7 @@ export async function buildAiArtifactContentEvidence(args: {
     baseContentDigest: await artifactScopeDigest(before), resultContentDigest: afterDigest,
     ...(requestedDigest !== afterDigest ? { requestedContentDigest: requestedDigest } : {}),
     fullContentDeletion: classifyArtifactContentWipe(type, before, expected.resolvedContent).fullContentDeletion,
+    ...(removedArtifactPageNames(type, before, after).length ? { removesPages: true } : {}),
   };
 }
 

@@ -355,7 +355,8 @@ export function normalizeWhiteboardContent(value: unknown): WhiteboardContent {
       ];
     },
   );
-  const nodeIds = new Set(nodes.map((node) => node.id));
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const nodeIds = new Set(nodesById.keys());
   nodes.forEach((node) => {
     if (node.parentId && !nodeIds.has(node.parentId)) delete node.parentId;
     if (node.frameId && !nodeIds.has(node.frameId)) delete node.frameId;
@@ -367,9 +368,9 @@ export function normalizeWhiteboardContent(value: unknown): WhiteboardContent {
       const from = text(row.from);
       const to = text(row.to);
       if (!nodeIds.has(from) || !nodeIds.has(to) || from === to) return [];
-      const fromNode = nodes.find((node) => node.id === from)!;
+      const fromNode = nodesById.get(from)!;
       const pageId = fromNode.pageId;
-      if (nodes.find((node) => node.id === to)?.pageId !== pageId) return [];
+      if (nodesById.get(to)?.pageId !== pageId) return [];
       return [
         {
           id: unique(text(row.id), `edge-${index + 1}`, usedEdges),
@@ -407,13 +408,13 @@ export function normalizeWhiteboardContent(value: unknown): WhiteboardContent {
         (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
       )
     : [];
+  const orderedIds = new Set(requestedZOrder);
   const zOrder = [
     ...requestedZOrder.filter((id) => nodeIds.has(id)),
     ...nodes
-      .slice()
+      .filter((node) => !orderedIds.has(node.id))
       .sort((left, right) => left.zIndex - right.zIndex)
-      .map((node) => node.id)
-      .filter((id) => !requestedZOrder.includes(id)),
+      .map((node) => node.id),
   ];
   return {
     viewport: {

@@ -6,7 +6,7 @@ import { inkContent, inkScale, pressureOutline, strokePath, strokePoints, type I
 export const HIGHLIGHTER_OPACITY = 0.45;
 
 /**
- * Ink dark enough to invert on a dark board. The stored stroke keeps its colour.
+ * Ink dark enough to lighten on a dark board. The stored stroke keeps its colour.
  */
 export function isDarkInk(color: string) {
   const hex = /^#?([0-9a-f]{6})$/i.exec(color.trim())?.[1];
@@ -110,7 +110,7 @@ export const InkDrawing = memo(function InkDrawing({ content, width, height, lab
           d={path.d}
           // A unit length lets a stroke the assistant writes draw itself in.
           pathLength={1}
-          style={{ "--stroke-index": Math.min(index, 24) } as CSSProperties}
+          style={{ "--stroke-index": Math.min(index, 24), "--ink": path.color } as CSSProperties}
           stroke={path.filled ? undefined : path.color}
           strokeWidth={path.filled ? undefined : path.width}
           fill={path.filled ? path.color : undefined}
@@ -129,10 +129,10 @@ export const InkDrawing = memo(function InkDrawing({ content, width, height, lab
  * outline is written straight to `pathRef` on each pointer move, without
  * React: a pen reports far faster than a board this size can re-render.
  */
-export function LiveStroke({ pathRef, tool, color, width, onPaper }: { pathRef: Ref<SVGPathElement>; tool: InkTool; color: string; width: number; onPaper: boolean }) {
+export function LiveStroke({ pathRef, tool, color, width }: { pathRef: Ref<SVGPathElement>; tool: InkTool; color: string; width: number }) {
   return (
-    <svg className="whiteboard-ink whiteboard-ink-live" data-on-paper={onPaper || undefined} aria-hidden="true">
-      <path ref={pathRef} stroke={color} strokeWidth={width} data-tool={tool} data-dark-ink={tool === "pen" && isDarkInk(color) ? "" : undefined} opacity={tool === "highlighter" ? HIGHLIGHTER_OPACITY : undefined} />
+    <svg className="whiteboard-ink whiteboard-ink-live" aria-hidden="true">
+      <path ref={pathRef} stroke={color} strokeWidth={width} style={{ "--ink": color } as CSSProperties} data-tool={tool} data-dark-ink={tool === "pen" && isDarkInk(color) ? "" : undefined} opacity={tool === "highlighter" ? HIGHLIGHTER_OPACITY : undefined} />
     </svg>
   );
 }

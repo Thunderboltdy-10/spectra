@@ -77,6 +77,42 @@ async function fixture(type: "artifact.archive" | "artifact.update" = "artifact.
 }
 
 describe("artifact preparation and archive approval boundary", () => {
+  it("remembers Always allow for later page removals while keeping each edit bound to its own scope", async () => {
+    const f = await fixture("artifact.update");
+    const main = { id: "canvas", name: "Canvas" };
+    const scratch = { id: "scratch", name: "Practice" };
+    const next = { id: "next", name: "Worked answers" };
+    const input = { artifactId: f.ids.artifactId, blueprintKey: "whiteboard", content: { pages: [main, next] } };
+    await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.artifactId, { blueprintKey: "whiteboard", content: { pages: [main, scratch, next] } });
+      await ctx.db.patch(f.ids.operationId, { input });
+    });
+    const first = { ...f.attempt, toolCallId: "first-page" };
+    await f.actor.mutation(api.spectraHarness.recordToolOperations, { ...first, operationIds: [f.ids.operationId] });
+    await f.actor.action(prepare, { ...f.attempt, operationId: f.ids.operationId });
+    await expect(f.actor.mutation(api.spectraHarness.ensureApproved, first)).rejects.toThrow("AI_PERMISSION_REQUIRED");
+    await f.pending();
+    await f.t.run(async ctx => {
+      const row = await ctx.db.query("spectraHarnessStates").withIndex("by_run", q => q.eq("runId", f.ids.runId)).unique();
+      await ctx.db.patch(row!._id, { pending: { kind: "approval", toolCallId: first.toolCallId, question: "Remove Practice?", category: "remove_pages" } });
+    });
+    await f.actor.mutation(api.spectraHarness.answer, { ...first, answer: { kind: "approval", allowed: true, alwaysAllow: true } });
+    const secondOperationId = await f.t.run(async ctx => {
+      await ctx.db.patch(f.ids.runId, { status: "running" });
+      return ctx.db.insert("spectraOperations", {
+        runId: f.ids.runId, executionId: f.attempt.executionId, actorType: "ai", type: "artifact.update",
+        status: "proposed", input: { ...input, content: { pages: [main, scratch] } }, affected: [], requiresConfirmation: false, createdAt: Date.now(),
+      });
+    });
+    const second = { ...f.attempt, toolCallId: "second-page" };
+    await f.actor.mutation(api.spectraHarness.recordToolOperations, { ...second, operationIds: [secondOperationId] });
+    await f.actor.action(prepare, { ...f.attempt, operationId: secondOperationId });
+    await expect(f.actor.mutation(api.spectraHarness.ensureApproved, second)).resolves.toBeNull();
+    const laterApproval = (await f.t.run(ctx => ctx.db.get(secondOperationId)))?.output.approvedArtifactScope;
+    expect(typeof laterApproval).toBe("string");
+    expect(laterApproval).not.toBe((await f.operation())?.output.approvedArtifactScope);
+  });
+
   it.each([["both", "docx"], ["spectra", "docx"], ["both", "docm"]] as const)("classifies native writeback under %s for %s before admitting the edit", async (preset, nativeFormat) => {
     const f = await fixture("artifact.update");
     await f.t.run(async ctx => {

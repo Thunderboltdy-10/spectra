@@ -23,6 +23,24 @@ import { LIST_FILLER } from "../rich-content/prosemirror";
 /** A change that came in through a field's value: someone else's text (a peer's, or Spectra's). */
 export const INCOMING_META = "spectraIncomingValue";
 
+const PastedHighlight = Highlight.extend({
+  parseHTML() {
+    return [
+      ...(this.parent?.() ?? []),
+      {
+        style: "background-color",
+        getAttrs: (color) => color && color !== "transparent" ? { color } : false,
+      },
+    ];
+  },
+  renderHTML({ HTMLAttributes }) {
+    const color = HTMLAttributes["data-color"];
+    return ["mark", mergeAttributes(this.options.HTMLAttributes, HTMLAttributes,
+      typeof color === "string" ? { style: `background-color: color-mix(in srgb, ${color} 45%, transparent); color: inherit` } : {},
+    ), 0];
+  },
+});
+
 const SCALED_SIZE = /^calc\(var\(--rich-pt,\s*1pt\)\s*\*\s*([\d.]+)\)$/;
 
 /**
@@ -137,7 +155,7 @@ export function fieldExtensions({ placeholder, host, box = false, resolveImageSr
     FontFamily,
     ScaledFontSize,
     Color,
-    Highlight.configure({ multicolor: true }),
+    PastedHighlight.configure({ multicolor: true }),
     TextAlign.configure({ types: ["heading", "paragraph"] }),
     Equation,
     InlineEquation,

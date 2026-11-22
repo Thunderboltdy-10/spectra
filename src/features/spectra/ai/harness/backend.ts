@@ -150,6 +150,7 @@ export interface HarnessBackend {
       content: Record<string, unknown>;
       toolCallId: string;
       approved: boolean;
+      prepareFromLive?: boolean;
     },
     signal: AbortSignal,
   ): Promise<CommandResult | void>;
@@ -199,9 +200,9 @@ export interface HarnessBackend {
    * instructions, or null when it is unavailable. Optional.
    */
   useAgent?(agentId: string, signal: AbortSignal): Promise<{ title: string; instructions: string } | null>;
-  /** Record an edit that needs approval (removing everything) before asking. */
+  /** Record an edit that needs approval before asking. */
   stageArtifactUpdate?(
-    input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown>; toolCallId: string },
+    input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown>; toolCallId: string; prepareFromLive?: boolean },
     signal: AbortSignal,
   ): Promise<CommandResult | void>;
 }

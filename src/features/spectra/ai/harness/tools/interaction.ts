@@ -1,4 +1,5 @@
 import { ToolInputError, type HarnessTool, type InputOption, type TodoItem } from "../types";
+import { ARTIFACT_TYPE_KEYS } from "../../../artifacts/types";
 import { WIDGET_LIMITS, WidgetLimitError, checkWidgetHtml } from "../../../widgets/widget-document";
 import { requireString, type HarnessSession } from "./shared";
 
@@ -9,11 +10,14 @@ import { requireString, type HarnessSession } from "./shared";
 
 type AskArgs = { question: string; options: InputOption[]; allowText: boolean };
 
+/** What an option can be, beyond words: any type of work, a thread or a folder. */
+const ITEM_TYPES = new Set<string>([...ARTIFACT_TYPE_KEYS, "thread", "folder"]);
+
 export function askUserTool(): HarnessTool<AskArgs> {
   return {
     name: "ask_user",
     description:
-      "Ask a question the user explicitly requests, or one needed to proceed (which of two similar items, a missing choice that changes the result). Offer 2-4 short options when you can; the user may also type an answer. The run waits for the reply. Otherwise do not ask for anything you can find out or sensibly assume.",
+      "Ask a question the user explicitly requests, or one needed to proceed (which of two similar items, a missing choice that changes the result). Offer 2-4 short options when you can; the user may also type an answer. The run waits for the reply. Otherwise do not ask for anything you can find out or sensibly assume. When the choice is between things in Spectra (which board, document, task, thread or folder), give each option its item ({ type, id }) and its name as the label: it shows as that thing, with its icon.",
     parameters: {
       type: "object",
       properties: {
@@ -22,7 +26,16 @@ export function askUserTool(): HarnessTool<AskArgs> {
           type: "array",
           items: {
             type: "object",
-            properties: { label: { type: "string" }, description: { type: "string" } },
+            properties: {
+              label: { type: "string" },
+              description: { type: "string" },
+              item: {
+                type: "object",
+                description: `The Spectra item this option is. type: ${[...ITEM_TYPES].join(", ")}.`,
+                properties: { type: { type: "string" }, id: { type: "string" } },
+                required: ["type", "id"],
+              },
+            },
             required: ["label"],
           },
         },
@@ -42,12 +55,18 @@ export function askUserTool(): HarnessTool<AskArgs> {
           const value = option && typeof option === "object" ? (option as Record<string, unknown>) : {};
           const label = typeof value.label === "string" ? value.label.trim() : typeof option === "string" ? option.trim() : "";
           if (!label) throw new ToolInputError(`options[${index}].label is required.`);
+          const item = value.item && typeof value.item === "object" ? (value.item as Record<string, unknown>) : undefined;
+          const itemType = typeof item?.type === "string" ? item.type.trim() : "";
+          const itemId = typeof item?.id === "string" ? item.id.trim() : "";
+          if (item && (!ITEM_TYPES.has(itemType) || !itemId || itemId.length > 200))
+            throw new ToolInputError(`options[${index}].item needs a type (${[...ITEM_TYPES].join(", ")}) and an id.`);
           return {
             key: `option-${index + 1}`,
             label: label.slice(0, 160),
             ...(typeof value.description === "string" && value.description.trim()
               ? { description: value.description.trim().slice(0, 300) }
               : {}),
+            ...(item ? { item: { type: itemType, id: itemId } } : {}),
           };
         }),
         allowText: raw.allowText !== false || !options.length,
@@ -65,7 +84,8 @@ export function askUserTool(): HarnessTool<AskArgs> {
     }),
     answer: (args, answer) => {
       if (answer.kind !== "question") return { ok: false, content: "The user did not answer the question." };
-      const chosen = answer.choiceKey ? args.options.find((option) => option.key === answer.choiceKey)?.label : undefined;
+      const option = answer.choiceKey ? args.options.find((candidate) => candidate.key === answer.choiceKey) : undefined;
+      const chosen = option ? `${option.label}${option.item ? ` (${option.item.type} ${option.item.id})` : ""}` : undefined;
       const reply = answer.text?.trim() || chosen || answer.choiceLabel;
       return {
         ok: true,

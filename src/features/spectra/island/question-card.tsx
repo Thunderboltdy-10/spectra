@@ -8,7 +8,10 @@ import { SplitButton } from "@/components/ui/split-button";
 import { cn } from "@/lib/utils";
 import { InlineEmphasis } from "../components/inline-emphasis";
 import { readCommandAttachment } from "../components/command-attachments";
-import type { PendingQuestion, QuestionAnswer } from "./questions";
+import type { PendingQuestion, QuestionAnswer, QuestionOption } from "./questions";
+import { Folder } from "@/components/icons/glyph-icons";
+import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "../artifacts/types";
+import { presentWork } from "../artifacts/presentation";
 
 /*
  * A question or approval from Spectra (ISLAND.md, "Questions and
@@ -19,6 +22,61 @@ import type { PendingQuestion, QuestionAnswer } from "./questions";
  */
 
 const chip = buttonVariants({ variant: "secondary" });
+
+/** A choice is a pill: words alone, or a thing in Spectra with its type's mark on its tint. */
+const pill =
+  "inline-flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 text-caption text-[var(--text-primary)] outline-none transition-colors duration-[var(--motion-fast)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] disabled:opacity-45 aria-pressed:border-[var(--text-primary)] aria-pressed:bg-[var(--bg-hover)]";
+
+const WORK_TYPES = new Set<string>(ARTIFACT_TYPE_KEYS);
+
+function itemLook(type: string) {
+  if (type === "folder")
+    return { label: "Folder", icon: Folder, color: "var(--text-secondary)", soft: "var(--bg-secondary)" };
+  if (type === "thread") return presentWork("thread_reference");
+  return WORK_TYPES.has(type) ? presentWork(type as ArtifactTypeKey) : undefined;
+}
+
+function OptionPill({
+  option,
+  pressed,
+  busy,
+  disabled,
+  onClick,
+}: {
+  option: QuestionOption;
+  pressed?: boolean;
+  busy?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const look = option.item ? itemLook(option.item.type) : undefined;
+  const Glyph = look?.icon;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-pressed={pressed}
+      aria-label={look ? `${look.label}: ${option.label}` : undefined}
+      title={option.description ?? (look ? `${look.label}: ${option.label}` : undefined)}
+      data-question-item={option.item?.type}
+      onClick={onClick}
+      className={cn(pill, Glyph && "pl-1", busy && "bg-[var(--bg-hover)]")}
+    >
+      {Glyph ? (
+        <span
+          aria-hidden
+          className="flex size-6 shrink-0 items-center justify-center rounded-full"
+          style={{ background: look.soft, color: look.color }}
+        >
+          <Glyph className="size-3.5" />
+        </span>
+      ) : null}
+      <span className="min-w-0 truncate">
+        <InlineEmphasis text={option.label} />
+      </span>
+    </button>
+  );
+}
 
 const footerLink =
   "rounded-control underline-offset-2 outline-none hover:text-[var(--text-primary)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] disabled:opacity-45";
@@ -131,16 +189,12 @@ export const QuestionCard = forwardRef<
               {question.batch!.length > 1 ? <legend className="mb-1.5 text-caption text-[var(--text-secondary)]">{item.prompt}</legend> : null}
               <div className="flex flex-wrap gap-1.5">
                 {item.options.map((option) => (
-                  <button
+                  <OptionPill
                     key={option.key}
-                    type="button"
-                    aria-pressed={batch[item.id] === option.key}
-                    title={option.description}
+                    option={option}
+                    pressed={batch[item.id] === option.key}
                     onClick={() => setBatch((current) => ({ ...current, [item.id]: option.key }))}
-                    className={cn(chip, batch[item.id] === option.key && "border-[var(--text-primary)] bg-[var(--bg-hover)]")}
-                  >
-                    {option.label}
-                  </button>
+                  />
                 ))}
               </div>
             </fieldset>
@@ -186,16 +240,13 @@ export const QuestionCard = forwardRef<
           </button>
         ) : (
           question.options.map((option) => (
-            <button
+            <OptionPill
               key={option.key}
-              type="button"
+              option={option}
+              busy={busy === option.key}
               disabled={Boolean(busy)}
-              title={option.description}
               onClick={() => void send(option.key, { kind: "choice", key: option.key, label: option.label })}
-              className={cn(chip, busy === option.key && "bg-[var(--bg-hover)]")}
-            >
-              <InlineEmphasis text={option.label} />
-            </button>
+            />
           ))
         )}
         {question.file ? (

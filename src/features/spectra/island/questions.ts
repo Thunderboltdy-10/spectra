@@ -14,7 +14,8 @@ import { runTabCard, runTabSource } from "./run-tabs";
  * proposed changes). Each question knows how to send its own answer.
  */
 
-export type QuestionOption = { key: string; label: string; description?: string };
+/** `item`: the option is a thing in Spectra (a type of work, a thread, a folder), shown as that thing. */
+export type QuestionOption = { key: string; label: string; description?: string; item?: { type: string; id: string } };
 
 export type PendingQuestion = {
   key: string;
@@ -84,7 +85,7 @@ export function pendingQuestions(engine: SpectraRunEngine | null, tabs: readonly
       threadTitle: tab?.thread.title ?? (live.prompt.slice(0, 48) || "This conversation"),
       kind: input.kind,
       prompt: input.question,
-      options: (input.options ?? []).slice(0, 4).map((option) => ({ key: option.key, label: option.label, description: option.description })),
+      options: (input.options ?? []).slice(0, 4).map((option) => ({ key: option.key, label: option.label, description: option.description, item: option.item })),
       allowText: input.kind === "question" && (Boolean(input.allowText) || !input.options?.length),
       alwaysAllow: input.alwaysAllowLabel ? splitAlwaysAllow(input.alwaysAllowLabel) : undefined,
     });

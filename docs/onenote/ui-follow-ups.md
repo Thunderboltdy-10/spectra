@@ -37,11 +37,11 @@ Screenshot filenames refer to the local captures in `.spectra-local/onenote-priv
 - Objects made in Spectra turn from a knob above their top edge. Shift snaps to 15°, and square angles catch. OneNote keeps no rotation, so objects from OneNote show no knob.
 - When the AI writes out of view, the board frames the new work above the composer and its reply, using their measured height.
 - Local drafts can be deleted together. The draft in use stays.
+- Choices in the assistant's questions are pills. A choice that is a thing in Spectra (a board, document, task, thread or folder) shows that thing's type mark on its tint, and the answer tells the assistant exactly which item was meant.
 
 ## Still open
 
 | Where | Follow-up | Why | Screenshot |
 | --- | --- | --- | --- |
 | Native files and recordings | Design how attachments and recordings with available bytes are previewed and played in the board. | A native recording card opened the exact source page. Its export carried a reference without audio bytes, so the card needs **Open in OneNote** in that case. | `run15-audio-card-1920.png` |
-| Board composer in the side panel | Decide how opening another board and returning to this one should restore the corresponding thread. | The library and the open board share a composer. Its current target is hard to read while moving between them. | `continuation-ai-approval-1920.png` |
 | Physical pen | Compare pressure, stroke ends, palm rejection, and the pen eraser with OneNote on Windows pen hardware. | Windows reported no ready digitizer. Browser emulation verified the input and collaboration paths. | `run15-ai-pen-during-1920.png` |

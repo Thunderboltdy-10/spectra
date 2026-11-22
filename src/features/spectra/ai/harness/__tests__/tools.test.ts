@@ -239,6 +239,27 @@ describe("harness tools", () => {
     expect(resumed.state.messages.find((message) => message.role === "tool")).toMatchObject({ content: "The user answered: Unit 2" });
   });
 
+  it("offers Spectra items as choices and names the chosen item in the answer", async () => {
+    const { run, tools } = setup();
+    const model = scripted([
+      { text: "", toolCalls: [call("q1", "ask_user", { question: "Which board?", options: [
+        { label: "Forces", item: { type: "whiteboard", id: "board-1" } },
+        { label: "Energy", item: { type: "whiteboard", id: "board-2" } },
+      ] })] },
+      { text: "On Energy.", toolCalls: [] },
+    ]);
+    const paused = await run(model.caller);
+    expect(paused.status).toBe("paused");
+    if (paused.status !== "paused") return;
+    expect(paused.pending.options?.[1]).toMatchObject({ label: "Energy", item: { type: "whiteboard", id: "board-2" } });
+    const resumed = await runHarnessLoop(
+      paused.state,
+      { systemPrompt: "test", tools, callModel: model.caller, policy: () => "ask", runId: "run", signal: new AbortController().signal },
+      { kind: "question", choiceKey: "option-2" },
+    );
+    expect(resumed.state.messages.find((message) => message.role === "tool")).toMatchObject({ content: "The user answered: Energy (whiteboard board-2)" });
+  });
+
   it("creates a deck with its theme and notes and reads every slide back", async () => {
     const { tools, run, backend } = setup();
     const create = tools.find((tool) => tool.name === "create_artifact")!;

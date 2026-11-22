@@ -55,7 +55,13 @@ export const resultCardStreamViewSchema = z
 const affectedSchema = z.object({ type: z.string(), id: z.string() }).strict();
 
 export const harnessInputOptionSchema = z
-  .object({ key: z.string(), label: z.string(), description: z.string().optional() })
+  .object({
+    key: z.string(),
+    label: z.string(),
+    description: z.string().optional(),
+    /** The option is a thing in Spectra, shown as that thing. */
+    item: z.object({ type: z.string(), id: z.string() }).strict().optional(),
+  })
   .strict();
 
 /** A question or approval the run is waiting on, in plain words. */

@@ -57,7 +57,9 @@ export type ArtifactTouch = {
   region?: string;
 };
 
-export type InputOption = { key: string; label: string; description?: string };
+/** A choice that is a thing in Spectra: a work of some type, a thread or a folder. It shows as that thing. */
+export type InputOptionItem = { type: string; id: string };
+export type InputOption = { key: string; label: string; description?: string; item?: InputOptionItem };
 
 /** A durable pause: a question for the user or an approval. */
 export type PendingInput = {

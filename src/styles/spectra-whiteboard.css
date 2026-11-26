@@ -152,33 +152,10 @@
 }
 
 .board-view-node {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  gap: 6px;
-  overflow: hidden;
-  padding: 12px 14px;
-  border-style: solid;
-  box-shadow: 0 7px 19px rgba(34, 48, 41, 0.08);
-  line-height: 1.3;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  pointer-events: none;
 }
-
-.board-view-node[data-type="text"],
-.board-view-node[data-type="group"] {
-  box-shadow: none;
-  padding: 0;
-}
-
-.board-view-node[data-type="shape"] {
-  text-align: center;
-}
-
-.board-view-node[data-type="frame"] {
-  box-shadow: none;
-  border-style: dashed;
+.board-view-node :is(a, button) {
+  pointer-events: auto;
 }
 
 .board-view-frame-title,
@@ -187,6 +164,8 @@
 }
 
 .board-view-placeholder {
+  margin: auto;
+  padding: 8px;
   color: var(--text-tertiary);
   font-size: 14px;
   text-align: center;

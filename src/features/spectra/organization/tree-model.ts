@@ -320,9 +320,13 @@ export function sortRows(
  * workspaces", three options the board could not honour, which is how the same
  * control came to mean two different things in two places.
  */
-export function filterRows(rows: readonly TreeNode[], filter: TypeFilter) {
-  if (filter === "all") return [...rows];
-  return rows.filter((row) => typeKeyOf(row) === filter);
+/** The rows left once the hidden types are put out of sight, or the one type asked for. */
+export function filterRows(rows: readonly TreeNode[], hidden: readonly string[], only: TypeFilter = "all") {
+  if (!hidden.length && only === "all") return [...rows];
+  return rows.filter((row) => {
+    const type = typeKeyOf(row);
+    return only === "all" ? !hidden.includes(type) : type === only;
+  });
 }
 
 /**

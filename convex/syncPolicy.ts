@@ -1,10 +1,14 @@
+import { isSyncableNativeFormat } from "../shared/native-formats";
 import { v, type Infer } from "convex/values";
+import { internal } from "./_generated/api";
 import { mutation, query } from "./functions";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedActor, getOptionalAuthenticatedActor } from "./identityShared";
 import {
   addNewBridgeExclusionDefaults,
+  isUnchosenWriteback,
+  NEVER_WRITES_KEY,
   resolveEffectivePolicy,
   type EffectiveSyncPolicy,
   type ScopedSyncPolicy,
@@ -135,6 +139,17 @@ export async function computeEffectivePolicy(
     } = policy;
     policies.push({ ...values, excludeGlobs: hasNewExclusionDefaults ? values.excludeGlobs : addNewBridgeExclusionDefaults(values.excludeGlobs) });
   }
+  if (policies.some(isUnchosenWriteback)) {
+    const never = await ctx.db
+      .query("syncPolicyChanges")
+      .withIndex("by_account_key", (q) =>
+        q.eq("accountId", accountId).gte("idempotencyKey", NEVER_WRITES_KEY).lt("idempotencyKey", `${NEVER_WRITES_KEY}~`),
+      )
+      .first();
+    if (!never)
+      for (const policy of policies)
+        if (isUnchosenWriteback(policy)) Object.assign(policy, { preset: "both", contentDirection: "bidirectional" });
+  }
   return resolveEffectivePolicy(requested, policies);
 }
 
@@ -152,6 +167,10 @@ export async function assertPayloadWriteAllowed(
     mount: mountId ? String(mountId) : undefined,
     item: String(workId),
   });
+  // "Read, don't change" used to stop an Office file or a OneNote page from being read too.
+  if (policy.cloudContent === "metadata-only" && policy.preset === "linked" &&
+    isSyncableNativeFormat((await ctx.db.get(workId))?.nativeFormat))
+    return policy;
   if (policy.cloudContent !== "full")
     throw new Error(
       policy.cloudContent === "none"
@@ -161,12 +180,25 @@ export async function assertPayloadWriteAllowed(
   return policy;
 }
 
+/** The folder a work's file is in, so its own choice counts wherever the work is asked about. */
+async function workMount(ctx: QueryCtx, accountId: Id<"accounts">, itemId: string) {
+  const workId = ctx.db.normalizeId("spectraArtifacts", itemId);
+  if (!workId) return undefined;
+  const local = await ctx.db
+    .query("workReplicas")
+    .withIndex("by_work_kind_account", (q) => q.eq("workId", workId).eq("kind", "local").eq("accountId", accountId))
+    .filter((q) => q.neq(q.field("state"), "unavailable"))
+    .first();
+  return local?.mountId ? String(local.mountId) : undefined;
+}
+
 export const effective = query({
   args: { mountId: v.optional(v.string()), workspaceId: v.optional(v.string()), folderId: v.optional(v.string()), itemId: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const actor = await getOptionalAuthenticatedActor(ctx);
     if (!actor) return null;
-    return computeEffectivePolicy(ctx, actor.accountId, { account: String(actor.accountId), mount: args.mountId, workspace: args.workspaceId, folder: args.folderId, item: args.itemId });
+    const mountId = args.mountId ?? (args.itemId ? await workMount(ctx, actor.accountId, args.itemId) : undefined);
+    return computeEffectivePolicy(ctx, actor.accountId, { account: String(actor.accountId), mount: mountId, workspace: args.workspaceId, folder: args.folderId, item: args.itemId });
   },
 });
 
@@ -342,6 +374,13 @@ export const overrideAccount = mutation({
       ? (await ctx.db.patch(existing._id, { ...next, updatedAt: now }), existing._id)
       : await ctx.db.insert("syncPolicies", { accountId: actor.accountId, scopeKind: "account", scopeId, ...next, createdAt: now, updatedAt: now });
     const changeId = await ctx.db.insert("syncPolicyChanges", { accountId: actor.accountId, scopeKind: "account", scopeId, action: "override", before: policySnapshot(existing), after: policySnapshot(next), actorKind: args.actorKind === "ai" ? "ai" : "user", idempotencyKey: args.idempotencyKey, createdAt: now });
+    // What was edited while files were left alone reaches them now.
+    if (next.contentDirection === "bidirectional" && existing?.contentDirection !== "bidirectional") {
+      const devices = await ctx.db.query("bridgeDevices")
+        .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active"))
+        .take(10);
+      for (const device of devices) await ctx.scheduler.runAfter(0, internal.fileCatchUp.run, { deviceId: device._id });
+    }
     return { changed: true, policyId, changeId };
   },
 });

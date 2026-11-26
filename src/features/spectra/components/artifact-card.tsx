@@ -12,7 +12,7 @@ import { WorkingMark } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { ArtifactTypeKey } from "../artifacts/types";
 import { useArtifactAiActivity } from "../collaboration/artifact-ai-activity";
-import { presentWork } from "../artifacts/presentation";
+import { presentArtifact } from "../artifacts/presentation";
 export { workTypeMeta } from "../artifacts/presentation";
 import {
   CardTypeIcon,
@@ -98,7 +98,7 @@ export function ArtifactCard({
   onContextMenu?: (event: MouseEvent) => void;
   onBeginDrag?: (event: PointerEvent) => void;
 }) {
-  const meta = presentWork(artifact.blueprintKey, artifact.title);
+  const meta = presentArtifact(artifact);
   const Icon = meta.icon;
   const interactive = Boolean(onSelect);
   const metrics = Object.entries(artifact.metrics ?? {}).slice(

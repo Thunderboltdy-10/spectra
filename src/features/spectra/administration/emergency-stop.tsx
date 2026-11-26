@@ -87,7 +87,7 @@ export function EmergencyStop() {
                       onChange={(event) => setReason(event.target.value)}
                       autoFocus
                     />
-                    <Button variant="destructive" size="sm" disabled={busy === scope} onClick={() => void apply(scope, true)}>
+                    <Button variant="destructive" size="sm" disabled={busy === scope} onClick={() => apply(scope, true)}>
                       Stop {name === "AI" ? "AI" : "background work"} now
                     </Button>
                     <Button variant="ghost" size="sm" onClick={() => setConfirming(null)}>
@@ -97,7 +97,7 @@ export function EmergencyStop() {
                 ) : null}
               </div>
               {status === undefined ? null : isStopped ? (
-                <Button variant="primary" size="sm" disabled={busy === scope} onClick={() => void apply(scope, false)}>
+                <Button variant="primary" size="sm" disabled={busy === scope} onClick={() => apply(scope, false)}>
                   Resume
                 </Button>
               ) : confirming === scope ? null : (

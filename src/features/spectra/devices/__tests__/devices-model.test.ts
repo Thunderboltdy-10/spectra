@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEVICE_ONLINE_MS,
   devicesModel,
+  liveFolder,
   nativeWritesChoice,
   nativeWritesPlan,
   problemSentence,
@@ -10,7 +11,7 @@ import {
   type LocalBridge,
 } from "../devices-model";
 import type { StoredPermissionPreferences } from "../../settings/schema/ai-permissions";
-import { bridgeDownloadUrl, bridgePlatform, type BridgeStatus } from "../../bridge/client";
+import { bridgeDownloadUrl, bridgePlatform, type BridgeMount, type BridgeStatus } from "../../bridge/client";
 
 const NOW = 1_800_000_000_000;
 
@@ -93,7 +94,7 @@ describe("devices model", () => {
   it("lists live folders by friendly path and remembered ones as not connected", () => {
     const model = devicesModel({ local: connected(status({ mounts: [mount()] })), cloud, now: NOW });
     expect(model.thisComputer?.folders).toMatchObject([
-      { id: "grant_a", path: "Documents › Biology", label: "Up to date", actionable: true },
+      { id: "grant_a", path: "Documents › Biology", label: "Synced 4 files", actionable: true },
       { id: "grant_gone", path: "History", label: "Not connected", actionable: false },
     ]);
   });
@@ -199,5 +200,20 @@ describe("Bridge download", () => {
     expect(bridgeDownloadUrl("windows")).toMatch(/\/windows$/);
     expect(bridgeDownloadUrl("macos")).toMatch(/\/macos$/);
     expect(bridgeDownloadUrl("other")).toBeNull();
+  });
+
+  it("says done for what is done, and syncing only while files move", () => {
+    const read = (over: Partial<BridgeMount>) => {
+      const view = liveFolder(mount(over), false);
+      return `${view.tone}: ${view.label}`;
+    };
+    expect(read({ state: "active", synced: 12, total: 12 })).toBe("ok: Synced 12 files");
+    expect(read({ state: "syncing", synced: 12, total: 12 })).toBe("ok: Synced 12 files");
+    expect(read({ state: "syncing", synced: 3, total: 12 })).toBe("busy: Syncing");
+    expect(read({ state: "syncing", synced: 0, total: 12, lastSyncAt: NOW })).toBe("ok: Checking for changes");
+    expect(read({ state: "syncing", synced: 0, total: 12, lastSyncAt: null })).toBe("busy: Syncing");
+    expect(read({ state: "scanning", synced: 0, total: 0, lastSyncAt: NOW })).toBe("ok: Checking for changes");
+    expect(read({ state: "waiting", selectionKind: "onenote", detail: "OneNote is closed", synced: 1, total: 1 })).toBe("offline: OneNote is closed");
+    expect(read({ state: "waiting", synced: 1, total: 4 })).toBe("offline: Waiting to retry");
   });
 });

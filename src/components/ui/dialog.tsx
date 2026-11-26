@@ -1,5 +1,6 @@
 "use client";
 
+import { IslandMark } from "./island-marks";
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Icon } from "@/components/icons";
@@ -90,6 +91,7 @@ const DialogContent = React.forwardRef<
           {...props}
           {...focusReturn}
         >
+          <IslandMark kind={layer === "modal" ? "hidden" : "inert"} />
           <HostLayer layer={layer}>{children}</HostLayer>
           {hideCloseButton ? null : (
             <DialogPrimitive.Close

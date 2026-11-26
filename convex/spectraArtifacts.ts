@@ -1,3 +1,4 @@
+import { unedited } from "../shared/work-edit";
 import { action, query } from "./functions";
 import { makeFunctionReference } from "convex/server";
 import { artifactScopeDigest } from "./spectraArtifactWriteScope";
@@ -2172,6 +2173,8 @@ export const create = mutation({
      * the top of their Library would silently land in General instead.
      */
     parentNodeId: v.optional(v.union(v.id("orgNodes"), v.literal("root"))),
+    /** Filed in the same folder as this work, when no place is named. */
+    besideArtifactId: v.optional(v.id("spectraArtifacts")),
     /** Office import format (xlsx/docx/…) so lens open can hydrate without a title extension. */
     nativeFormat: v.optional(v.string()),
     /** Keep it on this computer's Bridge store rather than here. */
@@ -2265,6 +2268,9 @@ export const create = mutation({
       createdAt: now,
       updatedAt: now,
     });
+    const beside = args.besideArtifactId && !args.parentNodeId && !args.workspaceId
+      ? await findPrimaryNode(ctx, actor.accountId, "work", args.besideArtifactId)
+      : null;
     /* Every created work is placed. With no workspace named it lands in
        General, so the Library never has to invent an "unplaced" state (D31). */
     const placementNode = await placeSourceNode(ctx, {
@@ -2277,7 +2283,9 @@ export const create = mutation({
         ? { parentId: args.parentNodeId === "root" ? null : args.parentNodeId }
         : args.workspaceId
           ? { workspaceId: args.workspaceId }
-          : {},
+          : beside
+            ? { parentId: beside.parentId ?? null }
+            : {},
       placedByAccountId: actor.accountId,
       mayShare: true,
     });
@@ -3476,7 +3484,7 @@ export const settleStagedForRun = mutation({
             aiProgress: undefined,
             aiPreview: undefined,
             aiEffects: undefined,
-            updatedAt: now,
+            updatedAt: unedited(artifact.updatedAt),
           });
         }
         // pausePendingForApproval intentionally removes the visible creating
@@ -3618,7 +3626,7 @@ export const markAiState = mutation({
           artifact.aiRunId === args.runId ? undefined : artifact.aiPreview,
         // Failed attempts must not leave settling sweeps pulsing on cards.
         aiEffects: remainingEffects.length ? remainingEffects : undefined,
-        updatedAt: now,
+        updatedAt: unedited(artifact.updatedAt),
       });
     }
     return { artifactId: args.artifactId };
@@ -3628,8 +3636,7 @@ export const markAiState = mutation({
 export const dismissAiEdit = mutation({
   args: { artifactId: v.id("spectraArtifacts") },
   handler: async (ctx, args) => {
-    await requireArtifactCapability(ctx, args.artifactId, "modify");
-    const now = Date.now();
+    const { artifact } = await requireArtifactCapability(ctx, args.artifactId, "modify");
     await ctx.db.patch(args.artifactId, {
       aiState: undefined,
       aiRunId: undefined,
@@ -3638,7 +3645,7 @@ export const dismissAiEdit = mutation({
       aiProgress: undefined,
       aiPreview: undefined,
       aiEffects: undefined,
-      updatedAt: now,
+      updatedAt: unedited(artifact.updatedAt),
     });
     return { artifactId: args.artifactId, dismissed: true as const };
   },

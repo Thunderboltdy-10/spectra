@@ -1,3 +1,4 @@
+import { unedited } from "../shared/work-edit";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { v } from "convex/values";
 import * as Y from "yjs";
@@ -59,7 +60,7 @@ async function migrateLegacyTimetableState(
     liveStateVectorHash: undefined,
     syncState: "synchronized",
     lastSynchronizedAt: now,
-    updatedAt: now,
+    updatedAt: unedited(artifact.updatedAt),
   });
   return true;
 }

@@ -1,9 +1,13 @@
 "use client";
 
+import { GhostLines } from "@/components/ui/skeleton";
+import { Stepper } from "./artifact-embed-stepper";
 import dynamic from "next/dynamic";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight } from "@/components/icons/glyph-icons";
+import { CalendarDays } from "@/components/icons/glyph-icons";
 import type { SpectraArtifactEmbed } from "../data/api";
+import { codeAtPage, codePageLinked, embedSections, embedShown, sectionNoun, shownSections, type EmbedSection } from "../../../../shared/embed-sections";
+import { normalizeCodeContent } from "../code/model";
 import { LiveCodeRuntime } from "./live-code-runtime";
 import { PublishedCodeRuntime } from "./published-code-runtime";
 import { ViewOnlyCover } from "./view-only-cover";
@@ -27,6 +31,8 @@ import { useWorkPreview, type PreviewSource } from "../artifacts/use-work-previe
 
 /* The slide canvas brings the deck's editing parts with it, so a conversation
    loads it only when a deck's face is first shown. */
+const BoardView = dynamic(() => import("../whiteboard/board-view").then((module) => module.BoardView), { ssr: false });
+const DocumentReader = dynamic(() => import("./embed-document-face"), { ssr: false, loading: () => <GhostLines count={3} className="p-4" /> });
 const SlideCanvas = dynamic(
   () => import("./presentation-slide-canvas").then((module) => module.SlideCanvas),
   { ssr: false },
@@ -67,28 +73,6 @@ function textFrom(value: unknown, limit = 360): string {
   return value === undefined || value === null
     ? ""
     : String(value).slice(0, limit);
-}
-
-function firstDocumentImage(value: unknown, depth = 0): Record<string, unknown> | undefined {
-  if (depth > 12 || value === null || value === undefined) return undefined;
-  if (Array.isArray(value)) {
-    for (const child of value) {
-      const image = firstDocumentImage(child, depth + 1);
-      if (image) return image;
-    }
-    return undefined;
-  }
-  if (typeof value !== "object") return undefined;
-  const candidate = value as Record<string, unknown>;
-  const attrs = record(candidate.attrs);
-  if (candidate.kind === "image" && typeof candidate.assetId === "string") return candidate;
-  if (candidate.type === "image" && typeof attrs.assetId === "string")
-    return { ...attrs, altText: attrs.alt ?? "" };
-  for (const child of Object.values(candidate)) {
-    const image = firstDocumentImage(child, depth + 1);
-    if (image) return image;
-  }
-  return undefined;
 }
 
 export type WhiteboardPreviewNode = {
@@ -151,40 +135,46 @@ export function whiteboardPreviewNodes(
   });
 }
 
-/** Previous and next for a face that holds several things, with where the reader is. */
-function Stepper({
-  index,
-  count,
+/**
+ * A work's parts as this embed shows them: one at a time with a stepper, or
+ * the ones chosen one after another. A work with a single part is just itself.
+ */
+function Parts({
+  sections,
+  step,
   noun,
-  onStep,
-  disabled = false,
+  part,
 }: {
-  index: number;
-  count: number;
-  noun: "slide" | "card";
-  onStep: (next: number) => void;
-  disabled?: boolean;
+  sections: readonly EmbedSection[];
+  step: boolean;
+  noun: string;
+  /** `open` shows another part, where they are shown one at a time. */
+  part: (section: EmbedSection | undefined, open?: (id: string) => void) => ReactNode;
 }) {
-  if (count < 2) return null;
+  const [index, setIndex] = useState(0);
+  if (!sections.length) return <>{part(undefined)}</>;
+  if (step) {
+    const at = Math.min(index, sections.length - 1);
+    const section = sections[at]!;
+    return (
+      <div className="work-embed-stage">
+        <div key={section.id} className="work-embed-turn">
+          {part(section, (id) => {
+            const found = sections.findIndex((entry) => entry.id === id);
+            if (found >= 0) setIndex(found);
+          })}
+        </div>
+        <Stepper index={at} count={sections.length} noun={noun} name={section.name} onStep={setIndex} />
+      </div>
+    );
+  }
   return (
-    <div className="work-embed-stepper">
-      <button
-        type="button"
-        onClick={() => onStep(Math.max(0, index - 1))}
-        disabled={disabled || index === 0}
-        aria-label={`Previous ${noun}`}
-      >
-        <ChevronLeft className="size-4" />
-      </button>
-      <span aria-live="polite">{noun === "slide" ? `Slide ${index + 1} of ${count}` : `${index + 1} / ${count}`}</span>
-      <button
-        type="button"
-        onClick={() => onStep(Math.min(count - 1, index + 1))}
-        disabled={disabled || index >= count - 1}
-        aria-label={`Next ${noun}`}
-      >
-        <ChevronRight className="size-4" />
-      </button>
+    <div className="work-embed-parts" data-many={sections.length > 12 || undefined}>
+      {sections.map((section) => (
+        <div key={section.id} className="work-embed-part">
+          {part(section)}
+        </div>
+      ))}
     </div>
   );
 }
@@ -219,7 +209,7 @@ function DocumentReadFace({ work }: { work: PreviewSource }) {
   const heading = preview?.kind === "text" ? preview.heading : undefined;
   return (
     <div ref={ref} className="work-embed-document">
-      {preview === undefined ? <p className="work-embed-empty">Reading…</p> : null}
+      {preview === undefined ? <GhostLines count={3} className="py-2" /> : null}
       {preview !== undefined && !heading && !lines.length ? <p className="work-embed-empty">Nothing written yet</p> : null}
       {heading ? <h4>{heading}</h4> : null}
       {lines.map((line, index) => (
@@ -229,95 +219,58 @@ function DocumentReadFace({ work }: { work: PreviewSource }) {
   );
 }
 
-function DocumentFace({ content, compact, work }: { content: Record<string, unknown>; compact: boolean; work: PreviewSource }) {
-  const blocks = records(content.blocks).slice(0, compact ? 3 : 10);
-  const image = compact ? undefined : firstDocumentImage(content);
-  if (!blocks.length && !image) return <DocumentReadFace work={work} />;
+function DocumentFace({ content, compact, work, sectionId }: { content: Record<string, unknown>; compact: boolean; work: PreviewSource; sectionId?: string }) {
+  // Words kept outside its record and not read here: the opening the shelf knows.
+  if (!records(content.blocks).length && !content.tiptap) return <DocumentReadFace work={work} />;
   return (
     <div className="work-embed-document">
-      {blocks.map((block, index) =>
-        block.type === "heading" ? (
-          <h4 key={String(block.id ?? index)}>{textFrom(block.text ?? block.content)}</h4>
-        ) : (
-          <p key={String(block.id ?? index)}>{textFrom(block.text ?? block.content) || " "}</p>
-        ),
-      )}
-      {image ? (
-        <figure>
-          {/* The authenticated asset endpoint has no stable intrinsic dimensions; keep the bounded preview. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={`/api/spectra/assets/content?assetId=${encodeURIComponent(String(image.assetId))}`}
-            alt={textFrom(image.altText) || "Document image"}
-            loading="lazy"
-          />
-        </figure>
-      ) : null}
+      <DocumentReader content={content} sectionId={sectionId} compact={compact} />
     </div>
   );
 }
 
 /* Turning a card and stepping through the deck read the work; they never
    change it, so an embedded deck can always be studied where it sits. */
-function FlashcardFace({ content }: { content: Record<string, unknown> }) {
-  const cards = records(content.cards);
-  const [index, setIndex] = useState(0);
+function Flashcard({ card }: { card: Record<string, unknown> }) {
   const [revealed, setRevealed] = useState(false);
-  if (!cards.length) return <p className="work-embed-empty">No cards yet</p>;
-  const card = cards[Math.min(index, cards.length - 1)];
   return (
-    <div className="work-embed-stage">
-      <button
-        type="button"
-        onClick={() => setRevealed((value) => !value)}
-        className="work-embed-flashcard"
-        data-side={revealed ? "back" : "front"}
-        aria-label={revealed ? "Show the question" : "Show the answer"}
-      >
-        <span key={`${index}-${revealed}`} className="work-embed-turn">
-          <SpectraStoredText
-            value={textFrom(revealed ? card?.back : card?.front, 600)}
-            fallback="Empty card"
-            className="work-embed-card-words"
-          />
-          {revealed && card.explanation ? (
-            <small>
-              <SpectraStoredText value={textFrom(card.explanation, 600)} inline />
-            </small>
-          ) : null}
-        </span>
-      </button>
-      <Stepper
-        index={index}
-        count={cards.length}
-        noun="card"
-        onStep={(next) => {
-          setIndex(next);
-          setRevealed(false);
-        }}
-      />
-    </div>
+    <button
+      type="button"
+      onClick={() => setRevealed((value) => !value)}
+      className="work-embed-flashcard"
+      data-side={revealed ? "back" : "front"}
+      aria-label={revealed ? "Show the question" : "Show the answer"}
+    >
+      <span key={String(revealed)} className="work-embed-turn">
+        <SpectraStoredText
+          value={textFrom(revealed ? card.back : card.front, 600)}
+          fallback="Empty card"
+          className="work-embed-card-words"
+        />
+        {revealed && card.explanation ? (
+          <small>
+            <SpectraStoredText value={textFrom(card.explanation, 600)} inline />
+          </small>
+        ) : null}
+      </span>
+    </button>
   );
 }
 
 /** The deck's own slides, drawn by the same canvas the studio draws them with. */
-function SlidesFace({ content }: { content: Record<string, unknown> }) {
+function SlideFace({ content, slideId }: { content: Record<string, unknown>; slideId?: string }) {
   const deck = useMemo(() => normalizePresentationContent(content), [content]);
-  const [index, setIndex] = useState(0);
-  if (!deck.slides.length) return <p className="work-embed-empty">No slides yet</p>;
-  const slide = deck.slides[Math.min(index, deck.slides.length - 1)]!;
+  const at = slideId ? records(content.slides).findIndex((slide, index) => (slide.id ? slide.id === slideId : `slide${index}` === slideId)) : 0;
+  const slide = deck.slides.find((candidate) => candidate.id === slideId) ?? deck.slides[Math.max(0, at)];
+  if (!slide) return <p className="work-embed-empty">No slides yet</p>;
   return (
-    <div className="work-embed-stage">
-      <div key={slide.id} className="work-embed-slide work-embed-turn">
-        <SlideCanvas slide={slide} deck={deck} assets={[]} readOnly compact />
-      </div>
-      <Stepper index={index} count={deck.slides.length} noun="slide" onStep={setIndex} />
+    <div className="work-embed-slide">
+      <SlideCanvas slide={slide} deck={deck} assets={[]} readOnly compact />
     </div>
   );
 }
 
-function SheetFace({ content, compact }: { content: Record<string, unknown>; compact: boolean }) {
-  const sheet = records(content.sheets)[0];
+function SheetFace({ sheet, compact }: { sheet: Record<string, unknown> | undefined; compact: boolean }) {
   const entries = sheetCellEntries(sheet?.cells, compact ? 12 : 40);
   return (
     <div className="work-embed-sheet">
@@ -338,18 +291,10 @@ function SheetFace({ content, compact }: { content: Record<string, unknown>; com
   );
 }
 
-function BoardFace({ content, compact }: { content: Record<string, unknown>; compact: boolean }) {
-  const nodes = whiteboardPreviewNodes(content, compact ? 8 : 24);
-  return (
-    <div className="work-embed-board">
-      {nodes.map((node) => (
-        <span key={node.id} style={{ left: `${node.left}%`, top: `${node.top}%` }}>
-          {node.label}
-        </span>
-      ))}
-      {nodes.length === 0 ? <p className="work-embed-empty">The board is empty</p> : null}
-    </div>
-  );
+/** A part as its work's list holds it: by its own id, or by its place. */
+function partOf(list: unknown, prefix: string, section: EmbedSection | undefined) {
+  const parts = records(list);
+  return section ? parts.find((part, index) => (typeof part.id === "string" && part.id ? part.id : `${prefix}${index}`) === section.id) : parts[0];
 }
 
 function TimetableFace({ content, compact }: { content: Record<string, unknown>; compact: boolean }) {
@@ -393,64 +338,84 @@ function AgentFace({ content }: { content: Record<string, unknown> }) {
 }
 
 /** The usable face of one embedded work. */
-export function EmbedFace({ embed }: { embed: SpectraArtifactEmbed }) {
+export function EmbedFace({ embed, content: given }: { embed: SpectraArtifactEmbed; content?: Record<string, unknown> }) {
   const source = embed.source;
   const type = source?.blueprintKey;
+  const content = useMemo(() => given ?? record(source?.snapshot?.content), [given, source?.snapshot?.content]);
+  const all = useMemo(() => embedSections(type ?? "", content), [type, content]);
   if (!type || !source || !isArtifactTypeKey(type)) return null;
-  const content = record(source.snapshot?.content);
   const compact = embed.mode === "compact";
+  const shown = embedShown(embed.displayPreferences);
+  const { sections, step } = shownSections(all, shown);
+  const parts = (part: (section: EmbedSection | undefined, open?: (id: string) => void) => ReactNode) => (
+    <Parts sections={sections} step={step} noun={sectionNoun(type)} part={part} />
+  );
   switch (type) {
     case "document":
-      return (
+      return parts((section) => (
         <DocumentFace
           content={content}
           compact={compact}
+          sectionId={section?.id}
           work={{ _id: source.artifactId, blueprintKey: "document", updatedAt: source.updatedAt ?? 0 }}
         />
-      );
+      ));
     case "flashcard_deck":
-      return <FlashcardFace content={content} />;
+      if (!records(content.cards).length) return <p className="work-embed-empty">No cards yet</p>;
+      return parts((section) => <Flashcard card={record(partOf(content.cards, "c", section))} />);
     case "quiz":
-      return <ArtifactEmbedQuiz embed={embed} />;
+      return <ArtifactEmbedQuiz embed={embed} shown={sections.length ? sections.map((section) => section.id) : undefined} step={step || !sections.length} />;
     case "planner_task":
       return <TaskFace content={content} />;
     case "presentation":
-      return <SlidesFace content={content} />;
+      return parts((section) => <SlideFace content={content} slideId={section?.id} />);
     case "sheets":
-      return <SheetFace content={content} compact={compact} />;
+      return parts((section) => <SheetFace sheet={partOf(content.sheets, "sheet", section)} compact={compact} />);
     case "whiteboard":
-      return <BoardFace content={content} compact={compact} />;
+      return parts((section) => <BoardView content={content} pageId={section?.id} artifactId={source.artifactId} />);
     case "timetable":
       return <TimetableFace content={content} compact={compact} />;
     case "agent":
       return <AgentFace content={content} />;
-    case "code": {
-      const allowInteraction = embedCapabilityEnabled("code", embed.effectiveInteraction ?? embed.interaction, "runtime.interact");
-      const runtime = embed.runtimeBuild ? (
-        <PublishedCodeRuntime
-          title={source.title ?? "Interactive visualisation"}
-          build={embed.runtimeBuild}
-          embedId={embed.embedId}
-          compact={compact}
-          resources={embed.runtimeResources}
-          allowInteraction={allowInteraction}
-          chromeless
-        />
-      ) : (
-        <LiveCodeRuntime
-          artifactId={source.artifactId}
-          title={source.title ?? "Interactive visualisation"}
-          content={content}
-          compact={compact}
-          allowInteraction={allowInteraction}
-          resources={embed.runtimeResources}
-          chromeless
-        />
-      );
-      // Controls that look live but do nothing here say so, and point to where they work.
-      return allowInteraction ? runtime : <ViewOnlyCover workId={source.artifactId}>{runtime}</ViewOnlyCover>;
-    }
+    case "code":
+      return parts((section, open) => <CodeFace embed={embed} content={content} pageId={section?.id} onPage={open} />);
     default:
       return null;
   }
+}
+
+function CodeFace({ embed, content, pageId, onPage }: { embed: SpectraArtifactEmbed; content: Record<string, unknown>; pageId?: string; onPage?: (id: string) => void }) {
+  const source = embed.source!;
+  const allowInteraction = embedCapabilityEnabled("code", embed.effectiveInteraction ?? embed.interaction, "runtime.interact");
+  const page = useMemo(() => (pageId ? codeAtPage(normalizeCodeContent(content), pageId) : content), [content, pageId]);
+  const title = source.title ?? "Interactive visualisation";
+  // A released build runs one page; a chosen page runs from the project itself.
+  const runtime =
+    embed.runtimeBuild && !pageId ? (
+      <PublishedCodeRuntime
+        title={title}
+        build={embed.runtimeBuild}
+        embedId={embed.embedId}
+        compact={embed.mode === "compact"}
+        resources={embed.runtimeResources}
+        allowInteraction={allowInteraction}
+        chromeless
+      />
+    ) : (
+      <LiveCodeRuntime
+        artifactId={source.artifactId}
+        title={title}
+        content={page}
+        onLink={(href) => {
+          const linked = codePageLinked(content, pageId, href);
+          if (linked) onPage?.(linked);
+        }}
+        compact={embed.mode === "compact"}
+        allowInteraction={allowInteraction}
+        resources={embed.runtimeResources}
+        chromeless
+      />
+    );
+  // Controls that look live but do nothing here say so, and point to where they work.
+  return allowInteraction ? runtime : <ViewOnlyCover workId={source.artifactId}>{runtime}</ViewOnlyCover>;
 }

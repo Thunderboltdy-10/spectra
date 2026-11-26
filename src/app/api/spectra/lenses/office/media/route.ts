@@ -38,6 +38,18 @@ function relatedImagePart(
   return undefined;
 }
 
+/** The last decks opened, by hash: a deck asks for each of its pictures at once. */
+const opened = new Map<string, Promise<Presentation>>();
+function openOnce(hash: string, payload: Uint8Array) {
+  const known = opened.get(hash);
+  if (known) return known;
+  const deck = prepareBoundedArchiveBytes(payload, OFFICE_ARCHIVE_LIMITS).then((bytes) => Presentation.open(bytes));
+  opened.set(hash, deck);
+  deck.catch(() => opened.delete(hash));
+  while (opened.size > 3) opened.delete(opened.keys().next().value!);
+  return deck;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const input = requestSchema.parse({
@@ -54,9 +66,7 @@ export async function GET(request: NextRequest) {
     if (retained.truth.hash !== input.payloadHash)
       throw new Error("NATIVE_MEDIA_REVISION_STALE");
 
-    const deck = await Presentation.open(
-      await prepareBoundedArchiveBytes(retained.payload, OFFICE_ARCHIVE_LIMITS),
-    );
+    const deck = await openOnce(retained.truth.hash, retained.payload);
     const part = relatedImagePart(deck, input.partName);
     if (!part) throw new Error("NATIVE_MEDIA_PART_UNAVAILABLE");
     const bytes = await part.read();

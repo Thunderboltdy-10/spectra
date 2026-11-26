@@ -3,8 +3,9 @@
 import { ShelfSection } from "./shelf-fold";
 import type { WorkPicking } from "./library-note";
 import { FolderCards } from "./folder-cards";
-import { LibraryShelfSkeleton } from "./library-shelf";
+import { LibraryShelfSkeleton } from "./library-shelf-skeleton";
 import { groupByWhen } from "./shelf-model";
+import { useMovingFilesHere } from "./moving-files";
 import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
 import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
@@ -44,6 +45,7 @@ export function FolderShelf({
   // breadcrumb to file them there, as on the Library's home shelf.
   const moveInto = useShelfMoveInto();
   const gather = useShelfGather(({ nodeId, intoPlaceId }) => (intoPlaceId ? moveInto(nodeId, intoPlaceId) : undefined), !picking);
+  const arriving = useMovingFilesHere(folderId).length;
   const sharedCount = shared.reduce((sum, group) => sum + group.works.length, 0);
   const places = children.nodes.filter(isPlaceNode);
   const work = children.nodes.filter((node) => !isPlaceNode(node));
@@ -65,7 +67,7 @@ export function FolderShelf({
           </ShelfSection>
         ))}
         <SharedWorkGroups groups={shared} place={name} workspaceId={workspaceId} now={now} onOpen={onOpen} picking={picking} />
-        {work.length === 0 && children.status === "Exhausted" && !sharedCount ? (
+        {work.length === 0 && children.status === "Exhausted" && !sharedCount && !arriving ? (
           <div className="class-shelf-empty">
             <p>{places.length ? `No artifacts in ${name} itself yet; it is in the folders above.` : `Nothing in ${name} yet.`}</p>
             {onCreate ? (

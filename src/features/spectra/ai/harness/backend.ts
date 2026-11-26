@@ -7,7 +7,7 @@ import type { CommentRow } from "./comments";
 import type { EmbedRow } from "./embeds";
 import type { IncomingInvitation, SharingState } from "./sharing";
 import type { VersionRow } from "./versions";
-import type { ToolOutcome } from "./types";
+import type { HarnessContentPart, ToolOutcome } from "./types";
 
 /*
  * The harness talks to Spectra only through this port. The run runtime binds
@@ -25,6 +25,8 @@ export type ArtifactSnapshot = {
   canEdit: boolean;
   /** Why it cannot be edited when that is not sharing, finishing "*Title* ...". */
   readOnlyReason?: string;
+  /** What ManageBac holds about a school task: its brief with links, grade, feedback and what was handed in. */
+  schoolDetails?: string;
   /** "Biology / Unit 2", for listings. */
   location?: string;
   updatedAt?: number;
@@ -39,6 +41,8 @@ export type LibraryItem = {
   /** The artifact id for work items (what create/edit/read take). */
   artifactId?: string;
   location?: string;
+  /** A file Spectra keeps but doesn't author: its extension. */
+  format?: string;
   /** Existing storage metadata; does not imply a linked desktop file. */
   onComputer?: boolean;
   updatedAt?: number;
@@ -154,6 +158,8 @@ export interface HarnessBackend {
     },
     signal: AbortSignal,
   ): Promise<CommandResult | void>;
+  /** Builds a code artifact to see what is wrong with it; null when it does not run as a page. */
+  checkCode?(content: unknown): Promise<{ ok: boolean; problems: string[] } | null>;
   listLibrary(
     input: { query?: string; type?: string; folderId?: string; limit: number },
     signal: AbortSignal,
@@ -161,6 +167,10 @@ export interface HarnessBackend {
   /** Search by meaning and words across everything the user can open. */
   search(input: SearchRequest, signal: AbortSignal): Promise<SearchResponse>;
   readThread(input: ThreadReadRequest, signal: AbortSignal): Promise<string>;
+  /** A Library file Spectra doesn't author (a PDF, a picture), read from its bytes; null when it isn't one. */
+  readFile?(id: string, signal: AbortSignal): Promise<{ title: string; parts: HarnessContentPart[] } | { title: string; problem: string } | null>;
+  /** A file the user attached earlier in this conversation, opened again; null when there is no such file. */
+  readAttachment?(input: { file: string }, signal: AbortSignal): Promise<{ name: string; parts: HarnessContentPart[] } | { missing: string[] }>;
   webSearch(input: { query: string; deep?: boolean }, signal: AbortSignal): Promise<WebResult[]>;
   readCalendar(input: { from: number; to: number; title?: string }, signal: AbortSignal): Promise<string>;
   /** A work's comments, resolved ones too when asked; null when the user cannot open the work. */

@@ -9,6 +9,7 @@ import { fileViewKind } from "../files/file-kind";
 import { richContentAst, type RichBlock } from "../rich-content/ast";
 import { richContentToPlainText } from "../rich-content/serialize";
 import { readOfficeBytes } from "../files/office-preview-client";
+import { warmNativeWork } from "../bridge/open-native";
 import { useBusyArtifacts } from "../collaboration/artifact-ai-activity";
 
 /*
@@ -19,15 +20,16 @@ import { useBusyArtifacts } from "../collaboration/artifact-ai-activity";
  * once.
  */
 
-export type PreviewSource = { _id: string; blueprintKey: PresentedWorkType; updatedAt: number; title?: string };
+export type PreviewSource = { _id: string; blueprintKey: PresentedWorkType; updatedAt: number; title?: string; nativeFormat?: string; owned?: boolean };
 
 const cache = new Map<string, WorkPreview | null>();
 const lastFinished = new Map<string, WorkPreview | null>();
 const keyOf = (work: PreviewSource) => `${work._id}:${work.updatedAt}`;
 /** The files a card draws from their own bytes: a PDF's first page, a document's opening, a sheet's corner, a deck's slides. */
 function fileFace(work: PreviewSource) {
-  if (work.blueprintKey !== "resource" || !work.title) return null;
-  const kind = fileViewKind(undefined, work.title);
+  if (work.blueprintKey !== "resource") return null;
+  // An imported file's title may have lost its extension; its format hasn't.
+  const kind = fileViewKind(undefined, work.title ?? "") ?? (work.nativeFormat ? fileViewKind(undefined, `file.${work.nativeFormat}`) : null);
   return kind === "pdf" || kind === "document" || kind === "sheet" || kind === "slides" ? kind : null;
 }
 /** Other files are named by their kind, which needs no read. */
@@ -148,6 +150,42 @@ function release() {
   else reading -= 1;
 }
 
+const askedAgain = new Map<string, number>();
+const againListeners = new Set<(key: string) => void>();
+const ASK_AGAIN_MS = [15_000, 45_000, 120_000];
+
+/** Lets a file whose copy had not arrived be read again later, a few times. */
+function askAgain(work: PreviewSource) {
+  const key = keyOf(work);
+  const times = askedAgain.get(key) ?? 0;
+  if (times >= ASK_AGAIN_MS.length) return;
+  askedAgain.set(key, times + 1);
+  setTimeout(() => {
+    if (cache.get(key) !== null) return;
+    cache.delete(key);
+    for (const listener of againListeners) listener(key);
+  }, ASK_AGAIN_MS[times]);
+}
+
+/** Counts up when one of these works may be read again. */
+function useAskedAgain(keys: string) {
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    const listener = (key: string) => {
+      if (keys.split("|").includes(key)) setAgain((count) => count + 1);
+    };
+    againListeners.add(listener);
+    return () => void againListeners.delete(listener);
+  }, [keys]);
+  return again;
+}
+
+/** An unopened Office file or OneNote page is translated ahead of its first opening. */
+function warm(work: PreviewSource) {
+  if (work.blueprintKey !== "resource" || work.owned === false) return;
+  warmNativeWork(work._id, work.nativeFormat);
+}
+
 /** Read one work's preview into the cache, unless the reader stopped wanting it while it waited. */
 async function readPreview(work: PreviewSource, signal: AbortSignal) {
   await acquire();
@@ -155,13 +193,17 @@ async function readPreview(work: PreviewSource, signal: AbortSignal) {
     if (signal.aborted || cache.has(keyOf(work))) return;
     const kept = await keptFace(work);
     const preview = kept ?? (await previewFor(work, signal));
+    // A file found a moment ago has no kept copy yet: its card asks again.
+    if (!preview && fileFace(work)) askAgain(work);
     if (preview && !kept && !signal.aborted) void keepFace(work, preview);
     if (!signal.aborted) {
       cache.set(keyOf(work), preview);
       lastFinished.set(work._id, preview);
     }
   } catch {
-    if (!signal.aborted) cache.set(keyOf(work), null);
+    if (signal.aborted) return;
+    cache.set(keyOf(work), null);
+    if (fileFace(work)) askAgain(work);
   } finally {
     release();
   }
@@ -177,11 +219,13 @@ export function useWorkPreviews(works: readonly PreviewSource[] | null) {
   const [, setVersion] = useState(0);
   const busy = useBusyArtifacts(works?.map((work) => work._id) ?? []);
   const signature = works?.map(keyOf).join("|") ?? "";
+  const again = useAskedAgain(signature);
 
   useEffect(() => {
     if (!works) return;
     const controller = new AbortController();
     const missing = works.filter((work) => !busy.has(work._id) && readable(work) && !cache.has(keyOf(work)));
+    works.forEach(warm);
     for (const work of missing)
       void readPreview(work, controller.signal).finally(() => {
         if (!controller.signal.aborted) setVersion((version) => version + 1);
@@ -189,7 +233,7 @@ export function useWorkPreviews(works: readonly PreviewSource[] | null) {
     return () => controller.abort();
     // `signature` names exactly the works and versions in `works`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, busy]);
+  }, [signature, busy, again]);
 
   return (work: PreviewSource) => busy.has(work._id) ? lastFinished.get(work._id) : previewOf(work);
 }
@@ -199,15 +243,20 @@ export function useWorkPreview(work: PreviewSource, target: RefObject<Element | 
   const [, setVersion] = useState(0);
   const busy = useBusyArtifacts([work._id]).has(work._id);
   const key = keyOf(work);
+  const again = useAskedAgain(key);
 
   useEffect(() => {
     const element = target.current;
-    if (!element || busy || !readable(work) || cache.has(key)) return;
+    const unopened = work.blueprintKey === "resource" && Boolean(work.nativeFormat);
+    const unread = !busy && readable(work) && !cache.has(key);
+    if (!element || (!unread && !unopened)) return;
     const controller = new AbortController();
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         observer.disconnect();
+        warm(work);
+        if (!unread) return;
         void readPreview(work, controller.signal).finally(() => {
           if (!controller.signal.aborted) setVersion((version) => version + 1);
         });
@@ -221,7 +270,7 @@ export function useWorkPreview(work: PreviewSource, target: RefObject<Element | 
     };
     // `key` names the work and its version; `target` is a stable ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, busy]);
+  }, [key, busy, again]);
 
   return busy ? lastFinished.get(work._id) : previewOf(work);
 }

@@ -21,14 +21,14 @@ export type AuthHomeKind = "student" | "teacher" | "joining";
 
 type Move = { title: string; why: string; type: PresentedWorkType; action: string; done: string };
 type Item = { title: string; meta: string; ink: string; time?: string };
-type Story = { who: string; recapLabel?: string; threads: string[]; start: number; recap: string; moves: Move[]; week: Item[][] };
+type Story = { /** Nobody in particular until a name is typed: never somebody made up. */ who: string | null; recapLabel?: string; threads: string[]; start: number; recap: string; moves: Move[]; week: Item[][] };
 
 const MINUTE = 60_000;
 const INK = { history: "#b4532a", biology: "#2f8a5b", spanish: "#7a4bc2", english: "#2d6cc0", maths: "#c2417a" };
 
 const STORIES: Record<AuthHomeKind, Story> = {
   student: {
-    who: "Henry",
+    who: null,
     threads: ["Respiration quiz review", "Wels speech, value", "Spanish oral practice"],
     start: 7 * 60 + 20,
     recap: "You finished the yeast lab results and Spectra made you a quiz and cards for the Biology test.",
@@ -46,7 +46,7 @@ const STORIES: Record<AuthHomeKind, Story> = {
     ],
   },
   teacher: {
-    who: "Ms Gonzalez",
+    who: null,
     threads: ["IA criteria, source evaluation", "Tuesday lesson plan", "History HL feedback"],
     start: 14 * 60 + 40,
     recap: "Eighteen of twenty-two History IA drafts are in. Three students asked about evaluating the Wels speech.",
@@ -129,7 +129,6 @@ export function AuthHome({ kind }: { kind: AuthHomeKind }) {
   const typed = useTypedName();
   const base = STORIES[kind];
   const story = typed ? { ...base, who: typed.full } : base;
-  const greetingName = typed?.short ?? base.who;
   const [step, setStep] = useState(0);
   const [minute, setMinute] = useState(story.start);
 
@@ -154,13 +153,13 @@ export function AuthHome({ kind }: { kind: AuthHomeKind }) {
   const done = Math.max(0, Math.min(story.moves.length, kind === "joining" ? step - 5 : step));
   const arrived = kind === "joining" ? Math.min(5, step + 1) : 5;
   const hour = Math.floor(minute / 60);
-  const greeting = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}${kind === "joining" && !typed ? "" : `, ${greetingName}`}.`;
+  const greeting = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}${typed ? `, ${typed.short}` : ""}.`;
 
   return (
     <div className="auth-home" inert aria-hidden>
       <ShowcaseTime.Provider value={todayAt(minute)}>
         <Scaled width={1160} height={720} className="auth-home-window">
-          <AppWindow at="home" rail="full" who={story.who} threads={story.threads} label={`${story.who}'s Home`}>
+          <AppWindow at="home" rail="full" who={story.who} threads={story.threads} label={typed ? `${typed.full}'s Home` : "Spectra's Home"}>
           <div className="auth-home-page">
             <h2 className="page-greeting">{greeting}</h2>
             <section className="morning">

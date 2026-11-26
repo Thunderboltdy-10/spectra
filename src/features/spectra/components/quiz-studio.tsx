@@ -1,5 +1,7 @@
 "use client";
 
+import { distinctWords, SuggestionsProvider } from "@/components/ui/suggest-input";
+import { StudioNote } from "./studio-note";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
 import { readIdentity } from "../administration/identity";
 import { shortAnswerMatches } from "../../../../shared/quiz-answer-match";
@@ -467,6 +469,16 @@ export function QuizStudio({
   synchronizationReady?: boolean;
 }) {
   const [questions, setQuestions] = useState(() => quizQuestions(content));
+  /** What this quiz's questions already use, offered when filing another. */
+  const knownWords = useMemo(
+    () => ({
+      tag: distinctWords(questions.flatMap((question) => question.tags ?? [])),
+      standard: distinctWords(questions.flatMap((question) => question.standards ?? [])),
+      section: distinctWords(questions.map((question) => question.section)),
+      pool: distinctWords(questions.map((question) => question.poolId)),
+    }),
+    [questions],
+  );
   const [activeQuestionId, setActiveQuestionId] = useState(
     questions[0]?.id ?? "",
   );
@@ -1716,6 +1728,17 @@ export function QuizStudio({
           disabled: quizImporting,
           onSelect: () => quizImportRef.current?.click(),
         },
+        ...(published && !studentWords
+          ? [
+              {
+                id: "unpublish",
+                label: "Unpublish",
+                priority: "advanced" as const,
+                disabled: !synchronizationReady,
+                onSelect: unpublishQuiz,
+              },
+            ]
+          : []),
       ]
     : [
         {
@@ -1798,45 +1821,34 @@ export function QuizStudio({
             version they started on, and the next attempt must not snapshot
             questions nobody has re-validated. */}
         {canEditQuiz && !studentWords && !publishIssues.length ? (
-          <p
-            className="border-b border-[var(--border-subtle)] px-4 py-2 text-micro leading-5 text-[var(--text-secondary)]"
-            role="status"
-          >
-            {published ? (
-              <>
-                <strong className="font-semibold text-[var(--success)]">
-                  Published
-                </strong>
-                {publishedAt ? ` on ${formatShortDate(publishedAt)}.` : "."}{" "}
-                Only people you share it with can take it.
-                {" "}
+          published ? (
+            <StudioNote
+              artifactId={artifactId}
+              identity="quiz-published"
+              keep="device"
+              actions={
                 <button
                   type="button"
-                  className="underline underline-offset-2 disabled:opacity-50"
                   disabled={!synchronizationReady}
                   onClick={unpublishQuiz}
                   title="Stops new attempts; attempts already taken keep their own version"
                 >
                   Unpublish
                 </button>
-              </>
-            ) : publishedAt ? (
-              <>
-                <strong className="font-semibold text-[var(--warning)]">
-                  Edits are not published.
-                </strong>{" "}
-                New attempts are paused until you publish again. Attempts already
-                started keep their own version.
-              </>
-            ) : (
-              <>
-                <strong className="font-semibold text-[var(--text-primary)]">
-                  Draft.
-                </strong>{" "}
-                Nobody can attempt this quiz until you publish it.
-              </>
-            )}
-          </p>
+              }
+            >
+              <strong>Published</strong>
+              {publishedAt ? ` on ${formatShortDate(publishedAt)}.` : "."} Only people you share it with can take it.
+            </StudioNote>
+          ) : publishedAt ? (
+            <StudioNote artifactId={artifactId} identity="quiz-edited" keep="visit" tone="warning">
+              <strong>Edits are not published.</strong> New attempts wait until you publish again.
+            </StudioNote>
+          ) : (
+            <StudioNote artifactId={artifactId} identity="quiz-draft" keep="device">
+              <strong>Draft.</strong> Nobody can attempt this quiz until you publish it.
+            </StudioNote>
+          )
         ) : null}
         {quizImportReport || quizImportError || publishIssues.length ? (
           <div
@@ -2018,7 +2030,10 @@ export function QuizStudio({
               {practiceError ? (
                 <div className="flex items-start gap-2 rounded-card border border-[color-mix(in_oklab,var(--danger)_35%,var(--border-default))] bg-[color-mix(in_oklab,var(--danger)_5%,var(--bg-primary))] p-3 text-micro leading-5 text-[var(--danger)]">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{practiceError}</span>
+                  <span className="min-w-0 flex-1">{practiceError}</span>
+                  <button type="button" aria-label="Close" onClick={() => setPracticeError(undefined)}>
+                    <X className="size-3.5" aria-hidden />
+                  </button>
                 </div>
               ) : null}
               {submitted && !inspectAttempt ? (
@@ -2998,6 +3013,7 @@ export function QuizStudio({
               className="min-w-0 flex-1 overflow-auto pb-10"
             >
               {activeQuestion ? (
+                <SuggestionsProvider value={knownWords}>
                 <QuestionSheet
                   key={activeQuestion.id}
                   question={activeQuestion}
@@ -3045,6 +3061,7 @@ export function QuizStudio({
                     moveQuestion(activeQuestionIndex, toIndex)
                   }
                 />
+                </SuggestionsProvider>
               ) : null}
             </section>
           </div>

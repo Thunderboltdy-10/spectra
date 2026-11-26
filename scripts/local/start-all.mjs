@@ -12,7 +12,7 @@ const runtimeRoot = resolve(
   repositoryRoot,
   String(process.env.SPECTRA_LOCAL_ROOT ?? ".spectra-local").trim() || ".spectra-local",
 );
-const defaultBridgePort = 47615; // shared/bridge-port.ts
+const defaultBridgePort = 47625; // the development app, shared/bridge-port.ts
 const defaultTimeoutSeconds = 900;
 
 function parseArguments(argv) {
@@ -98,7 +98,7 @@ function printHelp() {
     `  --timeout-seconds <n>       Readiness timeout (default: 900)\n` +
     `  --bridge-data-dir <path>    Bridge journal directory\n` +
     `  --no-bridge                 Start only the local web stack\n` +
-    `  --build-bridge              Build the release Bridge (incremental) before starting it\n` +
+    `  --build-bridge              Build Spectra Dev, the development app (incremental), before starting it\n` +
     `  --help                      Show this help\n`);
 }
 
@@ -135,8 +135,9 @@ function chooseNode() {
 }
 
 /**
- * A release Bridge serves only the origins baked into it, so the local stack
- * builds its own copy, with this stack's origins, apart from production builds.
+ * The development app (bridge/bridge-core/src/edition.rs): its own name, port,
+ * data and keys, so it runs next to an installed Spectra. A release build serves
+ * only what is baked into it, so each stack builds its own copy.
  */
 const localBridgeTarget = resolve(repositoryRoot, "bridge", "target", "local");
 
@@ -276,7 +277,7 @@ function requireFileHandle(path, flags) {
 async function runBridgeBuild(baked) {
   const cargo = process.platform === "win32" ? "cargo.exe" : "cargo";
   await new Promise((resolveResult, reject) => {
-    const child = spawn(cargo, ["build", "--release", "-p", "spectra-bridge", "--manifest-path", resolve(repositoryRoot, "bridge", "Cargo.toml")], {
+    const child = spawn(cargo, ["build", "--release", "--features", "dev-app", "-p", "spectra-bridge", "--manifest-path", resolve(repositoryRoot, "bridge", "Cargo.toml")], {
       cwd: repositoryRoot,
       env: { ...process.env, ...baked, CARGO_TARGET_DIR: localBridgeTarget },
       stdio: "inherit",
@@ -372,7 +373,15 @@ async function main() {
   }
 
   const executable = bridgeExecutable();
-  const baked = { SPECTRA_CONVEX_URL: convexUrl, SPECTRA_ORIGINS: `${webOrigin},http://127.0.0.1:${ports.web}` };
+  const bridgeDataDir = options.bridgeDataDir
+    ? (isAbsolute(options.bridgeDataDir) ? options.bridgeDataDir : resolve(repositoryRoot, options.bridgeDataDir))
+    : resolve(instance.instanceRoot, "bridge");
+  const baked = {
+    SPECTRA_CONVEX_URL: convexUrl,
+    SPECTRA_ORIGINS: `${webOrigin},http://127.0.0.1:${ports.web}`,
+    // Opened from the Start menu later, it still keeps its data with this stack.
+    SPECTRA_BRIDGE_DATA_DIR: bridgeDataDir,
+  };
   const bakedFor = existsSync(bridgeBakedStamp()) ? readFileSync(bridgeBakedStamp(), "utf8") : "";
   // With --build-bridge cargo always runs: it is incremental, so a current
   // Bridge costs seconds and one behind its sources is never started stale.
@@ -380,14 +389,11 @@ async function main() {
     if (!options.buildBridge) {
       throw new Error(`The local Bridge at ${executable} is missing or was built for another stack. Run this launcher with --build-bridge.`);
     }
-    process.stdout.write("Building the release Bridge for this stack's origins...\n");
+    process.stdout.write("Building Spectra Dev, the development app, for this stack...\n");
     await runBridgeBuild(baked);
     writeFileSync(bridgeBakedStamp(), JSON.stringify(baked));
   }
 
-  const bridgeDataDir = options.bridgeDataDir
-    ? (isAbsolute(options.bridgeDataDir) ? options.bridgeDataDir : resolve(repositoryRoot, options.bridgeDataDir))
-    : resolve(instance.instanceRoot, "bridge");
   await mkdir(bridgeDataDir, { recursive: true });
   const bridgeEnvironment = {
     ...process.env,

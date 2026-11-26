@@ -5,17 +5,22 @@
  * Objects pair by native key, strokes by their own key, so a stroke drawn in
  * OneNote joins the drawing it touches and a stroke erased there leaves the
  * drawing it was in. Things Spectra wrote come back from OneNote with new
- * ids: they are recognised by what they are (same text or same place for a
- * note, same shape and place for a stroke) and keep their Spectra node.
+ * ids, and OneNote can give its own things new ones: they are recognised by
+ * what they are (a note by its words or place, a stroke by its shape, wherever
+ * either side has moved it to) and keep their Spectra node. An object both
+ * sides hold is never added a second time.
  *
- * Nobody is asked to choose: a note's words both sides changed keep both
- * edits (by line, then by word); otherwise a field both sides changed keeps
- * Spectra's value, which the next change set writes back to OneNote.
+ * Only what a side changed since the base counts as its edit, so a stale copy
+ * never undoes the other side's work. Nobody is asked to choose: a note's
+ * words both sides changed keep both edits; where both moved or resized the
+ * same thing, the later one stands; words written in a note the other side
+ * deleted bring the note back.
  */
 import { boundsOf, inkContent, inkNodeFrame, inkScale, packInto, strokeToBoard, type InkPoints, type InkStroke } from "../../whiteboard/ink";
 import { normalizeWhiteboardContent, whiteboardNodeText, type WhiteboardNode } from "../../whiteboard/model";
 import { ONENOTE_SOURCE } from "./hash";
 import type { OnenoteBoard } from "./board";
+import { isPlainInk, matchInk, type InkShape } from "./ink-identity";
 import { mergeText } from "./text-merge";
 
 type Node = WhiteboardNode;
@@ -36,11 +41,14 @@ function byKey(nodes: Node[]) {
 type MergeFields = Omit<Node, "id">;
 const FIELDS: Array<keyof MergeFields> = ["type", "pageId", "layerId", "x", "y", "width", "height", "rotation", "zIndex", "content", "style", "parentId", "frameId", "semanticLabel", "locked", "hidden"];
 
+/** Where a thing is and how big: both sides moving it leaves one place, the later one. */
+const PLACE = new Set<keyof MergeFields>(["pageId", "x", "y", "width", "height"]);
+
 function plain(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function mergeNode(ancestor: Node, ours: Node, theirs: Node): { node: Node; theirsApplied: boolean } {
+function mergeNode(ancestor: Node, ours: Node, theirs: Node, theirsLater: () => boolean): { node: Node; theirsApplied: boolean } {
   const node = { ...ours } as Record<string, unknown>;
   let theirsApplied = false;
   for (const field of FIELDS) {
@@ -82,6 +90,9 @@ function mergeNode(ancestor: Node, ours: Node, theirs: Node): { node: Node; thei
         theirsApplied = true;
       }
       node.content = merged;
+    } else if (PLACE.has(field) && ours.type === theirs.type && theirsLater()) {
+      node[field] = t;
+      theirsApplied = true;
     }
   }
   // A picture's bytes are OneNote's alone (Spectra writes only where it sits),
@@ -114,6 +125,29 @@ const PICTURE_KEYS = ["nativeBlob", "nativeUnavailable", "printoutLines"] as con
 /** The words OneNote read in a printout, and where it sits in its note: OneNote's alone. */
 const PRINTOUT_KEYS = ["printoutLines", "printoutFrame"] as const;
 
+/**
+ * An object Spectra wrote, as OneNote has it now that it has a name there:
+ * Spectra's own, with the move or the words it was given in OneNote.
+ */
+function adoptNode(ancestor: Node, ours: Node, theirs: Node, theirsLater: () => boolean): { node: Node; theirsApplied: boolean } {
+  let node = ours;
+  let theirsApplied = false;
+  const away = (a: Node, b: Node) => a.pageId !== b.pageId || Math.abs(a.x - b.x) >= 4 || Math.abs(a.y - b.y) >= 4;
+  if (away(theirs, ancestor) && away(theirs, ours) && (!away(ours, ancestor) || theirsLater())) {
+    node = { ...node, pageId: theirs.pageId, x: theirs.x, y: theirs.y };
+    theirsApplied = true;
+  }
+  const was = whiteboardNodeText(ancestor), is = whiteboardNodeText(theirs);
+  if (normalText(is) !== normalText(was) && plain(ours.content) && typeof ours.content.text === "string" && ours.type !== "card") {
+    const text = mergeText(was, ours.content.text, is);
+    if (text !== ours.content.text) {
+      node = { ...node, content: { ...ours.content, text } };
+      theirsApplied = true;
+    }
+  }
+  return { node, theirsApplied };
+}
+
 // ---- ink ----
 
 type PlacedStroke = { key: string; stroke: InkStroke; nodeId: string; pageId: string; points: InkPoints };
@@ -136,12 +170,13 @@ function placedStrokes(nodes: Node[]) {
   return out;
 }
 
-/** The same stroke, wherever it is: same look and the same box to a point and a half. */
-function strokeSignature(a: PlacedStroke, b: PlacedStroke) {
-  if (a.pageId !== b.pageId || a.stroke.tool !== b.stroke.tool || a.stroke.color !== b.stroke.color) return false;
+/** In the same place, as far as a round trip through OneNote keeps it. */
+function inPlace(a: PlacedStroke, b: PlacedStroke) {
   const ba = boundsOf(a.points), bb = boundsOf(b.points);
-  return Math.abs(ba.x - bb.x) < 2 && Math.abs(ba.y - bb.y) < 2 && Math.abs(ba.width - bb.width) < 2 && Math.abs(ba.height - bb.height) < 2;
+  return a.pageId === b.pageId && Math.abs(ba.x - bb.x) < 2 && Math.abs(ba.y - bb.y) < 2 && Math.abs(ba.width - bb.width) < 2 && Math.abs(ba.height - bb.height) < 2;
 }
+
+const shapeOf = (placed: PlacedStroke): InkShape => ({ pageId: placed.pageId, tool: placed.stroke.tool, color: placed.stroke.color.toLowerCase(), points: placed.points });
 
 function sameStroke(a: PlacedStroke, b: PlacedStroke) {
   const first = a.points, second = b.points;
@@ -169,11 +204,42 @@ function repack(node: Node, strokes: PlacedStroke[]): Node | undefined {
 }
 
 /** `owed`: OneNote still holds objects Spectra removed before OneNote had
- *  named them, so the board must write once more to remove them there too. */
-export type BoardMerge = { content: OnenoteBoard; theirsChanged: string[]; owed: boolean };
+ *  named them, so the board must write once more to remove them there too.
+ *  `clashes`: things both sides moved, where `later` decides. */
+export type BoardMerge = { content: OnenoteBoard; theirsChanged: string[]; owed: boolean; clashes: number };
 
-export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: OnenoteBoard, readback = false): BoardMerge {
-  let ancestor = normalizeWhiteboardContent(ancestorValue ?? theirs) as OnenoteBoard;
+export type MergeOptions = {
+  /** Which side touched an object last, when both did: by Spectra node and native key. */
+  later?: (nodeId: string, nativeKey: string) => "ours" | "theirs";
+  /** Handwriting OneNote keeps inside its notes, where the board shows no strokes. */
+  textInk?: readonly InkShape[];
+};
+
+/** How alike two notes' words are, 0 to 1. */
+function alike(a: string, b: string) {
+  const one = a.split(" ").filter(Boolean), other = b.split(" ").filter(Boolean);
+  if (Math.min(one.length, other.length) < 3) return 0;
+  const left = new Map<string, number>();
+  for (const word of one) left.set(word, (left.get(word) ?? 0) + 1);
+  let shared = 0;
+  for (const word of other) {
+    const count = left.get(word) ?? 0;
+    if (count) {
+      shared += 1;
+      left.set(word, count - 1);
+    }
+  }
+  return (2 * shared) / (one.length + other.length);
+}
+
+export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: OnenoteBoard, readback = false, options: MergeOptions = {}): BoardMerge {
+  let clashes = 0;
+  const theirsLater = (nodeId: string, key: string) => {
+    clashes += 1;
+    return options.later?.(nodeId, key) === "theirs";
+  };
+  // With no base, nothing counts as removed by either side.
+  let ancestor = ancestorValue == null ? { ...theirs, pages: [], layers: [], nodes: [] } : normalizeWhiteboardContent(ancestorValue) as OnenoteBoard;
   let ours = normalizeWhiteboardContent(oursValue) as OnenoteBoard;
   const theirsChanged = new Set<string>();
 
@@ -218,31 +284,65 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
   ];
   const pageIds = new Set(pages.map((page) => page.id));
 
-  // Objects.
+  // Objects. First, which of OneNote's unknown ones are things already here:
+  // written from Spectra and not yet named, or given a new name by OneNote.
   const A = byKey(ancestor.nodes), O = byKey(ours.nodes), T = byKey(theirs.nodes);
-  const adopted = new Map<string, string>(); // ours key → theirs key
-  const claimed = new Set<string>();
-  // Spectra wrote it, then removed it before OneNote's copy was taken in:
-  // that copy is the object Spectra removed, not something new from OneNote.
-  const written = readback ? [...A.values()].filter((node) => !native(node)) : [];
-  const sameObject = (candidate: Node, node: Node, text: string) => {
-    if (candidate.pageId !== node.pageId) return false;
-    const near = Math.abs(candidate.x - node.x) < 4 && Math.abs(candidate.y - node.y) < 4;
-    if (node.type === "image") return candidate.type === "image" && near;
-    return TEXT_TYPES.has(candidate.type) && (near || (text.length > 0 && normalText(whiteboardNodeText(candidate)) === text));
-  };
-  for (const [theirKey, node] of T) {
-    if (A.has(theirKey) || O.has(theirKey)) continue;
-    const text = normalText(whiteboardNodeText(node));
-    const match = written.findIndex((candidate) => sameObject(candidate, node, text));
-    if (match >= 0) {
-      const [before] = written.splice(match, 1);
-      adopted.set(nodeKey(before!), theirKey);
-      claimed.add(theirKey);
+  const adopted = new Set<string>(); // native keys Spectra's objects have just been given
+  let owed = false;
+  const lostKeys = new Set([...A.keys(), ...O.keys()].filter((key) => !T.has(key)));
+  const fresh = [...T].filter(([key]) => !A.has(key) && !O.has(key));
+  if (fresh.length && lostKeys.size) {
+    const options: Array<{ mine: string; theirs: string; score: number }> = [];
+    for (const mine of lostKeys) {
+      const written = A.get(mine);
+      const node = written ?? O.get(mine)!;
+      if (node.locked && native(node)) continue;
+      const text = normalText(whiteboardNodeText(node));
+      for (const [key, candidate] of fresh) {
+        if (candidate.pageId !== node.pageId) continue;
+        const away = Math.hypot(candidate.x - node.x, candidate.y - node.y);
+        const near = Math.abs(candidate.x - node.x) < 4 && Math.abs(candidate.y - node.y) < 4;
+        if (node.type === "image" || candidate.type === "image") {
+          if (node.type !== candidate.type) continue;
+          const blob = (value: Node) => (plain(value.content) ? value.content.nativeBlob : undefined);
+          const samePicture = blob(node) !== undefined && blob(node) === blob(candidate);
+          const sameSize = Math.abs(candidate.width - node.width) < 2 && Math.abs(candidate.height - node.height) < 2;
+          if (samePicture || (near && (written || sameSize))) options.push({ mine, theirs: key, score: (samePicture ? 0 : 1e5) + away });
+          continue;
+        }
+        if (!TEXT_TYPES.has(node.type) || !TEXT_TYPES.has(candidate.type)) continue;
+        const words = normalText(whiteboardNodeText(candidate));
+        if (text && words === text) options.push({ mine, theirs: key, score: away });
+        // Never seen in OneNote before: only the very same words are the same note.
+        else if (written && near) options.push({ mine, theirs: key, score: 1e5 + away });
+        else if (written && alike(words, text) >= 0.6) options.push({ mine, theirs: key, score: 2e5 + away });
+      }
+    }
+    options.sort((a, b) => a.score - b.score);
+    const taken = new Set<string>();
+    const renamed = new Map<string, string>(); // key here → native key
+    for (const option of options) {
+      if (renamed.has(option.mine) || taken.has(option.theirs)) continue;
+      renamed.set(option.mine, option.theirs);
+      taken.add(option.theirs);
+    }
+    if (renamed.size) {
+      const rename = (node: Node): Node => {
+        const key = node.type === "drawing" ? undefined : renamed.get(nodeKey(node));
+        return key ? { ...node, provenance: { ...T.get(key)!.provenance } } as Node : node;
+      };
+      for (const [mine, key] of renamed) {
+        if (mine.startsWith("i:")) adopted.add(key);
+        if (!O.has(mine)) owed = true;
+      }
+      ancestor = { ...ancestor, nodes: ancestor.nodes.map(rename) };
+      ours = { ...ours, nodes: ours.nodes.map(rename) };
+      for (const [map, board] of [[A, ancestor], [O, ours]] as const) {
+        map.clear();
+        for (const [key, node] of byKey(board.nodes)) map.set(key, node);
+      }
     }
   }
-  const oursKeys = new Set(ours.nodes.map(nodeKey));
-  let owed = [...adopted.keys()].some((key) => !oursKeys.has(key));
   const nodes: Node[] = [];
   const seen = new Set<string>();
   for (const node of ours.nodes) {
@@ -250,51 +350,73 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
     const key = nodeKey(node);
     seen.add(key);
     if (!pageIds.has(node.pageId)) continue;
-    const adoptedKey = adopted.get(key);
-    if (adoptedKey) {
-      const source = T.get(adoptedKey)!;
-      nodes.push({ ...node, provenance: { ...source.provenance } });
-      seen.add(adoptedKey);
-      continue;
-    }
     const before = A.get(key), now = T.get(key);
-    if (!native(node)) {
+    const nativeId = native(node);
+    if (!nativeId) {
       nodes.push(node);
       continue;
     }
     if (!now) {
-      // Gone from OneNote. Kept only if it was never there (not yet written).
+      // Gone from OneNote. Kept if it was never there (not yet written), or
+      // if its words were changed here meanwhile: then it goes back as new.
       if (!before) nodes.push(node);
-      else theirsChanged.add(node.id);
+      else if (!node.locked && normalText(whiteboardNodeText(node)) && normalText(whiteboardNodeText(node)) !== normalText(whiteboardNodeText(before))) {
+        const { provenance: _gone, ...rest } = node;
+        nodes.push(rest as Node);
+      } else theirsChanged.add(node.id);
       continue;
     }
-    if (!before) {
-      nodes.push(node);
+    if (adopted.has(key)) {
+      // OneNote lays text out its own way, so only a real move or new words count as its edit.
+      const merged = before ? adoptNode(before, node, now, () => theirsLater(node.id, nativeId)) : { node, theirsApplied: false };
+      if (merged.theirsApplied) theirsChanged.add(node.id);
+      nodes.push(merged.node);
       continue;
     }
-    const merged = mergeNode(before, node, now);
+    // With no base to tell who changed it, OneNote's is taken unless Spectra's is known to be later.
+    const base = before ?? (options.later?.(node.id, nativeId) === "ours" ? now : node);
+    const merged = mergeNode(base, node, now, () => theirsLater(node.id, nativeId));
     if (merged.theirsApplied) theirsChanged.add(node.id);
     nodes.push(merged.node);
   }
   for (const [key, node] of T) {
-    if (seen.has(key) || claimed.has(key) || A.has(key)) continue;
-    if (!pageIds.has(node.pageId)) continue;
+    if (seen.has(key) || !pageIds.has(node.pageId)) continue;
+    const before = A.get(key);
+    // Removed in Spectra, unless new words were written in it in OneNote meanwhile.
+    if (before && (adopted.has(key) || !TEXT_TYPES.has(node.type) || normalText(whiteboardNodeText(node)) === normalText(whiteboardNodeText(before)))) continue;
     nodes.push(node);
     theirsChanged.add(node.id);
   }
 
   // Ink, stroke by stroke.
   const SA = placedStrokes(ancestor.nodes), SO = placedStrokes(ours.nodes), ST = placedStrokes(theirs.nodes);
-  const strokeAdopted = new Map<string, PlacedStroke>(); // ours key → theirs stroke
-  const strokeClaimed = new Set<string>();
-  const unnamed = readback ? [...SA.values()].filter((placed) => !placed.stroke.n) : [];
-  for (const [key, placed] of ST) {
-    if (SA.has(key) || SO.has(key)) continue;
-    const index = unnamed.findIndex((candidate) => strokeSignature(candidate, placed));
-    if (index >= 0) {
-      strokeAdopted.set(unnamed[index]!.key, placed);
-      strokeClaimed.add(key);
-      unnamed.splice(index, 1);
+  const named = new Set<string>(); // strokes given their native key just now
+  const renamed = new Set<string>(); // those, and strokes whose key changed
+  const unknown = [...ST.values()].filter((placed) => !SA.has(placed.key) && !SO.has(placed.key));
+  const missing = [...new Set([...SA.keys(), ...SO.keys()])].filter((key) => !ST.has(key))
+    .map((key) => ({ key, written: SA.has(key), ...shapeOf(SA.get(key) ?? SO.get(key)!) }));
+  if (missing.length) {
+    const matched = matchInk(missing, unknown.map((placed) => ({ placed, ...shapeOf(placed) })),
+      // A dot or a line Spectra is not known to have written has to be in the very same place.
+      (mine, distance) => mine.written || distance < 2 || !isPlainInk(mine.points));
+    for (const [mine, { placed }] of matched) {
+      if (mine.key.startsWith("s:")) named.add(placed.key);
+      if (!SO.has(mine.key)) owed = true;
+      for (const map of [SA, SO]) {
+        const stroke = map.get(mine.key);
+        if (!stroke) continue;
+        map.delete(mine.key);
+        map.set(placed.key, { ...stroke, key: placed.key, stroke: { ...stroke.stroke, n: placed.stroke.n } });
+        renamed.add(placed.key);
+      }
+    }
+    // Handwriting OneNote has taken into one of its notes is there already.
+    const inText = matchInk(missing.filter((mine) => !matched.has(mine) && mine.key.startsWith("s:") && !isPlainInk(mine.points)), options.textInk ?? []);
+    for (const mine of inText.keys()) {
+      const stroke = SO.get(mine.key);
+      if (stroke) theirsChanged.add(stroke.nodeId);
+      SA.delete(mine.key);
+      SO.delete(mine.key);
     }
   }
   const keep = new Map<string, PlacedStroke[]>(); // node id → strokes
@@ -303,32 +425,47 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
     if (strokes) strokes.push(placed);
     else keep.set(nodeId, [placed]);
   };
-  owed ||= [...strokeAdopted.keys()].some((key) => !SO.has(key));
+  const moved = new Map<string, { stays: number; went: Array<{ placed: PlacedStroke; theirNode: string }> }>(); // by Spectra drawing
   for (const [key, placed] of SO) {
-    const adoptedStroke = strokeAdopted.get(key);
-    if (adoptedStroke) {
-      add(placed.nodeId, { ...placed, key: adoptedStroke.key, stroke: { ...placed.stroke, n: adoptedStroke.stroke.n } });
-      continue;
-    }
+    const drawing = moved.get(placed.nodeId) ?? { stays: 0, went: [] };
+    moved.set(placed.nodeId, drawing);
+    const stay = () => {
+      drawing.stays += 1;
+      add(placed.nodeId, placed);
+    };
     const before = SA.get(key), now = ST.get(key);
     if (!placed.stroke.n) {
-      add(placed.nodeId, placed);
+      stay();
       continue;
     }
     if (!now) {
-      if (!before) add(placed.nodeId, placed);
+      if (!before) stay();
       else theirsChanged.add(placed.nodeId);
       continue;
     }
-    if (before && !sameStroke(now, before) && sameStroke(placed, before)) {
-      add(placed.nodeId, { ...now, nodeId: placed.nodeId, stroke: { ...now.stroke, id: placed.stroke.id } });
+    const still = (a: PlacedStroke, b: PlacedStroke) => (named.has(key) ? inPlace(a, b) : sameStroke(a, b));
+    const theirsWins = before
+      ? !still(now, before) && (still(placed, before) || (!still(now, placed) && theirsLater(placed.nodeId, placed.stroke.n)))
+      // No base to tell who moved it: OneNote's, unless Spectra's is known to be later.
+      : !still(now, placed) && options.later?.(placed.nodeId, placed.stroke.n) !== "ours";
+    if (theirsWins) {
+      drawing.went.push({ placed: { ...now, nodeId: placed.nodeId, stroke: { ...now.stroke, id: placed.stroke.id } }, theirNode: now.nodeId });
       theirsChanged.add(placed.nodeId);
-    } else add(placed.nodeId, placed);
+    } else stay();
+  }
+  for (const [nodeId, { stays, went }] of moved) {
+    for (const { placed, theirNode } of went) {
+      const from = SO.get(placed.key)!;
+      const a = boundsOf(from.points), b = boundsOf(placed.points);
+      // Part of a drawing taken somewhere else is a drawing of its own there.
+      const leaves = stays > 0 && Math.hypot(a.x - b.x, a.y - b.y) > 48;
+      add(leaves ? theirNode : nodeId, placed);
+    }
   }
   const oursDrawings = new Map(ours.nodes.filter((node) => node.type === "drawing").map((node) => [node.id, node]));
   const theirDrawings = new Map(theirs.nodes.filter((node) => node.type === "drawing").map((node) => [node.id, node]));
   for (const [key, placed] of ST) {
-    if (SO.has(key) || SA.has(key) || strokeClaimed.has(key)) continue;
+    if (SO.has(key) || SA.has(key)) continue;
     // New in OneNote: into the drawing OneNote's grouping puts it in, when
     // Spectra has that drawing; else a drawing of its own.
     add(placed.nodeId, placed);
@@ -337,9 +474,18 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
   for (const [nodeId, strokes] of keep) {
     const base = oursDrawings.get(nodeId) ?? theirDrawings.get(nodeId);
     if (!base || !pageIds.has(base.pageId)) continue;
-    const untouched = oursDrawings.has(nodeId) && strokes.every((placed) => SO.get(placed.key)?.nodeId === nodeId && SO.get(placed.key)?.stroke === placed.stroke) &&
-      inkContent(oursDrawings.get(nodeId)!.content).strokes.length === strokes.length;
-    const node = untouched ? oursDrawings.get(nodeId) : repack(base, strokes);
+    const mine = oursDrawings.get(nodeId);
+    const drawn = mine ? inkContent(mine.content) : undefined;
+    if (mine && drawn && drawn.strokes.length === strokes.length && strokes.every((placed) => placed.nodeId === nodeId && SO.get(placed.key) === placed)) {
+      // Nothing moved: at most the strokes got their names. The frame and the
+      // points are left as they are, since more may be being drawn right now.
+      const names = new Map(strokes.map((placed) => [placed.stroke.id, placed.stroke.n]));
+      nodes.push(strokes.some((placed) => renamed.has(placed.key))
+        ? { ...mine, content: { ...(mine.content as object), strokes: drawn.strokes.map((stroke) => (names.get(stroke.id) ? { ...stroke, n: names.get(stroke.id) } : stroke)) } }
+        : mine);
+      continue;
+    }
+    const node = repack(base, strokes);
     if (node) nodes.push(node);
   }
 
@@ -360,5 +506,5 @@ export function mergeBoards(ancestorValue: unknown, oursValue: unknown, theirs: 
     zOrder: ours.zOrder,
     viewport: pageIds.has(ours.viewport.pageId) ? ours.viewport : { ...ours.viewport, pageId: pages[0]?.id ?? ours.viewport.pageId },
   }) as OnenoteBoard;
-  return { content, theirsChanged: [...theirsChanged], owed };
+  return { content, theirsChanged: [...theirsChanged], owed, clashes };
 }

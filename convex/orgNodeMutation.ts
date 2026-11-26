@@ -25,6 +25,7 @@ import {
 } from "./spectraRunProjection";
 import { deleteArtifactSummary, upsertArtifactSummary } from "./orgTreeShared";
 import { enqueueNativeOutbox } from "./nativeOutbox";
+import { isSyncableNativeFormat } from "../shared/native-formats";
 import { syncAnalyticsRun } from "./analyticsReadModels";
 import {
   plannerReminderSourceChanged,
@@ -223,16 +224,14 @@ triggers.register("spectraArtifacts", async (ctx, change) => {
   } else {
     await deleteArtifactSummary({ db: ctx.innerDb }, change.id);
   }
-  // Spectra's copy of a Word, Excel or PowerPoint file changed: the file on
-  // the student's computer follows even when no studio tab is open.
+  // Spectra's copy of a Word, Excel or PowerPoint file or a OneNote page
+  // changed: the computer's copy follows even when no studio tab is open.
   if (
     change.newDoc &&
     change.oldDoc &&
     change.newDoc.status !== "deleted" &&
     change.newDoc.contentHash !== change.oldDoc.contentHash &&
-    (change.newDoc.nativeFormat === "docx" ||
-      change.newDoc.nativeFormat === "xlsx" ||
-      change.newDoc.nativeFormat === "pptx")
+    isSyncableNativeFormat(change.newDoc.nativeFormat)
   )
     await enqueueNativeOutbox(
       { db: ctx.innerDb, scheduler: ctx.scheduler },

@@ -1,3 +1,4 @@
+import { embedShowProperties, parseEmbedShow, type EmbedShowArgs } from "./embed-show";
 import { BENCH_LIMITS } from "../../../agents/foundry/bench";
 import { formatAgentBench } from "../agent-bench";
 import { approveCompiledSkills } from "../agent-compilation";
@@ -53,7 +54,7 @@ function readEmbedsTool(session: HarnessSession): HarnessTool<EmbedsArgs> {
   return {
     name: "read_embeds",
     description:
-      "Read the live embeds (references to other artifacts) inside an artifact: each embed's id, the artifact it shows, where it sits, its size, whether it follows the live artifact or a pinned version, and whether its source is still available. Use it before manage_embed.",
+      "Read the live embeds (other artifacts shown) inside an artifact: each embed's id, the artifact it shows, where it sits, its size, which of its parts it shows, whether it follows the live artifact or a pinned version, and whether its source is still available. Use it before manage_embed.",
     parameters: { type: "object", properties: { artifactId: { type: "string" } }, required: ["artifactId"], additionalProperties: false },
     effect: "read",
     label: (args) => `Reading what ${titled(session, args.artifactId, "your artifact")} embeds`,
@@ -278,10 +279,11 @@ const RELEASE_LABELS: Record<ReleaseArgs["action"], [string, string]> = {
 
 type PublishArgs = { artifactId: string; action: "publish" | "unpublish" };
 
-const EMBED_ACTIONS = ["resize", "follow_live", "pin", "recheck", "remove"] as const;
-type EmbedArgs = { artifactId: string; embedId: string; action: (typeof EMBED_ACTIONS)[number]; mode?: "compact" | "expanded"; versionId?: string };
+const EMBED_ACTIONS = ["resize", "show", "follow_live", "pin", "recheck", "remove"] as const;
+type EmbedArgs = { artifactId: string; embedId: string; action: (typeof EMBED_ACTIONS)[number]; mode?: "compact" | "expanded"; versionId?: string } & EmbedShowArgs;
 const EMBED_LABELS: Record<EmbedArgs["action"], [string, string]> = {
   resize: ["Resizing an embed", "Resized an embed"],
+  show: ["Choosing what an embed shows", "Chose what an embed shows"],
   follow_live: ["Making an embed follow the live artifact", "Made an embed follow the live artifact"],
   pin: ["Pinning an embed to a version", "Pinned an embed to a version"],
   recheck: ["Checking an embed again", "Checked an embed again"],
@@ -532,7 +534,7 @@ export function workTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "manage_embed",
       description:
-        "Change a live embed inside an artifact (embedId from read_embeds): resize {mode: compact|expanded}; follow_live makes it show the source as it is now; pin {versionId} keeps it on one saved version of the source (ids from read_versions on the source artifact); recheck tries again to show a pinned embed whose source was deleted; remove takes it out of the artifact (the source artifact is untouched). To move an embed, move its block with edit_artifact. To add one, use insert_reference.",
+        "Change a live embed inside an artifact (embedId from read_embeds): resize {mode: compact|expanded}; show {show: one|all} or {sections} chooses which of the artifact's parts it shows; follow_live makes it show the source as it is now; pin {versionId} keeps it on one saved version of the source (ids from read_versions on the source artifact); recheck tries again to show a pinned embed whose source was deleted; remove takes it out of the artifact (the source artifact is untouched). To move an embed, move its block with edit_artifact. To add one, use insert_reference.",
       parameters: {
         type: "object",
         properties: {
@@ -541,6 +543,7 @@ export function workTools(session: HarnessSession): AnyHarnessTool[] {
           action: { type: "string", enum: [...EMBED_ACTIONS] },
           mode: { type: "string", enum: ["compact", "expanded"] },
           versionId: { type: "string" },
+          ...embedShowProperties,
         },
         required: ["artifactId", "embedId", "action"],
         additionalProperties: false,
@@ -560,6 +563,11 @@ export function workTools(session: HarnessSession): AnyHarnessTool[] {
           const versionId = optionalString(raw, "versionId", 200);
           if (!versionId) throw new ToolInputError("pin needs versionId, a saved version of the embedded artifact (read_versions on that artifact lists them).");
           parsed.versionId = versionId;
+        }
+        if (action === "show") {
+          const shown = parseEmbedShow(raw);
+          if (!shown.show && !shown.sections) throw new ToolInputError("show needs show (one or all) or sections.");
+          Object.assign(parsed, shown);
         }
         return parsed;
       },

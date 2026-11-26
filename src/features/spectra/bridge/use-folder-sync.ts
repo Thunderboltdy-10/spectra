@@ -31,12 +31,21 @@ export function useFolderSync() {
       const outcome = await runLocalDeviceAction({ action: "add_folder" });
       if (outcome.status === "failed") return void toast.error(outcome.message);
       if (outcome.status !== "completed") return;
-      const grantId = (outcome.data as { grantId?: string | null } | undefined)?.grantId;
-      if (targetNodeId && grantId) void placeWhenSynced(convex, [{ grantId, relativePath: "" }], targetNodeId);
+      const chosen = outcome.data as { grantId: string; relativePath?: string; already?: boolean } | undefined;
+      // An older Bridge names the larger folder it is in, not the one chosen.
+      if (chosen?.already && chosen.relativePath === undefined)
+        return void toast(outcome.message, {
+          description: targetNodeId ? "Right-click it in your Library and choose Also show in, to have it here as well." : undefined,
+        });
+      if (targetNodeId && chosen) void placeWhenSynced(convex, [{ grantId: chosen.grantId, relativePath: chosen.relativePath ?? "" }], targetNodeId);
       toast.success(
         targetNodeId
-          ? "The folder is syncing and will appear here."
-          : "The folder is syncing. Its files appear in your Library as they arrive.",
+          ? chosen?.already
+            ? "That folder already syncs. It will appear here too."
+            : "The folder is syncing and will appear here."
+          : chosen?.already
+            ? outcome.message
+            : "The folder is syncing. Its files appear in your Library as they arrive.",
       );
     },
     [connected, convex, router],

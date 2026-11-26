@@ -680,6 +680,15 @@ function withCellAlignment(rowIndex, columnIndex, content, alignments) {
   );
 }
 
+function visualNode(block, nativeAttrs) {
+  const visual = record(record(block.attrs).visual);
+  if (typeof visual.html !== "string" || !visual.html) return null;
+  return {
+    type: "visual",
+    attrs: { ...nativeAttrs, title: typeof visual.title === "string" ? visual.title : String(block.text ?? ""), html: visual.html },
+  };
+}
+
 export function docxRichBlockToJson(value, binding) {
   const block = record(value);
   if (
@@ -696,6 +705,8 @@ export function docxRichBlockToJson(value, binding) {
     ...(nativeReadOnly ? { nativeReadOnly: true } : {}),
   };
 
+  const visual = visualNode(block, nativeAttrs);
+  if (visual) return visual;
   if (block.type === "equation") {
     const equation = Array.isArray(block.inlineContent)
       ? block.inlineContent.find((item) => item?.kind === "equation")
@@ -1482,6 +1493,14 @@ export function documentBlocksFromJson(json) {
         text,
         attrs: { language: node.attrs?.language ?? undefined },
       };
+    // A visual drawn into the page: its words elsewhere are its name.
+    if (node?.type === "visual")
+      return {
+        id,
+        type: "paragraph",
+        text: String(node.attrs?.title ?? "") || "Visual",
+        attrs: { visual: { title: String(node.attrs?.title ?? ""), html: String(node.attrs?.html ?? "") } },
+      };
     if (node?.type === "spectraReference")
       return {
         id,
@@ -1558,11 +1577,11 @@ function coveredBlockIds(node) {
 }
 
 function containsCanonicalReference(node) {
-  return node?.type === "spectraReference" || (node?.content ?? []).some(containsCanonicalReference);
+  return node?.type === "spectraReference" || node?.type === "visual" || (node?.content ?? []).some(containsCanonicalReference);
 }
 
 function retainCanonicalReference(node, block) {
-  if (node.type === "spectraReference" || !block) return node;
+  if (node.type === "spectraReference" || node.type === "visual" || !block) return node;
   // A block mirror cannot describe where an atom belongs inside a list,
   // callout or table cell. Keep an unchanged canonical subtree, and reject a
   // mirror-only rewrite that would otherwise flatten its nested references.

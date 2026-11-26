@@ -1,9 +1,9 @@
 "use client";
 
+import { ClassTilesSkeleton } from "./school-skeletons";
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { LoadingRows } from "@/components/ui/page-state";
 import { fetchMyClassCandidates, type ClassShelfCandidate } from "../components/class-shelf-picker";
 import { selectSpectraManageBacClasses } from "../data/api";
 import { classIdentity } from "../../../../shared/class-identity";
@@ -49,7 +49,7 @@ export function ClassChoice({ onNotice }: { onNotice: (message: string) => void 
   }, [book, candidates]);
 
   if (failed) return null;
-  if (!candidates) return <LoadingRows label="Loading your classes" count={2} />;
+  if (!candidates) return <ClassTilesSkeleton count={4} />;
   if (!candidates.classes.length) return null;
 
   const saved = new Set(candidates.classes.filter((entry) => entry.selected).map((entry) => entry.recordId));
@@ -103,7 +103,7 @@ export function ClassChoice({ onNotice }: { onNotice: (message: string) => void 
             <Button size="sm" variant="ghost" disabled={saving} onClick={() => setChosen(saved)}>
               Undo
             </Button>
-            <Button size="sm" variant="primary" disabled={saving || typeof candidates.revision !== "number"} onClick={() => void save()}>
+            <Button size="sm" variant="primary" disabled={saving || typeof candidates.revision !== "number"} onClick={() => save()}>
               {saving ? "Saving" : "Save classes"}
             </Button>
           </div>

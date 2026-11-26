@@ -1,8 +1,10 @@
 "use client";
 
+import { pageShownAgain } from "@/components/layout/scroll-memory";
 import { cn } from "@/lib/utils";
-import { distinctHubTabs, hubTabsWithoutWorkspace, workSetLabel, type WorkspaceHubTab } from "./hub-tabs";
-import { takeFullViewRequest } from "../components/full-view-origin";
+import { distinctHubTabs, hubTabsWithoutWorkspace, stackWithoutTab, workSetLabel, type WorkspaceHubTab } from "./hub-tabs";
+import { EditorSkeleton } from "../components/editor-skeleton";
+import { fullViewRequested, takeFullViewRequest } from "../components/full-view-origin";
 import { subscribeShellWorkAvailability } from "../components/use-work-availability";
 import { retireShellArtifactLocation } from "./shell-location";
 
@@ -34,8 +36,9 @@ import { useSpectraContext } from "../hooks/use-spectra-context";
 import {
   createDefaultArtifactPayload,
 } from "../components/artifact-blueprint-sheet";
-import { workTypeMeta } from "../components/artifact-card";
+import { presentArtifact } from "../artifacts/presentation";
 import {
+  CreationPanel,
   StudioSplitPlaceholder,
   StudioTabRail,
   useArtifactStudioState,
@@ -79,7 +82,7 @@ import {
 import { LibraryOrganizer } from "../organization/library-organizer";
 import { WORKSPACE_INKS, workspaceInk } from "../organization/node-identity";
 import { WorkspaceComposer, type WorkspaceDraft } from "../organization/workspace-composer";
-import { LibraryShelfSkeleton } from "../organization/library-shelf";
+import { LibraryShelfSkeleton } from "../organization/library-shelf-skeleton";
 import { LoadingRows } from "@/components/ui/page-state";
 import {
   useLiveOrgIdentities,
@@ -165,7 +168,7 @@ import {
   spectraShellHref,
   workspaceIdFromSpectraPath,
 } from "./shell-location";
-import { beginCreation } from "../life/use-life";
+import { beginCreation, usePendingCreation } from "../life/use-life";
 import { expectLanding, type WorkRegion } from "../anchors/open-anchor";
 import { useShareInvitations } from "./use-share-invitations";
 import { downloadDocumentBlob } from "../components/artifact-studio-file-utils";
@@ -190,6 +193,8 @@ type ShellNavEntry = {
   workspaceId?: string;
   artifactId?: string;
   nodeId?: string | null;
+  /** This step opened the tab, so stepping back off it closes it. */
+  opened?: true;
 };
 type WorkspaceEntry = {
   item: SpectraWorkspaceItem;
@@ -546,7 +551,7 @@ function Inspector({
   }
 
   if (selectedArtifact) {
-    const meta = workTypeMeta[selectedArtifact.blueprintKey];
+    const meta = presentArtifact(selectedArtifact);
     const Icon = meta.icon;
     const links = linkedArtifacts(selectedArtifact, artifacts);
     const selectedPlacements = artifactPlacements(selectedArtifact);
@@ -792,7 +797,7 @@ function InspectorSection({
 }
 
 function InspectorObject({ artifact }: { artifact: SpectraArtifact }) {
-  const meta = workTypeMeta[artifact.blueprintKey];
+  const meta = presentArtifact(artifact);
   const Icon = meta.icon;
   return (
     <div className="flex items-center gap-3 rounded-control border border-[var(--border-default)] bg-[var(--bg-elevated)] p-2.5">
@@ -948,6 +953,9 @@ export function SpectraShell({
   const [navCursor, setNavCursor] = useState(-1);
   const navStackRef = useRef<ShellNavEntry[]>([]);
   const restoringNavRef = useRef(false);
+  /** The folder each page in the top rail was left in; a tab over it says nothing about it. */
+  const hubFoldersRef = useRef(new Map<string, string | null>());
+  const poppedRef = useRef(false);
   /** The deep-linked work this shell has already acted on, opened or reported. */
   const openedDeepLinkRef = useRef<string | null>(null);
   const previousRequestedArtifactIdRef = useRef<string | undefined>(
@@ -1331,6 +1339,19 @@ export function SpectraShell({
     setHubTabsRestored(true);
   }, []);
   useEffect(() => {
+    if (requestedNodeId && activeHubTabId) hubFoldersRef.current.set(activeHubTabId, requestedNodeId);
+  }, [activeHubTabId, requestedNodeId]);
+  useEffect(() => {
+    const popped = () => {
+      poppedRef.current = true;
+      const { pathname, search } = window.location;
+      if (activeHubTabId && !artifactIdFromSpectraLocation(pathname, search))
+        hubFoldersRef.current.set(activeHubTabId, new URLSearchParams(search).get("nodeId"));
+    };
+    window.addEventListener("popstate", popped);
+    return () => window.removeEventListener("popstate", popped);
+  }, [activeHubTabId]);
+  useEffect(() => {
     if (!hubTabsRestored || navStackRef.current.length > 0) return;
     const seed: ShellNavEntry = {
       kind: "hub",
@@ -1528,6 +1549,20 @@ export function SpectraShell({
     "spectra.shared.artifactStudio",
     readyStudioArtifacts,
   );
+  /* Arriving at a work in its full view: its frame stands from the start,
+     not the Library with the work over it a moment later. */
+  const [entering, setEntering] = useState(true);
+  const [fullOpening, setFullOpening] = useState<string | null>(null);
+  const studioShown = studio.mode !== "closed";
+  useEffect(() => {
+    if (!entering) return;
+    if (studioShown || !requestedArtifactId) return setEntering(false);
+    const patience = window.setTimeout(() => setEntering(false), 8_000);
+    return () => window.clearTimeout(patience);
+  }, [entering, requestedArtifactId, studioShown]);
+  const arrivingFull = entering && !studioShown && Boolean(requestedArtifactId) &&
+    (fullOpening === requestedArtifactId || fullViewRequested(requestedArtifactId!) ||
+      openObjects.some((row) => row.type === "artifact" && row.id === requestedArtifactId && row.presentation === "tab"));
   const chatBrowserArtifactId = studio.activeArtifactId ?? requestedArtifactId;
   const chatBrowserScope = chatBrowserArtifactId ? "artifact" : selectedWorkspaceId ? "workspace" : "library";
   const applicationCommandDispatcher = useMemo(
@@ -1618,9 +1653,13 @@ export function SpectraShell({
   const threadStepsAside = studio.mode === "tab" && studioPaneRoom > 0 && workbenchRowWidth > 0 &&
     workbenchRowWidth < workbenchReserve + SIDE_PANEL_FLOOR_PX;
 
+  // A work being made takes the panel's place before it opens there.
+  const creatingType = usePendingCreation();
+  const creatingBeside = creatingType !== null && !studio.isOpen;
+  const studioBeside = creatingBeside || (studio.mode === "split" && Boolean(studio.activeArtifact));
   const workbenchPanes = useMemo<WorkbenchPaneSpec[]>(() => {
     const panes: WorkbenchPaneSpec[] = [];
-    if (studio.mode === "split" && studio.activeArtifact)
+    if (studioBeside)
       panes.push({
         id: "studio",
         floor: studioPaneFloor + studioPaneRoom,
@@ -1650,8 +1689,7 @@ export function SpectraShell({
       });
     return panes;
   }, [
-    studio.mode,
-    studio.activeArtifact,
+    studioBeside,
     studioPaneFloor,
     studioPaneRoom,
     liveThread,
@@ -1714,6 +1752,14 @@ export function SpectraShell({
     };
   }, [sidebarRailed]);
 
+  // Out of a tab, the page under it is drawn again where it was left.
+  const inTab = studio.mode === "tab";
+  const wasInTab = useRef(inTab);
+  useEffect(() => {
+    if (wasInTab.current && !inTab) pageShownAgain();
+    wasInTab.current = inTab;
+  }, [inTab]);
+
   /* Actual panel widths come from one allocation pass over the intents —
      never from panels measuring each other. */
   const paneWidths = useMemo(
@@ -1750,7 +1796,7 @@ export function SpectraShell({
   );
   // The island centres on what is left of the stage (ISLAND.md, "Placement").
   const studioBesideWidth =
-    studio.mode === "split" && studio.activeArtifact && !paneOverlay.studio ? (paneWidths.studio ?? studioPanelWidth) : 0;
+    studioBeside && !paneOverlay.studio ? (paneWidths.studio ?? studioPanelWidth) : 0;
   useEffect(() => {
     if (!studioBesideWidth) return;
     const root = document.documentElement;
@@ -2625,13 +2671,15 @@ export function SpectraShell({
   ]);
 
   useEffect(() => {
-    function onOpenArtifact({ workId: artifactId, region }: { workId: string; region?: WorkRegion }) {
+    function onOpenArtifact({ workId: artifactId, region, surface }: { workId: string; region?: WorkRegion; surface?: "full" | "panel" | "tile" }) {
       if (!artifactId) return;
       expectLanding(artifactId, region);
       // Overview cache is not the membership test. Embeds, follow, and
       // calendar can name work that is not in the loaded snapshot yet; a
       // silent miss leaves Open source looking wired and doing nothing.
-      openArtifactById(artifactId);
+      // Nothing open is taken off the screen for something else: the new one gets a tab.
+      const covers = Boolean(studio.activeArtifactId && studio.activeArtifactId !== artifactId);
+      openArtifactById(artifactId, surface === "full" || covers || studio.mode === "tab" ? "tab" : "split");
     }
     // The app shell's navigator handles navigation.show on every page; the
     // workbench shows the library and workspaces in its own hub.
@@ -2683,6 +2731,9 @@ export function SpectraShell({
         });
     };
     const navigateWorkspaceHome = () => goToHomeHub();
+    const showLibraryTab = () => {
+      if (studio.mode === "tab") returnToHub();
+    };
     const shareFromShell = () => {
       if (studio.activeArtifact) return;
       if (selectedWorkspaceId && workspaceHeader) setWorkspaceShareOpen(true);
@@ -2715,6 +2766,7 @@ export function SpectraShell({
     );
     const removeRefresh = spectraBus.on("workspace.refreshRequested", refresh);
     const removeStorageMoved = spectraBus.on("artifact.storageMoved", refreshActivatedArtifact);
+    const removeShowTab = spectraBus.handle("library.showTab", showLibraryTab);
     const removeNavigateHome = spectraBus.handle(
       "navigation.home",
       navigateWorkspaceHome,
@@ -2728,6 +2780,7 @@ export function SpectraShell({
       removeRefresh();
       removeStorageMoved();
       removeNavigateHome();
+      removeShowTab();
       removeShare();
     };
     // Event handlers intentionally read the current shell closures after each render.
@@ -2777,8 +2830,8 @@ export function SpectraShell({
       isProgrammaticOpen() || isProgrammaticFollowOpen(), mounted);
   }
 
-  function openArtifactById(artifactId: string) {
-    void requestArtifactOpen(artifactId)
+  function openArtifactById(artifactId: string, mode: "split" | "tab" = "split") {
+    void requestArtifactOpen(artifactId, "push", mode)
       .catch(() => toast.error("That artifact could not be opened."));
   }
 
@@ -2802,23 +2855,39 @@ export function SpectraShell({
     if (!routeArtifactId) {
       if (previousRequestedArtifactIdRef.current) cancelArtifactOpen();
       if (previousRequestedArtifactIdRef.current && studio.isOpen) {
+        // The browser's own Back closes the tab that step opened, as the rail's does.
+        const leaving = navStackRef.current[navCursor];
+        if (
+          poppedRef.current &&
+          leaving?.kind === "artifact-tab" &&
+          leaving.opened &&
+          leaving.artifactId &&
+          leaving.artifactId === studio.activeArtifactId
+        )
+          studio.closeTab(leaving.artifactId);
         studio.closeStudio();
         setSelection(null);
       }
       previousRequestedArtifactIdRef.current = undefined;
       openedDeepLinkRef.current = null;
+      poppedRef.current = false;
       return;
     }
+    poppedRef.current = false;
     previousRequestedArtifactIdRef.current = routeArtifactId;
     if (openedDeepLinkRef.current === routeArtifactId) return;
     if (!overview) return;
     openedDeepLinkRef.current = routeArtifactId;
     // "Open full" pressed elsewhere arrives here; it opens full on that one
     // press. A work already open full in a tab stays full across a reload.
+    // One already in front in its own tab is never covered: the next gets a tab too.
     const full = takeFullViewRequest(routeArtifactId) ||
+      studio.mode === "tab" ||
       useSpectraContextStore.getState().openObjects.some((row) =>
         row.type === "artifact" && row.id === routeArtifactId && row.presentation === "tab");
+    if (full) setFullOpening(routeArtifactId);
     void requestArtifactOpen(routeArtifactId, "replace", full ? "tab" : "split")
+      .finally(() => setEntering(false))
       .catch(() => {
         if (
           artifactIdFromSpectraLocation(
@@ -3030,12 +3099,14 @@ export function SpectraShell({
 
   function openResolvedArtifactTab(artifact: SpectraArtifact, historyMode: "push" | "replace" | "none") {
     openedDeepLinkRef.current = artifact._id;
+    const opened = !studio.tabs.some((tab) => tab.artifactId === artifact._id);
     studio.openTab(artifact);
     if (historyMode !== "none") pushShellNav({
       kind: "artifact-tab",
       hubTabId: null,
       workspaceId: selectedWorkspaceId,
       artifactId: artifact._id,
+      ...(opened ? { opened: true } : {}),
     }, historyMode);
   }
 
@@ -3206,6 +3277,10 @@ export function SpectraShell({
     const nextIndex = navCursor - 1;
     const entry = navStackRef.current[nextIndex];
     if (!entry) return;
+    const leaving = navStackRef.current[navCursor];
+    // Back off the step that opened a tab closes it, unless it only grew out of the panel it goes back to.
+    if (leaving?.kind === "artifact-tab" && leaving.opened && leaving.artifactId && entry.artifactId !== leaving.artifactId)
+      studio.closeTab(leaving.artifactId);
     setNavCursor(nextIndex);
     applyShellNav(entry);
   }
@@ -3290,6 +3365,7 @@ export function SpectraShell({
     setSelectedWorkspaceId(workspaceId);
     if (workspaceId) void loadWorkspace(workspaceId);
     if (nodeId !== undefined) setCurrentLibraryNodeId(nodeId);
+    hubFoldersRef.current.set(tabId, nodeId ?? null);
     pushShellNav({ kind: "hub", hubTabId: tabId, workspaceId, nodeId: nodeId ?? null });
   }
 
@@ -3315,9 +3391,13 @@ export function SpectraShell({
       setWorkSetIsolated(true);
     } else leaveWorkSet();
     setActiveHubTabId(tabId);
-    // A work opened full from the side panel goes back beside the page.
-    const beside = studio.returnToSide();
-    if (!beside) studio.closeStudio();
+    // Tabs are independent: the work in front keeps its own tab, and this page
+    // comes back with whatever it had open beside it.
+    const beside =
+      studio.mode === "tab"
+        ? (useSpectraContextStore.getState().openObjects.find((row) => row.type === "artifact" && row.presentation === "split")?.id ?? null)
+        : null;
+    if (!beside || !studio.focusBeside(beside)) studio.closeStudio();
     setSelection(null);
     if (tab.workspaceId) void loadWorkspace(tab.workspaceId);
     else {
@@ -3329,6 +3409,7 @@ export function SpectraShell({
       hubTabId: tabId,
       workspaceId: tab.workspaceId,
       artifactId: beside ?? undefined,
+      nodeId: hubFoldersRef.current.get(tabId),
     });
   }
 
@@ -3379,13 +3460,25 @@ export function SpectraShell({
 
   function closeArtifactTab(artifactId: string) {
     cancelArtifactOpen();
+    const { stack, opener } = stackWithoutTab(
+      navStackRef.current,
+      artifactId,
+      (id) => studio.tabs.some((tab) => tab.artifactId === id),
+    );
+    const wasActive = studio.activeArtifactId === artifactId;
     const closesFinalArtifact = studio.tabs.length === 1;
-    const fallbackArtifactId =
-      studio.activeArtifactId === artifactId
-        ? studio.tabs.filter((tab) => tab.artifactId !== artifactId).at(-1)
-            ?.artifactId
-        : (studio.activeArtifactId ?? undefined);
     studio.closeTab(artifactId);
+    navStackRef.current = stack;
+    if (wasActive && opener >= 0) {
+      // Back to where it was opened from, as it was left.
+      setNavCursor(opener);
+      applyShellNav(stack[opener]!);
+      return;
+    }
+    setNavCursor((cursor) => Math.min(cursor, stack.length - 1));
+    const fallbackArtifactId = wasActive
+      ? studio.tabs.filter((tab) => tab.artifactId !== artifactId).at(-1)?.artifactId
+      : (studio.activeArtifactId ?? undefined);
     replaceWorkspaceLocation(selectedWorkspaceId, fallbackArtifactId);
     if (closesFinalArtifact && hubTabs.length === 0) {
       const replacement = workspaceHubTab();
@@ -3453,8 +3546,7 @@ export function SpectraShell({
     let importJobId: string | null = null;
     let pendingOfficeArtifactId: string | null = null;
     setBusyKey("library:import");
-    // Dots gather and breathe while the file comes in; the work grows out of them.
-    const creation = beginCreation();
+    const creation = beginCreation({ type: classification.blueprintKey ?? "work" });
     try {
       const titleHint = file.name.replace(/\.[^.]+$/, "") || "Untitled file";
       /* Same parent New uses: only place under a folder when the organizer
@@ -3626,7 +3718,7 @@ export function SpectraShell({
               .message,
       );
     } finally {
-      // Landed already, or nothing was made: the dots part.
+      // Landed already, or nothing was made: its skeleton goes.
       creation.cancel();
       setBusyKey(null);
       if (importInputRef.current) importInputRef.current.value = "";
@@ -3723,7 +3815,6 @@ export function SpectraShell({
     const title = draft.title.trim();
     if (!title) return;
     setBusyKey("workspace:create");
-    const creation = beginCreation();
     try {
       const result = await postSpectra<{ workspaceId: string }>({
         action: "createWorkspace",
@@ -3735,11 +3826,9 @@ export function SpectraShell({
       setWorkspaceCreateOpen(false);
       setWorkspaceCreateParentNodeId(null);
       setSelection(null);
-        creation.land();
       setActiveHubDestination(title, result.workspaceId);
       await loadOverview(result.workspaceId);
     } catch (error) {
-      creation.cancel();
       toast.error(
         describeFailure(error, { fallback: "Could not create workspace." })
           .message,
@@ -4168,6 +4257,10 @@ export function SpectraShell({
                   compact={false}
                 />
                 </div>
+              ) : arrivingFull ? (
+                <div className="relative flex min-h-0 min-w-0 flex-1">
+                  <EditorSkeleton chrome />
+                </div>
               ) : (
                 <section
                   data-split-host
@@ -4274,6 +4367,7 @@ export function SpectraShell({
                             onOpenWork={openArtifactById}
                             folderId={currentLibraryNodeId}
                             onLocationChange={(nodeId, from) => {
+                              if (activeHubTabId) hubFoldersRef.current.set(activeHubTabId, nodeId);
                               pushFolderNav(nodeId, from);
                               setCurrentLibraryNodeId(nodeId);
                               rememberLibraryFolder(nodeId);
@@ -4299,6 +4393,7 @@ export function SpectraShell({
                       )}
                     </div>
                     {!studio.isOpen &&
+                    !creatingBeside &&
                     !liveThread &&
                     tiledArtifacts.length === 0 ? (
                       <Inspector
@@ -4312,6 +4407,9 @@ export function SpectraShell({
                         }}
                         onOpenArtifact={openArtifactPanel}
                       />
+                    ) : null}
+                    {creatingBeside ? (
+                      <CreationPanel type={creatingType} width={paneWidths.studio ?? studioPanelWidth} overlay={paneOverlay.studio ?? false} />
                     ) : null}
                     {studio.mode === "split" && studio.activeArtifact ? (
                       <ArtifactStudio

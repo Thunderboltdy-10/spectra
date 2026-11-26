@@ -32,7 +32,7 @@ describe("live reference failures", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove reference" }));
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
     const shown = String(toastError.mock.calls[0]?.[0]);
-    expect(shown).toBe("The reference could not be removed.");
+    expect(shown).toBe("The embed could not be removed.");
     expect(shown).not.toMatch(/CONVEX|Request ID|Server Error/);
   });
 });

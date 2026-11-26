@@ -1,5 +1,7 @@
 "use client";
 
+import { draftPage, useWorkVisualDraft } from "../widgets/visual-drafts";
+import { LiveVisualDraft } from "./live-visual-draft";
 import { Code2, Loader2, Play, RotateCw, ShieldCheck, AlertTriangle, LockKeyhole } from "@/components/icons/glyph-icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -14,7 +16,7 @@ import {
   type PythonRuntimeEvent,
 } from "../code/python-runtime";
 import { pythonChartToHtml } from "../code/python-chart";
-import type { SpectraSandboxAsset } from "../embed/sandbox-protocol";
+import { linkFollowed, type SpectraSandboxAsset } from "../embed/sandbox-protocol";
 import { SandboxedArtifactRuntime } from "./sandboxed-artifact-runtime";
 
 type RuntimeState = "loading" | "ready" | "error";
@@ -27,6 +29,7 @@ export function LiveCodeRuntime({
   allowInteraction,
   resources,
   chromeless = compact,
+  onLink,
 }: {
   artifactId: string;
   title: string;
@@ -36,6 +39,8 @@ export function LiveCodeRuntime({
   resources?: Record<string, unknown>;
   /** In a thread: no card or toolbar of its own, so it blends into the reply. */
   chromeless?: boolean;
+  /** A link in the page was followed. */
+  onLink?: (href: string) => void;
 }) {
   const normalized = useMemo(() => normalizeCodeContent(rawContent), [rawContent]);
   // What the preview is built from. A new object with the same code (a
@@ -46,7 +51,6 @@ export function LiveCodeRuntime({
         normalized.runtime,
         normalized.entryFileId,
         normalized.files,
-        normalized.dependencies ?? {},
         normalized.assets ?? [],
         normalized.visualisation.enabled,
       ]),
@@ -56,6 +60,7 @@ export function LiveCodeRuntime({
   const content = normalized;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const buildContent = useMemo(() => normalized, [signature]);
+  const draft = useWorkVisualDraft(artifactId);
   const [state, setState] = useState<RuntimeState>("loading");
   const [message, setMessage] = useState(
     "Preparing the live preview…",
@@ -127,7 +132,7 @@ export function LiveCodeRuntime({
           runtime: buildContent.runtime,
           entryFileId: buildContent.entryFileId,
           files: buildContent.files,
-          dependencies: buildContent.dependencies ?? {},
+          check: false,
         }),
       });
       const payload = (await response.json().catch(() => null)) as {
@@ -284,6 +289,9 @@ export function LiveCodeRuntime({
     }
   }
 
+  // Spectra is writing this: what it has so far, as it writes it.
+  if (draft && draftPage(draft.files) !== null)
+    return <LiveVisualDraft draft={draft} caption={false} />;
   if (state === "loading")
     return (
       <RuntimeNotice
@@ -334,6 +342,10 @@ export function LiveCodeRuntime({
             toolbar={!chromeless}
             chromeless={chromeless}
             className={!allowInteraction ? "pointer-events-none" : ""}
+            onEvent={(event) => {
+              const href = linkFollowed(event);
+              if (href) onLink?.(href);
+            }}
           />
           {staleNote ? (
             <p className="px-1 text-micro text-[var(--text-tertiary)]" role="status">

@@ -3,7 +3,7 @@
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
-import { Link2, Loader2, Plus, Search, X } from "@/components/icons/glyph-icons";
+import { ChevronRight, Link2, Loader2, Plus, Search, X } from "@/components/icons/glyph-icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/dropdown-menu";
 import { LifeKey } from "@/components/ui/life-moments";
@@ -28,10 +28,13 @@ import type { SpectraCommandOutcome } from "../events/contracts";
 import { useRelated, useSemanticSearch } from "../semantic/use-semantic";
 import type { ArtifactCommentRegion } from "./artifact-comments-panel";
 import { workTypeMeta } from "./artifact-card";
+import { presentWork } from "../artifacts/presentation";
 import { useArtifactEmbedContainer } from "./artifact-embed-host";
 import { rankEmbedCandidates } from "./embed-candidates";
 import { artifactPlacements } from "./spectra-view-model";
 import { useAddReference } from "./use-add-reference";
+import { EmbedShowChooser } from "./embed-show-chooser";
+import { hasSections, type EmbedShown } from "../../../../shared/embed-sections";
 import { usePinVersionPicker } from "./use-pin-version-picker";
 
 /*
@@ -86,8 +89,8 @@ function stateWords(embed: SpectraArtifactEmbed) {
   }
 }
 
-function WorkGlyph({ type }: { type?: string }) {
-  const meta = type ? workTypeMeta[type as ArtifactTypeKey] : null;
+function WorkGlyph({ type, nativeFormat }: { type?: string; nativeFormat?: string }) {
+  const meta = type ? presentWork(type as ArtifactTypeKey, undefined, nativeFormat) : null;
   return meta ? <Icon name={meta.glyph} size={16} accent={meta.color} /> : <Link2 className="size-4 text-[var(--text-tertiary)]" />;
 }
 
@@ -178,7 +181,7 @@ function PlacedReference({
         type={embed.source?.blueprintKey}
         onOpen={embed.source && onOpenSource ? () => onOpenSource(embed.sourceArtifactId) : undefined}
       >
-        <OverflowMenu label={`More for ${embed.source?.title ?? "this reference"}`} items={items} onSelect={choose} size={28} />
+        <OverflowMenu label={`More for ${embed.source?.title ?? "this embed"}`} items={items} onSelect={choose} size={28} />
       </ReferenceRow>
       {pinning ? (
         <li className="px-2 pb-2">
@@ -253,7 +256,8 @@ export function ArtifactEmbedsPanel({
   const establish = useMutation(api.spectraArtifactLinks.establish);
 
   const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
+  const searching = Boolean(query.trim());
+  const [parts, setParts] = useState<SpectraArtifact | null>(null);
   const [regionId, setRegionId] = useState(regions[0]?.regionId ?? "artifact:structure");
   const [adding, setAdding] = useState<string | null>(null);
   const [links, setLinks] = useState<SpectraArtifactLink[] | null>(containerType === "artifact" ? null : []);
@@ -304,24 +308,23 @@ export function ArtifactEmbedsPanel({
     enabled: searching,
   });
   const candidates = useMemo(() => {
-    if (!searching) return [];
     return rankEmbedCandidates({
       artifacts,
       containerId,
       query,
       searchIds: semantic.results.map(workIdOf),
       relatedIds: related.results.map(workIdOf),
-    }).slice(0, 8);
+    }).slice(0, searching ? 12 : 8);
   }, [artifacts, containerId, query, related.results, searching, semantic.results]);
 
-  async function place(source: SpectraArtifact) {
+  async function place(source: SpectraArtifact, shown?: EmbedShown) {
     setAdding(source._id);
     try {
-      await addReference(source, { containerRegionId: regionId });
+      await addReference(source, { containerRegionId: regionId, shown });
+      setParts(null);
       setQuery("");
-      setSearching(false);
     } catch (error) {
-      failed(error, "Could not add this reference. Try again, or place it from inside the artifact.");
+      failed(error, "Could not embed this artifact. Try again, or place it from inside the artifact.");
     } finally {
       setAdding(null);
     }
@@ -339,7 +342,6 @@ export function ArtifactEmbedsPanel({
       });
       await loadLinks();
       setQuery("");
-      setSearching(false);
     } catch (error) {
       failed(error, "Could not link this artifact. Check that you can still open it, then try again.");
     } finally {
@@ -372,11 +374,11 @@ export function ArtifactEmbedsPanel({
             typeof value.message === "string",
         );
         if (dispatched.listeners === 0) throw new Error("The editor is still opening. Try again once the artifact has loaded.");
-        if (outcome?.status !== "completed") throw new Error(outcome?.message ?? "The reference is still in the artifact. Delete it there, or try again.");
+        if (outcome?.status !== "completed") throw new Error(outcome?.message ?? "The embed is still in the artifact. Delete it there, or try again.");
       }
       await removeReference({ embedId: embed.embedId as Id<"artifactEmbeds"> });
     } catch (error) {
-      failed(error, "Could not remove this reference. Try again, or delete it inside the artifact.");
+      failed(error, "Could not remove this embed. Try again, or delete it inside the artifact.");
     }
   }
 
@@ -391,7 +393,7 @@ export function ArtifactEmbedsPanel({
         pinnedVersionId: patch.pinnedVersionId as Id<"spectraArtifactVersions"> | undefined,
       });
     } catch (error) {
-      failed(error, "Could not change this reference. Try again in a moment.");
+      failed(error, "Could not change this embed. Try again in a moment.");
     }
   }
 
@@ -418,6 +420,44 @@ export function ArtifactEmbedsPanel({
   const linkedRows = (links ?? []).filter((entry) => !placedIds.has(entry.artifact?.id ?? ""));
   const nothing = !loading && links !== null && embeds.length === 0 && linkedRows.length === 0;
 
+  // What is already here is not offered again until it is searched for.
+  const linkedIds = new Set(linkedRows.map((entry) => entry.artifact?.id));
+  const suggested = searching ? candidates : candidates.filter((candidate) => !placedIds.has(candidate._id) && !linkedIds.has(candidate._id));
+  const candidateList = (
+    <ul aria-label={canPlace ? "Artifacts you can embed" : "Artifacts you can link"}>
+      {suggested.map((candidate) =>
+        parts?._id === candidate._id ? (
+          <li key={candidate._id} className="reference-parts">
+            <EmbedShowChooser work={candidate} busy={adding === candidate._id} onBack={() => setParts(null)} onEmbed={(shown) => void place(candidate, shown)} />
+          </li>
+        ) : (
+          <ReferenceRow
+            key={candidate._id}
+            title={candidate.title}
+            detail={workTypeMeta[candidate.blueprintKey]?.label}
+            type={candidate.blueprintKey}
+            onOpen={canPlace ? () => void place(candidate) : canLink ? () => void link(candidate) : undefined}
+          >
+            {adding === candidate._id ? (
+              <Loader2 className="mr-1.5 size-3.5 animate-spin text-[var(--text-tertiary)]" />
+            ) : (
+              <>
+                {canPlace && hasSections(candidate.blueprintKey) ? (
+                  <IconButton icon={<ChevronRight className="size-4" />} size="compact" label={`Choose what of ${candidate.title} to show`} onClick={() => setParts(candidate)} />
+                ) : null}
+                {canPlace && canLink ? (
+                  <IconButton icon={<Link2 className="size-4" />} size="compact" label={`Link ${candidate.title} without embedding it`} onClick={() => link(candidate)} />
+                ) : (
+                  <Plus className="mr-1.5 size-3.5 text-[var(--text-tertiary)]" />
+                )}
+              </>
+            )}
+          </ReferenceRow>
+        ),
+      )}
+    </ul>
+  );
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {canSearch ? (
@@ -428,32 +468,23 @@ export function ArtifactEmbedsPanel({
               value={query}
               aria-label="Find artifacts to add"
               placeholder="Find artifacts to add"
-              onFocus={() => setSearching(true)}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setSearching(true);
-              }}
+              onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || !searching) return;
                 event.stopPropagation();
                 setQuery("");
-                setSearching(false);
-                event.currentTarget.blur();
               }}
             />
             {searching ? (
               <IconButton
                 icon={<X className="size-4" />}
                 size="compact"
-                label="Stop searching"
-                onClick={() => {
-                  setQuery("");
-                  setSearching(false);
-                }}
+                label="Clear the search"
+                onClick={() => setQuery("")}
               />
             ) : null}
           </div>
-          {searching && canPlace && regions.length > 1 ? (
+          {canPlace && regions.length > 1 ? (
             <SelectField
               ariaLabel="Where to place it"
               size="sm"
@@ -475,41 +506,20 @@ export function ArtifactEmbedsPanel({
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {searching ? (
           candidates.length ? (
-            <ul aria-label="Artifacts you can add">
-              {candidates.map((candidate) => {
-                const busy = adding === candidate._id;
-                return (
-                  <ReferenceRow
-                    key={candidate._id}
-                    title={candidate.title}
-                    detail={workTypeMeta[candidate.blueprintKey]?.label}
-                    type={candidate.blueprintKey}
-                    onOpen={canPlace ? () => void place(candidate) : canLink ? () => void link(candidate) : undefined}
-                  >
-                    {busy ? (
-                      <Loader2 className="mr-1.5 size-3.5 animate-spin text-[var(--text-tertiary)]" />
-                    ) : canPlace && canLink ? (
-                      <IconButton icon={<Link2 className="size-4" />} size="compact" label={`Link ${candidate.title} without placing it`} onClick={() => void link(candidate)} />
-                    ) : (
-                      <Plus className="mr-1.5 size-3.5 text-[var(--text-tertiary)]" />
-                    )}
-                  </ReferenceRow>
-                );
-              })}
-            </ul>
+            candidateList
           ) : (
             <p className="px-2 py-6 text-center text-micro text-[var(--text-tertiary)]">
-              {semantic.status === "loading" ? "Searching your artifacts" : query.trim() ? "Nothing you can open matches that." : "Type to find an artifact."}
+              {semantic.status === "loading" ? "Searching your artifacts" : "Nothing you can open matches that."}
             </p>
           )
         ) : loading ? (
-          <LoadingRows label="Loading references" count={3} className="px-2 pt-2" />
+          <LoadingRows label="Loading embeds" count={3} className="px-2 pt-2" />
         ) : nothing ? (
           <EmptyState
             compact
             icon="link"
             title="Nothing linked yet"
-            detail={canSearch ? "Search above, or right click in the artifact to place something right where you are." : "This artifact doesn't draw on anything else."}
+            detail={canSearch ? "Press an artifact below to embed it, or right click in the page to embed one right where you are." : "This artifact doesn't draw on anything else."}
           />
         ) : (
           <>
@@ -544,7 +554,7 @@ export function ArtifactEmbedsPanel({
                       type={entry.artifact?.blueprintKey}
                       onOpen={entry.artifact && onOpenSource ? () => onOpenSource(entry.artifact!.id) : undefined}
                     >
-                      {canLink ? <IconButton icon={<X className="size-4" />} size="compact" label={`Remove the link to ${entry.artifact?.title ?? "this artifact"}`} onClick={() => void removeLink(entry)} /> : null}
+                      {canLink ? <IconButton icon={<X className="size-4" />} size="compact" label={`Remove the link to ${entry.artifact?.title ?? "this artifact"}`} onClick={() => removeLink(entry)} /> : null}
                     </ReferenceRow>
                   ))}
                 </ul>
@@ -552,6 +562,12 @@ export function ArtifactEmbedsPanel({
             ) : null}
           </>
         )}
+        {!searching && !loading && canSearch && suggested.length ? (
+          <section className="reference-section">
+            <h3>{canPlace ? "Embed another artifact" : "Link another artifact"}</h3>
+            {candidateList}
+          </section>
+        ) : null}
       </div>
     </div>
   );

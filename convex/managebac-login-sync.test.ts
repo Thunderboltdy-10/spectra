@@ -164,7 +164,7 @@ it("retries the old setup that incorrectly completed without current memberships
   expect(attempt?.completedAt).toBeUndefined();
 });
 
-it.each(["running", "partial", "awaiting_review", "completed"] as const)("keeps the student status truthful for %s projections", async (status) => {
+it.each(["running", "partial", "completed"] as const)("keeps the student status truthful for %s projections", async (status) => {
   const { t, ids, run } = await fixture();
   const runId = await run();
   await t.run(async (ctx) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useConvex, useConvexAuth } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
@@ -11,11 +11,12 @@ import { Row } from "@/components/ui/row";
 import { toast } from "@/components/ui/toast";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
-import { plainText } from "../../../../shared/semantic-chunks";
 import { fetchSpectraSchoolFile } from "../data/api";
 import { FileViewer, type ViewedFile } from "../files/file-viewer";
 import { fileViewKind, type FileViewKind } from "../files/file-kind";
+import { SpectraRichContent, SpectraStoredText } from "../components/spectra-rich-content";
 import { handOffToLibrary } from "../workbench/library-handoff";
+import { schoolRichContent } from "./school-html";
 import { dateLabel, sentenceOf, sizeLabel, type SchoolTaskDetail } from "./school-model";
 
 /*
@@ -26,10 +27,40 @@ import { dateLabel, sentenceOf, sizeLabel, type SchoolTaskDetail } from "./schoo
  * the task's own, so they are not said twice.
  */
 
-function Prose({ text }: { text: string | null }) {
-  const plain = text ? plainText(text) : "";
-  if (!plain) return null;
-  return <p className="max-w-[62ch] whitespace-pre-line text-ui leading-[1.65] text-[var(--text-primary)]">{plain}</p>;
+/** What a teacher wrote, with its formatting and links. Its pictures and files open in ManageBac, which needs the student's sign-in. */
+function SchoolHtml({ html, portalOrigin }: { html: string; portalOrigin: string | null }) {
+  const ast = useMemo(() => schoolRichContent(html, portalOrigin), [html, portalOrigin]);
+  return ast.blocks.length ? <SpectraRichContent ast={ast} className="task-brief-text" /> : null;
+}
+
+/** What the school asked. Someone it was shared with, or a kept copy, reads the plain words the task holds. */
+export function SchoolBrief({ artifactId, fallback }: { artifactId: string | null | undefined; fallback: string }) {
+  const { isAuthenticated } = useConvexAuth();
+  const task = useQuery(api.school.taskOfWork, isAuthenticated && artifactId ? { artifactId: artifactId as Id<"spectraArtifacts"> } : "skip");
+  return task?.brief ? (
+    <SchoolHtml html={task.brief} portalOrigin={task.portalOrigin ?? null} />
+  ) : (
+    <SpectraStoredText value={fallback} className="task-brief-text" />
+  );
+}
+
+/** The state of the dropbox, where the files themselves can't be seen. */
+function handedInWords(handedIn: string | null, past: boolean) {
+  switch (handedIn) {
+    case "early":
+    case "on_time":
+    case "submitted":
+      return "Handed in on time.";
+    case "late":
+    case "early_and_late":
+      return "Handed in late.";
+    case "waiting":
+    case "pending":
+    case "in_progress":
+      return past ? "Nothing handed in." : "Nothing handed in yet.";
+    default:
+      return null;
+  }
 }
 
 export function DetailHeading({ children }: { children: React.ReactNode }) {
@@ -65,6 +96,9 @@ export function SchoolTaskNotice({ artifactId }: { artifactId: string }) {
   const submission = task.submission;
   const viewedFile = viewing ? submission?.files.find((file) => file.providerFileId === viewing.key) : undefined;
   const grade = task.grade;
+  const handedIn = handedInWords(task.handedIn ?? null, task.past);
+  const filesHidden = task.submissionsShared === false;
+  const graded = grade !== null && (grade.score !== null || Boolean(grade.label));
 
   async function keptCopy(file: SubmittedFile) {
     if (!submission) throw new Error("Nothing was handed in for this task.");
@@ -139,22 +173,37 @@ export function SchoolTaskNotice({ artifactId }: { artifactId: string }) {
       ) : null}
 
       {grade ? (
-        <Section title="Grade">
-          <p className="flex items-baseline gap-3">
-            <span className="font-display text-title leading-none text-[var(--text-primary)] [font-variant-numeric:lining-nums]">
-              {grade.score !== null && grade.maxScore !== null
-                ? `${grade.score} / ${grade.maxScore}`
-                : grade.label ?? (grade.score !== null ? String(grade.score) : "Graded")}
-            </span>
-            {grade.label && grade.score !== null ? <span className="text-ui text-[var(--text-secondary)]">{grade.label}</span> : null}
-          </p>
-          <Prose text={grade.feedback} />
+        <Section title={!grade.feedback ? "Grade" : graded || grade.criteria.length ? "Grade and feedback" : "Feedback"}>
+          {graded ? (
+            <p className="flex items-baseline gap-3">
+              <span className="font-display text-title leading-none text-[var(--text-primary)] [font-variant-numeric:lining-nums]">
+                {grade.score !== null ? (grade.maxScore !== null ? `${grade.score} / ${grade.maxScore}` : String(grade.score)) : grade.label}
+              </span>
+              {grade.label && grade.score !== null ? <span className="text-ui text-[var(--text-secondary)]">{grade.label}</span> : null}
+            </p>
+          ) : null}
+          {grade.criteria.length ? (
+            <dl className="task-criteria">
+              {grade.criteria.map((criterion) => (
+                <div key={criterion.name}>
+                  <dt>{criterion.name}</dt>
+                  <dd>{criterion.score}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {grade.feedback ? <SchoolHtml html={grade.feedback} portalOrigin={task.portalOrigin ?? null} /> : null}
         </Section>
       ) : null}
 
+      {filesHidden && !handedIn ? null : (
       <Section title="What you handed in">
         {!submission ? (
-          <p className="text-caption text-[var(--text-secondary)]">{task.past ? "Nothing was handed in for this task." : "Nothing handed in yet. Hand it in on ManageBac."}</p>
+          <p className="text-caption text-[var(--text-secondary)]">
+            {filesHidden
+              ? `${handedIn} Your school's ManageBac doesn't share the files with Spectra.`
+              : handedIn ?? (task.past ? "Nothing was handed in for this task." : "Nothing handed in yet. Hand it in on ManageBac.")}
+          </p>
         ) : !submission.files.length ? (
           <p className="text-caption text-[var(--text-secondary)]">
             {submission.submittedAt ? `Handed in ${dateLabel(submission.submittedAt, now)}, without files.` : "No files."}
@@ -171,8 +220,8 @@ export function SchoolTaskNotice({ artifactId }: { artifactId: string }) {
                 actions={
                   file.tooLarge ? null : (
                     <>
-                      <IconButton icon="openFull" label={`Open ${file.filename}`} size="compact" disabled={busy !== null} onClick={() => void openFile(file)} />
-                      <IconButton icon="library" label="Copy into Library" size="compact" disabled={busy !== null} onClick={() => void copyIntoLibrary(file)} />
+                      <IconButton icon="openFull" label={`Open ${file.filename}`} size="compact" disabled={busy !== null} onClick={() => openFile(file)} />
+                      <IconButton icon="library" label="Copy into Library" size="compact" disabled={busy !== null} onClick={() => copyIntoLibrary(file)} />
                     </>
                   )
                 }
@@ -181,6 +230,7 @@ export function SchoolTaskNotice({ artifactId }: { artifactId: string }) {
           </div>
         )}
       </Section>
+      )}
 
       {task.resources.length ? (
         <Section title="Resources">
@@ -207,7 +257,7 @@ export function SchoolTaskNotice({ artifactId }: { artifactId: string }) {
         onClose={() => setViewing(null)}
         actions={
           viewedFile ? (
-            <Button variant="ghost" disabled={busy !== null} onClick={() => void copyIntoLibrary(viewedFile)}>
+            <Button variant="ghost" disabled={busy !== null} onClick={() => copyIntoLibrary(viewedFile)}>
               Copy into Library
             </Button>
           ) : null

@@ -1,3 +1,4 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { NextRequest, NextResponse } from "next/server";
 import {
   publishRuntime,
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
   }, request);
 }
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest) {
   return withRouteErrorHandling(async () => {
     await requireActor();
     const body = (await request.json()) as Record<string, unknown>;
@@ -48,3 +49,5 @@ export async function POST(request: NextRequest) {
     });
   }, request);
 }
+
+export const POST = withStagedBody(handlePost);

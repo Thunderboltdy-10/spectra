@@ -62,9 +62,9 @@ export function UnsavedCloseDialog({
     <Dialog open={open} onOpenChange={(next) => !next && onKeepEditing()}>
       <DialogContent
         className="max-w-[min(420px,calc(100vw-32px))] gap-0 p-5"
-        hideCloseButton
+        hideCloseButton={busy}
       >
-        <DialogTitle>
+        <DialogTitle className="pr-8">
           {unnamed ? "Save this artifact before closing?" : "Save your edits?"}
         </DialogTitle>
         <DialogDescription className="mt-1.5">

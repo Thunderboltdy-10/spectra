@@ -5,7 +5,7 @@ import { useState, type CSSProperties } from "react";
 import { Icon as Glyph } from "@/components/icons";
 import { Loader2, ShieldCheck } from "@/components/icons/glyph-icons";
 import Link from "next/link";
-import { workTypeMeta } from "../artifacts/presentation";
+import { presentById, type PresentedWorkType, workTypeMeta } from "../artifacts/presentation";
 import { calendarTouchHref, isCalendarTouch } from "../calendar/domain/touch";
 import type { HarnessAnswerValue } from "../ai/harness-exchange";
 import { mergeTouch } from "../ai/harness-exchange";
@@ -235,7 +235,7 @@ export function WorkTouchCards({
         const calendar = isCalendarTouch(touch.id);
         const meta = calendar
           ? { ...workTypeMeta.planner_task, glyph: "calendar" as const, label: "Calendar event" }
-          : ((workTypeMeta as Record<string, (typeof workTypeMeta)[keyof typeof workTypeMeta] | undefined>)[touch.type] ?? workTypeMeta.document);
+          : presentById(touch.id, touch.type as PresentedWorkType, touch.title);
         const reversed = undone && touch.action !== "referenced";
         const action = reversed ? "Undone" : ACTION_COPY[touch.action];
         // A change that only repeats the action ("Edited", "Edited") says it once.

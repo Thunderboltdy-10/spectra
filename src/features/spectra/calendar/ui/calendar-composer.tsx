@@ -129,7 +129,6 @@ export function CalendarComposer({
   const submit = () => {
     const draft = draftOf();
     setBusy(true);
-    // Dots gather at the press; what was added grows out of them where it lands.
     const creation = beginCreation({ into: "item" });
     void onCreate(draft)
       .then(() => creation.land())

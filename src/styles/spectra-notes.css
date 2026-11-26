@@ -1,0 +1,316 @@
+/* Notes an editor has for the reader: small slips floating at the top of the
+   work, under its tools, each one closable. */
+.spectra-artifact-studio {
+  anchor-scope: --studio-workbar;
+}
+.spectra-editor-workbar {
+  anchor-name: --studio-workbar;
+}
+.studio-notes {
+  position: absolute;
+  top: 118px;
+  top: calc(anchor(--studio-workbar bottom, 48px) + 10px);
+  left: 50%;
+  z-index: 40;
+  display: flex;
+  width: calc(100% - 32px);
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.studio-notes:empty {
+  display: none;
+}
+.studio-note {
+  display: flex;
+  max-width: min(640px, 100%);
+  align-items: center;
+  gap: 4px 10px;
+  padding: 5px 6px 5px 14px;
+  border: 1px solid var(--card-border);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--card-paper) 94%, transparent);
+  box-shadow: var(--card-shadow);
+  backdrop-filter: blur(10px);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: auto;
+  animation: studio-note-in var(--motion-base) var(--ease-standard) both;
+}
+@keyframes studio-note-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.studio-note-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.studio-note[data-tone="danger"] .studio-note-dot {
+  background: var(--danger);
+}
+.studio-note-words {
+  min-width: 0;
+  flex: 1 1 auto;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.studio-note-words strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.studio-note-words small {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.studio-note-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.studio-note-actions :is(button, a) {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.studio-note-actions :is(button, a):hover {
+  background: var(--bg-hover);
+}
+.studio-note-actions button:disabled {
+  opacity: 0.5;
+}
+.studio-note-close {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  align-self: start;
+  border-radius: 50%;
+  color: var(--text-tertiary);
+}
+.studio-note-close svg {
+  width: 14px;
+  height: 14px;
+}
+.studio-note-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.studio-note :is(button, a):focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+}
+/* Something to compare: wide, its words first, its choices on their own line. */
+.studio-note[data-wide] {
+  max-width: min(760px, 100%);
+  flex-wrap: wrap;
+  padding: 10px 8px 10px 16px;
+}
+.studio-note[data-wide] .studio-note-words {
+  flex-basis: calc(100% - 60px);
+  order: 0;
+}
+.studio-note[data-wide] .studio-note-actions {
+  flex-basis: 100%;
+  order: 2;
+}
+.studio-note[data-wide] .studio-note-close {
+  order: 1;
+}
+@container spectra-studio (max-width: 520px) {
+  .studio-note {
+    flex-wrap: wrap;
+  }
+  .studio-note-words {
+    flex-basis: calc(100% - 60px);
+  }
+  .studio-note-actions {
+    order: 2;
+    flex-basis: 100%;
+    margin-left: -10px;
+  }
+}
+/* The same note for something about the whole app. */
+.app-notes {
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  z-index: var(--z-dropdown);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  transform: translateX(-50%);
+}
+
+.library-sync-strip {
+  position: relative;
+  display: flex;
+  min-height: 32px;
+  flex: none;
+  align-items: center;
+  align-self: flex-start;
+  gap: 2px;
+  max-width: calc(100% - 24px);
+  margin: 8px 12px 4px;
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--card-paper);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.library-sync-strip a {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 2px 5px 12px;
+}
+.library-sync-strip a:hover,
+.library-sync-strip button:hover {
+  color: var(--text-primary);
+}
+.library-sync-strip button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--text-tertiary);
+}
+.library-sync-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--border-subtle);
+}
+.library-sync-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--brand-primary);
+}
+
+.version-previews {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.version-previews dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 8px;
+}
+.version-previews dl > div {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-secondary);
+}
+.version-previews dt {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.version-previews dd {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.version-choice-all {
+  display: flex;
+  gap: 4px;
+  margin: -4px 0 0 -10px;
+}
+.version-choice-part {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.version-choice-part legend {
+  padding-bottom: 6px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.version-choice-part label {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard);
+}
+.version-choice-part label:hover {
+  background: var(--bg-hover);
+}
+.version-choice-part label[data-chosen] {
+  border-color: var(--brand-primary);
+  background: color-mix(in srgb, var(--brand-primary) 5%, transparent);
+}
+.version-choice-part label:focus-within {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+.version-choice-part label > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 560;
+}
+.version-choice-part input {
+  accent-color: var(--brand-primary);
+  outline: none;
+}
+.version-choice-part p {
+  max-height: 180px;
+  overflow: auto;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.version-choice-part mark {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--brand-primary) 18%, transparent);
+  color: inherit;
+}
+.version-choice-part em {
+  color: var(--text-tertiary);
+  font-style: normal;
+}
+.version-choice-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .version-choice-part label {
+    transition: none;
+  }
+  .studio-note {
+    animation: none;
+  }
+}

@@ -73,6 +73,9 @@ pub struct LocalControlSnapshot {
     /// What syncing did lately, newest first.
     #[serde(default)]
     pub sync_log: Vec<SyncLogEntry>,
+    /// What it is moving now and what waits its turn.
+    #[serde(default)]
+    pub activity: Vec<LocalActivity>,
     /// The last thing an update did, when it needs saying (it failed, it waits).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_note: Option<String>,
@@ -94,6 +97,27 @@ pub struct LocalOneNoteStatus {
     pub can_open_page: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+/// One file this computer is moving, or about to.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalActivity {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<String>,
+    pub folder: String,
+    pub path: String,
+    /// toSpectra or fromSpectra.
+    pub direction: String,
+    /// running or queued.
+    pub phase: String,
+    /// Why a queued one waits, in a few words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Unix milliseconds: when it started, or when it is tried next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
 }
 
 /// One line of the local sync log.
@@ -133,6 +157,8 @@ pub struct LocalBridgeStatus {
     pub office_files: Vec<LocalOfficeFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sync_log: Vec<SyncLogEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub activity: Vec<LocalActivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

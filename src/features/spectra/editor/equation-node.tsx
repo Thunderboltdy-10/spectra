@@ -95,8 +95,9 @@ function EquationBody({ props, inline }: { props: NodeViewProps; inline: boolean
   const editing = node.attrs.nativeReadOnly !== true && editor.isEditable && Boolean(selected) && isFocusedNode({ editor, getPos });
   const source = useMathSourceMode();
   const validation = useMemo(
-    () => (latex ? latexToEquation(latex, inline ? "inline" : "block") : null),
-    [inline, latex],
+    // Only its editor says what Word will show differently; a page of equations checks none of them.
+    () => (editing && latex ? latexToEquation(latex, inline ? "inline" : "block") : null),
+    [editing, inline, latex],
   );
   const unsupported = validation && !validation.supported ? validation.diagnostics[0] ?? "unsupported syntax" : null;
   const change = (next: string) => updateAttributes({ latex: next });

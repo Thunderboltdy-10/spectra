@@ -10,6 +10,7 @@
  *   > quote                 blockquote
  *   > [!tip] text           callout (note, info, tip, success, warning)
  *   ```lang                 code block
+ *   ```visual Title         a visual drawn into the page: an HTML or SVG fragment
  *   $$ latex $$             display equation
  *   | a | b |               table (first row is the header; :--: aligns a column)
  *   {style=banded}          the line after a table: its look (style, lines, fills)
@@ -27,6 +28,8 @@
  */
 
 import { normalizeMath } from "../../../rich-content/markdown";
+import { checkWidgetHtml } from "../../../widgets/widget-document";
+import { AuthoringError } from "./shared";
 import { TABLE_STYLES, type TableLines } from "../../../editor/table-styles";
 
 export type PmMark = { type: string; attrs?: Record<string, unknown> };
@@ -243,7 +246,7 @@ function indentOf(line: string) {
 }
 
 const LIST_ITEM = /^( *)([-*+]|\d+[.)])\s+(.*)$/;
-const FENCE = /^ {0,3}(```+|~~~+)\s*([\w+#.-]*)\s*$/;
+const FENCE = /^ {0,3}(```+|~~~+)\s*(visual\s[^`]*|[\w+#.-]*)\s*$/;
 
 const PAGE_BREAK = /^(?:\[\[page-?break\]\]|\\(?:newpage|pagebreak|clearpage))$/i;
 const TOC = /^\[\[(?:toc|contents)\]\]$/i;
@@ -491,6 +494,17 @@ function normalizeMathOutsideFences(markdown: string) {
   return parts.join("\n");
 }
 
+/** A visual drawn into the page, held to the same rules as one shown in a thread. */
+function visualBlock(name: string, html: string): PmNode {
+  const title = name.trim().slice(0, 120) || "Visual";
+  try {
+    checkWidgetHtml(html);
+  } catch (error) {
+    throw new AuthoringError(`The visual "${title}": ${error instanceof Error ? error.message : "its HTML can't be shown."}`);
+  }
+  return { type: "visual", attrs: { title, html: html.trim() } };
+}
+
 export function parseBlocks(markdown: string, nested = false): PmNode[] {
   const normalised = normalizeMathOutsideFences(markdown.replace(/\r\n?/g, "\n"));
   const lines = (nested ? normalised : inlineNoteDefinitions(normalised)).split("\n");
@@ -542,6 +556,10 @@ export function parseBlocks(markdown: string, nested = false): PmNode[] {
       }
       index += 1;
       const text = body.join("\n");
+      if (/^visual(?:\s|$)/.test(fence[2] ?? "")) {
+        nodes.push(visualBlock(fence[2]!.slice("visual".length), text));
+        continue;
+      }
       nodes.push({
         type: "codeBlock",
         attrs: { language: fence[2] || null },
@@ -761,6 +779,7 @@ const MARKDOWN_NODES = new Set([
   "callout",
   "codeBlock",
   "equation",
+  "visual",
   "table",
   "tableRow",
   "tableHeader",
@@ -823,6 +842,11 @@ export function serializeBlock(node: PmNode): string {
     case "codeBlock": {
       const text = serializeInlinePlain(node.content);
       return `\`\`\`${String(node.attrs?.language ?? "")}\n${text}\n\`\`\``;
+    }
+    case "visual": {
+      const html = String(node.attrs?.html ?? "");
+      const marker = /^\s*```/m.test(html) ? "~~~" : "```";
+      return `${marker}visual ${String(node.attrs?.title ?? "").replace(/[`\n]/g, "")}`.trimEnd() + `\n${html}\n${marker}`;
     }
     case "equation":
       return `$$\n${String(node.attrs?.latex ?? "")}\n$$`;

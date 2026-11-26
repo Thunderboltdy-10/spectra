@@ -1,5 +1,7 @@
 "use client";
 
+import { AnalyticsSkeleton } from "@/components/ui/page-skeletons";
+import { workClick } from "@/features/spectra/components/side-open";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
@@ -11,7 +13,6 @@ import {
   formatBytes,
   formatCompact,
   formatRelative,
-  LoadingPanel,
   MetricCard,
   PrivacyNotice,
   TallySheet,
@@ -184,7 +185,7 @@ export function AnalyticsShell() {
           ) : payload ? (
             <AnalyticsBody payload={payload} days={days} />
           ) : (
-            <LoadingPanel label="Loading your analytics" />
+            <AnalyticsSkeleton />
           )}
         </div>
       </PageBody>
@@ -324,7 +325,7 @@ function AnalyticsBody({ payload, days }: { payload: AnalyticsPayload; days: Win
             <ul className="admin-ledger">
               {payload.recentWork.map((item) => (
                 <li key={item.id}>
-                  <Link className="admin-line" href={`/library?artifactId=${encodeURIComponent(item.id)}`}>
+                  <Link className="admin-line" href={`/library?artifactId=${encodeURIComponent(item.id)}`} onClick={workClick(item.id)}>
                     <span className="admin-line-main">
                       <strong>{item.title}</strong>
                       <span>{typeOf(item.blueprintKey).label}</span>

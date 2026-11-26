@@ -500,7 +500,7 @@ export function UniversalKBar() {
             {resultMessage ? <p role="status" className="text-caption text-[var(--text-secondary)]">{resultMessage}</p> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(null)}>Cancel</Button>
-              <Button type="button" variant="primary" size="sm" disabled={running} onClick={() => void executeEntry(confirming, draft)}>{running ? "Running…" : "Confirm"}</Button>
+              <Button type="button" variant="primary" size="sm" disabled={running} onClick={() => executeEntry(confirming, draft)}>{running ? "Running…" : "Confirm"}</Button>
             </div>
           </div>
         ) : (

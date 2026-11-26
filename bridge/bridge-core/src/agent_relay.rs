@@ -55,7 +55,6 @@ const REMOVED_ENV: [&str; 6] = [
 ];
 /// A tool call waiting longer than this ends as a tool error the model can read.
 const MCP_REPLY_TIMEOUT: Duration = Duration::from_secs(60 * 5);
-const LOCAL_ORIGIN: &str = "http://127.0.0.1:47615";
 const HUB_BACKOFF_MAX: Duration = Duration::from_secs(60);
 /// A connection that lasted this long was healthy, whatever ended it.
 const HUB_STABLE_AFTER: Duration = Duration::from_secs(30);
@@ -64,7 +63,7 @@ const HUB_UNCONFIGURED_WAIT: Duration = Duration::from_secs(60 * 10);
 
 fn relay_root() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("HOME"))?;
-    Some(PathBuf::from(base).join("Spectra"))
+    Some(PathBuf::from(base).join(crate::edition::FOLDER))
 }
 
 #[cfg(not(test))]
@@ -206,7 +205,7 @@ fn open_setup(program: &str, action: SetupAction) -> &'static str {
     {
         use std::os::windows::process::CommandExt;
         let opened = std::process::Command::new("powershell.exe")
-            .args(["-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .args(["-NoExit", "-NoProfile", "-ExecutionPolicy", "RemoteSigned", "-Command", &script])
             .creation_flags(0x0000_0010) // CREATE_NEW_CONSOLE
             .spawn();
         return if opened.is_ok() { "opened" } else { "failed" };
@@ -232,7 +231,7 @@ fn install_quietly(script: &str) -> bool {
     {
         use std::os::windows::process::CommandExt;
         std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-Command", script])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -319,6 +318,7 @@ fn claude_desktop_cli() -> Option<PathBuf> {
 /// The person's PATH as it is now: Bridge's own copy is from when it started,
 /// so on Windows the saved user and machine PATH are read again each time.
 fn current_path_dirs() -> Vec<PathBuf> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
     #[cfg(windows)]
     {
@@ -894,7 +894,7 @@ async fn run_cli(
     });
     let mcp_url = mcp_guard
         .as_ref()
-        .map(|guard| format!("{LOCAL_ORIGIN}/v1/agent/mcp/{}", guard.id));
+        .map(|guard| format!("http://127.0.0.1:{}/v1/agent/mcp/{}", crate::BRIDGE_PORT, guard.id));
     let args = template.iter().map(|arg| {
         let mut arg = arg.clone();
         if let Some(file) = &system_file {

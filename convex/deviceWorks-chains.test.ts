@@ -159,6 +159,8 @@ describe("artifact kept on computers", () => {
     expect(live).toHaveLength(0);
     // Back to the computer: the cloud room it used meanwhile is retired too.
     const cloudRoom = await openRoom();
+    await expect(me.mutation(api.deviceWorks.movedToDevice, { artifactId: brought, storeId: "store-A" })).rejects.toThrow(/WORK_STILL_SAVING/);
+    await t.run((ctx) => ctx.db.patch(cloudRoom, { lastProjectionSequence: 2 }));
     await me.mutation(api.deviceWorks.movedToDevice, { artifactId: brought, storeId: "store-A" });
     expect((await t.run((ctx) => ctx.db.get(brought)))?.storageEpoch).toBe(2);
     expect((await t.run((ctx) => ctx.db.get(cloudRoom)))?.status).toBe("closed");

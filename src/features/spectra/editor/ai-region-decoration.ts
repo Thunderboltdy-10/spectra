@@ -3,6 +3,8 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
+import { SEEN_MS, SEEN_THRESHOLDS, seenEnough, UNSEEN_FALLBACK_MS, UNSEEN_LONGEST_MS } from "../components/ai-unseen";
+
 export type AiRegionDecorationTarget = {
   all: boolean;
   indices: number[];
@@ -20,13 +22,9 @@ type AiRegionDecorationState = {
   all: DecorationSet;
 };
 
-/** Seeing a written block: "fade" starts its tint fading, "clear" drops every faded tint. */
-type UnseenAction = { unseen: "fade"; pos: number } | { unseen: "clear" };
+/** Seeing a written block: "fade" starts its tint fading (every tint's, without a place), "clear" drops every faded tint. */
+type UnseenAction = { unseen: "fade"; pos?: number } | { unseen: "clear" };
 const UNSEEN_META = "spectraAiUnseen";
-/** What Spectra wrote counts as seen after this long half in view. */
-export const SEEN_MS = 1500;
-/** Without a way to tell what is in view, the tint simply fades after this long. */
-export const UNSEEN_FALLBACK_MS = 4000;
 /** The tint's fade before it is removed (--motion-slow and a little). */
 const FADE_MS = 700;
 
@@ -45,7 +43,7 @@ function leaveUnseen(doc: ProseMirrorNode, unseen: DecorationSet, written: Decor
 
 function applyUnseen(doc: ProseMirrorNode, unseen: DecorationSet, action: UnseenAction) {
   if (action.unseen === "clear") return unseen.remove(unseen.find(undefined, undefined, (spec) => spec.unseen === "fading"));
-  const marks = unseen.find(action.pos, action.pos, (spec) => spec.unseen === "true").filter(Boolean);
+  const marks = unseen.find(action.pos, action.pos, (spec) => spec.unseen === "true");
   return unseen.remove(marks).add(doc, marks.map((mark) => unseenMark(mark.from, mark.to, "fading")));
 }
 
@@ -215,16 +213,24 @@ export const AiRegionDecoration = Extension.create({
               : new IntersectionObserver(
                   (entries) => {
                     for (const entry of entries) {
-                      if (entry.isIntersecting && document.visibilityState === "visible") wait(entry.target, SEEN_MS);
-                      else {
+                      if (seenEnough(entry) && document.visibilityState === "visible") {
+                        if (!timers.has(entry.target)) wait(entry.target, SEEN_MS);
+                      } else {
                         clearTimeout(timers.get(entry.target));
                         timers.delete(entry.target);
                       }
                     }
                   },
-                  { threshold: 0.5 },
+                  { threshold: SEEN_THRESHOLDS },
                 );
           const watched = new Set<Element>();
+          // A block that is never scrolled to, or cannot be found again, lets go too.
+          let longest: ReturnType<typeof setTimeout> | undefined;
+          const letGo = () => {
+            longest = undefined;
+            run({ unseen: "fade" });
+            setTimeout(() => run({ unseen: "clear" }), FADE_MS);
+          };
           const sync = () => {
             for (const element of watched) {
               if (element.isConnected && element.getAttribute("data-ai-unseen") === "true") continue;
@@ -234,6 +240,8 @@ export const AiRegionDecoration = Extension.create({
             for (const element of editorView.dom.querySelectorAll("[data-ai-unseen='true']")) {
               if (watched.has(element)) continue;
               watched.add(element);
+              clearTimeout(longest);
+              longest = setTimeout(letGo, UNSEEN_LONGEST_MS);
               if (observer) observer.observe(element);
               else wait(element, UNSEEN_FALLBACK_MS);
             }
@@ -243,6 +251,7 @@ export const AiRegionDecoration = Extension.create({
             update: sync,
             destroy() {
               observer?.disconnect();
+              clearTimeout(longest);
               for (const timer of timers.values()) clearTimeout(timer);
               timers.clear();
             },

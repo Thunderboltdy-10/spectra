@@ -1,5 +1,6 @@
 import { applyAiArtifactMutation } from "@/features/spectra/ai/yjs-artifact-operation";
 import { removeOperationReference } from "@/features/spectra/operations/reference-content";
+import { resolveShown, type EmbedShow } from "../../../../../../shared/embed-sections";
 import { throwIfAborted } from "./abort";
 import { act, query } from "./io";
 
@@ -10,7 +11,7 @@ import { act, query } from "./io";
  * out of the host (as the editors do) and then removes the embed.
  */
 
-type EmbedProjection = { embedId?: string; state?: string; placementRefreshKey?: string };
+type EmbedProjection = { embedId?: string; state?: string; placementRefreshKey?: string; source?: { blueprintKey?: string; snapshot?: { content?: unknown } } };
 type Apply = <TArgs extends object, TResult>(name: string, args: TArgs) => Promise<TResult>;
 
 const HOSTS_WITH_NODES = new Set(["document", "whiteboard", "presentation"]);
@@ -25,6 +26,8 @@ export async function executeEmbedCommand(input: {
   action: string;
   mode?: string;
   versionId?: string;
+  show?: EmbedShow;
+  sections?: string[];
   signal?: AbortSignal;
   applyMutation: Apply;
 }) {
@@ -41,6 +44,10 @@ export async function executeEmbedCommand(input: {
     throw new Error("EMBED_NOT_CONFIGURABLE: The user can only view this artifact, so its embeds cannot be changed.");
   if (input.action === "resize")
     return input.applyMutation("artifactEmbeds:update", { embedId: input.embedId, mode: input.mode });
+  if (input.action === "show") {
+    const shown = resolveShown(embed?.source?.blueprintKey ?? "", embed?.source?.snapshot?.content, input);
+    return input.applyMutation("artifactEmbeds:update", { embedId: input.embedId, shown });
+  }
   if (input.action === "follow_live")
     return input.applyMutation("artifactEmbeds:update", { embedId: input.embedId, versionPolicy: "live" });
   if (input.action === "pin")

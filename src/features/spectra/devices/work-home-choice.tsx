@@ -14,8 +14,7 @@ import { usePathname } from "next/navigation";
 import { bridgeUnavailableHere, bridgeUnavailableReason, useBridgeAvailability } from "../bridge/availability";
 import { DEVICES_HREF } from "../bridge/client";
 import { backUpNow, restoreBackups } from "../bridge/device-backup";
-import { deviceStoreSummary, moveWorkToCloud, moveWorkToDevice, useDeviceState, type WorkStorage } from "../bridge/device-works";
-import { getSpectraArtifact } from "../data/api";
+import { deviceStoreSummary, useDeviceState, type WorkStorage } from "../bridge/device-works";
 import { accountStorageMatches, accountStorageRevision } from "@/lib/account-storage-scope";
 
 /*
@@ -26,19 +25,16 @@ import { accountStorageMatches, accountStorageRevision } from "@/lib/account-sto
 
 type Impact = { good: boolean; text: string };
 
-const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; impacts: Impact[] }> = [
-  {
-    value: "device_backup",
-    label: "This computer, with a backup",
-    impacts: [
-      { good: true, text: "Opens and saves instantly, even offline" },
-      { good: true, text: "A copy is saved online with Spectra once a day, so a lost computer costs a day at most" },
-      { good: false, text: "Another computer needs the backup brought across" },
-    ],
-  },
+/** How many computers someone uses decides what is recommended; online never is. */
+export type Computers = "one" | "several";
+
+const RECOMMENDED: Record<Computers, WorkStorage> = { one: "device_only", several: "device_backup" };
+
+const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; note: string; impacts: Impact[] }> = [
   {
     value: "device_only",
     label: "Only this computer",
+    note: "Best with one computer",
     impacts: [
       { good: true, text: "Your writing never leaves this computer on its own" },
       { good: true, text: "Opens and saves instantly, even offline" },
@@ -46,8 +42,20 @@ const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; impacts: Impac
     ],
   },
   {
+    value: "device_backup",
+    label: "This computer, with a backup",
+    note: "Best with several computers, or if this one could be lost",
+    impacts: [
+      { good: true, text: "Opens and saves instantly, even offline" },
+      { good: true, text: "A copy is saved online with Spectra once a day, so a lost computer costs a day at most" },
+      { good: true, text: "Your other computers open it from the backup, and edits on each meet at the next backup" },
+      { good: false, text: "Not on every edit: the other computer sees changes once a backup is made" },
+    ],
+  },
+  {
     value: "cloud",
     label: "Online, for every computer",
+    note: "Needs a connection to open and save",
     impacts: [
       { good: true, text: "Opens on any computer you sign in on" },
       { good: true, text: "Nothing to keep running" },
@@ -124,7 +132,7 @@ function ChoiceCard({
 }: {
   choice: (typeof CHOICES)[number];
   selected: boolean;
-  recommended: string | null;
+  recommended: boolean;
   unavailable: string | null;
   onChoose: () => void;
 }) {
@@ -141,7 +149,9 @@ function ChoiceCard({
       <span className="flex items-start justify-between gap-3">
         <span className="min-w-0">
           <span className="block text-ui font-medium text-[var(--text-primary)]">{choice.label}</span>
-          {recommended ? <span className="work-home-recommended">{recommended}</span> : null}
+          <span className="work-home-note" data-recommended={recommended || undefined}>
+            {recommended ? `Recommended. ${choice.note}` : choice.note}
+          </span>
         </span>
         <WorkHomePicture value={choice.value} />
       </span>
@@ -157,101 +167,75 @@ function ChoiceCard({
   );
 }
 
-type ConvexClient = ReturnType<typeof useConvex>;
-
-let moveInFlight: Promise<{ moved: number; failed: number } | null> | null = null;
-
-/**
- * Moves every work on the other side, one at a time, so it can stop anywhere
- * safely: a work only leaves one side once the other holds it. A work that
- * won't move (usually shared) is skipped, never retried in a loop. One move
- * runs at a time in this tab; a second caller joins it.
- */
-export function moveEveryWork(
-  convex: ConvexClient,
-  storeId: string,
-  toCloud: boolean,
-  onProgress?: (done: number) => void,
-) {
-  if (moveInFlight) return moveInFlight;
-  const revision = accountStorageRevision();
-  const run = async () => {
-    const skipped = new Set<string>();
-    let moved = 0;
-    for (;;) {
-      const limit = Math.min(50, 20 + skipped.size);
-      const ids = toCloud
-        ? await convex.query(api.deviceWorks.onThisComputer, { storeId, limit })
-        : await convex.query(api.deviceWorks.movable, { limit });
-      if (!accountStorageMatches(revision)) return null;
-      const left = ids.filter((id) => !skipped.has(id));
-      if (!left.length) break;
-      for (const id of left) {
-        try {
-          if (toCloud) await moveWorkToCloud(id);
-          else {
-            const work = await getSpectraArtifact(id);
-            if (!accountStorageMatches(revision)) return null;
-            await moveWorkToDevice(work.artifact, storeId);
-          }
-          moved += 1;
-        } catch {
-          skipped.add(id);
-        }
-        if (!accountStorageMatches(revision)) return null;
-        onProgress?.(moved + skipped.size);
-      }
-      // A full page of works that won't move: stop rather than ask for the same page again.
-      if (skipped.size >= 50) break;
-    }
-    return { moved, failed: skipped.size };
-  };
-  moveInFlight = run().finally(() => {
-    moveInFlight = null;
-  });
-  return moveInFlight;
+function works(count: number) {
+  return count === 1 ? "One artifact" : `${count} artifacts`;
 }
 
-/** Moves whatever is on the other side, a work at a time, so it can stop anywhere safely. */
+/** Where the move that follows a choice has got to, and the way to ask for one. */
 function MoveWorks({ storage }: { storage: WorkStorage }) {
-  const convex = useConvex();
   const { storeId } = useDeviceState();
-  const counts = useQuery(api.deviceWorks.counts, storeId ? { storeId } : "skip");
-  const [moving, setMoving] = useState<{ done: number; total: number } | null>(null);
-  if (!storeId || !counts) return null;
   const toCloud = storage === "cloud";
+  const row = useQuery(api.deviceMoves.current, storeId ? {} : "skip");
+  // Only this choice's own move, and for a computer, this one's.
+  const move =
+    row && row.to === (toCloud ? "cloud" : "device") && (toCloud || !row.storeId || row.storeId === storeId) ? row : null;
+  const underWay = Boolean(move && move.state !== "done");
+  // Counting reads the whole library, so it waits for a move to be over.
+  const counts = useQuery(api.deviceWorks.counts, storeId && row !== undefined && !underWay ? { storeId } : "skip");
+  const start = useMutation(api.deviceMoves.start);
+  const [asking, setAsking] = useState(false);
+  if (!storeId || row === undefined) return null;
+  if (move && underWay) {
+    const done = move.moved + move.stayed + move.left;
+    const waiting = move.later > 0 && done + move.later >= (move.total ?? 0);
+    return (
+      <div className="work-home-footer" role="status">
+        <span className="min-w-0 text-caption text-[var(--text-secondary)]">
+          {move.state !== "moving" || !move.total
+            ? toCloud
+              ? "What is on this computer goes online in a moment."
+              : "What is online comes to this computer in a moment."
+            : waiting
+              ? `${works(move.later)} open or just edited ${move.later === 1 ? "moves" : "move"} once closed.`
+              : `Moving ${Math.min(done + 1, move.total)} of ${move.total}${toCloud ? " online" : " here"}. Spectra can be closed meanwhile.`}
+        </span>
+        {move.state === "moving" && move.total ? (
+          <span aria-hidden className="work-home-progress">
+            <span style={{ transform: `scaleX(${Math.min(1, done / move.total)})` }} />
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+  if (!counts) return null;
   const total = toCloud ? counts.here : counts.cloud;
-  if (!total && !moving) return null;
-  const move = async () => {
-    const revision = accountStorageRevision();
-    if (!accountStorageMatches(revision)) return;
-    setMoving({ done: 0, total });
-    try {
-      const result = await moveEveryWork(convex, storeId, toCloud, (done) =>
-        setMoving({ done, total: Math.max(total, done) }),
-      );
-      if (!result || !accountStorageMatches(revision)) return;
-      if (result.failed)
-        toast.warning(`${result.failed === 1 ? "One artifact" : `${result.failed} artifacts`} stayed where they were, usually because they're shared.`);
-      else toast.success(toCloud ? "Your artifacts are online now." : "Your artifacts are on this computer now.");
-    } catch {
-      if (accountStorageMatches(revision)) toast.error("Moving stopped part way. Everything moved so far is safe; try again to finish.");
-    } finally {
-      if (accountStorageMatches(revision)) setMoving(null);
-    }
-  };
+  if (!total) return null;
+  // Everything left has a reason to stay, so there is nothing to ask for.
+  const settled = Boolean(move && move.stayed >= total);
   return (
     <div className="work-home-footer">
       <span className="min-w-0 text-caption text-[var(--text-secondary)]">
-        {moving
-          ? `Moving ${moving.done} of ${moving.total}…`
-          : toCloud
-            ? `${total === 1 ? "One artifact is" : `${total} artifacts are`} on this computer.`
-            : `${total === 1 ? "One artifact is" : `${total} artifacts are`} still online.`}
+        {toCloud
+          ? `${works(total)} ${total === 1 ? "is" : "are"} on this computer.`
+          : settled
+            ? `${works(total)} ${total === 1 ? "stays" : "stay"} online, shared or synced with a file.`
+            : `${works(total)} ${total === 1 ? "is" : "are"} still online.`}
       </span>
-      <Button size="sm" variant="secondary" disabled={Boolean(moving)} onClick={() => void move()}>
-        {toCloud ? "Move them online" : "Move them here"}
-      </Button>
+      {settled ? null : (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={asking}
+          onClick={() => {
+            setAsking(true);
+            void start({ storeId })
+              .catch(() => toast.error("The move couldn't start. Try again."))
+              .finally(() => setAsking(false));
+          }}
+        >
+          {toCloud ? "Move them online" : "Move them here"}
+        </Button>
+      )}
     </div>
   );
 }
@@ -297,7 +281,7 @@ function BackupControls({ settings }: { settings: { backupEveryHours: number; la
           options={BACKUP_TIMES}
           onChange={(value: string) => void choose({ storage: "device_backup", backupEveryHours: Number(value) })}
         />
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void backup()}>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => backup()}>
           Back up now
         </Button>
       </span>
@@ -374,8 +358,8 @@ function BringBackBackup() {
       <span className="min-w-0 text-caption text-[var(--text-secondary)]">
         {counts.elsewhere === 1 ? "One artifact is" : `${counts.elsewhere} artifacts are`} on another computer.
       </span>
-      <Button size="sm" variant="secondary" disabled={busy} onClick={() => void choose()}>
-        Bring it here
+      <Button size="sm" variant="secondary" disabled={busy} onClick={() => choose()}>
+        {counts.elsewhere === 1 ? "Bring it here" : "Bring them here"}
       </Button>
       <ConfirmDialog
         open={Boolean(offer)}
@@ -396,23 +380,36 @@ function BringBackBackup() {
   );
 }
 
-export function WorkHomeChoice({ compact = false, only }: { compact?: boolean; /** Show just this choice (Setup shows only the one it recommends). */ only?: WorkStorage }) {
+/** `value`/`onValue` hand the answer to the caller instead of saving it (Setup saves on Continue). */
+export function WorkHomeChoice({
+  compact = false,
+  value: held,
+  onValue,
+  computers,
+}: {
+  compact?: boolean;
+  value?: WorkStorage;
+  onValue?: (value: WorkStorage) => void;
+  /** What the person said; otherwise how many computers are connected. */
+  computers?: Computers;
+}) {
   const { isAuthenticated } = useConvexAuth();
   const { storeId } = useDeviceState();
   const settings = useQuery(api.deviceWorks.settings, isAuthenticated ? (storeId ? { storeId } : {}) : "skip");
-  const overview = useQuery(api.bridge.overview, isAuthenticated ? {} : "skip") as { devices?: unknown[] } | null | undefined;
   const availability = useBridgeAvailability();
   const choose = useMutation(api.deviceWorks.choose);
   const deleteBackups = useMutation(api.deviceWorks.deleteBackups);
   const [confirmOnly, setConfirmOnly] = useState(false);
   const onDevices = usePathname()?.startsWith(DEVICES_HREF) ?? false;
   const unavailable = onDevices ? bridgeUnavailableHere(availability) : bridgeUnavailableReason(availability);
-  const several = (overview?.devices?.length ?? 0) > 1;
-  const value: WorkStorage = (settings?.storage as WorkStorage | null) ?? (unavailable ? "cloud" : "device_backup");
+  // A closed or broken app never changes what was chosen, or stands in for a choice.
+  const value: WorkStorage = held ?? (settings?.storage as WorkStorage | null) ?? "device_only";
+  const recommended = RECOMMENDED[computers ?? (settings?.severalDevices ? "several" : "one")];
   const pick = (next: WorkStorage) => {
+    if (onValue) return onValue(next);
     if (next === value && settings?.storage) return;
     if (next === "device_only" && settings?.lastBackupAt) return setConfirmOnly(true);
-    void choose({ storage: next });
+    void choose({ storage: next, ...(storeId ? { storeId } : {}) });
   };
   return (
     <section aria-labelledby="work-home" className={compact ? undefined : "device-slip"} data-work-home>
@@ -425,19 +422,13 @@ export function WorkHomeChoice({ compact = false, only }: { compact?: boolean; /
         </>
       )}
       <div role="radiogroup" aria-label="Where your artifacts are kept" className={compact ? "space-y-2" : "mt-4 space-y-2"}>
-        {CHOICES.filter((choice) => !only || choice.value === only).map((choice) => (
+        {CHOICES.map((choice) => (
           <ChoiceCard
             key={choice.value}
             choice={choice}
             selected={value === choice.value}
-            recommended={
-              choice.value === "device_backup" && !several
-                ? "Best if you mostly use one computer"
-                : choice.value === "cloud" && several
-                  ? "Best if you use several computers"
-                  : null
-            }
-            unavailable={choice.value === "cloud" ? null : unavailable}
+            recommended={recommended === choice.value}
+            unavailable={choice.value === "cloud" || availability !== "not-installed" ? null : unavailable}
             onChoose={() => pick(choice.value)}
           />
         ))}
@@ -445,6 +436,11 @@ export function WorkHomeChoice({ compact = false, only }: { compact?: boolean; /
       {unavailable && !compact ? (
         <p className="mt-3 text-caption leading-5 text-[var(--text-secondary)]">
           {unavailable}
+          {value !== "cloud" && availability !== "not-installed"
+            ? value === "device_only"
+              ? " Nothing on it is put online meanwhile, and Spectra asks before keeping a new artifact anywhere else."
+              : " Nothing on it is put online meanwhile. New artifacts are kept online until it is back, then move here."
+            : null}
           {onDevices ? null : (
             <>
               {" "}
@@ -463,7 +459,7 @@ export function WorkHomeChoice({ compact = false, only }: { compact?: boolean; /
       {compact ? null : (
         <>
           {value === "device_backup" && settings && !unavailable ? <BackupControls settings={settings} /> : null}
-          {!unavailable ? <MoveWorks storage={value} /> : null}
+          {!unavailable && settings?.storage ? <MoveWorks storage={value} /> : null}
           {!unavailable ? <BringBackBackup /> : null}
         </>
       )}
@@ -477,7 +473,7 @@ export function WorkHomeChoice({ compact = false, only }: { compact?: boolean; /
         onCancel={() => setConfirmOnly(false)}
         onConfirm={() => {
           setConfirmOnly(false);
-          void choose({ storage: "device_only" }).then(() => deleteBackups({}));
+          void choose({ storage: "device_only", ...(storeId ? { storeId } : {}) }).then(() => deleteBackups({}));
         }}
       />
     </section>

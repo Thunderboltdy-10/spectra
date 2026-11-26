@@ -1,12 +1,13 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useSpectraRun } from "../ai/use-spectra-run";
 import { spectraBus } from "../events";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { useProvideIslandEngine } from "./engine";
 import { Island } from "./island";
+import { useSideThread } from "./side-thread";
 import { HOME_PATH } from "../chat/home-routes";
 
 /** Pages that lend the island their own run engine (they show the runs they start): Home's conversation among them. */
@@ -33,15 +34,10 @@ export function IslandHost() {
     },
   });
 
-  // A thread open in the Side is the one the island replies to, until the
-  // user lets go of it for a new conversation.
-  const side = useSyncExternalStore(
-    (listener) => spectraBus.subscribe("side.thread", listener),
-    () => spectraBus.getQuery("side.thread") ?? null,
-    () => null,
-  );
-  const [letGo, setLetGo] = useState<string | null>(null);
-  const focus = general && side && side.threadId !== letGo ? side : null;
+  const side = useSideThread();
+  const focus = general ? side.thread : null;
+  const letGo = useRef(side.letGo);
+  letGo.current = side.letGo;
 
   useEffect(() => {
     if (!general) return;
@@ -57,7 +53,7 @@ export function IslandHost() {
       () => ({
         engine,
         focus,
-        startNewThread: focus ? () => setLetGo(focus.threadId) : undefined,
+        startNewThread: focus ? () => letGo.current() : undefined,
       }),
       [engine, focus],
     ),

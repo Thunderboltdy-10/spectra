@@ -6,7 +6,7 @@ import { aiWorking } from "../artifacts/ai-working";
 import { authoredSummary } from "../artifacts/registry";
 import { useWorkPreview } from "../artifacts/use-work-previews";
 import { WorkCardBody, workCardStyle } from "../components/work-card";
-import { previewSource, workType } from "./library-note";
+import { nativeFormatOf, previewSource, workType } from "./library-note";
 import { relativeTime } from "./node-identity";
 import type { TreeNode } from "./tree-client";
 
@@ -99,11 +99,12 @@ function PeekCard({ node, left, top }: Peek) {
       aria-hidden
       data-work-card={type}
       className="work-card row-peek"
-      style={{ ...workCardStyle(type, null, node.name), left, top, width: CARD_WIDTH } as CSSProperties}
+      style={{ ...workCardStyle(type, null, node.name, nativeFormatOf(node)), left, top, width: CARD_WIDTH } as CSSProperties}
     >
       <WorkCardBody
         type={type}
         title={node.name}
+        nativeFormat={nativeFormatOf(node)}
         preview={preview}
         summary={authoredSummary(node.source?.blueprintKey, node.source?.summary)}
         place={node.parentPath?.at(-1)}

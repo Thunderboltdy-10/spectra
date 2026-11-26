@@ -45,3 +45,32 @@ export function distinctHubTabs(
   const active = tabs.find((tab) => tab.id === activeId);
   return { tabs: next, activeId: active ? kept.get(placeOf(active))!.id : activeId };
 }
+
+type NavStep = { kind: string; hubTabId?: string | null; workspaceId?: string; artifactId?: string; opened?: true };
+
+/**
+ * The steps left once a tab is closed, and the one it was opened from: the
+ * page or work in front before it opened, when that is still there (-1 when
+ * it is not). Steps that now repeat the one before them are one step.
+ */
+export function stackWithoutTab<Step extends NavStep>(
+  steps: readonly Step[],
+  artifactId: string,
+  isOpen: (artifactId: string) => boolean,
+): { stack: Step[]; opener: number } {
+  const openedAt = steps.findLastIndex((step) => step.kind === "artifact-tab" && step.opened && step.artifactId === artifactId);
+  const from = steps.slice(0, Math.max(0, openedAt)).findLast((step) => step.artifactId !== artifactId);
+  const usable = from && (from.kind !== "artifact-tab" || isOpen(from.artifactId ?? ""));
+  const stack: Step[] = [];
+  let opener = -1;
+  for (const step of steps) {
+    if (step.artifactId === artifactId) continue;
+    const last = stack.at(-1);
+    const repeats =
+      last && last.kind === step.kind && last.hubTabId === step.hubTabId && last.workspaceId === step.workspaceId && last.artifactId === step.artifactId;
+    if (repeats) stack[stack.length - 1] = step;
+    else stack.push(step);
+    if (usable && step === from) opener = stack.length - 1;
+  }
+  return { stack, opener };
+}

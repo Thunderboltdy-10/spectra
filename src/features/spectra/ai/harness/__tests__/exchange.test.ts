@@ -28,7 +28,7 @@ describe("live exchange from harness events", () => {
     state = applyHarnessEvent(state, { type: "input_answered", runId, toolCallId: "t1", label: "Allowed" });
     state = applyHarnessEvent(state, { type: "input_answered", runId, toolCallId: "t1", label: "Allowed" });
     expect(state.input).toBeUndefined();
-    expect(state.answers).toEqual([{ toolCallId: "t1", kind: "approval", question: "Share Revision plan with Ana?", label: "Allowed" }]);
+    expect(state.answers).toMatchObject([{ toolCallId: "t1", kind: "approval", question: "Share Revision plan with Ana?", label: "Allowed" }]);
   });
 
   it("keeps one card per artifact, and a creation stays a creation", () => {

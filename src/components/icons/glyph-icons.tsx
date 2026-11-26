@@ -77,6 +77,7 @@ export const PanelRightOpen = glyph("openSide", "PanelRightOpen");
 export const Table = glyph("sheet", "Table");
 export const SlidersHorizontal = glyph("filter", "SlidersHorizontal");
 export const Palette = glyph("theme", "Palette");
+export const Pipette = glyph("eyedropper", "Pipette");
 export const Cable = glyph("devices", "Cable");
 export const Bell = glyph("bell", "Bell");
 export const Ellipsis = glyph("more", "Ellipsis");
@@ -222,6 +223,10 @@ export const NotebookOpen = glyph("notebook", "NotebookOpen");
 export const Workflow = glyph("whiteboard", "Workflow");
 export const Award = glyph("grade", "Award");
 export const Cas = glyph("cas", "Cas");
+export const WordApp = glyph("word", "WordApp");
+export const ExcelApp = glyph("excel", "ExcelApp");
+export const PowerPointApp = glyph("powerpoint", "PowerPointApp");
+export const OneNoteApp = glyph("onenote", "OneNoteApp");
 
 /** Any icon component: our glyphs here, a workbar symbol in editor workbars. */
 export type GlyphIcon = LucideIcon;

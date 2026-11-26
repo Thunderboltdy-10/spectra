@@ -13,6 +13,7 @@ import {
   type PmMark,
   type PmNode,
 } from "./markdown";
+import { combineMarks, withLookOfOldWords } from "./carry-formatting";
 import { closestText, locateAll, resolveRanges, spliceRanges } from "./locate";
 import { pagesNote } from "./page-estimate";
 import { AuthoringError, type IdFactory, defaultIdFactory, record, truncate } from "./shared";
@@ -56,6 +57,19 @@ export function documentToMarkdown(content: unknown) {
     .join("\n\n");
 }
 
+const VISUAL_READ_LIMIT = 1_200;
+
+/** The document to read whole: a long visual is named, and its source shows when its section is read. */
+export function documentForReading(content: unknown) {
+  return documentChunks(content)
+    .map(({ id, node, markdown }) =>
+      node.type === "visual" && markdown.length > VISUAL_READ_LIMIT
+        ? `<!-- keep:${id} visual ${String(node.attrs?.title ?? "").replace(/--+|[<>]/g, "-")} (read its section for its HTML) -->`
+        : markdown,
+    )
+    .join("\n\n");
+}
+
 function headingText(node: PmNode) {
   return serializeInline(node.content).replace(/[*_~=`]/g, "").trim();
 }
@@ -66,20 +80,6 @@ export function documentOutline(doc: PmNode) {
       ? [{ id: blockIdOf(node, index), title: headingText(node), level: Number(node.attrs?.level) || 2 }]
       : [],
   );
-}
-
-/**
- * Marks that sit together on a run: a colour the Markdown wrote and a Word font
- * the words already had share one text-style mark, as the editor keeps them.
- */
-function combineMarks(written: readonly PmMark[], kept: readonly PmMark[]): PmMark[] {
-  const out = [...written];
-  for (const mark of kept) {
-    const same = out.findIndex((other) => other.type === mark.type);
-    if (same < 0) out.push(mark);
-    else if (mark.type === "textStyle") out[same] = { ...mark, attrs: { ...(mark.attrs ?? {}), ...(out[same]!.attrs ?? {}) } };
-  }
-  return out;
 }
 
 function textNodes(node: PmNode): PmNode[] {
@@ -106,49 +106,6 @@ function withWholeMarks(node: PmNode, marks: readonly PmMark[]): PmNode {
     return JSON.stringify(combined) === JSON.stringify(own) ? node : { ...node, marks: combined };
   }
   return node.content ? { ...node, content: node.content.map((child) => withWholeMarks(child, marks)) } : node;
-}
-
-const unwrittenMarks = (marks: readonly PmMark[] | undefined) =>
-  (marks ?? []).filter((mark) => !isWrittenMark(mark));
-
-/**
- * A small edit to a block with several looks, like a heading in two colours.
- * The words that stayed keep exactly the look they had, and new words take the
- * look of the words just before them, the way typing does.
- */
-function withLookOfOldWords(next: PmNode, old: PmNode): PmNode {
-  const isPlainRun = (node: PmNode) => node.type === "text";
-  if (!next.content?.every(isPlainRun) || !old.content?.every(isPlainRun)) return next;
-  const looks: Array<readonly PmMark[]> = [];
-  for (const run of old.content) for (const _ of Array.from(run.text ?? "")) looks.push(unwrittenMarks(run.marks));
-  const oldChars = old.content.flatMap((run) => Array.from(run.text ?? ""));
-  const newChars = next.content.flatMap((run) => Array.from(run.text ?? ""));
-  if (!oldChars.length || !newChars.length) return next;
-  let prefix = 0;
-  while (prefix < oldChars.length && prefix < newChars.length && oldChars[prefix] === newChars[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < oldChars.length - prefix && suffix < newChars.length - prefix &&
-    oldChars[oldChars.length - 1 - suffix] === newChars[newChars.length - 1 - suffix]
-  ) suffix += 1;
-  const lookAt = (at: number): readonly PmMark[] => {
-    if (at < prefix) return looks[at]!;
-    if (at >= newChars.length - suffix) return looks[oldChars.length - (newChars.length - at)]!;
-    return looks[Math.max(0, prefix - 1)]!;
-  };
-  const content: PmNode[] = [];
-  let at = 0;
-  for (const run of next.content) {
-    const written = (run.marks ?? []).filter(isWrittenMark);
-    for (const char of Array.from(run.text ?? "")) {
-      const marks = combineMarks(written, lookAt(at));
-      at += 1;
-      const last = content[content.length - 1];
-      if (last && JSON.stringify(last.marks ?? []) === JSON.stringify(marks)) last.text = `${last.text}${char}`;
-      else content.push({ type: "text", text: char, ...(marks.length ? { marks } : {}) });
-    }
-  }
-  return { ...next, content };
 }
 
 /**
@@ -215,6 +172,7 @@ export function documentFromMarkdown(
   styles?: unknown,
 ) {
   const before = previous ? documentChunks(previous) : [];
+  const wordFile = Object.keys(record(record(previous).nativeBinding)).length > 0;
   // Markdown does not always read back as it was written: a trailing line break
   // or a Word table comes back reworded, or as several blocks. Each block is
   // known by how its own Markdown reads back, so one nobody touched is always
@@ -264,6 +222,8 @@ export function documentFromMarkdown(
       at += span - 1;
       continue;
     }
+    if (wordFile && parsed.type === "visual")
+      throw new AuthoringError("This document is a Word file, which can't hold a visual. Draw it in the thread with show_widget, or put it in a Spectra document.");
     entries.push({ node: parsed });
   }
   // A rewritten block is still the block it replaced: the old block of the
@@ -468,7 +428,8 @@ export function documentReadback(content: unknown, previous?: unknown) {
   const chunks = documentChunks(content);
   // A rewritten block keeps its id, so a change is a block whose text moved on.
   const beforeById = new Map(previous ? documentChunks(previous).map((chunk) => [chunk.id, chunk.markdown]) : []);
-  const markdown = chunks.map((chunk) => chunk.markdown).join("\n\n");
+  const shown = (chunk: DocumentChunk) => (chunk.node.type === "visual" ? `(visual: ${String(chunk.node.attrs?.title ?? "")})` : chunk.markdown);
+  const markdown = chunks.map(shown).join("\n\n");
   const lines: string[] = [];
   const outline = documentOutline(documentContentToProseMirrorJson(content) as PmNode);
   lines.push(
@@ -486,7 +447,7 @@ export function documentReadback(content: unknown, previous?: unknown) {
     const changed = chunks.filter((chunk) => beforeById.get(chunk.id) !== chunk.markdown);
     lines.push(
       changed.length
-        ? `Changed or new blocks:\n${truncate(changed.map((chunk) => chunk.markdown).join("\n\n"), 2_400)}`
+        ? `Changed or new blocks:\n${truncate(changed.map(shown).join("\n\n"), 2_400)}`
         : "No block changed.",
     );
   } else lines.push(`Content:\n${truncate(markdown, 2_400)}`);

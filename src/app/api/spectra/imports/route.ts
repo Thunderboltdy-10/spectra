@@ -1,3 +1,4 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "crypto";
 import { requireActor } from "@/lib/auth-server";
@@ -179,7 +180,7 @@ export async function GET(request: NextRequest) {
   }, request);
 }
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest) {
   return withRouteErrorHandling(async () => {
     const actor = await requireActor({ fresh: true });
     const body = await readBoundedJson(request);
@@ -310,7 +311,7 @@ export async function POST(request: NextRequest) {
   }, request);
 }
 
-export async function PUT(request: NextRequest) {
+async function handlePut(request: NextRequest) {
   return withRouteErrorHandling(async () => {
     const actor = await requireActor({ fresh: true });
     const jobId = text(request.nextUrl.searchParams.get("jobId"), "job_id");
@@ -352,3 +353,7 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ ok: true, ...finalized });
   }, request);
 }
+
+export const POST = withStagedBody(handlePost);
+
+export const PUT = withStagedBody(handlePut);

@@ -146,7 +146,8 @@ export function refreshPlannerSourceProjection(current, input) {
   const content = object(current.content);
   const matchesBaseline = object(content.source).hash === input.previousSourceHash;
   if (!input.force && !matchesBaseline) return null;
-  const previous = matchesBaseline ? input.previous : undefined;
+  // Text still reading as ManageBac last sent it is ManageBac's, whichever copy it came with.
+  const previous = input.previous;
   return {
     ...current,
     title: previous?.title !== undefined && current.title === previous.title ? input.next.title : current.title,

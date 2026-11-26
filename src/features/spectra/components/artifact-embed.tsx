@@ -1,17 +1,19 @@
 "use client";
 
 import { useEmbedFromDevice } from "./use-embed-from-device";
-import { ArrowUpRight, Check, RotateCw, AlertCircle, FileQuestion, Laptop, LockKeyhole, Maximize2, Minimize2, Pencil, Pin, Plus, Radio, Send, X } from "@/components/icons/glyph-icons";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { ArrowUpRight, Check, RotateCw, AlertCircle, FileQuestion, Laptop, LockKeyhole, Maximize2, Minimize2, Pencil, Pin, Layers, Plus, Radio, Send, X } from "@/components/icons/glyph-icons";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import type { SpectraArtifactEmbed } from "../data/api";
-import { workTypeMeta } from "./artifact-card";
+import { presentWork } from "../artifacts/presentation";
 import { workCardStyle } from "./work-card";
 import { useSpectraMotion } from "../motion/motion-level";
 import { transitionFor } from "../motion/grammar";
 import { RetainedPinRecovery } from "./retained-pin-recovery";
 import { shouldMountArtifactEmbedRuntime } from "./artifact-embed-runtime";
 import { EmbedFace } from "./artifact-embed-faces";
+import { useEmbedContent } from "./use-embed-content";
+import { embedSections, embedShown, sectionNoun, shownSections, type EmbedShown } from "../../../../shared/embed-sections";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/dropdown-menu";
 import { useStudioContextItems, type StudioMenuItem } from "./studio-context-menu";
 
@@ -41,7 +43,9 @@ function pressedControl(event: ReactMouseEvent) {
   return event.target instanceof Element && Boolean(event.target.closest(PREVIEW_CONTROLS));
 }
 
-type EmbedAction = "open" | "edit" | "expand" | "compact" | "live" | "pin" | "another" | "unstack" | "remove";
+type EmbedAction =
+  | "open" | "edit" | "expand" | "compact" | "live" | "pin" | "another" | "unstack" | "remove"
+  | "show" | "one" | "all" | `section:${string}`;
 
 type Status = { icon: typeof Send; title: string; detail: string };
 
@@ -138,6 +142,8 @@ export function ArtifactEmbed({
   tabs,
   onStackAnother,
   onUnstack,
+  onShow,
+  seamless = false,
 }: {
   embed: SpectraArtifactEmbed;
   busy?: boolean;
@@ -163,6 +169,10 @@ export function ArtifactEmbed({
   onStackAnother?: () => void;
   /** Take this work off a stacked card, onto one of its own. */
   onUnstack?: () => void;
+  /** Change which of the work's parts this place shows. */
+  onShow?: (shown: EmbedShown) => void;
+  /** In running text a visualisation is part of the page: no card around it. */
+  seamless?: boolean;
 }) {
   const embed = useEmbedFromDevice(reference);
   const rootRef = useRef<HTMLElement | null>(null);
@@ -191,9 +201,11 @@ export function ArtifactEmbed({
   const dragOriginRef = useRef<{ width: number; height: number } | null>(null);
   const motionLevel = useSpectraMotion();
 
-  // A visualisation waits until it nears the viewport for its first run.
+  // A visualisation waits until it nears the viewport for its first run, and a
+  // long document until then to be read.
+  const waits = isCode || embed.source?.blueprintKey === "document";
   useEffect(() => {
-    if (!isCode || runtimeMounted) return;
+    if (!waits || runtimeMounted) return;
     const element = rootRef.current;
     if (!element || typeof IntersectionObserver === "undefined") {
       setNearViewport(true);
@@ -205,11 +217,17 @@ export function ArtifactEmbed({
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [embed.embedId, isCode, runtimeMounted]);
+  }, [embed.embedId, waits, runtimeMounted]);
 
   useEffect(() => {
-    if (isCode && nearViewport && !runtimeMounted) setRuntimeMounted(true);
-  }, [isCode, nearViewport, runtimeMounted]);
+    if (waits && nearViewport && !runtimeMounted) setRuntimeMounted(true);
+  }, [nearViewport, runtimeMounted, waits]);
+
+  const content = useEmbedContent(embed, nearViewport || runtimeMounted);
+  const sections = useMemo(
+    () => (embed.state === "ready" ? embedSections(embed.source?.blueprintKey ?? "", content) : []),
+    [content, embed.source?.blueprintKey, embed.state],
+  );
 
   const status = statusOf(embed);
   if (status) {
@@ -238,7 +256,7 @@ export function ArtifactEmbed({
           {statusActions.length ? (
             <div className="work-embed-more">
               <OverflowMenu<"unstack" | "remove">
-                label="Options for this reference"
+                label="Options for this embed"
                 size={28}
                 items={statusActions}
                 onSelect={(action) => (action === "unstack" ? onUnstack?.() : onRemove?.())}
@@ -254,7 +272,7 @@ export function ArtifactEmbed({
   }
 
   const source = embed.source;
-  const meta = source ? workTypeMeta[source.blueprintKey] : null;
+  const meta = source ? presentWork(source.blueprintKey, source.title, source.nativeFormat) : null;
   if (!source || !meta) return null;
   const Icon = meta.icon ?? FileQuestion;
   const sourceId = source.artifactId;
@@ -282,9 +300,35 @@ export function ArtifactEmbed({
     onEdit();
   };
 
+  const shown = embedShown(embed.displayPreferences);
+  const drawn = shownSections(sections, shown);
+  // Parts chosen and since deleted no longer count: what is drawn is what is ticked.
+  const chosen = shown.show === "section" && !drawn.step ? drawn.sections.map((section) => section.id) : [];
+  const show = chosen.length ? "section" : shown.show === "all" ? "all" : "one";
+  const many = sectionNoun(source.blueprintKey, true);
+  const showItem: OverflowItem<EmbedAction> | null =
+    onShow && sections.length
+      ? {
+          key: "show",
+          label: `Choose ${many}`,
+          icon: Layers,
+          items: [
+            { key: "one", label: "One at a time", checked: show === "one" },
+            { key: "all", label: "All in order", checked: show === "all" },
+            ...sections.map((section, index) => ({
+              key: `section:${section.id}` as const,
+              label: section.name,
+              checked: chosen.includes(section.id),
+              divided: index === 0,
+            })),
+          ],
+        }
+      : null;
+
   const embedActions: OverflowItem<EmbedAction>[] = [
     ...(onOpenSource ? [{ key: "open" as const, label: "Open", icon: ArrowUpRight }] : []),
     ...(onEdit ? [{ key: "edit" as const, label: "Edit here", icon: Pencil, hint: "Double-click" }] : []),
+    ...(showItem ? [showItem] : []),
     ...(onModeChange
       ? [expanded
           ? { key: "compact" as const, label: "Show less", icon: Minimize2 }
@@ -308,18 +352,29 @@ export function ArtifactEmbed({
     else if (action === "live") onUseLiveVersion?.();
     else if (action === "pin") onPinVersion?.();
     else if (action === "another") onStackAnother?.();
-    else if (action === "unstack") onUnstack?.();
+    else if (action === "one" || action === "all") onShow?.({ show: action, sections: [] });
+    else if (action.startsWith("section:")) {
+      const id = action.slice("section:".length);
+      const next = chosen.includes(id) ? chosen.filter((other) => other !== id) : [...chosen, id];
+      // In the work's own order, however they were ticked; none left is the whole work again.
+      const ordered = sections.filter((section) => next.includes(section.id)).map((section) => section.id);
+      onShow?.(ordered.length ? { show: "section", sections: ordered } : { show: "one", sections: [] });
+    } else if (action === "unstack") onUnstack?.();
     else onRemove?.();
   };
-  menuItems.current = embedActions.map((item) => ({
+  menuItems.current = embedActions.flatMap((item) => (item.items ? item.items.filter((option) => option.key === "one" || option.key === "all") : [item])).map((item) => ({
     key: `embed-${item.key}`,
-    label: item.label,
+    label: item.key === "one" ? `Show ${many} one at a time` : item.key === "all" ? `Show all ${many} in order` : item.label,
     icon: typeof item.icon === "string" ? undefined : item.icon,
     hint: item.hint,
     disabled: item.disabled,
     onSelect: () => runAction(item.key),
   }));
 
+  // Seamless: only the visualisation, with its name and menu kept out of the
+  // way until the reader comes near. A stack, an editor and a saved version keep
+  // their tab, which says what they are.
+  const bare = seamless && isCode && !tabs && !editor && !pinned && !embed.sourceUnavailable && !embed.keptOn;
   const sized = expanded
     ? {
         width: typeof embed.displayPreferences?.width === "number" ? embed.displayPreferences.width : undefined,
@@ -329,14 +384,14 @@ export function ArtifactEmbed({
     : undefined;
 
   return (
-    <motion.section
-      layout={!motionLevel.disabled}
-      transition={motionLevel.disabled ? undefined : transitionFor("morph", motionLevel.level)}
+    <section
       ref={rootRef}
       data-reference-id={embed.embedId}
       data-embed-editing={editor ? "true" : undefined}
       data-mode={embed.mode}
       data-work-card={source.blueprintKey}
+      data-show={sections.length ? show : undefined}
+      data-seamless={bare || undefined}
       className="work-embed"
       style={workCardStyle(source.blueprintKey)}
     >
@@ -446,13 +501,13 @@ export function ArtifactEmbed({
                 </span>
               </p>
             ) : shouldMountArtifactEmbedRuntime({ sourceType: source.blueprintKey, nearViewport, mounted: runtimeMounted }) ? (
-              <EmbedFace embed={embed} />
+              <EmbedFace embed={embed} content={content} />
             ) : (
               <div className="work-embed-waiting" aria-hidden />
             )}
           </motion.div>
         )}
       </div>
-    </motion.section>
+    </section>
   );
 }

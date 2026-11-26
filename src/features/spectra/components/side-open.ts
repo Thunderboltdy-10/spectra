@@ -16,7 +16,16 @@ export function sideClick(open: () => void) {
   };
 }
 
-export const openWorkInSide = (workId: string) => void spectraBus.command("work.open", { workId, surface: "panel" });
+/** Opens an artifact on the page it was pressed on; false where nothing there can show it. */
+export const openWorkInSide = (workId: string) => spectraBus.command("work.open", { workId, surface: "panel" }) > 0;
+
+/** A plain press opens the artifact where it was pressed, and follows its link where the page cannot show one. */
+export function workClick(workId: string) {
+  return (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (openWorkInSide(workId)) event.preventDefault();
+  };
+}
 
 /** Opens a thread where the page shows threads; false where nothing answers, so its link is followed. */
 export const openThreadInSide = (thread: { _id: string; lastRunId?: string }) =>

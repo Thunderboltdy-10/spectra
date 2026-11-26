@@ -1,8 +1,8 @@
 "use client";
 
+import { LedgerSkeleton } from "@/components/ui/page-skeletons";
 import { useMutation } from "convex/react";
 import { Button } from "@/components/ui/button";
-import { LoadingRows } from "@/components/ui/page-state";
 import { Segmented } from "@/components/ui/segmented";
 import { api } from "../../../../convex/_generated/api";
 import { SCHOOL_SYNC_KIND_INFO, type SchoolSyncKind, type SchoolSyncMode } from "../../../../shared/school-sync";
@@ -48,7 +48,7 @@ export function SyncSection({
   onNotice: (message: string) => void;
 }) {
   const setMode = useMutation(api.school.setMode);
-  if (preferences === undefined || status === undefined) return <LoadingRows label="Loading sync" count={8} />;
+  if (preferences === undefined || status === undefined) return <LedgerSkeleton label="Loading sync" rows={8} className="mt-4" />;
 
   async function choose(kind: SchoolSyncKind, mode: SchoolSyncMode, card: HTMLElement | null) {
     try {

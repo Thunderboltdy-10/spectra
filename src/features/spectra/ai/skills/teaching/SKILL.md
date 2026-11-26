@@ -29,7 +29,8 @@ text that looks complete.
 - **Name misconceptions.** State the common wrong idea and why it is wrong ("Heavier objects
   do not fall faster in a vacuum").
 - **Dual coding.** A simple diagram beside the words helps for processes, structures and
-  relationships. Use a whiteboard, a chart or a widget when it explains better than prose.
+  relationships. Draw it where it is read (`show_widget` in a conversation, a `visual` in a
+  document) when it explains better than prose.
 - Keep it as short as the goal allows.
 
 ## Make them think

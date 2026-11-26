@@ -10,6 +10,7 @@ import type { ModelOperation } from "../src/features/spectra/operations/schema";
 import { normalizeCalendarTimeInput } from "../shared/calendar-time";
 import { aiRefreshRequest } from "../shared/school-sync";
 import { replyEmbedRegion } from "../shared/artifact-embed";
+import { withEmbedShown, type EmbedShow } from "../shared/embed-sections";
 import { applicationCommandCategory, LOCAL_FILE_COMMANDS } from "../shared/ai-application-approval";
 import { vUiObservationFence } from "./spectraUiObservationSchema";
 import { assertUiObservationFence } from "./spectraUiObservation";
@@ -25,6 +26,13 @@ function semanticInput(input: Row) {
   delete args.localFileCountUnknown;
   if (input.command === "organize_library" && !Array.isArray(args.targetIds)) args.targetIds = [];
   return { command: input.command, args };
+}
+
+/** Which of a work's parts an embed shows, as asked: named parts win over a way of showing all. */
+function shownOf(args: Row): { show: EmbedShow; sections?: string[] } | undefined {
+  const sections = strings(args.sections);
+  if (sections.length) return { show: "section", sections };
+  return args.show === "one" || args.show === "all" ? { show: args.show } : undefined;
 }
 
 /** A fixed semantic dispatch. Callers cannot supply a Convex function name. */
@@ -61,6 +69,7 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
       const embedId = String(args.embedId ?? "");
       switch (args.action) {
         case "resize": return { name: "artifactEmbeds:update", args: { embedId, mode: args.mode === "expanded" ? "expanded" : "compact" } };
+        case "show": return { name: "artifactEmbeds:update", args: { embedId, shown: shownOf(args) ?? { show: "one" } } };
         case "follow_live": return { name: "artifactEmbeds:update", args: { embedId, versionPolicy: "live" } };
         case "pin": return { name: "artifactEmbeds:update", args: { embedId, versionPolicy: "pinned", pinnedVersionId: String(args.versionId ?? "") } };
         case "remove": return { name: "artifactEmbeds:remove", args: { embedId } };
@@ -80,6 +89,7 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
         interaction: "interact",
         versionPolicy: "live",
         contextPolicy: "summary",
+        ...(shownOf(args) ? { displayPreferences: withEmbedShown({}, shownOf(args)!) } : {}),
       } };
     case "change_spectra_settings": return { name: "accountPreferences:writeLayer", args: { scope: "account", scopeKey: "account", values: normalizeAiPreferencePatch(args.patch) } };
     case "organize_library": {

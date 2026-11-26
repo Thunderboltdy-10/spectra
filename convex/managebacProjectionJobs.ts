@@ -8,6 +8,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { getActorForAccountId } from "./identityShared";
 import { canApplyManagebacSourceRemoval, canReadManagebacRecord } from "./managebacVisibility";
 import type { ProviderProjectionIntent } from "./managebacProjectionContract";
+import { noteSchoolChange, schoolChangeFields } from "./managebacChanges";
 import { appendRoomUpdate, parseGatewayProjection } from "./collaborationGatewayStore";
 import { commitChangeGroup, commitDirectHumanChange, commitHumanCheckpoint } from "./changeGroups";
 import { buildArtifactTextIndex } from "./spectraShared";
@@ -129,22 +130,40 @@ async function authorizePlannerProvider(
   return { importer, recipient, artifact, room, policyVersion: policy?.version ?? 0 };
 }
 
-/** The review list shows this many open conflicts; the run count stops there. */
-export const OPEN_CONFLICT_COUNT_LIMIT = 100;
+/** Terminal status for a run. ManageBac's changes always apply, so nothing waits on a person. */
+export function syncRunOutcome(run: Doc<"externalSyncRuns">) {
+  return { status: run.counts.errors > 0 ? "partial" as const : "completed" as const, conflicts: 0 };
+}
 
-/** Terminal status for a run from its current errors and open conflicts. The
- * read is bounded: conflicts carry full old/new source payloads, and a school
- * run otherwise read every open conflict of every student in one mutation. */
-export async function syncRunOutcome(ctx: MutationCtx, run: Doc<"externalSyncRuns">) {
-  const conflicts = run.accountId
-    ? (await ctx.db.query("externalSyncConflicts")
-        .withIndex("by_account_status", q => q.eq("accountId", run.accountId!).eq("status", "open")).take(OPEN_CONFLICT_COUNT_LIMIT))
-        .filter(item => item.integrationId === run.integrationId && item.schoolId === run.schoolId)
+/** Conflicts older syncs left for a person to decide, settled a bounded number at a time. */
+export const OPEN_CONFLICTS_SETTLED = 25;
+
+/** Applies ManageBac's version of what an earlier sync left open, and shows the change on the task. */
+export async function settleOpenConflicts(ctx: MutationCtx, run: Doc<"externalSyncRuns">, importerAccountId: Id<"accounts">) {
+  const open = run.accountId
+    ? await ctx.db.query("externalSyncConflicts")
+        .withIndex("by_account_status", q => q.eq("accountId", run.accountId!).eq("status", "open")).take(OPEN_CONFLICTS_SETTLED)
     : await ctx.db.query("externalSyncConflicts")
-        .withIndex("by_integration_status", q => q.eq("integrationId", run.integrationId).eq("status", "open")).take(OPEN_CONFLICT_COUNT_LIMIT);
-  const status = run.counts.errors > 0 ? "partial" as const
-    : conflicts.length > 0 ? "awaiting_review" as const : "completed" as const;
-  return { status, conflicts: conflicts.length };
+        .withIndex("by_integration_status", q => q.eq("integrationId", run.integrationId).eq("status", "open")).take(OPEN_CONFLICTS_SETTLED);
+  const now = Date.now();
+  for (const conflict of open) {
+    if (conflict.integrationId !== run.integrationId || conflict.schoolId !== run.schoolId || conflict.accountId !== run.accountId) continue;
+    const source = await ctx.db.get(conflict.recordId);
+    if (conflict.accountId) {
+      const projections = await ctx.db.query("externalProjections")
+        .withIndex("by_account_record", q => q.eq("accountId", conflict.accountId!).eq("recordId", conflict.recordId)).take(16);
+      for (const projection of projections) {
+        if (projection.state !== "conflicted") continue;
+        await ctx.db.patch(projection._id, { state: "active", updatedAt: now });
+        if (source && !source.tombstone && projection.projectionType === "planner_task")
+          await applyPlannerProviderUpdate(ctx, { ...projection, state: "active" }, source, {
+            mode: "refresh", syncRunId: run._id, importerAccountId,
+            previousSourceHash: projection.sourceHash, previousNormalized: conflict.oldSource,
+          });
+      }
+    }
+    await ctx.db.patch(conflict._id, { status: "resolved", resolution: "rebase", resolvedAt: now, updatedAt: now });
+  }
 }
 
 type WorkOwner = { syncRunId: Id<"externalSyncRuns">; conflictId?: Id<"externalSyncConflicts"> };
@@ -188,10 +207,10 @@ export async function settleProviderWork(ctx: MutationCtx, owner: WorkOwner, com
   if (!run) return;
   const remaining = Math.max(0, (run.projectionWorkRemaining ?? 0) - 1);
   if (remaining === 0 && run.projectionIngestionComplete && run.status === "running") {
-    const outcome = await syncRunOutcome(ctx, run);
+    const outcome = syncRunOutcome(run);
     await ctx.db.patch(run._id, {
       projectionWorkRemaining: 0, status: outcome.status,
-      stage: outcome.status === "awaiting_review" ? "review_conflicts" : "complete",
+      stage: "complete",
       counts: { ...run.counts, conflicts: outcome.conflicts }, completedAt: now, updatedAt: now,
     });
     await settleStudentSyncState(ctx, run, outcome.status, now);
@@ -293,6 +312,9 @@ export async function applyPlannerProviderUpdate(
   const target = await authorizePlannerProvider(ctx, projection, source, { ...input, stagedResolution: false });
   if (!target) return "unavailable";
   const previousText = input.previousNormalized === undefined ? undefined : plannerProviderText(input.previousNormalized);
+  if (input.mode === "removed") await noteSchoolChange(ctx, projection, { kind: "removed" });
+  else if (input.mode === "refresh" && input.previousNormalized !== undefined)
+    await noteSchoolChange(ctx, projection, { kind: "changed", fields: schoolChangeFields(input.previousNormalized, source.normalized) });
   const earlier = projection.pendingProvider;
   if (target.room) {
     await stageProviderJob(ctx, projection, source, input, previousText);
@@ -342,23 +364,6 @@ export async function inlinePlannerProjections(ctx: MutationCtx, recordId: Id<"e
   return rows.length > PROVIDER_INLINE_PLANNERS ? null : rows;
 }
 
-export async function recordProviderConflict(
-  ctx: MutationCtx, run: Doc<"externalSyncRuns">, source: Doc<"externalRecords">,
-  projections: Doc<"externalProjections">[], oldSource: unknown, overlay?: unknown,
-) {
-  if (!projections.length) return;
-  const now = Date.now();
-  await ctx.db.insert("externalSyncConflicts", {
-    syncRunId: run._id, integrationId: run.integrationId, schoolId: run.schoolId, accountId: run.accountId,
-    recordId: source._id, projectionType: projections[0]!.projectionType, projectionId: projections[0]!.projectionId,
-    kind: "customization_overlap", oldSource, newSource: source.normalized,
-    overlay: overlay ?? { reason: "A source-controlled field no longer matches the last synchronized value." },
-    affectedLinks: projections.map(item => item.projectionId),
-    suggestedActions: ["rebase", "keep_overlay", "detach"], status: "open", createdAt: now, updatedAt: now,
-  });
-  for (const projection of projections) await ctx.db.patch(projection._id, { state: "conflicted", updatedAt: now });
-}
-
 export const fanout = internalMutation({
   args: {
     recordId: v.id("externalRecords"), expectedSourceHash: v.string(),
@@ -376,16 +381,13 @@ export const fanout = internalMutation({
     const page = await ctx.db.query("externalProjections")
       .withIndex("by_record_type", q => q.eq("recordId", args.recordId).eq("projectionType", "planner_task"))
       .paginate({ cursor: args.cursor, numItems: FANOUT_BATCH });
-    const conflicted: Doc<"externalProjections">[] = [];
     for (const projection of page.page) {
       if (args.accountId && projection.accountId !== args.accountId) continue;
-      const outcome = await applyPlannerProviderUpdate(ctx, projection, source, {
+      await applyPlannerProviderUpdate(ctx, projection, source, {
         mode: args.mode, syncRunId: args.syncRunId, conflictId: args.conflictId, importerAccountId: args.importerAccountId,
         previousSourceHash: args.previousSourceHash ?? projection.sourceHash, previousNormalized: args.previousNormalized,
       });
-      if (outcome === "conflict") conflicted.push(projection);
     }
-    if (!explicitMode(args.mode)) await recordProviderConflict(ctx, run, source, conflicted, args.previousNormalized);
     if (!page.isDone) await ctx.scheduler.runAfter(0, fanoutMutation, { ...args, cursor: page.continueCursor });
     else await settleProviderWork(ctx, args, true);
   },
@@ -477,13 +479,16 @@ async function finishFailedJob(
 ) {
   const now = Date.now();
   await ctx.db.patch(projection._id, { pendingProvider: { ...intent, state: "failed", error: error.slice(0, 500) }, updatedAt: now });
-  const [run, source] = await Promise.all([ctx.db.get(intent.syncRunId), ctx.db.get(projection.recordId)]);
-  if (run && source && !intent.conflictId && intent.mode === "refresh" && kind !== "unavailable") {
-    // The person keeps an explicit, recoverable choice instead of a silently
-    // stale planner; the source record has already advanced.
-    await recordProviderConflict(ctx, run, source, [projection], intent.previousText);
+  const run = await ctx.db.get(intent.syncRunId);
+  // A passing failure is reported, and the next sync sends this task again.
+  // One the task's own content causes would fail the same way every time:
+  // School still shows ManageBac's copy of it.
+  if (run && !intent.conflictId && kind === "retry" && intent.mode === "refresh") {
+    const source = await ctx.db.get(projection.recordId);
+    if (source && source.sourceHash === intent.sourceHash)
+      await ctx.db.patch(source._id, { sourceHash: intent.previousSourceHash });
   }
-  if (run && !intent.conflictId && (kind === "invalid" || kind === "retry"))
+  if (run && !intent.conflictId && kind === "retry")
     await ctx.db.patch(run._id, { counts: { ...run.counts, errors: run.counts.errors + 1 },
       errorCode: "MANAGEBAC_PROJECTION_FAILED", errorSummary: "A source update could not be applied to a personal planner.", updatedAt: now });
   await settleProviderWork(ctx, intent, false);

@@ -1,3 +1,4 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { NextResponse } from "next/server";
 import { requireActor } from "@/lib/auth-server";
 import { convexQuery, storeArtifactContent } from "@/lib/convex-server";
@@ -51,7 +52,7 @@ function fidelityReportFromMap(
   ];
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     await requireActor();
     const form = await request.formData();
@@ -145,3 +146,5 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export const POST = withStagedBody(handlePost);

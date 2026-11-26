@@ -11,10 +11,10 @@ import { ErrorScreen } from "@/components/global-error-boundary";
  */
 export default function RouteError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   const router = useRouter();
   useEffect(() => {
@@ -27,7 +27,7 @@ export default function RouteError({
         // A server failure only clears once the segment is fetched again.
         startTransition(() => {
           router.refresh();
-          reset();
+          retry();
         })
       }
     />

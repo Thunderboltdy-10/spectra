@@ -1,9 +1,10 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { NextResponse } from "next/server";
 import { storeArtifactContent } from "@/lib/convex-server";
 import { requireActor } from "@/lib/auth-server";
 import { MAX_DURABLE_PAYLOAD_BYTES } from "../../../../../shared/durable-content";
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     await requireActor();
     const artifactId = new URL(request.url).searchParams.get("artifactId");
@@ -26,3 +27,5 @@ export async function POST(request: Request) {
     return NextResponse.json({error: error instanceof Error ? error.message : "CONTENT_UPLOAD_FAILED"}, {status:400});
   }
 }
+
+export const POST = withStagedBody(handlePost);

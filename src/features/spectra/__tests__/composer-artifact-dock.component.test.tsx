@@ -29,7 +29,8 @@ vi.mock("../components/artifact-embed-host", () => ({
   }),
 }));
 vi.mock("../components/artifact-card", () => ({ workTypeMeta: {} }));
-vi.mock("../artifacts/registry", () => ({
+vi.mock("../artifacts/registry", async (original) => ({
+  ...(await original<typeof import("../artifacts/registry")>()),
   isArtifactTypeKey: (value: string) => value === "document",
 }));
 vi.mock("../capabilities", () => ({ suggestedEmbedInteraction: () => "read" }));

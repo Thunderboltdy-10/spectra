@@ -283,10 +283,12 @@ export function bytesToArrayBuffer(bytes: Uint8Array) {
 
 /** Decode only after the encoded length proves the decoded byte budget fits. */
 export function decodeBase64DataUrl(value: string, name: string, maxBytes = MAX_BASE64_DECODED_BYTES) {
-  const match = value.match(/^data:[^;,]+;base64,([a-z0-9+/=\r\n]+)$/i);
-  if (!match?.[1]) throw new Error(`Invalid binary attachment: ${name}`);
-  const compact = match[1].replace(/\s+/g, "");
-  if (compact.length % 4 === 1 || !/^[a-z0-9+/]*={0,2}$/i.test(compact))
+  // Never one pattern over the whole value: past a few megabytes it overflows
+  // the pattern engine's stack, and every larger file failed as unreadable.
+  const prefix = /^data:[^;,]{1,200};base64,/i.exec(value.slice(0, 256))?.[0];
+  const compact = prefix ? value.slice(prefix.length).replace(/[\r\n]+/g, "") : "";
+  const padded = compact.length - (compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0);
+  if (!padded || compact.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(compact.slice(0, padded)))
     throw new Error(`Invalid binary attachment: ${name}`);
   const padding = compact.endsWith("==") ? 2 : compact.endsWith("=") ? 1 : 0;
   const decodedEstimate = Math.max(0, (compact.length / 4) * 3 - padding);

@@ -11,7 +11,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
 import { describeFailure } from "@/components/ui/truthful-state";
-import { cn } from "@/lib/utils";
 import { FeedbackFilePreview } from "./feedback-file-preview";
 
 /*
@@ -42,7 +41,7 @@ function sizeLabel(bytes: number) {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-async function photographPage(): Promise<Blob | null> {
+async function photographPage(page: ReadonlySet<Node>): Promise<Blob | null> {
   try {
     const { domToBlob } = await import("modern-screenshot");
     return await domToBlob(document.body, {
@@ -51,6 +50,8 @@ async function photographPage(): Promise<Blob | null> {
       scale: Math.min(1, 1600 / window.innerWidth),
       width: window.innerWidth,
       height: window.innerHeight,
+      // The form is already open: only what was on the page before it is drawn.
+      filter: (node) => node.parentNode !== document.body || page.has(node),
       style: { transform: `translateY(-${window.scrollY}px)` },
     });
   } catch {
@@ -64,6 +65,7 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
   const submit = useMutation(api.administration.submitFeedback);
   const [open, setOpen] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  const capture = useRef<Promise<Blob | null> | null>(null);
   const [shot, setShot] = useState<{ blob: Blob; url: string } | null>(null);
   const [kind, setKind] = useState<Kind>("issue");
   const [message, setMessage] = useState("");
@@ -99,19 +101,27 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
   }
 
   function forgetShot() {
+    capture.current = null;
+    setCapturing(false);
     if (shot) URL.revokeObjectURL(shot.url);
     setShot(null);
   }
 
   async function begin() {
-    if (capturing) return;
-    setCapturing(true);
+    if (open) return;
+    // The form opens at once; the picture is taken behind it.
+    const page = new Set<Node>(document.body.childNodes);
     setPagePath(window.location.pathname + window.location.search);
-    const blob = await photographPage();
     forgetShot();
+    setCapturing(true);
+    setOpen(true);
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    const taking = photographPage(page);
+    capture.current = taking;
+    const blob = await taking;
+    if (capture.current !== taking) return;
     if (blob) setShot({ blob, url: URL.createObjectURL(blob) });
     setCapturing(false);
-    setOpen(true);
   }
 
   function close() {
@@ -128,7 +138,9 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
     setSending(true);
     try {
       const [screenshotStorageId, attachments] = await Promise.all([
-        shot ? upload(shot.blob).catch(() => undefined) : undefined,
+        shot
+          ? upload(shot.blob).catch(() => undefined)
+          : capture.current?.then((blob) => (blob ? upload(blob).catch(() => undefined) : undefined)),
         Promise.all(
           files.map(async (file) => ({
             storageId: (await upload(file)) as never,
@@ -163,9 +175,8 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
         <button
           type="button"
           aria-label="Send feedback"
-          className={cn("feedback-trigger", capturing && "is-capturing")}
+          className="feedback-trigger"
           onClick={() => void begin()}
-          disabled={capturing}
         >
           <Icon name="mail" size={16} aria-hidden="true" />
         </button>
@@ -266,6 +277,16 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
                 <img src={shot.url} alt="The page you were on" />
                 <figcaption>
                   <span>Picture of this page</span>
+                  <button type="button" onClick={forgetShot}>
+                    Leave it out
+                  </button>
+                </figcaption>
+              </figure>
+            ) : capturing ? (
+              <figure className="feedback-shot" role="status">
+                <span className="feedback-shot-taking" aria-hidden="true" />
+                <figcaption>
+                  <span>Taking a picture of this page…</span>
                   <button type="button" onClick={forgetShot}>
                     Leave it out
                   </button>

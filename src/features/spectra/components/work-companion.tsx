@@ -1,11 +1,12 @@
 "use client";
 
+import { SuggestInput, useSuggestions } from "@/components/ui/suggest-input";
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { Archive, X } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
 import { EmptyState, LoadingRows, ProblemState } from "@/components/ui/page-state";
-import { workTypeMeta } from "../artifacts/presentation";
+import { presentArtifact } from "../artifacts/presentation";
 import { previewExtent, workPreview } from "../artifacts/work-preview";
 import { getSpectraThreads, keptSpectraThreads, type SpectraArtifact, type SpectraThread } from "../data/api";
 import { formatRelativeTime, formatShortDate } from "./spectra-view-model";
@@ -29,23 +30,28 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 /*
  * The work's colophon, as on the last page of a book: what it is and how much
  * it holds, then where it is kept, how it was made, who may read it, and how it
- * is tagged. Its title and description stay on the work itself.
+ * is tagged. What it is about comes first; its title stays on the work itself.
  */
 export function WorkDetails({
   work,
+  summary = "",
+  onSummaryChange,
   tags,
   onTagsChange,
   onArchive,
   children,
 }: {
   work: SpectraArtifact;
+  summary?: string;
+  /** Left out when the reader cannot change it. */
+  onSummaryChange?: (summary: string) => void;
   tags?: readonly string[];
   /** Left out when the reader cannot change them. */
   onTagsChange?: (tags: string[]) => void;
   onArchive?: () => void;
   children?: ReactNode;
 }) {
-  const meta = workTypeMeta[work.blueprintKey];
+  const meta = presentArtifact(work);
   const preview = workPreview(work.blueprintKey, work.content);
   const extent = preview ? previewExtent(preview) : null;
   const places = useWorkPlaces(work);
@@ -54,8 +60,9 @@ export function WorkDetails({
   const shared = work.sharedWithCount ?? 0;
   const shownTags = tags ?? work.tags ?? [];
   const [tagDraft, setTagDraft] = useState("");
-  function addTag() {
-    const tag = tagDraft.trim();
+  const knownTags = useSuggestions("work tag", shownTags);
+  function addTag(word = tagDraft) {
+    const tag = word.trim();
     if (!tag || !onTagsChange) return;
     onTagsChange([...new Set([...shownTags, tag])]);
     setTagDraft("");
@@ -67,6 +74,18 @@ export function WorkDetails({
         <span className="font-medium">{meta.label}</span>
         {extent ? <span className="text-[var(--text-tertiary)]">{extent}</span> : null}
       </p>
+      {onSummaryChange ? (
+        <textarea
+          value={summary}
+          aria-label="Description"
+          placeholder="Add a description"
+          rows={2}
+          className="work-description"
+          onChange={(event) => onSummaryChange(event.target.value)}
+        />
+      ) : summary ? (
+        <p className="work-description">{summary}</p>
+      ) : null}
       <dl className="mt-4 border-b border-[var(--border-subtle)]">
         <Fact label="Kept in">
           {places.length ? (
@@ -110,13 +129,15 @@ export function WorkDetails({
                 </span>
               ))}
               {onTagsChange ? (
-                <input
+                <SuggestInput
                   value={tagDraft}
+                  options={knownTags}
                   aria-label="Add a tag"
                   placeholder="Add a tag"
                   className="work-tag-input"
-                  onChange={(event) => setTagDraft(event.target.value)}
-                  onBlur={addTag}
+                  onChange={setTagDraft}
+                  onPick={addTag}
+                  onBlur={() => addTag()}
                   onKeyDown={(event) => {
                     if (event.key !== "Enter" && event.key !== ",") return;
                     event.preventDefault();

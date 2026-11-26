@@ -1,6 +1,6 @@
 "use client";
 
-import { noteWorkEdited } from "../today/recent-edits";
+import { noteWorkEdited, personActedSince } from "../today/recent-edits";
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
 import * as Y from "yjs";
 import { framedWebSocket } from "../../../../shared/collaboration-framing.mjs";
@@ -397,7 +397,10 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     this.scheduleDeviceProjection();
     this.localDurabilityPending = true;
     if (origin !== this.provider && this.connectionStarted) {
-      noteWorkEdited(this.artifactId);
+      if (this.settledAt && personActedSince(this.settledAt)) {
+        this.edited = true;
+        noteWorkEdited(this.artifactId);
+      }
       if (!this.provider?.synced) {
         this.quarantined = true;
         this.localRecoveryPending = true;
@@ -501,6 +504,27 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     }
     this.updateSynchronizationState();
     this.sendLocalRecoveryUpdate();
+  }
+
+  /** The draft belongs with the room's version after all (or someone chose):
+   * take that version in and send the draft from there, as any other edit. */
+  settleConflict(current: RecoveryCurrent) {
+    if (this.destroyed || !this.nativeConflict) return false;
+    const anchor = readDurableRoomAnchor(current.anchor);
+    if (!anchor || (this.durableAnchor && this.durableAnchor.roomId !== anchor.roomId)) return false;
+    Y.applyUpdate(this.document, current.update, this.provider ?? "spectra:durable-catchup");
+    this.durableAnchor = anchor;
+    this.nativeConflict = undefined;
+    this.quarantined = true;
+    this.localRecoveryPending = true;
+    this.localDurabilityPending = true;
+    this.localRecoveryDeliveryPending = false;
+    this.recoveryVectorRequest = null;
+    this.recoveryConfirmation = null;
+    this.update({ error: undefined });
+    this.updateSynchronizationState();
+    this.sendLocalRecoveryUpdate();
+    return true;
   }
 
   private sendLocalRecoveryUpdate() {
@@ -619,6 +643,9 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     this.updateSynchronizationState();
   }
 
+  /** When the work was first whole here, and whether the person has changed it since. */
+  private settledAt = 0;
+  private edited = false;
   private onDevice = false;
   private deviceProjectionTimer: ReturnType<typeof setTimeout> | undefined;
   private deviceListing = "";
@@ -642,9 +669,11 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     if (!accountStorageMatches(this.accountRevision)) return;
     const listing = JSON.stringify([projection.title, projection.summary ?? "", projection.tags]);
     const now = Date.now();
-    if (listing === this.deviceListing && now - this.deviceTouchedAt < DEVICE_TOUCH_MS) return;
+    const { edited } = this;
+    if (listing === this.deviceListing && (!edited || now - this.deviceTouchedAt < DEVICE_TOUCH_MS)) return;
     this.deviceListing = listing;
-    this.deviceTouchedAt = now;
+    if (edited) this.deviceTouchedAt = now;
+    this.edited = false;
     void requestSpectra("/api/spectra", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -654,7 +683,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
         title: projection.title,
         summary: projection.summary ?? "",
         tags: projection.tags,
-        edited: true,
+        ...(edited ? { edited: true } : {}),
       }),
     }).catch(() => undefined);
   }
@@ -669,7 +698,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     if (next.presence) this.presence = next.presence;
     if ("error" in next) this.error = next.error;
     this.snapshots.apply({
-      ...(this.nativeConflict ? { recoveryConflict: this.nativeConflict } : {}),
+      recoveryConflict: this.nativeConflict,
       ...(this.durableAnchor ? { durableAnchor: this.durableAnchor } : {}),
       state: this.state,
       level: this.level,
@@ -677,7 +706,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
       ...(this.displayName ? { displayName: this.displayName } : {}),
       unsynchronizedChanges: this.unsynchronizedChanges,
       ...(next.presence ? { presence: this.presence } : {}),
-      ...(this.error ? { error: this.error } : {}),
+      error: this.error ?? "",
       ...(this.notice ? { notice: this.notice } : {}),
     });
   }
@@ -972,6 +1001,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
   async connect() {
     if (this.destroyed || this.provider) return;
     this.connectionStarted = true;
+    this.settledAt ||= Date.now();
     if (this.connectionRetryTimer !== undefined) {
       window.clearTimeout(this.connectionRetryTimer);
       this.connectionRetryTimer = undefined;
@@ -1075,6 +1105,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
             });
         },
         onSynced: ({ state }) => {
+          if (!this.edited) this.settledAt = Date.now();
           if (this.provider !== provider) return;
           if (this.state === "permission_lost" || this.state === "closed")
             return;
@@ -1543,6 +1574,15 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
       throw new Error("COLLABORATION_ADMITTED_UPDATE_BEHIND");
     if (this.destroyed || !this.provider) throw new Error("COLLABORATION_NOT_CONNECTED");
     Y.applyUpdate(this.document, current.update, this.provider);
+  }
+
+  refreshRoom() {
+    if (this.destroyed) return;
+    try {
+      this.provider?.sendStateless(JSON.stringify({ type: "spectra.canonical_refresh", confirmationId: `refresh:${crypto.randomUUID()}` }));
+    } catch {
+      // Only makes it sooner: a socket that just closed catches up when it reconnects.
+    }
   }
 
   async flush() {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuizStudio } from "../components/quiz-studio";
@@ -106,8 +106,7 @@ describe("quiz edits that finish after an upload", () => {
   it("offers Unpublish beside the published status without opening toolbar menus", async () => {
     const harness = { setContent: () => {} } as unknown as Harness;
     const view = render(<Host harness={harness} published />);
-    const unpublish = view.getByRole("button", { name: "Unpublish" });
-    expect(unpublish.closest('[role="status"]')).toBeTruthy();
+    const unpublish = within(view.getByRole("status")).getByRole("button", { name: "Unpublish" });
     fireEvent.click(unpublish);
     await waitFor(() => expect(harness.content).toMatchObject({ published: false }));
     expect(view.queryByRole("button", { name: "Unpublish" })).toBeNull();

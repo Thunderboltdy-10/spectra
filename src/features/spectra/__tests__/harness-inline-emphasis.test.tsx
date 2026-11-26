@@ -48,7 +48,9 @@ describe("inline emphasis", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { expanded: false }));
-    expect(screen.getByText("Finding the notes")).toBeTruthy();
+    // A finished heading reads as done.
+    expect(screen.getByText("Found the notes")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("*");
     expect(screen.getAllByText("Created Photosynthesis").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("Your answers").querySelector("em")?.textContent).toBe("Revision plan");
   });

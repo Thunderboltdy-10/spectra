@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { SpectraMark } from "@/components/spectra-mark";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 import { cn } from "@/lib/utils";
 
 const WIDTHS = {
@@ -39,7 +39,7 @@ export function PublicFrame({
           aria-label="Spectra home"
           className="mb-8 inline-flex items-center gap-2.5 rounded-control outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
         >
-          <SpectraMark size={28} />
+          <PrismLoader size={28} optics="dormant" interactive />
           <span className="font-display text-subhead font-semibold">Spectra</span>
         </Link>
         {children}

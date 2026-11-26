@@ -191,7 +191,7 @@ export function InvitePeopleDialog({
               <Button variant="ghost" disabled={sending} onClick={onClose}>
                 Cancel
               </Button>
-              <Button variant="primary" disabled={sending || !count} onClick={() => void send()}>
+              <Button variant="primary" disabled={sending || !count} onClick={() => send()}>
                 {sending ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
                 {count > 1 ? `Invite ${count} ${role === "student" ? "students" : role === "teacher" ? "teachers" : "admins"}` : `Invite as ${roleName(role).toLowerCase()}`}
               </Button>

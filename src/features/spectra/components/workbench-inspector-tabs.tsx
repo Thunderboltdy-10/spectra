@@ -1,5 +1,6 @@
 "use client";
 
+import { LoadingRows } from "@/components/ui/page-state";
 import { Clock3, Loader2, Bot, Check, MessageSquare, RefreshCw, Send, CornerUpLeft, MapPin } from "@/components/icons/glyph-icons";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -342,7 +343,7 @@ function versionToHistory(version: SpectraArtifactVersionSummary): InspectorHist
 }
 
 function LoadingState() {
-  return <div className="flex h-20 items-center justify-center"><Loader2 className="h-4 w-4 animate-spin text-[var(--text-tertiary)]" /></div>;
+  return <LoadingRows count={3} className="py-1" />;
 }
 
 function EmptyState({ icon: Icon, text }: { icon: typeof Clock3; text: string }) {

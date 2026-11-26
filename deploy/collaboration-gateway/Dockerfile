@@ -33,6 +33,7 @@ COPY scripts/collaboration-gateway.mjs \
 COPY shared/collaboration-framing.mjs \
      shared/collaboration-durable-frontier.mjs \
      shared/collaboration-recovery.mjs \
+     shared/edit-clashes.mjs \
      shared/sheet-regions.mjs \
      shared/document-projection.mjs \
      shared/durable-dependencies.mjs \

@@ -13,10 +13,9 @@ import type { ClassIdentity } from "../../../../shared/class-identity";
 import { aiWorking } from "../artifacts/ai-working";
 import { authoredSummary } from "../artifacts/registry";
 import { useWorkPreview } from "../artifacts/use-work-previews";
-import { presentWork } from "../artifacts/presentation";
 import { WorkCardBody, workCardStyle } from "../components/work-card";
 import { useAuthedArgs } from "../data/use-authed-args";
-import { LibraryNote, PickMark, pickable, previewSource, workSourceOf, workType, type WorkPicking } from "./library-note";
+import { LibraryNote, nativeFormatOf, PickMark, pickable, presentNode, previewSource, workSourceOf, workType, type WorkPicking } from "./library-note";
 import { relativeTime } from "./node-identity";
 import { useShelfGather, type GatherDrop } from "./shelf-gather";
 import { useStackLook } from "./library-view";
@@ -201,13 +200,13 @@ function LibraryStack({
       data-node-row={active.nodeId}
       data-picking={picking ? true : undefined}
       data-picked={picked || undefined}
-      style={workCardStyle(type, placeOf(active)?.ink, active.name)}
+      style={workCardStyle(type, placeOf(active)?.ink, active.name, nativeFormatOf(active))}
       onPointerDown={(event) => onGather(event, active.nodeId, true)}
     >
       <div className="work-stack-tabs">
         <div role="tablist" aria-label={`Stack of ${nodes.length} works`} className="work-stack-tab-strip" inert={!open}>
           {nodes.map((node, index) => {
-            const meta = presentWork(workType(node), node.name);
+            const meta = presentNode(node);
             return (
               <button
                 key={node.nodeId}
@@ -216,7 +215,7 @@ function LibraryStack({
                 aria-selected={node === active}
                 title={node.name}
                 className="work-card-tab work-stack-tab"
-                style={{ ...workCardStyle(workType(node), placeOf(node)?.ink, node.name), "--tab-index": index } as React.CSSProperties}
+                style={{ ...workCardStyle(workType(node), placeOf(node)?.ink, node.name, nativeFormatOf(node)), "--tab-index": index } as React.CSSProperties}
                 onClick={() => setActiveId(node.nodeId)}
               >
                 <Icon name={meta.glyph} size={12} />
@@ -260,6 +259,7 @@ function LibraryStack({
           bare
           type={type}
           title={active.name}
+          nativeFormat={nativeFormatOf(active)}
           preview={preview}
           summary={authoredSummary(active.source?.blueprintKey, active.source?.summary)}
           place={whereOf(active)}
@@ -309,7 +309,7 @@ function StackFolder({
       <div className="work-stack-folder-front">
         <ul className="work-stack-names" aria-label="Artifacts in this stack">
           {nodes.map((node) => (
-            <li key={node.nodeId} style={workCardStyle(workType(node), null, node.name)}>
+            <li key={node.nodeId} style={workCardStyle(workType(node), null, node.name, nativeFormatOf(node))}>
               <button
                 type="button"
                 data-life-launch
@@ -319,7 +319,7 @@ function StackFolder({
                   onPick(node);
                 }}
               >
-                <Icon name={presentWork(workType(node), node.name).glyph} size={12} />
+                <Icon name={presentNode(node).glyph} size={12} />
                 <span>{node.name}</span>
               </button>
             </li>

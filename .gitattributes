@@ -1,3 +1,4 @@
 # Keep the executable hashbang importable by Node and Vitest on Windows.
 scripts/serve-collaboration-gateway.mjs text eol=lf
 scripts/bundle-skills.mjs text eol=lf
+scripts/bundle-code-libraries.mjs text eol=lf

@@ -2,7 +2,7 @@
 
 import type { SyllabusLevel } from "./types";
 
-export const SYLLABUS_BUNDLE_VERSION = "de3b358cb4a794e0";
+export const SYLLABUS_BUNDLE_VERSION = "5d6c0aae42bd9de0";
 
 export const SYLLABUS_CATALOG: ReadonlyArray<{ id: string; title: string; group?: string; levels: SyllabusLevel[] }> = [
   {
@@ -22,6 +22,12 @@ export const SYLLABUS_CATALOG: ReadonlyArray<{ id: string; title: string; group?
       "SL",
       "HL"
     ]
+  },
+  {
+    "id": "cas",
+    "title": "Creativity, activity, service",
+    "group": "DP core",
+    "levels": []
   },
   {
     "id": "chemistry",

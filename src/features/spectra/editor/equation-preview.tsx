@@ -1,47 +1,123 @@
 "use client";
 
 import katex from "katex";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 /*
  * How an equation is drawn, everywhere: in the document and field editors'
  * equation nodes and in every read-only render of the shared rich content.
- * KaTeX runs only once the equation nears the viewport.
+ *
+ * An equation that has been drawn stays drawn, so nothing beside it moves as
+ * the page scrolls. The first ones are drawn with the text they sit in; a long
+ * work draws the rest while the browser is idle, all of them, in order, with
+ * whatever is about to be seen ahead of the queue.
  */
 
-function renderEquation(latex: string, displayMode: boolean) {
-  return katex.renderToString(latex || (displayMode ? "\\text{New equation}" : "\\text{equation}"), { throwOnError: false, displayMode, strict: "ignore" });
+const CACHED = 3_000;
+const drawn = new Map<string, string>();
+
+const keyOf = (latex: string, displayMode: boolean) => `${displayMode ? "d" : "i"}${latex}`;
+
+/* KaTeX's faces come down when the first equation needs them, so the rest don't redraw as each arrives. */
+let facesAsked = false;
+function askForFaces() {
+  if (facesAsked || typeof document === "undefined" || !document.fonts?.load) return;
+  facesAsked = true;
+  for (const face of ["16px KaTeX_Main", "italic 16px KaTeX_Math", "16px KaTeX_Size1", "16px KaTeX_Size2", "16px KaTeX_Size3", "16px KaTeX_Size4", "16px KaTeX_AMS"])
+    void document.fonts.load(face).catch(() => undefined);
 }
 
-const equationPreviewListeners = new Map<Element, (nearViewport: boolean) => void>();
-let equationPreviewObserver: IntersectionObserver | null = null;
+function renderEquation(latex: string, displayMode: boolean) {
+  const key = keyOf(latex, displayMode);
+  const known = drawn.get(key);
+  if (known !== undefined) return known;
+  const html = katex.renderToString(latex || (displayMode ? "\\text{New equation}" : "\\text{equation}"), { throwOnError: false, displayMode, strict: "ignore" });
+  if (drawn.size >= CACHED) drawn.delete(drawn.keys().next().value!);
+  drawn.set(key, html);
+  return html;
+}
 
-function observeEquationPreview(
-  element: Element,
-  listener: (nearViewport: boolean) => void,
-) {
+/* Drawing with the text: as much as fits in part of a frame, then the rest waits. */
+const FRAME_SHARE_MS = 14;
+let frameSpent = 0;
+let frameReset = false;
+
+function roomInFrame() {
+  if (!frameReset) {
+    frameReset = true;
+    setTimeout(() => {
+      frameSpent = 0;
+      frameReset = false;
+    }, 16);
+  }
+  return frameSpent < FRAME_SHARE_MS;
+}
+
+function drawNow(latex: string, displayMode: boolean) {
+  const started = performance.now();
+  askForFaces();
+  const html = renderEquation(latex, displayMode);
+  frameSpent += performance.now() - started;
+  return html;
+}
+
+/* The rest, while the browser is idle. */
+const waiting = new Map<Element, () => void>();
+let idleScheduled = false;
+
+function whenIdle(run: (remaining: () => number) => void) {
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback((deadline) => run(() => deadline.timeRemaining()), { timeout: 400 });
+    return;
+  }
+  setTimeout(() => {
+    const until = performance.now() + 8;
+    run(() => until - performance.now());
+  }, 32);
+}
+
+function drain() {
+  if (idleScheduled || !waiting.size) return;
+  idleScheduled = true;
+  whenIdle((remaining) => {
+    idleScheduled = false;
+    let done = 0;
+    for (const [element, draw] of waiting) {
+      waiting.delete(element);
+      seen?.unobserve(element);
+      draw();
+      done += 1;
+      if (done >= 4 && remaining() < 3) break;
+    }
+    drain();
+  });
+}
+
+let seen: IntersectionObserver | null = null;
+
+function waitToDraw(element: Element, draw: () => void) {
   if (typeof IntersectionObserver === "undefined") {
-    listener(true);
+    draw();
     return () => undefined;
   }
-  if (!equationPreviewObserver) {
-    equationPreviewObserver = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries)
-          equationPreviewListeners.get(entry.target)?.(entry.isIntersecting);
-      },
-      { rootMargin: "1200px 0px" },
-    );
-  }
-  equationPreviewListeners.set(element, listener);
-  equationPreviewObserver.observe(element);
+  seen ??= new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const ahead = waiting.get(entry.target);
+        waiting.delete(entry.target);
+        seen?.unobserve(entry.target);
+        ahead?.();
+      }
+    },
+    { rootMargin: "1600px 0px" },
+  );
+  waiting.set(element, draw);
+  seen.observe(element);
+  drain();
   return () => {
-    equationPreviewListeners.delete(element);
-    equationPreviewObserver?.unobserve(element);
-    if (equationPreviewListeners.size === 0) {
-      equationPreviewObserver?.disconnect();
-      equationPreviewObserver = null;
-    }
+    waiting.delete(element);
+    seen?.unobserve(element);
   };
 }
 
@@ -62,50 +138,29 @@ export function EquationPreview({
   forceRender: boolean;
 }) {
   const elementRef = useRef<HTMLSpanElement>(null);
-  const [nearViewport, setNearViewport] = useState(false);
-  const [measuredHeight, setMeasuredHeight] = useState(0);
-  const shouldRender = nearViewport || forceRender;
+  const [ready, setReady] = useState(() => forceRender || drawn.has(keyOf(latex, displayMode)) || roomInFrame());
+  const shouldRender = ready || forceRender;
 
   useEffect(() => {
-    if (forceRender) {
-      setNearViewport(true);
-      return;
-    }
+    if (ready) return;
     const element = elementRef.current;
     if (!element) return;
-    return observeEquationPreview(element, setNearViewport);
-  }, [forceRender]);
+    return waitToDraw(element, () => setReady(true));
+  }, [ready]);
 
-  const html = useMemo(
-    () => (shouldRender ? renderEquation(latex, displayMode) : null),
-    [displayMode, latex, shouldRender],
-  );
-  useLayoutEffect(() => {
-    const element = elementRef.current;
-    if (!shouldRender || !element) return;
-    // Its own height, without the stand-in's minimum and in layout pixels: a
-    // zoomed page's on-screen box would make it grow each time it comes back
-    // into view.
-    const minimum = element.style.minHeight;
-    element.style.minHeight = "0px";
-    const height = element.offsetHeight;
-    element.style.minHeight = minimum;
-    if (height > 0) setMeasuredHeight(Math.ceil(height));
-  }, [html, shouldRender]);
+  const html = useMemo(() => (shouldRender ? drawNow(latex, displayMode) : null), [displayMode, latex, shouldRender]);
 
-  const estimatedHeight = estimatedEquationHeight(latex, displayMode);
+  // A stand-in holds roughly the equation's place. Once drawn, the equation is as
+  // tall and as wide as it is, so no gap follows it.
   const style: CSSProperties = displayMode
     ? {
         display: "block",
         width: "100%",
-        minHeight: `${Math.max(estimatedHeight, measuredHeight)}px`,
+        ...(html === null ? { minHeight: `${estimatedEquationHeight(latex, true)}px` } : {}),
       }
     : {
         display: "inline-block",
-        // Only a stand-in's width: once drawn, the equation is as wide as it is,
-        // so no gap trails it in the sentence.
-        ...(html === null ? { minWidth: `${Math.min(80, Math.max(1, Math.ceil(latex.length * 0.5)))}ch` } : {}),
-        minHeight: "1.25em",
+        ...(html === null ? { minWidth: `${Math.min(80, Math.max(1, Math.ceil(latex.length * 0.5)))}ch`, minHeight: "1.25em" } : {}),
         verticalAlign: "middle",
       };
 

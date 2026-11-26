@@ -77,6 +77,11 @@ Each type uses its hue on the accent.
 | Folder | A folder with a document peeking out of it |
 | Agent | A small figure built from a rounded square head and a spectral visor slit |
 
+Work that came from Word, Excel, PowerPoint or OneNote shows that app instead
+of its type (`presentWork` with the work's `nativeFormat`): the app's letter on
+a tile of the app's colour, over the corner of a page. These four are the only
+glyphs that keep their own colours; the type's name and hue around them stay.
+
 ### Navigation
 
 | Glyph | Telling detail |

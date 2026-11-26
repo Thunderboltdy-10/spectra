@@ -446,6 +446,42 @@
   display: none;
 }
 
+/* Spectra opening: the prism where the desktop app's start page drew it, what it waits for under it. */
+.opening-page {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg-primary);
+}
+.opening-page > .opening-prism:has(~ [role="alert"]) {
+  display: none;
+}
+.opening-prism {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  animation: opening-in 320ms ease-out 450ms backwards;
+}
+.opening-prism[data-now] {
+  animation: none;
+}
+.opening-note {
+  position: fixed;
+  top: calc(50% + 104px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  font-size: 15px;
+  color: var(--text-secondary);
+}
+@keyframes opening-in {
+  from { opacity: 0; }
+}
+
 .spectra-prism-optic {
   position: relative;
   display: inline-block;
@@ -661,8 +697,7 @@ html[data-spectra-sidebar-collapsed="true"]
 }
 
 /* Phones: the page keeps the whole width. The rail leaves the screen and its
-   prism waits in the bottom-left corner, under the thumb; opened, the rail
-   lies over the page, and a tap beside it or going anywhere puts it away. */
+   button waits at the top left; opened, the rail lies over the page, and a tap beside it or going anywhere puts it away. */
 .spectra-rail-phone-opener,
 .spectra-rail-phone-scrim {
   display: none;
@@ -684,25 +719,29 @@ html[data-spectra-sidebar-collapsed="true"]
   }
   .spectra-rail-phone-opener {
     position: fixed;
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-    left: 10px;
-    z-index: calc(var(--z-panel) + 5);
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    left: 8px;
+    z-index: var(--z-chrome);
     display: grid;
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     place-items: center;
-    border-radius: 999px;
-    background: var(--bg-elevated);
-    box-shadow:
-      inset 0 0 0 1px var(--card-border),
-      var(--shadow-card);
+    border-radius: var(--radius-control);
+    color: var(--text-secondary);
+  }
+  /* It stands in the tab line, or in a line of its own where a page has no tabs. */
+  #main-content[data-tabbed] .spectra-shell-tab-header {
+    padding-left: 44px;
+  }
+  #main-content:not([data-tabbed]) {
+    padding-top: 44px;
   }
   .spectra-rail-phone-opener:focus-visible {
     outline: var(--focus-ring);
     outline-offset: 2px;
   }
   /* The open rail has the screen; the island waits under it. */
-  html:has(.spectra-shell-sidebar[data-collapsed="false"]) [data-island-root] {
+  html[data-spectra-sidebar-collapsed="false"] [data-island-root] {
     visibility: hidden;
   }
   .spectra-rail-phone-scrim {
@@ -842,6 +881,37 @@ html[data-life="on"] [data-life-ghost] [data-life-ghost-bar] {
   }
   to {
     background-position-x: -50%;
+  }
+}
+
+/* A pressed control that is still at work (use-press): the same light passes
+   over it, over whatever fill it has, and it stays readable. */
+@keyframes press-light {
+  from {
+    background-position-x: 150%;
+  }
+  to {
+    background-position-x: -50%;
+  }
+}
+button[aria-busy="true"] {
+  cursor: progress;
+  background-image: linear-gradient(90deg, transparent 20%, color-mix(in oklab, currentColor 16%, transparent) 50%, transparent 80%);
+  background-repeat: no-repeat;
+  background-size: 250% 100%;
+  animation: press-light 1.1s linear infinite;
+}
+button[aria-busy="true"]:disabled {
+  opacity: 0.72;
+}
+:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) button[aria-busy="true"] {
+  animation: none;
+  background-size: 100% 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  button[aria-busy="true"] {
+    animation: none;
+    background-size: 100% 100%;
   }
 }
 

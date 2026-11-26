@@ -236,7 +236,7 @@ describe("harness tools", () => {
       { kind: "question", choiceKey: "option-2" },
     );
     expect(resumed.status).toBe("completed");
-    expect(resumed.state.messages.find((message) => message.role === "tool")).toMatchObject({ content: "The user answered: Unit 2" });
+    expect(resumed.state.messages.find((message) => message.role === "tool")).toMatchObject({ content: expect.stringContaining("The user answered: Unit 2") });
   });
 
   it("offers Spectra items as choices and names the chosen item in the answer", async () => {
@@ -257,7 +257,7 @@ describe("harness tools", () => {
       { systemPrompt: "test", tools, callModel: model.caller, policy: () => "ask", runId: "run", signal: new AbortController().signal },
       { kind: "question", choiceKey: "option-2" },
     );
-    expect(resumed.state.messages.find((message) => message.role === "tool")).toMatchObject({ content: "The user answered: Energy (whiteboard board-2)" });
+    expect(resumed.state.messages.find((message) => message.role === "tool")).toMatchObject({ content: expect.stringContaining("The user answered: Energy (whiteboard board-2)") });
   });
 
   it("creates a deck with its theme and notes and reads every slide back", async () => {

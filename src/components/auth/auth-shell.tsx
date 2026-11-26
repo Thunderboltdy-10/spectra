@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { SpectraMark } from "@/components/spectra-mark";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 import { AuthHome, type AuthHomeKind } from "./auth-home";
 
 /**
@@ -22,7 +22,7 @@ export function AuthShell({ home, children }: { home: AuthHomeKind; children: Re
             aria-label="Spectra home"
             className="inline-flex w-fit items-center gap-2.5 rounded-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]"
           >
-            <SpectraMark size={26} />
+            <PrismLoader size={26} optics="dormant" interactive />
             <span className="font-display text-subhead font-semibold text-[var(--text-primary)]">Spectra</span>
           </Link>
           {children}

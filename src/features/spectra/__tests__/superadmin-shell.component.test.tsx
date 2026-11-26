@@ -90,7 +90,8 @@ describe("Superadmin page", () => {
   });
 
   it("keeps the header while loading, then says plainly that it did not load, with a way to try again", async () => {
-    api.getAdministration.mockRejectedValueOnce(new Error("[CONVEX Q(administration:platformOverview)] Server Error"));
+    const overview = vi.fn().mockRejectedValueOnce(new Error("[CONVEX Q(administration:platformOverview)] Server Error"));
+    api.getAdministration.mockImplementation((kind: string) => (kind === "platformOverview" ? overview() : new Promise(() => {})));
     render(<SuperadminShell />);
     expect(screen.getByRole("heading", { level: 1, name: "Superadmin" })).toBeTruthy();
     expect(screen.getByRole("status", { name: "Opening superadmin" })).toBeTruthy();
@@ -99,8 +100,8 @@ describe("Superadmin page", () => {
     expect(screen.getByText("This didn’t load")).toBeTruthy();
     expect(document.body.textContent).not.toContain("CONVEX");
 
-    api.getAdministration.mockReturnValueOnce(new Promise(() => {}));
+    overview.mockReturnValueOnce(new Promise(() => {}));
     fireEvent.click(retry);
-    expect(api.getAdministration).toHaveBeenCalledTimes(2);
+    expect(overview).toHaveBeenCalledTimes(2);
   });
 });

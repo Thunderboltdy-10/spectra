@@ -1,31 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import { SpectraMark } from "@/components/spectra-mark";
 import { MARK_POSE, PRISM_PALETTES, prismSvg } from "@/features/spectra/life/prism";
 
-// ── SpectraLogo ──────────────────────────────────────────────────────────────
-/** The prism mark, named for assistive technology. */
-export function SpectraLogo({
-  size = 32,
-  className,
-  style,
-}: {
-  size?: number;
-  className?: string;
-  style?: React.CSSProperties;
-}) {
-  return (
-    <SpectraMark
-      size={size}
-      title="Spectra"
-      className={className}
-      style={style}
-    />
-  );
-}
-
-// ── DynamicFavicon ───────────────────────────────────────────────────────────
 /**
  * The tab icon is the prism at rest, plain: no status dot, whatever Spectra is
  * doing. Drawn from the same display list as the live prism (`prismSvg`), so

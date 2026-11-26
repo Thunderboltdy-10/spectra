@@ -5,6 +5,8 @@
 //! (docs/desktop/PLAN.md). Closing a window destroys its webview so a closed app
 //! costs only the tray and the Bridge.
 
+use crate::page_bridge;
+use spectra_bridge_core::edition;
 use spectra_bridge_core::journal::Journal;
 use tauri::webview::NewWindowResponse;
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -148,6 +150,36 @@ fn on_a_screen(app: &tauri::AppHandle, bounds: &Bounds) -> bool {
 
 static NEXT_WINDOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
+const PAGE_SCRIPT: &str = include_str!("desktop_page.js");
+
+/// A link that leaves Spectra: a web page in the person's browser, an address or
+/// a document in the program made for it. Never a file or a program.
+pub fn opens_outside(url: &Url) -> bool {
+    matches!(
+        url.scheme(),
+        "https" | "http" | "mailto" | "tel" | "sms" | "webcal" | "onenote" | "ms-word" | "ms-excel" | "ms-powerpoint" | "msteams" | "zoommtg"
+    )
+}
+
+pub fn open_outside(url: &Url) {
+    if opens_outside(url) {
+        let url = url.as_str().to_owned();
+        // The window goes on; the browser may take a moment to answer.
+        std::thread::spawn(move || {
+            let _ = crate::open_with_system(std::ffi::OsStr::new(&url));
+        });
+    }
+}
+
+/// The tray's way out of a page that stopped answering.
+pub fn reload_windows(app: &tauri::AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if is_spectra_window(&label) {
+            let _ = window.reload();
+        }
+    }
+}
+
 fn spectra_window_builder<'a>(
     app: &'a tauri::AppHandle,
     label: String,
@@ -158,7 +190,7 @@ fn spectra_window_builder<'a>(
     let new_window_app = app.clone();
     let new_window_site = site.clone();
     let builder = WebviewWindowBuilder::new(app, label, url)
-        .title("Spectra")
+        .title(edition::NAME)
         .min_inner_size(720.0, 520.0)
         .initialization_script(marker_script(spectra_bridge_core::app_version(), site))
         // Spectra's own drag and drop (files into the library, blocks, tabs) must reach the page.
@@ -167,9 +199,12 @@ fn spectra_window_builder<'a>(
             if navigation_allowed(url, &guard_origins) {
                 return true;
             }
-            if matches!(url.scheme(), "https" | "http" | "mailto") {
-                let _ = crate::open_with_system(std::ffi::OsStr::new(url.as_str()));
+            // WebKit asks about a page's embeds too. A window that itself leaves
+            // Spectra is brought back once there (`page_bridge::for_window`).
+            if cfg!(target_os = "macos") && matches!(url.scheme(), "https" | "http") {
+                return true;
             }
+            open_outside(url);
             false
         })
         .on_new_window(move |url, features| {
@@ -194,18 +229,31 @@ fn spectra_window_builder<'a>(
                     return NewWindowResponse::Create { window };
                 }
             }
-            if matches!(url.scheme(), "https" | "http" | "mailto") {
-                let _ = crate::open_with_system(std::ffi::OsStr::new(url.as_str()));
-            }
+            open_outside(&url);
             NewWindowResponse::Deny
-        });
+        })
+        // Paste from the right-click menu reads the clipboard.
+        .enable_clipboard_access()
+        .initialization_script(PAGE_SCRIPT.replace("__ORIGINS__", &serde_json::to_string(&site.origins).unwrap_or_else(|_| "[]".into())));
+    // Off, WebView2 also keeps a trackpad pinch from reaching the page.
     #[cfg(windows)]
-    let builder = builder.additional_browser_args(BROWSER_ARGS);
-    builder
+    let builder = builder.additional_browser_args(BROWSER_ARGS).zoom_hotkeys_enabled(true);
+    // WebView2 saves downloads by itself; WebKit drops them unless someone takes them.
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_download(|webview, event| {
+        if let tauri::webview::DownloadEvent::Finished { path, success, .. } = event {
+            let name = path.as_deref().and_then(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned());
+            let detail = serde_json::json!({ "name": name, "saved": success });
+            let _ = webview.eval(format!("window.dispatchEvent(new CustomEvent('spectra-desktop-download', {{ detail: {detail} }}))"));
+        }
+        true
+    });
+    page_bridge::for_window(builder, site)
 }
 
 fn watch_window(app: &tauri::AppHandle, window: &tauri::WebviewWindow, journal: Option<std::sync::Arc<Journal>>) {
     let app = app.clone();
+    let label = window.label().to_owned();
     window.on_window_event(move |event| match event {
         WindowEvent::Focused(true) => crate::nudge_update_check(),
         WindowEvent::CloseRequested { .. } => {
@@ -214,6 +262,7 @@ fn watch_window(app: &tauri::AppHandle, window: &tauri::WebviewWindow, journal: 
             }
         }
         WindowEvent::Destroyed => {
+            page_bridge::close_sockets(&label);
             set_dock_presence(&app);
             crate::nudge_update_install();
         }
@@ -291,7 +340,7 @@ pub fn open(app: &tauri::AppHandle, journal: std::sync::Arc<Journal>, site: Desk
 #[cfg(windows)]
 pub fn retire_bridge_install(journal: &Journal) {
     const DONE: &str = "retired_bridge_install";
-    if journal.config(DONE).ok().flatten().is_some() {
+    if spectra_bridge_core::development_build() || journal.config(DONE).ok().flatten().is_some() {
         return;
     }
     let Some(local) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) else { return };
@@ -347,6 +396,197 @@ pub fn retire_bridge_install(journal: &Journal) {
         let _ = journal.set_config("retire_bridge_install_problem", &problems.join("; "));
     }
 }
+
+/// The logon task, which Windows starts at once rather than after its own
+/// startup delay. True when one stands.
+///
+/// Everything here happens inside this process, and nothing is touched when the
+/// task is already right. The task used to be made again at every start by a
+/// hidden PowerShell that first wrote and then removed a login entry, which is
+/// exactly what antivirus programs watch for in an app they don't know.
+#[cfg(windows)]
+pub fn start_at_logon() -> anyhow::Result<bool> {
+    let exe = std::env::current_exe()?;
+    let task = on_com_thread(move || logon_task(edition::NAME, &exe))?;
+    if task == LogonTask::Made {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+        // The login entries the task replaces, under this name and the Bridge's old one.
+        if let Ok(run) = winreg::RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey_with_flags("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", KEY_SET_VALUE)
+        {
+            for name in ["Spectra", "Spectra Bridge"] {
+                let _ = run.delete_value(name);
+            }
+        }
+        if let Some(roaming) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) {
+            let _ = std::fs::remove_file(roaming.join("Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Spectra.lnk"));
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(not(windows))]
+pub fn start_at_logon() -> anyhow::Result<bool> {
+    Ok(false)
+}
+
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+enum LogonTask {
+    /// Already there for this program, or turned off by the person.
+    Kept,
+    Made,
+}
+
+#[cfg(windows)]
+fn logon_task(name: &str, exe: &std::path::Path) -> anyhow::Result<LogonTask> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::System::TaskScheduler::{
+        IExecAction, ILogonTrigger, ITaskService, TASK_ACTION_EXEC, TASK_CREATE_OR_UPDATE, TASK_INSTANCES_IGNORE_NEW,
+        TASK_LOGON_INTERACTIVE_TOKEN, TASK_TRIGGER_LOGON, TaskScheduler,
+    };
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::core::{BSTR, Interface};
+    let empty = VARIANT::default();
+    unsafe {
+        let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+        service.Connect(&empty, &empty, &empty, &empty)?;
+        let root = service.GetFolder(&BSTR::from("\\"))?;
+        if let Ok(task) = root.GetTask(&BSTR::from(name)) {
+            let kept = (|| -> windows::core::Result<bool> {
+                if !task.Enabled()?.as_bool() {
+                    return Ok(true);
+                }
+                let action: IExecAction = task.Definition()?.Actions()?.get_Item(1)?.cast()?;
+                let mut path = BSTR::new();
+                action.Path(&mut path)?;
+                Ok(path.to_string().trim_matches('"').eq_ignore_ascii_case(&exe.to_string_lossy()))
+            })();
+            if matches!(kept, Ok(true)) {
+                return Ok(LogonTask::Kept);
+            }
+        }
+        let user = BSTR::from(format!(
+            "{}\\{}",
+            std::env::var("USERDOMAIN").unwrap_or_default(),
+            std::env::var("USERNAME").unwrap_or_default()
+        ));
+        let definition = service.NewTask(0)?;
+        let about = definition.RegistrationInfo()?;
+        about.SetDescription(&BSTR::from("Starts Spectra when you sign in to Windows"))?;
+        about.SetAuthor(&BSTR::from("Spectra"))?;
+        let settings = definition.Settings()?;
+        settings.SetEnabled(true.into())?;
+        settings.SetStartWhenAvailable(true.into())?;
+        settings.SetMultipleInstances(TASK_INSTANCES_IGNORE_NEW)?;
+        // Windows ends a task after three days by default, and stops it on battery.
+        settings.SetExecutionTimeLimit(&BSTR::from("PT0S"))?;
+        settings.SetDisallowStartIfOnBatteries(false.into())?;
+        settings.SetStopIfGoingOnBatteries(false.into())?;
+        let trigger: ILogonTrigger = definition.Triggers()?.Create(TASK_TRIGGER_LOGON)?.cast()?;
+        trigger.SetEnabled(true.into())?;
+        trigger.SetUserId(&user)?;
+        let action: IExecAction = definition.Actions()?.Create(TASK_ACTION_EXEC)?.cast()?;
+        action.SetPath(&BSTR::from(exe.to_string_lossy().as_ref()))?;
+        action.SetArguments(&BSTR::from("--autostart"))?;
+        if let Some(folder) = exe.parent() {
+            action.SetWorkingDirectory(&BSTR::from(folder.to_string_lossy().as_ref()))?;
+        }
+        root.RegisterTaskDefinition(
+            &BSTR::from(name),
+            &definition,
+            TASK_CREATE_OR_UPDATE.0,
+            &empty,
+            &empty,
+            TASK_LOGON_INTERACTIVE_TOKEN,
+            &empty,
+        )?;
+    }
+    Ok(LogonTask::Made)
+}
+
+/// A thread of its own: this one may already belong to another COM apartment.
+#[cfg(windows)]
+fn on_com_thread<T: Send + 'static>(work: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> anyhow::Result<T> {
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    std::thread::spawn(move || {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok()?;
+        let result = work();
+        unsafe { CoUninitialize() };
+        result
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("Windows did not answer"))?
+}
+
+/// Opens a file or a link with whatever the person uses for it.
+#[cfg(windows)]
+pub fn shell_open(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, PCWSTR, w};
+    let target = HSTRING::from(target);
+    on_com_thread(move || {
+        let answer = unsafe { ShellExecuteW(None, w!("open"), &target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+        anyhow::ensure!(answer.0 as usize > 32, "Windows could not open it (code {}).", answer.0 as usize);
+        Ok(())
+    })
+    .map_err(std::io::Error::other)
+}
+
+/// Windows finds apps by their Start menu entry. An update never makes one, so
+/// a computer that came here from Spectra Bridge had none and Spectra could not
+/// be found by searching. Made once: someone who takes it away meant to.
+#[cfg(windows)]
+pub fn ensure_start_menu_entry(journal: &Journal) {
+    const DONE: &str = "start_menu_entry";
+    // A release build run from where it was compiled is not the installed app.
+    if (spectra_bridge_core::development_build() && !edition::DEVELOPMENT) || journal.config(DONE).ok().flatten().is_some() {
+        return;
+    }
+    let (Some(roaming), Ok(exe)) = (std::env::var_os("APPDATA").map(std::path::PathBuf::from), std::env::current_exe())
+    else {
+        return;
+    };
+    let programs = roaming.join("Microsoft\\Windows\\Start Menu\\Programs");
+    let entry = programs.join(format!("{}.lnk", edition::NAME));
+    // The installer may have put it in a folder of its own.
+    let known = entry.exists() || programs.join(edition::NAME).join(format!("{}.lnk", edition::NAME)).exists();
+    if !known && let Err(error) = write_shortcut(&exe, &entry) {
+        let _ = journal.set_config("start_menu_entry_problem", &error.to_string());
+        return;
+    }
+    let _ = journal.set_config(DONE, "1");
+}
+
+#[cfg(windows)]
+fn write_shortcut(exe: &std::path::Path, entry: &std::path::Path) -> anyhow::Result<()> {
+    use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
+    use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::core::{HSTRING, Interface};
+    let exe = exe.to_path_buf();
+    let entry = entry.to_path_buf();
+    on_com_thread(move || unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.SetPath(&HSTRING::from(exe.as_os_str()))?;
+        if let Some(folder) = exe.parent() {
+            link.SetWorkingDirectory(&HSTRING::from(folder.as_os_str()))?;
+        }
+        link.SetDescription(&HSTRING::from(edition::NAME))?;
+        let store: IPropertyStore = link.cast()?;
+        store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(edition::IDENTIFIER))?;
+        store.Commit()?;
+        let file: IPersistFile = link.cast()?;
+        file.Save(&HSTRING::from(entry.as_os_str()), true)?;
+        Ok(())
+    })
+}
+
+#[cfg(not(windows))]
+pub fn ensure_start_menu_entry(_journal: &Journal) {}
 
 #[cfg(windows)]
 fn retire_old_logon_task(problems: &mut Vec<String>) {
@@ -439,6 +679,45 @@ mod tests {
         assert!(script.contains("[\"https://spectra.ink\"]"));
         assert!(script.contains("spectraDesktop"));
         assert!(script.contains("o.indexOf(here)<0)return"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_logon_task_is_made_once_and_then_left_alone() {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        use windows::Win32::System::TaskScheduler::{ITaskService, TaskScheduler};
+        use windows::Win32::System::Variant::VARIANT;
+        use windows::core::BSTR;
+        let name = format!("Spectra test {}", std::process::id());
+        // Never run: the task points at a program that isn't there and is removed below.
+        let exe = std::env::temp_dir().join("spectra-test-not-there.exe");
+        let made = on_com_thread({
+            let (name, exe) = (name.clone(), exe.clone());
+            move || Ok((logon_task(&name, &exe)?, logon_task(&name, &exe)?, logon_task(&name, &exe.with_file_name("moved.exe"))?))
+        });
+        let _ = on_com_thread(move || unsafe {
+            let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)?;
+            let empty = VARIANT::default();
+            service.Connect(&empty, &empty, &empty, &empty)?;
+            Ok(service.GetFolder(&BSTR::from("\\"))?.DeleteTask(&BSTR::from(name), 0)?)
+        });
+        match made {
+            Ok(made) => assert_eq!(made, (LogonTask::Made, LogonTask::Kept, LogonTask::Made)),
+            // A CI account may not register tasks at all; the login entry is used there.
+            Err(error) => eprintln!("no logon task here: {error:#}"),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_start_menu_entry_is_a_real_shortcut() {
+        let folder = std::env::temp_dir().join(format!("spectra-entry-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let entry = folder.join("Spectra.lnk");
+        write_shortcut(&std::env::current_exe().unwrap(), &entry).unwrap();
+        // Every shell link starts with its header size, 0x4C.
+        assert_eq!(std::fs::read(&entry).unwrap()[..4], [0x4c, 0, 0, 0]);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

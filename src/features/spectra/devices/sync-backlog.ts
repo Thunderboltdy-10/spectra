@@ -6,7 +6,18 @@ import { api } from "../../../../convex/_generated/api";
 
 /** Which way a file still has to go, or why it can't. */
 export type BacklogDirection = "toComputer" | "toSpectra" | "conflict" | "problem";
-export type BacklogFile = { workId: string; path: string; direction: BacklogDirection };
+export type BacklogFile = {
+  workId: string;
+  path: string;
+  direction: BacklogDirection;
+  /** Where it stands: on its way now, waiting its turn, or left until it is next opened. Older servers don't say. */
+  stage?: "moving" | "waiting" | "opened";
+  /** What it waits for, as the server names it. */
+  why?: string;
+  /** When this began, and when it is tried next. */
+  at?: number;
+  retryAt?: number;
+};
 export type FolderBacklog = Record<BacklogDirection, BacklogFile[]>;
 
 export const EMPTY_BACKLOG: FolderBacklog = { toComputer: [], toSpectra: [], conflict: [], problem: [] };
@@ -24,10 +35,12 @@ export type SyncBacklog = {
 export function groupBacklog(files: ReadonlyArray<BacklogFile & { grantId: string }>): SyncBacklog {
   const byFolder = new Map<string, FolderBacklog>();
   const byWork = new Map<string, BacklogDirection>();
-  for (const file of files) {
-    const folder = byFolder.get(file.grantId) ?? { toComputer: [], toSpectra: [], conflict: [], problem: [] };
-    folder[file.direction].push({ workId: file.workId, path: file.path, direction: file.direction });
-    byFolder.set(file.grantId, folder);
+  for (const { grantId, ...file } of files) {
+    // Spectra has this version already, and shows it whenever it is opened.
+    if (file.direction === "toSpectra" && file.stage === "opened") continue;
+    const folder = byFolder.get(grantId) ?? { toComputer: [], toSpectra: [], conflict: [], problem: [] };
+    folder[file.direction].push(file);
+    byFolder.set(grantId, folder);
     const current = byWork.get(file.workId);
     if (!current || RANK[file.direction] < RANK[current]) byWork.set(file.workId, file.direction);
   }

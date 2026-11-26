@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { SpectraMark } from "@/components/spectra-mark";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 import { ShowcaseProvider } from "@/features/spectra/showcase/showcase-provider";
 import { LaterScene, later, useWarm } from "../kit/later";
 import { WorldContext } from "../kit/world-context";
@@ -48,7 +48,7 @@ function Header() {
   return (
     <header className="sp-header" data-away={away || undefined}>
       <Link href="/" className="sp-header-brand" aria-label="Spectra home">
-        <SpectraMark size={22} />
+        <PrismLoader size={22} optics="dormant" interactive />
         <span>Spectra</span>
       </Link>
       <nav className="sp-header-actions" aria-label="Account">

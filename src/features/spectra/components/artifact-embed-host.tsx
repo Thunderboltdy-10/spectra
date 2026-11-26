@@ -5,7 +5,7 @@ import { describeFailure } from "@/components/ui/truthful-state";
 import { useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useCalmQuery } from "../data/use-calm-query";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/components/ui/toast";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { api } from "../../../../convex/_generated/api";
@@ -13,10 +13,11 @@ import { getSpectraArtifactVersions, type SpectraArtifactEmbed } from "../data/a
 import { spectraBus } from "../events";
 import { launchFrom } from "../life/use-life";
 import { ArtifactEmbed, embedLifeKey } from "./artifact-embed";
+import type { EmbedShown } from "../../../../shared/embed-sections";
 import { EDITABLE_IN_PLACE, InlineEmbedEditor } from "./artifact-embed-inline";
 
 function openSource(artifactId: string) {
-  spectraBus.command("work.open", { workId: artifactId, surface: "panel" });
+  spectraBus.command("work.open", { workId: artifactId, surface: "panel", from: "work" });
 }
 
 export function useArtifactEmbedContainer(
@@ -53,6 +54,8 @@ export function ArtifactEmbedById({
   tabs,
   onStackAnother,
   onUnstack,
+  seamless,
+  onLost,
 }: {
   embedId: string;
   className?: string;
@@ -66,6 +69,10 @@ export function ArtifactEmbedById({
   onStackAnother?: (anchor: Element | null) => void;
   /** Take the work shown out of its stack, onto a card of its own. */
   onUnstack?: () => void;
+  /** In running text, a visualisation shows without a card around it. */
+  seamless?: boolean;
+  /** The record behind this placement is gone while the page still holds it: put it back. */
+  onLost?: () => Promise<void>;
 }) {
   const projection = useQuery(api.artifactEmbeds.getProjection, {
     embedId: embedId as Id<"artifactEmbeds">,
@@ -83,11 +90,30 @@ export function ArtifactEmbedById({
   const hostRef = useRef<HTMLDivElement>(null);
   const dirtyRef = useRef(false);
 
-  if (embed === undefined)
+  // The page still holds this embed, so a record that went missing is put back
+  // once, from what the page knows of it, before anyone is told it is gone.
+  const lost = embed === null || embed?.state === "removed";
+  const [recovery, setRecovery] = useState<"trying" | "failed" | null>(null);
+  const recover = useRef(onLost);
+  recover.current = onLost;
+  useEffect(() => {
+    if (!lost || recovery || !recover.current) return;
+    // A removal under way takes the place out of the page a moment later.
+    const timer = window.setTimeout(() => {
+      setRecovery("trying");
+      (recover.current?.() ?? Promise.reject()).catch(() => setRecovery("failed"));
+    }, 2_500);
+    return () => window.clearTimeout(timer);
+  }, [lost, recovery]);
+  useEffect(() => {
+    if (!lost && recovery) setRecovery(null);
+  }, [lost, recovery]);
+
+  if (embed === undefined || (lost && onLost && recovery !== "failed"))
     return (
       <div data-life-ghost
         className={`min-h-24 animate-pulse rounded-card border border-[var(--border-subtle)] bg-[var(--bg-secondary)] motion-reduce:animate-none ${className ?? ""}`}
-        aria-label="Loading live reference"
+        aria-label="Loading embed"
       />
     );
 
@@ -99,9 +125,9 @@ export function ArtifactEmbedById({
         <div
           className="flex items-center gap-3 rounded-card border border-dashed border-[var(--border-strong)] bg-[var(--bg-secondary)] px-4 py-3 text-micro text-[var(--text-secondary)]"
           role="status"
-          aria-label="Reference unavailable"
+          aria-label="Embed unavailable"
         >
-          <span className="flex-1">This reference is no longer available.</span>
+          <span className="flex-1">This embed is no longer available.</span>
           {onRemove ? (
             <button type="button" onClick={onRemove} className="today-link shrink-0">
               Remove from page
@@ -147,6 +173,16 @@ export function ArtifactEmbedById({
         tabs={tabs}
         onStackAnother={onStackAnother ? () => onStackAnother(hostRef.current) : undefined}
         onUnstack={onUnstack}
+        seamless={seamless}
+        onShow={
+          embed.canConfigure
+            ? (shown: EmbedShown) => {
+                void update({ embedId: embedId as Id<"artifactEmbeds">, shown }).catch((error) =>
+                  toast.error(describeFailure(error, { fallback: "What this embed shows could not be changed." }).message),
+                );
+              }
+            : undefined
+        }
         onOpenSource={onOpenSource}
         onEdit={
           editable
@@ -178,7 +214,7 @@ export function ArtifactEmbedById({
           ) : undefined
         }
         onDoneEditing={stopEditing}
-        onUseLiveVersion={() => void change({ versionPolicy: "live" }, "The reference could not follow the live artifact.")}
+        onUseLiveVersion={() => void change({ versionPolicy: "live" }, "The embed could not follow the live artifact.")}
         onPinVersion={
           workId
             ? () => {
@@ -211,7 +247,7 @@ export function ArtifactEmbedById({
           void update({ embedId: embedId as Id<"artifactEmbeds">, mode })
             .catch((error) =>
               toast.error(
-                describeFailure(error, { fallback: "The reference size could not be changed." }).message,
+                describeFailure(error, { fallback: "The embed size could not be changed." }).message,
               ),
             )
             .finally(() => setBusy(false));
@@ -220,13 +256,14 @@ export function ArtifactEmbedById({
           onRemove
             ? () => {
                 setBusy(true);
+                // Out of the page first: what the page still holds is put back.
+                onRemove();
                 void remove({
                   embedId: embedId as Id<"artifactEmbeds">,
                 })
-                  .then(() => onRemove())
                   .catch((error) =>
                     toast.error(
-                      describeFailure(error, { fallback: "The reference could not be removed." }).message,
+                      describeFailure(error, { fallback: "The embed could not be removed." }).message,
                     ),
                   )
                   .finally(() => setBusy(false));
@@ -270,7 +307,7 @@ export function ArtifactEmbedList({
       aria-label={
         containerType === "thread"
           ? "Artifacts in this conversation"
-          : "Live references"
+          : "Embeds"
       }
     >
       {embeds.map((embed) => (
@@ -288,8 +325,19 @@ export function ArtifactEmbedList({
                     mode,
                   }).catch((error) =>
                     toast.error(
-                      describeFailure(error, { fallback: "The reference size could not be changed." }).message,
+                      describeFailure(error, { fallback: "The embed size could not be changed." }).message,
                     ),
+                  )
+              : undefined
+          }
+          onShow={
+            result.canConfigure
+              ? (shown) =>
+                  void update({
+                    embedId: embed.embedId as Id<"artifactEmbeds">,
+                    shown,
+                  }).catch((error) =>
+                    toast.error(describeFailure(error, { fallback: "What this embed shows could not be changed." }).message),
                   )
               : undefined
           }
@@ -300,7 +348,7 @@ export function ArtifactEmbedList({
                     embedId: embed.embedId as Id<"artifactEmbeds">,
                   }).catch((error) =>
                     toast.error(
-                      describeFailure(error, { fallback: "The reference could not be removed." }).message,
+                      describeFailure(error, { fallback: "The embed could not be removed." }).message,
                     ),
                   )
               : undefined

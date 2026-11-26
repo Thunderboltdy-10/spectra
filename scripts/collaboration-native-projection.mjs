@@ -1,6 +1,6 @@
 import { yXmlFragmentToProsemirrorJSON } from "y-prosemirror";
 import * as Y from "yjs";
-import { isIdentityCollection } from "../shared/yjs-collections.mjs";
+import { isIdentityCollection, isWholeValueList } from "../shared/yjs-collections.mjs";
 import { withPlannerCollections } from "../shared/planner-source.mjs";
 import { sheetCellRegionId } from "../shared/sheet-regions.mjs";
 import {
@@ -356,6 +356,8 @@ function syncRecord(map, value, path) {
       const text = existing instanceof Y.Text ? existing : new Y.Text();
       if (text !== existing) map.set(key, text);
       replaceYText(text, entry);
+    } else if (Array.isArray(entry) && isWholeValueList(entry)) {
+      if (!plainEqual(projectValue(existing), entry)) map.set(key, [...entry]);
     } else if (Array.isArray(entry)) {
       const keyed = isIdentityCollection(entry, nextPath, existing instanceof Y.Map && existing.get(COLLECTION_MARKER) === true);
       let attached = existing;

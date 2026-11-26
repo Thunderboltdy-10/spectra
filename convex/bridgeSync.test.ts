@@ -31,6 +31,91 @@ async function replicaWithBase(ctx: { db: import("./_generated/server").Database
 const modules = import.meta.glob("./**/*.ts");
 const credential = "bridge-batch-test-credential-00000001";
 
+describe("a folder that goes away and comes back", () => {
+  it("has each file stand where it stood, and says truly what still has to move", async () => {
+    const t = setupTest();
+    const fixture = await seedBridge(t);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Unit 1", grantId: "grant_c1", rootKey: "2".repeat(64),
+      scanId: crypto.randomUUID(), fileCount: 2, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    const file = (name: string, key: string) => ({ localResourceId: "lr_" + key.repeat(16), relativePath: name, size: 12, contentHash: key.repeat(64), nativeFormat: "docx" });
+    const { registrations } = await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [file("A.docx", "a"), file("B.docx", "b")] });
+    const [a, b] = registrations.map((registration) => ("replicaId" in registration ? registration.replicaId! : undefined)!);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(a, { state: "current" });
+      await ctx.db.patch(b, { state: "ahead" });
+    });
+    const states = () => t.run(async (ctx) => [(await ctx.db.get(a))!, (await ctx.db.get(b))!].map((replica) => replica.state));
+    await t.mutation(api.bridgeSync.setMountAvailability, { credential, grantId: "grant_c1", available: false });
+    expect(await states()).toEqual(["unavailable", "unavailable"]);
+    await t.mutation(api.bridgeSync.setMountAvailability, { credential, grantId: "grant_c1", available: true });
+    expect(await states()).toEqual(["current", "ahead"]);
+
+    const account = await t.run((ctx) => ctx.db.get(fixture.accountId));
+    const asUser = t.withIdentity({ subject: account!.clerkId, email: account!.email, emailVerified: true });
+    // Its bytes never arrived: it is on its way up, and nothing is said of the other.
+    const backlog = await asUser.query(api.bridge.syncBacklog, {});
+    expect(backlog?.files).toMatchObject([{ grantId: "grant_c1", path: "B.docx", direction: "toSpectra", stage: "moving", why: "upload" }]);
+  });
+
+  it("survives two folders of one name where it files things", async () => {
+    const t = setupTest();
+    const fixture = await seedBridge(t);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Unit 2", grantId: "grant_c2", rootKey: "3".repeat(64),
+      scanId: crypto.randomUUID(), fileCount: 1, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    const resource = (name: string, key: string) => ({ localResourceId: "lr_" + key.repeat(16), relativePath: name, size: 12, contentHash: key.repeat(64), nativeFormat: "docx" });
+    await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [resource("labs/A.docx", "a")] });
+    await t.run(async (ctx) => {
+      const mount = await ctx.db.get(mountId);
+      const labs = (await ctx.db.query("orgNodes").withIndex("by_account_parent_live_name", (q) => q.eq("accountId", fixture.accountId).eq("parentId", mount!.rootOrgNodeId!)).collect()).find((node) => node.name === "labs")!;
+      const { _id, _creationTime, ...twin } = labs;
+      await ctx.db.insert("orgNodes", twin);
+    });
+    const { registrations } = await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [resource("labs/B.docx", "b")] });
+    expect(registrations[0]).toHaveProperty("replicaId");
+  });
+});
+
+describe("part of a OneNote notebook", () => {
+  it("lets go of pages no longer chosen, and takes them back where they were", async () => {
+    const t = setupTest();
+    await seedBridge(t);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Notes", grantId: "grant_d1", rootKey: "4".repeat(64), provider: "onenote",
+      scanId: crypto.randomUUID(), fileCount: 2, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    const page = (name: string, key: string) => ({ localResourceId: "lr_" + key.repeat(16), relativePath: `Unit 1/${name}.onepage`, size: 0, nativeFormat: "onepage" });
+    const both = [page("Cells", "a"), page("Enzymes", "b")];
+    const { registrations } = await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: both });
+    const works = registrations.map((registration) => String(registration.workId));
+    const tree = () => t.run(async (ctx) => {
+      const rows = await ctx.db.query("orgNodes").collect();
+      const unit = rows.find((node) => node.kind === "folder" && node.name === "Unit 1")!;
+      const nodes = works.map((id) => rows.find((node) => node.sourceId === id)!);
+      return { unit, pages: nodes.map((node) => ({ live: node.deletedAt === undefined, inUnit: node.parentId === unit._id })) };
+    });
+    const leave = (ids: string[]) => t.mutation(api.bridgeSync.reportMissingResources, { credential, mountId, localResourceIds: ids, leftOut: true });
+
+    await leave([both[0].localResourceId]);
+    expect((await tree()).pages.map((node) => node.live)).toEqual([false, true]);
+    expect((await tree()).unit.deletedAt).toBeUndefined();
+    // Nobody is asked what to do with a page they chose to leave out.
+    const left = await t.run(async (ctx) => (await ctx.db.query("workReplicas").collect()).find((replica) => String(replica.workId) === works[0]));
+    expect(left).toMatchObject({ state: "unavailable", unavailableReason: "left-out" });
+
+    await leave([both[1].localResourceId]);
+    expect((await tree()).unit.deletedAt).toBeDefined();
+
+    await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: both });
+    const back = await tree();
+    expect(back.unit.deletedAt).toBeUndefined();
+    expect(back.pages).toEqual([{ live: true, inUnit: true }, { live: true, inUnit: true }]);
+  });
+});
+
 describe("individual file mounts", () => {
   const selection = (overrides = {}) => ({
     credential, rootLabel: "Chosen.docx", selectedFile: "Chosen.docx", grantId: "grant_f1", rootKey: "f".repeat(64),
@@ -583,6 +668,32 @@ describe("OneNote notebooks under an account rule", () => {
     expect(skipped).toMatchObject({ skipped: true, reason: "explicit-only" });
   });
 
+  it("keeps a page on the computer until someone opens it, and between visits", async () => {
+    const t = setupTest();
+    const { accountId } = await seedBridge(t);
+    const account = (await t.run(ctx => ctx.db.get(accountId)))!;
+    const asUser = t.withIdentity({ subject: account.clerkId, email: account.email, emailVerified: true });
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Notebook", grantId: "grant_0f", rootKey: "f".repeat(64), scanId: crypto.randomUUID(),
+      fileCount: 1, doubleSyncRisk: false, ownerLockPaths: [], provider: "onenote",
+    });
+    const report = async (contentHash: string) => (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [
+      { localResourceId: "lr_" + "f".repeat(32), relativePath: "Page.onepage", size: 10, contentHash, nativeFormat: "onepage" },
+    ] })).registrations[0];
+    const first = await report("a".repeat(64));
+    expect(first).toMatchObject({ needsPayload: false });
+    if (!first.workId || !first.replicaId) throw new Error("Expected a page");
+    expect((await t.run(ctx => ctx.db.get(first.replicaId!)))?.contentHash).toBeUndefined();
+    await asUser.mutation(api.bridgeSync.requestExport, { workId: first.workId });
+    expect(await report("a".repeat(64))).toMatchObject({ needsPayload: true });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60 * 60_000);
+    try {
+      expect(await report("b".repeat(64))).toMatchObject({ needsPayload: false });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("takes in one readback per OneNote write, attributed to that write", async () => {
     const t = setupTest();
     const fixture = await seedBridge(t);
@@ -941,6 +1052,69 @@ describe("the same cloud-drive folder on two computers", () => {
     const works = await t.run((ctx) => ctx.db.query("spectraArtifacts").collect());
     expect(works.filter((work) => work.title === "Essay.docx" && work.status !== "deleted")).toHaveLength(1);
   });
+
+  async function twoComputers() {
+    const t = setupTest();
+    const fixture = await seedBridge(t);
+    const secondCredential = "bridge-batch-test-credential-00000003";
+    await t.run(async (ctx) => {
+      const credentialHash = Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secondCredential))),
+        (byte) => byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const { _id, _creationTime, ...old } = (await ctx.db.get(fixture.deviceId))!;
+      await ctx.db.insert("bridgeDevices", { ...old, name: "Second computer", credentialHash });
+    });
+    const add = async (which: 1 | 2, over: Record<string, unknown>) => {
+      const key = which === 1 ? credential : secondCredential;
+      const mountId = await t.mutation(api.bridgeSync.registerMount, {
+        credential: key, rootLabel: "School", grantId: `grant_c${which}`, rootKey: String(which).repeat(64), scanId: crypto.randomUUID(),
+        fileCount: 1, doubleSyncRisk: true, ownerLockPaths: [], ...over,
+      });
+      const found = (await t.mutation(api.bridgeSync.discoverResourcesPage, {
+        credential: key, mountId,
+        resources: [{ localResourceId: "lr_" + String(which).repeat(16), relativePath: "Essay.docx", size: 12, contentHash: "d".repeat(64), nativeFormat: "docx" }],
+      })).registrations[0];
+      if (!("workId" in found) || !found.workId) throw new Error("Expected the file");
+      return { mountId, workId: found.workId };
+    };
+    return { t, add };
+  }
+  const place = { cloudKey: "7".repeat(64) };
+
+  it("knows the folder by its place in the drive, whatever the user name", async () => {
+    const { add } = await twoComputers();
+    const first = await add(1, { ...place, cloudAccount: "a".repeat(64) });
+    expect((await add(2, { ...place, cloudAccount: "a".repeat(64) })).workId).toBe(first.workId);
+  });
+
+  it("keeps apart two accounts' drives, and one path two computers happen to share", async () => {
+    const accounts = await twoComputers();
+    const first = await accounts.add(1, { ...place, cloudAccount: "a".repeat(64) });
+    expect((await accounts.add(2, { ...place, cloudAccount: "b".repeat(64) })).workId).not.toBe(first.workId);
+    const paths = await twoComputers();
+    const here = await paths.add(1, { rootKey: "e".repeat(64), doubleSyncRisk: false });
+    expect((await paths.add(2, { rootKey: "e".repeat(64), doubleSyncRisk: false })).workId).not.toBe(here.workId);
+  });
+
+  it("makes one of two folders brought in before their Bridges could tell", async () => {
+    vi.useFakeTimers();
+    try {
+      const { t, add } = await twoComputers();
+      const first = await add(1, {});
+      const second = await add(2, {});
+      expect(second.workId).not.toBe(first.workId);
+      await add(1, place);
+      await add(2, place);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const [one, two] = await t.run((ctx) => Promise.all([ctx.db.get(first.mountId), ctx.db.get(second.mountId)]));
+      expect(two?.rootOrgNodeId).toBe(one?.rootOrgNodeId);
+      const locals = await t.run((ctx) => ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", first.workId).eq("kind", "local")).collect());
+      expect(locals).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("a synced folder's rule for new files", () => {
@@ -975,6 +1149,77 @@ describe("a synced folder's rule for new files", () => {
     expect((await me.query(api.syncPolicy.effective, { mountId }))?.source.kind).toBe("default");
     // Replaying a change does nothing twice.
     expect(await me.mutation(api.syncPolicy.setFolderNewFiles, { mountId, newFiles: "follow", idempotencyKey: "rule-follow" })).toMatchObject({ changed: false });
+  });
+});
+
+describe("folders inside a synced folder", () => {
+  const file = (n: number, relativePath: string) => ({ localResourceId: "lr_" + String(n).repeat(16), relativePath, size: 12, contentHash: String(n).repeat(64), nativeFormat: "docx" });
+  const folder = (rootLabel: string, grantId: string, rootKey: string) => ({
+    credential, rootLabel, grantId, rootKey: rootKey.repeat(64), scanId: crypto.randomUUID(), fileCount: 2, doubleSyncRisk: false, ownerLockPaths: [],
+  });
+  const asOwner = async (t: ReturnType<typeof setupTest>, accountId: Id<"accounts">) => {
+    const clerkId = await t.run(async (ctx) => (await ctx.db.get(accountId))!.clerkId);
+    return t.withIdentity({ subject: clerkId, email: "bridge-batch@example.test", emailVerified: true });
+  };
+  const nodeOf = (t: ReturnType<typeof setupTest>, accountId: Id<"accounts">, workId: Id<"spectraArtifacts">) =>
+    t.run((ctx) => ctx.db.query("orgNodes").withIndex("by_account_kind_source", (q) => q.eq("accountId", accountId).eq("kind", "work").eq("sourceId", String(workId))).collect());
+
+  it("shows in a workspace as that same folder, and new files follow it when it is moved or renamed", async () => {
+    const t = setupTest();
+    const { accountId } = await seedBridge(t);
+    const me = await asOwner(t, accountId);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, folder("School", "grant_ab12", "9"));
+    await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [file(1, "Labs/Unit 1/Essay.docx")] });
+
+    const [labs] = await me.query(api.bridge.syncedNodes, { items: [{ grantId: "grant_ab12", relativePath: "Labs" }] });
+    expect(labs).toMatchObject({ name: "Labs" });
+    const place = await me.mutation(api.orgTree.createFolder, { name: "Project", parentId: null });
+    const placeId = place.nodeId;
+    await me.mutation(api.orgTree.createReference, { targetNodeId: labs!.nodeId, parentId: placeId });
+    await me.mutation(api.orgTree.createReference, { targetNodeId: labs!.nodeId, parentId: placeId });
+    const links = await t.run((ctx) => ctx.db.query("orgNodes").filter((q) => q.eq(q.field("kind"), "link")).collect());
+    expect(links.map((link) => link.sourceId)).toEqual([labs!.nodeId]);
+
+    await me.mutation(api.orgTree.move, { nodeIds: [labs!.nodeId], parentId: placeId });
+    await me.mutation(api.orgTree.rename, { nodeId: labs!.nodeId, name: "Experiments" });
+    const next = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [file(2, "Labs/Notes.docx"), file(3, "Labs/Unit 1/More.docx")] })).registrations;
+    const [notes] = await nodeOf(t, accountId, next[0]!.workId!);
+    expect(notes!.parentId).toBe(labs!.nodeId);
+    const folders = await t.run((ctx) => ctx.db.query("orgNodes").filter((q) => q.eq(q.field("kind"), "folder")).collect());
+    expect(folders.map((node) => node.name).sort()).toEqual(["Experiments", "Mounted", "Project", "School", "Unit 1"]);
+    expect((await me.query(api.bridge.syncedNodes, { items: [{ grantId: "grant_ab12", relativePath: "Labs/Unit 1" }] }))[0]).toMatchObject({ name: "Unit 1" });
+  });
+
+  it("keeps one folder and one artifact per file when a larger folder takes a smaller one over", async () => {
+    const t = setupTest();
+    const { accountId } = await seedBridge(t);
+    const small = await t.mutation(api.bridgeSync.registerMount, folder("Labs", "grant_aa11", "8"));
+    const first = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId: small, resources: [file(1, "Essay.docx"), file(2, "Unit 1/Plan.docx")] })).registrations;
+    const root = await t.run(async (ctx) => (await ctx.db.get(small))!.rootOrgNodeId!);
+
+    const large = await t.mutation(api.bridgeSync.registerMount, folder("School", "grant_bb22", "7"));
+    const again = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId: large, resources: [file(1, "Labs/Essay.docx"), file(2, "Labs/Unit 1/Plan.docx"), file(3, "Labs/Unit 1/New.docx")] })).registrations;
+    expect(again.slice(0, 2).map((row) => row.workId)).toEqual(first.map((row) => row.workId));
+    const largeRoot = await t.run(async (ctx) => (await ctx.db.get(large))!.rootOrgNodeId!);
+    const rootNow = await t.run((ctx) => ctx.db.get(root));
+    expect(rootNow).toMatchObject({ parentId: largeRoot, bridgeFolder: { mountId: large, path: "Labs" } });
+    const folders = await t.run((ctx) => ctx.db.query("orgNodes").filter((q) => q.eq(q.field("kind"), "folder")).collect());
+    expect(folders.map((node) => node.name).sort()).toEqual(["Labs", "Mounted", "School", "Unit 1"]);
+    for (const row of again) expect(await nodeOf(t, accountId, row.workId!)).toHaveLength(1);
+    expect((await t.run((ctx) => ctx.db.get(small)))!.state).toBe("revoked");
+  });
+
+  it("brings in a folder chosen inside one that leaves new files out", async () => {
+    const t = setupTest();
+    const { accountId } = await seedBridge(t);
+    const me = await asOwner(t, accountId);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, folder("School", "grant_ab12", "9"));
+    await me.mutation(api.syncPolicy.setFolderNewFiles, { mountId, newFiles: "off", idempotencyKey: "rule-off" });
+    const picked = await me.mutation(api.bridgeSync.pickWithinFolders, { items: [{ grantId: "grant_ab12", relativePath: "Labs", folder: true }] });
+    expect(picked.rescan).toEqual(["grant_ab12"]);
+    const page = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [file(1, "Labs/Unit 1/Essay.docx"), file(2, "Other/Essay.docx")] })).registrations;
+    expect(page[0]).toHaveProperty("workId");
+    expect(page[1]).toMatchObject({ skipped: true, reason: "explicit-only" });
   });
 });
 

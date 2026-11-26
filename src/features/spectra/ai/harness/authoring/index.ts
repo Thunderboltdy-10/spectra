@@ -8,6 +8,7 @@ import {
   documentFromMarkdown,
   documentReadback,
   documentSectionMarkdown,
+  documentForReading,
   documentToMarkdown,
   type DocumentEditOp,
 } from "./document";
@@ -100,7 +101,7 @@ function documentProblems(content: unknown) {
   chunks.forEach((chunk, index) => {
     if (KEEP_MARKER.test(chunk.markdown)) return;
     const bare = chunk.markdown.replace(/^#+\s*|^[-*>]\s*|\[[ x]\]\s*/gm, "").trim();
-    if (chunk.node.type === "horizontalRule") return;
+    if (chunk.node.type === "horizontalRule" || chunk.node.type === "visual") return;
     if (!bare && !(index === 0 && chunks.length === 1)) problems.push(`block ${index + 1} (${chunk.node.type}) is empty`);
     else if (bare && isPlaceholder(bare)) problems.push(`block ${index + 1} holds placeholder text "${bare}"`);
   });
@@ -113,7 +114,7 @@ function measure(type: AuthoredType, content: unknown): { count: number; noun: s
   const value = record(content);
   switch (type) {
     case "document":
-      return { count: documentToMarkdown(content).split(/\s+/).filter(Boolean).length, noun: "word" };
+      return { count: documentForReading(content).replace(/```visual[\s\S]*?\n```/g, "").split(/\s+/).filter(Boolean).length, noun: "word" };
     case "presentation":
       return { count: list(value.slides).length, noun: "slide" };
     case "sheets":
@@ -367,6 +368,8 @@ export type ReadRange = {
   range?: string;
   /** Code: the file path. */
   file?: string;
+  /** Code: the lines with this text, or matching this /regex/. */
+  find?: string;
 };
 
 const READ_LIMIT = 16_000;
@@ -377,8 +380,9 @@ export function readAuthored(type: AuthoredType, content: unknown, range: ReadRa
     case "document": {
       const markdown = documentToMarkdown(content);
       if (range.section) return documentSectionMarkdown(markdown, range.section);
-      if (markdown.length <= READ_LIMIT) return markdown || "(empty document)";
-      return `${markdown.slice(0, READ_LIMIT)}\n… The document continues. Read a section by its heading to see more.`;
+      const whole = documentForReading(content);
+      if (whole.length <= READ_LIMIT) return whole || "(empty document)";
+      return `${whole.slice(0, READ_LIMIT)}\n… The document continues. Read a section by its heading to see more.`;
     }
     case "presentation":
       return presentationOutline(content, {
@@ -400,7 +404,7 @@ export function readAuthored(type: AuthoredType, content: unknown, range: ReadRa
     case "planner_task":
       return plannerTaskOutline(content);
     case "code":
-      return codeOutline(content, { file: range.file, from: range.from, to: range.to, max: READ_LIMIT });
+      return codeOutline(content, { file: range.file, find: range.find, from: range.from, to: range.to, max: READ_LIMIT });
     case "agent":
       return agentOutline(content);
   }

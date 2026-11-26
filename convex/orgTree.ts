@@ -96,6 +96,9 @@ async function resolveParentId(
 
 /* -------------------------------------------------------------------- reads */
 
+/** More types than there are kinds of work; past this a client is not asking about types. */
+const MAX_HIDDEN_TYPES = 40;
+
 type ChildOrder = "order" | "name" | "activity";
 
 /**
@@ -153,6 +156,7 @@ export const listChildren = query({
     ),
     direction: v.optional(v.union(v.literal("asc"), v.literal("desc"))),
     typeFilter: v.optional(v.string()),
+    hiddenTypes: v.optional(v.array(v.string())),
     withoutThreads: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
@@ -187,8 +191,15 @@ export const listChildren = query({
           ? live("name", typeFilter !== null || sortKey === "type").order(direction)
           : live("order");
     // Threads live behind the Threads button, not among the work (LIBRARY.md).
-    const result = await (args.withoutThreads
-      ? ordered.filter((q) => q.neq(q.field("kind"), "thread"))
+    // Types the reader put out of sight are left out of the page, so it still comes back full.
+    const hidden = (args.hiddenTypes ?? []).slice(0, MAX_HIDDEN_TYPES);
+    const result = await (args.withoutThreads || hidden.length
+      ? ordered.filter((q) =>
+          q.and(
+            ...(args.withoutThreads ? [q.neq(q.field("kind"), "thread")] : []),
+            ...hidden.map((type) => q.neq(q.field("typeKey"), type)),
+          ),
+        )
       : ordered
     ).paginate(paginationOpts);
     return {
@@ -554,6 +565,7 @@ export const searchPage = query({
     kinds: v.optional(v.array(vNodeKind)),
     scopeNodeId: v.optional(v.union(v.string(), v.null())),
     typeFilter: v.optional(v.string()),
+    hiddenTypes: v.optional(v.array(v.string())),
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
@@ -561,7 +573,7 @@ export const searchPage = query({
     const scopeId = await pageScope(ctx, actor.accountId, args.scopeNodeId);
     const term = args.term.trim();
     if (!term) return { page: [], isDone: true, continueCursor: "" };
-    const paging = treePagination(args.paginationOpts, ["search", actor.accountId, scopeId, term, args.kinds ?? null, args.typeFilter ?? "all"]);
+    const paging = treePagination(args.paginationOpts, ["search", actor.accountId, scopeId, term, args.kinds ?? null, args.typeFilter ?? "all", ...(args.hiddenTypes ?? [])]);
     const result = await ctx.db.query("orgNodes")
       .withSearchIndex("search_name", (q) => q.search("name", term).eq("accountId", actor.accountId))
       .paginate(paging.options);
@@ -569,6 +581,7 @@ export const searchPage = query({
     for (const row of result.page) {
       if (row.deletedAt !== undefined || (args.kinds && !args.kinds.includes(row.kind))) continue;
       if (args.typeFilter && args.typeFilter !== "all" && row.typeKey !== args.typeFilter) continue;
+      if (row.typeKey && args.hiddenTypes?.includes(row.typeKey)) continue;
       const ancestors = await breadcrumbNodes(ctx, row);
       if (scopeId && !ancestors.some((node) => node._id === scopeId)) continue;
       const view = (await hydrateNodes(ctx, [row], { withChildCounts: true, withSource: true, accountId: actor.accountId }))[0];
@@ -585,12 +598,13 @@ export const quickViewPage = query({
     kinds: v.optional(v.array(vNodeKind)),
     scopeNodeId: v.optional(v.union(v.string(), v.null())),
     typeFilter: v.optional(v.string()),
+    hiddenTypes: v.optional(v.array(v.string())),
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
     const scopeId = await pageScope(ctx, actor.accountId, args.scopeNodeId);
-    const paging = treePagination(args.paginationOpts, ["quick", actor.accountId, scopeId, args.view, args.kinds ?? null, args.typeFilter ?? "all"]);
+    const paging = treePagination(args.paginationOpts, ["quick", actor.accountId, scopeId, args.view, args.kinds ?? null, args.typeFilter ?? "all", ...(args.hiddenTypes ?? [])]);
     const result = args.view === "favorites"
       ? await ctx.db.query("orgNodes")
         .withIndex("by_account_live_pinned_name", (q) => q.eq("accountId", actor.accountId).eq("deletedAt", undefined).eq("pinned", true))
@@ -606,6 +620,7 @@ export const quickViewPage = query({
     for (const row of result.page) {
       if (row.kind === "link" || (args.kinds && !args.kinds.includes(row.kind))) continue;
       if (args.typeFilter && args.typeFilter !== "all" && row.typeKey !== args.typeFilter) continue;
+      if (row.typeKey && args.hiddenTypes?.includes(row.typeKey)) continue;
       const ancestors = await breadcrumbNodes(ctx, row);
       if (scopeId && !ancestors.some((node) => node._id === scopeId)) continue;
       const view = (await hydrateNodes(ctx, [row], { withChildCounts: true, withSource: true, accountId: actor.accountId }))[0];
@@ -647,7 +662,7 @@ export const recentWorks = query({
       .order("desc")
       .take(60);
     const seen = new Set<string>();
-    const works: Array<{ workId: string; title: string; typeKey: string | null; activityAt: number; place?: string }> = [];
+    const works: Array<{ workId: string; title: string; typeKey: string | null; nativeFormat?: string; activityAt: number; place?: string }> = [];
     for (const row of rows) {
       if (works.length >= limit) break;
       if (row.kind !== "work" || !row.sourceId || seen.has(row.sourceId) || NOT_RECENT_WORK.has(row.typeKey ?? "")) continue;
@@ -663,6 +678,7 @@ export const recentWorks = query({
         workId: row.sourceId,
         title: view.source.title ?? row.name,
         typeKey: view.source.blueprintKey ?? row.typeKey ?? null,
+        ...(view.source.nativeFormat ? { nativeFormat: view.source.nativeFormat } : {}),
         activityAt: Math.max(row.activityAt ?? row.updatedAt, view.source.updatedAt ?? 0),
         ...(row.parentId ? { parentId: row.parentId } : {}),
       } as (typeof works)[number]);

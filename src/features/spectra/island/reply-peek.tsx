@@ -3,7 +3,7 @@
 import { forwardRef, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { workTypeMeta, type PresentedWorkType } from "../artifacts/presentation";
+import { presentById, workTypeMeta, type PresentedWorkType } from "../artifacts/presentation";
 import { plainTextFromStored } from "../rich-content/adapters";
 import type { IslandTab } from "./island-model";
 import { runTabCard } from "./run-tabs";
@@ -109,7 +109,7 @@ export const ReplyPeek = forwardRef<
         <div data-peek-works className="flex items-center gap-1.5 border-b border-[var(--card-border-soft)] px-2 py-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
             {shown.map((work) => {
-              const meta = work.type === "calendar_event" ? CALENDAR_META : (workTypeMeta[work.type as PresentedWorkType] ?? workTypeMeta.document);
+              const meta = work.type === "calendar_event" ? CALENDAR_META : presentById(work.id, work.type as PresentedWorkType);
               return (
                 <button
                   key={work.id}

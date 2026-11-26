@@ -32,6 +32,46 @@ function plainText(message: HarnessMessage) {
     .join("\n");
 }
 
+/*
+ * Files outlive the messages they came with. Whatever is summarised away, the
+ * list of what was attached stays word for word, so a file can be opened again.
+ */
+
+const FILES_HEADING = "## Attached files";
+/** "(attached file "Lab report.pdf", file id abc)", as history writes it. */
+export function attachedFileNote(file: { name: string; id?: string }) {
+  const name = file.name.replace(/["\n]/g, "'");
+  return `(attached file "${name}"${file.id ? `, file id ${file.id}` : ""}; its content is not here any more: read_attachment opens it again)`;
+}
+
+/** Every file these messages carried or mention as attached, newest name for each. */
+export function attachedFilesIn(messages: readonly HarnessMessage[]) {
+  const files = new Map<string, { name: string; id?: string }>();
+  for (const message of messages) {
+    if (message.role !== "user") continue;
+    const body = plainText(message);
+    for (const match of body.matchAll(/\(attached file "([^"\n]+)"(?:, file id ([\w-]+))?;/g))
+      files.set(match[2] ?? match[1]!, { name: match[1]!, ...(match[2] ? { id: match[2] } : {}) });
+    for (const match of body.matchAll(/^Attached (?:file|image) "([^"\n]+)"/gm))
+      if (![...files.values()].some((file) => file.name === match[1])) files.set(match[1]!, { name: match[1]! });
+    const heading = body.lastIndexOf(FILES_HEADING);
+    if (heading >= 0)
+      for (const match of body.slice(heading).matchAll(/^- "([^"\n]+)"(?: \(file id ([\w-]+)\))?/gm))
+        files.set(match[2] ?? match[1]!, { name: match[1]!, ...(match[2] ? { id: match[2] } : {}) });
+  }
+  return [...files.values()].slice(-40);
+}
+
+/** A summary with the files it must not lose listed under it. */
+export function summaryWithFiles(summary: string, messages: readonly HarnessMessage[], limit = Number.POSITIVE_INFINITY) {
+  const files = attachedFilesIn(messages);
+  const at = summary.lastIndexOf(FILES_HEADING);
+  const own = (at >= 0 ? summary.slice(0, at) : summary).trim();
+  if (!files.length) return own;
+  const list = `${FILES_HEADING}\n(read_attachment opens any of these again)\n${files.map((file) => `- "${file.name}"${file.id ? ` (file id ${file.id})` : ""}`).join("\n")}`;
+  return `${own.slice(0, Math.max(0, limit - list.length - 2)).trim()}\n\n${list}`;
+}
+
 const PER_MESSAGE_LIMIT = 4_000;
 
 /** The older part of the transcript as text for the summariser. */
@@ -134,7 +174,7 @@ export function createCompactor(options: {
     if (!summary) return null;
     return {
       summary,
-      messages: [{ role: "user", content: `${SUMMARY_MARKER}\n${summary}` }, ...messages.slice(cut)],
+      messages: [{ role: "user", content: `${SUMMARY_MARKER}\n${summaryWithFiles(summary, older)}` }, ...messages.slice(cut)],
     };
   };
 }

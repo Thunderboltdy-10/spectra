@@ -233,7 +233,6 @@ export function ArtifactCommentsPanel({
     const value = body.trim();
     if (!value) return;
     setBusy("create");
-    // Dots gather at the press; the comment grows out of them.
     const creation = beginCreation({ into: "item" });
     try {
       await postSpectra({

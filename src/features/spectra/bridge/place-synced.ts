@@ -43,4 +43,8 @@ export async function placeWhenSynced(
     waiting = stillWaiting;
     if (waiting.length) await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
+  if (waiting.length) {
+    const name = waiting.length === 1 ? waiting[0]!.relativePath.split("/").pop() || "That folder" : `${waiting.length} of the items you chose`;
+    toast.error(`${name} hasn't arrived yet, so it isn't here.`, { description: "A folder shows once Spectra has a file from it." });
+  }
 }

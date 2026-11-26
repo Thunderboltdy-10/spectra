@@ -6,11 +6,14 @@ import {
   type NodeViewProps,
 } from "@tiptap/react";
 import { Plugin } from "@tiptap/pm/state";
+import { useMutation } from "convex/react";
 import { useState } from "react";
+import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
 import { ArtifactEmbedById } from "../components/artifact-embed-host";
 import { EmbedStackTabs } from "../components/embed-stack-tabs";
 import { spectraBus } from "../events";
-import { entryOf, stackOf, stackedEmbedIds, withStacked, withoutStacked } from "./reference-stack";
+import { entryOf, stackOf, stackedEmbedIds, withReplaced, withStacked, withoutStacked } from "./reference-stack";
 
 export const WordCommentBoundary = Node.create({
   name: "wordCommentBoundary", group: "inline", inline: true, atom: true,
@@ -88,6 +91,7 @@ function ReferenceNodeView({ node, selected, editor, getPos }: NodeViewProps) {
   const ids = stackedEmbedIds(node.attrs);
   const [shownId, setShownId] = useState(embedId);
   const active = ids.includes(shownId) ? shownId : embedId;
+  const createEmbed = useMutation(api.artifactEmbeds.create);
 
   /** Rewrites this node in one step: new attributes, or gone when null, and anything to set after it. */
   const rewrite = (next: Record<string, unknown> | null, after?: Record<string, unknown>) => {
@@ -104,6 +108,42 @@ function ReferenceNodeView({ node, selected, editor, getPos }: NodeViewProps) {
         return true;
       })
       .run();
+  };
+
+  /**
+   * The page holds this embed but its record is gone (an undone removal, a
+   * record lost before it was confirmed): a new record is made from what the
+   * page knows and takes its place, so an embed never drops out on its own.
+   */
+  const putBack = async () => {
+    const lostId = active;
+    const entry: Record<string, unknown> | undefined = lostId === embedId ? node.attrs : stackOf(node.attrs).find((item) => item.embedId === lostId);
+    const containerId = node.attrs.containerId;
+    const source = entry?.sourceArtifactId;
+    if (!entry || typeof containerId !== "string" || !containerId || typeof source !== "string" || !source)
+      throw new Error("EMBED_NOT_FOUND");
+    const pinned = entry.versionPolicy === "pinned" && typeof entry.pinnedVersionId === "string" ? entry.pinnedVersionId : undefined;
+    const { embedId: next } = await createEmbed({
+      containerType: "artifact",
+      containerId,
+      containerRegionId: typeof entry.containerRegionId === "string" && entry.containerRegionId ? entry.containerRegionId : "artifact:structure",
+      sourceArtifactId: source as Id<"spectraArtifacts">,
+      mode: entry.mode === "expanded" ? "expanded" : "compact",
+      interaction: entry.interaction === "interact" || entry.interaction === "edit" ? entry.interaction : lostId === embedId ? "read" : "interact",
+      versionPolicy: pinned ? "pinned" : "live",
+      pinnedVersionId: pinned as Id<"spectraArtifactVersions"> | undefined,
+      contextPolicy: "summary",
+      displayPreferences: entry.displayPreferences ?? undefined,
+      // Everyone looking at this page asks for the same one.
+      placementOperationId: `restored:${lostId}`,
+    });
+    const position = getPos();
+    if (typeof position !== "number" || !editor.isEditable) return;
+    const current = editor.state.doc.nodeAt(position);
+    if (!current || current.type.name !== "spectraReference") return;
+    const tr = editor.state.tr.setNodeMarkup(position, undefined, withReplaced(current.attrs, lostId, String(next), `restored:${lostId}`));
+    editor.view.dispatch(tr.setMeta("addToHistory", false).setMeta("spectra-embed-restored", true));
+    setShownId((shown) => (shown === lostId ? String(next) : shown));
   };
 
   const addAnother = (anchor: Element | null) => {
@@ -140,14 +180,16 @@ function ReferenceNodeView({ node, selected, editor, getPos }: NodeViewProps) {
           embedId={active}
           onRemove={() => rewrite(withoutStacked(node.attrs, active))}
           editInPlace={editor.isEditable}
+          seamless
+          onLost={editor.isEditable ? putBack : undefined}
           tabs={ids.length > 1 ? <EmbedStackTabs embedIds={ids} active={active} onChoose={setShownId} /> : undefined}
           onStackAnother={editor.isEditable ? addAnother : undefined}
           onUnstack={editor.isEditable && ids.length > 1 ? takeOut : undefined}
         />
       ) : (
         <div className="rounded-card border border-dashed border-[var(--border-strong)] bg-[var(--bg-secondary)] px-4 py-3 text-micro text-[var(--text-secondary)]">
-          This older reference is no longer linked to a live source. Add it
-          again to restore live updates.
+          This older embed is no longer linked to an artifact. Embed the
+          artifact again to show it here.
         </div>
       )}
     </NodeViewWrapper>
@@ -248,10 +290,10 @@ export const SpectraReferenceNode = Node.create({
         "data-spectra-reference": "",
         "data-reference-id": HTMLAttributes.embedId,
         role: "group",
-        "aria-label": "Live reference",
+        "aria-label": "Embed",
         contenteditable: "false",
       }),
-      "Live reference",
+      "Embed",
     ];
   },
   addProseMirrorPlugins() {

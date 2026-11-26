@@ -1,8 +1,11 @@
 // Protocol calls carry many plain fields, and some return shapes are long by nature.
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
+pub mod activity;
 pub mod agent_relay;
+pub mod cloud_drive;
 pub mod computer_names;
+pub mod edition;
 pub mod fs;
 pub mod identity;
 pub mod journal;
@@ -16,14 +19,15 @@ pub mod retry;
 pub mod server;
 pub mod sync;
 pub mod watcher;
+pub mod work_keeper;
 pub mod works;
 pub mod rooms;
 
-pub const BRIDGE_PORT: u16 = 47_615;
+pub use edition::BRIDGE_PORT;
 pub const PROTOCOL_VERSION: &str = "1.0";
 
 pub fn development_build() -> bool {
-    cfg!(debug_assertions)
+    edition::DEVELOPMENT
         || std::env::current_exe()
             .map(|path| path.components().any(|part| part.as_os_str() == "target"))
             .unwrap_or(true)

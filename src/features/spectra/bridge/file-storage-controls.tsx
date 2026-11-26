@@ -10,13 +10,16 @@ import { humanizePublicFailure } from "./humanize";
 import { mountsForConnectedDevice } from "./mount-selection";
 import { useBridgeHealth } from "./use-bridge";
 import { StorageToggleGroup } from "./storage-toggle-group";
+import NextLink from "next/link";
 import { SelectField } from "@/components/ui/select";
 import {
+  STORAGE_TOGGLES,
   isProtectedOriginalPreset,
   policyPresetFromToggles,
   storageChoiceFromPreset,
   type StorageChoice,
 } from "./sync-toggles";
+import { isOneNoteFormat, isSyncableNativeFormat } from "../../../../shared/native-formats";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 
 /**
@@ -66,12 +69,25 @@ export function FileStorageControls({
   const [openError, setOpenError] = useState<string>();
   const [selectedMountId, setSelectedMountId] = useState("");
   const hasLocalCopy = Boolean(
-    truth?.replicas.some((replica) => replica.kind === "local"),
+    truth?.replicas.some((replica) => replica.kind === "local" && replica.state !== "unavailable"),
   );
+  // Where the copies are is what is said, unless this one was chosen apart:
+  // an account's default says nothing about a work that has no file.
+  const policyPreset = effectivePolicy?.preset;
+  const chosenHere = effectivePolicy?.source.kind === "item";
   const currentPreset =
-    effectivePolicy?.preset ?? (hasLocalCopy ? "both" : "spectra");
-  const strategyPending =
-    strategyBusy || strategyTransition?.state === "pending";
+    policyPreset && (chosenHere || policyPreset === "device" || policyPreset === "linked")
+      ? policyPreset
+      : hasLocalCopy ? "both" : "spectra";
+  const opensHere = Boolean(truth?.replicas.some((replica) => isSyncableNativeFormat(replica.nativeFormat)));
+  const oneNote = Boolean(truth?.replicas.some((replica) => isOneNoteFormat(replica.nativeFormat)));
+  const shownChoice = opensHere && currentPreset === "linked" ? "both" : storageChoiceFromPreset(currentPreset);
+  const writesOff = hasLocalCopy && currentPreset === "both" && Boolean(effectivePolicy) &&
+    effectivePolicy!.contentDirection !== "bidirectional" && effectivePolicy!.contentDirection !== "spectra-to-local";
+  // What Spectra opens and edits is always kept in Spectra as well.
+  const choices = STORAGE_TOGGLES.map((toggle) => toggle.choice).filter(
+    (choice) => !opensHere || choice !== "device" || currentPreset === "device",
+  );
 
   useEffect(() => {
     if (currentDeviceMounts.some((mount) => mount._id === selectedMountId))
@@ -111,7 +127,7 @@ export function FileStorageControls({
     ),
   ) {
     const toPreset = policyPresetFromToggles(choice, protectedOriginal);
-    if (toPreset === currentPreset) return;
+    if (toPreset === currentPreset && !writesOff) return;
     const targetMount =
       currentDeviceMounts.find((mount) => mount._id === selectedMountId) ??
       (currentDeviceMounts.length === 1 ? currentDeviceMounts[0] : undefined);
@@ -130,7 +146,7 @@ export function FileStorageControls({
         workId: artifactId as never,
         toPreset,
         ...(toPreset !== "spectra" &&
-        !truth?.replicas.some((replica) => replica.kind === "local") &&
+        !hasLocalCopy &&
         targetMount
           ? { mountId: targetMount._id, relativePath: artifactTitle }
           : {}),
@@ -138,7 +154,7 @@ export function FileStorageControls({
     } catch (error) {
       setOpenError(
         readConvexError(error).message ||
-          "The storage strategy could not be changed. No file was removed.",
+          "This couldn't be changed just now. No file was removed. Try again in a moment.",
       );
     } finally {
       setStrategyBusy(false);
@@ -170,15 +186,17 @@ export function FileStorageControls({
       </p>
       <div className="mt-3">
         <StorageToggleGroup
-          value={storageChoiceFromPreset(currentPreset)}
+          value={writesOff ? null : shownChoice}
+          choices={choices}
+          oneNote={oneNote}
           hasLocalCopy={hasLocalCopy}
           protectedOriginal={isProtectedOriginalPreset(currentPreset)}
           showProtected
-          disabled={strategyPending}
+          disabled={strategyBusy}
           onChange={(choice) => void changeStorageStrategy(choice)}
           onProtectedChange={(next) =>
             void changeStorageStrategy(
-              storageChoiceFromPreset(currentPreset),
+              shownChoice,
               next,
             )
           }
@@ -198,8 +216,16 @@ export function FileStorageControls({
           />
         </div>
       ) : null}
-      {effectivePolicy?.source.kind &&
-      effectivePolicy.source.kind !== "default" ? (
+      {writesOff ? (
+        <p className="mt-2 text-micro leading-5 text-[var(--text-secondary)]">
+          Your edits here don&apos;t reach {oneNote ? "OneNote" : "the file on your computer"}. Choose Both to send them, or{" "}
+          <NextLink href="/devices?tab=settings" className="font-medium text-[var(--text-primary)] underline underline-offset-2">
+            turn it on for everything
+          </NextLink>
+          .
+        </p>
+      ) : null}
+      {chosenHere ? (
         <button
           type="button"
           className="mt-2 text-micro font-medium text-[var(--text-primary)]"
@@ -218,15 +244,10 @@ export function FileStorageControls({
         <div className="mt-2 space-y-1 text-micro text-[var(--text-secondary)]">
           <p>
             {transitionPreview?.pendingWork?.relativePath
-              ? `Writing the retained work to ${transitionPreview.pendingWork.relativePath}.`
-              : "Moving this artifact between Spectra and this computer."}{" "}
-            The item stays open while Bridge verifies the file.
+              ? `Saving it as ${transitionPreview.pendingWork.relativePath}.`
+              : "Moving it between Spectra and this computer."}{" "}
+            You can keep working.
           </p>
-          {transitionPreview?.pendingWork?.localResourceId ? (
-            <p className="text-[var(--text-tertiary)]">
-              Existing file identity: {transitionPreview.pendingWork.localResourceId}
-            </p>
-          ) : null}
         </div>
       ) : strategyTransition?.state === "failed" ? (
         <p
@@ -239,8 +260,7 @@ export function FileStorageControls({
         </p>
       ) : strategyTransition?.state === "conflicted" ? (
         <p className="mt-2 text-micro text-[var(--danger)]" role="alert">
-          The original file changed during this transition. Review the current
-          file before trying again; nothing was deleted.
+          The file changed while this was happening, so nothing was moved or deleted. Try again.
         </p>
       ) : null}
       {openError ? (

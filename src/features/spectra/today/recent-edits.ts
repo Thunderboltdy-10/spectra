@@ -4,7 +4,7 @@
  * not wait for that to say what was touched last.
  */
 
-const KEY = "spectra.recent-edits.v1";
+const KEY = "spectra.recent-edits.v2";
 const KEPT = 40;
 const NOTE_EVERY_MS = 15_000;
 
@@ -45,3 +45,18 @@ export function noteWorkEdited(workId: string) {
   } catch {}
   listeners.forEach((listener) => listener());
 }
+
+/*
+ * An editor settling a work as it opens writes to it too. Only a write that
+ * follows something the person did there is theirs.
+ */
+let acted = 0;
+if (typeof window !== "undefined") {
+  const note = () => {
+    acted = Date.now();
+  };
+  for (const kind of ["keydown", "beforeinput", "paste", "drop", "pointerup"] as const)
+    window.addEventListener(kind, note, { capture: true, passive: true });
+}
+
+export const personActedSince = (moment: number) => acted > moment;

@@ -1,5 +1,7 @@
 "use client";
 
+import { AdminSkeleton } from "@/components/ui/page-skeletons";
+import { ColorField } from "@/components/ui/color-picker";
 import { useCallback, useEffect, useMemo, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -14,7 +16,6 @@ import {
 import { metricDefinition } from "@/features/spectra/administration/metric-registry";
 import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
-import { LoadingRows } from "@/components/ui/page-state";
 import { LifeKey } from "@/components/ui/life-moments";
 import { FeedbackFilePreview } from "@/components/layout/feedback-file-preview";
 import { PanelTabs, type PanelTab } from "@/components/ui/side-panel";
@@ -158,8 +159,6 @@ function plain(value: string) {
 /** The words for a ManageBac connection, and whether it wants a hand. */
 function connectionWords(integration: SchoolAdministrationOverview["integration"]) {
   const status = integration?.status;
-  if (status === "connected" && integration?.hasOpenConflicts)
-    return { label: "Needs review", needs: true };
   if (status === "connected" && integration?.syncFreshness === "stale")
     return { label: "Updates overdue", needs: true };
   if (status === "connected" && integration?.syncFreshness === "never")
@@ -203,25 +202,13 @@ function dateRange() {
 const dayAndTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** Where ManageBac's settings live, or why an operator cannot open them from here. */
-/** What the open ManageBac conflicts are, said to the administrator. */
-function conflictWords(conflicts: NonNullable<SchoolAdministrationOverview["integration"]>["conflicts"]) {
-  const school = conflicts?.school ?? 0;
-  const mine = conflicts?.mine ?? 0;
-  const parts = [
-    school ? `${school} school ${school === 1 ? "record" : "records"}` : "",
-    mine ? (mine === 1 ? "an item of yours" : `${mine} of your items`) : "",
-  ].filter(Boolean);
-  if (!parts.length) return "ManageBac updated things that were also changed in Spectra. Choose which version to keep.";
-  return `ManageBac updated ${parts.join(" and ")} that ${school + mine === 1 ? "was" : "were"} also changed in Spectra. Choose which version to keep.`;
-}
-
-function ManageBacLink({ operator, section, children }: { operator: boolean; section?: "conflicts"; children: ReactNode }) {
+function ManageBacLink({ operator, children }: { operator: boolean; children: ReactNode }) {
   return operator ? (
     <InlineLink disabled title="ManageBac settings open only for this school's own administrators.">
       {children}
     </InlineLink>
   ) : (
-    <InlineLink href={section ? `/admin?tab=integrations&section=${section}` : "/admin?tab=integrations"}>{children}</InlineLink>
+    <InlineLink href="/admin?tab=integrations">{children}</InlineLink>
   );
 }
 
@@ -260,29 +247,10 @@ function OverviewSurface({
         ? ["revoked", "disconnected"].includes(data.integration?.status ?? "")
           ? "Reconnect ManageBac with a valid school API key to resume updates."
           : "Check the latest sync and connection so classes, tasks and deadlines stay up to date."
-        : data.integration?.hasOpenConflicts
-        ? conflictWords(data.integration.conflicts)
         : data.integration?.syncFreshness === "never"
           ? "The connection is set up, but no complete sync has finished yet. Check its progress."
           : "Check the latest sync and connection so classes, tasks and deadlines stay up to date.",
-      action:
-        data.integration?.status === "connected" && data.integration.hasOpenConflicts && !data.integration.conflicts?.school && data.integration.conflicts?.mine ? (
-          // Only the reader's own: they choose on their School page.
-          <InlineLink href="/school?review=changes">Review your changes</InlineLink>
-        ) : (
-          <ManageBacLink operator={operator} section={data.integration?.hasOpenConflicts ? "conflicts" : undefined}>
-            {data.integration?.hasOpenConflicts ? "Review changes" : "Review ManageBac"}
-          </ManageBacLink>
-        ),
-    });
-  const waiting = data.integration?.conflicts?.others ?? [];
-  if (waiting.length)
-    needs.push({
-      id: "managebac-people",
-      tone: "quiet",
-      title: `ManageBac updates waiting on ${waiting.length === 1 ? waiting[0]!.name : `${waiting.length} people`}`,
-      detail: `${new Intl.ListFormat("en", { type: "conjunction" }).format(waiting.slice(0, 4).map((person) => `${person.name} (${person.count})`))}${waiting.length > 4 ? " and others" : ""} changed something ManageBac has since updated. Each person chooses what to keep on their own School page; nothing is needed from you.`,
-      action: null,
+      action: <ManageBacLink operator={operator}>Review ManageBac</ManageBacLink>,
     });
   if (data.metrics.feedbackNew)
     needs.push({
@@ -543,7 +511,7 @@ export function SchoolAdminShell() {
         <PageBody>
           <PageHeader title="School admin" />
           {loading ? (
-            <LoadingRows label="Opening school admin" count={6} className="mt-6" />
+            <AdminSkeleton label="Opening school admin" />
           ) : error ? (
             <div className="mt-6">
               <ErrorPanel message={error} retry={() => void loadOverview()} />
@@ -1342,7 +1310,13 @@ function ProfileSurface({
             "Colour",
             null,
             <span className="flex items-center gap-2">
-              <input type="color" value={/^#[0-9a-f]{6}$/i.test(accent) ? accent : "#15946d"} disabled={readOnly} onChange={(event) => setAccent(event.target.value)} className="!h-9 !w-12 !p-1" aria-label="Pick the colour" />
+              <ColorField
+                value={/^#[0-9a-f]{6}$/i.test(accent) ? accent : null}
+                swatches={["#15946d", "#1d5fa8", "#6b4fb3", "#b3402f", "#c9821f", "#1f2937"]}
+                disabled={readOnly}
+                label="Pick the colour"
+                onPick={setAccent}
+              />
               {text(accent, setAccent, { "aria-label": "Colour code" })}
             </span>,
           )}

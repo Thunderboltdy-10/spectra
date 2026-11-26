@@ -53,7 +53,7 @@ function filesChosenMessage(files: BridgeFilesSelected, joining: BridgeFile[] = 
   return parts.join(" ");
 }
 
-type PickWithinFolders = (items: BridgeFile[]) => Promise<{
+type PickWithinFolders = (items: Array<BridgeFile & { folder?: boolean }>) => Promise<{
   results: Array<BridgeFile & { state: "synced" | "approved" | "unknown" }>;
   rescan: string[];
 }>;
@@ -82,6 +82,14 @@ async function joinPickedWithinFolders(files: BridgeFilesSelected): Promise<{ fi
   } catch {
     return { files, joining: [] };
   }
+}
+
+/** A chosen folder inside one that already syncs: all of it comes in, whatever that one's rule for new files. */
+async function joinPickedFolder(chosen: { grantId: string; relativePath?: string }) {
+  if (!chosen.relativePath || !pickWithinFolders) return;
+  await pickWithinFolders([{ grantId: chosen.grantId, relativePath: chosen.relativePath, folder: true }])
+    .then(() => retryBridgeFolder(chosen.grantId))
+    .catch(() => undefined);
 }
 
 /** Whether this browser can reach the paired Bridge on this computer. */
@@ -115,17 +123,25 @@ export async function runLocalDeviceAction(request: LocalDeviceRequest): Promise
       case "sync_path": {
         const path = request.path?.trim();
         if (!path) return { status: "failed", message: "Say which file or folder." };
-        const grantId = await syncBridgeNamedPath(path);
-        if (!grantId) return { status: "pending", message: "It wasn't synced: not now was chosen on the computer." };
+        const chosen = await syncBridgeNamedPath(path);
+        if (!chosen) return { status: "pending", message: "It wasn't synced: not now was chosen on the computer." };
+        await joinPickedFolder(chosen);
         spectraBus.emit("devices.changed", {});
-        return { status: "completed", message, data: { grantId } };
+        return { status: "completed", message, data: chosen };
       }
       case "add_folder": {
-        const grantId = await selectBridgeFolder();
-        if (grantId === null) return { status: "pending", message: "No folder was selected." };
-        message = "Added the folder you chose.";
+        const before = new Set((loadBridgeStatusCache()?.mounts ?? []).map((mount) => mount.id));
+        const chosen = await selectBridgeFolder();
+        if (chosen === null) return { status: "pending", message: "No folder was selected." };
+        const already = Boolean(chosen && before.has(chosen.grantId));
+        if (chosen) await joinPickedFolder(chosen);
+        message = already
+          ? chosen?.relativePath
+            ? `${chosen.relativePath.split("/").pop()} is inside a folder that already syncs, so nothing is brought in twice.`
+            : "That folder already syncs, or is inside one that does. Nothing is brought in twice."
+          : "Added the folder you chose.";
         spectraBus.emit("devices.changed", {});
-        return { status: "completed", message, data: { grantId } };
+        return { status: "completed", message, data: chosen ? { ...chosen, already } : undefined };
       }
       case "retry_folder":
         await retryBridgeFolder(grantId);

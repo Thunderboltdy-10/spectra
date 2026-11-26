@@ -66,7 +66,7 @@ export function SharedPeopleButton({
           </button>
         </PopoverTrigger>
       </Tooltip>
-      <PopoverContent align="end" className="shared-people w-[20rem] p-0" aria-label="Who has this">
+      <PopoverContent closable align="end" className="shared-people w-[20rem] p-0" aria-label="Who has this">
         <header className="shared-people-head">
           <h3>Who has this</h3>
           <p>

@@ -25,6 +25,11 @@ export function requestFullView(workId: string) {
   fullViewRequests.add(workId);
 }
 
+/** Whether a work is on its way to its full view. */
+export function fullViewRequested(workId: string) {
+  return fullViewRequests.has(workId);
+}
+
 export function takeFullViewRequest(workId: string) {
   return fullViewRequests.delete(workId);
 }

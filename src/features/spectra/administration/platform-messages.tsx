@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, Send } from "@/components/icons/glyph-icons";
 import { SearchField } from "@/components/ui/search-field";
 import { toast } from "@/components/ui/toast";
@@ -8,6 +8,8 @@ import { describeFailure } from "@/components/ui/truthful-state";
 import { humanizePublicFailure } from "@/features/spectra/bridge/humanize";
 import { getAdministration, mutateAdministration } from "./api";
 import { auditActionWords } from "./audit-words";
+import { PeoplePicker, type PeopleFilter, type PickablePerson } from "./people-picker";
+import { ROLE_WORDS, SchoolPeople, type PlatformPerson } from "./platform-activity";
 import {
   AdminButton,
   AdminDialog,
@@ -25,20 +27,22 @@ import {
 
 /*
  * The platform operator's two ways of keeping the schools in view (the
- * Platform page): messages from Spectra to every school, their admins or one
- * person, with who read them; and one school seen whole — who runs it, who is
+ * Platform page): messages from Spectra to every school, their admins or chosen
+ * people, with who read them; and one school seen whole — who runs it, who is
  * in it, who is waiting to join and what its admins changed lately. Both
  * count and name; neither opens anyone's work.
  */
 
-type Audience = "everyone" | "admins" | "person";
+type Audience = "everyone" | "admins" | "people";
+/** Sent before several people could be chosen. */
+type SentAudience = Audience | "person";
 type SchoolOption = { schoolId: string; name: string; status: string };
 
 type PlatformMessage = {
   key: string;
   title: string;
   body: string;
-  audience: Audience;
+  audience: SentAudience;
   schools: number;
   schoolNames: string[];
   recipients: number;
@@ -46,7 +50,8 @@ type PlatformMessage = {
   sentAt: number;
 };
 
-const AUDIENCE_WORDS: Record<Audience, string> = {
+const AUDIENCE_WORDS: Record<SentAudience, string> = {
+  people: "chosen people",
   everyone: "everyone",
   admins: "school admins",
   person: "one person",
@@ -83,7 +88,7 @@ export function PlatformMessagesSurface({ refreshKey, draft, onDraftUsed }: { re
         <AdminSectionHeader
           title="Messages from Spectra"
           count={messages ? messages.length : undefined}
-          detail="Write to everyone at every school, to school admins only, or to one person. It lands in their notifications as from Spectra, and each school’s admins can see what was sent to their school."
+          detail="Write to everyone at every school, to school admins only, or to the people you choose. It lands in their notifications as from Spectra, and each school’s admins can see what was sent to their school."
           action={
             <AdminButton tone="primary" onClick={() => setOpen(true)}>
               <Plus size={13} />
@@ -103,7 +108,7 @@ export function PlatformMessagesSurface({ refreshKey, draft, onDraftUsed }: { re
                   <strong>{message.title}</strong>
                   <span>
                     Sent {formatRelative(message.sentAt).toLowerCase()} to {AUDIENCE_WORDS[message.audience] ?? message.audience}
-                    {message.audience === "person"
+                    {message.audience === "person" || (message.audience === "people" && message.schools === 1)
                       ? `, at ${message.schoolNames[0] ?? "their school"}`
                       : `, at ${message.schools === 1 ? (message.schoolNames[0] ?? "one school") : `${formatCompact(message.schools)} schools`}`}
                   </span>
@@ -135,7 +140,8 @@ function PlatformMessageDialog({ open, draft, onClose, onSent }: { open: boolean
   const [audience, setAudience] = useState<Audience>("everyone");
   const [where, setWhere] = useState<"all" | "some">("all");
   const [schoolIds, setSchoolIds] = useState<string[]>([]);
-  const [email, setEmail] = useState("");
+  const [people, setPeople] = useState<PlatformPerson[] | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [schools, setSchools] = useState<SchoolOption[] | null>(null);
@@ -147,9 +153,79 @@ function PlatformMessageDialog({ open, draft, onClose, onSent }: { open: boolean
     setAudience(draft?.audience ?? "everyone");
     setWhere(draft?.schoolIds.length ? "some" : "all");
     setSchoolIds(draft?.schoolIds ?? []);
-    setEmail("");
+    setChosen([]);
     setSearch("");
   }, [draft, open]);
+
+  useEffect(() => {
+    if (!open || audience !== "people" || people) return;
+    let live = true;
+    void getAdministration<{ people: PlatformPerson[] }>("platformPeople")
+      .then((result) => live && setPeople(result.people))
+      .catch((error) => {
+        if (!live) return;
+        setPeople([]);
+        toast.error(humanizePublicFailure(error ?? "The people didn’t load."));
+      });
+    return () => {
+      live = false;
+    };
+  }, [audience, open, people]);
+  const filters = useMemo<PeopleFilter[]>(() => {
+    const at = new Map((people ?? []).map((person) => [person.accountId, person]));
+    const schoolNames = new Map((people ?? []).map((person) => [person.schoolId, person.schoolName]));
+    const opened = Date.now();
+    const away = (id: string) => opened - (at.get(id)?.seenAt ?? 0) > 7 * 86_400_000;
+    return [
+      ...(schoolNames.size > 1
+        ? [
+            {
+              id: "school",
+              label: "School",
+              options: [
+                { value: "all", label: "Every school", match: () => true },
+                ...[...schoolNames]
+                  .sort((left, right) => left[1].localeCompare(right[1]))
+                  .map(([id, name]) => ({ value: id, label: name, match: (person: PickablePerson) => person.group === id })),
+              ],
+            },
+          ]
+        : []),
+      {
+        id: "role",
+        label: "Role",
+        options: [
+          { value: "all", label: "Any role", match: () => true },
+          ...(["student", "teacher", "school_admin"] as const).map((role) => ({
+            value: role,
+            label: `${ROLE_WORDS[role]}s`,
+            match: (person: PickablePerson) => at.get(person.id)?.role === role,
+          })),
+        ],
+      },
+      {
+        id: "seen",
+        label: "Activity",
+        options: [
+          { value: "all", label: "Any activity", match: () => true },
+          { value: "here", label: "Here this week", match: (person: PickablePerson) => !away(person.id) },
+          { value: "away", label: "Not this week", match: (person: PickablePerson) => away(person.id) },
+        ],
+      },
+    ];
+  }, [people]);
+  const pickable = useMemo<PickablePerson[]>(
+    () =>
+      (people ?? []).map((person) => ({
+        id: person.accountId,
+        name: person.name,
+        email: person.email,
+        role: ROLE_WORDS[person.role],
+        group: person.schoolId,
+        groupName: person.schoolName,
+      })),
+    [people],
+  );
 
   useEffect(() => {
     if (!open || where !== "some" || schools) return;
@@ -167,7 +243,7 @@ function PlatformMessageDialog({ open, draft, onClose, onSent }: { open: boolean
   const ready =
     title.trim().length > 1 &&
     body.trim().length > 1 &&
-    (audience === "person" ? email.includes("@") : where === "all" || schoolIds.length > 0);
+    (audience === "people" ? chosen.length > 0 : where === "all" || schoolIds.length > 0);
 
   async function send() {
     setSending(true);
@@ -176,8 +252,8 @@ function PlatformMessageDialog({ open, draft, onClose, onSent }: { open: boolean
         title,
         body,
         audience,
-        schoolIds: audience !== "person" && where === "some" ? schoolIds : undefined,
-        email: audience === "person" ? email.trim() : undefined,
+        schoolIds: audience !== "people" && where === "some" ? schoolIds : undefined,
+        accountIds: audience === "people" ? chosen : undefined,
       });
       toast.success(
         result.recipients === 1
@@ -221,11 +297,11 @@ function PlatformMessageDialog({ open, draft, onClose, onSent }: { open: boolean
           options={[
             { value: "everyone", label: "Everyone at the schools" },
             { value: "admins", label: "School admins only" },
-            { value: "person", label: "One person" },
+            { value: "people", label: "People you choose" },
           ]}
         />
-        {audience === "person" ? (
-          <TextField label="Their email" value={email} onChange={setEmail} type="email" />
+        {audience === "people" ? (
+          <PeoplePicker people={pickable} loading={people === null} value={chosen} onChange={setChosen} filters={filters} limit={500} emptyWords="Nobody has joined a school yet." />
         ) : (
           <>
             <SelectField
@@ -317,7 +393,7 @@ export function SchoolDetailDialog({
       open={Boolean(school)}
       onClose={onClose}
       title={school?.name ?? "School"}
-      detail="Who runs this school, who is in it and what its admins changed lately. Nobody’s artifact is opened to show it."
+      detail="Who runs this school, who is in it, whether they come, and what its admins changed lately. Nobody’s artifact is opened to show it."
       footer={
         <>
           <AdminButton onClick={onStepIn}>Step in</AdminButton>
@@ -370,6 +446,8 @@ export function SchoolDetailDialog({
               </p>
             ) : null}
           </section>
+
+          {school ? <SchoolPeople schoolId={school.schoolId} /> : null}
 
           <section>
             <h3 className="mb-2 text-caption font-semibold">What its admins changed lately</h3>

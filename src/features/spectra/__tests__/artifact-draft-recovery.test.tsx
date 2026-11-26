@@ -96,6 +96,9 @@ function controller(values = [branch()]) {
     reapplyLocalRecovery: vi
       .fn<LocalRecoveryController["reapplyLocalRecovery"]>()
       .mockResolvedValue(undefined),
+    resolveLocalConflict: vi
+      .fn<LocalRecoveryController["resolveLocalConflict"]>()
+      .mockResolvedValue(undefined),
     discardLocalRecovery: vi
       .fn<LocalRecoveryController["discardLocalRecovery"]>()
       .mockResolvedValue(undefined),
@@ -148,7 +151,7 @@ describe("retained local draft recovery UI", () => {
     const { rerender } = render(<Harness />);
     expect(value.inspectLocalRecovery).not.toHaveBeenCalled();
     fireEvent.click(
-      screen.getByRole("button", { name: "Dismiss sync notice" }),
+      screen.getByRole("button", { name: "Close this note" }),
     );
     value.recovery = {
       ...value.recovery,

@@ -1,3 +1,4 @@
+import { CONTENT_HEIGHT_SCRIPT } from "./content-height";
 import { normalizeCodeNetworkOrigins } from "../code/network-policy";
 import {
   sanitizeSpectraThemeTokens,
@@ -13,7 +14,7 @@ export const SPECTRA_EMBED_BUDGETS = Object.freeze({
   // isolated frame accepts the larger allowlisted bundle produced by esbuild.
   maxSourceBytes: 2_800_000,
   maxDomNodes: 3_500,
-  maxHeight: 1_400,
+  maxHeight: 8_000,
   maxMessages: 240,
   maxMessageBytes: 16_000,
   maxExportBytes: 3_500_000,
@@ -74,6 +75,8 @@ export type SpectraSandboxFrameMessage =
       code: string;
       message: string;
       line?: number;
+      /** The project's file it came from, when the script was one. */
+      file?: string;
     }
   | {
       type: "spectra:limit";
@@ -116,6 +119,12 @@ export type SpectraSandboxHostMessage = {
   parameters?: Record<string, string | number | boolean>;
   exportRequest?: { id: string; format: "svg" | "png" | "webm" };
 };
+
+/** Where a link followed inside the page leads. */
+export function linkFollowed(event: SpectraSandboxFrameMessage) {
+  const href = event.type === "spectra:interaction" && event.name === "link.open" ? (event.detail as { href?: unknown } | undefined)?.href : undefined;
+  return typeof href === "string" ? href : undefined;
+}
 
 export function isSpectraSandboxFrameMessage(
   value: unknown,
@@ -229,6 +238,18 @@ function normalizePath(value: string) {
   }
   return parts.join("/").toLowerCase();
 }
+
+/** A reference in a file, from the project's root. */
+function beside(file: string, reference: string) {
+  if (/^(?:[a-z]+:|\/|#)/i.test(reference)) return reference.replace(/^\/(?!\/)/, "");
+  const folder = file.split("/").slice(0, -1).join("/");
+  return folder ? `${folder}/${reference}` : reference;
+}
+
+/** Script tags that hold something other than a script. */
+const DATA_SCRIPT = /json|template|shader|glsl|^text\/(?:plain|html|csv|markdown)/i;
+/** Stylesheets of libraries that need none here. */
+const KNOWN_STYLES = /katex/i;
 
 function safeJson(value: unknown) {
   return JSON.stringify(value)
@@ -365,7 +386,7 @@ export function buildSpectraSandboxDocument({
   );
   let body =
     htmlFile?.source ?? '<main id="spectra-root" aria-live="polite"></main>';
-  const scripts: string[] = [];
+  const scripts: Array<{ name: string; source: string }> = [];
   const styles: string[] = [];
   const rewriteAssetReferences = (source: string) =>
     source.replace(
@@ -380,28 +401,40 @@ export function buildSpectraSandboxDocument({
   body = body.replace(
     /<script\b([^>]*)\bsrc\s*=\s*(["'])(.*?)\2[^>]*>\s*<\/script\s*>/gi,
     (_match, _attributes, _quote, reference: string) => {
-      const path = localReference(reference);
+      const path = localReference(htmlFile ? beside(htmlFile.normalizedPath, reference) : reference);
       const file = path ? byPath.get(path) : undefined;
-      if (file) scripts.push(file.source);
+      if (file) scripts.push({ name: file.path, source: file.source });
       else diagnostics.push(`Blocked script reference: ${reference}`);
       return "";
     },
   );
   body = body.replace(
-    /<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi,
-    (_match, source: string) => {
-      if (source.trim()) scripts.push(source);
+    /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi,
+    (match, attributes: string, source: string) => {
+      const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attributes)?.[1] ?? "";
+      // A page keeps its data, shaders and templates in script tags too.
+      if (DATA_SCRIPT.test(type)) return match;
+      if (source.trim()) scripts.push({ name: htmlFile?.path ?? "index.html", source });
       return "";
     },
   );
+  const withImports = (file: { source: string; normalizedPath: string }, seen: string[] = []): string =>
+    file.source.replace(/@import\s+(?:url\(\s*)?(["'])([^"']+)\1\s*\)?[^;]*;/gi, (match, _quote, reference: string) => {
+      const path = localReference(beside(file.normalizedPath, reference));
+      const inner = path && !seen.includes(path) ? byPath.get(path) : undefined;
+      return inner ? withImports(inner, [...seen, path!]) : match;
+    });
+  let linked = false;
   body = body.replace(
     /<link\b([^>]*)\bhref\s*=\s*(["'])(.*?)\2[^>]*>/gi,
     (match, _attributes: string, _quote, reference: string) => {
       if (!/rel\s*=\s*(["'])?stylesheet\1?/i.test(match)) return "";
-      const path = localReference(reference);
+      const path = localReference(htmlFile ? beside(htmlFile.normalizedPath, reference) : reference);
       const file = path ? byPath.get(path) : undefined;
-      if (file) styles.push(file.source);
-      else diagnostics.push(`Blocked stylesheet reference: ${reference}`);
+      if (file) {
+        linked = true;
+        styles.push(withImports(file, [file.normalizedPath]));
+      } else if (!KNOWN_STYLES.test(reference)) diagnostics.push(`Blocked stylesheet reference: ${reference}`);
       return "";
     },
   );
@@ -412,14 +445,15 @@ export function buildSpectraSandboxDocument({
       return "";
     },
   );
-  for (const file of cssFiles)
-    if (!styles.includes(file.source)) styles.push(file.source);
+  // A page that links its styles has the ones it links; one that links none has them all.
+  if (!linked) for (const file of cssFiles) styles.push(withImports(file, [file.normalizedPath]));
   if (!htmlFile || scripts.length === 0) {
     for (const file of scriptFiles)
-      if (!scripts.includes(file.source)) scripts.push(file.source);
+      if (!scripts.some((script) => script.source === file.source)) scripts.push({ name: file.path, source: file.source });
   }
-  const bodyMatch = body.match(/<body\b[^>]*>([\s\S]*?)<\/body\s*>/i);
-  if (bodyMatch) body = bodyMatch[1] ?? "";
+  const bodyMatch = body.match(/<body\b([^>]*)>([\s\S]*?)<\/body\s*>/i);
+  const bodyAttributes = bodyMatch?.[1]?.trim() ?? "";
+  if (bodyMatch) body = bodyMatch[2] ?? "";
   else
     body = body
       .replace(/<!doctype[^>]*>/gi, "")
@@ -592,6 +626,19 @@ export function buildSpectraSandboxDocument({
   try { window.XMLHttpRequest = class { constructor() { throw new Error('Network access is disabled in Spectra embedded previews.'); } }; } catch {}
   try { window.WebSocket = class { constructor() { throw new Error('WebSockets are disabled in Spectra embedded previews.'); } }; } catch {}
   try { navigator.sendBeacon = () => false; } catch {}
+  // The page has no storage of its own here: what it keeps lasts as long as it is open.
+  for (const name of ['localStorage', 'sessionStorage']) {
+    const kept = new Map();
+    const storage = {
+      get length() { return kept.size; },
+      key: (index) => [...kept.keys()][index] ?? null,
+      getItem: (key) => kept.get(String(key)) ?? null,
+      setItem: (key, value) => { kept.set(String(key), String(value)); },
+      removeItem: (key) => { kept.delete(String(key)); },
+      clear: () => kept.clear(),
+    };
+    try { Object.defineProperty(window, name, { value: storage, configurable: true }); } catch {}
+  }
   const hostListeners = new Set();
   const completedExportRequests = new Set();
   const exportGraphic = async (request) => {
@@ -735,16 +782,28 @@ export function buildSpectraSandboxDocument({
   window.addEventListener('error', (event) => {
     // The browser's note that a resize was put off to the next frame: the page still works.
     if (/ResizeObserver loop/.test(String(event.message || ''))) { event.stopImmediatePropagation(); return; }
-    post({ type: 'spectra:error', code: 'runtime_error', message: String(event.message || 'Embedded runtime failed.').slice(0, 1600), line: Number(event.lineno || 0) || undefined });
+    post({ type: 'spectra:error', code: 'runtime_error', message: String(event.message || 'Embedded runtime failed.').slice(0, 1600), line: Number(event.lineno || 0) || undefined, ...(event.filename && !/^(?:about|blob|data):/.test(event.filename) ? { file: String(event.filename).slice(0, 300) } : {}) });
   });
   window.addEventListener('unhandledrejection', (event) => post({ type: 'spectra:error', code: 'unhandled_rejection', message: serialize(event.reason) }));
   document.addEventListener('submit', (event) => { event.preventDefault(); post({ type: 'spectra:interaction', name: 'form.submit' }); });
   document.addEventListener('click', (event) => {
     const link = event.target && event.target.closest ? event.target.closest('a') : null;
-    if (link && link.href) { event.preventDefault(); post({ type: 'spectra:interaction', name: 'link.open', detail: { href: String(link.getAttribute('href') || '').slice(0, 500) } }); }
+    const reference = link ? String(link.getAttribute('href') || '') : '';
+    if (reference.startsWith('#')) {
+      event.preventDefault();
+      const target = reference.length > 1 ? document.getElementById(decodeURIComponent(reference.slice(1))) : document.body;
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (link && link.href) { event.preventDefault(); post({ type: 'spectra:interaction', name: 'link.open', detail: { href: String(link.getAttribute('href') || '').slice(0, 500) } }); }
   });
-  // The body's own height, not the document's: the document is at least as tall as the frame, so a frame measured by it could never shrink to its artifact.
-  const reportLayout = () => post({ type: 'spectra:resize', height: Math.max(48, Math.min(budgets.maxHeight, Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height, document.body ? document.body.scrollHeight : 0)) || 48)) });
+  ${CONTENT_HEIGHT_SCRIPT}
+  let reportedHeight = 0;
+  const reportLayout = () => {
+    const height = Math.max(48, Math.min(budgets.maxHeight, spectraContentHeight() || 48));
+    if (height === reportedHeight) return;
+    reportedHeight = height;
+    post({ type: 'spectra:resize', height });
+  };
+  window.addEventListener('load', () => scheduleReport(), true);
   const accessibleName = (element) => {
     const direct = element.getAttribute('aria-label') || element.getAttribute('title') || '';
     if (direct.trim()) return direct.trim();
@@ -808,7 +867,7 @@ export function buildSpectraSandboxDocument({
 })();`;
 
   const execution = scripts.length
-    ? `for (const source of ${safeJson(scripts)}) { (0, eval)(source); }`
+    ? `for (const { name, source } of ${safeJson(scripts)}) { const script = document.createElement('script'); script.textContent = source + '\\n//# sourceURL=' + name; document.body.append(script); script.remove(); }`
     : "";
   const testExecution = cleanTests.length
     ? `setTimeout(() => window.__spectraRunTests(${safeJson(cleanTests)}), 0);`
@@ -820,7 +879,7 @@ export function buildSpectraSandboxDocument({
   const themeAliasStyles = Object.entries(SPECTRA_EMBED_TOKEN_ALIASES)
     .map(([name, [token, fallback]]) => `--spectra-${name}:var(${token},${fallback})`)
     .join(";");
-  const srcDoc = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; connect-src ${connectSource}; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src 'none'"><title>${cleanTitle}</title><style id="spectra-theme-tokens"></style><style>:root{${themeAliasStyles}}*{box-sizing:border-box}html,body{margin:0;background:transparent;color:var(--spectra-ink);font-family:var(--font-sans,system-ui,sans-serif)}body{padding:18px}button,input,select,textarea{font:inherit}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}html[data-spectra-reduced-motion="true"] *,html[data-spectra-reduced-motion="true"] *::before,html[data-spectra-reduced-motion="true"] *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}${styles.join("\n").replace(/<\/style/gi, "<\\/style")}</style><script>${bootstrap.replace(/<\/script/gi, "<\\/script")}</script></head><body>${body}<script>try{${execution}}catch(error){window.dispatchEvent(new ErrorEvent('error',{message:String(error&&error.message||error),error}));}finally{window.__spectraReady();${testExecution}}</script></body></html>`;
+  const srcDoc = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; connect-src ${connectSource}; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; worker-src 'none'"><title>${cleanTitle}</title><style id="spectra-theme-tokens"></style><style>:root{${themeAliasStyles}}*{box-sizing:border-box}html,body{margin:0;background:transparent;color:var(--spectra-ink);font-family:var(--font-sans,system-ui,sans-serif)}body{padding:18px}button,input,select,textarea{font:inherit}@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}html[data-spectra-reduced-motion="true"] *,html[data-spectra-reduced-motion="true"] *::before,html[data-spectra-reduced-motion="true"] *::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}${styles.join("\n").replace(/<\/style/gi, "<\\/style")}</style><script>${bootstrap.replace(/<\/script/gi, "<\\/script")}</script></head><body${bodyAttributes ? ` ${bodyAttributes}` : ""}>${body}<script>try{${execution}}catch(error){window.dispatchEvent(new ErrorEvent('error',{message:String(error&&error.message||error),error}));}finally{window.__spectraReady();${testExecution}}</script></body></html>`;
   return { srcDoc, diagnostics, sourceBytes };
 }
 

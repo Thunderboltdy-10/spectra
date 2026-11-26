@@ -672,6 +672,29 @@ impl Journal {
             })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
+    /// What still waits to be sent, the next one first, whether or not it is due.
+    pub fn queue_ahead(&self, limit: usize) -> anyhow::Result<Vec<QueueItem>> {
+        let connection = self.connection.locked();
+        let mut statement = connection.prepare("SELECT id,op_id,direction,payload,attempts,available_at FROM queue ORDER BY available_at, id LIMIT ?")?;
+        let rows = statement.query_map([limit.clamp(1, 500) as i64], |row| {
+            Ok(QueueItem {
+                id: row.get(0)?,
+                op_id: row.get(1)?,
+                direction: row.get(2)?,
+                payload: row.get(3)?,
+                attempts: row.get(4)?,
+                available_at: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+    /// When the next acknowledgement to Spectra is due, if one waits.
+    pub fn next_native_ack_at(&self) -> anyhow::Result<Option<i64>> {
+        Ok(self
+            .connection
+            .locked()
+            .query_row("SELECT MIN(available_at) FROM native_ack_queue", [], |row| row.get(0))?)
+    }
     pub fn acknowledge_queue(&self, id: i64) -> anyhow::Result<()> {
         self.connection
             .locked()

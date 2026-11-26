@@ -180,7 +180,7 @@ export class ScopedCollaborationSnapshots {
 
   apply(patch: Partial<CollaborationTransportSnapshot>) {
     const nextSync: CollaborationSyncSnapshot = {
-      recoveryConflict: patch.recoveryConflict ?? this.sync.recoveryConflict,
+      recoveryConflict: "recoveryConflict" in patch ? patch.recoveryConflict : this.sync.recoveryConflict,
       durableAnchor: "durableAnchor" in patch ? patch.durableAnchor : this.sync.durableAnchor,
       state: patch.state ?? this.sync.state,
       level: patch.level !== undefined ? patch.level : this.sync.level,

@@ -273,6 +273,9 @@ export const spectraStreamEventSchema = z.discriminatedUnion("type", [
       work: z.string().optional(),
       /** Why, in a few words, shown on hover ("Codex stopped responding"). */
       detail: z.string().max(200).optional(),
+      /** Lines a write added and removed. */
+      added: z.number().optional(),
+      removed: z.number().optional(),
     })
     .strict(),
   z
@@ -353,6 +356,21 @@ export const spectraStreamEventSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z
+    // A visual or program while it is written. Live only, never in the durable log.
+    .object({
+      type: z.literal("visual_draft"),
+      runId: z.string(),
+      id: z.string(),
+      withdrawn: z.literal(true).optional(),
+      kind: z.enum(["widget", "code"]).optional(),
+      title: z.string().optional(),
+      workId: z.string().optional(),
+      path: z.string().optional(),
+      from: z.number().optional(),
+      text: z.string().optional(),
+    })
+    .strict(),
+  z
     .object({ type: z.literal("compacted"), runId: z.string() })
     .strict(),
   z
@@ -360,7 +378,7 @@ export const spectraStreamEventSchema = z.discriminatedUnion("type", [
     .object({ type: z.literal("steer_queued"), runId: z.string(), threadId: z.string().optional() })
     .strict(),
   z
-    .object({ type: z.literal("thread_title"), runId: z.string(), title: z.string() })
+    .object({ type: z.literal("thread_title"), runId: z.string(), title: z.string(), threadId: z.string().optional() })
     .strict(),
   z
     .object({

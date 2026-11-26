@@ -1,7 +1,10 @@
+"use client";
+
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
+import { usePress } from "./use-press";
 
 /**
  * Spectra's one action treatment, the same as the page bars' commands: words
@@ -68,7 +71,8 @@ export interface ButtonProps
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, type, ...props }, ref) => {
+  ({ className, variant, size, asChild = false, type, onClick, "aria-busy": ariaBusy, ...props }, ref) => {
+    const press = usePress(onClick);
     const Comp = asChild ? Slot : "button";
     return (
       <Comp
@@ -76,6 +80,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         type={asChild ? type : (type ?? "button")}
         {...props}
+        onClick={press.onClick}
+        aria-busy={ariaBusy ?? (press.busy || undefined)}
       />
     );
   },

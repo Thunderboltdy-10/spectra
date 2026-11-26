@@ -1,20 +1,17 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { storedFidelityMap } from "../../../../../../shared/fidelity-map-storage";
 import { ensureImportedNativePayload } from "@/features/spectra/lenses/native-payload-server";
-import { queueHumanNativeMaterialization, commitHumanCloudMaterialization, writableNativeReplica } from "@/lib/native-materialization-server";
+import { queueHumanNativeMaterialization, commitHumanCloudMaterialization, queueBehindFile, writableNativeReplica } from "@/lib/native-materialization-server";
 import { hydrateContentForWrite } from "@/lib/convex-server";
 import { reconcileNativeRevision } from "@/lib/native-reconciliation-server";
 import { NextResponse } from "next/server";
-import { comparePackageVerdicts as comparePackages } from "@/features/spectra/lenses/package-verdicts";
 import { z } from "zod";
-import { assertNativePreservationKept } from "@/features/spectra/lenses/preservation-proof";
+import { withUnwritten, writeDocx } from "@/features/spectra/lenses/docx-save";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
 import { checkpointArtifactDurableContent, convexMutation, convexQuery } from "@/lib/convex-server";
 import {
   DocxLensError,
   docxLens,
-  docxProjectionReadbackDigest,
-  docxReadbackDifference,
-  docxProjectionSemanticDigest,
   sha256Payload,
   type DocxWriteOptions,
   type DocxProjection,
@@ -78,6 +75,7 @@ type WorkTruth = {
     revision: string;
     state: string;
     payloadRef?: string;
+    contentHash?: string;
     mountId?: Id<"bridgeMounts">;
   }>;
   recentOperations?: RecentNativeOperation[];
@@ -206,27 +204,20 @@ async function materializeDocxArtifactAttempt(
     opened = externalOpened;
     update = docxProjectionFromContent(rebased.projection, opened.projection);
   }
-  const { projection, operations } = update;
-  const requestedDigest = await docxProjectionSemanticDigest(projection);
+  const { projection } = update;
   const regionIds = changedRegions(opened.projection, projection);
-  const output = operations.length
-    ? await docxLens.mutate(opened.preservedCarry, { kind: "ai-edit", operations }, nativeWriteOptions)
-    : payload;
+  const { output, next, comparison, unwritten } = await writeDocx({ payload, opened, ...update, options: nativeWriteOptions });
   const hash = await sha256Payload(output);
+  // An assistant's edit Word can't hold at all is refused, so it can try another way.
+  if (options?.prepareOnly && unwritten.length && hash === truth.hash)
+    throw new DocxLensError("DOCX_UNSUPPORTED_EDIT", unwritten[0]!.reason);
   if (hash === truth.hash) {
-    const readbackDigest = await docxProjectionReadbackDigest(
-      opened.projection,
-      projection,
-    );
-    if (readbackDigest !== requestedDigest)
-      throw new DocxLensError(
-        "DOCX_READBACK_MISMATCH",
-        `Word readback did not match the requested edit: ${await docxReadbackDifference(opened.projection, projection)}.`,
-      );
+    const readbackDigest = opened.projection.nativeBinding.semanticDigest;
     const unchanged = {
       state: "unchanged" as const,
       hash,
-      projectionContent: compactDocxProjectionForStorage(opened.projection),
+      unwritten,
+      projectionContent: compactDocxProjectionForStorage(withUnwritten(opened.projection, projection, unwritten)),
       receipt: {
         kind: "native-office-save" as const,
         format: "docx" as const,
@@ -237,7 +228,7 @@ async function materializeDocxArtifactAttempt(
         baseRevision: truth.revision,
         resultRevision: hash,
         targets: { regionIds: [], partNames: [] },
-        semantic: { resultDigest: requestedDigest, readbackDigest },
+        semantic: { resultDigest: readbackDigest, readbackDigest },
         preservedPartNames: [],
         state: "unchanged" as const,
       } satisfies NativeSaveReceipt,
@@ -254,28 +245,17 @@ async function materializeDocxArtifactAttempt(
           preservationEvidence: unchanged.receipt,
         },
       }, unchanged.projectionContent, hash);
-    return unchanged;
+    const queued = attempt === 0 ? await queueBehindFile(workId, workTruth.replicas, truth,
+      { content: unchanged.projectionContent, hash: readbackDigest, fidelityMap: storedFidelityMap(opened.fidelityMap) }) : null;
+    return queued?.state === "pending"
+      ? { ...unchanged, state: "pending" as const, requestId: queued.requestId, status: "Spectra is updating the Word file" }
+      : unchanged;
   }
-  const [next, comparison] = await Promise.all([
-    docxLens.open(output, "strict-native"),
-    comparePackages(payload, output),
-  ]);
   const nextProjection = bindDocxProjectionSource(
     next.projection,
     String(workId),
     hash,
   );
-  const readbackDigest = await docxProjectionReadbackDigest(
-    nextProjection,
-    projection,
-  );
-  if (readbackDigest !== requestedDigest)
-    throw new DocxLensError("DOCX_READBACK_MISMATCH",
-      `Word readback did not match the requested edit: ${await docxReadbackDifference(nextProjection, projection)}.`);
-  await assertNativePreservationKept({ entries: opened.fidelityMap.entries, parts: comparison.parts,
-    before: opened.preservedCarry.safePayload ?? payload, after: next.preservedCarry.safePayload ?? output,
-    intent: { format: "docx", projection: opened.projection, operations },
-  });
   const local = await writableNativeReplica(workId, workTruth.replicas);
   const changedPartNames = comparison.parts.filter((part) => part.verdict !== "identical").map((part) => `/${part.name}`);
   const nativeReceipt: NativeSaveReceipt = {
@@ -299,7 +279,9 @@ async function materializeDocxArtifactAttempt(
     state: local ? "pending" : "cloud_saved",
   };
   const stored = await uploadNativePayload(workId, output, hash, truth.nativeFormat);
-  const projectionContent = compactDocxProjectionForStorage(nextProjection);
+  // A prepared edit becomes the artifact's own content, which keeps what Word couldn't take.
+  const projectionContent = compactDocxProjectionForStorage(
+    options?.prepareOnly ? withUnwritten(nextProjection, projection, unwritten) : nextProjection);
   const cloudArgs: CloudMaterializationArgs = {
     workId, payloadRef: stored.payloadRef, contentHash: hash, baseRevision: truth.revision,
     projectionContent, projectionContentHash: nextProjection.nativeBinding.semanticDigest,
@@ -327,6 +309,7 @@ async function materializeDocxArtifactAttempt(
     return {
       state: "cloud_saved" as const,
       hash,
+      unwritten,
       projectionContent,
       receipt: nativeReceipt,
       status:
@@ -356,6 +339,7 @@ async function materializeDocxArtifactAttempt(
     state: queued.state,
     requestId: queued.requestId,
     hash,
+    unwritten,
     projectionContent: compactDocxProjectionForStorage(nextProjection),
     receipt: nativeReceipt,
     status: "Waiting to save locally",
@@ -508,7 +492,7 @@ function errorResponse(error: unknown) {
   );
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     const input = requestSchema.parse(await request.json());
     const workId = artifactId(input.artifactId);
@@ -522,20 +506,8 @@ export async function POST(request: Request) {
       ]);
       const savedContent = await hydrateContentForWrite(input.artifactId, artifact.content);
       const opened = await docxLens.open(cloud.payload, "strict-native");
-      const { projection, operations } = docxProjectionFromContent(savedContent, opened.projection);
-      const output = operations.length
-        ? await docxLens.mutate(opened.preservedCarry, { kind: "ai-edit", operations }, nativeWriteOptions)
-        : cloud.payload;
-      const [reopened, comparison] = await Promise.all([
-        docxLens.open(output, "strict-native"),
-        comparePackages(cloud.payload, output),
-      ]);
-      if (await docxProjectionReadbackDigest(reopened.projection, projection) !== await docxProjectionSemanticDigest(projection))
-        throw new DocxLensError("DOCX_READBACK_MISMATCH", "The downloaded Word copy did not match the saved document.");
-      await assertNativePreservationKept({ entries: opened.fidelityMap.entries, parts: comparison.parts,
-        before: opened.preservedCarry.safePayload ?? cloud.payload, after: reopened.preservedCarry.safePayload ?? output,
-        intent: { format: "docx", projection: opened.projection, operations },
-      });
+      const { output } = await writeDocx({ payload: cloud.payload, opened,
+        ...docxProjectionFromContent(savedContent, opened.projection), options: nativeWriteOptions });
       const fileName = `${(artifact.title || "Spectra document").replace(/\.docx$/i, "").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")}.docx`;
       return new NextResponse(Buffer.from(output), { headers: {
         "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -674,33 +646,19 @@ export async function POST(request: Request) {
       const spectraChanged = new Set(mergedResult.spectraChanged);
       const conflictRegionIds = conflictIds(mergedResult.conflicts);
       const resolved = mergeDocxProjections(baseOpened.projection, current, externalOpened.projection, input.resolution, true);
-      const output = await docxLens.materialize({
+      const { output, next, comparison } = await writeDocx({
+        payload: local.payload,
+        opened: externalOpened,
         projection: resolved.projection,
-        carry: externalOpened.preservedCarry,
+        operations: docxOperationsBetween(externalOpened.projection, resolved.projection),
         options: nativeWriteOptions,
       });
       const hash = await sha256Payload(output);
-      const [next, comparison] = await Promise.all([
-        docxLens.open(output, "strict-native"),
-        comparePackages(local.payload, output),
-      ]);
       const nextProjection = bindDocxProjectionSource(
         next.projection,
         String(workId),
         hash,
       );
-      const requestedDigest = await docxProjectionSemanticDigest(resolved.projection);
-      const readbackDigest = await docxProjectionReadbackDigest(
-        nextProjection,
-        resolved.projection,
-      );
-      if (readbackDigest !== requestedDigest)
-        throw new DocxLensError("DOCX_READBACK_MISMATCH",
-          `Word readback did not match the requested edit: ${await docxReadbackDifference(nextProjection, resolved.projection)}.`);
-      await assertNativePreservationKept({ entries: externalOpened.fidelityMap.entries, parts: comparison.parts,
-        before: externalOpened.preservedCarry.safePayload ?? local.payload, after: next.preservedCarry.safePayload ?? output,
-        intent: { format: "docx", projection: externalOpened.projection, operations: docxOperationsBetween(externalOpened.projection, resolved.projection) },
-      });
       const stored = await uploadNativePayload(workId, output, hash, local.truth.nativeFormat);
       const queued = await queueHumanNativeMaterialization({
         workId,
@@ -760,3 +718,5 @@ export async function POST(request: Request) {
     return errorResponse(error);
   }
 }
+
+export const POST = withStagedBody(handlePost);

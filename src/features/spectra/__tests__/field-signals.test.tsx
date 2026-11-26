@@ -389,6 +389,5 @@ describe("DS-4 brand violet contrast", () => {
     expect(appCss).not.toContain("color: #1b1917");
     expect(appCss).not.toContain("background-color: #fbfaf9");
     expect(appCss).toContain("color: var(--text-primary)");
-    expect(appCss).toContain("background-color: var(--bg-elevated)");
   });
 });

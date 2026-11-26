@@ -84,7 +84,7 @@ export function nodeIdentity(node: TreeNode, open = false): NodeIdentity {
     | ArtifactCardView["blueprintKey"]
     | undefined;
   // A work not read yet (a file the Bridge just brought in) is still named by its file name.
-  const meta = key && workTypeMeta[key] ? presentWork(key, node.name) : node.kind === "work" ? presentWork("resource", node.name) : undefined;
+  const meta = key && workTypeMeta[key] ? presentWork(key, node.name, node.source?.nativeFormat) : node.kind === "work" ? presentWork("resource", node.name) : undefined;
   return meta ?? { ...FOLDER, icon: Folder, label: "Artifact" };
 }
 

@@ -38,7 +38,7 @@ const PANES: Record<StudioPaneKind, { label: string; title: string; icon: IconNa
   about: { label: "About", title: "About this artifact", icon: "info" },
   comments: { label: "Comments", title: "Comments", icon: "reply" },
   threads: { label: "Threads", title: "Threads about this artifact", icon: "conversations" },
-  references: { label: "References", title: "References", icon: "link" },
+  references: { label: "Embeds", title: "Embeds and links", icon: "link" },
   history: { label: "History", title: "Version history", icon: "activity" },
 };
 

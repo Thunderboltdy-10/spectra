@@ -1,5 +1,6 @@
 "use client";
 
+import { DesktopDownloads } from "@/features/spectra/desktop/desktop-downloads";
 import { ImageViewerHost } from "@/features/spectra/files/image-viewer-host";
 import { Toaster } from "sonner";
 import { CookieConsentManager } from "@/components/cookie-consent-manager";
@@ -56,6 +57,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <CookieConsentManager />
         <QuietReturnFocus />
         <ImageViewerHost />
+        <DesktopDownloads />
         <Toaster
           theme="system"
           position="bottom-right"

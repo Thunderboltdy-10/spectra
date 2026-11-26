@@ -281,6 +281,9 @@ export type ArtifactCollaborationTransport = {
   /** Reads the current canonical room with its exact anchor, without applying
    * it to the (possibly quarantined) local document. */
   readRecoveryCurrent?(signal?: AbortSignal): Promise<RecoveryCurrent>;
+  /** Takes the room's version in and sends the draft on from it. False when
+   * that room is not the one the draft came from. */
+  settleConflict?(current: RecoveryCurrent): boolean;
   retry(): Promise<void>;
   disconnect(): void;
   destroy(): void;
@@ -319,6 +322,8 @@ export type ArtifactCollaborationTransport = {
     receipt: AdmittedUpdateReceipt,
     confirmationId: string,
   ): Promise<void>;
+  /** Ask the gateway for what the server saved into this room (a file taken in). */
+  refreshRoom?(): void;
   flush(): Promise<void>;
 };
 

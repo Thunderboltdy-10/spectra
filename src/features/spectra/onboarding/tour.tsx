@@ -8,7 +8,7 @@ import { spectraBus } from "../events";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { HOME_PATH } from "../chat/home-routes";
-import { TOUR_STEPS, type TourPerson } from "./tour-steps";
+import { TOUR_STEPS, type TourPerson, type TourStep } from "./tour-steps";
 import { TourLayer } from "./tour-layer";
 import { TourAskControl } from "./tour-asks";
 import { useTourStore } from "./tour-store";
@@ -72,13 +72,15 @@ export function TourMount() {
 
   const step = index === null ? null : TOUR_STEPS[index];
   // Only a step change moves the student; wandering off mid-step is theirs to do.
-  const goTo = useEffectEvent((path: string) => {
-    if (pathname !== path) router.push(path);
+  const goTo = useEffectEvent((path: string, section?: TourStep["section"]) => {
+    if (pathname !== path) router.push(section && section !== "overview" ? `${path}?tab=${section}` : path);
+    else if (section) spectraBus.emit("devices.section", { section });
   });
   const stepPath = step?.path;
+  const stepSection = step?.section;
   useEffect(() => {
-    if (stepPath) goTo(stepPath);
-  }, [index, stepPath]);
+    if (stepPath) goTo(stepPath, stepSection);
+  }, [index, stepPath, stepSection]);
 
   const end = useCallback(() => {
     endedThisVisit = true;

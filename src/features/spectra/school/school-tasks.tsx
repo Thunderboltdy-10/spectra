@@ -13,7 +13,8 @@ import { restoreSpectraPastTasks } from "../data/api";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { isKeptRecordId, keepPastTasks, keptTasksMissingFrom, readKeptTasks, type KeptTask } from "./past-task-shelf";
 import { groupCurrentTasks, groupPastTasks, hasSchoolTaskSnapshot, taskMatches, type SchoolPreferences, type SchoolSyncStatus } from "./school-model";
-import { TaskGroup, TaskTicket, TicketsSkeleton } from "./school-tickets";
+import { TicketsSkeleton } from "./school-skeletons";
+import { TaskGroup, TaskTicket } from "./school-tickets";
 import { inkStyle, useClassBook } from "./use-class-book";
 
 /*

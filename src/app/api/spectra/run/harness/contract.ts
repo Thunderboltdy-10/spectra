@@ -104,10 +104,14 @@ export type AttachmentInput = {
   size?: number;
   handling?: "pdf" | "text" | "docx" | "xlsx" | "pptx" | "image";
   data?: string;
+  /** A page of a PDF as a picture: the id of that PDF. */
+  pageOf?: string;
 };
 
 export type PreparedAttachment = {
   id?: string;
+  /** A page of a PDF as a picture: the id of that PDF. */
+  pageOf?: string;
   name: string;
   mimeType: string;
   size: number;

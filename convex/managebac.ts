@@ -28,10 +28,10 @@ import {
   defaultArtifactSchemaVersion,
 } from "./spectraShared";
 import { upsertSourceCalendarItem } from "./calendarShared";
-import { managebacPlainText as plainText, managebacText as text } from "../shared/planner-provider-refresh";
+import { managebacPlainText as plainText, managebacPortalOrigin, managebacText as text } from "../shared/planner-provider-refresh";
 import { classIdentity } from "../shared/class-identity";
 import {
-  addProviderWork, applyPlannerProviderUpdate, inlinePlannerProjections, recordProviderConflict, scheduleProviderFanout,
+  addProviderWork, applyPlannerProviderUpdate, inlinePlannerProjections, scheduleProviderFanout, settleOpenConflicts,
   settleProviderWork, syncRunOutcome, PROVIDER_INLINE_PLANNERS,
 } from "./managebacProjectionJobs";
 import { vSchoolSyncKind } from "./schoolSyncSchema";
@@ -3951,6 +3951,21 @@ async function projectionsForRecord(
   return { rows: [...(planners ?? []), ...others.flat()], fanout: planners === null };
 }
 
+/** Whether a school task's day is over. */
+function taskIsPast(source: Doc<"externalRecords">, now = Date.now()) {
+  const due = record(source.normalized).dueAt;
+  const at = typeof due === "number" ? due : typeof due === "string" ? Date.parse(due) : NaN;
+  return Number.isFinite(at) && at < now - DAY_MS;
+}
+
+async function hasPlanner(ctx: MutationCtx, accountId: Id<"accounts">, recordId: Id<"externalRecords">) {
+  const rows = await ctx.db
+    .query("externalProjections")
+    .withIndex("by_account_record", (q) => q.eq("accountId", accountId).eq("recordId", recordId))
+    .take(8);
+  return rows.some((row) => row.projectionType === "planner_task");
+}
+
 async function projectRecord(
   ctx: MutationCtx,
   integration: Doc<"schoolIntegrations">,
@@ -3964,12 +3979,10 @@ async function projectRecord(
     return { projected: false, created: false };
   }
   if (["assignment", "deadline", "assessment"].includes(source.recordType)) {
-    const result = await ensurePlannerProjection(
-      ctx,
-      integration,
-      syncRun.accountId,
-      source,
-    );
+    // A task already gone by needs no plan of its own: School shows it, and opening it makes one (school.ensureTaskWork).
+    const result = taskIsPast(source) && !(await hasPlanner(ctx, syncRun.accountId, source._id))
+      ? { created: false }
+      : await ensurePlannerProjection(ctx, integration, syncRun.accountId, source);
     const calendar = await ensureTimetableProjection(
       ctx,
       integration,
@@ -4417,6 +4430,10 @@ export const commitNormalizedPage = mutation({
     const runTrigger = triggerOfRun(syncRun);
     const restoring = syncPass(syncRun)?.targets?.window;
     const taskRoute = isTaskRecordType(capability.recordType);
+    if (taskRoute && !integration.portalOrigin) {
+      const portalOrigin = args.records.map((item) => managebacPortalOrigin(record(item.normalized).description)).find(Boolean);
+      if (portalOrigin) await ctx.db.patch(integration._id, { portalOrigin });
+    }
     const seenKeys: Array<{ sourceIdentityKey: string; providerRecordKey: string }> = [];
     for (const input of args.records) {
       const mappedAccountId =
@@ -4548,7 +4565,6 @@ export const commitNormalizedPage = mutation({
         restoring ? now + PAST_TASK_KEEP_MS : 0,
         existing?.expiresAt !== undefined && existing.expiresAt < TASK_KEPT_INDEFINITELY ? existing.expiresAt : 0,
       );
-      const conflictsBefore = counts.conflicts;
       let source: Doc<"externalRecords">;
       if (existing?.sourceHash === input.sourceHash && !existing.tombstone) {
         counts.unchanged += 1;
@@ -4618,40 +4634,28 @@ export const commitNormalizedPage = mutation({
               )
               .unique()
           : null;
-        const sourceChangedUnderOverlay =
-          Boolean(overlays) && overlays!.sourceHashAtEdit !== input.sourceHash;
-        const conflicted = sourceChangedUnderOverlay ? projections : [];
-        if (!sourceChangedUnderOverlay) {
-          for (const projection of projections) {
-            if (projection.projectionType === "planner_task") {
-              const outcome = await applyPlannerProviderUpdate(ctx, projection, source, {
-                mode: "refresh", syncRunId: syncRun._id, importerAccountId: actor.accountId,
-                previousSourceHash: existing.sourceHash, previousNormalized,
-              });
-              if (outcome === "conflict") conflicted.push(projection);
-              continue;
-            }
-            if (!await safelyRefreshProjection(ctx, projection, existing.sourceHash, source)) {
-              conflicted.push(projection);
-              continue;
-            }
-            await ctx.db.patch(projection._id, {
-              sourceHash: input.sourceHash,
-              state: "active",
-              updatedAt: now,
-            });
-          }
-          if (current.fanout)
-            await scheduleProviderFanout(ctx, {
-              recordId: existing._id, expectedSourceHash: source.sourceHash, mode: "refresh",
-              syncRunId: syncRun._id, importerAccountId: actor.accountId,
+        // ManageBac's copy always goes in; what the student added of their own
+        // is kept beside it, and they are shown what changed.
+        for (const projection of projections) {
+          if (projection.projectionType === "planner_task") {
+            await applyPlannerProviderUpdate(ctx, projection, source, {
+              mode: "refresh", syncRunId: syncRun._id, importerAccountId: actor.accountId,
               previousSourceHash: existing.sourceHash, previousNormalized,
             });
+            continue;
+          }
+          // One whose event is gone or someone else's is not this source's to write.
+          if (await safelyRefreshProjection(ctx, projection, existing.sourceHash, source, true))
+            await ctx.db.patch(projection._id, { sourceHash: input.sourceHash, state: "active", updatedAt: now });
         }
-        if (conflicted.length) {
-          await recordProviderConflict(ctx, syncRun, source, conflicted, previousNormalized, overlays ?? undefined);
-          counts.conflicts += 1;
-        }
+        if (current.fanout)
+          await scheduleProviderFanout(ctx, {
+            recordId: existing._id, expectedSourceHash: source.sourceHash, mode: "refresh",
+            syncRunId: syncRun._id, importerAccountId: actor.accountId,
+            previousSourceHash: existing.sourceHash, previousNormalized,
+          });
+        if (overlays && overlays.sourceHashAtEdit !== input.sourceHash)
+          await ctx.db.patch(overlays._id, { sourceHashAtEdit: input.sourceHash });
       } else {
         const id = await ctx.db.insert("externalRecords", {
           integrationId: integration._id,
@@ -4687,8 +4691,8 @@ export const commitNormalizedPage = mutation({
       if (expired) continue;
       const projection = await projectRecord(ctx, integration, syncRun, source);
       if (projection.projected) counts.projected += projection.created ? 1 : 0;
-      // Fully handled at this hash for this student, with no conflict left open.
-      if (related && !restoring && source.sourceState === "available" && !source.tombstone && counts.conflicts === conflictsBefore)
+      // Fully handled at this hash for this student.
+      if (related && !restoring && source.sourceState === "available" && !source.tombstone)
         await settleExternalRecord(ctx.db, source, syncRun.accountId, now);
     }
     const capabilityRun = (
@@ -5308,8 +5312,9 @@ async function reconcileSyncPass(
   }
   // Staged provider effects keep the run pending; the last one to drain
   // records the final status from the then-current errors and conflicts.
+  await settleOpenConflicts(ctx, syncRun, state.importerAccountId);
   const latestRun = (await ctx.db.get(syncRun._id))!;
-  const outcome = await syncRunOutcome(ctx, latestRun);
+  const outcome = syncRunOutcome(latestRun);
   const pendingProjections = (latestRun.projectionWorkRemaining ?? 0) > 0;
   const status = pendingProjections ? ("running" as const) : outcome.status;
   const counts = {
@@ -5319,8 +5324,7 @@ async function reconcileSyncPass(
   };
   await ctx.db.patch(syncRun._id, {
     status,
-    stage: pendingProjections ? "applying_projections"
-      : status === "awaiting_review" ? "review_conflicts" : "complete",
+    stage: pendingProjections ? "applying_projections" : "complete",
     projectionIngestionComplete: true,
     cursorState: undefined,
     counts,
@@ -5408,28 +5412,15 @@ async function removeUnseenSource(
       updatedAt: now,
     });
   }
+  // What ManageBac withdrew leaves the calendars it was put on, with its day.
+  const onCalendars = await ctx.db.query("calendarItems").withIndex("by_source_record", (q) => q.eq("sourceRecordId", source._id)).take(200);
+  for (const item of onCalendars)
+    if (item.sourceLocked && item.status === "active" && projections.some((projection) => projection.accountId === item.ownerAccountId))
+      await ctx.db.patch(item._id, { status: "removed", sourceCapabilityState: "stale", revision: item.revision + 1, updatedAt: now });
   if (current.fanout)
     await scheduleProviderFanout(ctx, {
       recordId: source._id, expectedSourceHash: removed.sourceHash, mode: "removed",
       syncRunId: syncRun._id, importerAccountId,
-    });
-  if (projections.length || current.fanout)
-    await ctx.db.insert("externalSyncConflicts", {
-      syncRunId: syncRun._id,
-      integrationId: integration._id,
-      schoolId: integration.schoolId,
-      accountId: syncRun.accountId,
-      recordId: source._id,
-      projectionType: projections[0]?.projectionType ?? "planner_task",
-      projectionId: projections[0]?.projectionId,
-      kind: "source_removed",
-      oldSource: source.normalized,
-      newSource: null,
-      affectedLinks: projections.map((item) => item.projectionId),
-      suggestedActions: ["detach", "archive_projection"],
-      status: "open",
-      createdAt: now,
-      updatedAt: now,
     });
   return true;
 }
@@ -7286,6 +7277,7 @@ export const materializeClassWorkspaces = mutation({
         );
       for (const relatedRecord of related) {
         if (["assignment", "deadline", "assessment"].includes(relatedRecord.recordType)) {
+          if (taskIsPast(relatedRecord) && !(await hasPlanner(ctx, actor.accountId, relatedRecord._id))) continue;
           const task = await ensurePlannerProjection(
             ctx,
             integration,

@@ -1,9 +1,11 @@
 "use client";
 
+import { SuggestInput, timeZoneSuggestions } from "@/components/ui/suggest-input";
+import { LedgerSkeleton } from "@/components/ui/page-skeletons";
 import { TimeField } from "@/components/ui/when-fields";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, CircleHelp, Clock3, Code2, FileClock, LoaderCircle, Play, RotateCcw, Save, Settings2, ShieldCheck, UserCheck, AlertCircle, AlertTriangle, CalendarDays, CheckCircle2, ChevronRight, ExternalLink, FileText, Link2, LockKeyhole, Plus, RefreshCw, School, X, Fingerprint, ListChecks, TriangleAlert } from "@/components/icons/glyph-icons";
+import { BookOpen, CircleHelp, Clock3, Code2, FileClock, LoaderCircle, Play, RotateCcw, Save, Settings2, ShieldCheck, UserCheck, AlertTriangle, CalendarDays, ChevronRight, ExternalLink, FileText, Link2, LockKeyhole, Plus, RefreshCw, School, X, Fingerprint, ListChecks } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -20,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { IconButton } from "@/components/ui/icon-button";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
-import { EmptyState as PageEmptyState, LoadingRows } from "@/components/ui/page-state";
+import { EmptyState as PageEmptyState } from "@/components/ui/page-state";
 import { PanelTabs, SidePanel, type PanelTab } from "@/components/ui/side-panel";
 import { ClassShelfEditor } from "../components/class-shelf-editor";
 import { fetchMyClassCandidates } from "../components/class-shelf-picker";
@@ -29,22 +31,20 @@ import {
   disconnectSpectraManageBac,
   recheckSpectraManageBac,
   getSpectraManageBacOverview,
-  getSpectraManageBacComparison,
   importSpectraManageBacReference,
   replaceSpectraManageBacManifest,
-  resolveSpectraManageBacConflict,
   resolveSpectraManageBacIdentity,
   syncSpectraManageBac,
   upsertSpectraCalendarPeriodMap,
   removeSpectraCalendarPeriodMap,
   type SpectraManageBacCapability,
-  type SpectraManageBacConflict,
   type SpectraManageBacIntegration,
   type SpectraManageBacOverview,
   type SpectraManageBacRecord,
   type SpectraManageBacSyncRun,
-  type SpectraManageBacComparison,
 } from "@/features/spectra/data/api";
+
+const ZONES = timeZoneSuggestions();
 
 type Tab =
   | "overview"
@@ -53,7 +53,6 @@ type Tab =
   | "periods"
   | "tasks"
   | "history"
-  | "conflicts"
   | "provenance";
 
 const tabs = [
@@ -63,7 +62,6 @@ const tabs = [
   { id: "periods", label: "Period map", icon: "clock" },
   { id: "tasks", label: "Tasks", icon: "checklist" },
   { id: "history", label: "Sync history", icon: "versions" },
-  { id: "conflicts", label: "Conflicts", icon: "problem" },
   { id: "provenance", label: "Provenance", icon: "identity" },
 ] satisfies Array<PanelTab & { id: Tab }>;
 
@@ -595,7 +593,7 @@ export function PeriodMapPanel({
           <div className="text-micro font-medium text-[var(--text-secondary)]">Start<TimeField label="Start" stepMinutes={5} className="mt-1 w-full" value={draft.start} onChange={(time) => setDraft((current) => ({ ...current, start: time }))} /></div>
           <div className="text-micro font-medium text-[var(--text-secondary)]">End<TimeField label="End" stepMinutes={5} className="mt-1 w-full" from={draft.start} value={draft.end} onChange={(time) => setDraft((current) => ({ ...current, end: time }))} /></div>
         </div>
-        <label className="mt-3 block text-micro font-medium text-[var(--text-secondary)]">IANA timezone<input required value={draft.timezone} onChange={(event) => setDraft((current) => ({ ...current, timezone: event.target.value }))} className="mt-1 h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-primary)] px-2.5 text-micro" placeholder="Europe/Madrid" /></label>
+        <label className="mt-3 block text-micro font-medium text-[var(--text-secondary)]">Time zone<SuggestInput required aria-label="Time zone" options={ZONES} value={draft.timezone} onChange={(timezone) => setDraft((current) => ({ ...current, timezone }))} className="mt-1 h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-primary)] px-2.5 text-micro" placeholder="Europe/Madrid" /></label>
         <fieldset className="mt-3"><legend className="text-micro font-medium text-[var(--text-secondary)]">Weekdays</legend><div className="mt-1.5 flex flex-wrap gap-1">{weekdays.map((label, value) => <button key={label} type="button" aria-pressed={draft.weekdays.includes(value)} onClick={() => setDraft((current) => ({ ...current, weekdays: current.weekdays.includes(value) ? current.weekdays.filter((day) => day !== value) : [...current.weekdays, value].sort() }))} className={cn("h-7 rounded-md border px-2 text-micro font-semibold", draft.weekdays.includes(value) ? "border-[var(--accent-mint)] bg-[color-mix(in_oklab,var(--accent-mint)_8%,var(--bg-primary))] text-[var(--accent-mint)]" : "border-[var(--border-default)] text-[var(--text-tertiary)]")}>{label}</button>)}</div></fieldset>
         <button type="submit" disabled={Boolean(busy)} className="mt-4 inline-flex h-9 w-full max-w-60 items-center justify-center gap-2 rounded-md bg-[var(--accent-mint)] text-micro font-semibold text-white disabled:opacity-45"><Save size={13} />Verify period</button>
         <p className="mt-3 text-micro leading-5 text-[var(--text-tertiary)]">The next period follows the previous one. Adjust the times for breaks.</p>
@@ -613,11 +611,10 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
   const [busy, setBusy] = useState("");
   const busyRef = useRef(false);
   const [tab, setTab] = useState<Tab>("overview");
-  // School links straight to what needs a decision (?tab=conflicts).
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const asked = embedded ? params.get("section") : params.get("tab");
-    if (asked === "conflicts" || (!embedded && asked === "history")) setTab(asked);
+    if (!embedded && asked === "history") setTab(asked);
   }, [embedded]);
   const [detailsTab, setDetailsTab] = useState<"details" | "activity">(
     "details",
@@ -834,7 +831,7 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
       <Main className="min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
         <Body>
           <PageHeader title="ManageBac" level={embedded ? "nested" : "top"} />
-          <LoadingRows label="Loading ManageBac" count={6} />
+          <LedgerSkeleton label="Loading ManageBac" rows={6} className="mt-6 max-w-3xl" />
         </Body>
       </Main>
     );
@@ -879,7 +876,7 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
                 size="sm"
                 variant="primary"
                 disabled={Boolean(busy) || syncInProgress}
-                onClick={() => void runAction("identity", () => resolveSpectraManageBacIdentity())}
+                onClick={() => runAction("identity", () => resolveSpectraManageBacIdentity())}
               >
                 {busy === "identity" ? <Icon name="syncing" size={14} className="animate-spin" /> : <Fingerprint size={14} />}
                 Resolve my school identity
@@ -929,7 +926,7 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
                   <Button
                     variant="primary"
                     disabled={Boolean(busy)}
-                    onClick={() => void runAction("identity", () => resolveSpectraManageBacIdentity())}
+                    onClick={() => runAction("identity", () => resolveSpectraManageBacIdentity())}
                   >
                     {busy === "identity" || syncInProgress ? <Icon name="syncing" size={14} className="animate-spin" /> : <Fingerprint size={14} />}
                     Resolve my school identity
@@ -962,7 +959,6 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
                       <p className="mt-2 max-w-xl text-caption leading-5 text-[var(--text-secondary)]">{integrationConnectionMessage(integration)}</p>
                       <p className="mt-3 text-caption text-[var(--text-tertiary)]">
                         {data?.school?.name ?? "Your school"} · last synced {integration.lastSyncAt ? relative(integration.lastSyncAt) : "never"}
-                        {data?.conflicts.length ? ` · ${data.conflicts.length} to review` : ""}
                       </p>
                       <div className="-ml-2 mt-4 flex flex-wrap gap-1">
                         {integration.status === "blocked" ? (
@@ -983,12 +979,8 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
                             {busy === "recheck" ? "Checking…" : "Check the connection again"}
                           </Button>
                         ) : null}
-                        {embedded && data?.conflicts.length ? (
-                          <Button variant="ghost" size="sm" onClick={() => setTab("conflicts")}>Review {data.conflicts.length} {data.conflicts.length === 1 ? "change" : "changes"}</Button>
-                        ) : null}
                         {!embedded ? <>
                           <Button variant="ghost" size="sm" onClick={() => setTab("history")}>Sync history</Button>
-                          <Button variant="ghost" size="sm" onClick={() => setTab("conflicts")}>Review conflicts</Button>
                         </> : null}
                       </div>
                     </div>
@@ -1055,29 +1047,6 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
                 onRetry={() => void runAction("sync", () => syncSpectraManageBac())}
                 onResolveIdentity={() => void runAction("identity", () => resolveSpectraManageBacIdentity())}
               />
-            ) : tab === "conflicts" ? (
-              <>
-              {embedded ? (
-                <Button variant="ghost" size="sm" className="-ml-2 mb-3" onClick={() => setTab("overview")}>
-                  Back to ManageBac
-                </Button>
-              ) : null}
-              {data?.conflicts.length ? (
-                <ConflictList
-                  conflicts={data.conflicts}
-                  busy={busy}
-                  onResolve={(conflict, resolution) =>
-                    runAction(`conflict:${conflict._id}`, () => resolveSpectraManageBacConflict({ conflictId: conflict._id, resolution }))
-                  }
-                />
-              ) : (
-                <EmptyState
-                  icon={CheckCircle2}
-                  title="Nothing to review"
-                  detail="Safe updates from ManageBac apply on their own. Changes that would touch your own edits wait here first."
-                />
-              )}
-              </>
             ) : (
               <ProvenancePanel
                 records={records}
@@ -1145,11 +1114,6 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
               <DetailRow icon={Clock3} label="How often" value={integration ? `Every ${integration.syncPolicy.frequencyMinutes} minutes` : "Not set up"} />
               <DetailRow icon={School} label="New classes" value={integration ? "Come in on their own" : "After connecting"} good={Boolean(integration)} />
               <DetailRow icon={ListChecks} label="Tasks" value={integration ? "Come in on their own" : "After connecting"} good={Boolean(integration)} />
-              <DetailRow
-                icon={AlertCircle}
-                label="Conflicts"
-                value={integration ? (integration.syncPolicy.conflictMode === "ask_me" ? "Ask me" : "Review") : "After connecting"}
-              />
               {overview?.admin ? (
                 <Button variant="ghost" size="sm" className="-ml-2 mt-2" onClick={() => setSettingsOpen(true)}>
                   <Settings2 size={14} />
@@ -1167,7 +1131,6 @@ export function ManageBacIntegrationShell({ embedded = false }: { embedded?: boo
             </RightCard>
             <RightCard title="Quick actions">
               {!embedded ? <>
-                <QuickAction icon={AlertCircle} label="Review conflicts" onClick={() => setTab("conflicts")} />
                 <QuickAction icon={ShieldCheck} label="Review capabilities" onClick={() => setTab("provenance")} />
               </> : null}
               {integration?.referenceUrl ? (
@@ -1348,247 +1311,6 @@ function SyncTable({
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-/** What each kind of conflict is, said to the person deciding it. */
-const CONFLICT_KIND: Record<string, string> = {
-  customization_overlap: "Changed in ManageBac and in Spectra",
-  source_changed: "Changed in ManageBac",
-  changed_due_date: "Due date moved in ManageBac",
-  source_removed: "Removed from ManageBac",
-  duplicate_projection: "Shows up twice",
-  ambiguous_relation: "Not sure where this belongs",
-};
-
-/** What each choice does, so it is made knowing its consequence. */
-const RESOLUTION: Record<
-  "rebase" | "keep_overlay" | "detach" | "archive_projection",
-  { label: string; detail: string }
-> = {
-  rebase: {
-    label: "Use ManageBac's",
-    detail: "Takes ManageBac's version of what changed. Your notes and artifacts in Spectra stay.",
-  },
-  keep_overlay: {
-    label: "Keep mine",
-    detail: "Keeps your version of these fields. Later ManageBac changes to anything else still arrive.",
-  },
-  detach: {
-    label: "Stop syncing it",
-    detail: "Keeps it in Spectra as it is now, and ManageBac stops updating it.",
-  },
-  archive_projection: {
-    label: "Archive in Spectra",
-    detail: "Moves it out of the way in Spectra. Nothing is deleted.",
-  },
-};
-
-const FIELD_LABELS: Record<string, string> = {
-  title: "Title",
-  name: "Name",
-  dueAt: "Due date",
-  due_date: "Due date",
-  deadline: "Due date",
-  startAt: "Start",
-  endAt: "End",
-  description: "Description",
-  summary: "Summary",
-  body: "Description",
-  points: "Points",
-  maxPoints: "Points",
-  type: "Type",
-  status: "Status",
-  className: "Class",
-};
-
-function fieldValue(value: unknown, truncate = true) {
-  if (value === undefined || value === null || value === "") return "nothing";
-  if (typeof value === "number" && value > 1e12) return formatDate(value);
-  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value)) {
-    const at = Date.parse(value);
-    if (Number.isFinite(at)) return formatDate(at);
-  }
-  if (typeof value === "string") {
-    // ManageBac sends rich text as HTML; the reader compares the words.
-    const words = value.replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-    if (!words) return "nothing";
-    return truncate && words.length > 80 ? `${words.slice(0, 79)}…` : words;
-  }
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  return "a changed value";
-}
-
-/** The fields ManageBac changed, as before → after, leaving out bookkeeping. */
-export function changedFields(before: Record<string, unknown>, after: Record<string, unknown>) {
-  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-  return [...keys]
-    .filter((key) => key in FIELD_LABELS || !/(^_|id$|Id$|hash|Hash|At$|cursor|etag|version|raw)/.test(key))
-    .filter((key) => [before[key], after[key]].every((value) => value === null || typeof value !== "object"))
-    // Only what reads differently: the same words rewrapped in HTML are no change.
-    .filter((key) => fieldValue(before[key], false) !== fieldValue(after[key], false))
-    .slice(0, 6)
-    .map((key) => ({
-      key,
-      label:
-        FIELD_LABELS[key] ??
-        key
-          .replace(/([a-z])([A-Z])/g, "$1 $2")
-          .replace(/_/g, " ")
-          .replace(/^./, (first) => first.toUpperCase()),
-      before: fieldValue(before[key]),
-      after: fieldValue(after[key]),
-    }));
-}
-
-/** Full values are requested only when this one comparison is expanded. */
-function ConflictComparison({ conflict }: { conflict: SpectraManageBacConflict }) {
-  const [open, setOpen] = useState(false);
-  const [comparison, setComparison] = useState<SpectraManageBacComparison | null>(null);
-  const [failure, setFailure] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    setFailure("");
-    void getSpectraManageBacComparison(conflict._id)
-      .then(result => { if (active) setComparison(result); })
-      .catch(() => { if (active) setFailure("Couldn’t read the saved Spectra copy. Try again."); });
-    return () => { active = false; };
-  }, [open, conflict._id, attempt]);
-  const before = object(conflict.oldSource);
-  const after = object(conflict.newSource);
-  const local = comparison?.fields ?? {};
-  const keys = [...new Set([...Object.keys(FIELD_LABELS).filter(key => key in before || key in after || key in local)])];
-  return (
-    <details className="mt-2 text-micro" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-[var(--text-secondary)]">Compare full versions</summary>
-      {open ? (
-        <div className="mt-3 space-y-3">
-          {failure ? <p role="alert">{failure} <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Try again</button></p> : null}
-          {!comparison && !failure ? <p role="status">Reading the saved Spectra copy…</p> : null}
-          {comparison?.state === "private" ? <p>The local copy belongs to another person and is private. Only the source versions are shown.</p> : null}
-          {comparison?.state === "missing" ? <p>No saved Spectra copy is available to compare.</p> : null}
-          {comparison?.state === "unmaterialized" ? <p>This source has not been imported as editable artifact in Spectra.</p> : null}
-          {comparison?.savedAt ? <p className="text-[var(--text-tertiary)]">Spectra copy saved {formatDate(comparison.savedAt)}. Unsaved editor changes are not included.</p> : null}
-          {keys.map(key => (
-            <section key={key} aria-label={`${FIELD_LABELS[key]} comparison`}>
-              <strong>{FIELD_LABELS[key]}</strong>
-              <dl className="mt-1 space-y-2">
-                {[["ManageBac before", before[key]], ["ManageBac now", after[key]], ...(comparison?.state === "available" ? [["Saved in Spectra", local[key]]] : [])].map(([label, value]) => (
-                  <div key={String(label)}>
-                    <dt className="text-[var(--text-tertiary)]">{String(label)}</dt>
-                    <dd className="whitespace-pre-wrap break-words leading-5">{fieldValue(value, false)}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
-        </div>
-      ) : null}
-    </details>
-  );
-}
-
-export function ConflictList({
-  conflicts,
-  busy,
-  onResolve,
-}: {
-  conflicts: SpectraManageBacConflict[];
-  busy: string;
-  onResolve: (
-    conflict: SpectraManageBacConflict,
-    resolution: "rebase" | "keep_overlay" | "detach" | "archive_projection",
-  ) => void;
-}) {
-  const offered = (["rebase", "keep_overlay", "detach", "archive_projection"] as const).filter((action) =>
-    conflicts.some((conflict) => conflict.suggestedActions.includes(action)),
-  );
-  return (
-    <div className="space-y-2 px-1">
-      {offered.length ? (
-        <ul className="space-y-0.5 px-3 pb-2 text-micro leading-4 text-[var(--text-tertiary)]">
-          {offered.map((action) => (
-            <li key={action}>
-              <span className="text-[var(--text-secondary)]">{RESOLUTION[action].label}:</span> {RESOLUTION[action].detail}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {conflicts.map((conflict) => {
-        const oldSource = object(conflict.oldSource);
-        const nextSource = object(conflict.newSource);
-        const overlay = object(conflict.overlay);
-        const name = text(nextSource.title ?? nextSource.name ?? oldSource.title ?? oldSource.name, "This item");
-        const fields = conflict.kind === "source_removed" ? [] : changedFields(oldSource, nextSource);
-        const yours = Object.keys(overlay).filter((key) => FIELD_LABELS[key]);
-        // Every choice the conflict offers, ManageBac's first.
-        const actions = (["rebase", "keep_overlay", "detach", "archive_projection"] as const).filter((action) =>
-          conflict.suggestedActions.includes(action),
-        );
-        return (
-          <article key={conflict._id} className="rounded-xl px-3 py-3 transition-colors hover:bg-[var(--bg-secondary)]">
-            <LifeKey id={`conflict:${conflict._id}`} />
-            <div className="flex items-start gap-2.5">
-              <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-[color-mix(in_oklab,var(--accent-gold)_18%,var(--bg-elevated))] text-[var(--accent-gold)]">
-                <AlertCircle size={12} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <strong className="block text-micro font-medium">{name}</strong>
-                <span className="mt-0.5 block text-micro text-[var(--text-tertiary)]">
-                  {CONFLICT_KIND[conflict.kind] ?? conflict.kind.replaceAll("_", " ")}, {conflict.projectionType.replaceAll("_", " ")},{" "}
-                  {formatDate(conflict.createdAt)}
-                </span>
-                {fields.length ? (
-                  <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-micro leading-4">
-                    {fields.map((field) => (
-                      <div key={field.key} className="contents">
-                        <dt className="text-[var(--text-tertiary)]">{field.label}</dt>
-                        <dd className="min-w-0 text-[var(--text-secondary)]">
-                          <span className="line-through decoration-[var(--text-tertiary)]">{field.before}</span>
-                          {" → "}
-                          <span className="text-[var(--text-primary)]">{field.after}</span>
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                ) : (
-                  <p className="mt-1 text-micro leading-4 text-[var(--text-secondary)]">
-                    {conflict.kind === "source_removed"
-                      ? "ManageBac no longer has this. Spectra kept your copy until you decide."
-                      : text(overlay.reason, "ManageBac changed this while your version in Spectra was based on an older one.")}
-                  </p>
-                )}
-                {yours.length ? (
-                  <p className="mt-1.5 text-micro leading-4 text-[var(--text-secondary)]">
-                    You changed in Spectra: {yours.map((key) => FIELD_LABELS[key]!.toLowerCase()).join(", ")}.
-                  </p>
-                ) : null}
-                <ConflictComparison conflict={conflict} />
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {actions.map((action, index) => (
-                    <button
-                      key={action}
-                      type="button"
-                      disabled={Boolean(busy)}
-                      onClick={() => onResolve(conflict, action)}
-                      className={
-                        index === 0
-                          ? "h-7 rounded-md bg-[var(--text-primary)] px-2.5 text-micro text-[var(--bg-primary)] disabled:opacity-50"
-                          : "h-7 rounded-md border border-[var(--border-subtle)] px-2 text-micro hover:bg-[var(--bg-secondary)] disabled:opacity-50"
-                      }
-                    >
-                      {RESOLUTION[action].label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </article>
-        );
-      })}
     </div>
   );
 }
@@ -2129,11 +1851,9 @@ export function ManifestDialog({
               '{\n  "providerVersion": "tenant reference version",\n  "capabilities": [\n    {\n      "category": "Classes",\n      "name": "My classes",\n      "recordType": "class",\n      "path": "/verified/tenant/path",\n      "purpose": "Import the authenticated user’s current classes",\n      "scope": "personal",\n      "minimumRole": "student",\n      "pagination": "page",\n      "changeStrategy": "full_reconciliation",\n      "freshnessSlaMinutes": 120,\n      "contractVersion": "…",\n      "responseSchemaHash": "…",\n      "permissionState": "read_only",\n      "verificationStatus": "verified",\n      "routeSource": "tenant_reference",\n      "normalization": { "recordsPath": "…", "idPath": "…" }\n    }\n  ]\n}'
             }
           />
-          <div className="mt-3 flex items-start gap-2 rounded-lg bg-[color-mix(in_oklab,var(--accent-gold)_10%,var(--bg-elevated))] px-3 py-2.5 text-micro leading-4 text-[var(--accent-gold)]">
-            <TriangleAlert className="mt-0.5 shrink-0" size={13} />
-            Do not paste the API token, raw student responses, or copied payload
-            contents. The manifest contains contracts and mappings only.
-          </div>
+          <p className="mt-2 text-caption text-[var(--text-tertiary)]">
+            Contracts and mappings only: no API token, student responses or copied payloads.
+          </p>
         </div>
         <footer className="flex justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3">
           <button

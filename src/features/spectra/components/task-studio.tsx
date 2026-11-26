@@ -10,7 +10,6 @@ import { taskToIcs } from "../plan/projections";
 import type { WorkRegion } from "../anchors/locate";
 import { regionElement, useOpenAnchor, type AnchorLanding } from "../anchors/use-open-anchor";
 import { useStudioContract } from "./artifact-studio-shell";
-import { SpectraStoredText } from "./spectra-rich-content";
 import { ArtifactRichTextEditor } from "./artifact-studio";
 import type { TaskOptionsValue, TaskRecurrence, TaskReminder } from "./task/task-options";
 import { TaskEssentials, TaskMore } from "./task/task-properties";
@@ -18,7 +17,8 @@ import { TaskSteps, type TaskStep } from "./task/task-steps";
 import { dueSentence, taskInputs, taskInstant, taskZone } from "./task/task-time";
 import { TaskTarget, TaskWhen } from "./task/task-when";
 import { useReminderTime } from "./task/task-reminders";
-import { SchoolTaskNotice } from "../school/school-task-details";
+import { SchoolTaskChange } from "../school/school-change";
+import { SchoolBrief, SchoolTaskNotice } from "../school/school-task-details";
 
 export { dueDistance, taskInputs, taskInstant } from "./task/task-time";
 
@@ -187,6 +187,8 @@ export function TaskStudio({
             </div>
           </header>
 
+          {fromSchool && artifactId ? <SchoolTaskChange artifactId={artifactId} timeZone={timeZone} /> : null}
+
           <TaskEssentials
             when={
               <TaskWhen
@@ -211,7 +213,7 @@ export function TaskStudio({
           {fromSchool && task.description ? (
             <section className="task-brief" aria-label="What the school asked" data-anchor-region="task:description">
               <h3 className="task-brief-head">From your school</h3>
-              <SpectraStoredText value={task.description} className="task-brief-text" />
+              <SchoolBrief artifactId={artifactId} fallback={task.description} />
             </section>
           ) : null}
 

@@ -1,3 +1,4 @@
+import { embedShowProperties, parseEmbedShow } from "./embed-show";
 import { patchTouchesAiPermissions } from "../../../settings/schema/ai-permissions";
 import { normalizeAiPreferencePatch, preferenceLayerValuesSchema } from "../../../settings/schema/preferences";
 import { applicationCommandCategory } from "../../../../../../shared/ai-application-approval";
@@ -282,7 +283,7 @@ export const OPEN_IN_SPECTRA_DESTINATIONS = [
 export const DEVICES_TOOL_ACTIONS = [
   "status",
   "list_names",
-  "sync_path",
+  "bring_in",
   "pair",
   "add_folder",
   "add_files",
@@ -296,6 +297,7 @@ export const DEVICES_TOOL_ACTIONS = [
   "new_files",
   "link_folders",
   "unlink_folder",
+  "sync_now",
 ] as const;
 
 type DevicesAction = (typeof DEVICES_TOOL_ACTIONS)[number];
@@ -305,15 +307,19 @@ export type DevicesArgs = {
   deviceId?: string;
   paused?: boolean;
   path?: string;
+  query?: string;
+  paths?: string[];
+  folderId?: string;
   mountId?: string;
   twinMountId?: string;
   newFiles?: "on" | "off" | "follow";
+  artifactId?: string;
 };
 
 const DEVICES_LABELS: Record<DevicesAction, [string, string]> = {
   status: ["Checking your devices", "Checked your devices"],
   list_names: ["Looking through file names on your computer", "Looked through file names on your computer"],
-  sync_path: ["Asking to sync it from your computer", "Asked to sync it from your computer"],
+  bring_in: ["Asking on your computer to bring it in", "Asked on your computer to bring it in"],
   pair: ["Connecting this computer", "Started connecting this computer"],
   add_folder: ["Opening the folder picker", "Opened the folder picker"],
   add_files: ["Opening the file picker", "Opened the file picker"],
@@ -327,6 +333,7 @@ const DEVICES_LABELS: Record<DevicesAction, [string, string]> = {
   new_files: ["Changing how new files sync in the folder", "Changed how new files sync in the folder"],
   link_folders: ["Linking the two folders as one", "Linked the two folders as one"],
   unlink_folder: ["Unlinking the folder", "Unlinked the folder"],
+  sync_now: ["Syncing now", "Asked to sync now"],
 };
 
 /** Pairing and removing ask first (settings); reading is free; the rest are ordinary. */
@@ -344,13 +351,27 @@ export function devicesToolEffect(action: DevicesAction): ToolEffect {
 
 function parseDevicesArgs(raw: Record<string, unknown>): DevicesArgs {
   const action = oneOf(raw, "action", DEVICES_TOOL_ACTIONS);
+  if (action === "sync_now") {
+    const artifactId = optionalString(raw, "artifactId", 200);
+    return { action, ...(artifactId ? { artifactId } : {}) };
+  }
   const grantId = optionalString(raw, "grantId", 200);
   const deviceId = optionalString(raw, "deviceId", 200);
   if ((action === "retry_folder" || action === "pause_folder" || action === "remove_folder") && !grantId)
     throw new ToolInputError(`${action} needs grantId; read it with action status.`);
   if (action === "remove_device" && !deviceId) throw new ToolInputError("remove_device needs deviceId; read it with action status.");
   const path = optionalString(raw, "path", 1000);
-  if (action === "sync_path" && !path) throw new ToolInputError("sync_path needs path; read it with action list_names.");
+  if (action === "list_names") {
+    const query = optionalString(raw, "query", 200);
+    return { action, ...(query ? { query } : path ? { path } : {}) };
+  }
+  if (action === "bring_in") {
+    const paths = [...new Set([...(Array.isArray(raw.paths) ? raw.paths : []), path].filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim()))];
+    if (!paths.length) throw new ToolInputError("bring_in needs paths, as list_names gave them.");
+    if (paths.length > 20) throw new ToolInputError("bring_in takes 20 paths at most: bring in the folder instead.");
+    const folderId = optionalString(raw, "folderId", 200);
+    return { action, paths, ...(folderId ? { folderId } : {}) };
+  }
   const paused = action === "pause_folder" || action === "pause_syncing" ? raw.paused !== false : undefined;
   if (action === "new_files" || action === "link_folders" || action === "unlink_folder") {
     const mountId = optionalString(raw, "mountId", 200);
@@ -397,7 +418,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "change_settings",
       description:
-        "Change the user's Spectra settings. patch uses the real sections: appearance {theme: light|dark|system, density: comfortable|compact, editorTextScale, contrast, reducedMotion}, general {startPage, dateFormat, timeFormat, locale}, ai {researchDepth, islandWake: prism|edge, autoRouteSpecialists}, writing {smartCompletion, sensitivity}, notifications, privacy, accessibility. AI permissions are not settable here: only the user changes those, in Settings. The user approves each change unless they allowed settings changes.",
+        "Change the user's Spectra settings. patch uses the real sections: appearance {theme: light|dark|system, density: comfortable|compact, editorTextScale, contrast, reducedMotion}, general {startPage, dateFormat, timeFormat, locale}, ai {researchDepth, islandWake: prism (stays up)|icon (folds into an icon)|edge (hides), autoRouteSpecialists}, writing {autocorrect, autocorrectCapitals, autocorrectPunctuation, smartCompletion, sensitivity}, notifications, privacy, accessibility. AI permissions are not settable here: only the user changes those, in Settings. The user approves each change unless they allowed settings changes.",
       parameters: {
         type: "object",
         properties: { patch: { type: "object", additionalProperties: true } },
@@ -610,6 +631,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
         properties: {
           artifactId: { type: "string" },
           size: { type: "string", enum: ["compact", "expanded"], description: "expanded (the default) gives the artifact room to be used; compact is a small preview." },
+          ...embedShowProperties,
         },
         required: ["artifactId"],
         additionalProperties: false,
@@ -619,7 +641,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
       doneLabel: (args: { artifactId: string }) => `Placed ${titled(session, args.artifactId, "the artifact")} here`,
       parse: (raw) => {
         const size = raw.size === undefined ? undefined : oneOf(raw, "size", ["compact", "expanded"] as const);
-        return { artifactId: requireString(raw, "artifactId", 200), ...(size ? { size } : {}) };
+        return { artifactId: requireString(raw, "artifactId", 200), ...(size ? { size } : {}), ...parseEmbedShow(raw) };
       },
       command: (args) => ({ command: "show_work", args }),
     }),
@@ -927,7 +949,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "devices",
       description:
-        "The user's computers running Spectra for desktop, which syncs their files through Bridge. Files already synced are ordinary artifacts: find them with search and read them like any other. list_names {path}: read the names of files and folders on the computer the user has Bridge on, one level at a time, in Documents, Desktop, Downloads and OneDrive; start with no path. You only ever get names, never contents. When the user's request would be helped by something you can see there and it is not in Spectra yet, say what you found and ask whether to sync it; on yes, sync_path {path} opens a prompt on the computer and it comes in only if they agree there. You cannot run commands on the computer or delete its files, and trashing a synced artifact leaves its file alone. status: read each computer's state, folders (grantId, mountId), last sync and any problem, with deviceIds. pair: connect the computer the user has Spectra open on; Spectra offers the download if Spectra for desktop is missing, and in the app or a browser on the same computer it connects by itself. add_folder opens the folder picker on that computer. add_files opens its native picker for one or more individual files without syncing their parent folder; a file inside a synced folder comes in without changing the folder. retry_folder {grantId}, pause_folder {grantId, paused (false resumes)}, remove_folder {grantId} (files stay). pause_syncing {paused (false resumes)} for every folder. new_files {mountId, newFiles: on, off or follow}: whether files added to that folder later come into Spectra by themselves (off: they wait until picked with add_files; follow: the user's choice for all folders). link_folders {mountId, twinMountId}: the same folder synced from two computers (OneDrive, Dropbox, iCloud) becomes one in Spectra and duplicates go to the Trash; status names likely pairs. unlink_folder {mountId} stops treating them as one. show_logs opens the sync log on the computer. update installs a ready update of Spectra for desktop. remove_device {deviceId} unpairs a computer; its files stay. Actions on a computer run there through the user's open Spectra; pass deviceId to aim at one computer. pair, remove_folder, remove_device, new_files and link_folders ask first.",
+        "The user's computers running Spectra for desktop, which syncs their files through Bridge. Files already synced are ordinary artifacts: find them with search and read them like any other. list_names: see the names of files and folders on the computer, all of the user's own folders and drives: {query} finds them anywhere by words in the name, {path} lists one folder, and neither lists the places. Names only, never contents. bring_in {paths, folderId?} brings files or folders in, so you can read and use them: Spectra asks the user on their computer first, and you then get their ids. Folders and Office files stay in step with the computer; any other file (PDF, picture, text, code) comes in as a copy, and only when named: with a folder, name the ones inside it that matter in the same call. folderId also shows them in that folder or workspace of the Library. When something the user needs, names or mentions is not in Spectra, look on the computer before saying you can't find it; when what you find plainly is what they asked for, bring it in at once, since the computer asks them anyway; when it only might help, say what you found and offer. You cannot run commands on the computer or delete its files, and trashing a synced artifact leaves its file alone. status: read each computer's state, folders (grantId, mountId), last sync and any problem, with deviceIds. pair: connect the computer the user has Spectra open on; Spectra offers the download if Spectra for desktop is missing, and in the app or a browser on the same computer it connects by itself. add_folder opens the folder picker on that computer. add_files opens its native picker for one or more individual files without syncing their parent folder; a file inside a synced folder comes in without changing the folder. retry_folder {grantId}, pause_folder {grantId, paused (false resumes)}, remove_folder {grantId} (files stay). pause_syncing {paused (false resumes)} for every folder. new_files {mountId, newFiles: on, off or follow}: whether files added to that folder later come into Spectra by themselves (off: they wait until picked with add_files; follow: the user's choice for all folders). link_folders {mountId, twinMountId}: the same folder synced from two computers (OneDrive, Dropbox, iCloud) becomes one in Spectra and duplicates go to the Trash; status names likely pairs. unlink_folder {mountId} stops treating them as one. sync_now {artifactId} brings one synced file or OneNote page in step with the computer now, or everything that waits with no artifactId. show_logs opens the sync log on the computer. update installs a ready update of Spectra for desktop. remove_device {deviceId} unpairs a computer; its files stay. Actions on a computer run there through the user's open Spectra; pass deviceId to aim at one computer. pair, remove_folder, remove_device, new_files and link_folders ask first.",
       parameters: {
         type: "object",
         properties: {
@@ -935,10 +957,14 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           grantId: { type: "string" },
           deviceId: { type: "string" },
           paused: { type: "boolean" },
-          path: { type: "string", description: "list_names and sync_path: where on the computer, such as Documents/IB. Empty lists the places." },
+          path: { type: "string", description: "list_names: where on the computer, such as Documents/IB." },
+          query: { type: "string", description: "list_names: words from the name." },
+          paths: { type: "array", items: { type: "string" }, description: "bring_in: up to 20 paths as list_names gave them." },
+          folderId: { type: "string", description: "bring_in: a Library folder or workspace id." },
           mountId: { type: "string", description: "new_files, link_folders and unlink_folder: the folder, from status." },
           twinMountId: { type: "string", description: "link_folders: the same folder on the other computer, from status." },
           newFiles: { type: "string", enum: ["on", "off", "follow"] },
+          artifactId: { type: "string", description: "sync_now: the one file or page." },
         },
         required: ["action"],
         additionalProperties: false,
@@ -965,7 +991,9 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
         args.action === "status"
           ? { command: "read_devices", args: {} }
           : args.action === "list_names"
-            ? { command: "read_computer_names", args: { path: args.path ?? "" } }
+            ? { command: "read_computer_names", args: { path: args.path ?? "", ...(args.query ? { query: args.query } : {}) } }
+          : args.action === "bring_in"
+            ? { command: "bring_from_computer", args: { paths: args.paths, ...(args.folderId ? { folderId: args.folderId } : {}) } }
           : args.action === "pair"
             ? { command: "pair_device", args: {} }
             : args.action === "remove_device"
@@ -976,6 +1004,8 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
               ? { command: "change_folder_sync", args: { action: "link", mountId: args.mountId, twinMountId: args.twinMountId } }
             : args.action === "unlink_folder"
               ? { command: "change_folder_sync", args: { action: "unlink", mountId: args.mountId } }
+            : args.action === "sync_now"
+              ? { command: "change_folder_sync", args: { action: "sync_now", ...(args.artifactId ? { workId: args.artifactId } : {}) } }
               : { command: "control_device", args: controlDeviceArgs(args) },
     }),
   ];

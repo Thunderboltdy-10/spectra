@@ -21,30 +21,54 @@ const FOLDED: Record<string, string> = {
 function fold(value: string, mode: LocateMode) {
   const chars: string[] = [];
   const origin: number[] = [];
+  const ends: number[] = [];
   let inSpace = false;
   for (let index = 0; index < value.length; index++) {
-    const char = value[index]!;
+    let char = value[index]!;
+    const from = index;
     if (/\s/.test(char)) {
       if (!inSpace && chars.length) {
         chars.push(" ");
-        origin.push(index);
+        origin.push(from);
+        ends.push(index + 1);
       }
       inSpace = true;
       continue;
     }
-    if (mode === "prose" && /[*_~=`]/.test(char)) continue;
+    if (mode === "prose") {
+      // A blank to fill in ("____") is words, whether or not its marks are escaped.
+      const blank = /^(?:\\?_){3,}/.exec(value.slice(index, index + 400));
+      if (blank) {
+        inSpace = false;
+        for (const part of blank[0].match(/\\?_/g)!) {
+          chars.push("_");
+          origin.push(index);
+          index += part.length;
+          ends.push(index);
+        }
+        index -= 1;
+        continue;
+      }
+      if (char === "\\" && /[!-/:-@[-`{-~]/.test(value[index + 1] ?? "") && value[index + 1] !== "\\") {
+        index += 1;
+        char = value[index]!;
+      }
+      if (/[*_~=`]/.test(char)) continue;
+    }
     inSpace = false;
     const folded = mode === "prose" ? FOLDED[char] ?? char : char;
     for (const part of folded) {
       chars.push(part);
-      origin.push(index);
+      origin.push(from);
+      ends.push(index + 1);
     }
   }
   if (chars.at(-1) === " ") {
     chars.pop();
     origin.pop();
+    ends.pop();
   }
-  return { text: chars.join(""), origin };
+  return { text: chars.join(""), origin, ends };
 }
 
 function occurrences(haystack: string, needle: string) {
@@ -90,7 +114,7 @@ export function locateAll(haystack: string, needle: string, mode: LocateMode): T
   if (!wanted) return [];
   const folded = fold(haystack, mode);
   return occurrences(folded.text, wanted).map((start) => {
-    const range = { start: folded.origin[start]!, end: folded.origin[start + wanted.length - 1]! + 1 };
+    const range = { start: folded.origin[start]!, end: folded.ends[start + wanted.length - 1]! };
     return mode === "prose" ? wholeMarks(haystack, range) : range;
   });
 }

@@ -1,9 +1,11 @@
 import { storeArtifactContent } from "@/lib/convex-server";
-import { deviceStoreCall, reachableDeviceStore } from "@/lib/device-store";
+import { reachableDeviceStore } from "@/lib/device-store";
+import { bringFromComputer, readComputerNames } from "./computer-files";
 import { throwIfAborted } from "./abort";
 import { executeRegisteredCalendarMutation } from "./calendar-command";
 import { normalizeCalendarCommand } from "@/features/spectra/calendar/domain/command";
 import { normalizeApplicationCommand, parseApplicationCommand } from "./application-commands";
+import { resolveShown, type EmbedShow } from "../../../../../../shared/embed-sections";
 import { executeReferenceInsertion } from "./reference-command";
 import { executeEmbedCommand } from "./embed-command";
 import type { RestoreRequest } from "@/lib/artifact-restore-server";
@@ -199,7 +201,19 @@ export async function executeApplicationCommand(
     return { devices: describeDevicesForAi(overview, Date.now()) };
   }
   if (command === "read_computer_names") {
-    return await readComputerNames(typeof parsed.path === "string" ? parsed.path : "");
+    return await readComputerNames({ path: typeof parsed.path === "string" ? parsed.path : "", ...(typeof parsed.query === "string" ? { query: parsed.query } : {}) });
+  }
+  if (command === "bring_from_computer") {
+    return await bringFromComputer(
+      {
+        paths: (parsed.paths as string[]).map(String),
+        ...(typeof parsed.folderId === "string" ? { folderId: resolveLibraryDestinationId(parsed.folderId, currentLibraryNodeId) ?? undefined } : {}),
+      },
+      (path) => onUiEvent?.({
+        key: "devices_action",
+        payload: { action: "sync_path", actionId: `${executionId}:${operationId ?? "bring_in"}`, path, note: "Asking on your computer" },
+      }),
+    );
   }
   if (command === "control_device" || command === "pair_device") {
     // These run on the user's computer, through the Spectra page open there
@@ -233,6 +247,7 @@ export async function executeApplicationCommand(
   }
   if (command === "change_folder_sync") {
     const action = String(parsed.action);
+    if (action === "sync_now") return { ok: true, result: await applyMutation("bridge:syncNow", parsed.workId ? { workId: String(parsed.workId) } : {}) };
     const result = await applyMutation(
       action === "new_files" ? "syncPolicy:setFolderNewFiles" : action === "link" ? "bridgeSync:linkSameFolder" : "bridgeSync:unlinkSameFolder",
       parsed,
@@ -455,12 +470,19 @@ export async function executeApplicationCommand(
       actorClerkId, runId, executionId, operationId, artifactId, embedId: String(parsed.embedId), action,
       ...(typeof parsed.mode === "string" ? { mode: parsed.mode } : {}),
       ...(typeof parsed.versionId === "string" ? { versionId: parsed.versionId } : {}),
+      ...askedShow(parsed),
       signal, applyMutation,
     });
     onUiEvent?.({ key: "embed_changed", payload: { targetId: artifactId, embedId: String(parsed.embedId), action, note: EMBED_NOTES[action] ?? "Changed an embed" } });
     return result ?? { ok: true };
   }
   if (command === "show_work") {
+    const asked = askedShow(parsed);
+    if (asked.sections) {
+      const work = await query<{ actorClerkId: string; artifactId: string }, { blueprintKey: string; content?: unknown }>(
+        "spectraArtifacts:get", { actorClerkId, artifactId: String(parsed.artifactId) });
+      resolveShown(work.blueprintKey, work.content, asked);
+    }
     const result = await applyMutation<typeof parsed, { embedId?: string }>("artifactEmbeds:create", parsed);
     return { ok: true, embedId: result?.embedId };
   }
@@ -722,10 +744,10 @@ export async function executeApplicationCommand(
       actorClerkId, runId, executionId, operationId,
       hostWorkId: String(parsed.hostWorkId), targetWorkId: String(parsed.targetWorkId),
       label: typeof parsed.label === "string" ? parsed.label : undefined,
-      after: typeof parsed.after === "string" ? parsed.after : undefined, signal,
+      after: typeof parsed.after === "string" ? parsed.after : undefined, ...askedShow(parsed), signal,
     });
     onUiEvent?.({ key: "reference_insert", payload: {
-      ...result, note: "Live reference saved", phase: result.receipt.phase,
+      ...result, note: "Embedded", phase: result.receipt.phase,
     } });
     return result;
   }
@@ -770,32 +792,24 @@ export async function executeApplicationCommand(
  * retried operation replays its receipt instead of restoring twice.
  */
 /**
- * The names in the ordinary places on the person's computer: names and kinds,
- * one level, read-only. Bridge decides what is reachable.
+ * New work goes to the person's computer whenever Bridge answers, unless they
+ * chose the cloud. With the computer away nothing is made: nothing of theirs
+ * goes online because an app happened to be closed.
  */
-async function readComputerNames(path: string) {
-  const settings = await query<Record<string, never>, { accountId: string }>("deviceWorks:settings", {}).catch(() => null);
-  if (!settings) return { available: false, message: "Spectra can't tell whose computer this is right now." };
-  try {
-    return { available: true, ...(await deviceStoreCall<Record<string, unknown>>(settings.accountId, "computerNames", { path })) };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "";
-    if (/unknown request/i.test(message))
-      return { available: false, message: "This computer's Spectra for desktop needs updating before Spectra can see file names. Offer devices update." };
-    if (/DEVICE_STORE_UNAVAILABLE|connect|timed? ?out|socket|closed/i.test(message))
-      return { available: false, message: "Spectra for desktop isn't reachable on the user's computer right now. Suggest opening it, or devices pair if it was never set up." };
-    return { available: false, message: message || "That path couldn't be read." };
-  }
-}
-
-/** New work goes to the person's computer whenever Bridge answers, unless they chose the cloud. */
-async function deviceHomeForNewWork(blueprintKey: string) {
-  if (!DEVICE_WORK_TYPES.has(blueprintKey)) return undefined;
-  const settings = await query<Record<string, never>, { accountId: string; storage: string | null }>(
+async function deviceHomeForNewWork(blueprintKey: string): Promise<{ storeId?: string }> {
+  if (!DEVICE_WORK_TYPES.has(blueprintKey)) return {};
+  const settings = await query<Record<string, never>, { accountId: string; storage: string | null; hasDevice: boolean }>(
     "deviceWorks:settings", {},
   ).catch(() => null);
-  if (!settings || settings.storage === "cloud") return undefined;
-  return (await reachableDeviceStore(settings.accountId)) ?? undefined;
+  if (!settings || settings.storage === "cloud") return {};
+  const storeId = await reachableDeviceStore(settings.accountId);
+  if (storeId) return { storeId };
+  // Never put online by itself because the computer didn't answer.
+  throw new Error(
+    settings.hasDevice
+      ? "The user keeps artifacts on their computer and Spectra for desktop isn't reachable there, so nothing was made. Tell them to open Spectra for desktop on that computer and ask again, or to choose to keep artifacts online in Devices."
+      : "The user keeps artifacts on their computer but Spectra for desktop isn't set up yet, so nothing was made. Tell them to install Spectra for desktop from Devices and ask again, or to choose to keep artifacts online there.",
+  );
 }
 
 async function restoreVersion(input: {
@@ -1054,6 +1068,15 @@ const AGENT_RELEASE_NOTES: Record<string, string> = {
   suspend: "Suspended a release",
 };
 
+/** Which of a work's parts an embed was asked to show. */
+function askedShow(parsed: Record<string, unknown>): { show?: EmbedShow; sections?: string[] } {
+  const sections = Array.isArray(parsed.sections) ? parsed.sections.filter((entry): entry is string => typeof entry === "string") : [];
+  return {
+    ...(parsed.show === "one" || parsed.show === "all" ? { show: parsed.show } : {}),
+    ...(sections.length ? { sections } : {}),
+  };
+}
+
 const EMBED_NOTES: Record<string, string> = {
   resize: "Resized an embed",
   follow_live: "An embed now follows the live artifact",
@@ -1158,7 +1181,7 @@ export async function executeOperation(
     // Never write or finalize a default/empty shell as a completed create.
     assertCreateContentNotHollow(input.blueprintKey, input.content, "create");
     const summary = (input.summary ?? "").trim() || input.title;
-    const storageStoreId = await deviceHomeForNewWork(input.blueprintKey);
+    const { storeId: storageStoreId } = await deviceHomeForNewWork(input.blueprintKey);
     const pending = await mutate<unknown & object, { artifactId: string; nodeId?: string }>(
       "spectraArtifacts:createPending",
       {

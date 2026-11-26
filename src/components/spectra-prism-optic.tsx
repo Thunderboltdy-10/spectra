@@ -33,7 +33,7 @@ const MODE: Record<PrismOptics, PrismMode> = {
 /** Room around the body for its turn and its status dot. */
 const ROOM = 1.6;
 
-function reducedMotion() {
+export function reducedMotion() {
   const motion = document.documentElement.dataset.spectraMotion;
   return motion === "reduced" || motion === "none" || Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 }

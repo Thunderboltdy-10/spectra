@@ -1,5 +1,6 @@
 "use client";
 
+import { heightGuard, takesHeight } from "../embed/content-height";
 import { Loader2, RotateCw, ShieldCheck, AlertTriangle } from "@/components/icons/glyph-icons";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -26,6 +27,7 @@ export function SandboxedArtifactRuntime({
   compact,
   toolbar = true,
   chromeless = false,
+  fill = false,
   viewportHeight,
   className = "",
   onEvent,
@@ -45,6 +47,8 @@ export function SandboxedArtifactRuntime({
   toolbar?: boolean;
   /** No card of its own: it sits straight on the page (thread embeds). */
   chromeless?: boolean;
+  /** Takes the room its container gives it; the page inside scrolls by itself. */
+  fill?: boolean;
   viewportHeight?: number;
   className?: string;
   onEvent?: (event: SpectraSandboxFrameMessage) => void;
@@ -78,7 +82,7 @@ export function SandboxedArtifactRuntime({
   const [height, setHeight] = useState(viewportHeight ?? (compact ? 220 : 420));
   // The frame shares the page's colour scheme, so its transparent paper shows the page behind it.
   const [scheme, setScheme] = useState(() => readSpectraSandboxTheme().theme);
-  const growthRef = useRef({ last: 0, step: 0, repeats: 0 });
+  const growthRef = useRef(heightGuard());
   const onEventRef = useRef(onEvent);
   const onStatusChangeRef = useRef(onStatusChange);
   const safeResources = useMemo(() => {
@@ -219,16 +223,9 @@ export function SandboxedArtifactRuntime({
         );
       } else if (payload.type === "spectra:resize") {
         if (viewportHeight === undefined && newest) {
-          // As tall as the work inside, however short. A page sized to the
-          // frame (100vh plus a margin) grows by the same step every time it
-          // is given room: after a few equal steps, stop feeding it.
+          // As tall as the work inside, however short or long.
           const next = Math.max(48, Math.min(SPECTRA_EMBED_BUDGETS.maxHeight, payload.height));
-          const loop = growthRef.current;
-          const step = next - loop.last;
-          loop.repeats = step > 0 && step === loop.step ? loop.repeats + 1 : 0;
-          loop.step = step;
-          loop.last = next;
-          if (loop.repeats < 3) setHeight(next);
+          if (takesHeight(growthRef.current, next)) setHeight(next);
         }
       } else if (payload.type === "spectra:error") {
         if (isBenignRuntimeError(payload.message)) return;
@@ -334,8 +331,8 @@ export function SandboxedArtifactRuntime({
         <div
           key="frames"
           data-runtime-frames=""
-          className="relative transition-[height] duration-[var(--motion-slow)] ease-standard motion-reduce:transition-none"
-          style={{ height }}
+          className="relative overflow-hidden transition-[height] duration-[var(--motion-slow)] ease-standard motion-reduce:transition-none"
+          style={{ height: fill ? "100%" : height }}
         >
           {frames.map((frame) => {
             const shown = frame.key === shownKey;
@@ -354,14 +351,16 @@ export function SandboxedArtifactRuntime({
                 sandbox="allow-scripts"
                 referrerPolicy="no-referrer"
                 allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; serial 'none'; usb 'none'"
-                className={`absolute inset-0 block h-full w-full border-0 bg-transparent ${shown ? "" : "pointer-events-none opacity-0"}`}
-                style={{ colorScheme: scheme }}
+                className={`absolute inset-x-0 top-0 block w-full border-0 bg-transparent ${shown ? "" : "pointer-events-none opacity-0"}`}
+                // The frame takes its height at once; only what shows of it eases open,
+                // so a page that sizes itself to its frame is not resized on every step.
+                style={{ colorScheme: scheme, height: fill ? "100%" : height }}
               />
             );
           })}
         </div>
       ) : (
-        <div key="reserve" aria-hidden="true" style={{ height }} />
+        <div key="reserve" aria-hidden="true" style={{ height: fill ? "100%" : height }} />
       )}
       {status === "loading" ? (
         <div

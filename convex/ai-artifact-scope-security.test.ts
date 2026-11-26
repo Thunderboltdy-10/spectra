@@ -120,6 +120,7 @@ describe("artifact preparation and archive approval boundary", () => {
       await ctx.db.patch(f.ids.operationId, { input: { artifactId: f.ids.artifactId, blueprintKey: "document", content: body("Updated explanation") } });
       await ctx.db.insert("workReplicas", { accountId: f.ids.accountId, workId: f.ids.artifactId, kind: "local", nativeFormat: "docx", revision: "native-before", state: "current", updatedAt: Date.now() });
       await ctx.db.insert("syncPolicies", { accountId: f.ids.accountId, scopeKind: "account", scopeId: String(f.ids.accountId), ...POLICY_PRESETS[preset], createdAt: Date.now(), updatedAt: Date.now() });
+      if (preset === "spectra") await ctx.db.insert("syncPolicyChanges", { accountId: f.ids.accountId, scopeKind: "account", scopeId: String(f.ids.accountId), action: "override", before: {}, after: {}, actorKind: "user", idempotencyKey: "devices:native-writes:never:1", createdAt: Date.now() });
     });
     await f.actor.mutation(api.spectraHarness.recordToolOperations, { ...f.attempt, toolCallId: "native-edit", operationIds: [f.ids.operationId] });
     await f.actor.action(prepare, f.attempt);

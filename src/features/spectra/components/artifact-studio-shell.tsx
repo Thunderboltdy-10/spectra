@@ -1,8 +1,12 @@
 "use client";
 
+import { EDITOR_SKELETON_TYPES, EditorSkeleton, type EditorSkeletonType } from "./editor-skeleton";
+import { creationPending, usePendingCreation } from "../life/use-life";
+import { useStudioPanelHost } from "@/components/ui/island-marks";
 import { useSpectraContextStore } from "@/stores/spectra-context-store";
 import { BookOpen, ChevronLeft, ChevronRight, Plus, X } from "@/components/icons/glyph-icons";
 import { Icon } from "@/components/icons";
+import { HostLayer } from "@/components/ui/layer-context";
 import {
   createContext,
   useCallback,
@@ -30,7 +34,7 @@ import {
 } from "../work/registry";
 import { projectLegacyWorkSession } from "../work/session/session-controller";
 import { spectraBus } from "../events";
-import { workTypeMeta } from "./artifact-card";
+import { presentArtifact } from "../artifacts/presentation";
 import { resolveSplitOverlay } from "./split-presentation";
 
 export type StudioMode = "closed" | "split" | "tab";
@@ -269,7 +273,6 @@ export function useArtifactStudioState(
     (state) => state.deactivateObject,
   );
   const closeObject = useSpectraContextStore((state) => state.closeObject);
-  const returnToSide = useSpectraContextStore((state) => state.returnToSide);
   const setArtifactDirty = useSpectraContextStore(
     (state) => state.setArtifactDirty,
   );
@@ -336,6 +339,9 @@ export function useArtifactStudioState(
     [artifactById, focusObject, openTab],
   );
 
+  /** Puts the work that was beside the page back in front of it; false when it is gone. */
+  const focusBeside = useCallback((artifactId: string) => focusObject("artifact", artifactId), [focusObject]);
+
   const closeTab = useCallback(
     (artifactId: string) => {
       closeObject("artifact", artifactId);
@@ -368,7 +374,7 @@ export function useArtifactStudioState(
     activateTab,
     closeTab,
     closeStudio,
-    returnToSide,
+    focusBeside,
     setDirty,
   };
 }
@@ -409,6 +415,7 @@ export function StudioSplitShell({
   minWidth = 360,
   contentReserve = 420,
   overlay: controlledOverlay,
+  still,
   children,
 }: {
   width: number;
@@ -425,10 +432,14 @@ export function StudioSplitShell({
    * panel keeps its own host-measured behavior.
    */
   overlay?: boolean;
+  /** Already in place, so it does not slide in: what takes over a skeleton's panel. */
+  still?: boolean;
   children: ReactNode;
 }) {
+  const [inPlace] = useState(() => still ?? creationPending());
   const resizingRef = useRef(false);
   const panelRef = useRef<HTMLElement | null>(null);
+  useStudioPanelHost(panelRef);
   /* When the host cannot honor the library reserve and this work's own floor
      at once, the panel is promoted out of the flow: it overlays the content
      column at full width instead of squeezing both sides into unreadability.
@@ -724,6 +735,7 @@ export function StudioSplitShell({
       ref={panelRef}
       data-studio-panel
       data-split-overlay={overlay ? "" : undefined}
+      data-in-place={inPlace ? "" : undefined}
       className={
         overlay
           ? "spectra-studio-split-panel spectra-studio-split-panel--overlay spectra-panel-enter absolute inset-y-0 left-0 z-panel flex h-full min-w-0 overflow-hidden bg-[var(--wave-paper,var(--bg-primary))]"
@@ -768,7 +780,7 @@ export function StudioSplitShell({
         />
       ) : null}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {children}
+        <HostLayer layer={overlay ? "panel" : undefined}>{children}</HostLayer>
       </div>
     </aside>
   );
@@ -778,13 +790,17 @@ export function StudioSplitShell({
  *  jump to full width and then get covered by a late-arriving panel. */
 export function StudioSplitPlaceholder({
   width = 680,
+  type = "work",
 }: {
   width?: number;
+  type?: EditorSkeletonType;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
+  useStudioPanelHost(panelRef);
   return (
     <aside
+      ref={panelRef}
       data-studio-panel
-      aria-hidden
       className="spectra-studio-split-panel spectra-studio-split-placeholder relative z-chrome h-full min-w-0 overflow-hidden border-l border-[color-mix(in_oklab,var(--border-default)_55%,transparent)] bg-[var(--wave-paper,var(--bg-primary))]"
       style={{
         width: `${width}px`,
@@ -794,7 +810,32 @@ export function StudioSplitPlaceholder({
         minWidth: 0,
         contain: "inline-size",
       }}
-    />
+    >
+      <EditorSkeleton type={type} chrome />
+    </aside>
+  );
+}
+
+const editorSkeletonType = (type: string): EditorSkeletonType =>
+  (EDITOR_SKELETON_TYPES as readonly string[]).includes(type) ? (type as EditorSkeletonType) : "work";
+
+/** The panel a work being made will open in, on its editor's skeleton. */
+export function CreationPanel({ type, width, overlay }: { type: string; width: number; overlay?: boolean }) {
+  return (
+    <StudioSplitShell width={width} overlay={overlay} ariaLabel="New artifact" still={false}>
+      <EditorSkeleton type={editorSkeletonType(type)} chrome note="Making it" />
+    </StudioSplitShell>
+  );
+}
+
+/** Over an open work: another is being made and takes its place. */
+export function CreationCover() {
+  const type = usePendingCreation();
+  if (!type) return null;
+  return (
+    <div className="absolute inset-0 z-panel bg-[var(--wave-paper,var(--bg-primary))]">
+      <EditorSkeleton type={editorSkeletonType(type)} chrome note="Making it" />
+    </div>
   );
 }
 
@@ -935,7 +976,7 @@ export function StudioTabRail({
             (item) => item._id === tab.artifactId,
           );
           if (!artifact) return null;
-          const meta = workTypeMeta[artifact.blueprintKey];
+          const meta = presentArtifact(artifact);
           const Icon = meta.icon;
           const active = activeArtifactId === artifact._id;
           return (

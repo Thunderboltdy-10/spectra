@@ -1,5 +1,6 @@
 "use client";
 
+import { claudeModelAlias } from "../ai/model-config";
 import {
   forwardRef,
   useCallback,
@@ -35,11 +36,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import type { SpectraRunPointer } from "../ai/use-spectra-run";
-import { workTypeMeta, type PresentedWorkType } from "../artifacts/presentation";
-import { readCommandAttachment, type CommandAttachment } from "../components/command-attachments";
+import { presentArtifact, presentById, type PresentedWorkType } from "../artifacts/presentation";
+import { addAttachments, attachmentsToSend, MAX_ATTACHMENTS, wordsForFiles, type CommandAttachment } from "../components/command-attachments";
 import { getSpectraInstalledAgents, searchSpectra, type SpectraArtifact, type SpectraInstalledAgent } from "../data/api";
 import { useLifeArrival, useLifeDeparture } from "../life/use-life";
 import { useDictation } from "./dictation";
+import { IslandUnread } from "./island-seal";
 import { PROVIDER_LABEL, providerProblem, recheckAgentRuntimeIfStale, useAgentRuntime, warmAgentRuntime } from "../ai/use-agent-runtime";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { applyRuntimeChoice } from "../settings/ui/runtime-settings";
@@ -75,7 +77,6 @@ export type ComposerHandle = {
   prefill(text: string, references?: SpectraRunPointer[]): void;
 };
 
-const MAX_ATTACHMENTS = 4;
 const MAX_LINES = 8;
 const LINE = 22;
 const drafts = new Map<string, string>();
@@ -101,13 +102,15 @@ export const IslandComposer = forwardRef<
     focusedPlaceholder?: string;
     /** A run started from here is still going, out of sight. */
     working?: boolean;
+    /** Threads with something new to read. */
+    unread?: number;
     visible: boolean;
     busy?: boolean;
     onSend: (send: ComposerSend) => void;
     onStop?: () => void;
     onCancel: () => void;
   }
->(function IslandComposer({ draftKey, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, onSend, onStop, onCancel }, forwarded) {
+>(function IslandComposer({ draftKey, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, onSend, onStop, onCancel }, forwarded) {
   const [fieldFocused, setFieldFocused] = useState(false);
   const placeholder = fieldFocused && focusedPlaceholder ? focusedPlaceholder : restingPlaceholder;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -193,10 +196,16 @@ export const IslandComposer = forwardRef<
   const addFiles = useCallback(async (files: FileList | File[] | null) => {
     if (!files) return;
     const list = Array.from(files);
-    if (!list.length) return;
-    const read = await Promise.all(list.slice(0, MAX_ATTACHMENTS).map(readCommandAttachment));
-    setAttachments((current) => [...current, ...read].slice(0, MAX_ATTACHMENTS));
+    if (list.length) await addAttachments(list, attachmentsNow.current, setAttachments);
   }, []);
+  const attachmentsNow = useRef(attachments);
+  useEffect(() => {
+    attachmentsNow.current = attachments;
+  }, [attachments]);
+  const ready = attachments.filter((attachment) => !attachment.error && !attachment.reading);
+  const reading = attachments.some((attachment) => attachment.reading);
+  // Files alone are a message too; one still being read is waited for.
+  const canSend = !reading && Boolean(text.trim() || ready.length);
 
   const agent = agentIndex !== undefined && agentIndex >= 0 ? agents[agentIndex] : null;
   const agentLabel = agentIndex === undefined || agentIndex < 0 ? "Auto agent" : agent?.title ?? "Auto agent";
@@ -210,14 +219,14 @@ export const IslandComposer = forwardRef<
 
   const send = () => {
     dictation.stop();
-    const clean = text.trim();
-    if (!clean || attachments.some((attachment) => attachment.error)) return;
+    if (!canSend) return;
+    const clean = text.trim() || wordsForFiles(ready);
     const field = fieldRef.current;
     const wordsRect = field?.getBoundingClientRect() ?? null;
     const lineCount = Math.max(1, Math.round((field?.scrollHeight ?? LINE) / LINE));
     onSend({
       text: clean,
-      attachments,
+      attachments: attachmentsToSend(attachments),
       references,
       agentId: agentIndex === undefined ? undefined : agentIndex < 0 ? null : agents[agentIndex]?.agentId ?? null,
       wordsRect,
@@ -292,8 +301,8 @@ export const IslandComposer = forwardRef<
 
   const chips = useMemo(
     () => [
-      ...references.map((reference) => ({ id: reference.id, label: reference.title, glyph: (workTypeMeta[reference.type as PresentedWorkType] ?? workTypeMeta.document).glyph, error: undefined as string | undefined, image: undefined as string | undefined, kind: "reference" as const })),
-      ...attachments.map((attachment) => ({ id: attachment.id, label: attachment.name, glyph: attachment.handling === "image" ? ("image" as const) : ("attach" as const), error: attachment.error, image: attachment.handling === "image" ? attachment.data : undefined, kind: "file" as const })),
+      ...references.map((reference) => ({ id: reference.id, label: reference.title, glyph: presentById(reference.id, reference.type as PresentedWorkType).glyph, error: undefined as string | undefined, reading: false, image: undefined as string | undefined, kind: "reference" as const })),
+      ...attachments.map((attachment) => ({ id: attachment.id, label: attachment.name, glyph: attachment.handling === "image" ? ("image" as const) : ("attach" as const), error: attachment.error, reading: Boolean(attachment.reading), image: attachment.handling === "image" ? attachment.data : undefined, kind: "file" as const })),
     ],
     [attachments, references],
   );
@@ -313,19 +322,25 @@ export const IslandComposer = forwardRef<
               key={chip.id}
               id={chip.id}
               departs={departs}
-              title={chip.error}
+              title={chip.label}
+              aria-busy={chip.reading || undefined}
               className={cn(
-                "inline-flex h-7 max-w-[220px] items-center gap-1.5 rounded-chip border pl-1.5 pr-1 text-caption",
+                "inline-flex min-h-7 max-w-[300px] items-center gap-1.5 rounded-chip border pl-1.5 pr-1 text-caption",
                 chip.error ? "border-[var(--danger)] text-[var(--danger)]" : "border-[var(--border-default)] text-[var(--text-secondary)]",
               )}
             >
-              {chip.image ? (
+              {chip.reading ? (
+                <span aria-label="Reading" className="size-3.5 animate-spin rounded-full border-2 border-[var(--border-strong)] border-t-transparent" />
+              ) : chip.image ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={chip.image} alt="" className="size-5 rounded-chip object-cover" />
               ) : (
                 <Icon name={chip.glyph} size={14} />
               )}
-              <span className="min-w-0 truncate">{chip.kind === "reference" ? `@${chip.label}` : chip.label}</span>
+              <span className={cn("min-w-0", chip.error ? "py-1 leading-4" : "truncate")}>
+                {chip.kind === "reference" ? `@${chip.label}` : chip.label}
+                {chip.error ? <span className="block text-micro">{chip.error}</span> : null}
+              </span>
               <IconButton
                 icon="close"
                 label={`Remove ${chip.label}`}
@@ -342,7 +357,7 @@ export const IslandComposer = forwardRef<
         </div>
       ) : null}
       <div className="flex items-end gap-1.5 p-2">
-        <AgentSwitch label={agentLabel} agent={agent} agentIndex={agentIndex} agents={agents} sends={sends} working={working} onChoose={setAgentIndex} />
+        <AgentSwitch label={agentLabel} agent={agent} agentIndex={agentIndex} agents={agents} sends={sends} working={working} unread={unread} onChoose={setAgentIndex} />
         <div className="relative grid min-w-0 flex-1">
           {!text ? <PlaceholderLine text={placeholder} /> : null}
           <textarea
@@ -369,7 +384,7 @@ export const IslandComposer = forwardRef<
           icon={<Icon name="attach" size={21} />}
           label="Attach files"
           onClick={() => fileRef.current?.click()}
-          disabled={attachments.length >= MAX_ATTACHMENTS}
+          disabled={ready.length >= MAX_ATTACHMENTS}
           className="size-10 rounded-full"
         />
         {dictation.available ? (
@@ -385,7 +400,7 @@ export const IslandComposer = forwardRef<
             className="composer-mic size-10 rounded-full"
           />
         ) : null}
-        {busy && !text.trim() && onStop ? (
+        {busy && !text.trim() && !attachments.length && onStop ? (
           <IconButton icon={<span className="size-2.5 rounded-sm bg-current" />} label="Stop" onClick={onStop} className="composer-send size-10 rounded-full" />
         ) : (
           <IconButton
@@ -393,8 +408,8 @@ export const IslandComposer = forwardRef<
             label="Send"
             shortcut="Enter"
             onClick={send}
-            disabled={!text.trim()}
-            data-ready={text.trim() ? true : undefined}
+            disabled={!canSend}
+            data-ready={canSend ? true : undefined}
             className="composer-send size-10 rounded-full"
           />
         )}
@@ -407,7 +422,7 @@ export const IslandComposer = forwardRef<
       {picker && picker.results.length ? (
         <div role="listbox" aria-label="Point Spectra at" className="absolute inset-x-2 bottom-[calc(100%+6px)] rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] p-1 shadow-[var(--shadow-lg)]">
           {picker.results.map((artifact, index) => {
-            const meta = workTypeMeta[artifact.blueprintKey as PresentedWorkType] ?? workTypeMeta.document;
+            const meta = presentArtifact(artifact);
             return (
               <button
                 key={artifact._id}
@@ -450,10 +465,12 @@ function AgentSwitch({
   agents,
   sends,
   working,
+  unread,
   onChoose,
 }: {
   label: string;
   working?: boolean;
+  unread: number;
   agent: SpectraInstalledAgent | null;
   /** Which agent is chosen; below zero (or none) is Auto. */
   agentIndex: number | undefined;
@@ -486,9 +503,10 @@ function AgentSwitch({
           data-agent-switch
           data-island-home
           aria-label={`${label}. Choose an agent`}
-          className="grid size-9 shrink-0 place-items-center rounded-control outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+          className="relative grid size-9 shrink-0 place-items-center rounded-control outline-none hover:bg-[var(--bg-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
         >
           {face}
+          <IslandUnread count={unread} />
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="start" side="top" layer="toast" className="min-w-[16rem]">
@@ -539,7 +557,7 @@ function RuntimeControls() {
   const patch = (next: Partial<typeof ai>) => update("ai", next);
   const unavailable = bridgeUnavailableReason(useBridgeAvailability());
   const models = (provider: "codex" | "claude") => status?.[provider]?.models ?? [];
-  const chosenModel = ai.runtime === "codex" ? ai.codexModel : ai.runtime === "claude" ? ai.claudeModel : "";
+  const chosenModel = ai.runtime === "codex" ? ai.codexModel : ai.runtime === "claude" ? claudeModelAlias(ai.claudeModel, models("claude")) : "";
   // With Bridge away a run answers on Spectra's model, so the menu says that. The
   // choice itself is untouched: it applies again as soon as Bridge is back.
   const standingIn = ai.runtime !== "spectra" && Boolean(unavailable);

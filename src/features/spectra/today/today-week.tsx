@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useMemo, type CSSProperties } from "react";
 import type { ClassIdentity } from "../../../../shared/class-identity";
 import { CALENDAR_LAYERS, type CalendarItem } from "../calendar/domain/model";
+import { deadlinesInLessons } from "../calendar/domain/in-lesson";
 import { addLocalDays, startOfLocalDay } from "../calendar/domain/local-days";
 import { planWorkId, usePlanGroups } from "../calendar/ui/calendar-plans";
 import { openWorkInSide, sideClick } from "../components/side-open";
 import { schoolTaskHref, useOpenSchoolTask } from "../school/open-school-task";
 import { useDueByClass } from "../school/school-classes";
 import type { SchoolTask } from "../school/school-model";
-import { inkStyle } from "../school/use-class-book";
+import { inkStyle, useClassBook } from "../school/use-class-book";
 import { useDeadlineClasses } from "../school/use-deadline-classes";
 import type { TodayAgenda } from "./today-model";
 import { useWorkspaceCatalog } from "../data/use-catalog-pages";
@@ -44,6 +45,8 @@ type Entry = {
   item: CalendarItem;
   identity: ClassIdentity | null;
   task: SchoolTask | null;
+  /** What is due during it, for a class. */
+  due: Entry[];
 };
 
 const NO_PLANS: CalendarItem[] = [];
@@ -60,6 +63,7 @@ const endOfDay = (at: number) => {
 export function TodayWeek({ agenda, failed, now }: { agenda: TodayAgenda | null; failed: boolean; now: number }) {
   const { tasks } = useDueByClass();
   const classOf = useDeadlineClasses();
+  const book = useClassBook();
   const workspaces = useWorkspaceCatalog().items;
   const start = startOfLocalDay(now);
 
@@ -68,14 +72,31 @@ export function TodayWeek({ agenda, failed, now }: { agenda: TodayAgenda | null;
     for (const item of [...(agenda?.today ?? []), ...(agenda?.week ?? agenda?.upcoming ?? [])]) {
       if (item.startAt === undefined) continue;
       const day = dayKey(item.startAt);
-      const match = classOf(item.title, item.startAt);
-      entries.set(day, [...(entries.get(day) ?? []), { item, identity: match?.identity ?? null, task: match?.task ?? null }]);
+      const lesson = item.kind === "official_event";
+      const match = lesson ? null : classOf(item.title, item.startAt);
+      const identity = lesson ? (item.classId ? book.of(item.classId, item.title) : null) : match?.identity;
+      entries.set(day, [...(entries.get(day) ?? []), { item, identity: identity ?? null, task: match?.task ?? null, due: [] }]);
     }
     return Array.from({ length: WEEK_DAYS }, (_, index) => {
       const at = addLocalDays(start, index);
-      return { at, entries: entries.get(dayKey(at)) ?? [] };
+      const all = entries.get(dayKey(at)) ?? [];
+      const byId = new Map(all.map((entry) => [entry.item.id, entry]));
+      const held = deadlinesInLessons(
+        all.map((entry) => entry.item),
+        (deadline, lesson) => {
+          const ink = byId.get(deadline.id)?.identity?.ink;
+          return Boolean(ink) && ink === byId.get(lesson.id)?.identity?.ink;
+        },
+      );
+      const inside = new Set([...held.values()].flat().map((item) => item.id));
+      return {
+        at,
+        entries: all
+          .filter((entry) => !inside.has(entry.item.id))
+          .map((entry) => ({ ...entry, due: (held.get(entry.item.id) ?? []).map((item) => byId.get(item.id)!) })),
+      };
     });
-  }, [agenda, classOf, start]);
+  }, [agenda, book, classOf, start]);
 
   const late = (tasks ?? []).filter((task) => !task.past && task.dueAt !== null && task.dueAt < start).length;
   // School tasks already past are not waiting for a date; only what is still to do is.
@@ -150,15 +171,14 @@ export function TodayWeek({ agenda, failed, now }: { agenda: TodayAgenda | null;
 }
 
 function DayItem({ entry, now, showTime, classWorkspaceId }: { entry: Entry; now: number; showTime: boolean; classWorkspaceId?: string }) {
-  const { item, identity, task } = entry;
+  const { item, identity, task, due } = entry;
   const at = item.startAt!;
   const over = (item.endAt ?? at) < now;
   const style = identity ? inkStyle(identity) : ({ "--class-ink": layerColour(item) } as CSSProperties);
   const when = item.allDay || endOfDay(at) ? null : time(at);
   const { onTaskClick } = useOpenSchoolTask();
   const work = planWorkId(item);
-  return (
-    <li>
+  const slip = (
       <Link
         href={classWorkspaceId ? workspaceHref(classWorkspaceId) : task ? schoolTaskHref(task.recordId) : work ? `/library/${encodeURIComponent(work)}` : "/calendar"}
         onClick={task ? onTaskClick(task.recordId) : work ? sideClick(() => openWorkInSide(work)) : undefined}
@@ -170,10 +190,20 @@ function DayItem({ entry, now, showTime, classWorkspaceId }: { entry: Entry; now
       >
         <span className="today-day-item-title">{item.title}</span>
         <span className="today-day-item-meta">
-          <span className="truncate">{identity?.name ?? KIND_LABEL[item.kind]}</span>
+          <span className="truncate">{item.kind === "official_event" ? KIND_LABEL[item.kind] : (identity?.name ?? KIND_LABEL[item.kind])}</span>
           {showTime && when ? <span className="ml-auto shrink-0 tabular-nums">{when}</span> : null}
         </span>
       </Link>
+  );
+  if (!due.length) return <li>{slip}</li>;
+  return (
+    <li className="today-day-lesson" style={style} data-past={(showTime && over) || undefined}>
+      {slip}
+      <ul>
+        {due.map((held) => (
+          <DayItem key={held.item.id} entry={held} now={now} showTime={false} />
+        ))}
+      </ul>
     </li>
   );
 }

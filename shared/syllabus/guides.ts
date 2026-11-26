@@ -211,9 +211,96 @@ export function sectionAt(outline: readonly GuideOutlineEntry[], at: number) {
   return found;
 }
 
+/** What students ask for that is several of the guide's headings, or one the guide calls something else. */
+const PARTS: ReadonlyArray<{
+  asked: RegExp;
+  area: GuideArea;
+  from: RegExp;
+  /** The heading it stops before; without one it goes to the end of the area. */
+  until?: RegExp;
+  /** What matters most of it, read first. */
+  first?: RegExp[];
+}> = [
+  { asked: /^(ia|internal assessment)( (specs?|specification|guide|requirements|details|task|rules|individual oral|investigation|exploration))*$/, area: "assessment", from: /^internal assessment$/, first: [/^internal assessment details/, /criteria/, /^(?!using)/] },
+  { asked: /^(ia|internal assessment)$/, area: "assessment", from: /^the tok exhibition$/, until: /^tok essay/ },
+  { asked: /^external assessment$/, area: "assessment", from: /^external assessment$/, until: /^internal assessment$/, first: [/^external assessment details/, /criteria/] },
+];
+
+/** Headings that are the criteria something is marked with. */
+const CRITERIA = /^(?!using)(?!considering)(?!how).*(criteria\b|markbands?\b|assessment instrument\b)/;
+const ASKED_CRITERIA = /^(?:the )?(?:(ia|internal assessment|external assessment|ee|extended essay|tok|exhibition|essay|assessment) )?(?:marking |assessment )?(?:criteria|rubrics?|mark ?bands?|mark ?schemes?|marking criteria)$/;
+
+/** Other names for headings, as students say them. */
+const SAID_AS: Readonly<Record<string, string>> = {
+  hle: "higher level essay",
+  "hl essay": "higher level essay",
+  io: "individual oral",
+  "rq": "developing a research question",
+  "research question": "developing a research question",
+  rppf: "completing and submitting the rpf",
+  rpf: "completing and submitting the rpf",
+};
+
+/** The extended essay's guidance by subject: one heading for each group of subjects. */
+const ESSAY_GROUPS: ReadonlyArray<[RegExp, RegExp]> = [
+  [/^(language a|literature|literature and performance|(english|spanish|french) a\b.*)$/, /^language a$/],
+  [/^(language b|ab initio|language acquisition|(english|spanish|french) (b|ab initio)\b.*)$/, /^language b$/],
+  [/^(classical languages?|latin|(classical )?greek)$/, /^classical languages$/],
+  [/^(individuals and societies|humanities|history|economics|geography|psychology|business( management)?|philosophy|global politics|digital society|social( and cultural)? anthropology|world religions)$/, /^individuals and societies$/],
+  [/^(sciences?|physics|chemistry|biology|computer science|design technology|sehs|sports(,? exercise and health)? science)$/, /^sciences$/],
+  [/^(math(s|ematics)?|maths? (aa|ai)|mathematics: .*)$/, /^mathematics$/],
+  [/^(the )?arts?$|^(visual arts|music|film|theatre|dance)$/, /^arts$/],
+  [/^(cross ?-?disciplinary( subjects)?|ess|environmental systems( and societies)?)$/, /^cross disciplinary subjects$/],
+];
+
+/** A run of headings, the top ones only, from the first that matches to the one it stops before. */
+function run(outline: readonly GuideOutlineEntry[], area: GuideArea, from: RegExp, until?: RegExp) {
+  const at = outline.findIndex((entry) => entry.area === area && from.test(normal(entry.title)));
+  if (at === -1) return [];
+  const found: number[] = [];
+  for (let index = at; index < outline.length; index += 1) {
+    const entry = outline[index]!;
+    if (entry.area !== area || (index > at && until?.test(normal(entry.title)))) break;
+    if (!found.some((other) => contains(outline[other]!, entry))) found.push(index);
+  }
+  return found;
+}
+
+function partOf(outline: readonly GuideOutlineEntry[], wanted: string) {
+  for (const part of PARTS) {
+    if (!part.asked.test(wanted)) continue;
+    // A heading with nothing of its own only opens the part.
+    const found = run(outline, part.area, part.from, part.until).filter((index) => outline[index]!.end - outline[index]!.start > 120);
+    if (!found.length) continue;
+    const rank = (index: number) => {
+      const title = normal(outline[index]!.title);
+      const order = (part.first ?? []).findIndex((pattern) => pattern.test(title) && !title.startsWith("using"));
+      return order === -1 ? 99 : order;
+    };
+    return found.sort((a, b) => rank(a) - rank(b) || a - b);
+  }
+  if (outline.some((entry) => normal(entry.title) === "subject specific guidance")) {
+    const bare = wanted.replace(/ (ee|extended essay|essay)$/, "").replace(/^(ee|extended essay)( in)? /, "");
+    const group = ESSAY_GROUPS.find(([asked]) => asked.test(bare))?.[1];
+    if (group) return run(outline, "syllabus", group, new RegExp([...ESSAY_GROUPS.map(([, title]) => title.source), "^the researching and writing process$"].join("|")));
+  }
+  const criteria = ASKED_CRITERIA.exec(wanted);
+  if (criteria) {
+    const all = outline.flatMap((entry, index) => (entry.area === "assessment" && CRITERIA.test(normal(entry.title)) ? [index] : []));
+    const top = all.filter((index) => !all.some((other) => other !== index && contains(outline[other]!, outline[index]!)));
+    const of = { ia: "internal", "internal assessment": "internal", "external assessment": "external", exhibition: "exhibition", essay: "essay" }[criteria[1] ?? ""];
+    const named = of ? top.filter((index) => normal(outline[index]!.title).includes(of)) : [];
+    return (named.length ? named : top).slice(0, 4);
+  }
+  return [];
+}
+
 /** Sections named by a code or heading. Several when a heading repeats (Paper 1 at SL and HL). */
 export function findGuideSections(outline: readonly GuideOutlineEntry[], query: string, level?: "SL" | "HL" | null) {
-  const wanted = query.trim();
+  const asked = normal(query);
+  const part = partOf(outline, asked);
+  if (part.length) return atLevel(outline, part, level);
+  const wanted = SAID_AS[asked] ?? query.trim();
   if (!wanted) return [];
   const key = codeKey(wanted);
   let found = outline.flatMap((entry, index) => {
@@ -236,11 +323,23 @@ export function findGuideSections(outline: readonly GuideOutlineEntry[], query: 
       found = found.filter((index) => !found.some((other) => other !== index && contains(outline[other]!, outline[index]!)));
     }
   }
-  if (level && found.length > 1) {
-    const sameLevel = found.filter((index) => !ancestors(outline, index).some((entry) => OTHER_LEVEL[level].test(entry.title)) && !OTHER_LEVEL[level].test(outline[index]!.title));
-    if (sameLevel.length) found = sameLevel;
+  if (!found.length) {
+    // "exhibition prompts": every word is in the heading, or the headings over it.
+    const words = normal(wanted).split(" ").filter((word) => word.length > 2);
+    if (words.length > 1)
+      found = outline.flatMap((entry, index) => {
+        const path = normal([entry, ...ancestors(outline, index)].map((item) => item.title).join(" "));
+        return words.every((word) => path.includes(word)) ? [index] : [];
+      });
+    found = found.filter((index) => !found.some((other) => other !== index && contains(outline[other]!, outline[index]!)));
   }
-  return found.slice(0, 4);
+  return atLevel(outline, found, level).slice(0, 4);
+}
+
+function atLevel(outline: readonly GuideOutlineEntry[], found: number[], level?: "SL" | "HL" | null) {
+  if (!level || found.length < 2) return found;
+  const sameLevel = found.filter((index) => !ancestors(outline, index).some((entry) => OTHER_LEVEL[level].test(entry.title)) && !OTHER_LEVEL[level].test(outline[index]!.title));
+  return sameLevel.length ? sameLevel : found;
 }
 
 const contains = (outer: GuideOutlineEntry, inner: GuideOutlineEntry) =>
@@ -311,8 +410,8 @@ export function guideOutlineText(outline: readonly GuideOutlineEntry[], maxLines
   return lines.join("\n");
 }
 
-export const GUIDE_SECTION_LIMIT = 12_000;
-export const GUIDE_TOTAL_LIMIT = 18_000;
+export const GUIDE_SECTION_LIMIT = 16_000;
+export const GUIDE_TOTAL_LIMIT = 22_000;
 
 /** Several sections: ";" always separates them, "," only between codes ("A.1, A.2"), so a heading keeps its commas. */
 export function sectionQueries(section: string) {

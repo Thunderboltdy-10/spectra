@@ -47,4 +47,11 @@ describe("a reply in the order it happened", () => {
     fields = applyHarnessEvent(fields, { type: "step", runId: "r", id: "b", label: "Edit", status: "running" } as never);
     expect(fields.steps.map((entry) => entry.textAt)).toEqual([0, 11, 11]);
   });
+
+  it("shows an answer once, between what was said before and after it", () => {
+    const before = "Two drafts match.";
+    const answer = { toolCallId: "q", kind: "question" as const, question: "Which?", label: "The second", textAt: before.length, createdAt: 20 };
+    const blocks = replyBlocks(`${before}\n\nUpdated it.`, [{ id: "ask", textAt: before.length, createdAt: 10 }, { id: "edit", textAt: before.length, createdAt: 30 }], [answer]);
+    expect(blocks.map((block) => block.kind)).toEqual(["work", "text", "work", "answers", "work", "text"]);
+  });
 });

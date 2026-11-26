@@ -1,5 +1,7 @@
 "use client";
 
+import { SuggestInput, type Suggestion } from "@/components/ui/suggest-input";
+import { LedgerSkeleton } from "@/components/ui/page-skeletons";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle, LockKeyhole, X, type GlyphIcon } from "@/components/icons/glyph-icons";
@@ -8,7 +10,6 @@ import type { CapabilityState } from "@/features/spectra/core/capability-truth";
 import { CapabilityTruthBadge } from "@/features/spectra/integrations/status/capability-truth";
 import { ProductEmptyState, ProductErrorState } from "@/features/spectra/components/product-state";
 import { Button } from "@/components/ui/button";
-import { LoadingRows } from "@/components/ui/page-state";
 import {
   Dialog,
   DialogContent,
@@ -170,6 +171,8 @@ export function AdminButton({
   );
 }
 
+const NO_OPTIONS: readonly Suggestion[] = [];
+
 export function TextField({
   label,
   value,
@@ -177,11 +180,14 @@ export function TextField({
   placeholder,
   type = "text",
   required,
+  options,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  /** What is usually written here, offered while it is filled in. */
+  options?: readonly Suggestion[];
   type?: "text" | "email" | "datetime-local" | "number" | "url";
   required?: boolean;
 }) {
@@ -190,11 +196,12 @@ export function TextField({
       <span className="mb-1.5 block text-micro font-medium text-[var(--text-secondary)]">
         {label}
       </span>
-      <input
+      <SuggestInput
         type={type}
         value={value}
         required={required}
-        onChange={(event) => onChange(event.target.value)}
+        options={options ?? NO_OPTIONS}
+        onChange={onChange}
         placeholder={placeholder}
         className="h-10 w-full rounded-control border border-[var(--border-default)] bg-[var(--bg-primary)] px-3 text-caption text-[var(--text-primary)] outline-none placeholder:text-[var(--text-placeholder)] focus:border-[var(--brand-primary)]"
       />
@@ -305,8 +312,9 @@ export function AdminDialog({
   );
 }
 
-export function LoadingPanel({ label = "Loading" }: { label?: string }) {
-  return <LoadingRows label={label} count={5} className="px-4 py-3" />;
+/** Its rows, in the ledger's own lines; `face` where each one is a person. */
+export function LoadingPanel({ label = "Loading", face = false }: { label?: string; face?: boolean }) {
+  return <LedgerSkeleton label={label} face={face} />;
 }
 
 export function EmptyPanel({

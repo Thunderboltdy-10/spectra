@@ -51,6 +51,7 @@ export type OrgNodeView = {
     sourceId?: string;
     /** The work type a linked work is, so its card draws as that work. */
     typeKey?: string;
+    nativeFormat?: string;
     available: boolean;
   };
   /** Workspace nodes carry their own state so a row can render without a join. */
@@ -81,6 +82,8 @@ export type OrgNodeView = {
     /** Kept on one computer, so it opens only where that computer's Bridge answers. */
     storageHome?: "device";
     storageStoreId?: string;
+    /** The Office or OneNote format the work came from. */
+    nativeFormat?: string;
   };
 };
 
@@ -197,6 +200,16 @@ export async function hydrateNodes(
             available: target.deletedAt === undefined,
           }
         : undefined;
+      // A reference wears the app of the work it points at.
+      const linkedWork =
+        options?.withSource && target?.kind === "work" && target.sourceId
+          ? ctx.db.normalizeId("spectraArtifacts", target.sourceId)
+          : null;
+      const linkedFormat = linkedWork
+        ? ((await artifactSummaryFor(ctx, linkedWork))?.projection as { nativeFormat?: string } | undefined)?.nativeFormat
+        : undefined;
+      if (view.target && linkedFormat) view.target.nativeFormat = linkedFormat;
+      if (options?.withChildCounts && target && isContainerKind(target.kind)) view.childCount = target.childCount ?? 0;
     }
     if (options?.withChildCounts && isContainerKind(node.kind)) {
       view.childCount = node.childCount ?? 0;
@@ -248,6 +261,7 @@ export async function hydrateNodes(
               aiState?: string;
               storageHome?: "device";
               storageStoreId?: string;
+              nativeFormat?: string;
             }
           | undefined;
         const sharedOut = await sharedOutPromise;
@@ -268,6 +282,7 @@ export async function hydrateNodes(
             (ownerAccountId !== undefined && ownerAccountId !== node.accountId) ||
             sharedOut?.has(node.sourceId) === true,
           aiState: artifactProjection?.aiState,
+          ...(artifactProjection?.nativeFormat ? { nativeFormat: artifactProjection.nativeFormat } : {}),
           ...(artifactProjection?.storageHome
             ? { storageHome: artifactProjection.storageHome, storageStoreId: artifactProjection.storageStoreId }
             : {}),

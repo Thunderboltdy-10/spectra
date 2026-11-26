@@ -4,8 +4,9 @@ import { buttonVariants } from "@/components/ui/button";
 import { AnimatePresence, motion } from "framer-motion";
 import { BookOpen, Files, Search } from "@/components/icons/glyph-icons";
 import { useEffect, useRef, useState } from "react";
+import { IconButton } from "@/components/ui/icon-button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { workTypeMeta } from "./artifact-card";
+import { presentById } from "../artifacts/presentation";
 import { searchSpectra, type SpectraWorkspace } from "../data/api";
 import { isArtifactTypeKey } from "../artifacts/registry";
 import { SEMANTIC_DEBOUNCE_MS, useSemanticSearch } from "../semantic/use-semantic";
@@ -257,9 +258,7 @@ export function GlobalSearch({
               placeholder="Search your artifacts by meaning or words, and workspaces by name…"
               className="h-14 min-w-0 flex-1 bg-transparent text-subhead text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)]"
             />
-            <span className="rounded-chip bg-[var(--bg-secondary)] px-1.5 py-0.5 text-micro text-[var(--text-tertiary)]">
-              ESC
-            </span>
+            <IconButton icon="close" label="Close search" size="compact" onClick={() => setOpen(false)} />
           </div>
           <div className="max-h-[58vh] overflow-y-auto p-2">
             {searching ? (
@@ -314,7 +313,7 @@ export function GlobalSearch({
                   Artifact
                 </div>
                 {artifacts.map((result) => {
-                  const meta = result.subtype && isArtifactTypeKey(result.subtype) ? workTypeMeta[result.subtype] : null;
+                  const meta = result.subtype && isArtifactTypeKey(result.subtype) ? presentById(result.itemId, result.subtype) : null;
                   const Icon = meta?.icon ?? Files;
                   return (
                     <button

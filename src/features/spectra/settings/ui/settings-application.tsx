@@ -54,8 +54,9 @@ const SECTIONS = [
 ] as const satisfies ReadonlyArray<{ id: string; label: string; icon: IconName }>;
 
 const ISLAND_WAKE_OPTIONS = [
-  { value: "prism", label: "Always show the dock" },
-  { value: "edge", label: "Show it from the edge" },
+  { value: "prism", label: "Stays up" },
+  { value: "icon", label: "Folds into Spectra's icon" },
+  { value: "edge", label: "Hides until I reach for it" },
 ];
 
 const RETENTION_OPTIONS = [
@@ -122,9 +123,9 @@ function ConversationSettings({ p, update }: SectionProps<"ai">) {
     <SettingGroup title="Conversations and the island" description="How new messages continue, and how the island at the bottom of every page waits for you.">
       <ToggleRow label="Continue the current conversation" description="When off, an unassigned send begins a new conversation. Explicitly selected conversations still continue." checked={p.continueCurrentConversation} onCheckedChange={(continueCurrentConversation) => update({ continueCurrentConversation })} />
       <ToggleRow label="Open the thread when I send" description="When off, the answer rises from its tab when it is ready." checked={p.openConversationAfterSend} onCheckedChange={(openConversationAfterSend) => update({ openConversationAfterSend })} />
-      <SettingRow label="The dock at rest" description="Show it from the edge keeps the dock hidden until the pointer reaches the bottom of the screen, or you press Ctrl+J. Spectra still shows it when it has a question for you." control={<SelectField ariaLabel="The dock at rest" value={p.islandWake} onChange={(islandWake) => update({ islandWake: islandWake as "prism" | "edge" })} options={ISLAND_WAKE_OPTIONS} />} />
+      <SettingRow label="The island when you aren't using it" description="The icon opens as the pointer comes near it. Hidden, the island comes up when the pointer reaches the bottom of the screen. Ctrl+J opens it either way." control={<SelectField ariaLabel="The island when you aren't using it" value={p.islandWake} onChange={(islandWake) => update({ islandWake: islandWake as "prism" | "icon" | "edge" })} options={ISLAND_WAKE_OPTIONS} />} />
       <SettingRow label="Where the island sits" description="The middle of the page moves as side columns open and close. The middle of the screen stays put." control={<SelectField ariaLabel="Where the island sits" value={p.islandCentre} onChange={(islandCentre) => update({ islandCentre: islandCentre as "page" | "screen" })} options={ISLAND_CENTRE_OPTIONS} />} />
-      <ToggleRow label="Always show thread tabs" description="When off, past three tabs the quiet ones tuck away until you point at the island." checked={p.islandTabsAlwaysShown} onCheckedChange={(islandTabsAlwaysShown) => update({ islandTabsAlwaysShown })} />
+      <ToggleRow label="Always show thread tabs" description="When off, quiet tabs tuck away until you point at the island." checked={p.islandTabsAlwaysShown} onCheckedChange={(islandTabsAlwaysShown) => update({ islandTabsAlwaysShown })} />
       <ToggleRow label="Open requests for input" description="Required questions expand automatically while the run waits for you." checked={p.expandRequiredInput} onCheckedChange={(expandRequiredInput) => update({ expandRequiredInput })} />
       <ToggleRow label="Keep completed runs nearby" checked={p.retainCompletedRunTabs} onCheckedChange={(retainCompletedRunTabs) => update({ retainCompletedRunTabs })} />
       {p.retainCompletedRunTabs ? <SettingRow label="Keep completed runs for" control={<SelectField ariaLabel="Keep completed runs for" value={String(p.completedRunRetentionMinutes)} onChange={(next) => update({ completedRunRetentionMinutes: Number(next) })} options={RETENTION_OPTIONS} />} /> : null}
@@ -176,13 +177,36 @@ function SmartCompletionControl({ checked, onCheckedChange, refreshConfirmedPref
 function WritingSettings({ p, update, refreshConfirmedPreferences }: SectionProps<"writing"> & {
   refreshConfirmedPreferences: () => Promise<void>;
 }) {
+  const ignored = p.autocorrectIgnored;
   return (
+    <>
+    <SettingGroup title="Autocorrect" description="Works in every place you write. Press Backspace straight after a correction to take it back; that word is then left alone.">
+      <ToggleRow label="Correct spelling" description="English and Spanish slips, as each word ends. Nothing you write is sent anywhere to check it." checked={p.autocorrect} onCheckedChange={(autocorrect) => update({ autocorrect })} />
+      <ToggleRow label="Capitalise sentences" description="And the days and months." checked={p.autocorrectCapitals} onCheckedChange={(autocorrectCapitals) => update({ autocorrectCapitals })} />
+      <ToggleRow label="Quotes, dashes and symbols" description="In documents and slides: curly quotes, long dashes, arrows, fractions and 1st, 2nd, 3rd." checked={p.autocorrectPunctuation} onCheckedChange={(autocorrectPunctuation) => update({ autocorrectPunctuation })} />
+      {ignored.length ? (
+        <SettingRow
+          label="Words left alone"
+          description="Press one to have it corrected again."
+          control={
+            <div className="flex max-h-32 max-w-[280px] flex-wrap justify-end gap-1 overflow-y-auto">
+              {ignored.map((word) => (
+                <Button key={word} type="button" size="sm" variant="secondary" aria-label={`Correct ${word.replace(/^\^/, "")} again`} onClick={() => update({ autocorrectIgnored: ignored.filter((other) => other !== word) })}>
+                  {word.replace(/^\^/, "")}
+                </Button>
+              ))}
+            </div>
+          }
+        />
+      ) : null}
+    </SettingGroup>
     <SettingGroup title="Writing suggestions" description="Short phrase completions appear as you type. They never insert text until you accept them.">
       <SettingRow label="Smart completion" control={<SmartCompletionControl checked={p.smartCompletion} onCheckedChange={(smartCompletion) => update({ smartCompletion })} refreshConfirmedPreferences={refreshConfirmedPreferences} />} />
       <ToggleRow label="Quick Chat suggestions" checked={p.quickChatSuggestions} onCheckedChange={(quickChatSuggestions) => update({ quickChatSuggestions })} />
       <ToggleRow label="Document suggestions" checked={p.longFormSuggestions} onCheckedChange={(longFormSuggestions) => update({ longFormSuggestions })} />
       <SettingRow label="Suggestion delay" description={`${p.delayMs} ms after you pause`} control={<input aria-label="Suggestion delay" type="range" min={120} max={1200} step={20} value={p.delayMs} onChange={(event) => update({ delayMs: Number(event.target.value) })} />} />
     </SettingGroup>
+    </>
   );
 }
 
@@ -369,8 +393,8 @@ function PrivacySettings() {
     </SettingGroup>
     <SettingGroup title="Personal context" description="Inspectable controls for the private context Spectra can use across conversations.">
       <SettingRow label="Class shelves" description="Choose which ManageBac classes get their own workspace. Unchosen class work stays in General." control={<Button size="sm" variant="secondary" asChild><Link href="/school">Open School</Link></Button>} />
-      <SettingRow label="Export personal context" description="Download a JSON copy for review." control={<Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => void exportContext()}>{busy === "export" ? "Preparing…" : "Export"}</Button>} />
-      <SettingRow label="Clear personal context" description={confirmClear ? "This removes the private retrieval context Spectra has learned. Your artifacts stay intact." : "Remove retrieval evidence without deleting your artifacts."} control={confirmClear ? <div className="flex items-center gap-1"><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setConfirmClear(false)}>Cancel</Button><Button size="sm" variant="destructive" disabled={busy !== null} onClick={() => void clearContext()}>{busy === "clear" ? "Clearing…" : "Clear now"}</Button></div> : <Button size="sm" variant="destructive" disabled={busy !== null} onClick={() => setConfirmClear(true)}>Clear context</Button>} />
+      <SettingRow label="Export personal context" description="Download a JSON copy for review." control={<Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => exportContext()}>{busy === "export" ? "Preparing…" : "Export"}</Button>} />
+      <SettingRow label="Clear personal context" description={confirmClear ? "This removes the private retrieval context Spectra has learned. Your artifacts stay intact." : "Remove retrieval evidence without deleting your artifacts."} control={confirmClear ? <div className="flex items-center gap-1"><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setConfirmClear(false)}>Cancel</Button><Button size="sm" variant="destructive" disabled={busy !== null} onClick={() => clearContext()}>{busy === "clear" ? "Clearing…" : "Clear now"}</Button></div> : <Button size="sm" variant="destructive" disabled={busy !== null} onClick={() => setConfirmClear(true)}>Clear context</Button>} />
     </SettingGroup>
     </>
   );

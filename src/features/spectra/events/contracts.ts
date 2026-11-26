@@ -30,6 +30,8 @@ export type SpectraCommands = {
     surface?: "full" | "panel" | "tile";
     /** Land on this place inside the work (a search hit, a citation); unknown places open the work as usual. */
     region?: WorkRegion;
+    /** Opened from inside the open work, so closing it goes back to that one. */
+    from?: "work";
   };
   "document.executeCommand": {
     artifactId: string;
@@ -43,6 +45,8 @@ export type SpectraCommands = {
   "follow.stopRequested": Record<string, never>;
   "navigation.show": NavigationShow;
   "navigation.home": Record<string, never>;
+  /** The Library's page in front again, whatever tab of it is. */
+  "library.showTab": Record<string, never>;
   "surface.share": Record<string, never>;
   /**
    * Ask a studio to close, asking first about unsynchronised changes.
@@ -105,6 +109,8 @@ export type SpectraEvents = {
   "artifact.storageMoved": { artifactId: string };
   "workspace.refreshRequested": Record<string, never>;
   "threads.changed": Record<string, never>;
+  /** A thread got its generated name, which every place showing it can use at once. */
+  "thread.named": { threadId: string; title: string };
   /** Something may have put work on the calendar or moved it (a finished run); an open calendar reads again. */
   "calendar.changed": Record<string, never>;
   /** Something about this computer's Bridge changed: refresh what shows it. */
@@ -133,12 +139,14 @@ export type SpectraEvents = {
   "threads.open": { query?: string; scope?: ThreadScope };
   /** Play Spectra's tour of the app from the start (the account menu's "Take the tour"). */
   "tour.start": Record<string, never>;
+  /** The tour opens a section of Devices (the page is already showing). */
+  "devices.section": { section: "overview" | "activity" | "files" | "office" | "settings" };
   /** The student did something for the first time; its tip is said once (onboarding/first-tips). */
   "tip.moment": { id: FirstTipId };
   /** Open the island's composer; `fresh` lets go of the thread in focus first. */
   /** Open the composer; `text` and `references` start it written, for the student to edit and send. */
   /** `send` sends the text at once, as if the student had pressed send (the daily brief's "Make it"). */
-  "island.compose": { fresh?: boolean; text?: string; references?: Array<{ id: string; type: string; title: string }>; send?: boolean };
+  "island.compose": { fresh?: boolean; text?: string; references?: Array<{ id: string; type: string; title: string }>; send?: boolean; thread?: { threadId: string; title: string } };
   /** A thread opened from elsewhere arrives in the island: `from` is what it leaves (ISLAND.md, "Arriving threads"). */
   "island.arrive": { threadId: string; from?: Figure };
   /** A notification reaches the user through the island (SHELL.md). */

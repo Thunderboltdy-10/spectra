@@ -13,6 +13,15 @@ export function BridgeInstallSteps({ platform }: { platform: BridgePlatform }) {
         <strong>Open the file you downloaded</strong>
         <span>{mac ? "Drag Spectra into Applications, then open it." : "It installs and opens Spectra in a few seconds."}</span>
       </li>
+      {mac ? (
+        <li>
+          <strong>If your Mac won&apos;t open it</strong>
+          <span>
+            macOS asks about apps from outside the App Store. Open System Settings, then Privacy &amp; Security, and choose Open
+            Anyway beside Spectra. It only asks once.
+          </span>
+        </li>
+      ) : null}
       <li>
         <strong>Allow the browser to talk to it</strong>
         <span>Your browser asks to let this page reach apps on this device. Choose Allow, or this page can&apos;t reach the app.</span>

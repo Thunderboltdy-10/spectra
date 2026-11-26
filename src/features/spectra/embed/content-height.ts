@@ -1,0 +1,32 @@
+/*
+ * How tall a sandboxed page wants to be, measured inside its frame, and the
+ * host's guard against a page that grows every time it is given room.
+ */
+
+/**
+ * Defines `spectraContentHeight()` in the frame. The document is never shorter
+ * than its frame, so the height comes from what is in it: a frame can shrink as
+ * well as grow. A part that fills the frame and scrolls inside asks for the
+ * room its hidden content needs, and a page that hides what overflows it gets
+ * its scrolling back.
+ */
+export const CONTENT_HEIGHT_SCRIPT = `function spectraContentHeight(){var root=document.documentElement,body=document.body;if(!body)return 0;var frame=window.innerHeight||0,y=window.scrollY||0;var style=getComputedStyle(body);var height=0;for(var i=0;i<body.children.length;i++){var child=body.children[i];if(/^(SCRIPT|STYLE|TEMPLATE|LINK)$/.test(child.tagName))continue;var box=child.getBoundingClientRect();if(!box.height&&!box.width)continue;var own=getComputedStyle(child);if(own.position==="fixed")continue;height=Math.max(height,box.bottom+y+(parseFloat(own.marginBottom)||0));}height+=(parseFloat(style.paddingBottom)||0);if(root.scrollHeight>frame)height=Math.max(height,root.scrollHeight);if(body.clientHeight<frame-1||body.scrollHeight>body.clientHeight+1)height=Math.max(height,body.scrollHeight);if(!body.children.length)height=Math.max(height,body.getBoundingClientRect().height);var room=0;if(frame>0){var all=body.getElementsByTagName("*");for(var j=0;j<all.length&&j<1500;j++){var part=all[j];var inner=part.clientHeight;if(!inner||inner<frame*0.6)continue;var over=part.scrollHeight-inner;if(over<2)continue;var flow=getComputedStyle(part).overflowY;if(flow==="auto"||flow==="scroll"||(flow==="hidden"&&part.parentElement===body&&over>24))room=Math.max(room,over);}}if(room)height=Math.max(height,frame)+room;if(height-frame>24&&!root.hasAttribute("data-spectra-scrolls")&&(/hidden|clip/.test(getComputedStyle(root).overflowY)||/hidden|clip/.test(style.overflowY))){root.setAttribute("data-spectra-scrolls","");root.style.setProperty("overflow-y","auto","important");body.style.setProperty("overflow-y","visible","important");}return Math.ceil(height);}`;
+
+export type HeightGuard = { last: number; step: number; repeats: number; at: number };
+
+export const heightGuard = (): HeightGuard => ({ last: 0, step: 0, repeats: 0, at: 0 });
+
+/**
+ * A page sized to its frame (100vh plus a margin) grows by the same step every
+ * time it is given room. After a few equal steps in a row, stop feeding it.
+ * Returns whether the frame should take this height.
+ */
+export function takesHeight(guard: HeightGuard, next: number, now = Date.now()) {
+  const step = next - guard.last;
+  const soon = now - guard.at < 600;
+  guard.repeats = soon && step > 0 && step === guard.step ? guard.repeats + 1 : 0;
+  guard.step = step;
+  guard.last = next;
+  guard.at = now;
+  return guard.repeats < 3;
+}

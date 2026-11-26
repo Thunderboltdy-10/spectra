@@ -8,6 +8,8 @@ import {
   type DocxProjection,
   type DocxProjectionBlock,
 } from "../../src/features/spectra/lenses/docx-lens";
+import { blockStyle } from "../../src/features/spectra/lenses/direct-run-format";
+import type { DocxStyleEntry } from "../../src/features/spectra/lenses/projection-contracts";
 import {
   documentCommandBindings,
   documentStubHandlers,
@@ -186,14 +188,15 @@ function mergeFormat(block: DocxProjectionBlock, key: string, patch: Record<stri
  * that means proving the *off* write — `w:b w:val="0"`, which is the only form
  * Word reads as "not bold here" when the style says otherwise (§17.7.3).
  */
-function toggle(block: DocxProjectionBlock, field: "bold" | "italic" | "underline" | "strike") {
+function toggle(block: DocxProjectionBlock, field: "bold" | "italic" | "underline" | "strike", style?: DocxStyleEntry) {
   const current = (block.attrs?.format ?? {}) as Record<string, unknown>;
-  return mergeFormat(block, "format", { [field]: current[field] !== true });
+  const inherited = field === "bold" || field === "italic" ? style?.[field] : undefined;
+  return mergeFormat(block, "format", { [field]: (current[field] ?? inherited) !== true });
 }
 
-const EDITS: Record<string, (block: DocxProjectionBlock) => DocxProjectionBlock> = {
-  "document.format.bold": (block) => toggle(block, "bold"),
-  "document.format.italic": (block) => toggle(block, "italic"),
+const EDITS: Record<string, (block: DocxProjectionBlock, style?: DocxStyleEntry) => DocxProjectionBlock> = {
+  "document.format.bold": (block, style) => toggle(block, "bold", style),
+  "document.format.italic": (block, style) => toggle(block, "italic", style),
   "document.format.underline": (block) => toggle(block, "underline"),
   "document.format.strike": (block) => toggle(block, "strike"),
   "document.format.fontFamily": (block) =>
@@ -285,11 +288,12 @@ export async function runDocxCommandFixtures(fixtureDir: string) {
         continue;
       }
       const before = row.proof ? await propertyCount(source, row.proof) : 0;
+      const style = blockStyle(opened.projection.styles, paragraph.attrs);
       const output = await docxLens.materialize({
         projection: {
           ...opened.projection,
           blocks: opened.projection.blocks.map((block) =>
-            block.id === paragraph.id ? edit(block) : block,
+            block.id === paragraph.id ? edit(block, style) : block,
           ),
         },
         carry: opened.preservedCarry,

@@ -14,6 +14,7 @@ import { commitChangeGroup, HUMAN_CHANGE_IDLE_MS } from "./changeGroups";
 import { timetableContentContainsPersonalState } from "./quizPrivacy";
 import { changedArtifactRegionIds } from "../src/features/spectra/collaboration/artifact-yjs-model";
 import { syncSourceNodes } from "./orgTreeShared";
+import { unedited, workEdited } from "../shared/work-edit";
 import { isArtifactTypeKey } from "../src/features/spectra/artifacts/registry";
 import { claimAuthorizesGatewayUpdate } from "./collaborationClaimAuthorization";
 import { encodeArtifactContentForStorage } from "../shared/sheet-cells";
@@ -69,6 +70,9 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(normalize(value));
 }
 
+/** Lists say "just now" for this long. */
+const EDIT_SHOWN_MS = 60_000;
+
 function artifactProjectionPatch(
   projection: GatewayProjection,
   projectionHash: string,
@@ -118,6 +122,7 @@ async function syncListingAfterProjection(
     nativeFormat?: string;
   },
   projectedTitle: string,
+  edited: boolean,
 ) {
   const listingTitle = await listingNameForNativeWork(
     ctx,
@@ -127,9 +132,9 @@ async function syncListingAfterProjection(
   if (listingTitle !== projectedTitle)
     await ctx.db.patch(artifact._id, {
       title: listingTitle,
-      updatedAt: Date.now(),
+      ...(edited ? { updatedAt: Date.now() } : {}),
     });
-  await syncSourceNodes(ctx, "work", artifact._id, listingTitle);
+  await syncSourceNodes(ctx, "work", artifact._id, listingTitle, { edited });
 }
 
 /** Provider facts and official deadlines in a planner change only through
@@ -617,7 +622,7 @@ export const recoverNativeSnapshot = internalMutation({
           liveStateVectorHash: undefined,
           syncState: "synchronized",
           lastSynchronizedAt: now,
-          updatedAt: now,
+          updatedAt: unedited(artifact.updatedAt),
         }),
       ]);
       return {
@@ -667,7 +672,7 @@ export const recoverNativeSnapshot = internalMutation({
         liveStateVectorHash: undefined,
         syncState: "synchronized",
         lastSynchronizedAt: now,
-        updatedAt: now,
+        updatedAt: unedited(artifact.updatedAt),
       }),
     ]);
     return { recovered: true, previousHeadSequence: headSequence };
@@ -850,12 +855,11 @@ export const bootstrapNative = internalMutation({
         lastSynchronizedAt: now,
       }),
     ]);
-    /* Every commit is activity, whether or not the title moved: the tree caches
-       both the name and the moment, so a recency-ordered column can be an
-       indexed window instead of a scan (D42, D40). */
+    /* The tree caches the name, so it follows (D40). Starting the room is part of
+       opening the work, so the moment it was last edited stays (D42). */
     if (projection)
-      await syncListingAfterProjection(ctx, artifact, projection.title);
-    else await syncSourceNodes(ctx, "work", artifact._id, artifact.title);
+      await syncListingAfterProjection(ctx, artifact, projection.title, false);
+    else await syncSourceNodes(ctx, "work", artifact._id, artifact.title, { edited: false });
     return { sequence: args.expectedNextSequence, duplicate: false };
   },
 });
@@ -1360,12 +1364,16 @@ export async function appendRoomUpdate(
         projectionPayloadDigest: args.projectionPayloadDigest,
       };
     }
+    // Within the last minute both dates read the same, so nothing is compared.
+    const edited =
+      now - artifact.updatedAt < EDIT_SHOWN_MS ||
+      (!args.nativeInitialization && (!projection || workEdited(artifact, finalSnapshot)));
     await ctx.db.patch(artifact._id, {
       ...projectionPatch,
       syncState: "synchronized",
       liveStateVectorHash: args.stateVectorHash,
       lastSynchronizedAt: now,
-      updatedAt: now,
+      updatedAt: edited ? now : unedited(artifact.updatedAt),
     });
     /* A title typed in the editor is a rename. The tree caches names so a
        Library row never has to fan out — which means it has to follow here, in
@@ -1373,7 +1381,7 @@ export async function appendRoomUpdate(
        records that the work was touched, which is what recency-ordered columns
        page against (D42). */
     if (projection)
-      await syncListingAfterProjection(ctx, artifact, projection.title);
+      await syncListingAfterProjection(ctx, artifact, projection.title, edited);
     if (projection) {
       // Every open human session must point at a renderable global state, even
       // when another collaborator changed a non-overlapping region afterward.
@@ -1569,20 +1577,21 @@ export const checkpoint = internalMutation({
       ),
       tags: projection.tags,
     };
+    const edited = now - artifact.updatedAt < EDIT_SHOWN_MS || workEdited(artifact, finalSnapshot);
     await ctx.db.patch(artifact._id, {
       ...artifactProjectionPatch(projection, args.projectionHash),
       title: listingTitle,
       syncState: "synchronized",
       liveStateVectorHash: args.stateVectorHash,
       lastSynchronizedAt: now,
-      updatedAt: now,
+      updatedAt: edited ? now : unedited(artifact.updatedAt),
     });
     await ctx.db.patch(room._id, {
       lastProjectionSequence: throughSequence,
       lastProjectionAt: now,
       updatedAt: now,
     });
-    await syncSourceNodes(ctx, "work", artifact._id, listingTitle);
+    await syncSourceNodes(ctx, "work", artifact._id, listingTitle, { edited });
     const openGroups = await ctx.db
       .query("changeGroups")
       .withIndex("by_artifact_status_activity", (q) =>

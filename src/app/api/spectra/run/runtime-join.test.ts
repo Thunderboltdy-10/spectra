@@ -28,7 +28,7 @@ vi.mock("@/features/spectra/compute/files/attachment-preprocessor", () => {
 vi.mock("./harness/attachments", () => ({
   persistRunAttachments: async (runId: string, executionId: string, input: unknown[] | undefined, prepared: unknown[], options: unknown) => {
     calls.push({ name: "persistRunAttachments", args: { runId, executionId, count: prepared.length, options } });
-    return prepared.map((_, index) => `attachment-${index + 1}`);
+    return { ids: prepared.map((_, index) => `attachment-${index + 1}`), stored: prepared, failed: [] };
   },
   loadRunAttachments: async () => [],
 }));

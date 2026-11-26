@@ -238,12 +238,48 @@
   opacity: 0.5;
 }
 
+/* Due during a lesson: its slips stand inside the class they belong to. */
+.today-day-lesson {
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--class-ink) 5%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in oklab, var(--class-ink) 55%, transparent);
+}
+.today-day-lesson > .today-day-item[data-class] {
+  box-shadow: none;
+  padding-bottom: 4px;
+}
+.today-day-lesson > ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 6px 6px 11px;
+}
+.today-day-lesson > ul .today-day-item {
+  padding: 5px 8px;
+  border-radius: 6px;
+  box-shadow: none;
+}
+.today-day-lesson > ul .today-day-item-title {
+  -webkit-line-clamp: 1;
+  font-size: 13px;
+}
+.today-day-lesson > ul .today-day-item-meta {
+  display: none;
+}
+.today-day-lesson[data-past] {
+  opacity: 0.5;
+}
+.today-day-lesson[data-past] .today-day-item[data-past] {
+  opacity: 1;
+}
+
 .today-day-item-title {
   display: -webkit-box;
   overflow: hidden;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
+  hyphens: auto;
   font-size: 14px;
   font-weight: 500;
   line-height: 1.3;

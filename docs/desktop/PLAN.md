@@ -43,11 +43,17 @@ The window's origin is `https://spectra.ink`, so the existing loopback HTTP + We
 `ServerState::origin_allowed` work unchanged. There is **one** code path for web and desktop, which is the main
 reliability argument; Tauri IPC from a remote origin would be a second path to keep correct.
 
+On macOS it can't travel that way: WebKit treats loopback as mixed content and blocks every request an https page
+makes to it. There `page_bridge.rs` carries the page's own requests and sockets to the Bridge's port through the app,
+byte for byte, with the origin taken from the window's address; the page's code, the origin check, sessions and
+pairing stay the ones above. Safari has no such way, so a Mac is recognised there by a picture the Bridge answers
+(`/v1/here`) or by the person saying so, and it shows what the cloud knows of it (`devices/this-mac.ts`).
+
 Desktop-only additions, all small:
 
 - **No loopback prompt.** On Windows the app handles WebView2's `PermissionRequested` for the local-network /
-  loopback kinds and allows them **only** when the requesting origin is an allowed origin. WKWebView does not
-  prompt.
+  loopback kinds and allows them **only** when the requesting origin is an allowed origin. WKWebView needs
+  the carrying above instead.
 - **A desktop marker.** An initialization script, injected only into the `main` window and only when its URL is an
   allowed origin, sets `window.spectraDesktop = { version, protocol, capabilities }` (read-only, frozen). The page
   uses it to: skip every "download/install" surface, pair silently (§4), show "Spectra for desktop" instead of

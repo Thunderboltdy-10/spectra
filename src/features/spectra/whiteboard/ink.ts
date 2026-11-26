@@ -130,9 +130,9 @@ const COLOR = /^#[0-9a-f]{6}$/i;
 /** Any drawing content, read leniently: older boards held `{}`. */
 export function inkContent(value: unknown): InkContent {
   const source = record(value);
-  const box = Array.isArray(source.box) && source.box.length === 2
-    ? [Math.max(1, Number(source.box[0]) || 1), Math.max(1, Number(source.box[1]) || 1)] as [number, number]
-    : [1, 1] as [number, number];
+  // Two edits at once could leave several sizes in the list: the last is one that was written whole.
+  const size = Array.isArray(source.box) && source.box.length >= 2 ? source.box.slice(-2) : [1, 1];
+  const box = [Math.max(1, Number(size[0]) || 1), Math.max(1, Number(size[1]) || 1)] as [number, number];
   const strokes = (Array.isArray(source.strokes) ? source.strokes : []).flatMap((raw, index): InkStroke[] => {
     const stroke = record(raw);
     if (typeof stroke.p !== "string" || !stroke.p) return [];

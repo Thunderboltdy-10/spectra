@@ -80,7 +80,7 @@ const syncLogSchema = z
     count: z.number().optional().catch(undefined),
   })
   .passthrough();
-/** One thing Bridge is doing or about to do. No Bridge reports it yet; read when one does. */
+/** One thing Bridge is doing or about to do; an older Bridge lists none. */
 const activitySchema = z
   .object({
     id: z.string(),
@@ -295,21 +295,21 @@ export function bridgeReachabilityCopy(kind: BridgeReachability): {
     return {
       label: "Not connected",
       detail:
-        "Connect this computer to use files that live on this PC. Spectra looks for Spectra for desktop only on devices you have connected.",
+        "Connect this computer to use files that live on this computer. Spectra looks for Spectra for desktop only on devices you have connected.",
     };
   }
   if (kind === "not-running") {
     return {
       label: "Not running",
       detail:
-        "Spectra for desktop isn't running on this computer. Open it from the Start menu (or Applications on a Mac); if it's already open, quit it from its icon near the clock and open it again.",
+        "Spectra for desktop isn't running on this computer. Open it from the Start menu (or Applications on a Mac); if it's already open, quit it from its icon (near the clock, or in a Mac's menu bar) and open it again.",
     };
   }
   if (kind === "port-taken") {
     return {
       label: "Not recognised",
       detail:
-        "Something else on this PC answered in place of Spectra for desktop. Restart Spectra from the system tray; if this stays, another app may be using its connection.",
+        "Something else on this computer answered in place of Spectra for desktop. Quit Spectra from its icon (near the clock, or in a Mac's menu bar) and open it again; if this stays, another app may be using its connection.",
     };
   }
   if (kind === "update-required") {
@@ -323,13 +323,13 @@ export function bridgeReachabilityCopy(kind: BridgeReachability): {
     return {
       label: "Not connected",
       detail:
-        "Spectra for desktop is running on this PC. Connect this device to use files that live here.",
+        "Spectra for desktop is running on this computer. Connect this device to use files that live here.",
     };
   }
   return {
     label: "Connected",
     detail:
-      "Runs quietly in the system tray. Files on this PC stay ordinary files.",
+      "Runs quietly in the background. Files on this computer stay ordinary files.",
   };
 }
 
@@ -647,15 +647,22 @@ export async function unpairBridge() {
  * Which folder was chosen: its grant, null when the picker was closed, and
  * undefined from a Bridge too old to say.
  */
-export async function selectBridgeFolder(): Promise<string | null | undefined> {
+/**
+ * The folder chosen in the native picker: null when none was. `relativePath` is
+ * its place inside a larger folder that already syncs ("" when it is the whole
+ * of it); a Bridge from before that says only which folder carries it.
+ */
+export async function selectBridgeFolder(): Promise<{ grantId: string; relativePath?: string } | null | undefined> {
   const revision = accountStorageRevision();
   const response = await authorizedBridgeRequest("/v1/mount/select", {
     method: "POST",
   }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
   if (!response) throw new Error("Reconnect this device before selecting a folder.");
-  const body = z.object({ grantId: z.string().nullable() }).safeParse(await response.json().catch(() => null));
+  const body = z.object({ grantId: z.string().nullable(), relativePath: z.string().optional() }).safeParse(await response.json().catch(() => null));
   assertAccountStorageRevision(revision);
-  return body.success ? body.data.grantId : undefined;
+  if (!body.success) return undefined;
+  const { grantId, relativePath } = body.data;
+  return grantId ? { grantId, relativePath } : null;
 }
 
 export type BridgeFilesSelected = {
@@ -687,7 +694,7 @@ export async function selectBridgeFiles(): Promise<BridgeFilesSelected> {
 }
 
 /** Something Spectra AI named on this computer. Bridge asks the person there; null means they said no. */
-export async function syncBridgeNamedPath(path: string): Promise<string | null> {
+export async function syncBridgeNamedPath(path: string): Promise<{ grantId: string; relativePath?: string } | null> {
   const revision = accountStorageRevision();
   const response = await authorizedBridgeRequest(
     "/v1/files/sync-named",
@@ -695,12 +702,19 @@ export async function syncBridgeNamedPath(path: string): Promise<string | null> 
     BRIDGE_FOLDER_PICKER_TIMEOUT_MS,
   );
   if (!response) throw new Error("Reconnect this device before syncing a file.");
-  const selected = z.object({ grantId: z.string().nullable().optional() }).parse(await response.json()).grantId ?? null;
+  const selected = z.object({ grantId: z.string().nullable().optional(), relativePath: z.string().optional() }).parse(await response.json());
   assertAccountStorageRevision(revision);
-  return selected;
+  return selected.grantId ? { grantId: selected.grantId, relativePath: selected.relativePath } : null;
 }
 
-const notebookSchema = z.object({ id: z.string(), name: z.string(), cloud: z.boolean().optional().default(false), synced: z.boolean().optional().default(false) });
+const notebookSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  cloud: z.boolean().optional().default(false),
+  synced: z.boolean().optional().default(false),
+  /** "2 sections and 1 page", when only part of it syncs. */
+  part: z.string().nullable().optional(),
+});
 export type BridgeNotebook = z.infer<typeof notebookSchema>;
 /** A Bridge from before OneNote answers 404, which `authorizedBridgeRequest` turns into "update". */
 async function onenoteRequest(path: string, body: unknown, timeout?: number) {
@@ -725,10 +739,36 @@ export async function bridgeOnenoteNotebooks(start = false): Promise<{ running: 
     .parse(await response.json());
 }
 
-/** Start syncing an open notebook. The same notebook twice is the same grant. */
-export async function selectBridgeNotebook(notebookId: string): Promise<string> {
+const notebookContentsSchema = z.object({
+  synced: z.boolean().default(false),
+  choice: z.object({ sections: z.array(z.string()).default([]), pages: z.array(z.string()).default([]) }).nullable().optional(),
+  sections: z.array(z.object({
+    id: z.string(),
+    name: z.string(),
+    groups: z.array(z.string()).default([]),
+    readable: z.boolean().default(true),
+    pages: z.array(z.object({ id: z.string(), title: z.string(), subpages: z.number().default(0), changed: z.string().default("") })).default([]),
+  })).default([]),
+});
+export type BridgeNotebookContents = z.infer<typeof notebookContentsSchema>;
+/** Part of a notebook: whole sections, and single pages with their subpages. */
+export type BridgeNotebookChoice = { sections: string[]; pages: string[] };
+
+/** An open notebook's sections and pages, and which sync. A Bridge from before choosing answers BRIDGE_OUTDATED. */
+export async function bridgeNotebookContents(notebookId: string): Promise<BridgeNotebookContents> {
+  const response = await onenoteRequest("/v1/onenote/contents", { notebookId }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+  return notebookContentsSchema.parse(await response.json());
+}
+
+/**
+ * Start syncing an open notebook, or the chosen part of it. The same notebook
+ * twice is the same grant, and a new choice replaces the one before. Only pass
+ * a choice after `bridgeNotebookContents` answered: an older Bridge would take
+ * the whole notebook.
+ */
+export async function selectBridgeNotebook(notebookId: string, choice?: BridgeNotebookChoice): Promise<string> {
   const revision = accountStorageRevision();
-  const response = await onenoteRequest("/v1/onenote/select", { notebookId }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
+  const response = await onenoteRequest("/v1/onenote/select", { notebookId, ...(choice ? { choice } : {}) }, BRIDGE_FOLDER_PICKER_TIMEOUT_MS);
   const grantId = z.object({ grantId: z.string() }).parse(await response.json()).grantId;
   assertAccountStorageRevision(revision);
   return grantId;
@@ -819,6 +859,16 @@ export function manualBridgeUpdateMessage(platform: BridgePlatform) {
     : "This version of Spectra for desktop is too old to update from here. Download the new one and run it: it installs over this one, and your folders stay connected.";
 }
 
+/**
+ * What the last update attempt still has to say. Older versions of the app
+ * never took back "Installing Spectra 0.2.0…" once they had become 0.2.0.
+ */
+export function standingUpdateNote(note: string | null | undefined, version: string | undefined) {
+  if (!note) return undefined;
+  const about = /Spectra (\d+\.\d+\.\d+)/.exec(note)?.[1];
+  return about && version && !bridgeVersionOlder(version, about) ? undefined : note;
+}
+
 /** "0.1.0" is older than "0.1.2". Unknown versions are never called old. */
 export function bridgeVersionOlder(version: string | undefined, latest: string | null | undefined) {
   const parts = (value: string) => value.split(/[.+-]/).slice(0, 3).map((part) => Number.parseInt(part, 10));
@@ -907,6 +957,8 @@ const officeRecentSchema = z
     /** Where it is on the computer, said plainly ("Documents", "Desktop"); never the full path. */
     place: z.string().optional().default(""),
     openedAt: z.number().nullable().optional(),
+    /** When it last changed, for an older file found on the computer (newer Bridges). */
+    changedAt: z.number().nullable().optional(),
     /** Opaque to the page: Bridge maps it back to the file when opened or added. */
     handle: z.string(),
     /** Only in OneDrive or SharePoint, with no copy on this computer. */
@@ -926,18 +978,21 @@ export type BridgeOfficeRecent = z.infer<typeof officeRecentSchema>;
  * first (Spectra for desktop after 0.1.3). An older Bridge throws BRIDGE_OUTDATED; a computer
  * without Office answers an empty list.
  */
-export async function bridgeOfficeRecents(): Promise<BridgeOfficeRecent[]> {
+export async function bridgeOfficeRecents(): Promise<{ files: BridgeOfficeRecent[]; searching: boolean }> {
   const response = await authorizedBridgeRequest(
     "/v1/office/recent",
     { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
   );
   if (!response) throw new Error("Reconnect this computer to see its Office files.");
   // One file this page can't read (from a newer Bridge) is left out, not the whole list.
-  const { files } = z.object({ files: z.array(z.unknown()).default([]) }).parse(await response.json());
-  return files.flatMap((file) => {
-    const parsed = officeRecentSchema.safeParse(file);
-    return parsed.success ? [parsed.data] : [];
-  });
+  const { files, searching } = z.object({ files: z.array(z.unknown()).default([]), searching: z.boolean().optional().default(false) }).parse(await response.json());
+  return {
+    searching,
+    files: files.flatMap((file) => {
+      const parsed = officeRecentSchema.safeParse(file);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  };
 }
 
 /** Sync one of the recent Office files: the same as choosing it in Add files. */

@@ -38,6 +38,17 @@ export function useWorkspaceTransfer() {
     }
   };
 
+  /** The same folder or artifact, found from another workspace too. Nothing is copied. */
+  const showIn = async (nodes: readonly TreeNode[], to: Destination) => {
+    try {
+      for (const node of nodes)
+        await actions.createReference(node.kind === "link" && node.target ? node.target.nodeId : node.nodeId, to.nodeId);
+      toast.success(`${nodes.length === 1 ? nodes[0]!.name : `${nodes.length} items`} also in ${to.name}.`);
+    } catch (error) {
+      toast.error(treeFailureMessage(error, `Couldn't show that in ${to.name}.`));
+    }
+  };
+
   const duplicateTo = async (nodes: readonly TreeNode[], to: Destination) => {
     const id = `duplicate:${nodes.map((node) => node.nodeId).join(",")}`;
     toast.message(`Duplicating to ${to.name}…`, { id, duration: Infinity });
@@ -115,5 +126,5 @@ export function useWorkspaceTransfer() {
     }
   };
 
-  return { moveTo, duplicateTo };
+  return { moveTo, showIn, duplicateTo };
 }

@@ -769,7 +769,7 @@ export function LiveDock({
                render it complete (RUN-010). */
             return (
               <motion.article
-                layout
+                layout="position"
                 key={tab.runId}
                 className={`spectra-live-dock-tab pointer-events-auto group relative max-w-full snap-start overflow-visible rounded-card border bg-[var(--bg-elevated)] shadow-hover ${active ? "border-[color-mix(in_oklab,var(--accent-cyan)_45%,var(--border-default))]" : "border-[var(--border-default)]"} ${expanded ? "max-sm:fixed max-sm:inset-x-3 max-sm:bottom-3 max-sm:z-composer-dock max-sm:max-h-[70dvh] max-sm:overflow-y-auto max-sm:shadow-[0_24px_80px_rgba(0,0,0,.32)]" : ""}`}
                 data-continued={active || undefined}

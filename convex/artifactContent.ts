@@ -1,6 +1,6 @@
 import { assertExclusiveDurableStorage, deleteUnboundDurableStorage } from "./durableStorageBindings";
 import { validateContentAdoption, validateDurablePayload } from "./collaborationDurablePayload";
-import { v } from "convex/values";
+import { v, type ObjectType } from "convex/values";
 import { internalMutation, mutation, query } from "./functions";
 import { getAuthenticatedActor } from "./identityShared";
 import { requireActorArtifactCapability } from "./authorityShared";
@@ -42,11 +42,11 @@ export const checkpointHead = query({
   },
 });
 
-export const adopt = internalMutation({
-  args: { artifactId: v.id("spectraArtifacts"), storageId: v.id("_storage"), digest: v.string(), byteLength: v.number(), policyVersion: v.number(), dependencies: v.optional(contentDependencyValidator) },
-  handler: async (ctx, args) => {
-    const { actor, policyVersion } = await authority(ctx, args.artifactId, true);
-    if (policyVersion !== args.policyVersion) throw new Error("COLLABORATION_GATEWAY_FORBIDDEN");
+const adoptArgs = { artifactId: v.id("spectraArtifacts"), storageId: v.id("_storage"), digest: v.string(), byteLength: v.number(), policyVersion: v.number(), dependencies: v.optional(contentDependencyValidator) };
+
+/** Takes uploaded content into an artifact, for someone already known to be allowed to change it. */
+export async function adoptContent(ctx: MutationCtx, actor: { accountId: Id<"accounts"> }, args: ObjectType<typeof adoptArgs>) {
+    const { policyVersion } = args;
     await assertExclusiveDurableStorage(ctx, args.storageId, args.artifactId, actor.accountId);
     const existing = await ctx.db.query("collaborationDurablePayloads").withIndex("by_artifact_digest", q =>
       q.eq("artifactId", args.artifactId).eq("digest", args.digest)).filter(q => q.and(
@@ -70,6 +70,14 @@ export const adopt = internalMutation({
     await ctx.scheduler.runAfter(PAYLOAD_RELEASE_GRACE_MS, internal.durablePayloadOwnership.release, { payloadRef: String(id) });
     await reconcileDurablePayloadOwners(ctx, "collaborationDurablePayloads", String(id), { dependencies });
     return { payloadRef: String(id), dependencies };
+}
+
+export const adopt = internalMutation({
+  args: adoptArgs,
+  handler: async (ctx, args) => {
+    const { actor, policyVersion } = await authority(ctx, args.artifactId, true);
+    if (policyVersion !== args.policyVersion) throw new Error("COLLABORATION_GATEWAY_FORBIDDEN");
+    return adoptContent(ctx, actor, args);
   },
 });
 

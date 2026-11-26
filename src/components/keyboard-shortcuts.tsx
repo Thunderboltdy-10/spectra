@@ -27,6 +27,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
     context: "global",
   },
   { keys: ["Mod", "Shift", "N"], description: "New thread", context: "global" },
+  { keys: ["Mod", "T"], description: "New thread in the island (desktop app)", context: "global" },
+  { keys: ["Mod", "←", "→"], description: "Switch between the island's threads", context: "global" },
+  { keys: ["Ctrl", "Tab"], description: "Next thread, from anywhere (desktop app)", context: "global" },
   { keys: ["Mod", "J"], description: "Write to Spectra", context: "global" },
   { keys: ["Mod", "."], description: "Hide or show the island", context: "global" },
   {

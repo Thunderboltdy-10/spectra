@@ -14,12 +14,16 @@
   body {
     background: var(--desk); color: var(--ink);
     font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-    display: grid; place-items: center; padding: 16px;
+    overflow: hidden;
     -webkit-user-select: none; user-select: none; cursor: default;
   }
-  main { display: grid; justify-items: center; gap: 18px; max-width: 26rem; text-align: center; }
-  img { width: 72px; height: 72px; animation: breathe 2.4s ease-in-out infinite; }
-  [data-state="offline"] img { animation: none; opacity: .55; }
+  /* The prism stands where the web app's own waiting page draws it, so it goes
+     on turning from one page to the next (src/features/spectra/life/opening.ts). */
+  .opening { position: fixed; left: 50%; top: 50%; width: 320px; height: 240px; transform: translate(-50%, -50%); opacity: 0; transition: opacity .28s ease-out, filter .28s ease-out; }
+  .opening[data-drawn] { opacity: 1; }
+  .opening[data-offline] { opacity: .45; filter: saturate(.35); }
+  main { position: fixed; left: 50%; top: calc(50% + 104px); transform: translateX(-50%); display: grid; justify-items: center; gap: 14px; width: 416px; max-width: calc(100vw - 32px); text-align: center; }
+  [data-state="opening"] h1 { font-weight: 400; font-size: 15px; color: var(--quiet); }
   h1 { font-size: 17px; font-weight: 600; margin: 0; }
   p { margin: 0; color: var(--quiet); }
   button {
@@ -28,19 +32,37 @@
   }
   button:focus-visible { outline: 2px solid #7c6cf0; outline-offset: 2px; }
   [hidden] { display: none !important; }
-  @keyframes breathe { 50% { transform: scale(1.04); opacity: .85; } }
-  @media (prefers-reduced-motion: reduce) { img { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .opening { transition: none; } }
 </style>
 </head>
 <body>
+<canvas id="opening" class="opening" aria-hidden="true"></canvas>
 <main id="start" data-state="opening" aria-live="polite">
-  <img src="prism.svg" alt="">
   <h1 id="title">Opening Spectra</h1>
   <p id="detail" hidden>Spectra can&rsquo;t reach the internet. Your folders keep syncing on this computer, and Spectra opens as soon as you&rsquo;re back online.</p>
   <button id="retry" type="button" hidden>Try again</button>
 </main>
+<script src="opening.js"></script>
 <script>
 (function () {
+  var opening = document.getElementById("opening");
+  var dark = matchMedia("(prefers-color-scheme: dark)");
+  var still = matchMedia("(prefers-reduced-motion: reduce)");
+  var stop = function () {};
+  function turn() {
+    if (!window.spectraOpening) return;
+    stop();
+    var offline = document.getElementById("start").dataset.state === "offline";
+    opening.toggleAttribute("data-offline", offline);
+    stop = window.spectraOpening(opening, {
+      dark: function () { return dark.matches; },
+      still: function () { return offline || still.matches; },
+    });
+    opening.dataset.drawn = "";
+  }
+  turn();
+  dark.addEventListener("change", turn);
+
   var desktop = window.spectraDesktop;
   var origin = desktop && desktop.origin ? desktop.origin.replace(/\/$/, "") : "https://spectra.ink";
   var start = document.getElementById("start");
@@ -52,7 +74,11 @@
 
   function offline() {
     start.dataset.state = "offline";
-    title.textContent = "You’re offline";
+    turn();
+    title.textContent = navigator.onLine ? "Spectra didn’t load" : "You’re offline";
+    detail.textContent = navigator.onLine
+      ? "It opens here as soon as it answers. Your folders keep syncing on this computer."
+      : "Spectra can’t reach the internet. Your folders keep syncing on this computer, and Spectra opens as soon as you’re back online.";
     detail.hidden = false;
     retry.hidden = false;
     clearTimeout(timer);
@@ -76,10 +102,13 @@
   retry.addEventListener("click", function () {
     start.dataset.state = "opening";
     title.textContent = "Opening Spectra";
+    turn();
     attempt();
   });
   window.addEventListener("online", attempt);
-  attempt();
+  // A page that did not load sends the window here: a moment first, so it never spins.
+  if (location.hash === "#failed") offline();
+  else attempt();
 })();
 </script>
 </body>

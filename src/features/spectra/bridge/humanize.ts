@@ -71,7 +71,7 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /BadJsonBody|length limit exceeded|too many bytes/i,
     message: () =>
-      "This file is too large to copy into Spectra in one step. It is still on this PC. Open a smaller region, or keep working from the original.",
+      "This file is too large to copy into Spectra in one step. It is still on this computer. Open a smaller region, or keep working from the original.",
   },
   {
     test: /too big: expected array|array must contain at most/i,
@@ -96,7 +96,7 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /BRIDGE_CREDENTIAL_INVALID|device-revoked/i,
     message: () =>
-      "This computer is no longer connected to Spectra. Connect it again from Files and devices if you still want copies on this PC.",
+      "This computer is no longer connected to Spectra. Connect it again from Files and devices if you still want copies on this computer.",
   },
   {
     test: /AUTH_OPERATOR_MANAGE_REQUIRED|Re-enter this school with manage access/i,
@@ -116,7 +116,7 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /could not find public function|discoverResourcesPage|presentationsForAccount|bridgeSync:/i,
     message: () =>
-      "Spectra could not list files in this folder right now. The files on this PC are unchanged.",
+      "Spectra could not list files in this folder right now. The files on this computer are unchanged.",
   },
   {
     test: /provider-managed folder|conflict windows may be wider/i,
@@ -131,7 +131,7 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /port .+ unavailable|address already in use|os error 10048/i,
     message: () =>
-      "Something else is using the Bridge connection on this PC. Close the other app, then try again.",
+      "Something else is using the Bridge connection on this computer. Close the other app, then try again.",
   },
   {
     test: /write-expired|write-failed/i,
@@ -161,6 +161,23 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
     test: /payload-unavailable|replica-payload-missing|replica-payload-unverified/i,
     message: () =>
       "Spectra could not read the stored file bytes, so this copy was not updated.",
+  },
+  {
+    test: /STORAGE_STRATEGY_(?:LOCAL_NOT_VERIFIED|RECONCILIATION_REQUIRED|PENDING_CHANGES)/,
+    message: () =>
+      "The file on this computer and the copy in Spectra are still catching up. Try again once the file is saved.",
+  },
+  {
+    test: /STORAGE_STRATEGY_LOCAL_TARGET_REQUIRED/,
+    message: () => "Add a folder on Devices first, so the file has somewhere to go.",
+  },
+  {
+    test: /STORAGE_STRATEGY_CLOUD|MOUNT_NOT_ACTIVE/,
+    message: () => "Open this with Spectra running on the computer that has the file, then try again.",
+  },
+  {
+    test: /ONENOTE_NOT_A_FILE/,
+    message: () => "This page is kept in OneNote, so it has no file to store.",
   },
   {
     test: /strategy-transition-failed|strategy-transition-expired/i,
@@ -254,7 +271,7 @@ export function humanizePublicFailure(
     if (entry.test.test(raw)) return entry.message(app);
   }
   if (isCloudDiscoveryFailure(raw)) {
-    return "Spectra could not list files in this folder right now. The files on this PC are unchanged.";
+    return "Spectra could not list files in this folder right now. The files on this computer are unchanged.";
   }
   // "CODE: A sentence." is a refusal written for the person: keep the sentence.
   const worded = raw.match(/^[A-Z][A-Z0-9_]{3,}:\s*([A-Z].{8,})$/);
@@ -276,7 +293,7 @@ export function humanizePublicFailure(
     .replace(/\s+/g, " ")
     .trim();
   if (/convex|public function|request id/i.test(stripped)) {
-    return "Spectra could not list files in this folder right now. The files on this PC are unchanged.";
+    return "Spectra could not list files in this folder right now. The files on this computer are unchanged.";
   }
   return stripped || INTERNAL_FAILURE;
 }

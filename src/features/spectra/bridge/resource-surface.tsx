@@ -1,5 +1,6 @@
 "use client";
 import { downloadDocumentBlob } from "../components/artifact-studio-file-utils";
+import { StudioExit } from "../components/studio-exit";
 import { useWorkAvailability } from "../components/use-work-availability";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
@@ -11,7 +12,7 @@ import { useAuthedArgs } from "../data/use-authed-args";
 import { Download, ExternalLink, Eye, FileText, FolderOpen, Loader2, Settings, X } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
 import type { SpectraArtifact } from "../data/api";
-import { spectraBus } from "../events";
+import { openNativeWork } from "./open-native";
 import { humanizePublicFailure } from "./humanize";
 import { useSyncPresentation } from "./use-sync-presentation";
 import { useBridgeHealth } from "./use-bridge";
@@ -22,7 +23,7 @@ import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { FileViewer, type ViewedFile } from "../files/file-viewer";
 import { fileViewKind, type OfficeViewKind } from "../files/file-kind";
 import { OfficeGhost } from "../files/office-ghost";
-import { isDocxExtension, isOneNoteFormat, isPresentationExtension, isSpreadsheetExtension, lensRouteFor } from "../../../../shared/native-formats";
+import { isDocxExtension, isOneNoteFormat, isPresentationExtension, isSpreadsheetExtension } from "../../../../shared/native-formats";
 
 const DOCUMENT_LENS = { has: isDocxExtension };
 const OFFICE_LENS = { has: (format: string) => isSpreadsheetExtension(format) || isPresentationExtension(format) };
@@ -123,32 +124,13 @@ export function ResourceSurface({
     setOpening(true);
     setOpenError(undefined);
     try {
-      const endpoint = lensRouteFor(format) ?? "/api/spectra/lenses/office";
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "open", artifactId: artifact._id }),
-      });
-      const result = (await response.json().catch(() => null)) as {
-        message?: string;
-        deferredNative?: boolean;
-      } | null;
-      if (!response.ok)
-        throw new Error(
-          result?.message ??
-            (ONENOTE_LENS.has(format) ? "This OneNote page could not be opened safely." : `This ${format.toUpperCase()} file could not be opened safely.`),
-        );
+      const result = await openNativeWork(artifact._id, format);
       // A OneNote page Spectra has not read yet: the computer that has it was
       // asked, and the page opens when its content arrives.
-      if (result?.deferredNative) {
+      if (result.deferredNative) {
         setAwaitingExport(true);
         return;
       }
-      // The lens mutation changes this identity in Convex. Tell the shell to
-      // replace its cached overview copy immediately so the open surface can
-      // switch from ResourceSurface to DocumentStudio without a remount or a
-      // duplicate work item.
-      spectraBus.emit("artifact.lensActivated", { artifactId: artifact._id });
       setBecoming(true);
     } catch (error) {
       setOpenError(
@@ -245,8 +227,9 @@ export function ResourceSurface({
   if (lens && !openError && (becoming || opening || truth === undefined || hasPayload || (ONENOTE_LENS.has(format) && awaitingExport))) {
     const nativeKind: OfficeViewKind | "notebook" = ONENOTE_LENS.has(format) ? "notebook" : DOCUMENT_LENS.has(format) ? "document" : isSpreadsheetExtension(format) ? "sheet" : "slides";
     return (
-      <section className="resource-surface" aria-label={artifact.title}>
+      <section className="resource-surface relative" aria-label={artifact.title}>
         <OfficeGhost kind={nativeKind} filename={artifact.title} note={hasPayload || becoming ? undefined : onenoteNote} />
+        <StudioExit />
       </section>
     );
   }
@@ -299,7 +282,7 @@ export function ResourceSurface({
         </p>
         <div className="resource-surface-actions">
           {lens ? (
-            <Button variant="primary" disabled={opening || (!hasPayload && !ONENOTE_LENS.has(format))} onClick={() => void openInSpectra()}>
+            <Button variant="primary" disabled={opening || (!hasPayload && !ONENOTE_LENS.has(format))} onClick={() => openInSpectra()}>
               {opening ? <Loader2 className="size-4 animate-spin" /> : <FileText className="size-4" />}
               {opening ? "Opening…" : "Open in Spectra"}
             </Button>
@@ -315,18 +298,18 @@ export function ResourceSurface({
           ) : null}
           {onThisComputer ? (
             <>
-              <Button variant={lens || viewable ? "ghost" : "primary"} onClick={() => void onComputer("open")}>
+              <Button variant={lens || viewable ? "ghost" : "primary"} onClick={() => onComputer("open")}>
                 <ExternalLink className="size-4" />
                 Open on this computer
               </Button>
-              <Button variant="ghost" onClick={() => void onComputer("reveal")}>
+              <Button variant="ghost" onClick={() => onComputer("reveal")}>
                 <FolderOpen className="size-4" />
                 Show in folder
               </Button>
             </>
           ) : null}
           {hasPayload ? (
-            <Button variant="ghost" disabled={fileAction !== null} onClick={() => void downloadCopy()}>
+            <Button variant="ghost" disabled={fileAction !== null} onClick={() => downloadCopy()}>
               <Download className="size-4" />
               {fileAction === "download" ? "Preparing…" : "Download"}
             </Button>
@@ -343,13 +326,13 @@ export function ResourceSurface({
             <p className="text-ui font-medium text-[var(--text-primary)]">Changes waiting for the original</p>
             <p className="text-caption text-[var(--text-secondary)]">Spectra has changes the file on the computer does not have yet.</p>
             <div className="resource-surface-actions">
-              <Button variant="primary" size="sm" disabled={fileAction !== null} onClick={() => void protectedAction("apply")}>
+              <Button variant="primary" size="sm" disabled={fileAction !== null} onClick={() => protectedAction("apply")}>
                 Save to the original
               </Button>
-              <Button variant="ghost" size="sm" disabled={fileAction !== null} onClick={() => void protectedAction("fork")}>
+              <Button variant="ghost" size="sm" disabled={fileAction !== null} onClick={() => protectedAction("fork")}>
                 Keep as a Spectra copy
               </Button>
-              <Button variant="ghost" size="sm" disabled={fileAction !== null} onClick={() => void protectedAction("discard")}>
+              <Button variant="ghost" size="sm" disabled={fileAction !== null} onClick={() => protectedAction("discard")}>
                 Discard the changes
               </Button>
             </div>

@@ -163,55 +163,6 @@ body {
   accent-color: var(--brand-primary);
 }
 
-/* The reference editors use one quiet persistence indicator in the global
-   command bar. Keep the artifact identity focused on the object itself. */
-.spectra-artifact-identity > .hidden.shrink-0.items-center {
-  display: none !important;
-}
-
-.spectra-artifact-identity {
-  gap: 12px !important;
-  padding-left: 20px !important;
-  padding-right: 20px !important;
-}
-
-.spectra-artifact-identity > span:first-child {
-  width: 36px !important;
-  height: 36px !important;
-  margin-top: 2px !important;
-  border-radius: var(--control-radius) !important;
-}
-
-/* Notices sit in the studio's column, except on a canvas: there they float at
-   its foot, so one arriving mid-stroke never moves the board under the pen. */
-.spectra-artifact-notices {
-  display: contents;
-}
-
-.spectra-artifact-notices[data-float] {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: min(560px, calc(100% - 32px));
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-
-.spectra-artifact-notices[data-float]:empty {
-  display: none;
-}
-
-.spectra-artifact-notices[data-float] > * {
-  pointer-events: auto;
-  border-width: 1px !important;
-  border-style: solid;
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-lg);
-}
 
 .spectra-artifact-studio[data-blueprint="planner_task"]
   .spectra-planner-description
@@ -656,7 +607,7 @@ body {
 /* Beside an open panel, the page keeps its own layers to itself: a cursor,
    peek, workbar or entrance animation in the page can rise over the page's
    own content but never over the panel next to it. */
-:has(> [data-studio-panel]) > :not([data-studio-panel]) {
+[data-studio-panel-host] > :not([data-studio-panel]) {
   isolation: isolate;
 }
 
@@ -741,12 +692,6 @@ body {
   flex-wrap: nowrap;
 }
 
-.spectra-artifact-studio[data-studio-mode="split"] .spectra-artifact-identity,
-.spectra-artifact-studio[data-studio-mode="tab"] .spectra-artifact-identity {
-  padding-left: 0 !important;
-  padding-right: 0 !important;
-}
-
 .spectra-artifact-studio[data-studio-mode="split"] .spectra-artifact-main {
   /* Clear the floating command bar + run pills so the last fields remain
      reachable after scrolling — pb-5 left Tags/Attachments under chrome. */
@@ -765,41 +710,6 @@ body {
   background: color-mix(in oklab, var(--text-tertiary) 42%, transparent);
   border: 2px solid transparent;
   background-clip: padding-box;
-}
-
-/* Title only. This used to match every textarea in the identity block, which
-   pushed the summary to 22px as well — it then competed with the title for
-   emphasis, wrapped to three lines in a split pane and was clipped by its
-   one-line clamp. The summary keeps `--text-caption`. */
-.spectra-artifact-studio[data-studio-mode="split"] .spectra-artifact-title,
-.spectra-artifact-studio[data-studio-mode="tab"] .spectra-artifact-title {
-  font-size: 22px !important;
-  line-height: 1.25 !important;
-  padding-block: 2px;
-}
-
-.spectra-artifact-studio[data-studio-mode="split"]
-  .spectra-artifact-title:not(:focus),
-.spectra-artifact-studio[data-studio-mode="tab"]
-  .spectra-artifact-title:not(:focus) {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  field-sizing: fixed !important;
-  /* 1.35em cut 2px off the descenders of a 22px title ("Biology"). */
-  max-height: 1.5em;
-  padding-block: 2px;
-  overflow: hidden !important;
-  white-space: nowrap;
-  /* A textarea ignores `text-overflow`, so a long title used to stop dead
-     mid-word and read as a rendering fault. Fading the last characters says
-     "there is more here" in the one way this element supports. Focus removes
-     the mask, because you cannot edit what you cannot see. */
-  mask-image: linear-gradient(
-    to right,
-    #000 calc(100% - 2.5rem),
-    transparent 100%
-  );
 }
 
 @container spectra-studio-split (max-width: 460px) {
@@ -939,6 +849,13 @@ body {
 
 .whiteboard-canvas[data-tool="connector"] {
   cursor: crosshair;
+}
+
+/* With a pen in hand the page is only written on: nothing on it can be picked, resized or opened by accident. */
+.whiteboard-canvas:is([data-tool="pen"], [data-tool="highlighter"], [data-tool="eraser"])
+  :is(.whiteboard-node, .whiteboard-node *, .whiteboard-group-frame *, .whiteboard-edges *) {
+  pointer-events: none !important;
+  user-select: none;
 }
 
 .whiteboard-canvas[data-tool="lasso"],
@@ -1711,26 +1628,6 @@ body {
   font-size: 0.8125rem;
 }
 
-.whiteboard-readonly-note {
-  position: absolute;
-  top: 12px;
-  left: 50%;
-  z-index: 5;
-  max-width: calc(100% - 32px);
-  transform: translateX(-50%);
-  padding: 6px 12px;
-  border: 1px solid var(--card-border);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--card-paper) 92%, transparent);
-  box-shadow: var(--card-shadow);
-  backdrop-filter: blur(10px);
-  color: var(--text-secondary);
-  font-size: var(--text-caption, 12px);
-  line-height: 1.35;
-  text-align: center;
-  pointer-events: none;
-}
-
 .whiteboard-minimap {
   position: absolute;
   right: 15px;
@@ -2023,8 +1920,8 @@ body {
   left: 50%;
   display: flex;
   /* One width for every tool, so switching tools never slides the tool
-     buttons out from under the pointer. Fits the pen's five inks. */
-  width: 480px;
+     buttons out from under the pointer. Fits the pen's inks and its own colour. */
+  width: 528px;
   min-height: 40px;
   max-width: calc(100% - 32px);
   align-items: center;
@@ -2079,6 +1976,14 @@ body {
 .whiteboard-ink-colors button[aria-pressed="true"]::after {
   box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--visible-ink, var(--ink));
   transform: scale(0.9);
+}
+/* The pen's own colour: mixed, or not yet. */
+.whiteboard-ink-colors .whiteboard-ink-own::after {
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--visible-ink, var(--ink, var(--bg-elevated))), var(--visible-ink, var(--ink, var(--bg-elevated)))) padding-box,
+    conic-gradient(from 210deg, #e5484d, #f5a524, #ffe066, #46a758, #12a5bf, #3e63dd, #8e4ec6, #e5484d) border-box;
+  box-shadow: none;
 }
 .whiteboard-ink-modes button {
   width: auto;
@@ -2186,7 +2091,7 @@ body {
   border: 1px solid var(--border-default);
   border-radius: var(--control-radius);
   outline: 0;
-  background: var(--bg-elevated);
+  background: var(--bg-primary);
   color: var(--text-primary);
   font-size: 12px;
 }
@@ -2483,6 +2388,12 @@ body {
   --ink-green: #12825a;
   --ink-blue: #236eb4;
   --ink-violet: #6a4de8;
+
+  /* The Office apps' own colours, for the work that came from them. */
+  --office-word: #185abd;
+  --office-excel: #107c41;
+  --office-powerpoint: #c43e1c;
+  --office-onenote: #7719aa;
 
   /* One hue per kind of work, so a list of mixed work is told apart at a
      glance: the glyph is drawn in the ink, on a tile of the tint. */
@@ -2897,6 +2808,10 @@ html[data-spectra-motion="none"] *::after {
   --ink-orange: #ffb766;
   --ink-yellow: #f2d66e;
   --ink-green: #5fd3a5;
+  --office-word: #2f76d8;
+  --office-excel: #1f9a56;
+  --office-powerpoint: #d9582f;
+  --office-onenote: #9b45cf;
   --ink-blue: #74b4ef;
   --ink-violet: #a993f2;
   --type-tint-strength: 18%;
@@ -2987,6 +2902,10 @@ body {
 }
 
 /* The toaster's close: a plain mark inside the word, not a bubble on its corner. */
+[data-sonner-toaster][data-sonner-toaster] {
+  font-family: inherit;
+}
+
 [data-sonner-toast] [data-close-button] {
   top: 50% !important;
   right: 10px !important;
@@ -3135,17 +3054,20 @@ button:disabled {
 
 .thinking-wave {
   position: relative;
-  background: linear-gradient(
-    100deg,
-    var(--text-secondary) 20%,
-    color-mix(in oklab, var(--accent) 45%, #fff) 40%,
-    var(--text-secondary) 60%
-  );
-  background-size: 200% 100%;
+  /* One soft band, crossing once and then resting before it comes again. */
+  background: var(--text-secondary)
+    linear-gradient(
+      100deg,
+      transparent 0%,
+      color-mix(in oklab, color-mix(in oklab, var(--accent) 45%, #fff) 46%, var(--text-secondary)) 50%,
+      transparent 100%
+    )
+    no-repeat;
+  background-size: 50% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: thinking-wave 1.8s linear infinite;
+  animation: thinking-wave 3.6s linear infinite;
 }
 
 .animate-subtle-pulse {
@@ -3187,10 +3109,11 @@ button:disabled {
 
 @keyframes thinking-wave {
   from {
-    background-position: 200% 0;
+    background-position: -100% 0;
   }
+  45%,
   to {
-    background-position: -40% 0;
+    background-position: 200% 0;
   }
 }
 
@@ -3374,7 +3297,24 @@ button:disabled {
 }
 
 .editor-gutter-grip {
+  cursor: grab;
+}
+.editor-gutter-grip:active {
   cursor: grabbing;
+}
+
+/* Where a list line being dragged would land. */
+.editor-line-drop {
+  position: absolute;
+  z-index: 12;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--accent-cyan);
+  pointer-events: none;
+}
+.editor-line-drop[hidden] {
+  display: none;
 }
 
 /* An equation is typed where it sits. While the caret is in it, the page
@@ -4194,17 +4134,16 @@ button:not(:disabled),
   .spectra-artifact-main
   .ProseMirror
   [data-ai-region="true"] {
+  /* No height of its own: the words below never move for the mark. */
   margin-inline: -0.35rem;
   padding-inline: 0.35rem;
-  padding-block: 0.1rem;
 }
 
+/* Only the mark arrives. The words are already there and stay readable. */
 @keyframes spectra-ai-region-arrive {
   from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
+    background-color: transparent;
+    box-shadow: inset 1.5px 0 0 transparent;
   }
 }
 
@@ -4622,7 +4561,7 @@ button[data-spectra-context-trigger="true"]::after {
   padding-top: 12px;
 }
 
-.presentation-studio:has(.presentation-workspace) > .spectra-editor-body {
+.presentation-studio > .spectra-editor-body[data-workspace] {
   overflow: hidden;
 }
 
@@ -6750,7 +6689,7 @@ button[data-spectra-context-trigger="true"]::after {
   width: 100%;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-input);
-  background: var(--card-paper);
+  background: var(--bg-primary);
   padding: 10px 12px;
   color: var(--text-primary);
   font-family: var(--font-sans);
@@ -8628,7 +8567,6 @@ button[data-spectra-context-trigger="true"]::after {
   overflow: auto;
 }
 
-.spectra-editor-body:has(> .spectra-item-rail),
 .spectra-quiz-builder,
 .spectra-item-rail-stage {
   display: flex;
@@ -8647,8 +8585,7 @@ button[data-spectra-context-trigger="true"]::after {
 }
 
 .spectra-quiz-builder > :not(.spectra-item-rail),
-.spectra-item-rail-stage > :not(.spectra-item-rail),
-.spectra-editor-body:has(> .spectra-item-rail) > :not(.spectra-item-rail) {
+.spectra-item-rail-stage > :not(.spectra-item-rail) {
   min-width: 0;
   min-height: 0;
   flex: 1 1 auto;
@@ -8952,6 +8889,7 @@ button[data-spectra-context-trigger="true"]::after {
     inset 3px 0 0 var(--block-ink),
     0 0 0 1px color-mix(in oklab, var(--block-ink) 18%, transparent);
   transition: background-color var(--motion-fast) var(--ease-standard);
+  container-type: inline-size;
 }
 
 /* A deadline its own block of time is held over, ready to take it back. */
@@ -8970,7 +8908,6 @@ button[data-spectra-context-trigger="true"]::after {
 }
 
 .spectra-calendar-block--short {
-  container-type: inline-size;
   flex-direction: row;
   align-items: center;
   gap: 6px;
@@ -9001,9 +8938,45 @@ button[data-spectra-context-trigger="true"]::after {
   background: var(--block-ink);
 }
 
+/* Due during a lesson: a slip of paper tucked into the foot of its block. */
+.spectra-calendar-block--in-lesson[data-due] {
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--card-paper) 88%, var(--block-ink));
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--block-ink) 24%, transparent),
+    0 1px 2px color-mix(in oklab, var(--block-ink) 14%, transparent);
+  padding: 0 7px;
+  gap: 5px;
+}
+.spectra-calendar-block--in-lesson[data-due] .spectra-calendar-block-time {
+  display: none;
+}
+.spectra-calendar-block--in-lesson[data-due] .spectra-calendar-block-title {
+  font-size: 12px;
+}
+
+/* The lesson holding it keeps its name and time on one line above. */
+.spectra-calendar-block[data-holds]:not(.spectra-calendar-block--short) {
+  flex-flow: row wrap;
+  align-content: flex-start;
+  align-items: baseline;
+  column-gap: 6px;
+}
+.spectra-calendar-block[data-holds] .spectra-calendar-block-title {
+  order: -1;
+  max-width: 100%;
+}
+.spectra-calendar-block--short[data-holds] {
+  padding-right: 50%;
+}
+
 .spectra-calendar-block-time {
   flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
   font-size: 12px;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
   color: color-mix(in oklab, var(--block-ink) 65%, var(--text-secondary));
 }
@@ -9015,6 +8988,7 @@ button[data-spectra-context-trigger="true"]::after {
   white-space: nowrap;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.25;
   color: var(--text-primary);
 }
 
@@ -9023,6 +8997,22 @@ button[data-spectra-context-trigger="true"]::after {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   white-space: normal;
+}
+.spectra-calendar-block[data-holds]:not(.spectra-calendar-block--short) .spectra-calendar-block-title {
+  -webkit-line-clamp: 1;
+}
+
+/* Narrow, a block says only when it starts, so its name always has a line. */
+@container (max-width: 118px) {
+  .spectra-calendar-block-until,
+  .spectra-calendar-block-time svg {
+    display: none;
+  }
+}
+@container (max-width: 150px) {
+  .spectra-calendar-block[data-holds] .spectra-calendar-block-time {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {
@@ -9173,7 +9163,7 @@ button[data-spectra-context-trigger="true"]::after {
   min-height: 190px;
   border-color: color-mix(in oklab, var(--border-default) 84%, transparent);
   border-radius: var(--surface-radius);
-  background: color-mix(in oklab, white 62%, var(--bg-primary));
+  background: var(--bg-primary);
 }
 
 .spectra-deck-import-report {
@@ -9917,7 +9907,7 @@ button[data-spectra-context-trigger="true"]::after {
   width: 100%;
   border: 1px solid var(--border-default);
   border-radius: var(--control-radius);
-  background: var(--bg-elevated);
+  background: var(--bg-primary);
   padding-inline: 9px;
   color: var(--text-primary);
   font-size: var(--text-micro);
@@ -9951,13 +9941,6 @@ button[data-spectra-context-trigger="true"]::after {
 }
 
 @media (max-width: 639px) {
-  .code-editor-grid {
-    display: block;
-    min-height: 560px;
-  }
-  .code-editor-grid > section {
-    min-height: 560px;
-  }
   .code-studio {
     border-inline: 0;
     border-radius: 0;
@@ -10054,12 +10037,6 @@ button[data-spectra-context-trigger="true"]::after {
 @media (max-width: 760px) {
   .spectra-wave-y {
     background-image: none;
-  }
-  .spectra-artifact-header {
-    padding: 12px 14px !important;
-  }
-  .spectra-artifact-header input:first-of-type {
-    font-size: 22px !important;
   }
   .spectra-command-bar {
     gap: 8px;
@@ -10170,13 +10147,13 @@ body {
   accent-color: var(--brand-primary);
 }
 
-/* A bare field gets paper. A field that names its own background, or sits inside a toolbar control
-   (a font size, a zoom) as part of that control's pill, keeps its surface; so do checkboxes. */
-.spectra-wave-y
-  :where(input, select, textarea):not([class*="bg-"]):where(
-    :not(.spectra-workbar-control *, [type="checkbox"], [type="radio"], [type="range"], [type="color"])
-  ) {
-  background-color: var(--bg-elevated);
+/* A bare field rests on cream, as every field does. One that names its own background, or sits
+   inside a toolbar control (a font size, a zoom) as part of that control's pill, keeps it. */
+:where(
+  .spectra-wave-y
+    :is(input, select, textarea):not([class*="bg-"], .spectra-workbar-control *, [type="checkbox"], [type="radio"], [type="range"], [type="color"])
+) {
+  background-color: var(--bg-secondary);
 }
 
 .spectra-artifact-header {
@@ -10220,22 +10197,6 @@ body {
 
 
 
-.spectra-artifact-identity > .hidden.shrink-0.items-center {
-  display: none !important;
-}
-
-.spectra-artifact-identity {
-  gap: 12px !important;
-  padding-left: 8px !important;
-  padding-right: 8px !important;
-}
-
-.spectra-artifact-identity > span:first-child {
-  width: 36px !important;
-  height: 36px !important;
-  margin-top: 2px !important;
-  border-radius: var(--control-radius) !important;
-}
 
 .spectra-workspace-header nav[aria-label="Workspace sections"] {
   width: max-content;
@@ -10243,11 +10204,10 @@ body {
 
 /* Modal dialogs share the composer-dock layer with the island. While one is
    open, the island must not steal clicks from the dialog footer. Menus are
-   left alone: the island's own menus need it to keep its hover. */
-body:has([role="dialog"][aria-modal="true"]) [data-island-root],
-body:has([role="dialog"][aria-modal="true"]) [data-island-root] *,
-body:has(.version-stage) [data-island-root],
-body:has(.version-stage) [data-island-root] * {
+   left alone: the island's own menus need it to keep its hover
+   (components/ui/island-marks.tsx). */
+[data-island-root]:is([data-marks~="inert"], [data-marks~="hidden"]),
+[data-island-root]:is([data-marks~="inert"], [data-marks~="hidden"]) * {
   pointer-events: none !important;
 }
 
@@ -10483,42 +10443,11 @@ body:has(.version-stage) [data-island-root] * {
 }
 
 .spectra-artifact-header {
-  min-height: 72px !important;
-  padding: 10px var(--spectra-studio-inline-inset) 8px !important;
+  padding: 5px var(--spectra-studio-inline-inset) !important;
 }
 
 .spectra-artifact-header-topline {
   min-height: 36px;
-}
-
-/* One description treatment. `--text-caption` on the shared scale, one line
-   collapsed, four lines once focused, and the `…` reveals the rest. */
-.spectra-artifact-title {
-  font-size: 21px;
-}
-
-.spectra-artifact-summary {
-  /* Relative to the font so a descender never lands on the clip edge — an
-     absolute 17px box sliced the tails off "p" and "g" at 13px. */
-  max-height: 1.4em;
-  padding-block: 0;
-  font-size: var(--text-caption);
-  line-height: 1.4;
-}
-
-.spectra-artifact-summary.is-expanded {
-  max-height: none;
-}
-
-@container spectra-studio (max-width: 640px) {
-  .spectra-artifact-title {
-    font-size: 18px;
-  }
-}
-
-.spectra-artifact-header .spectra-artifact-identity {
-  min-width: 0;
-  padding: 0 !important;
 }
 
 .spectra-artifact-header-actions {
@@ -10729,7 +10658,7 @@ body:has(.version-stage) [data-island-root] * {
 .spectra-quiz-studio textarea:not(.editor-sheet *) {
   border-radius: var(--chip-radius) !important;
   border-color: var(--border-default) !important;
-  background: var(--bg-elevated) !important;
+  background: var(--bg-primary) !important;
   box-shadow: none !important;
   font-family:
     var(--font-sans) !important;
@@ -11463,23 +11392,6 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   }
 }
 
-/* Collaboration recovery is contextual chrome, not artifact content. The
-   zero-height anchor in ArtifactStudio keeps reconnect cycles from reflowing
-   every editor while preserving an obvious local recovery action. */
-.spectra-collaboration-notice {
-  max-width: min(520px, calc(100vw - 28px));
-  padding: 8px 10px;
-  border: 1px solid color-mix(in oklab, #d88922 30%, var(--border-default));
-  border-radius: var(--card-radius);
-  background: color-mix(in oklab, var(--bg-elevated) 94%, #fff6e7);
-  box-shadow: 0 14px 34px -22px rgba(72, 47, 17, 0.55);
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.35;
-  backdrop-filter: blur(14px) saturate(1.08);
-  animation: spectra-held-notice var(--motion-base) var(--ease-standard) both;
-}
-
 /* Formatting is available everywhere text carries meaning, but compact fields
    do not lead with a toolbar. Focusing the native editor reveals the same
    bold/link/list/equation controls used by the long-form editor. */
@@ -11731,12 +11643,16 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   }
 }
 
-.spectra-stream-active > :last-child::after {
+/* At the end of the last words, taking no room of its own, so nothing moves when
+   it comes or goes. */
+.spectra-stream-active > .spectra-prose > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+.spectra-stream-active > .spectra-prose > :is(ul, ol):last-child > li:last-child > p:last-child::after {
   content: "";
   display: inline-block;
   width: 0.62em;
   height: 0.56em;
   margin-left: 4px;
+  margin-right: calc(-0.62em - 4px);
   vertical-align: 0.05em;
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
   background: conic-gradient(from 200deg at 50% 70%, #8b6cf6, #4f9fe6, #40c48e, #f6be40, #f05468, #8b6cf6);
@@ -11744,11 +11660,10 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
 }
 
 html[data-spectra-tail-shimmer="false"]
-  .spectra-stream-active
-  > :last-child::after,
-html[data-spectra-motion="reduced"] .spectra-stream-active > :last-child::after,
-html[data-spectra-motion="none"] .spectra-stream-active > :last-child::after {
-  content: none;
+  .spectra-stream-active > .spectra-prose :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+html[data-spectra-motion="reduced"] .spectra-stream-active > .spectra-prose :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+html[data-spectra-motion="none"] .spectra-stream-active > .spectra-prose :is(p, h1, h2, h3, h4, h5, h6):last-child::after {
+  content: none !important;
 }
 
 /* Live Dock tab motion (Phase 14.3). Entrance/exit and width changes are
@@ -11883,6 +11798,10 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   animation: spectra-panel-enter var(--motion-slow) var(--ease-standard) both;
 }
 
+.spectra-panel-enter[data-in-place] {
+  animation: none;
+}
+
 /* ================================================================ *
  * Landing (Phase 15): entrance choreography + scroll reveal.
  * All landing motion collapses under prefers-reduced-motion.
@@ -11910,8 +11829,8 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
     transition: none;
   }
   /* The tail shimmer is decoration; under OS reduced motion it stops. */
-  .spectra-stream-active > :last-child::after {
-    content: none;
+  .spectra-stream-active > .spectra-prose :is(p, h1, h2, h3, h4, h5, h6):last-child::after {
+    content: none !important;
   }
 }
 
@@ -12021,7 +11940,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   .spectra-editor-workbar {
   width: auto !important;
   max-width: none;
-  margin-top: 8px !important;
+  margin-top: 0 !important;
   margin-inline: var(--spectra-studio-inline-inset) !important;
   border-radius: var(--card-radius) !important;
 }
@@ -12336,14 +12255,19 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
    title with its glyph, the facts as quiet rows (what, then when), and its
    actions as the underlined words used across the app. */
 .spectra-status-popover {
+  width: min(24rem, calc(100vw - 24px));
   background: var(--card-paper, var(--bg-elevated));
+}
+/* Two versions to weigh up need room for both. */
+.spectra-status-popover[data-choice] {
+  width: min(30rem, calc(100vw - 24px));
 }
 
 .spectra-status-popover-head {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 16px 16px 12px;
+  padding: 16px 44px 12px 16px;
 }
 
 .spectra-status-popover-glyph {
@@ -12386,8 +12310,8 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 }
 
 .spectra-status-facts dt {
-  min-width: 0;
-  flex: 1 1 0;
+  flex: 0 0 auto;
+  margin-right: auto;
   color: var(--text-primary);
   line-height: 1.35;
 }
@@ -12395,13 +12319,11 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 .spectra-status-facts dd {
   min-width: 0;
   flex: 0 1 auto;
-  max-width: 62%;
+  max-width: 72%;
   margin: 0;
-  overflow: hidden;
   color: var(--text-tertiary);
   text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
@@ -12412,30 +12334,32 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   font-size: 13px;
 }
 
+/* Each action is a row as wide as the slip. */
 .spectra-status-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  margin-top: 4px;
-  padding: 10px 16px 14px;
+  display: grid;
+  gap: 1px;
+  margin: 4px 8px 8px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in oklab, var(--border-subtle) 70%, transparent);
 }
 
-/* The app's text links: words with a soft underline that firms on hover. */
 .spectra-status-actions button {
-  border-radius: 6px;
+  min-width: 0;
+  padding: 7px 8px;
+  border-radius: 8px;
   color: var(--text-secondary);
   font-size: 14px;
   font-weight: 500;
-  text-decoration: underline;
-  text-decoration-color: color-mix(in oklab, var(--text-secondary) 35%, transparent);
-  text-underline-offset: 4px;
-  transition: color var(--motion-fast) var(--ease-standard);
+  text-align: left;
+  overflow-wrap: anywhere;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
 }
 
 .spectra-status-actions button:hover {
+  background: var(--bg-hover);
   color: var(--text-primary);
-  text-decoration-color: currentColor;
 }
 
 .spectra-status-actions button:focus-visible {
@@ -12445,7 +12369,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 
 .spectra-status-actions button[data-primary] {
   color: var(--text-primary);
-  text-decoration-color: currentColor;
+  background: var(--bg-hover);
 }
 
 .spectra-status-actions button:disabled {
@@ -12825,6 +12749,11 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   color: var(--text-primary);
 }
 
+.spectra-gallery-tile-character {
+  font-size: 1.15em;
+  line-height: 1;
+}
+
 .spectra-gallery-tile:hover:not(:disabled) {
   background: var(--bg-hover);
 }
@@ -12922,33 +12851,6 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   opacity: 0.35;
 }
 
-.spectra-workbar-control-color {
-  flex-direction: column;
-  gap: 1px;
-  padding: 0 8px;
-}
-
-.spectra-workbar-color-bar {
-  display: block;
-  width: 15px;
-  height: 3px;
-  border-radius: 2px;
-  box-shadow: inset 0 0 0 1px rgb(45 31 17 / 0.18);
-}
-
-/* No colour is a state, not an absence: the well shows a slash rather than
-   going blank, so "Automatic" reads as a choice. */
-.spectra-workbar-color-bar[data-empty="true"] {
-  background: linear-gradient(
-    to bottom right,
-    transparent 44%,
-    var(--text-tertiary) 44%,
-    var(--text-tertiary) 56%,
-    transparent 56%
-  );
-  box-shadow: inset 0 0 0 1px var(--border-default);
-}
-
 .spectra-workbar-control-segmented {
   gap: 1px;
   border-color: transparent;
@@ -13022,42 +12924,6 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 .spectra-workbar-control-check {
   flex: 0 0 auto;
   color: var(--accent);
-}
-
-.spectra-workbar-color-grid {
-  display: grid;
-  grid-template-columns: repeat(5, 22px);
-  gap: 4px;
-  padding: 2px;
-}
-
-.spectra-workbar-color-swatch {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--chip-radius);
-  box-shadow: inset 0 0 0 1px rgb(45 31 17 / 0.16);
-}
-
-.spectra-workbar-color-swatch:hover,
-.spectra-workbar-color-swatch[data-selected="true"] {
-  box-shadow:
-    inset 0 0 0 1px rgb(45 31 17 / 0.2),
-    0 0 0 2px var(--bg-elevated),
-    0 0 0 3px var(--text-primary);
-}
-
-.spectra-workbar-color-clear {
-  grid-column: 1 / -1;
-  height: 26px;
-  border-radius: var(--chip-radius);
-  color: var(--text-secondary);
-  font-size: var(--text-micro);
-  font-weight: 600;
-}
-
-.spectra-workbar-color-clear:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
 }
 
 /* The overflow rendering: the control is already open, because a menu that
@@ -13265,6 +13131,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
    A document reads as a page, a deck as thumbnails beside the current slide,
    a workbook as a grid with its sheet tabs. Read-only throughout. */
 .file-viewer-ghost {
+  position: relative;
   display: flex;
   width: 100%;
   height: 100%;
@@ -13314,12 +13181,27 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   stroke-linecap: round;
   opacity: 0.7;
 }
-.file-viewer-ghost-note {
+/* What a skeleton waits for, said when it is slow (components/ui/slow-note.tsx). */
+.skeleton-note {
   position: absolute;
   inset: auto 0 32px;
+  padding: 0 24px;
   text-align: center;
   color: var(--text-secondary);
   font-size: var(--text-caption);
+  animation: skeleton-note-in var(--motion-base) var(--ease-standard);
+}
+@keyframes skeleton-note-in {
+  from {
+    opacity: 0;
+  }
+}
+.editor-skeleton-board {
+  position: relative;
+  min-height: 0;
+  flex: 1 1 auto;
+  background-image: radial-gradient(circle, color-mix(in oklab, var(--text-primary) 9%, transparent) 1px, transparent 1.2px);
+  background-size: 24px 24px;
 }
 @media (max-width: 640px) {
   .file-viewer-ghost-rail[data-pages] { display: none; }
@@ -14183,6 +14065,21 @@ html[data-spectra-carrying] .spectra-presence-actor[data-actor-kind="ai"] {
   gap: 8px;
   text-align: left;
 }
+.spectra-change-count {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.spectra-change-count [data-change="added"] {
+  color: var(--success);
+}
+.spectra-change-count [data-change="removed"] {
+  color: var(--danger);
+}
 .spectra-thinking-mark,
 .spectra-thinking-indent {
   width: 14px;
@@ -14612,7 +14509,7 @@ button.work-origin:hover {
 
 /* A work with a status strip along its foot: the island rests above the strip
    rather than over the word count. */
-:root:has(.spectra-artifact-studio[data-studio-mode="tab"] .document-rail) [data-island-root] {
+[data-island-root][data-marks~="raised"] {
   bottom: 24px;
 }
 
@@ -14644,39 +14541,4 @@ button.work-origin:hover {
 :root[data-spectra-focus="always"] :focus:not([data-quiet-focus]) {
   outline: var(--focus-ring);
   outline-offset: 2px;
-}
-
-/* Text colour and highlight swatches, opened inline in a field's format bar. */
-.spectra-rich-text-swatches {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 6px;
-  border-left: 1px solid var(--card-border);
-}
-
-.spectra-rich-text-swatches button {
-  width: 18px;
-  height: 18px;
-  border: 1px solid color-mix(in oklab, var(--text-primary) 18%, transparent);
-  border-radius: 999px;
-  background: var(--swatch);
-  cursor: pointer;
-}
-
-.spectra-rich-text-swatches button[data-paint="color"] {
-  background: var(--card-paper);
-  box-shadow: inset 0 -5px 0 var(--swatch);
-}
-
-.spectra-rich-text-swatches button:hover,
-.spectra-rich-text-swatches button:focus-visible {
-  outline: 2px solid var(--brand-primary);
-  outline-offset: 1px;
-}
-
-.spectra-rich-text-swatches button.is-clear {
-  background:
-    linear-gradient(135deg, transparent 45%, var(--text-tertiary) 45% 55%, transparent 55%),
-    var(--card-paper);
 }

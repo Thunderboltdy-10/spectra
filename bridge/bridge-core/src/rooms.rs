@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
@@ -409,10 +409,32 @@ pub struct Rooms {
     open: Mutex<HashMap<String, Arc<Mutex<Room>>>>,
     next_peer: AtomicU64,
     authority: Mutex<Option<StoredWorkAuthority>>,
+    /// Works on their way online. Nobody opens one until it has arrived or stayed.
+    leaving: Mutex<HashSet<String>>,
+    left: Condvar,
 }
 
 #[derive(Clone)]
-struct StoredWorkAuthority { deployment: String, credential: String }
+pub(crate) struct StoredWorkAuthority { pub(crate) deployment: String, pub(crate) credential: String }
+
+/// Keeps a work closed while it is sent online.
+pub(crate) struct Leaving {
+    rooms: Arc<Rooms>,
+    artifact_id: String,
+    /// Which change the work was at; anything later is not in what was sent.
+    pub(crate) rev: i64,
+    pub(crate) state: Vec<u8>,
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        locked(&self.rooms.leaving).remove(&self.artifact_id);
+        self.rooms.left.notify_all();
+    }
+}
+
+/// How long opening a work waits for it to finish leaving.
+const LEAVING_WAIT: Duration = Duration::from_secs(45);
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -420,7 +442,7 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Rooms {
     pub fn new(store: Arc<WorkStore>) -> Arc<Self> {
-        Arc::new(Self { store, open: Mutex::new(HashMap::new()), next_peer: AtomicU64::new(1), authority: Mutex::new(None) })
+        Arc::new(Self { store, open: Mutex::new(HashMap::new()), next_peer: AtomicU64::new(1), authority: Mutex::new(None), leaving: Mutex::default(), left: Condvar::new() })
     }
 
     pub async fn for_account(store_path: std::path::PathBuf, legacy_path: std::path::PathBuf, deployment: String, credential: String, account: String) -> anyhow::Result<Arc<Self>> {
@@ -443,7 +465,7 @@ impl Rooms {
                 Ok(store)
             }).await??
         } else { store };
-        Ok(Arc::new(Self { store: Arc::new(store), open: Mutex::new(HashMap::new()), next_peer: AtomicU64::new(1), authority: Mutex::new(Some(StoredWorkAuthority { deployment, credential })) }))
+        Ok(Arc::new(Self { store: Arc::new(store), open: Mutex::new(HashMap::new()), next_peer: AtomicU64::new(1), authority: Mutex::new(Some(StoredWorkAuthority { deployment, credential })), leaving: Mutex::default(), left: Condvar::new() }))
     }
 
     pub(crate) fn refresh_authority(&self, deployment: String, credential: String) {
@@ -452,6 +474,45 @@ impl Rooms {
 
     pub(crate) fn clear_authority(&self) { *locked(&self.authority) = None; }
 
+    pub(crate) fn authority(&self) -> Option<StoredWorkAuthority> { locked(&self.authority).clone() }
+
+    pub(crate) fn is_open(&self, artifact_id: &str) -> bool { locked(&self.open).contains_key(artifact_id) }
+
+    /// The work as it is now, kept closed until the answer is dropped. Nothing
+    /// when someone has it open or it isn't here.
+    pub(crate) fn begin_leaving(self: &Arc<Self>, artifact_id: &str) -> anyhow::Result<Option<Leaving>> {
+        let open = locked(&self.open);
+        if open.contains_key(artifact_id) {
+            return Ok(None);
+        }
+        let Some(rev) = self.store.rev_of(artifact_id)? else { return Ok(None) };
+        let state = self.store.readable_state(artifact_id)?.0;
+        locked(&self.leaving).insert(artifact_id.to_string());
+        Ok(Some(Leaving { rooms: self.clone(), artifact_id: artifact_id.to_string(), rev, state }))
+    }
+
+    /// Lets go of a work once it is online, unless it changed here meanwhile.
+    pub(crate) fn finish_leaving(&self, artifact_id: &str, rev: i64) -> anyhow::Result<bool> {
+        let open = locked(&self.open);
+        if open.contains_key(artifact_id) || self.store.rev_of(artifact_id)?.is_some_and(|now| now != rev) {
+            return Ok(false);
+        }
+        self.store.remove(artifact_id)?;
+        Ok(true)
+    }
+
+    /// Puts a work arriving from online in place. `held` is what was here before
+    /// it was asked for: anything that happened since keeps it out.
+    pub(crate) fn take_in(&self, artifact_id: &str, projection: &Projection, state: &[u8], held: Option<i64>) -> anyhow::Result<bool> {
+        Update::decode_v1(state).context("reading the work to take in")?;
+        let open = locked(&self.open);
+        if open.contains_key(artifact_id) || self.store.rev_of(artifact_id)? != held {
+            return Ok(false);
+        }
+        self.store.take_in(artifact_id, projection, state)?;
+        Ok(true)
+    }
+
     pub fn store(&self) -> &WorkStore {
         &self.store
     }
@@ -459,6 +520,18 @@ impl Rooms {
     fn join(&self, artifact_id: &str, raw_key: &str, out: &Outgoing) -> anyhow::Result<(Arc<Mutex<Room>>, u64)> {
         let peer = self.next_peer.fetch_add(1, Ordering::Relaxed);
         let mut open = locked(&self.open);
+        if locked(&self.leaving).contains(artifact_id) {
+            drop(open);
+            let leaving = locked(&self.leaving);
+            let (leaving, _) = self
+                .left
+                .wait_timeout_while(leaving, LEAVING_WAIT, |leaving| leaving.contains(artifact_id))
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let over = !leaving.contains(artifact_id);
+            drop(leaving);
+            anyhow::ensure!(over && self.store.rev_of(artifact_id)?.is_some(), "This artifact was just moved online.");
+            open = locked(&self.open);
+        }
         let room = match open.get(artifact_id) {
             Some(room) => room.clone(),
             None => {
@@ -660,9 +733,17 @@ impl Rooms {
                 .store
                 .version(&text("artifactId")?, params["id"].as_i64().ok_or_else(|| anyhow!("id is missing"))?)?
                 .unwrap_or(Value::Null),
-            "summary" => self.store.summary()?,
+            "summary" => {
+                let mut summary = self.store.summary()?;
+                // This Bridge moves works between here and online by itself.
+                summary["moves"] = true.into();
+                summary
+            }
             // Names only, one level, in the ordinary places: nothing is opened or changed.
-            "computerNames" => crate::computer_names::list(params["path"].as_str().unwrap_or(""))?,
+            "computerNames" => match params["query"].as_str().filter(|query| !query.trim().is_empty()) {
+                Some(query) => crate::computer_names::find(query)?,
+                None => crate::computer_names::list(params["path"].as_str().unwrap_or(""))?,
+            },
             "backup" => {
                 let (bundle, works, snapshot) = self.store.backup_bundle(params["full"].as_bool().unwrap_or(false))?;
                 json!({ "bundleBase64": base64_of(&bundle), "works": works, "bytes": bundle.len(), "snapshotRev": snapshot })
@@ -760,7 +841,13 @@ impl Connection {
             return Ok(());
         }
         if !self.joined.contains_key(raw_key) {
-            let (room, peer) = self.rooms.join(&artifact_id, raw_key, &self.out)?;
+            let (room, peer) = match self.rooms.join(&artifact_id, raw_key, &self.out) {
+                Ok(joined) => joined,
+                Err(error) => {
+                    self.send(raw_key, &auth_body(1, &format!("{error:#}")));
+                    return Ok(());
+                }
+            };
             self.joined.insert(raw_key.to_string(), Joined { artifact_id, room, peer });
         }
         self.send(raw_key, &auth_body(2, "read-write"));
@@ -1026,6 +1113,18 @@ where
 
 /// Reads `{id, method, params}` and answers `{id, result}` or `{id, error}`.
 pub async fn answer_store_request(rooms: Arc<Rooms>, text: String) -> String {
+    if text.contains("\"bringIn\"") {
+        let request: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        if request["method"] == "bringIn" {
+            let id = request["id"].clone();
+            let paths: Vec<String> = serde_json::from_value(request["params"]["paths"].clone()).unwrap_or_default();
+            return match crate::server::bring_in(&paths).await {
+                Ok(items) => json!({ "id": id, "result": { "agreed": items.is_some(), "items": items.unwrap_or_default() } }),
+                Err(error) => json!({ "id": id, "error": error }),
+            }
+            .to_string();
+        }
+    }
     enum Answer { Ready(Value), Restore { id: Value, bundle: ValidatedBackup, only_held: bool, hand_over: Option<String> } }
     let request_rooms = rooms.clone();
     let answered = tokio::task::spawn_blocking(move || {

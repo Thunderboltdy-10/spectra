@@ -4,6 +4,7 @@ import * as React from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "./tooltip";
+import { usePress } from "./use-press";
 
 export type IconButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
   /** A Spectra glyph, or a node (editor workbars pass a lucide icon). */
@@ -25,9 +26,10 @@ const GLYPHS = { compact: 16, default: 18, large: 20 } as const;
 
 /** An icon-only control: always named, always with a tooltip (LANGUAGE.md). */
 export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon, label, shortcut, size = "default", accent, pressed, tooltipSide = "top", className, type, ...props },
+  { icon, label, shortcut, size = "default", accent, pressed, tooltipSide = "top", className, type, onClick, "aria-busy": ariaBusy, ...props },
   ref,
 ) {
+  const press = usePress(onClick);
   const glyph = typeof icon === "string" ? <Icon name={icon as IconName} size={GLYPHS[size]} accent={accent} /> : icon;
   return (
     <Tooltip label={label} shortcut={shortcut} side={tooltipSide}>
@@ -48,6 +50,8 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
           className,
         )}
         {...props}
+        onClick={press.onClick}
+        aria-busy={ariaBusy ?? (press.busy || undefined)}
       >
         {glyph}
       </button>

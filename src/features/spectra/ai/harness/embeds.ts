@@ -23,7 +23,25 @@ export type EmbedRow = {
   state: EmbedState;
   /** A pin whose source was deleted can be checked again with recheck. */
   recheckable?: boolean;
+  /** What its source calls its parts, their names, and which of them it shows. */
+  noun?: string;
+  sections?: string[];
+  shows?: "one" | "all" | string[];
 };
+
+const MOST_NAMED = 24;
+
+function parts(row: EmbedRow) {
+  if (!row.sections?.length) return "";
+  const names = row.sections.slice(0, MOST_NAMED).map(quote).join(", ");
+  const more = row.sections.length > MOST_NAMED ? ` and ${row.sections.length - MOST_NAMED} more` : "";
+  const shows = Array.isArray(row.shows)
+    ? `shows only ${row.shows.map(quote).join(", ")}`
+    : row.shows === "all"
+      ? "shows all in order"
+      : "shows one at a time";
+  return ` It ${shows}; its ${row.noun ?? "parts"}: ${names}${more}.`;
+}
 
 const STATE: Record<EmbedState, string> = {
   ready: "shows its source",
@@ -50,7 +68,7 @@ function line(row: EmbedRow) {
       ? "follows the live artifact"
       : `pinned to version ${row.pinnedVersionId ?? "unknown"}${row.versionName ? ` named ${quote(row.versionName)}` : ""}${row.versionAt ? ` from ${when(row.versionAt)} UTC` : ""}`;
   const recheck = row.recheckable ? "; recheck can restore it" : "";
-  return `- Embed ${row.embedId} of ${source} at region ${row.regionId}: ${row.mode}, ${follows}, ${row.interaction === "read" ? "read only" : `${row.interaction} allowed`}; ${STATE[row.state]}${recheck}.`;
+  return `- Embed ${row.embedId} of ${source} at region ${row.regionId}: ${row.mode}, ${follows}, ${row.interaction === "read" ? "read only" : `${row.interaction} allowed`}; ${STATE[row.state]}${recheck}.${parts(row)}`;
 }
 
 export function formatEmbeds(rows: readonly EmbedRow[], title: string, canConfigure: boolean) {

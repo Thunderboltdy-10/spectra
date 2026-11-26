@@ -23,10 +23,12 @@ pub async fn cloud_reachable(deployment_url: &str) -> bool {
 /// calling back with each change. `on_signal(busy, changed, exports)`: `busy`
 /// says queued work is waiting here, `changed` that there is something new to
 /// claim, `exports` that someone is waiting for a OneNote family's content.
+/// `on_works` hears of works to move between this computer and online.
 pub async fn watch_work_signal(
     deployment_url: &str,
     credential: &str,
-    mut on_signal: impl FnMut(bool, bool, bool),
+    mut on_signal: impl FnMut(bool, bool, bool, Option<u64>),
+    mut on_works: impl FnMut(crate::work_keeper::WorksSignal),
 ) -> anyhow::Result<()> {
     use futures_util::StreamExt;
     let mut client = convex::ConvexClient::new(deployment_url).await?;
@@ -47,15 +49,37 @@ pub async fn watch_work_signal(
         let has_work = ["write", "fs", "transition", "export"].iter().any(|name| field(name) != convex::Value::Null);
         let exports = field("export") != convex::Value::Null;
         let changed = has_work && last.as_ref() != Some(&value);
+        // A server from before this says nothing, and retries wait their usual turn.
+        let retry_at = match field("retryAt") {
+            convex::Value::Float64(at) if at > 0.0 => Some(at as u64),
+            _ => None,
+        };
+        // A server from before this says nothing of works, which reads as none.
+        on_works(crate::work_keeper::WorksSignal {
+            going: move_signal(&field("move")),
+            awaiting: match field("awaiting") {
+                convex::Value::String(id) => Some(id),
+                _ => None,
+            },
+        });
         last = Some(value);
-        on_signal(busy, changed, exports);
+        on_signal(busy, changed, exports, retry_at);
     }
     Ok(())
 }
 
+fn move_signal(value: &convex::Value) -> Option<crate::work_keeper::MoveSignal> {
+    let convex::Value::Object(fields) = value else { return None };
+    let text = |name: &str| match fields.get(name) {
+        Some(convex::Value::String(text)) => Some(text.clone()),
+        _ => None,
+    };
+    Some(crate::work_keeper::MoveSignal { key: text("key")?, to_device: text("to")? == "device", store_id: text("storeId") })
+}
+
 const CLOUD_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const CLOUD_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
-fn cloud_client() -> anyhow::Result<reqwest::Client> {
+pub(crate) fn cloud_client() -> anyhow::Result<reqwest::Client> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
         return Ok(client.clone());
@@ -245,12 +269,22 @@ async fn cloud_request<T: for<'de> Deserialize<'de>>(
     path: &str,
     args: serde_json::Value,
 ) -> anyhow::Result<T> {
+    cloud_request_within(deployment_url, kind, path, args, CLOUD_REQUEST_TIMEOUT).await
+}
+
+pub(crate) async fn cloud_request_within<T: for<'de> Deserialize<'de>>(
+    deployment_url: &str,
+    kind: &str,
+    path: &str,
+    args: serde_json::Value,
+    timeout: Duration,
+) -> anyhow::Result<T> {
     let response = cloud_client()?
         .post(format!(
             "{}/api/{kind}",
             deployment_url.trim_end_matches('/')
         ))
-        .timeout(CLOUD_REQUEST_TIMEOUT)
+        .timeout(timeout)
         .json(&serde_json::json!({ "path": path, "format": "json", "args": args }))
         .send()
         .await
@@ -552,10 +586,17 @@ pub async fn register_mount(
     double_sync_risk: bool,
     owner_lock_paths: &[String],
     selected_file: Option<&str>,
+    cloud_place: Option<&crate::cloud_drive::CloudPlace>,
 ) -> anyhow::Result<String> {
     let mut args = serde_json::json!({ "credential": credential, "rootLabel": root_label, "grantId": grant_id, "rootKey": root_key, "scanId": scan_id, "fileCount": file_count, "doubleSyncRisk": double_sync_risk, "ownerLockPaths": owner_lock_paths });
     if let Some(name) = selected_file {
         args["selectedFile"] = name.into();
+    }
+    if let Some(place) = cloud_place {
+        args["cloudKey"] = place.key.as_str().into();
+        if let Some(account) = &place.account {
+            args["cloudAccount"] = account.as_str().into();
+        }
     }
     mutation(deployment_url, "bridgeSync:registerMount", args).await
 }
@@ -656,6 +697,27 @@ pub async fn report_changes(
 
 /// Tells the cloud these files are gone from the folder. Only they are touched:
 /// a pass over a folder where nothing went missing writes nothing.
+/// Pages of a notebook no longer chosen to sync: Spectra puts its copy in the bin.
+pub async fn report_left_out_resources(
+    deployment_url: &str,
+    credential: &str,
+    mount_id: &str,
+    local_resource_ids: &[String],
+) -> anyhow::Result<()> {
+    let _: serde_json::Value = mutation(
+        deployment_url,
+        "bridgeSync:reportMissingResources",
+        serde_json::json!({
+            "credential": credential,
+            "mountId": mount_id,
+            "localResourceIds": local_resource_ids,
+            "leftOut": true,
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
 pub async fn report_missing_resources(
     deployment_url: &str,
     credential: &str,
@@ -1214,11 +1276,20 @@ pub async fn drain_cloud_queue(
     deployment_url: &str,
     credential: &str,
 ) -> anyhow::Result<Vec<DeliveredChange>> {
-    drain_cloud_queue_holding(journal, deployment_url, credential, &HashSet::new()).await
+    Ok(drain_cloud_queue_holding(journal, deployment_url, credential, &HashSet::new()).await?.delivered)
 }
 
 /// How long a change from a paused folder waits before it is looked at again.
 pub const PAUSED_FOLDER_RECHECK: Duration = Duration::from_secs(15);
+
+/// What one drain of the queue came to.
+#[derive(Debug, Default)]
+pub struct DrainedChanges {
+    /// Taken by the cloud, which may now want the bytes.
+    pub delivered: Vec<DeliveredChange>,
+    /// Declined by the cloud, each with why.
+    pub declined: Vec<(QueuedChangeEnvelope, String)>,
+}
 
 /// Drains outbound changes, keeping those of paused folders (by local grant)
 /// in the journal untouched until the folder resumes.
@@ -1227,7 +1298,7 @@ pub async fn drain_cloud_queue_holding(
     deployment_url: &str,
     credential: &str,
     paused_grants: &HashSet<String>,
-) -> anyhow::Result<Vec<DeliveredChange>> {
+) -> anyhow::Result<DrainedChanges> {
     let mut grouped = BTreeMap::<String, Vec<(QueueItem, QueuedChangeEnvelope)>>::new();
     for item in journal.due_queue(100)? {
         if !paused_grants.is_empty()
@@ -1269,7 +1340,7 @@ pub async fn drain_cloud_queue_holding(
             )?,
         }
     }
-    let mut delivered = Vec::new();
+    let mut drained = DrainedChanges::default();
     for (mount_id, batch) in grouped {
         let changes = batch
             .iter()
@@ -1300,16 +1371,16 @@ pub async fn drain_cloud_queue_holding(
             .collect::<BTreeMap<_, _>>();
         for (item, envelope) in batch {
             match by_journal.get(&envelope.change.journal_id) {
-                Some(result) if result.error_code.is_none() => delivered.push(DeliveredChange {
+                Some(result) if result.error_code.is_none() => drained.delivered.push(DeliveredChange {
                     item,
                     envelope,
                     result: result.clone(),
                 }),
-                Some(result) => journal.fail_queue(
-                    &item,
-                    result.error_code.as_deref().unwrap_or("change-rejected"),
-                    "The cloud rejected this file change",
-                )?,
+                Some(result) => {
+                    let code = result.error_code.as_deref().unwrap_or("change-rejected");
+                    journal.fail_queue(&item, code, "The cloud rejected this file change")?;
+                    drained.declined.push((envelope, code.to_owned()));
+                }
                 None => journal.retry_queue(
                     item.id,
                     Backoff::delay_for_attempt(item.attempts, &item.op_id),
@@ -1317,7 +1388,7 @@ pub async fn drain_cloud_queue_holding(
             }
         }
     }
-    Ok(delivered)
+    Ok(drained)
 }
 
 #[cfg(test)]
@@ -1591,7 +1662,7 @@ mod tests {
             drain_cloud_queue_holding(&journal, "http://127.0.0.1:1", "unused", &paused)
                 .await
                 .unwrap();
-        assert!(delivered.is_empty());
+        assert!(delivered.delivered.is_empty());
         assert!(journal.due_queue(10).unwrap().is_empty(), "held, not due");
         assert_ne!(
             journal.by_key("held").unwrap().unwrap().state,

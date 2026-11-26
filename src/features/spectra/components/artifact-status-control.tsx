@@ -29,6 +29,7 @@ const STATE_NAME: Record<ArtifactStatusState, string> = {
   offline: "Offline",
   syncing: "Updating the desktop file",
   waitingOffice: "Waiting for Office",
+  fileBehind: "File not updated yet",
   readOnly: "Read only",
   versions: "Two versions",
   problem: "Problem",
@@ -95,7 +96,7 @@ export function ArtifactStatusControl({
       <span className="sr-only" role="status" aria-live="polite">
         {status.words ?? ""}
       </span>
-      <PopoverContent align="end" className="spectra-status-popover w-[19rem] p-0" aria-label="Status details">
+      <PopoverContent closable align="end" className="spectra-status-popover p-0" data-choice={status.state === "versions" || undefined} aria-label="Status details">
         <div className="spectra-status-popover-head">
           <span className="spectra-status-popover-glyph" style={{ color: status.hue }}>
             <Icon name={status.glyph} size={20} accent={status.hue} animate={status.running} />

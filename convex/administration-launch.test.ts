@@ -1,10 +1,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./_generated/api";
-import { schoolOverview } from "./administration";
-import type { MutationCtx } from "./_generated/server";
-import { bridgeKey, calendarFixture, identity } from "../scripts/test-fixtures/managebac-calendar";
-import { observeDatabase } from "../scripts/perf-read-ledger";
+import { bridgeKey, calendarFixture } from "../scripts/test-fixtures/managebac-calendar";
 
 // These fixtures use fixed due dates, so the two-week task retention would treat them as long gone.
 vi.mock("../shared/school-sync", async (importOriginal) => {
@@ -44,38 +41,14 @@ describe("school administration launch evidence", () => {
     await expect(f.user.query(api.managebac.conflictComparison, { conflictId })).rejects.toThrow("INTEGRATION_CONFLICT_FORBIDDEN");
   });
 
-  it("reports conflicts from one bounded indexed read and derives freshness from the configured SLA", async () => {
+  it("derives freshness from the configured SLA", async () => {
     const f = await calendarFixture(modules, "school_admin");
     await f.sync();
-    const { task } = await f.items();
-    await f.t.run(async ctx => {
-      await ctx.db.patch(f.seed.integrationId, { lastSyncAt: Date.now() - 61 * 60_000 });
-      const record = await ctx.db.query("externalRecords").first();
-      for (let i = 0; i < 120; i++) await ctx.db.insert("externalSyncConflicts", {
-        integrationId: f.seed.integrationId, schoolId: f.seed.schoolId, syncRunId: f.seed.syncRunId,
-        recordId: record!._id, projectionType: "planner_task", projectionId: task._id,
-        kind: "source_changed", oldSource: {}, newSource: {}, affectedLinks: [], suggestedActions: ["rebase"],
-        status: "open", createdAt: Date.now(), updatedAt: Date.now(),
-      });
-    });
-    const handler = Reflect.get(schoolOverview, "_handler") as (ctx: MutationCtx, args: { fromDay: string; toDay: string }) => Promise<unknown>;
-    const measured = await f.t.run(async ctx => {
-      const observed = observeDatabase(ctx.db);
-      const auth = { getUserIdentity: async () => ({ ...identity, tokenIdentifier: "fixture|" + identity.subject, issuer: "fixture" }) };
-      const result = await handler({ ...ctx, db: observed.db, auth }, { fromDay: "2026-10-01", toDay: "2026-10-31" });
-      return { result, ...observed.snapshot() };
-    });
-    expect(measured.result).toMatchObject({ integration: { status: "connected", hasOpenConflicts: true, syncFreshness: "stale" } });
-    // The overview names who has open conflicts, so it reads them, but only up
-    // to a fixed bound through the integration's open-status index.
-    const conflictReads = measured.reads.filter(r => r.table === "externalSyncConflicts");
-    expect(conflictReads.length).toBe(1);
-    expect(conflictReads[0].documentsReturned).toBeLessThanOrEqual(300);
-    await f.t.run(async ctx => {
-      for (const conflict of await ctx.db.query("externalSyncConflicts").collect()) await ctx.db.delete(conflict._id);
-      await ctx.db.patch(f.seed.integrationId, { lastSyncAt: Date.now() });
-    });
-    expect(await f.user.mutation(api.administration.schoolOverview, { fromDay: "2026-10-01", toDay: "2026-10-31" })).toMatchObject({ integration: { hasOpenConflicts: false, syncFreshness: "current" } });
+    const overview = () => f.user.mutation(api.administration.schoolOverview, { fromDay: "2026-10-01", toDay: "2026-10-31" });
+    await f.t.run(ctx => ctx.db.patch(f.seed.integrationId, { lastSyncAt: Date.now() - 61 * 60_000 }));
+    expect(await overview()).toMatchObject({ integration: { status: "connected", syncFreshness: "stale" } });
+    await f.t.run(ctx => ctx.db.patch(f.seed.integrationId, { lastSyncAt: Date.now() }));
+    expect(await overview()).toMatchObject({ integration: { syncFreshness: "current" } });
   });
 
   it("serves school feedback evidence only to the report's school admin", async () => {

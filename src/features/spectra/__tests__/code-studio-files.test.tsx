@@ -88,6 +88,8 @@ describe("CodeStudio file operations", () => {
     }
     render(<Host />);
 
+    // A single-file project starts with the Files rail closed.
+    fireEvent.click(screen.getByRole("button", { name: "Show files" }));
     fireEvent.click(screen.getAllByRole("button", { name: /Add file/ })[0]!);
     const path = await screen.findByPlaceholderText("src/chart.tsx");
     fireEvent.change(path, { target: { value: "src/util.js" } });

@@ -264,7 +264,7 @@ function JoinSchoolContent() {
             </button>
           </form>
         ) : (
-          <Button variant="primary" size="lg" className="w-full" onClick={() => void sendCode()} disabled={codeState === "sending"}>
+          <Button variant="primary" size="lg" className="w-full" onClick={() => sendCode()} disabled={codeState === "sending"}>
             {codeState === "sending" ? <LoaderCircle size={15} className="animate-spin" /> : null}
             Send the code
           </Button>
@@ -338,7 +338,7 @@ function JoinSchoolContent() {
             variant="primary"
             size="lg"
             className="w-full"
-            onClick={() => void accept()}
+            onClick={() => accept()}
             disabled={
               status === "accepting" ||
               status === "accepted" ||

@@ -6,7 +6,7 @@ import { FileQuestion } from "@/components/icons/glyph-icons";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import type { SpectraArtifactEmbed } from "../data/api";
-import { workTypeMeta } from "./artifact-card";
+import { presentWork } from "../artifacts/presentation";
 import { workCardStyle } from "./work-card";
 
 /*
@@ -39,7 +39,7 @@ function StackTab({ embedId, selected, onChoose }: { embedId: string; selected: 
     | null
     | undefined;
   const source = embed?.source;
-  const meta = source ? workTypeMeta[source.blueprintKey] : null;
+  const meta = source ? presentWork(source.blueprintKey, source.title, source.nativeFormat) : null;
   const Icon = meta?.icon ?? FileQuestion;
   const title = source?.title ?? (embed === undefined ? "…" : "Unavailable");
   return (

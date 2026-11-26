@@ -55,7 +55,7 @@ export function ShareLink({ access }: { access: ShareAccess }) {
       {made ? (
         <div className="share-link-made">
           <input readOnly value={made} aria-label="The new link" onFocus={(event) => event.currentTarget.select()} />
-          <Button variant="primary" size="sm" onClick={() => void copyMade()}>
+          <Button variant="primary" size="sm" onClick={() => copyMade()}>
             <Copy className="size-3.5" />
             Copy
           </Button>
@@ -80,12 +80,12 @@ export function ShareLink({ access }: { access: ShareAccess }) {
                 </div>
                 <div className="share-person-actions">
                   {link.madeBySpectra ? (
-                    <Button variant="ghost" size="sm" disabled={copying} onClick={() => void access.copySpectraLink(link)}>
+                    <Button variant="ghost" size="sm" disabled={copying} onClick={() => access.copySpectraLink(link)}>
                       {copying ? <Loader2 className="size-3.5 animate-spin" /> : <Copy className="size-3.5" />}
                       Copy link
                     </Button>
                   ) : null}
-                  <Button variant="ghost" size="sm" disabled={turningOff} onClick={() => void access.revokeLink(link).then(() => setMade(null))}>
+                  <Button variant="ghost" size="sm" disabled={turningOff} onClick={() => access.revokeLink(link).then(() => setMade(null))}>
                     {turningOff ? <Loader2 className="size-3.5 animate-spin" /> : null}
                     Turn off
                   </Button>
@@ -98,7 +98,7 @@ export function ShareLink({ access }: { access: ShareAccess }) {
 
       <div className="share-link-make">
         <SelectField layer="modal" ariaLabel="When the link expires" value={expiry} onChange={(next) => setExpiry(next as typeof expiry)} options={EXPIRY_OPTIONS} size="sm" triggerClassName="share-quiet-select" />
-        <Button variant="secondary" size="sm" disabled={access.busyKey === "link:create"} onClick={() => void make()}>
+        <Button variant="secondary" size="sm" disabled={access.busyKey === "link:create"} onClick={() => make()}>
           {access.busyKey === "link:create" ? <Loader2 className="size-3.5 animate-spin" /> : <Link2 className="size-3.5" />}
           {links.length ? "Make another link" : "Make a link"}
         </Button>

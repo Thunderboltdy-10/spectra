@@ -1,5 +1,10 @@
 "use client";
 
+import { SuggestInput, type Suggestion } from "@/components/ui/suggest-input";
+import { SheetRangeInput } from "./sheet-range-input";
+import { IslandMark } from "@/components/ui/island-marks";
+import { ColorField } from "@/components/ui/color-picker";
+import { PRESENTATION_SHAPE_FILLS } from "../commands/office/presentation-commands";
 import { useStudioContextItems } from "./studio-context-menu";
 import { StudioToolPane } from "./studio-pane";
 import {
@@ -522,6 +527,7 @@ function PresentationObjectInspector({
   canvasHeight,
   artifacts,
   artifactId,
+  slideLinks,
   onUpdate,
   run,
   refusalFor,
@@ -531,6 +537,8 @@ function PresentationObjectInspector({
   canvasHeight: number;
   artifacts: SpectraArtifact[];
   artifactId: string;
+  /** The deck's slides, as places a link can lead. */
+  slideLinks: readonly Suggestion[];
   onUpdate: (recipe: (object: PresentationObject) => void) => void;
   /** The studio's one execute path, so this pane is not a second one. */
   run: (id: string, params?: CommandParam) => boolean;
@@ -604,15 +612,16 @@ function PresentationObjectInspector({
       ) : null}
       {object.type !== "group" ? (
         <label>
-          Hyperlink
-          <input
-            type="url"
-            value={presentationHyperlinkValue(object)}
+          Link
+          <SuggestInput
+            options={slideLinks}
+            value={slideLinks.find((link) => link.value === presentationHyperlinkValue(object))?.label ?? presentationHyperlinkValue(object)}
             disabled={readOnly}
-            placeholder="https://… or slide:slide-id"
-            onChange={(event) =>
+            aria-label="Link"
+            placeholder="A web address, or a slide"
+            onChange={(typed) =>
               onUpdate((candidate) => {
-                const value = event.target.value.trim();
+                const value = typed.trim();
                 if (!value) delete candidate.hyperlink;
                 else if (value.startsWith("slide:")) {
                   candidate.hyperlink = {
@@ -667,15 +676,16 @@ function PresentationObjectInspector({
           />
           {object.sourceBinding?.kind === "sheets_range" ? (
             <label>
-              Stable Sheets range
-              <input
+              Cells it draws
+              <SheetRangeInput
+                work={artifacts.find((work) => work._id === object.sourceBinding?.artifactId)}
                 value={object.sourceBinding.range ?? ""}
                 disabled={readOnly}
+                aria-label="Cells it draws"
                 placeholder="Sheet 1!A1:B8"
-                onChange={(event) =>
+                onChange={(range) =>
                   onUpdate((candidate) => {
-                    if (candidate.sourceBinding)
-                      candidate.sourceBinding.range = event.target.value;
+                    if (candidate.sourceBinding) candidate.sourceBinding.range = range;
                   })
                 }
               />
@@ -837,26 +847,21 @@ function PresentationObjectInspector({
                       }
                     />
                   </label>
-                  <label>
+                  <div>
                     Fill
-                    <input
-                      type="color"
-                      value={
-                        typeof cell.style?.fill === "string" &&
-                        /^#[0-9a-f]{6}$/i.test(cell.style.fill)
-                          ? cell.style.fill
-                          : "#ffffff"
-                      }
+                    <ColorField
+                      value={typeof cell.style?.fill === "string" ? cell.style.fill : null}
+                      swatches={PRESENTATION_SHAPE_FILLS}
                       disabled={readOnly}
-                      aria-label={`Table cell fill ${rowIndex + 1},${columnIndex + 1}`}
-                      onChange={(event) =>
+                      label={`Table cell fill ${rowIndex + 1},${columnIndex + 1}`}
+                      onPick={(color) =>
                         onUpdate((candidate) => {
                           const rows = tableRows(candidate);
                           const next = rows[rowIndex]?.[columnIndex];
                           if (!next) return;
                           next.style = {
                             ...next.style,
-                            fill: event.target.value,
+                            fill: color,
                           };
                           candidate.content = {
                             ...(candidate.content &&
@@ -869,7 +874,7 @@ function PresentationObjectInspector({
                         })
                       }
                     />
-                  </label>
+                  </div>
                 </div>
               )),
             )}
@@ -3283,7 +3288,7 @@ export function PresentationStudio({
         }
         actions={workbarActions}
       />
-      <div className="spectra-editor-body">
+      <div className="spectra-editor-body" data-workspace={surface === "slides" ? "" : undefined}>
       <input
         ref={importInputRef}
         type="file"
@@ -3898,6 +3903,7 @@ export function PresentationStudio({
                               canvasHeight={canvasHeight}
                               artifacts={artifacts}
                               artifactId={artifactId}
+                              slideLinks={deck.slides.map((slide, index) => ({ value: `slide:${slide.id}`, label: `Slide ${index + 1}${slide.title ? `: ${slide.title}` : ""}` }))}
                               onUpdate={updateSelected}
                               run={runCommand}
                               refusalFor={commandRefusal}
@@ -4471,6 +4477,7 @@ export function PresentationStudio({
                 });
               }}
             >
+              <IslandMark kind="inert" />
               <header>
                 <span>
                   <Clock3 className="h-4 w-4" /> {formatElapsed}

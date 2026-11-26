@@ -9,6 +9,8 @@ import { query } from "./functions";
 import { mutation } from "./orgNodeMutation";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { diffSize, diffWords } from "../shared/school-change";
+import { managebacPortalOrigin } from "../shared/planner-provider-refresh";
 import { getAuthenticatedActor } from "./identityShared";
 import { createManagebacQueryVisibilityReader, createManagebacVisibilityReader } from "./managebacVisibility";
 import { ensurePlannerProjection, purgeSyncKindPage, submissionFiles } from "./managebac";
@@ -295,7 +297,8 @@ export const syncStatus = query({
           ? null
           : SCHOOL_SYNC_KIND_INFO[kind].availability === "unavailable"
             ? describeSchoolSyncProblem("INTEGRATION_ENDPOINT_UNAVAILABLE", kind)
-            : state?.errorCode
+            // Syncs once waited on the student to review changes; they apply by themselves now.
+            : state?.errorCode && state.errorCode !== "INTEGRATION_REVIEW_REQUIRED"
               ? { ...describeSchoolSyncProblem(state.errorCode, kind), detail: state.errorSummary ?? null }
               : null,
       };
@@ -611,6 +614,86 @@ export const taskOfWork = query({
   },
 });
 
+/** What ManageBac last changed in this task, unless the student closed it. */
+export const changeOfWork = query({
+  args: { artifactId: v.id("spectraArtifacts") },
+  handler: async (ctx, args) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return null;
+    const made = await ctx.db
+      .query("externalProjections")
+      .withIndex("by_projection", (q) => q.eq("projectionType", "planner_task").eq("projectionId", args.artifactId))
+      .take(4);
+    const mine = made.find((row) => row.accountId === actor.accountId && row.schoolId === actor.schoolId);
+    return mine?.change ? { projectionId: mine._id, ...mine.change } : null;
+  },
+});
+
+/** How many changed tasks the Calendar shows at once. */
+const CHANGES_SHOWN = 12;
+
+/** What ManageBac changed in the student's tasks that they have not closed yet, newest first. */
+export const changes = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return [];
+    const rows = await ctx.db
+      .query("externalProjections")
+      .withIndex("by_account_change", (q) => q.eq("accountId", actor.accountId).gt("change.at", 0))
+      .order("desc")
+      .take(CHANGES_SHOWN);
+    const shown = await Promise.all(rows.map(async (row) => {
+      const artifactId = row.schoolId === actor.schoolId && row.change ? ctx.db.normalizeId("spectraArtifacts", row.projectionId) : null;
+      const artifact = artifactId ? await ctx.db.get(artifactId) : null;
+      if (!artifact || artifact.ownerAccountId !== actor.accountId) return null;
+      return {
+        projectionId: row._id,
+        artifactId: artifact._id,
+        title: artifact.title,
+        change: row.change!.kind === "removed" ? row.change! : {
+          ...row.change!,
+          // The Calendar says how much of a description changed; the task shows the words.
+          fields: row.change!.fields.map((field) => field.field === "description"
+            ? { field: field.field, ...diffSize(diffWords(field.before ?? "", field.after ?? "")) } : field),
+        },
+      };
+    }));
+    return shown.filter((row) => row !== null);
+  },
+});
+
+/** Closes what was shown of these changes. */
+export const dismissChanges = mutation({
+  args: { projectionIds: v.array(v.id("externalProjections")) },
+  handler: async (ctx, args) => {
+    const actor = await requireStudent(ctx);
+    for (const id of args.projectionIds.slice(0, 50)) {
+      const row = await ctx.db.get(id);
+      if (row?.accountId === actor.accountId && row.change) await ctx.db.patch(id, { change: undefined });
+    }
+  },
+});
+
+/** What the teacher gave, or null while a result holds nothing but the state of the dropbox. */
+function resultOf(value: Record<string, unknown>) {
+  const criteria = (Array.isArray(value.criteria) ? value.criteria : []).slice(0, 20).flatMap((raw) => {
+    const item = fields(raw);
+    const letter = str(item.label, 20);
+    const title = str(item.criterion ?? item.name ?? item.title, 200);
+    const name = !title ? letter : letter && !title.toLowerCase().includes(`criterion ${letter.toLowerCase()}`) ? `${letter}: ${title}` : title;
+    const score = item.not_applicable === true ? "N/A" : str(item.score ?? item.level, 40);
+    return name && score ? [{ name, score }] : [];
+  });
+  const binary = value.binary;
+  const done = binary === true || /^complete(d)?$/i.test(str(binary)) ? "Complete" : binary === false || /^incomplete(d)?$/i.test(str(binary)) ? "Not complete" : "";
+  const score = num(value.score ?? value.grade ?? value.mark) ?? null;
+  const label = str(value.gradeLabel ?? value.grade, 80) || done || null;
+  const feedback = str(value.feedback ?? value.comments, 20_000) || null;
+  if (score === null && !label && !criteria.length && !feedback) return null;
+  return { score, maxScore: num(value.maxScore ?? value.max_score ?? value.outOf) ?? null, label, criteria, feedback };
+}
+
 async function readTask(ctx: QueryCtx, actor: Actor, recordId: Id<"externalRecords">) {
   const own = await ownRecord(ctx, actor, recordId);
   if (!own || (own.record.syncKind !== "current_tasks" && own.record.syncKind !== "past_tasks")) return null;
@@ -618,11 +701,14 @@ async function readTask(ctx: QueryCtx, actor: Actor, recordId: Id<"externalRecor
   const ids = taskIds(record);
   const classId = record.providerClassId;
   const forTask = (row: Doc<"externalRecords">) => ids.has(str(fields(row.normalized).taskId, 200));
-  const [titles, grades, submissions, resources] = await Promise.all([
+  const [titles, grades, submissions, resources, dropboxState] = await Promise.all([
     classTitles(ctx, actor, integration._id),
     readableOfKind(ctx, actor, integration._id, "grades", reader.canReadRecord, classId),
     readableOfKind(ctx, actor, integration._id, "dropbox_files", reader.canReadRecord, classId),
     readableOfKind(ctx, actor, integration._id, "task_resources", reader.canReadRecord, classId),
+    ctx.db.query("schoolSyncStates")
+      .withIndex("by_account_integration_kind", (q) => q.eq("accountId", actor.accountId).eq("integrationId", integration._id).eq("kind", "dropbox_files"))
+      .first(),
   ]);
   const value = fields(record.normalized);
   const grade = grades.find(forTask);
@@ -633,8 +719,18 @@ async function readTask(ctx: QueryCtx, actor: Actor, recordId: Id<"externalRecor
         .take(100)
     : [];
   const gradeValue = fields(grade?.normalized);
+  // Results the teacher keeps hidden stay hidden here too.
+  const result = grade && value.hideResults !== true ? resultOf(gradeValue) : null;
+  const portalOrigin = integration.portalOrigin ?? managebacPortalOrigin(value.description) ?? null;
+  const summary = taskSummary(record, classId ? titles.get(classId) : undefined);
   return {
-    ...taskSummary(record, classId ? titles.get(classId) : undefined),
+    ...summary,
+    portalOrigin,
+    provenanceUrl: summary.provenanceUrl ??
+      (portalOrigin && classId ? `${portalOrigin}/student/classes/${encodeURIComponent(classId)}/core_tasks/${encodeURIComponent(record.providerRecordId)}` : null),
+    /** Whether anything was handed in, as ManageBac says it, even where the files themselves aren't shared. */
+    handedIn: str(gradeValue.dropboxStatus, 40) || null,
+    submissionsShared: !(dropboxState?.errorCode && REFUSED_CODES.has(dropboxState.errorCode)),
     brief: str(value.description ?? value.body ?? value.notes, 20_000) || null,
     resources: resources
       .filter((row) => forTask(row) || !str(fields(row.normalized).taskId))
@@ -644,16 +740,7 @@ async function readTask(ctx: QueryCtx, actor: Actor, recordId: Id<"externalRecor
         return { recordId: row._id, title: str(resource.title) || str(resource.name) || "Resource",
           url: str(resource.url ?? resource.link, 2_000) || null, forThisTask: forTask(row) };
       }),
-    grade: grade
-      ? {
-          recordId: grade._id,
-          score: num(gradeValue.score ?? gradeValue.grade ?? gradeValue.mark) ?? null,
-          maxScore: num(gradeValue.maxScore ?? gradeValue.max_score ?? gradeValue.outOf) ?? null,
-          label: str(gradeValue.gradeLabel ?? gradeValue.grade, 80) || null,
-          criteria: Array.isArray(gradeValue.criteria) ? gradeValue.criteria.slice(0, 20) : [],
-          feedback: str(gradeValue.feedback ?? gradeValue.comments, 20_000) || null,
-        }
-      : null,
+    grade: grade && result ? { recordId: grade._id, ...result } : null,
     submission: submission
       ? {
           recordId: submission._id,

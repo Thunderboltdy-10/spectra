@@ -61,3 +61,9 @@ export function withStacked(attrs: Attrs, entries: StackEntry[]): Attrs {
   const added = entries.filter((entry) => !present.has(entry.embedId));
   return { ...attrs, stack: [...stackOf(attrs), ...added] };
 }
+
+/** The node's attributes with one of its embeds replaced by the record made for it again. */
+export function withReplaced(attrs: Attrs, embedId: string, next: string, placementOperationId: string): Attrs {
+  if (attrs.embedId === embedId) return { ...attrs, embedId: next, placementOperationId };
+  return { ...attrs, stack: stackOf(attrs).map((entry) => (entry.embedId === embedId ? { ...entry, embedId: next, placementOperationId } : entry)) };
+}

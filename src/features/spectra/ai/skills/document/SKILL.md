@@ -16,6 +16,41 @@ document the reader needs, not the longest one you can produce.
   paragraph, a topic summary is a page, a guide is several sections.
 - **What structure is real?** Use headings only for real sections. A short memo or letter needs
   none. Never add a heading for every paragraph.
+- **Room to breathe.** A heading earns its place with at least a short paragraph, a list, a
+  table or a figure under it. Never stack one heading straight onto another: say a sentence
+  about the section first, or drop one of them. Two or three levels are enough, and a section
+  whose parts are a sentence each is one paragraph or a list, not four headings. The look
+  spaces headings itself, so never add blank paragraphs or rules for space.
+
+## Words and figures
+
+People remember what they can see. While planning, ask of every section whether a figure would
+carry it better than words, whether or not a diagram was asked for:
+
+- a process, cycle, structure, graph, geometry or cause and effect → a diagram or an
+  interactive visual, drawn into the page (below);
+- the same attributes over several things → a table;
+- a formula in use → a worked example, with its graph when the shape matters.
+
+Draw a visual into the page with a fence: the title after `visual`, then an HTML or SVG fragment
+with its own inline `<style>` and `<script>`. Load the `frontend-design` skill first; it has the
+theme's colours and how to draw a diagram well.
+
+    ```visual Diffraction through a slit
+    <svg viewBox="0 0 640 300" role="img" aria-label="…">…</svg>
+    ```
+
+It is part of the page, not a file of its own; the user can make it an artifact in one press. It
+sits on the page like a figure with no frame round it: a transparent background, as wide as the
+text (about 640 px) and only as tall as it needs, with no title of its own when the heading
+already says it. Introduce it in the sentence before ("The graph shows…") and use what it shows
+in the one after. To change one, read its section and edit inside its fence; a `keep` marker
+named visual stands for one whose HTML is not shown. Embed an artifact with `insert_reference`
+only when it exists already or the user wants it kept on its own. A document kept as a Word file
+can't hold visuals: use a table, or show the visual in the conversation.
+
+Balance them: an essay or a letter needs none, a one-page note one or two, a guide about one a
+section. Leave a figure out when it only decorates or repeats the words.
 
 ## Choose the look
 

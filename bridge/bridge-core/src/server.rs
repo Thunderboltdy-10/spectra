@@ -92,6 +92,36 @@ pub struct FilesSelected {
     pub existing: Vec<crate::fs::SyncedFile>,
 }
 
+/// One thing Spectra AI named and the person agreed to bring in: where it now
+/// syncs, or its bytes when its kind doesn't sync, or why neither worked.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BroughtIn {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub synced: Option<crate::fs::SyncedFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_base64: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// For a folder: names inside it, at its top, that don't sync.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_files: Vec<String>,
+}
+
+static CONTROL: RwLock<Option<Arc<dyn LocalBridgeControl>>> = RwLock::new(None);
+
+/// A request of the person's own AI, through the hub or this computer's server.
+pub(crate) async fn bring_in(paths: &[String]) -> Result<Option<Vec<BroughtIn>>, String> {
+    let control = CONTROL.reading().clone();
+    match control {
+        Some(control) => control.bring_in(paths).await,
+        None => Err("Bridge controls are not ready".into()),
+    }
+}
+
 #[async_trait]
 pub trait LocalBridgeControl: Send + Sync {
     /// Pairs this computer for a waiting offer. It may show the native
@@ -99,16 +129,22 @@ pub trait LocalBridgeControl: Send + Sync {
     async fn auto_pair(&self, challenge: &str) -> Result<(), String>;
     async fn request_update(&self) -> Result<String, String>;
     fn snapshot(&self) -> LocalControlSnapshot;
-    /// Opens the native folder picker on this computer.
-    async fn select_mount(&self) -> Result<Option<String>, String>;
+    /// Opens the native folder picker on this computer. A folder inside one
+    /// that already syncs comes back as its place in that one.
+    async fn select_mount(&self) -> Result<Option<crate::fs::SyncedFile>, String>;
     /// Opens a native picker for one or several individual files.
     async fn select_files(&self) -> Result<FilesSelected, String> {
         Err("Update Spectra to sync individual files.".into())
     }
     /// Brings in a file or folder Spectra AI named, once the person agrees in
     /// a native prompt on this computer. None when they say no.
-    async fn sync_named(&self, _path: &str) -> Result<Option<String>, String> {
+    async fn sync_named(&self, _path: &str) -> Result<Option<crate::fs::SyncedFile>, String> {
         Err("Update Spectra to sync a file by name.".into())
+    }
+    /// Several at once, also files of kinds that don't sync: those are read
+    /// and given over as copies. One native prompt; None when they say no.
+    async fn bring_in(&self, _paths: &[String]) -> Result<Option<Vec<BroughtIn>>, String> {
+        Err("Update Spectra to bring in files by name.".into())
     }
     async fn retry_mount(&self, grant_id: &str) -> Result<(), String>;
     async fn remove_mount(&self, grant_id: &str) -> Result<(), String>;
@@ -132,7 +168,13 @@ pub trait LocalBridgeControl: Send + Sync {
         Err("Update Spectra for desktop to sync OneNote.".into())
     }
     /// Starts syncing one open notebook; returns its grant id.
-    async fn select_onenote(&self, _notebook_id: &str) -> Result<String, String> {
+    /// What an open notebook holds, and which part of it syncs.
+    async fn onenote_contents(&self, _notebook_id: &str) -> Result<serde_json::Value, String> {
+        Err("OneNote is not available on this computer.".into())
+    }
+
+    /// Syncs a notebook, or the chosen part of it.
+    async fn select_onenote(&self, _notebook_id: &str, _choice: Option<crate::onenote::provider::OneNoteChoice>) -> Result<String, String> {
         Err("Update Spectra for desktop to sync OneNote.".into())
     }
     /// Opens a shared notebook in OneNote so it can then be synced.
@@ -206,6 +248,7 @@ impl ServerState {
             || (self.local_development && is_local_development_origin(origin))
     }
     pub fn install_local_control(&self, control: Arc<dyn LocalBridgeControl>) {
+        *CONTROL.writing() = Some(control.clone());
         *self.local_control.writing() = Some(control);
     }
     pub fn set_device_id(&self, device_id: String) {
@@ -312,8 +355,9 @@ impl ServerState {
     pub fn primary_origin(&self) -> Option<String> {
         let origins = self.allowed_origins.reading();
         let mut sorted: Vec<&String> = origins.iter().collect();
-        // Prefer a deployed origin over a local development one.
-        sorted.sort_by_key(|origin| (origin.starts_with("http://"), origin.as_str()));
+        // Prefer a deployed origin over a local development one, and the name the
+        // development server answers to over its address.
+        sorted.sort_by_key(|origin| (origin.starts_with("http://"), !origin.starts_with("http://localhost"), origin.as_str()));
         sorted.first().map(|origin| (*origin).clone())
     }
     pub fn pair(&self, origin: String) -> String {
@@ -514,6 +558,7 @@ impl ServerState {
             mounts: snapshot.mounts,
             office_files: snapshot.office_files,
             sync_log: snapshot.sync_log,
+            activity: snapshot.activity,
             update_note: snapshot.update_note,
             onenote: snapshot.onenote,
         }
@@ -550,6 +595,7 @@ pub fn router(state: Arc<ServerState>) -> Router {
         .route("/v1/office/add", post(office_add))
         .route("/v1/office/open", post(office_open))
         .route("/v1/onenote/notebooks", post(onenote_notebooks))
+        .route("/v1/onenote/contents", post(onenote_contents))
         .route("/v1/onenote/select", post(select_onenote))
         .route("/v1/onenote/open-link", post(open_notebook_link))
         .route("/v1/onenote/open", post(open_notebook))
@@ -561,6 +607,7 @@ pub fn router(state: Arc<ServerState>) -> Router {
     let cors_state = state.clone();
     Router::new()
         .route("/v1/health", get(health))
+        .route("/v1/here", get(here))
         .route("/v1/agent/identity", get(local_relay_identity))
         .route("/v1/agent/connect", get(crate::agent_relay::connect))
         .route("/v1/agent/mcp/{id}", post(crate::agent_relay::mcp))
@@ -618,6 +665,31 @@ async fn health(State(state): State<Arc<ServerState>>) -> Json<HealthResponse> {
         disconnected_here: state.disconnected_here.load(Ordering::Acquire),
         update_ready: state.update_ready(),
     })
+}
+
+#[derive(serde::Deserialize)]
+struct HereQuery {
+    device: String,
+}
+
+/// Whether this computer is the one named, as a picture. Safari lets a Spectra
+/// page make no request here, but a picture may load: a browser on the same Mac
+/// learns which of the person's computers it is on. Only someone who already
+/// knows a computer's id can ask, and a right guess is all it answers.
+async fn here(State(state): State<Arc<ServerState>>, Query(query): Query<HereQuery>) -> Response {
+    const PIXEL: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00\x3b";
+    if state.local_relay_identity().is_none_or(|identity| identity.device_id != query.device) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    (
+        [
+            (http::header::CONTENT_TYPE, "image/gif"),
+            (http::header::CACHE_CONTROL, "no-store"),
+            (http::header::HeaderName::from_static("cross-origin-resource-policy"), "cross-origin"),
+        ],
+        PIXEL,
+    )
+        .into_response()
 }
 
 async fn local_relay_identity(State(state): State<Arc<ServerState>>, headers: HeaderMap) -> Response {
@@ -693,10 +765,17 @@ async fn status(State(state): State<Arc<ServerState>>) -> Response {
     }
 }
 
+fn chosen_json(chosen: Option<crate::fs::SyncedFile>) -> serde_json::Value {
+    match chosen {
+        Some(chosen) => serde_json::json!({ "grantId": chosen.grant_id, "relativePath": chosen.relative_path }),
+        None => serde_json::json!({ "grantId": null }),
+    }
+}
+
 async fn select_mount(State(state): State<Arc<ServerState>>) -> Response {
     match state.control() {
         Some(control) => match control.select_mount().await {
-            Ok(grant_id) => Json(serde_json::json!({ "grantId": grant_id })).into_response(),
+            Ok(chosen) => Json(chosen_json(chosen)).into_response(),
             Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
         },
         None => controls_not_ready(),
@@ -721,7 +800,7 @@ struct NamedPath {
 async fn sync_named(State(state): State<Arc<ServerState>>, Json(named): Json<NamedPath>) -> Response {
     match state.control() {
         Some(control) => match control.sync_named(&named.path).await {
-            Ok(grant_id) => Json(serde_json::json!({ "grantId": grant_id })).into_response(),
+            Ok(chosen) => Json(chosen_json(chosen)).into_response(),
             Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
         },
         None => controls_not_ready(),
@@ -908,9 +987,31 @@ async fn open_notebook(State(state): State<Arc<ServerState>>, Json(input): Json<
     act(&state, |control| async move { control.open_notebook(&input.notebook_id).await }).await
 }
 
-async fn select_onenote(State(state): State<Arc<ServerState>>, Json(input): Json<NotebookChoice>) -> Response {
+async fn onenote_contents(State(state): State<Arc<ServerState>>, Json(input): Json<NotebookChoice>) -> Response {
     match state.control() {
-        Some(control) => match control.select_onenote(&input.notebook_id).await {
+        Some(control) => match control.onenote_contents(&input.notebook_id).await {
+            Ok(contents) => Json(contents).into_response(),
+            Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
+        },
+        None => controls_not_ready(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotebookSelection {
+    notebook_id: String,
+    /// Absent: the whole notebook.
+    #[serde(default)]
+    choice: Option<crate::onenote::provider::OneNoteChoice>,
+}
+
+async fn select_onenote(State(state): State<Arc<ServerState>>, Json(input): Json<NotebookSelection>) -> Response {
+    if input.choice.as_ref().is_some_and(|choice| choice.sections.len() > 5_000 || choice.pages.len() > 20_000) {
+        return (StatusCode::BAD_REQUEST, "Choose fewer pages.").into_response();
+    }
+    match state.control() {
+        Some(control) => match control.select_onenote(&input.notebook_id, input.choice).await {
             Ok(grant_id) => Json(serde_json::json!({ "grantId": grant_id })).into_response(),
             Err(error) => (StatusCode::BAD_REQUEST, error).into_response(),
         },
@@ -1376,6 +1477,20 @@ mod tests {
         assert!(read().await.get("disconnectedHere").is_none());
     }
 
+    #[tokio::test]
+    async fn only_this_computers_own_id_is_answered_with_a_picture() {
+        let state = Arc::new(ServerState::unpaired());
+        let base = spawn(state.clone()).await;
+        let client = reqwest::Client::new();
+        let ask = |device: &'static str| client.get(format!("{base}/v1/here?device={device}")).send();
+        assert_eq!(ask("device-1").await.unwrap().status(), 404);
+        state.set_device_id("device-1".into());
+        state.pair(ORIGIN.into());
+        let answer = ask("device-1").await.unwrap();
+        assert_eq!(answer.headers()["content-type"], "image/gif");
+        assert_eq!(ask("device-2").await.unwrap().status(), 404);
+    }
+
     #[derive(Default)]
     struct FakeControl {
         calls: Mutex<Vec<String>>,
@@ -1398,6 +1513,7 @@ mod tests {
         fn snapshot(&self) -> LocalControlSnapshot {
             LocalControlSnapshot {
                 sync_log: Vec::new(),
+                activity: Vec::new(),
                 update_note: None,
                 onenote: None,
                 device_name: "Studio PC".into(),
@@ -1423,9 +1539,9 @@ mod tests {
                 }],
             }
         }
-        async fn select_mount(&self) -> Result<Option<String>, String> {
+        async fn select_mount(&self) -> Result<Option<crate::fs::SyncedFile>, String> {
             self.calls.locked().push("select".into());
-            Ok(Some("grant_folder".into()))
+            Ok(Some(crate::fs::SyncedFile { grant_id: "grant_folder".into(), relative_path: "unit 1".into() }))
         }
         async fn select_files(&self) -> Result<FilesSelected, String> {
             self.calls.locked().push("select-files".into());

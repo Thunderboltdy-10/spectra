@@ -162,4 +162,10 @@ crons.interval(
   internal.bridgeSync.purgeDiscoveryDigests,
   {},
 );
+crons.interval(
+  "sweep-staged-uploads",
+  { hours: 1 },
+  internal.stagedUploads.sweep,
+  {},
+);
 export default crons;

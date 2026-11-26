@@ -181,7 +181,7 @@ export function ProviderSetupButton({ provider, state, size = "sm" }: { provider
   };
   return (
     <div className="grid max-w-[22rem] justify-items-start gap-2">
-      <Button size={size} variant="secondary" disabled={busy || installingNow} onClick={() => void run()}>
+      <Button size={size} variant="secondary" disabled={busy || installingNow} onClick={() => run()}>
         {installingNow ? (
           <>
             <WorkingMark />
@@ -351,7 +351,7 @@ export function SubscriptionStatus() {
           <Icon name="chevronDown" size={14} className="text-[var(--text-tertiary)]" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[75vh] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto border-0 p-4" aria-label="AI subscription details">
+      <PopoverContent closable align="end" className="max-h-[75vh] w-96 max-w-[calc(100vw-1rem)] overflow-y-auto border-0 p-4" aria-label="AI subscription details">
         <h2 className="device-slip-heading">Your AI subscription</h2>
         <div className="mt-4">
           <SubscriptionRows status={status} checking={checking} unavailable={unavailable} usage={(provider) => usage(provider) ?? (measuring ? null : {})} />

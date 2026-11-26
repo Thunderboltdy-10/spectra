@@ -1,5 +1,8 @@
 "use client";
 
+import { spectraObjectKey, useSpectraContextStore } from "@/stores/spectra-context-store";
+import { pagePlace } from "@/features/spectra/components/page-sides";
+import { openWorkInSide, sideClick } from "@/features/spectra/components/side-open";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -153,25 +156,6 @@ export const RAIL_DESTINATIONS: RailDestination[] = [
 ];
 
 /** The destinations this person can open: the admin pages only for those who hold them. */
-const LIBRARY_PLACE_KEY = "spectra:library-place";
-
-/** Called before any press in the app, so leaving the Library knows where it was. */
-export function rememberLibraryPlace() {
-  const { pathname, search } = window.location;
-  if (pathname !== "/library" && !pathname.startsWith("/library/") && !pathname.startsWith("/workspace")) return;
-  try {
-    window.sessionStorage.setItem(LIBRARY_PLACE_KEY, pathname + search);
-  } catch {}
-}
-
-function libraryPlace() {
-  try {
-    return window.sessionStorage.getItem(LIBRARY_PLACE_KEY);
-  } catch {
-    return null;
-  }
-}
-
 function destinationsFor(identity: AdministrationIdentity | null) {
   return RAIL_DESTINATIONS.filter(
     (destination) =>
@@ -275,7 +259,7 @@ export function Rail() {
     (item: ShellNotification) => {
       if (item.kind === "message") setReading(item.message ?? null);
       else if (item.kind === "share") reviewShareInvitations(router);
-      else router.push(item.href ?? `/library/${encodeURIComponent(item.artifactId)}`);
+      else if (item.href || !openWorkInSide(item.artifactId)) router.push(item.href ?? `/library/${encodeURIComponent(item.artifactId)}`);
       void notifications.markRead(item);
     },
     [notifications, router],
@@ -406,8 +390,18 @@ export function Rail() {
                   onMouseEnter={(event) => placeMarker(event.currentTarget)}
                   onClick={(event) => {
                     pulseFrom(event.currentTarget);
-                    // The Library opens where it was left.
-                    const place = destination.key === "library" && !current ? libraryPlace() : null;
+                    // Over an artifact's tab, it is the Library's own page that comes back.
+                    const { openObjects, activeOpenObjectKey } = useSpectraContextStore.getState();
+                    const overTab =
+                      destination.key === "library" &&
+                      current &&
+                      openObjects.some((row) => row.presentation === "tab" && spectraObjectKey(row) === activeOpenObjectKey);
+                    if (overTab && !event.metaKey && !event.ctrlKey && !event.shiftKey && spectraBus.command("library.showTab", {})) {
+                      event.preventDefault();
+                      return;
+                    }
+                    // A page opens where it was left; pressed again, at its start.
+                    const place = current ? null : pagePlace(destination.key);
                     if (place && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
                       event.preventDefault();
                       router.push(place);
@@ -453,7 +447,7 @@ export function Rail() {
       {/* Phones only (spectra-field.css): the rail is off the screen until this opens it, and a tap beside it puts it away. */}
       {collapsed ? (
         <button type="button" aria-label="Show navigation" className="spectra-rail-phone-opener" onClick={toggle}>
-          <PrismLoader size={20} optics="dormant" />
+          <Icon name="sidebar" size={18} />
         </button>
       ) : (
         <button type="button" aria-label="Hide navigation" tabIndex={-1} className="spectra-rail-phone-scrim" onClick={toggle} />
@@ -498,8 +492,12 @@ function RailThreads() {
         .catch(() => live && setThreads((current) => current ?? []));
     load();
     const off = spectraBus.on("threads.changed", load);
+    const offNamed = spectraBus.on("thread.named", ({ threadId, title }) =>
+      setThreads((current) => current?.map((thread) => (thread._id === threadId ? { ...thread, title } : thread)) ?? null),
+    );
     return () => {
       live = false;
+      offNamed();
       off();
     };
   }, []);
@@ -726,7 +724,7 @@ function NotificationsPanel({
               key={`${item.kind}:${item.id}`}
               href={item.href ?? `/library/${encodeURIComponent(item.artifactId)}`}
               prefetch={false}
-              onClick={() => onChoose(item)}
+              onClick={sideClick(() => onChoose(item))}
               className={row}
             >
               {face}

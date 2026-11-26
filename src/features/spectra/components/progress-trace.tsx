@@ -62,7 +62,7 @@ export function thinkingBlocks(text: string) {
  * count, and something that failed on the way to a later success is left out: the
  * work went on past it, and the reply says if anything is still not done.
  */
-export function visibleTraceSteps<T extends { id: string; kind?: string; title?: string; status?: string }>(steps: T[], active: boolean) {
+export function visibleTraceSteps<T extends { id: string; kind?: string; title?: string; status?: string; added?: number; removed?: number }>(steps: T[], active: boolean) {
   const shown: Array<T & { repeats?: number }> = [];
   steps.forEach((step, index) => {
     const recovered = step.status === "error"
@@ -70,12 +70,28 @@ export function visibleTraceSteps<T extends { id: string; kind?: string; title?:
     if (recovered) return;
     const last = shown[shown.length - 1];
     if (last && step.kind !== "thinking" && last.kind !== "thinking" && last.title === step.title && last.status === step.status) {
-      shown[shown.length - 1] = { ...last, id: step.id, repeats: (last.repeats ?? 1) + 1 };
+      const added = (last.added ?? 0) + (step.added ?? 0);
+      const removed = (last.removed ?? 0) + (step.removed ?? 0);
+      shown[shown.length - 1] = { ...last, id: step.id, repeats: (last.repeats ?? 1) + 1, ...(added ? { added } : {}), ...(removed ? { removed } : {}) };
       return;
     }
     shown.push(step);
   });
   return shown;
+}
+
+const CHANGE_COUNT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+/** "+12 −3": the lines a step added and took away. */
+export function ChangeCount({ added = 0, removed = 0 }: { added?: number; removed?: number }) {
+  if (!added && !removed) return null;
+  const said = [added ? `${added} added` : "", removed ? `${removed} removed` : ""].filter(Boolean).join(", ");
+  return (
+    <span className="spectra-change-count" role="img" aria-label={said} title={said}>
+      {added ? <span data-change="added">+{CHANGE_COUNT.format(added)}</span> : null}
+      {removed ? <span data-change="removed">−{CHANGE_COUNT.format(removed)}</span> : null}
+    </span>
+  );
 }
 
 /** A paragraph of thinking: as tall as it needs up to a limit, following the words as they come. */
@@ -90,7 +106,7 @@ function ThinkingParagraph({ text, streaming }: { text: string; streaming: boole
   }, [text, streaming]);
   return (
     <p ref={ref} tabIndex={tall ? 0 : undefined} data-following={(streaming && tall) || undefined} className="spectra-thinking-body">
-      {text}
+      <InlineEmphasis text={text} />
     </p>
   );
 }
@@ -114,7 +130,7 @@ function ThinkingPart({
             <div key={index} className="spectra-trace-line">
               <span aria-hidden className="spectra-thinking-mark" />
               <span className={cn("min-w-0 flex-1 text-caption font-medium text-[var(--text-secondary)]", streaming && last && "thinking-wave")}>
-                {block.text}
+                {pastTenseProgressTitle(block.text, !(streaming && last))}
               </span>
             </div>
           );
@@ -318,13 +334,14 @@ export function ProgressTrace({
                       <span
                         title={step.summary}
                         className={cn(
-                          "min-w-0 flex-1 truncate text-caption font-medium text-[var(--text-secondary)]",
+                          "min-w-0 truncate text-caption font-medium text-[var(--text-secondary)]",
                           active && step.status === "running" && "thinking-wave",
                         )}
                       >
                         {step.status === "error" ? failedProgressTitle(step.title) : pastTenseProgressTitle(step.title, step.status !== "running")}
                         {step.repeats ? <span className="ml-1 font-normal text-[var(--text-tertiary)]">{step.repeats} times</span> : null}
                       </span>
+                      {step.status === "done" ? <ChangeCount added={step.added} removed={step.removed} /> : null}
                     </div>
                   )}
                 </motion.div>

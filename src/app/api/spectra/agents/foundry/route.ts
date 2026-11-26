@@ -16,6 +16,7 @@
  * shares.
  */
 
+import { withStagedBody } from "@/lib/staged-body";
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { convexQuery } from "@/lib/convex-server";
@@ -61,7 +62,7 @@ function errorResponse(error: unknown) {
   return NextResponse.json({ ok: false, error: message }, { status });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   // Tokens this request spent, metered once it ends however it ends.
   const spend = foundrySpend();
   let meterFor: { userId: string; agentId: string } | undefined;
@@ -266,3 +267,5 @@ export async function POST(request: Request) {
     if (meterFor) await meterFoundryWork(meterFor.userId, meterFor.agentId, spend);
   }
 }
+
+export const POST = withStagedBody(handlePost);

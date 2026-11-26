@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { AdaptiveBar, type BarCommand, type CollapseStep } from "./adaptive-bar";
 import { OverflowMenu } from "./dropdown-menu";
 import { IconButton } from "./icon-button";
+import { HostLayer } from "./layer-context";
 import { Tooltip } from "./tooltip";
 
 /*
@@ -395,6 +396,7 @@ export function SidePanel({
           }}
           className="absolute inset-y-0 -left-1 z-chrome w-2 cursor-col-resize outline-none after:absolute after:inset-y-0 after:left-[3px] after:w-px after:bg-transparent after:transition-colors hover:after:bg-[var(--border-default)] focus-visible:after:bg-[var(--focus-ring-color)]"
         />
+        <HostLayer layer={floating ? "panel" : undefined}>
         <PanelHeader
           title={title}
           icon={icon}
@@ -409,6 +411,7 @@ export function SidePanel({
           {header}
         </PanelHeader>
         <div className="spectra-thin-scrollbar spectra-page-scroll min-h-0 flex-1 overflow-y-auto px-3 pt-3">{children}</div>
+        </HostLayer>
       </aside>
     </>
   );

@@ -7,10 +7,22 @@ import { hasClerkServerConfig } from "@/lib/clerk-config";
 
 export const dynamic = "force-dynamic";
 
+const title = "Spectra — The AI Workspace for Students & Schools";
+const description =
+  "Bring your classes, notes, files and deadlines together. Spectra is an AI-powered educational workspace that understands your schoolwork and helps you study.";
+const homepageUrl = "https://spectra.ink/";
+
 export const metadata: Metadata = {
-  title: "Spectra: all your schoolwork, in one place",
-  description:
-    "Classes, notes, files and deadlines live together in Spectra, with an AI that knows all of it and works right beside you.",
+  title,
+  description,
+  alternates: { canonical: homepageUrl },
+  openGraph: {
+    title,
+    description,
+    url: homepageUrl,
+    siteName: "Spectra",
+    type: "website",
+  },
 };
 
 function toQueryString(searchParams: Record<string, string | string[] | undefined>) {

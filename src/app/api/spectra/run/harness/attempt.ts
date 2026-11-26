@@ -3,7 +3,7 @@ import { modelMemoryReflector, worthReflecting, type ReflectionRequest } from "@
 import type { MemoryChangeResult } from "../../../../../../shared/memory-files";
 import { traceEvent, withRunTrace } from "@/features/spectra/ai/harness/run-trace";
 import { createRunItem } from "@/features/spectra/actions/protocol";
-import { threadFold, threadFoldTranscript } from "@/features/spectra/ai/harness/compaction";
+import { notesMessage, summaryWithFiles, threadFold, threadFoldTranscript } from "@/features/spectra/ai/harness/compaction";
 import { modelSummariser, runHarness, type HarnessEvent, type RunCheckpoint } from "@/features/spectra/ai/harness/run";
 import {
   RUNTIME_NAMES,
@@ -11,7 +11,7 @@ import {
   subscriptionProviderFrom,
   type UnreachableRuntime,
 } from "@/features/spectra/ai/harness/subscription-runtime";
-import type { LoopState } from "@/features/spectra/ai/harness/loop";
+import { answeredLabel, type LoopState } from "@/features/spectra/ai/harness/loop";
 import { alwaysAllowLabel, withThreadAllows } from "@/features/spectra/ai/harness/permissions";
 import { citedSources, withoutCitations } from "@/features/spectra/ai/harness/sources";
 import type { ArtifactTouch, HarnessMessage, InputAnswer, PendingInput, Steer } from "@/features/spectra/ai/harness/types";
@@ -225,11 +225,6 @@ function dedupeTouches(touches: ArtifactTouch[]) {
   return [...byId.values()];
 }
 
-function answerLabel(pending: PendingInput | null | undefined, answer: InputAnswer) {
-  if (answer.kind === "approval") return answer.allowed ? (answer.alwaysAllow ? "Allowed, and always allowed from now on" : "Allowed") : "Not allowed";
-  return answer.text?.trim() || answer.choiceLabel || pending?.options?.find((option) => option.key === answer.choiceKey)?.label || "Answered";
-}
-
 /**
  * The agent for this run: the one the user chose, or the one this thread kept
  * using. Otherwise the model sees the user's agents and may hand off itself.
@@ -251,6 +246,9 @@ async function readAgents(params: AttemptParams, thread: Promise<ThreadSummary |
       : null;
   return retained ? { agent: retained, agents: [] } : { agent: null, agents: index };
 }
+
+/** What a thread's notes may hold (convex/spectraThreads.ts). */
+const THREAD_NOTES_CHARS = 16_000;
 
 /** How long folding a thread's notes may take after the reply is out. */
 const FOLD_TIMEOUT_MS = 90_000;
@@ -275,7 +273,8 @@ async function foldThreadHistory(params: AttemptParams, history: ThreadHistory, 
     threadId: params.threadId,
     runId: params.runId,
     executionId: params.executionId,
-    notes,
+    // Files attached in the folded messages stay listed, whatever the notes keep.
+    notes: summaryWithFiles(notes, [...(history.notes ? [notesMessage(history.notes)] : []), ...fold.older], THREAD_NOTES_CHARS),
     through: fold.through,
   });
 }
@@ -324,11 +323,25 @@ function runAccount(result: { state: LoopState; finishedWith: keyof typeof RUNTI
  * they start before the claim instead of after it: the claim, the saved
  * state and the environment together cost one round trip, not four.
  */
+/**
+ * A continued run without its saved state would start its request over as if
+ * nothing had been said, so the read is tried again and then fails the attempt,
+ * which the person can retry, rather than answering out of context.
+ */
+async function loadSavedState(params: AttemptParams) {
+  const read = () => query<unknown & object, SavedHarnessState | null>("spectraHarness:load", { actorClerkId: params.actorClerkId, runId: params.runId });
+  if (params.mode === "start") return read().catch(() => null);
+  return read().catch(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return read();
+  });
+}
+
 async function readBeforeFirstTurn(params: AttemptParams) {
   const { actorClerkId, runId } = params;
   const thread = readThreadSummary(actorClerkId, params.threadId);
   const [loaded, agents, preferences, environment, history, threadSummary] = await Promise.all([
-    query<unknown & object, SavedHarnessState | null>("spectraHarness:load", { actorClerkId, runId }).catch(() => null),
+    loadSavedState(params),
     readAgents(params, thread),
     readRunPreferences(actorClerkId),
     buildEnvironment({
@@ -341,6 +354,7 @@ async function readBeforeFirstTurn(params: AttemptParams) {
       workspaceId: params.workspaceId,
       attachments: params.attachments,
     }),
+    // A continued run has its own transcript. Should that be gone, the thread's own words stand in for it.
     params.mode === "start" ? readThreadHistory(actorClerkId, params.threadId, runId) : Promise.resolve(EMPTY_HISTORY),
     thread,
   ]);
@@ -414,6 +428,8 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     }
     relay?.send(wire);
     const type = String(event.type);
+    // What is being written is only for the page that watches: the finished work is what is kept.
+    if (type === "visual_draft") return;
     if (type === "reasoning_delta") {
       const id = String(event.id);
       const length = String(event.content ?? "").length;
@@ -492,7 +508,8 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     mutate("spectraArtifacts:settleStagedForRun", { actorClerkId, runId, executionId, outcome }).catch(() => null);
 
   try {
-    const { loaded, agents, preferences, environment, history, threadSummary } = await reads;
+    const { loaded, agents, preferences, environment, history: startHistory, threadSummary } = await reads;
+    let history = startHistory;
     const sameAttempt = loaded?.executionId === executionId;
     const timeZone = validTimeZone(params.timeZone) ?? "UTC";
     const backend = new ConvexHarnessBackend({
@@ -516,9 +533,21 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     if (saved && params.mode === "resume" && sameAttempt) {
       if (loaded?.pending && loaded.answer) {
         resume = { state: saved, answer: loaded.answer };
-        publish({ type: "input_answered", runId, toolCallId: loaded.pending.toolCallId, label: answerLabel(loaded.pending, loaded.answer) });
+        publish({ type: "input_answered", runId, toolCallId: loaded.pending.toolCallId, label: answeredLabel(loaded.pending, loaded.answer) });
       } else restore = saved;
-    } else if (saved && params.mode === "retry") restore = retriedState(saved);
+    } else if (saved && params.mode === "retry") {
+      // An answer given before the run was interrupted is not asked for again.
+      if (loaded?.pending?.kind === "question" && loaded.answer?.kind === "question" && saved.pending)
+        resume = { state: { ...saved, turns: 0, elapsedMs: 0, budgetNoticeGiven: false }, answer: loaded.answer };
+      else restore = retriedState(saved);
+    }
+    let prompt = params.prompt;
+    if (!resume && !restore && params.mode !== "start") {
+      history = await readThreadHistory(actorClerkId, params.threadId, runId);
+      // The transcript is gone: the request, its question and the answer carry on in its place.
+      if (loaded?.pending?.kind === "question" && loaded.answer?.kind === "question")
+        prompt = `${params.prompt}\n\n(You already asked me: "${loaded.pending.question}" My answer: "${answeredLabel(loaded.pending, loaded.answer)}". Carry on with the request above.)`;
+    }
     if (resume?.state.pending && resume.answer?.kind === "approval" && !resume.answer.allowed)
       backend.toolOperations.delete(resume.state.pending.toolCallId);
 
@@ -579,7 +608,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
           publish({ type: "step", runId, id: event.id, label: event.label, status: "running", ...(event.work ? { work: event.work } : {}), ...(event.detail ? { detail: event.detail } : {}) });
           return;
         case "step_end":
-          publish({ type: "step", runId, id: event.id, label: event.label, status: event.ok ? "done" : "error", durationMs: event.durationMs, ...(event.detail ? { detail: event.detail } : {}) });
+          publish({ type: "step", runId, id: event.id, label: event.label, status: event.ok ? "done" : "error", durationMs: event.durationMs, ...(event.detail ? { detail: event.detail } : {}), ...(event.change ? { added: event.change.added, removed: event.change.removed } : {}) });
           return;
         case "reasoning":
           publish({ type: "reasoning_delta", runId, id: event.id, content: event.delta, ...(event.done ? { done: true } : {}) });
@@ -596,6 +625,9 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         case "widget":
           publish({ type: "widget", runId, id: event.id, title: event.widget.title, html: event.widget.html });
           return;
+        case "visual_draft":
+          publish({ ...event, type: "visual_draft", runId });
+          return;
         case "ui_event":
           publish({ type: "ui_event", runId, key: event.key, ...(event.payload ? { payload: event.payload } : {}) });
           return;
@@ -603,18 +635,20 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
           publish({ type: "compacted", runId });
           return;
         case "thread_title":
-          if (params.threadId)
-            titleWrites.push(
-              mutate("spectraThreads:applyGeneratedMetadata", {
-                actorClerkId,
-                threadId: params.threadId,
-                runId,
-                executionId,
-                title: event.title,
-                ...(event.placeId ? { workspaceId: event.placeId } : {}),
-              }).catch(() => null),
-            );
-          publish({ type: "thread_title", runId, title: event.title });
+          // Saved first: a page that reads its threads again on this event finds the name.
+          titleWrites.push(
+            (params.threadId
+              ? mutate("spectraThreads:applyGeneratedMetadata", {
+                  actorClerkId,
+                  threadId: params.threadId,
+                  runId,
+                  executionId,
+                  title: event.title,
+                  ...(event.placeId ? { workspaceId: event.placeId } : {}),
+                }).catch(() => null)
+              : Promise.resolve(null)
+            ).then(() => publish({ type: "thread_title", runId, title: event.title, ...(params.threadId ? { threadId: params.threadId } : {}) })),
+          );
           return;
         case "input_required":
           // Published with its card once the run has durably paused.
@@ -640,7 +674,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       runId,
       backend,
       signal,
-      prompt: params.prompt,
+      prompt,
       attachments: attachmentParts(params.attachments),
       history: history.messages,
       ...(history.carriedReads?.length ? { carriedReads: history.carriedReads } : {}),
@@ -765,6 +799,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         sources: citedSources(content, result.state.sources),
         model: getSpectraModelId(),
         carriedReads: result.carriedReads,
+        answers: result.state.answers,
         ...runAccount(result),
       }).catch(() => null);
       publish({ type: "stopped", runId, partial: Boolean(reply || touches.length) });
@@ -852,6 +887,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       sources: citedSources(content, result.state.sources),
       model: getSpectraModelId(),
       carriedReads: result.carriedReads,
+        answers: result.state.answers,
       ...runAccount(result),
     }).catch(() => null);
     // The reply is out; the notes catch up behind it.

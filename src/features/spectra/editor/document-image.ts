@@ -82,6 +82,13 @@ export const DocumentImage = Image.extend({
   },
 });
 
+/** Keeps a picture's place while it loads, so the words under it don't move when it arrives. */
+function heldRatio(attributes: Record<string, unknown>) {
+  const width = Number(attributes.widthEmu);
+  const height = Number(attributes.heightEmu);
+  return width > 0 && height > 0 && !attributes.crop ? `;aspect-ratio:auto ${Math.round(width / 9525)} / ${Math.round(height / 9525)}` : "";
+}
+
 /**
  * A retained DOCX drawing inside otherwise ordered paragraph content.
  *
@@ -129,8 +136,9 @@ export const NativeDocxImage = Node.create({
         "data-native-read-only": "true",
         contenteditable: "false",
         draggable: "false",
+        decoding: "async",
         ...(widthPixels
-          ? { style: `width:min(100%, ${widthPixels}px);height:auto` }
+          ? { style: `width:min(100%, ${widthPixels}px);height:auto${heldRatio(HTMLAttributes)}` }
           : { style: "max-width:100%;height:auto" }),
       }),
     ];

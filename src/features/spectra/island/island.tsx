@@ -1,5 +1,7 @@
 "use client";
 
+import { useIslandMarks } from "@/components/ui/island-marks";
+import { IslandSeal } from "./island-seal";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "@/components/icons";
@@ -33,7 +35,8 @@ import { boxOf, morphShape } from "./shape-morph";
 import { NOTICE_COLOUR } from "./notice";
 import { AnsweredCard, QuestionCard } from "./question-card";
 import { forgetAnswered, noteAnswered, useAnsweredNotes } from "../ai/answered-inputs";
-import { answerQuestion, pendingQuestions, questionAnswerLabel, type QuestionAnswer } from "./questions";
+import { putAsideKey, usePutAside } from "./put-aside";
+import { answerQuestion, pendingQuestions, questionAnswerLabel, type QuestionAnswer, type PendingQuestion } from "./questions";
 import { refreshRunTabs, useRunTabs } from "./run-tabs";
 import { markRunsSeen, settleFirstVisit, useSeenRuns } from "./seen";
 import { ThreadSwitcher } from "./thread-switcher";
@@ -60,23 +63,19 @@ type ReplyTo = { runId: string; threadId: string; title: string } | "new" | null
 /** Leaving the island: it settles back quickly, so it never lingers over the page. */
 const ANSWERED_NOTE_MS = 1400;
 const CLOSE_DELAY = 220;
-/** A hand resting still on a tab this long means to look; passing over it does not. */
-const VIEW_DELAY = 560;
+/** A tab under the hand shows its thread almost at once; this only lets a hand pass over it. */
+const VIEW_DELAY = 110;
 /** Moving from one open card's tab to the next. */
-const VIEW_SWITCH_DELAY = 160;
+const VIEW_SWITCH_DELAY = 50;
 /** A card only shown on hover goes this soon after the hand leaves its tab and the card. */
 const PEEK_CLOSE_DELAY = 140;
 /** After a press elsewhere on the island (new thread, stop, send), tabs under the hand stay quiet this long. */
 const PRESS_QUIET_MS = 900;
-/** Movement within this many pixels still counts as resting. */
-const REST_SLOP = 5;
 const ARRIVAL_MS = 1600;
 
 const PLACEHOLDER_TITLE = 36;
 /** How long a question stands untouched before it folds onto its thread's tab. */
 const QUESTION_IDLE_MS = 90_000;
-/** Up to this many thread tabs always stand on the rail; past it, they tuck away until the island is hovered. */
-const TABS_ALWAYS_STANDING = 3;
 
 /** A title for one line: cut on a word boundary, ending in one ellipsis and nothing after it. */
 export function shortTitle(title: string) {
@@ -117,8 +116,9 @@ function menuOpen() {
 export function Island() {
   const slot = useIslandEngine();
   const engine = slot?.engine ?? null;
+  const islandMarks = useIslandMarks();
   const router = useSpectraRouter();
-  const { preferences } = useSpectraPreferences();
+  const { preferences, update } = useSpectraPreferences();
   const inSetup = useSetupDue(preferences.integrations);
   const followingAi = useFollowAi().following;
   setWorkSpeeds({ speed: "fast", followSpeed: "fast", following: followingAi });
@@ -130,19 +130,28 @@ export function Island() {
   // A sent message has its tab at once; the server's takes its place when it arrives.
   const tabs = useMemo(() => {
     if (!live || (live.status !== "starting" && live.status !== "streaming")) return serverTabs;
-    if (live.runId && serverTabs.some((tab) => tab.runId === live.runId)) return serverTabs;
+    // The server can list the run before its own answer has said which one it is.
+    const here = (tab: (typeof serverTabs)[number]) =>
+      live.runId
+        ? tab.runId === live.runId
+        : (live.threadId ? tab.threadId === live.threadId : tab.run.createdAt >= live.startedAt - 3_000) && ["queued", "running"].includes(tab.run.status) && tab.run.createdAt >= live.startedAt - 3_000;
+    if (serverTabs.some(here)) return serverTabs;
     return [...serverTabs, pendingRunTab(live)];
   }, [live, serverTabs]);
   const liveRunId = live?.runId;
   useEffect(() => {
     if (liveRunId) void refreshRunTabs(true);
   }, [liveRunId]);
-  const [seen, markSeen] = useSeenRuns();
+  const [seen, markRunSeen] = useSeenRuns();
   const arrangement = useArrangement();
 
   const [hidden, setHidden] = useState(false);
   const phoneRest = useIslandRestsHidden();
-  const restShape: Shape | null = hidden || phoneRest || preferences.ai.islandWake === "edge" ? null : "composer";
+  const wake = preferences.ai.islandWake;
+  const restShape: Shape | null = hidden || phoneRest || wake !== "prism" ? null : "composer";
+  // Folded into Spectra's icon, as it always is on a phone: the bar unrolls out of it and back (island-seal.tsx).
+  const sealed = phoneRest || (wake === "icon" && !hidden);
+  const sealRef = useRef<HTMLButtonElement>(null);
   const restRef = useRef(restShape);
   restRef.current = restShape;
 
@@ -168,17 +177,16 @@ export function Island() {
   const viewTimer = useRef(0);
   const peekTimer = useRef(0);
   const quietUntil = useRef(0);
-  const restAnchor = useRef<{ x: number; y: number } | null>(null);
   const pointerInside = useRef(false);
   const focusOnShow = useRef(false);
 
   // The island as the field sees it: its outline for light to leave from, Spectra's mark to take things in.
   const islandFigure = useCallback(() => {
-    const element = composerRef.current?.element();
+    const element = (shownRef.current ? null : sealRef.current) ?? composerRef.current?.element();
     return element ? figureOf(element) : null;
   }, []);
   const islandHome = useCallback(() => {
-    const element = composerRef.current?.element();
+    const element = (shownRef.current ? null : sealRef.current) ?? composerRef.current?.element();
     const mark = element?.querySelector("[data-agent-switch]") ?? element;
     return mark ? rectOf(mark) : null;
   }, []);
@@ -192,10 +200,20 @@ export function Island() {
   const held = useRef<Map<string, IslandSide> | null>(null);
   // `held` is a ref; reaching for the island is what takes or releases it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const { play, done } = useMemo(() => arrangeTabs(tabs, { seen, held: held.current ?? undefined, arrangement }), [tabs, seen, reaching, arrangement]);
-  const allTabs = useMemo(() => [...play, ...done], [play, done]);
+  const arranged = useMemo(() => arrangeTabs(tabs, { seen, held: held.current ?? undefined, arrangement }), [tabs, seen, reaching, arrangement]);
+  const allTabs = useMemo(() => [...arranged.play, ...arranged.done], [arranged]);
+  const { play, done } = arranged;
   const arrangedRef = useRef(allTabs);
   arrangedRef.current = allTabs;
+  /** Looking at a thread while it works is not reading its answer: what it says in the end is still new. */
+  const markSeen = useCallback(
+    (runId: string, { leaving = false } = {}) => {
+      const status = arrangedRef.current.find((tab) => tab.runId === runId)?.status;
+      if (!leaving && (status === "working" || status === "needs")) return;
+      markRunSeen(runId);
+    },
+    [markRunSeen],
+  );
   useEffect(() => {
     held.current = reaching ? held.current ?? new Map(arrangedRef.current.map((tab) => [tab.runId, tab.side])) : null;
   }, [reaching]);
@@ -212,16 +230,39 @@ export function Island() {
     settleFirstVisit(tabs.filter((tab) => !["queued", "running", "awaiting_confirmation", "awaiting_resolution"].includes(tab.run.status)).map((tab) => tab.runId));
   }, [tabs]);
 
-  const focus = replyTo === "new" ? null : replyTo ?? slot?.focus ?? null;
+  const bindsThread = Boolean(slot?.bindsThread);
+  // The thread last written in: the next message goes on in it until a new one is started.
+  const [lastSent, setLastSent] = useState<Exclude<ReplyTo, "new">>(null);
+  const focus = replyTo === "new" ? null : replyTo ?? slot?.focus ?? (bindsThread ? null : lastSent);
 
-  // A thread the page has open is seen.
+  // A thread the page has open is seen, and what is typed goes on in it.
   const focusThread = slot?.focus?.threadId ?? null;
+  useEffect(() => {
+    if (focusThread || bindsThread) setReplyTo(null);
+  }, [bindsThread, focusThread]);
   // A thread opened elsewhere that was not on the rail: it joins the rail while open there and leaves with it.
   const brought = useRef<string | null>(null);
   useEffect(() => {
     if (!focusThread) return;
     for (const tab of allTabs) if (tab.threadId === focusThread && !tab.seen && tab.status !== "working") markSeen(tab.runId);
   }, [allTabs, focusThread, markSeen]);
+
+  // A new thread just sent: the field stays with it.
+  const awaitsThread = useRef<{ after: string | undefined } | null>(null);
+  const [starting, setStarting] = useState(false);
+  useEffect(() => {
+    if (!awaitsThread.current || !live || live.id === awaitsThread.current.after) return;
+    if (live.status === "failed") {
+      awaitsThread.current = null;
+      setStarting(false);
+    }
+    if (!live.runId || !live.threadId) return;
+    awaitsThread.current = null;
+    setStarting(false);
+    const sent = { runId: live.runId, threadId: live.threadId, title: allTabs.find((tab) => tab.runId === live.runId)?.title ?? live.prompt.split("\n")[0] };
+    setLastSent(sent);
+    if (!bindsThread) setReplyTo((current) => (current === null || current === "new" ? sent : current));
+  }, [allTabs, bindsThread, live]);
 
   /* ------------------------------------------------------------ shapes */
 
@@ -264,14 +305,16 @@ export function Island() {
 
   // The resting shape follows the page and the settings.
   useEffect(() => {
-    if (targetRef.current === "composer" && restShape !== "composer") return;
+    // Told to fold or hide while it is in use, it waits for the hand to leave.
+    const inUse = pointerInside.current || composerRef.current?.hasContent() || composerRef.current?.element()?.contains(document.activeElement);
+    if (targetRef.current === "composer" && restShape !== "composer" && inUse) return;
     void go(restShape);
   }, [go, restShape]);
 
   /** Light going out from the island: what was sent reached Spectra, or something happened the user should glance at. */
   const radiateFromIsland = useCallback(
     (colour: LightColour, count: number, reach: number) => {
-      const figure = life.on && shownRef.current ? islandFigure() : null;
+      const figure = life.on && (shownRef.current || sealRef.current) ? islandFigure() : null;
       if (figure) life.radiate(figure, { colour, count, reach });
     },
     [islandFigure],
@@ -381,14 +424,14 @@ export function Island() {
   /* ------------------------------------------------------------ questions */
 
   // Questions put aside wait on their thread's tab, counted, until answered or brought back.
-  const [later, setLater] = useState<ReadonlySet<string>>(new Set());
+  const [later, setLater] = usePutAside();
   // A question whose thread is already on the page is answered there: the card would only say it twice (F04).
   const threadOnPage = slot?.focus?.threadId ?? null;
   const asking = useMemo(
     () =>
       questions.filter(
         (candidate) =>
-          !later.has(candidate.key) &&
+          !later.has(putAsideKey(candidate)) &&
           !(candidate.threadId && (candidate.threadId === threadOnPage || spectraBus.getQuery("side.thread")?.threadId === candidate.threadId)),
       ),
     [later, questions, threadOnPage],
@@ -396,32 +439,33 @@ export function Island() {
   const waitingByThread = useMemo(() => {
     const counts = new Map<string, number>();
     for (const candidate of questions)
-      if (later.has(candidate.key) && candidate.threadId) counts.set(candidate.threadId, (counts.get(candidate.threadId) ?? 0) + 1);
+      if (later.has(putAsideKey(candidate)) && candidate.threadId) counts.set(candidate.threadId, (counts.get(candidate.threadId) ?? 0) + 1);
     return counts;
   }, [later, questions]);
   const [questionIndex, setQuestionIndex] = useState(0);
   const question = asking.length ? asking[Math.min(questionIndex, asking.length - 1)] : null;
-  const putAside = useCallback((key: string) => setLater((current) => new Set(current).add(key)), []);
+  const putAside = useCallback((asked: PendingQuestion) => setLater((current) => new Set(current).add(putAsideKey(asked))), [setLater]);
   const bringBack = useCallback(
     (threadId: string) => {
-      const keys = questions.filter((candidate) => candidate.threadId === threadId && later.has(candidate.key)).map((candidate) => candidate.key);
+      const keys = questions.filter((candidate) => candidate.threadId === threadId).map(putAsideKey).filter((key) => later.has(key));
       if (!keys.length) return false;
       setLater((current) => new Set([...current].filter((key) => !keys.includes(key))));
       setQuestionIndex(0);
       return true;
     },
-    [later, questions],
+    [later, questions, setLater],
   );
   // A question left alone for a while folds onto its tab rather than standing over the page.
   const idleTimer = useRef(0);
   const questionActivity = useCallback(() => {
     window.clearTimeout(idleTimer.current);
-    const key = question?.key;
-    if (!key) return;
+    if (!question) return;
     idleTimer.current = window.setTimeout(() => {
-      putAside(key);
+      putAside(question);
       setAnnouncement("The question waits on its thread's tab.");
     }, QUESTION_IDLE_MS);
+    // The same question, whatever else of it changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [putAside, question?.key]);
   useEffect(() => {
     questionActivity();
@@ -490,6 +534,11 @@ export function Island() {
   const [viewShown, setViewShown] = useState(false);
   const viewTab = view ? allTabs.find((tab) => tab.runId === view.runId) ?? null : null;
   const viewOpen = Boolean(viewTab);
+  // It finished under the user's eyes.
+  const viewFinished = viewTab && !viewTab.seen && viewTab.status !== "working" && viewTab.status !== "needs" ? viewTab.runId : null;
+  useEffect(() => {
+    if (viewFinished) markSeen(viewFinished);
+  }, [markSeen, viewFinished]);
 
   useEffect(() => {
     if (!viewOpen) {
@@ -666,9 +715,13 @@ export function Island() {
   const dismiss = useCallback(
     async (runId: string) => {
       if (view?.runId === runId) closeView();
-      markSeen(runId);
+      markSeen(runId, { leaving: true });
       const threadId = arrangedRef.current.find((tab) => tab.runId === runId)?.threadId;
-      if (threadId) forgetThread(threadId);
+      if (threadId) {
+        forgetThread(threadId);
+        setLastSent((current) => (current?.threadId === threadId ? null : current));
+        setReplyTo((current) => (current && current !== "new" && current.threadId === threadId ? null : current));
+      }
       await postSpectra({ action: "hideRunTab", runId }).catch(() => undefined);
       await refreshRunTabs(true);
     },
@@ -748,7 +801,7 @@ export function Island() {
   }, [go]);
 
   // A phone has no hover to leave: a tap anywhere else puts a raised island
-  // back to its lip, unless something is being written in it.
+  // back into its icon, unless something is being written in it.
   useEffect(() => {
     if (!phoneRest || target === null) return;
     const away = (event: PointerEvent) => {
@@ -843,10 +896,15 @@ export function Island() {
       // Words for a thread still working join its run rather than starting another.
       const working = focus ? allTabs.find((tab) => tab.threadId === focus.threadId && tab.status === "working") : undefined;
       const steering = working?.runId ?? (focus && focus === slot?.focus && engine.submitting ? engine.activeRunId : null);
+      if (focus) setLastSent({ runId: "runId" in focus ? String(focus.runId) : "", threadId: focus.threadId, title: focus.title });
+      else {
+        awaitsThread.current = { after: live?.id };
+        setStarting(true);
+      }
       if (steering) void engine.steer(steering, message.text, message.attachments);
       else void engine.run(message.text, message.attachments, options);
     },
-    [allTabs, engine, focus, inSetup, islandHome, preferences.ai.openConversationAfterSend, receive, slot],
+    [allTabs, engine, focus, live?.id, inSetup, islandHome, preferences.ai.openConversationAfterSend, receive, slot],
   );
 
   /* ------------------------------------------------------------ keyboard */
@@ -856,7 +914,11 @@ export function Island() {
   latestSend.current = send;
   const compose = useCallback(
     (fresh = false, prefill?: { text?: string; references?: SpectraRunPointer[] }, sendNow = false) => {
-      if (fresh) slot?.startNewThread?.();
+      if (fresh) {
+        slot?.startNewThread?.();
+        if (!slot?.bindsThread) setReplyTo("new");
+        setLastSent(null);
+      }
       setHidden(false);
       window.setTimeout(() => {
         void go("composer", { focus: true }).then(() => {
@@ -874,15 +936,19 @@ export function Island() {
     [go, slot],
   );
   useEffect(
-    () => spectraBus.on("island.compose", ({ fresh, text, references, send: sendNow }) => compose(fresh, { text, references }, sendNow)),
-    [compose],
+    () =>
+      spectraBus.on("island.compose", ({ fresh, text, references, send: sendNow, thread }) => {
+        // Pressed in a thread on screen: what is typed goes on in that one.
+        if (thread) setReplyTo(bindsThread || slot?.focus?.threadId === thread.threadId ? null : { runId: "", ...thread });
+        compose(fresh, { text, references }, sendNow);
+      }),
+    [bindsThread, compose, slot?.focus?.threadId],
   );
 
   /* ------------------------------------------------------------ switcher */
 
   // Every thread, from anywhere. A page that binds a thread (chat) has its own search and answers instead.
   const [switcher, setSwitcher] = useState<{ query?: string; scope?: ThreadScope } | null>(null);
-  const bindsThread = Boolean(slot?.bindsThread);
   useEffect(
     () =>
       spectraBus.on("threads.open", ({ query, scope }) => {
@@ -894,12 +960,17 @@ export function Island() {
   );
   const closeSwitcher = useCallback(() => setSwitcher(null), []);
 
+  const shortcuts = useRef<(event: KeyboardEvent) => boolean>(() => false);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
       if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "j") {
         event.preventDefault();
         compose();
+        return;
+      }
+      if (shortcuts.current(event)) {
+        event.preventDefault();
         return;
       }
       if (mod && event.key === ".") {
@@ -981,14 +1052,21 @@ export function Island() {
   const raised = Boolean(seat) && (composerVisible || reaching);
   // The field open with the hand away: only threads in play that want attention stand (working, asking, a
   // problem, unread); the rest rise when the island is hovered or has the keyboard.
-  // Three tabs or fewer always stand; so do all of them when the person asked for that.
-  const settled = raised && !reaching && allTabs.length > TABS_ALWAYS_STANDING && !preferences.ai.islandTabsAlwaysShown;
+  // All of them stand when the person asked for that.
+  const settled = raised && !reaching && !preferences.ai.islandTabsAlwaysShown;
   const railHas = composerVisible || allTabs.length > 0;
   // The tab rail stands over the band; the clearance follows it as it comes and goes.
-  useEffect(() => refreshComposerBands(), [railHas, seat]);
+  const lowered = !composerVisible && restShape === null;
+  const [everOpened, setEverOpened] = useState(false);
+  useEffect(() => {
+    if (sealed && composerVisible) setEverOpened(true);
+  }, [composerVisible, sealed]);
+  useEffect(() => refreshComposerBands(), [lowered, railHas, restShape, seat]);
   // The tab in hand: the thread whose card is open, else the thread the field writes into.
   const focusTab = focus ? allTabs.find((tab) => tab.threadId === focus.threadId) : undefined;
-  const current = view?.runId ?? (composerVisible ? focusTab?.runId ?? null : null);
+  // A message just sent holds the place of its thread until the server lists it.
+  const startingTab = starting && !focus ? allTabs.find((tab) => isPendingTab(tab.runId) || tab.runId === live?.runId) : undefined;
+  const current = view?.runId ?? (composerVisible ? (focusTab ?? startingTab)?.runId ?? null : null);
   const inHand = shownDone.slice(RAIL_DONE).find((tab) => tab.runId === current);
   // The tab in hand always stands on the rail, in the last place there is room for.
   const railDone = inHand ? [...shownDone.slice(0, RAIL_DONE - 1), inHand] : shownDone.slice(0, RAIL_DONE);
@@ -998,10 +1076,13 @@ export function Island() {
     markSeen(tab.runId);
     // A tab holding questions put aside gives them back first.
     if (bringBack(tab.threadId)) return;
-    // A page that shows one thread changes to it.
-    if (bindsThread) {
-      openThread(tab.runId, tab.threadId, tab.title);
-      composerRef.current?.focus();
+    // A page that shows one thread changes to it; a thread already beside the page is simply written in.
+    if (bindsThread || onScreen(tab.threadId)) {
+      window.clearTimeout(viewTimer.current);
+      if (view) setView(null);
+      setReplyTo(null);
+      if (!onScreen(tab.threadId)) openThread(tab.runId, tab.threadId, tab.title);
+      void go("composer", { focus: true });
       return;
     }
     if (view?.pinned && view.runId === tab.runId) {
@@ -1013,7 +1094,7 @@ export function Island() {
   };
 
   const onScreen = (threadId: string) =>
-    (bindsThread && slot?.focus?.threadId === threadId) || spectraBus.getQuery("side.thread")?.threadId === threadId;
+    slot?.focus?.threadId === threadId || spectraBus.getQuery("side.thread")?.threadId === threadId;
 
   const replyIn = (tab: IslandTab) => {
     setReplyTo({ runId: tab.runId, threadId: tab.threadId, title: tab.title });
@@ -1029,7 +1110,7 @@ export function Island() {
   };
   const keepPeek = () => window.clearTimeout(peekTimer.current);
 
-  /** Opens a tab's card once the hand has rested on it, not when it only passes over. */
+  /** Opens a tab's card while the hand is on it. */
   const armView = (tab: IslandTab) => {
     window.clearTimeout(viewTimer.current);
     // A thread already on screen (this page's, or the Side's) needs no card over it; nor does a hand just back from a press.
@@ -1037,22 +1118,57 @@ export function Island() {
     viewTimer.current = window.setTimeout(() => openView(tab.runId, false), view ? VIEW_SWITCH_DELAY : VIEW_DELAY);
   };
 
+  const startNew = () => {
+    closeView();
+    setLastSent(null);
+    if (bindsThread) slot?.startNewThread?.();
+    else setReplyTo("new");
+    setHidden(false);
+    void go("composer", { focus: true });
+  };
+
+  /**
+   * Like a browser's tabs: Ctrl T a new thread, Ctrl and an arrow the next one along. In a field the arrows move
+   * the caret, so there they switch only while the island's own field is empty; Ctrl Tab (the desktop app's, since
+   * a browser keeps it) switches from anywhere.
+   */
+  shortcuts.current = (event) => {
+    if (event.defaultPrevented || event.altKey || !(event.ctrlKey || event.metaKey) || dialogOpen()) return false;
+    if (!event.shiftKey && event.key.toLowerCase() === "t") {
+      // The sheet's own table shortcut and the like have first call.
+      startNew();
+      return true;
+    }
+    const step =
+      event.key === "Tab" && event.ctrlKey ? (event.shiftKey ? -1 : 1) : event.shiftKey ? 0 : event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+    if (!step) return false;
+    const at = event.target as HTMLElement | null;
+    if (event.key !== "Tab") {
+      const field = at?.closest?.("input, textarea, select, [contenteditable='true'], [contenteditable=''], [role='grid'], [role='application']");
+      if (field && !(field.closest("[data-island]") && !composerRef.current?.hasContent())) return false;
+    }
+    const row = [...shownPlay, ...railDone].filter((tab) => !isPendingTab(tab.runId));
+    if (!row.length) return false;
+    const index = row.findIndex((tab) => tab.runId === current);
+    const next = index < 0 ? (step > 0 ? 0 : row.length - 1) : (index + step + row.length) % row.length;
+    setHidden(false);
+    setReaching(true);
+    pressTab(row[next]);
+    return true;
+  };
+
+  const unread = allTabs.filter((tab) => tab.status === "done" || tab.status === "problem" || tab.status === "needs").length;
+  // A question still waits for its answer, so only finished threads are marked read.
+  const readable = allTabs.filter((tab) => tab.status === "done" || tab.status === "problem");
+  const readAll = readable.length ? () => markRunsSeen(readable.map((tab) => tab.runId)) : null;
+
   const railHandlers: RailHandlers = {
-    onHover: (tab, point) => {
+    onHover: (tab) => {
       keepPeek();
-      restAnchor.current = point;
       armView(tab);
-    },
-    onMove: (tab, point) => {
-      const anchor = restAnchor.current;
-      if (anchor && Math.hypot(point.x - anchor.x, point.y - anchor.y) <= REST_SLOP) return;
-      // Still moving: the wait starts again where the hand is now.
-      restAnchor.current = point;
-      if (!view || view.runId !== tab.runId) armView(tab);
     },
     onLeave: () => {
       window.clearTimeout(viewTimer.current);
-      restAnchor.current = null;
       if (view && !view.pinned) schedulePeekClose();
     },
     onPress: (tab) => {
@@ -1070,6 +1186,7 @@ export function Island() {
     <div
       data-island
       data-island-root
+      data-marks={islandMarks || undefined}
       data-island-status={status ?? undefined}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
@@ -1112,7 +1229,7 @@ export function Island() {
             count={asking.length}
             visible={questionShown}
             onStep={(delta) => setQuestionIndex((current) => (current + delta + asking.length) % asking.length)}
-            onLater={() => putAside(question.key)}
+            onLater={() => putAside(question)}
             onActivity={questionActivity}
             onAnswer={answer}
             onOpenThread={question.threadId ? () => openThread(question.runId, question.threadId!, question.threadTitle) : undefined}
@@ -1192,7 +1309,15 @@ export function Island() {
       ) : null}
 
       {/* The rail stands over the bar: what opens above the island makes room for it. */}
-      <div ref={bandRef} className={cn("relative grid w-full place-items-end pb-4", raised && railHas && "mt-8")}>
+      <div
+        ref={bandRef}
+        data-lowered={lowered || undefined}
+        data-sealed={sealed || undefined}
+        data-unrolled={(sealed && everOpened) || undefined}
+        // Called up over a page that keeps no room for it.
+        data-band-floating={restShape === null || undefined}
+        className={cn("island-band relative grid w-full place-items-end pb-4", raised && railHas && "mt-8")}
+      >
         {seat && railHas ? (
           <IslandRail
             play={shownPlay}
@@ -1211,22 +1336,48 @@ export function Island() {
             onKeyDown={onRailKey}
             threadsOpen={Boolean(switcher)}
             onThreads={() => setSwitcher((open) => (open ? null : {}))}
-            onNew={() => {
+            rests={phoneRest || hidden ? null : wake}
+            onReadAll={readable.length > 1 ? readAll : null}
+            onRest={(where) => {
+              if (where === wake) return;
+              update("ai", { islandWake: where });
+              if (where === "prism") return;
               closeView();
-              if (bindsThread) slot?.startNewThread?.();
-              else setReplyTo("new");
-              composerRef.current?.focus();
+              toast.info(where === "icon" ? "The island folds into Spectra's icon" : "The island waits below the screen's edge", {
+                id: "island-rests",
+                description: `Move ${where === "icon" ? "near the icon" : "to the bottom of the screen"}, or press Ctrl J, and it opens.`,
+                action: { label: "Keep it up", onClick: () => update("ai", { islandWake: "prism" }) },
+              });
+            }}
+            onNew={startNew}
+          />
+        ) : null}
+
+        {sealed ? (
+          <IslandSeal
+            sealRef={sealRef}
+            open={target === "composer"}
+            status={status}
+            unread={unread}
+            busy={sealWaits}
+            barOf={() => composerRef.current?.element()}
+            onOpen={(how) => void go("composer", { focus: how === "press" })}
+            onAway={() => {
+              if (!pointerInside.current) scheduleClose();
             }}
           />
         ) : null}
 
         {/* The composer. */}
         <div
+          data-island-bar
           inert={!composerVisible}
           aria-hidden={!composerVisible}
           className={cn(
             "col-start-1 row-start-1 justify-self-center transition-opacity duration-150",
-            composerVisible ? "pointer-events-auto opacity-100 delay-[110ms]" : "pointer-events-none opacity-0",
+            composerVisible
+              ? cn("pointer-events-auto opacity-100", restShape === null ? "delay-[40ms]" : "delay-[110ms]")
+              : cn("pointer-events-none opacity-0", lowered && "delay-[170ms]"),
           )}
         >
           <IslandComposer
@@ -1237,6 +1388,7 @@ export function Island() {
             visible={composerVisible}
             busy={Boolean(focus && engine?.submitting)}
             working={Boolean(workingElsewhere)}
+            unread={unread}
             onStop={engine ? () => void engine.stop() : undefined}
             onSend={send}
             onCancel={() => {
@@ -1278,6 +1430,12 @@ export function Island() {
                 Put away
               </DropdownMenuItem>
             )}
+            {readAll ? (
+              <DropdownMenuItem onSelect={readAll}>
+                <MenuGlyph name="done" />
+                Mark all as read
+              </DropdownMenuItem>
+            ) : null}
             {menu.tab.status !== "working" && menu.tab.status !== "needs" ? (
               <>
                 <DropdownMenuItem onSelect={() => void dismiss(menu.tab.runId)}>
@@ -1291,32 +1449,12 @@ export function Island() {
         ) : null}
       </DropdownMenu>
 
-      {/* Wake from the edge: a band along the bottom centre. */}
+      {/* Wake from the edge: the bottom of the screen. */}
       {restShape === null && target === null ? (
-        phoneRest ? (
-          // On a phone: a faint lip at the bottom edge; a swipe up or a tap raises the island.
-          <button
-            type="button"
-            aria-label="Show the island"
-            className="spectra-island-lip pointer-events-auto absolute bottom-0 left-1/2 -translate-x-1/2"
-            onClick={() => void go("composer", { focus: true })}
-            onPointerDown={(event) => {
-              const startY = event.clientY;
-              const element = event.currentTarget;
-              element.setPointerCapture(event.pointerId);
-              const move = (next: PointerEvent) => {
-                if (startY - next.clientY < 14) return;
-                element.removeEventListener("pointermove", move);
-                void go("composer", { focus: true });
-              };
-              element.addEventListener("pointermove", move);
-              element.addEventListener("pointerup", () => element.removeEventListener("pointermove", move), { once: true });
-            }}
-          >
-            <span aria-hidden />
-          </button>
-        ) : (
-          <div aria-hidden className="pointer-events-auto absolute bottom-0 left-1/2 h-7 w-[360px] -translate-x-1/2" onPointerEnter={() => void go("composer")} />
+        sealed ? null : (
+          <div aria-hidden data-state={status ?? undefined} className="island-edge" onPointerEnter={() => void go("composer")}>
+            <span />
+          </div>
         )
       ) : null}
     </div>
@@ -1362,6 +1500,11 @@ function MenuGlyph({ name }: { name: IconName }) {
       <Icon name={name} size={16} />
     </span>
   );
+}
+
+/** Spectra's icon doesn't open under a dialog or a menu. */
+function sealWaits() {
+  return dialogOpen() || menuOpen();
 }
 
 /** A dialog is open over the page: nothing rises over it. */

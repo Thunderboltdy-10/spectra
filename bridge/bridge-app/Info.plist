@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Spectra syncs the files and folders you choose.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Spectra syncs the files and folders you choose.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Spectra syncs the files and folders you choose, and saves your downloads here.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>Spectra syncs the files and folders you choose.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>Spectra syncs the files and folders you choose.</string>
+  <key>NSFileProviderDomainUsageDescription</key>
+  <string>Spectra syncs the files and folders you choose.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Spectra writes down what you say when you dictate.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Spectra writes down what you say when you dictate.</string>
+</dict>
+</plist>

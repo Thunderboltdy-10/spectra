@@ -1,10 +1,11 @@
 "use client";
 
+import { useHiddenTypes } from "./hidden-types";
 import { useCallback, useMemo } from "react";
 import { useMutation, usePaginatedQuery } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import type { FunctionReference } from "convex/server";
-import { newWorkStoreId, seedNewDeviceWork } from "../bridge/device-works";
+import { createKeptWork } from "../bridge/device-works";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
@@ -49,6 +50,7 @@ export type TreeNode = {
     sourceId?: string;
     /** A linked work's type, so its card draws as that work. */
     typeKey?: string;
+    nativeFormat?: string;
     available: boolean;
   };
   workspace?: {
@@ -71,6 +73,8 @@ export type TreeNode = {
     aiState?: string;
     storageHome?: "device";
     storageStoreId?: string;
+    /** The Office or OneNote format the work came from, so it wears that app's icon. */
+    nativeFormat?: string;
   };
   /** Present on flat listings (search, quick views) so a row stays locatable. */
   parentPath?: string[];
@@ -120,8 +124,16 @@ export function useTreeChildren(
     typeFilter?: string;
     /** Leave threads out: they live behind the Threads button. */
     withoutThreads?: boolean;
+    /** A kind of work to leave out here whatever the reader hides. Constant for the caller. */
+    withoutType?: string;
   },
 ) {
+  const chosenHidden = useHiddenTypes();
+  const withoutType = options?.withoutType;
+  const hiddenTypes = useMemo(
+    () => (withoutType && !chosenHidden?.includes(withoutType) ? [...(chosenHidden ?? []), withoutType] : chosenHidden),
+    [chosenHidden, withoutType],
+  );
   const enabled = options?.enabled ?? true;
   const result = usePaginatedQuery(
     api.orgTree.listChildren,
@@ -132,6 +144,7 @@ export function useTreeChildren(
             sortKey: options?.sortKey,
             direction: options?.direction,
             typeFilter: options?.typeFilter,
+            hiddenTypes,
             withoutThreads: options?.withoutThreads,
           }
         : "skip",
@@ -180,6 +193,7 @@ export function useTreeSearch(
   scopeNodeId?: string | null,
   typeFilter?: string,
 ) {
+  const hiddenTypes = useHiddenTypes();
   const trimmed = term.trim();
   const result = usePaginatedQuery(
     api.orgTree.searchPage,
@@ -189,6 +203,7 @@ export function useTreeSearch(
             term: trimmed,
             kinds,
             typeFilter,
+            hiddenTypes,
             scopeNodeId: scopeNodeId ?? undefined,
           }
         : "skip",
@@ -209,11 +224,12 @@ export function useTreeQuickView(
   scopeNodeId?: string | null,
   typeFilter?: string,
 ) {
+  const hiddenTypes = useHiddenTypes();
   const result = usePaginatedQuery(
     api.orgTree.quickViewPage,
     useAuthedArgs(
       view
-        ? { view, kinds, typeFilter, scopeNodeId: scopeNodeId ?? undefined }
+        ? { view, kinds, typeFilter, hiddenTypes, scopeNodeId: scopeNodeId ?? undefined }
         : "skip",
     ),
     { initialNumItems: 50 },
@@ -270,15 +286,16 @@ export function useLiveOrgIdentities(
   return result ? (result.identities as LiveIdentity[]) : EMPTY_LIVE_IDENTITIES;
 }
 
+const OFFLINE = "This device is offline. Reconnect, then retry this Library change.";
+const offline = () => typeof navigator !== "undefined" && !navigator.onLine;
+
 /** Library transactions have no durable offline queue. Reject before enqueueing. */
 function useOnlineTreeMutation<Mutation extends FunctionReference<"mutation">>(
   reference: Mutation,
 ) {
   const mutation = useMutation(reference);
   return useCallback((...args: Parameters<typeof mutation>) => {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
-      return Promise.reject(new Error("This device is offline. Reconnect, then retry this Library change."));
-    }
+    if (offline()) return Promise.reject(new Error(OFFLINE));
     return mutation(...args);
   }, [mutation]);
 }
@@ -339,22 +356,20 @@ export function useTreeActions() {
         summary?: string;
         content?: unknown;
         parentId: string | null;
-      }) => {
-        const storageStoreId = newWorkStoreId(input.blueprintKey);
-        return createWork({
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          blueprintKey: input.blueprintKey as any,
-          title: input.title,
-          summary: input.summary,
-          content: input.content,
-          source: "manual",
-          parentNodeId: (input.parentId ?? ROOT) as Id<"orgNodes"> | "root",
-          ...(storageStoreId ? { storageStoreId } : {}),
-        }).then(async (created) => {
-          if (created && storageStoreId) await seedNewDeviceWork(created as { artifactId: string; schemaVersion?: number }, input);
-          return created;
-        });
-      },
+      }) =>
+        // Offline fails at once, before asking where the work is kept.
+        offline() ? Promise.reject(new Error(OFFLINE)) : createKeptWork(input, (home) =>
+          createWork({
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            blueprintKey: input.blueprintKey as any,
+            title: input.title,
+            summary: input.summary,
+            content: input.content,
+            source: "manual",
+            parentNodeId: (input.parentId ?? ROOT) as Id<"orgNodes"> | "root",
+            ...home,
+          }),
+        ),
     }),
     [
       createFolder,

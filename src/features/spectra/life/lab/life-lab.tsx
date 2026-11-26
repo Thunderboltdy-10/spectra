@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { outlineFigure, prismFigure, rowsFigure, type Figure } from "../figure";
+import { prismFigure, type Figure } from "../figure";
 import { figureOf } from "../figure-dom";
 import { life, rectOf, type GlowHandle } from "../life";
 import { drawPrism, PrismBody, PRISM_PALETTES, type PrismMode } from "../prism";
@@ -276,22 +276,6 @@ export function LifeLab() {
         await life.send(rectOf(card("a")), rectOf(card("b")), { colour: "spectrum", absorb: true });
         const r = rectOf(card("b"));
         life.pulse(r.x + r.width / 2, r.y + r.height / 2, 0.8, "spectrum");
-      },
-    },
-    make: {
-      label: "Make C by hand",
-      group: "Things",
-      run: async () => {
-        // beginCreation(): dots gather where the user asked into a small work's outline, breathing, until it exists.
-        show({ c: false });
-        const [x, y] = pointerRef.current;
-        const seedRect = { x: x - 64, y: y - 44, width: 128, height: 88 };
-        const outline = outlineFigure(seedRect, { radius: 12 });
-        const seed = life.ghost({ strokes: [...outline.strokes, ...rowsFigure(seedRect, [0.62, 0.86, 0.48]).strokes] }, { from: [x, y] });
-        await new Promise((resolve) => window.setTimeout(resolve, 1200));
-        // land(): what it becomes grows out of them.
-        await life.morph(seed, figureOf(card("c"), { bars: BARS })).formed;
-        show({ c: true });
       },
     },
     launch: {

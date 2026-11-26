@@ -25,11 +25,11 @@ const aiSchema = z.object({
   /** "Open the thread when I send" (LAUNCH-REVIEW D3): the card opens over its tab at send; off, the answer peeks from the tab. */
   openConversationAfterSend: z.boolean().default(false),
   showLiveDockProgress: z.boolean().default(true),
-  /** The island at rest: the prism (default), or nothing until the pointer reaches the bottom edge. */
-  islandWake: z.enum(["prism", "edge"]).default("prism"),
+  /** The island at rest: up (default), folded into Spectra's icon, or nothing until the pointer reaches the bottom edge. */
+  islandWake: z.enum(["prism", "icon", "edge"]).default("prism"),
   /** The middle the island keeps to: of the page between the columns, or of the whole screen. */
   islandCentre: z.enum(["page", "screen"]).default("screen"),
-  /** Thread tabs stand on the rail at all times, instead of tucking away (past three) while the island isn't hovered. */
+  /** Thread tabs stand on the rail at all times, instead of tucking away while the island isn't hovered. */
   islandTabsAlwaysShown: z.boolean().default(false),
   autoRouteSpecialists: z.boolean().default(true),
   parallelSafeReads: z.boolean().default(true),
@@ -62,6 +62,12 @@ const aiSchema = z.object({
 });
 
 const writingSchema = z.object({
+  /** Slips put right as words are written, everywhere. */
+  autocorrect: z.boolean().default(true),
+  autocorrectCapitals: z.boolean().default(true),
+  autocorrectPunctuation: z.boolean().default(true),
+  /** Words put back or added, in lower case; `^word` keeps only its small letter. */
+  autocorrectIgnored: z.array(z.string().max(64)).max(400).default([]),
   smartCompletion: z.boolean().default(true),
   quickChatSuggestions: z.boolean().default(true),
   longFormSuggestions: z.boolean().default(true),

@@ -2,6 +2,7 @@
 
 import { action } from "./functions";
 import { internal } from "./_generated/api";
+import { collaborationGatewayOrigin } from "./collaborationPolicyPush";
 import { v } from "convex/values";
 import { makeFunctionReference } from "convex/server";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
@@ -468,19 +469,26 @@ export const exchange = action({
       const encoded = typeof envelope.update === "string" ? envelope.update : "";
       if (encoded.length > 1_400_000) throw new Error("COLLABORATION_BRIDGE_UPDATE_INVALID");
       const update = Buffer.from(encoded, "base64");
+      // Rooms open on this artifact take it in now rather than at their next sweep.
+      const tellRooms = async <Result,>(committing: Promise<Result>) => {
+        const result = await committing;
+        if (collaborationGatewayOrigin())
+          await ctx.scheduler.runAfter(0, internal.collaborationPolicyPush.notify, { artifactIds: [artifactId] });
+        return result;
+      };
       if (args.operation === "historyRestore") {
-        return ctx.runMutation(makeFunctionReference<"mutation">("artifactRestore:commit"), {
+        return tellRooms(ctx.runMutation(makeFunctionReference<"mutation">("artifactRestore:commit"), {
           request: payload.request, expectedHeadHash: payload.expectedHeadHash,
           append: { ...envelope, update: update.buffer.slice(update.byteOffset, update.byteOffset + update.byteLength) },
           beforeProjectionJson: payload.beforeProjectionJson, beforeProjectionHash: payload.beforeProjectionHash,
           ...(payload.nativeSource ? { nativeSource: payload.nativeSource } : {}),
           ...(payload.nativeCandidate ? { nativeCandidate: payload.nativeCandidate } : {}),
-        });
+        }));
       }
       // The native mutation's complete validator checks the nested append and
       // operation arguments. This dynamic reference also avoids an API type
       // cycle between the shared appender and its transactional native wrapper.
-      return ctx.runMutation(makeFunctionReference<"mutation">("nativeReconciliation:commit"), {
+      return tellRooms(ctx.runMutation(makeFunctionReference<"mutation">("nativeReconciliation:commit"), {
         append: { ...envelope, update: update.buffer.slice(update.byteOffset, update.byteOffset + update.byteLength) },
         external: payload.external,
         ...(payload.nativeProjectionBase ? { nativeProjectionBase: payload.nativeProjectionBase } : {}),
@@ -496,7 +504,7 @@ export const exchange = action({
         nativeBasePayloadHash: payload.nativeBasePayloadHash,
         beforeProjectionJson: payload.beforeProjectionJson,
         beforeProjectionHash: payload.beforeProjectionHash,
-      });
+      }));
     }
 
     if (args.operation === "append") {

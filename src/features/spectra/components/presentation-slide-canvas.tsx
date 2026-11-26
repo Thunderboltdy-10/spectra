@@ -702,6 +702,7 @@ function PresentationObjectView({
                 void spectraBus.command("work.open", {
                   workId: linkedArtifact._id,
                   surface: "panel",
+                  from: "work",
                 });
               }}
             >

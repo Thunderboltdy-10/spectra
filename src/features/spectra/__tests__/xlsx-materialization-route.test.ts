@@ -101,7 +101,7 @@ describe("XLSX actual materialization route", () => {
   it("rejects a writer that loses a requested cell edit before upload or admission", async () => {
     const { payload, content } = await fixture();
     content.sheets[0]!.cells.B3 = { ...content.sheets[0]!.cells.B3, value: "A change the writer must retain" };
-    vi.spyOn(xlsxLens, "mutate").mockResolvedValueOnce(payload);
+    vi.spyOn(xlsxLens, "mutate").mockResolvedValue(payload);
     await expect(materializeOfficeArtifact(workId, content, options)).rejects.toThrow("OFFICE_READBACK_MISMATCH");
     expect(io.upload).not.toHaveBeenCalled();
     expect(io.mutation).not.toHaveBeenCalled();

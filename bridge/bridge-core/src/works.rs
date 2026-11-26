@@ -34,7 +34,7 @@ fn store_path_for_profile(isolated: Option<PathBuf>, base: Option<PathBuf>) -> O
     let root = match isolated {
         Some(path) if path.is_absolute() => path,
         Some(_) => return None,
-        None => base?.join("Spectra"),
+        None => base?.join(crate::edition::FOLDER),
     };
     Some(root.join("works").join("works.db"))
 }
@@ -539,6 +539,43 @@ impl WorkStore {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Which change of this store last touched the work, or nothing when it isn't here.
+    pub fn rev_of(&self, artifact_id: &str) -> anyhow::Result<Option<i64>> {
+        Ok(self.lock().query_row("SELECT rev FROM works WHERE artifact_id = ?1", [artifact_id], |row| row.get(0)).optional()?)
+    }
+
+    /// Small facts about this store that outlive a restart.
+    pub fn note(&self, key: &str) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .lock()
+            .query_row("SELECT value FROM store_meta WHERE key = ?1", [format!("note:{key}")], |row| row.get(0))
+            .optional()?)
+    }
+
+    pub fn set_note(&self, key: &str, value: &str) -> anyhow::Result<()> {
+        self.lock().execute(
+            "INSERT INTO store_meta(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![format!("note:{key}"), value],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_note(&self, key: &str) -> anyhow::Result<()> {
+        self.lock().execute("DELETE FROM store_meta WHERE key = ?1", [format!("note:{key}")])?;
+        Ok(())
+    }
+
+    /// Keys (without `prefix`) and values of every note whose key starts with it.
+    pub fn notes(&self, prefix: &str) -> anyhow::Result<Vec<(String, String)>> {
+        let start = format!("note:{prefix}");
+        let db = self.lock();
+        let mut statement = db.prepare("SELECT key, value FROM store_meta WHERE substr(key, 1, ?2) = ?1 ORDER BY key")?;
+        let found = statement
+            .query_map(params![start, start.chars().count() as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(found.into_iter().map(|(key, value)| (key[start.len()..].to_owned(), value)).collect())
+    }
+
     pub fn remove(&self, artifact_id: &str) -> anyhow::Result<()> {
         let mut db = self.lock();
         let tx = db.transaction()?;
@@ -562,6 +599,18 @@ impl WorkStore {
         };
         self.save_projection(artifact_id, projection)?;
         self.compact(artifact_id, &state)
+    }
+
+    /// Takes a work in from online, where its words are. A copy left here by an
+    /// earlier move is older: merging two beginnings of one work would write its
+    /// words twice, so it stays only as a saved point.
+    pub fn take_in(&self, artifact_id: &str, projection: &Projection, state: &[u8]) -> anyhow::Result<()> {
+        if self.work(artifact_id)?.is_some() {
+            let (existing, _) = self.readable_state(artifact_id)?;
+            self.add_version(artifact_id, "restore", Some("Before it moved here"), None, None, &existing)?;
+        }
+        self.save_projection(artifact_id, projection)?;
+        self.compact(artifact_id, state)
     }
 
     /// Merges a work arriving from a backup into what is here, after keeping
@@ -868,7 +917,7 @@ mod tests {
     #[test]
     fn default_profile_keeps_the_existing_work_path() {
         let base = std::env::temp_dir().join("spectra-user-data");
-        assert_eq!(store_path_for_profile(None, Some(base.clone())), Some(base.join("Spectra/works/works.db")));
+        assert_eq!(store_path_for_profile(None, Some(base.clone())), Some(base.join(crate::edition::FOLDER).join("works/works.db")));
         assert_eq!(store_path_for_profile(None, None), None);
     }
 

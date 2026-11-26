@@ -1,0 +1,258 @@
+/* ---------------------------------------------------------------------------
+   Colours: the dots a palette offers, the picker that mixes any other, and the
+   buttons that wear the colour they set.
+   --------------------------------------------------------------------------- */
+
+.color-popover {
+  width: 236px;
+  padding: 10px;
+}
+
+.color-dot {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--dot, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 16%, transparent);
+  cursor: pointer;
+  transition: transform var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+button.color-dot:hover {
+  transform: scale(1.12);
+}
+
+button.color-dot[aria-selected="true"] {
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 3.5px color-mix(in oklab, var(--dot) 70%, var(--text-primary));
+}
+
+button.color-dot:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+/* No colour is a choice of its own: an empty dot struck through. */
+.color-dot[data-none] {
+  background: linear-gradient(to top right, transparent 46%, var(--danger) 46% 54%, transparent 54%), var(--bg-primary);
+}
+
+.color-dot-new {
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--bg-elevated), var(--bg-elevated)) padding-box,
+    conic-gradient(from 210deg, #e5484d, #f5a524, #ffe066, #46a758, #12a5bf, #3e63dd, #8e4ec6, #e5484d) border-box;
+  box-shadow: none;
+  color: var(--text-secondary);
+}
+
+.color-dot-new:hover {
+  color: var(--text-primary);
+}
+
+.color-palette {
+  display: grid;
+  gap: 10px;
+}
+
+.color-palette-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 6px;
+}
+
+.color-palette-clear {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: -4px -4px 0;
+  padding: 4px 6px 4px 4px;
+  border-radius: var(--chip-radius);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  text-align: left;
+}
+
+.color-palette-clear:hover {
+  background: var(--bg-hover);
+}
+
+.color-palette-own {
+  display: grid;
+  gap: 7px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.color-palette-own > span {
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+}
+
+/* -- Mixing one -- */
+
+.color-mixer {
+  display: grid;
+  gap: 12px;
+}
+
+.color-mixer-area {
+  position: relative;
+  height: 136px;
+  border-radius: var(--control-radius);
+  background:
+    linear-gradient(to top, #000, transparent),
+    linear-gradient(to right, #fff, transparent),
+    var(--mix-hue);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.color-mixer-area > i {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid #fff;
+  border-radius: 999px;
+  background: var(--mix);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.color-mixer-area:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+
+.color-mixer-hue {
+  width: 100%;
+  height: 14px;
+  margin: 0;
+  border-radius: 999px;
+  appearance: none;
+  background: linear-gradient(to right, #f00, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00);
+  cursor: pointer;
+}
+
+.color-mixer-hue::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid #fff;
+  border-radius: 999px;
+  appearance: none;
+  background: var(--mix-hue);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+}
+
+.color-mixer-hue::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2.5px solid #fff;
+  border-radius: 999px;
+  background: var(--mix-hue);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+}
+
+.color-mixer-foot {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.color-mixer-icon {
+  display: grid;
+  width: 28px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--control-radius);
+  color: var(--text-secondary);
+}
+
+.color-mixer-icon:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.color-mixer-hex {
+  width: 0;
+  min-width: 64px;
+  height: 30px;
+  flex: 1 1 auto;
+  padding: 0 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--control-radius);
+  background: var(--bg-primary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.color-mixer-hex[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.color-mixer-use {
+  height: 30px;
+  flex: none;
+  padding: 0 11px;
+  border-radius: var(--control-radius);
+  background: var(--mix);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 16%, transparent);
+  color: var(--mix-ink);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* -- Where a colour is set -- */
+
+.color-field {
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  padding: 0 4px;
+  border-radius: 999px;
+}
+
+.color-field:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.color-field:disabled {
+  opacity: 0.45;
+}
+
+/* A bar's colour button: the tool, underlined in the colour it will lay down,
+   as a pen is capped in its own ink. Nothing round it until it is pointed at. */
+.spectra-workbar-control-color {
+  gap: 3px;
+  border-color: transparent;
+  background: transparent;
+  padding: 0 5px;
+}
+
+.spectra-workbar-color-face {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+
+.spectra-workbar-color-bar {
+  display: block;
+  width: 18px;
+  height: 5px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 16%, transparent);
+}
+
+.spectra-workbar-color-bar[data-empty="true"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 30%, transparent);
+}
+
+.spectra-workbar-color-caret {
+  color: var(--text-tertiary);
+}

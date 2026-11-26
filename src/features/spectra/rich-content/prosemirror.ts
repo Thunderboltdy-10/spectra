@@ -285,6 +285,9 @@ function blocksFrom(nodes: readonly Json[] | undefined, context: ReadContext): R
       case "image":
         blocks.push({ type: "media", url: String(node.attrs?.src ?? ""), alt: String(node.attrs?.alt ?? "") });
         break;
+      case "visual":
+        blocks.push({ type: "paragraph", content: [{ type: "text", text: String(node.attrs?.title || "Visual") }] });
+        break;
       case "spectraReference": {
         const embedId = node.attrs?.embedId;
         const workId = node.attrs?.sourceArtifactId ?? node.attrs?.workId;

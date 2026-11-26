@@ -30,7 +30,6 @@ function fixture(content: unknown, application = "PowerPoint") {
       modelSnapshot: { initialized: true, validity: "valid", value: { content } },
       unsynchronizedChanges: 0,
     },
-    initialLiveValue: value,
     replicas: undefined,
     conflicts: undefined,
     setContent: vi.fn(),

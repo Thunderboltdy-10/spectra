@@ -70,15 +70,15 @@ export function LandingInbox() {
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {view === "open" ? (
                     <>
-                      <Button size="sm" variant="secondary" onClick={() => void move(item.requestId, "answered")}>
+                      <Button size="sm" variant="secondary" onClick={() => move(item.requestId, "answered")}>
                         Answered
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => void move(item.requestId, "closed")}>
+                      <Button size="sm" variant="ghost" onClick={() => move(item.requestId, "closed")}>
                         Close
                       </Button>
                     </>
                   ) : (
-                    <Button size="sm" variant="ghost" onClick={() => void move(item.requestId, "new")}>
+                    <Button size="sm" variant="ghost" onClick={() => move(item.requestId, "new")}>
                       Reopen
                     </Button>
                   )}

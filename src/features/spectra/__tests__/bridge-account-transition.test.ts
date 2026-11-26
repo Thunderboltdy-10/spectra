@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { bindAccountStorageScope } from "@/lib/account-storage";
+import { publishBridgeAvailability } from "../bridge/availability";
 import { authorizedBridgeRequest, enableBridgeDiscovery, loadBridgeSession, persistBridgeSession } from "../bridge/client";
 import { probeBridge, resetBridgeProbeForTests } from "../bridge/use-bridge";
-import { callWorks, isDeviceWork, newWorkStoreId, publishDeviceState, readDeviceWork } from "../bridge/device-works";
+import { callWorks, createKeptWork, isDeviceWork, publishDeviceState, readDeviceWork } from "../bridge/device-works";
 import { backUpNow } from "../bridge/device-backup";
 import { createPairing, devicePairing } from "../devices/pairing";
 
@@ -15,7 +16,10 @@ beforeEach(() => {
   bindAccountStorageScope("deployment/account-A");
   persistBridgeSession("session-A");
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  publishBridgeAvailability("checking");
+});
 
 it("does not offer or persist an old account's pairing after its cloud response arrives late", async () => {
   const offer = deferred<{ challenge: string; shortCode: string; expiresAt: number }>();
@@ -73,12 +77,21 @@ it("cannot put an old resumed session back into the next account's storage", asy
 
 it("forgets the previous account's in-memory artifact store and known artifact ids", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ result: { title: "A private artifact" } })));
-  publishDeviceState({ storeId: "store-A", storage: "device_only" });
+  publishBridgeAvailability("ready");
+  publishDeviceState({ storeId: "store-A", storage: "device_only", storageKnown: true, storeAsked: true });
+  const homeOfNew = async () => {
+    const create = vi.fn(async (_home: { storageStoreId?: string }) => ({ artifactId: "new" }));
+    await createKeptWork({ blueprintKey: "document", title: "New" }, create);
+    return create.mock.calls[0]?.[0].storageStoreId;
+  };
   await readDeviceWork("a-work");
-  expect(newWorkStoreId("document")).toBe("store-A");
+  expect(await homeOfNew()).toBe("store-A");
   expect(isDeviceWork("a-work")).toBe(true);
   bindAccountStorageScope("deployment/account-B");
-  expect.soft(newWorkStoreId("document")).toBeUndefined();
+  publishBridgeAvailability("not-installed");
+  // The next account keeps its works online; a device account would be asked, never handed the old store.
+  publishDeviceState({ storage: "cloud", storageKnown: true });
+  expect.soft(await homeOfNew()).toBeUndefined();
   expect.soft(isDeviceWork("a-work")).toBe(false);
 });
 

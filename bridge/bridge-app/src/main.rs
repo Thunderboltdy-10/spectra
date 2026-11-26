@@ -2,7 +2,10 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 mod desktop;
+#[cfg(target_os = "macos")]
+mod mac;
 mod onenote_sync;
+mod page_bridge;
 mod pairing_work;
 mod polling;
 
@@ -12,17 +15,19 @@ use std::sync::{Arc, Mutex};
 
 use pairing_work::PairingWork;
 use polling::{PollResult, PollScheduler, PollWake, WaitResult};
+use spectra_bridge_core::edition;
 use spectra_bridge_core::fs::{
     FsError, Grant, GrantRegistry, SafeWriter, SyncedFile, WriteRequest, resolve_write_target,
 };
 use spectra_bridge_core::identity::{AdoptionCandidate, adopt, local_resource_id};
 use spectra_bridge_core::journal::{Journal, NativeAckItem, OpState, ResourceRecord};
 use spectra_bridge_core::platform::{HostPlatform, OsFileIdentity, Platform};
+use spectra_bridge_core::activity::{Way, moving};
 use spectra_bridge_core::protocol::{
-    LocalControlSnapshot, LocalMountStatus, LocalOfficeFile, NotIncludedFile, PairingOffer, SyncLogEntry,
+    LocalActivity, LocalControlSnapshot, LocalMountStatus, LocalOfficeFile, NotIncludedFile, PairingOffer, SyncLogEntry,
 };
 use spectra_bridge_core::retry::bridge_mount_repair_delay_ms;
-use spectra_bridge_core::server::{FilesSelected, LocalBridgeControl, ServerState, serve};
+use spectra_bridge_core::server::{BroughtIn, FilesSelected, LocalBridgeControl, ServerState, serve};
 use spectra_bridge_core::sync::{
     Backoff, ClaimPrecondition, ClaimedFsRequest, ClaimedPayloadUpload, ClaimedWrite, CloudRefused,
     DeliveredChange, DeviceHealthReport, DiscoveredRegistration, DiscoveredResource,
@@ -40,6 +45,7 @@ use spectra_bridge_core::watcher::{
     office_lock_exists, office_lock_paths, relative_key, reusable_hash, scan_selection,
     stable_file_snapshot,
 };
+use futures_util::StreamExt;
 use tauri::Manager;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -252,7 +258,7 @@ impl LocalBridgeControl for SpectraLocalControl {
         control_snapshot(&self.grants, &self.journal)
     }
 
-    async fn select_mount(&self) -> Result<Option<String>, String> {
+    async fn select_mount(&self) -> Result<Option<SyncedFile>, String> {
         let _selection = self
             .selection_gate
             .try_lock()
@@ -264,8 +270,7 @@ impl LocalBridgeControl for SpectraLocalControl {
             &self.wake,
             &self.active_mount_syncs,
         )
-        .await
-        .map(|selected| selected.map(|(grant_id, _)| grant_id));
+        .await;
         refresh_tray(&self.app);
         result
     }
@@ -287,7 +292,25 @@ impl LocalBridgeControl for SpectraLocalControl {
         result
     }
 
-    async fn sync_named(&self, path: &str) -> Result<Option<String>, String> {
+    async fn bring_in(&self, paths: &[String]) -> Result<Option<Vec<BroughtIn>>, String> {
+        let _selection = self
+            .selection_gate
+            .try_lock()
+            .map_err(|_| "Another question from Spectra is open on this computer. Answer that one first.".to_string())?;
+        let result = bring_in_impl(
+            paths,
+            &self.app,
+            &self.grants,
+            &self.journal,
+            &self.wake,
+            &self.active_mount_syncs,
+        )
+        .await;
+        refresh_tray(&self.app);
+        result
+    }
+
+    async fn sync_named(&self, path: &str) -> Result<Option<SyncedFile>, String> {
         let _selection = self
             .selection_gate
             .try_lock()
@@ -307,19 +330,23 @@ impl LocalBridgeControl for SpectraLocalControl {
 
     async fn office_recent(&self) -> Result<serde_json::Value, String> {
         let grants = self.grants.device_grants();
-        let found = tokio::task::spawn_blocking(office_recent_items)
-            .await
-            .map_err(|error| error.to_string())?;
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
-        let mut handles = HashMap::new();
-        let mut files = Vec::new();
-        for (app, items, open) in found {
-            for item in items {
-                files.extend(office_recent_entry(app, item, &open, &grants, home.as_deref(), &mut handles));
+        let (handles, files, searching) = tokio::task::spawn_blocking(move || {
+            let (older, searching) = spectra_bridge_core::office_recent::older::older_files(home.clone());
+            let mut handles = HashMap::new();
+            let mut files = Vec::new();
+            for (app, items, open) in office_recent_items(older) {
+                for item in items {
+                    files.extend(office_recent_entry(app, item, &open, &grants, home.as_deref(), &mut handles));
+                }
             }
-        }
+            (handles, files, searching)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
         *self.office_handles.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = handles;
-        Ok(serde_json::json!({ "files": files }))
+        // `searching`: older files are still being looked for; ask again in a moment.
+        Ok(serde_json::json!({ "files": files, "searching": searching }))
     }
 
     async fn office_add(&self, handle: &str) -> Result<Option<String>, String> {
@@ -429,12 +456,20 @@ impl LocalBridgeControl for SpectraLocalControl {
         onenote_sync::open_family(&self.journal, grant_id, relative_path, Some(page_key)).await
     }
 
-    async fn select_onenote(&self, notebook_id: &str) -> Result<String, String> {
+    async fn onenote_contents(&self, notebook_id: &str) -> Result<serde_json::Value, String> {
+        onenote_sync::contents(&self.journal, notebook_id).await
+    }
+
+    async fn select_onenote(
+        &self,
+        notebook_id: &str,
+        choice: Option<spectra_bridge_core::onenote::provider::OneNoteChoice>,
+    ) -> Result<String, String> {
         let _selection = self
             .selection_gate
             .try_lock()
             .map_err(|_| "Finish the current connection or file selection first.".to_string())?;
-        let grant_id = onenote_sync::select(&self.journal, notebook_id).await?;
+        let grant_id = onenote_sync::select(&self.journal, notebook_id, choice).await?;
         self.wake.wake();
         refresh_tray(&self.app);
         Ok(grant_id)
@@ -651,9 +686,22 @@ enum OfficeTarget {
 
 type OfficeShelf = (&'static str, Vec<spectra_bridge_core::office_recent::RecentItem>, HashSet<String>);
 
-/// Office's recent lists and open files for Word, PowerPoint and Excel.
+/// The files found on this computer that no recent list names, after those that do.
+fn with_older(items: &mut Vec<spectra_bridge_core::office_recent::RecentItem>, found: Option<Vec<spectra_bridge_core::office_recent::older::OlderFile>>) {
+    use spectra_bridge_core::office_recent::RecentItem;
+    let mut listed: HashSet<_> = items.iter().map(|item| item.target.to_lowercase()).collect();
+    for file in found.unwrap_or_default() {
+        let target = file.path.to_string_lossy().into_owned();
+        if listed.insert(target.to_lowercase()) {
+            items.push(RecentItem { target, opened_at: file.opened_at, changed_at: file.changed_at });
+        }
+    }
+}
+
+/// Office's recent lists and open files for Word, PowerPoint and Excel, with
+/// the older files found on this computer.
 #[cfg(windows)]
-fn office_recent_items() -> Vec<OfficeShelf> {
+fn office_recent_items(mut older: spectra_bridge_core::office_recent::older::OlderFiles) -> Vec<OfficeShelf> {
     use spectra_bridge_core::office_recent::{newest_unique, open_targets, parse_mru_item, RecentItem, OFFICE_APPS};
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
@@ -692,17 +740,25 @@ fn office_recent_items() -> Vec<OfficeShelf> {
                 let key = target.to_lowercase();
                 open.insert(key.clone());
                 if listed.insert(key) {
-                    items.push(RecentItem { target, opened_at: None });
+                    items.push(RecentItem::opened(target, None));
                 }
             }
+            with_older(&mut items, older.remove(id));
             (*id, items, open)
         })
         .collect()
 }
 
 #[cfg(not(windows))]
-fn office_recent_items() -> Vec<OfficeShelf> {
-    Vec::new()
+fn office_recent_items(mut older: spectra_bridge_core::office_recent::older::OlderFiles) -> Vec<OfficeShelf> {
+    spectra_bridge_core::office_recent::OFFICE_APPS
+        .iter()
+        .map(|(id, _)| {
+            let mut items = Vec::new();
+            with_older(&mut items, older.remove(id));
+            (*id, items, HashSet::new())
+        })
+        .collect()
 }
 
 /// One recent file as the Devices page sees it: no path, only a handle.
@@ -714,8 +770,8 @@ fn office_recent_entry(
     home: Option<&std::path::Path>,
     handles: &mut HashMap<String, OfficeTarget>,
 ) -> Option<serde_json::Value> {
-    use spectra_bridge_core::office_recent::{inside, is_web_target, new_handle, plain_place, same_path, web_name};
-    let handle = new_handle();
+    use spectra_bridge_core::office_recent::{handle_for, inside, is_web_target, plain_place, same_path, web_name};
+    let handle = handle_for(&item.target);
     let is_open = open.contains(&item.target.to_lowercase());
     if is_web_target(&item.target) {
         let url = reqwest::Url::parse(&item.target).ok()?;
@@ -728,6 +784,7 @@ fn office_recent_entry(
             "name": web_name(&item.target).unwrap_or_else(|| "A file in OneDrive".into()),
             "place": "OneDrive or SharePoint",
             "openedAt": item.opened_at,
+        "changedAt": item.changed_at,
             "handle": handle,
             "local": false,
             "open": is_open,
@@ -750,6 +807,7 @@ fn office_recent_entry(
         "name": name,
         "place": plain_place(&path, home),
         "openedAt": item.opened_at,
+        "changedAt": item.changed_at,
         "handle": handle,
         "local": true,
         "open": is_open,
@@ -797,9 +855,81 @@ fn control_snapshot(grants: &GrantRegistry, journal: &Journal) -> LocalControlSn
         mounts: mount_views(grants, journal),
         office_files: office_files(grants, journal),
         sync_log: read_sync_log(journal).into_iter().rev().take(100).collect(),
+        activity: current_activity(grants, journal),
         update_note: journal.config(UPDATE_NOTE_KEY).ok().flatten(),
         onenote: onenote_sync::local_status(),
     }
+}
+
+/// How many changes waiting their turn are named.
+const QUEUED_LISTED: usize = 60;
+
+/// The files moving now, and those waiting to be sent with why they wait.
+fn current_activity(grants: &GrantRegistry, journal: &Journal) -> Vec<LocalActivity> {
+    let mut activity = spectra_bridge_core::activity::running();
+    let paused = sync_paused(journal);
+    let paused_grants = paused_mounts(grants, journal);
+    let labels = grants
+        .device_grants()
+        .into_iter()
+        .map(|grant| (grant.id, grant.label))
+        .collect::<HashMap<_, _>>();
+    let now = current_time_ms();
+    for item in journal.queue_ahead(QUEUED_LISTED).unwrap_or_default() {
+        let Ok(envelope) = serde_json::from_str::<QueuedChangeEnvelope>(&item.payload) else {
+            continue;
+        };
+        let Some(path) = envelope.change.relative_path.as_deref().filter(|_| envelope.change.op == "upsert") else {
+            continue;
+        };
+        let path = path.replace('\\', "/");
+        if activity
+            .iter()
+            .any(|job| job.grant_id.as_deref() == Some(envelope.grant_id.as_str()) && job.path == path)
+        {
+            continue;
+        }
+        let Some(folder) = labels.get(&envelope.grant_id) else {
+            continue;
+        };
+        let due = item.available_at.max(0) as u64;
+        let reason = if paused || paused_grants.contains(&envelope.grant_id) {
+            "Paused"
+        } else if item.attempts > 0 && due > now {
+            "Trying again soon"
+        } else {
+            "Waiting its turn"
+        };
+        activity.push(LocalActivity {
+            id: format!("queue-{}", item.id),
+            grant_id: Some(envelope.grant_id.clone()),
+            folder: folder.clone(),
+            path,
+            direction: "toSpectra".into(),
+            phase: "queued".into(),
+            reason: Some(reason.into()),
+            started_at: (due > now).then_some(due),
+        });
+    }
+    activity
+}
+
+/// When something waiting here is next worth a pass: a change to send (not
+/// one a paused folder holds) or an acknowledgement.
+fn next_outbound_at(journal: &Journal, paused_grants: &HashSet<String>) -> Option<u64> {
+    let change = journal
+        .queue_ahead(200)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|item| {
+            paused_grants.is_empty()
+                || !serde_json::from_str::<QueuedChangeEnvelope>(&item.payload)
+                    .is_ok_and(|envelope| paused_grants.contains(&envelope.grant_id))
+        })
+        .map(|item| item.available_at)
+        .next();
+    let acknowledgement = journal.next_native_ack_at().ok().flatten();
+    change.into_iter().chain(acknowledgement).min().map(|at| at.max(0) as u64)
 }
 
 /// What the journal keeps for one folder, forgotten when the folder goes.
@@ -1093,6 +1223,21 @@ fn tray_icon_png(light_taskbar: bool, dot: TrayDot, size: u32) -> &'static [u8] 
     }
 }
 
+/// The tray icon; the development app's is turned to another colour so the two
+/// are told apart at a glance.
+fn tray_image(light_taskbar: bool, dot: TrayDot, size: u32) -> tauri::Result<tauri::image::Image<'static>> {
+    let image = tauri::image::Image::from_bytes(tray_icon_png(light_taskbar, dot, size))?;
+    if !edition::DEVELOPMENT {
+        return Ok(image);
+    }
+    let (width, height) = (image.width(), image.height());
+    Ok(tauri::image::Image::new_owned(development_colours(image.rgba()), width, height))
+}
+
+fn development_colours(rgba: &[u8]) -> Vec<u8> {
+    rgba.chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[0], pixel[1], pixel[3]]).collect()
+}
+
 #[cfg(windows)]
 fn taskbar_is_light() -> bool {
     use winreg::RegKey;
@@ -1187,10 +1332,10 @@ fn refresh_tray(app: &tauri::AppHandle) {
     let (view, light, size, paused, account) = &next;
     let _ = handles.account.set_text(account);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        if let Ok(icon) = tauri::image::Image::from_bytes(tray_icon_png(*light, view.dot, *size)) {
+        if let Ok(icon) = tray_image(*light, view.dot, *size) {
             let _ = tray.set_icon(Some(icon));
         }
-        let _ = tray.set_tooltip(Some(&view.tooltip));
+        let _ = tray.set_tooltip(Some(view.tooltip.replacen("Spectra", edition::NAME, 1)));
     }
     let _ = handles.pause.set_text(if *paused {
         "Resume syncing"
@@ -1235,70 +1380,6 @@ fn open_spectra(app: &tauri::AppHandle, path: Option<&str>) {
 #[cfg(windows)]
 const WINDOWS_CREATE_NO_WINDOW: u32 = 0x08000000;
 
-#[cfg(windows)]
-const WINDOWS_AUTOSTART_SCRIPT: &str = r#"$service=New-Object -ComObject Schedule.Service;$service.Connect();$root=$service.GetFolder('\');$definition=$service.NewTask(0);$definition.RegistrationInfo.Description='Starts Spectra immediately at user logon';$definition.Settings.Enabled=$true;$definition.Settings.StartWhenAvailable=$true;$definition.Settings.MultipleInstances=2;$trigger=$definition.Triggers.Create(9);$trigger.Enabled=$true;$trigger.UserId=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name;$action=$definition.Actions.Create(0);$action.Path=$env:SPECTRA_BRIDGE_EXE;$action.Arguments='--autostart';$action.WorkingDirectory=$env:SPECTRA_BRIDGE_WORKDIR;$null=$root.RegisterTaskDefinition('Spectra',$definition,6,$null,$null,3,$null)"#;
-
-#[cfg(windows)]
-fn repair_windows_autostart_command() -> anyhow::Result<()> {
-    use std::os::windows::process::CommandExt;
-    use winreg::RegKey;
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
-    let executable = std::env::current_exe()?;
-    let run = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(
-        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run",
-        KEY_SET_VALUE,
-    )?;
-    let app_data =
-        std::env::var_os("APPDATA").ok_or_else(|| anyhow::anyhow!("APPDATA is unavailable"))?;
-    let shortcut = std::path::PathBuf::from(app_data)
-        .join("Microsoft\\Windows\\Start Menu\\Programs\\Startup\\Spectra.lnk");
-    let working_directory = executable
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("Bridge executable has no parent directory"))?;
-    let status = std::process::Command::new("powershell.exe")
-        .args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            WINDOWS_AUTOSTART_SCRIPT,
-        ])
-        .env("SPECTRA_BRIDGE_EXE", &executable)
-        .env("SPECTRA_BRIDGE_WORKDIR", working_directory)
-        // The top-level GUI subsystem does not affect this PowerShell child.
-        // Hide the launcher itself as well as the scheduled Bridge process.
-        .creation_flags(WINDOWS_CREATE_NO_WINDOW)
-        .status()?;
-    anyhow::ensure!(status.success(), "Windows logon task could not be created");
-    // The login entries the task replaces, under this name and the Bridge's old one.
-    for name in ["Spectra", "Spectra Bridge"] {
-        let _ = run.delete_value(name);
-    }
-    if shortcut.exists() {
-        std::fs::remove_file(shortcut)?;
-    }
-    Ok(())
-}
-
-#[cfg(all(test, windows))]
-#[test]
-fn windows_autostart_launcher_is_hidden_and_starts_the_gui_binary_directly() {
-    assert!(
-        WINDOWS_AUTOSTART_SCRIPT.contains("-autostart")
-            || WINDOWS_AUTOSTART_SCRIPT.contains("--autostart")
-    );
-    assert!(WINDOWS_AUTOSTART_SCRIPT.contains("$service.GetFolder('\\');"));
-    assert!(WINDOWS_AUTOSTART_SCRIPT.contains("$action.Path=$env:SPECTRA_BRIDGE_EXE"));
-    assert_eq!(WINDOWS_CREATE_NO_WINDOW, 0x08000000);
-}
-
-#[cfg(not(windows))]
-fn repair_windows_autostart_command() -> anyhow::Result<()> {
-    Ok(())
-}
-
 /// Release builds receive the public deployment/origin configuration from the
 /// manually-dispatched release workflow. Local development and friend-Mac
 /// testing can still override these values at process launch. Keeping the
@@ -1326,6 +1407,13 @@ fn configure_embedded_release_environment() {
             Some(value) => unsafe { std::env::set_var(name, value) },
             None => unsafe { std::env::remove_var(name) },
         }
+    }
+    // The development app keeps its data with the local stack it was built for.
+    if edition::DEVELOPMENT
+        && std::env::var_os("SPECTRA_BRIDGE_DATA_DIR").is_none()
+        && let Some(folder) = option_env!("SPECTRA_BRIDGE_DATA_DIR")
+    {
+        unsafe { std::env::set_var("SPECTRA_BRIDGE_DATA_DIR", folder) };
     }
 }
 
@@ -1355,24 +1443,76 @@ fn record_process_start() {
     }
 }
 
+/// Crashes this close together stop the app starting itself again, so a crash
+/// on start can never turn into a loop.
+const CRASH_WINDOW_SECS: u64 = 15 * 60;
+const CRASHES_BEFORE_STOPPING: usize = 3;
+
+/// The crash times still inside the window, and whether one more may start the app again.
+fn crash_restart_allowed(log: &str, now: u64) -> (Vec<u64>, bool) {
+    let recent: Vec<u64> = log
+        .lines()
+        .filter_map(|line| line.split_whitespace().next()?.parse::<u64>().ok())
+        .filter(|at| now.saturating_sub(*at) < CRASH_WINDOW_SECS)
+        .collect();
+    let allowed = recent.len() + 1 < CRASHES_BEFORE_STOPPING;
+    (recent, allowed)
+}
+
+/// A crash ends the app, and with it syncing: it starts again by itself,
+/// quietly, unless it keeps crashing. Panics in background tasks don't end
+/// the app (they are caught where they happen), so only the main thread's count.
+fn restart_after_crash() {
+    if spectra_bridge_core::development_build() || std::env::var_os("SPECTRA_BRIDGE_DATA_DIR").is_some() {
+        return;
+    }
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        previous(info);
+        if std::thread::current().name() != Some("main") {
+            return;
+        }
+        let Some(directory) = bridge_log_directory() else {
+            return;
+        };
+        let _ = std::fs::create_dir_all(&directory);
+        let path = directory.join("crashes.log");
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or(0);
+        let (recent, allowed) = crash_restart_allowed(&std::fs::read_to_string(&path).unwrap_or_default(), now);
+        let mut log: String = recent.iter().map(|at| format!("{at}\n")).collect();
+        let about = info.to_string().replace(['\n', '\r'], " ");
+        log.push_str(&format!("{now} {}\n", about.chars().take(400).collect::<String>()));
+        let _ = std::fs::write(&path, log);
+        if !allowed {
+            return;
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).args(["--autostart", "--after-crash"]).spawn();
+        }
+    }));
+}
+
 fn bridge_log_directory() -> Option<std::path::PathBuf> {
     #[cfg(windows)]
     {
         return std::env::var_os("APPDATA")
             .map(std::path::PathBuf::from)
-            .map(|base| base.join("com.spectra.bridge"));
+            .map(|base| base.join(edition::IDENTIFIER));
     }
     #[cfg(target_os = "macos")]
     {
         return std::env::var_os("HOME")
             .map(std::path::PathBuf::from)
-            .map(|home| home.join("Library/Application Support/com.spectra.bridge"));
+            .map(|home| home.join("Library/Application Support").join(edition::IDENTIFIER));
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         return std::env::var_os("HOME")
             .map(std::path::PathBuf::from)
-            .map(|home| home.join(".local/share/com.spectra.bridge"));
+            .map(|home| home.join(".local/share").join(edition::IDENTIFIER));
     }
     #[allow(unreachable_code)]
     None
@@ -1490,6 +1630,19 @@ fn utc_minute(ms: u64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+}
+
+/// What happened to the artifacts kept on this computer, beside the folders' lines.
+fn log_works(journal: &Journal, event: spectra_bridge_core::work_keeper::KeeperEvent) {
+    use spectra_bridge_core::work_keeper::KeeperEvent::*;
+    let some = |count: i64| if count == 1 { "1 artifact".to_owned() } else { format!("{count} artifacts") };
+    let (kind, detail) = match event {
+        CameHere(count) => ("fromSpectra", format!("Moved {} to this computer", some(count as i64))),
+        WentOnline(count) => ("toSpectra", format!("Moved {} online", some(count as i64))),
+        BackedUp(count) => ("toSpectra", format!("Backed up {}", some(count))),
+        Trouble(error) => ("error", format!("Moving or backing up artifacts stopped: {error}")),
+    };
+    log_sync_in(journal, None, None, "Your artifacts", kind, &detail);
 }
 
 fn record_runtime_error(journal: &Journal, context: &str, error: &dyn std::fmt::Display) {
@@ -2097,13 +2250,24 @@ fn enqueue_stable_change(
         Some(hash),
         "upsert",
     );
-    let operation = journal.begin_intent(
+    let mut operation = journal.begin_intent(
         &key,
         "cloud.report-change",
         Some(&resource.local_resource_id),
         before,
         Some(hash),
     )?;
+    if operation.state == OpState::Verified {
+        // The same change was sent once before (a file put back as it was, then
+        // edited again). This is a new one, so it needs its own operation.
+        operation = journal.begin_intent(
+            &format!("{key}:{generation}"),
+            "cloud.report-change",
+            Some(&resource.local_resource_id),
+            before,
+            Some(hash),
+        )?;
+    }
     if operation.state != OpState::Verified {
         let envelope = QueuedChangeEnvelope {
             grant_id: grant.id.clone(),
@@ -2313,6 +2477,20 @@ fn enqueue_unlocked_path(
     enqueue_lock_report(grant, journal, path, "unlocked")
 }
 
+/// One file of a pass, listed as moving while its bytes go.
+async fn upload_in_pass<'a>(
+    deployment: &str,
+    credential: &str,
+    grant: &Grant,
+    resource: &'a DiscoveredResource,
+    registration: &DiscoveredRegistration,
+) -> (&'a DiscoveredResource, bool, anyhow::Result<()>) {
+    let carries = registration.needs_payload && carries_native_payload(&resource.native_format);
+    let _moving = carries.then(|| moving(&grant.id, &grant.label, &resource.relative_path, Way::ToSpectra));
+    let outcome = upload_discovered_resource(deployment, credential, grant, resource, registration).await;
+    (resource, carries, outcome)
+}
+
 async fn upload_discovered_resource(
     deployment: &str,
     credential: &str,
@@ -2368,15 +2546,25 @@ async fn finish_delivered_change(
     delivery: DeliveredChange,
 ) -> anyhow::Result<()> {
     let post_hash = delivery.envelope.change.hash.as_deref();
-    if let Some(path) = delivery.envelope.change.relative_path.as_deref() {
-        log_sync_in(journal, Some(&delivery.envelope.grant_id), Some(path), &grant_label(grants, &delivery.envelope.grant_id), "toSpectra", &format!("Sent the change to {path} to Spectra"));
-    }
+    let grant_id = delivery.envelope.grant_id.as_str();
+    let folder = grant_label(grants, grant_id);
+    // Said only once it is true: nothing is called sent before Spectra has it.
+    let tell = |kind: &str, path: &str, detail: &str| log_sync_in(journal, Some(grant_id), Some(path), &folder, kind, detail);
+    let upsert = delivery.envelope.change.op == "upsert";
+    let moved = upsert
+        .then_some(delivery.envelope.change.previous_relative_path.as_deref())
+        .flatten()
+        .filter(|before| Some(*before) != delivery.envelope.change.relative_path.as_deref());
     if !delivery.result.needs_payload {
-        return journal.acknowledge_change(
+        journal.acknowledge_change(
             &delivery.item,
             &delivery.envelope.change.resource_id,
             post_hash,
-        );
+        )?;
+        if let (Some(before), Some(path)) = (moved, delivery.envelope.change.relative_path.as_deref()) {
+            tell("toSpectra", path, &format!("Moved from {before}"));
+        }
+        return Ok(());
     }
     let Some(replica_id) = delivery.result.replica_id.as_deref() else {
         return journal.fail_queue(
@@ -2432,6 +2620,7 @@ async fn finish_delivered_change(
         .is_some_and(|size| size > MAX_NATIVE_PAYLOAD_BYTES)
     {
         // Retrying cannot shrink the file; it would re-read it forever.
+        tell("error", relative_path, &format!("Couldn't send {relative_path}: {OVERSIZED_FILE_DETAIL}"));
         return journal.fail_queue(&delivery.item, "payload-too-large", OVERSIZED_FILE_DETAIL);
     }
     let mut snapshot = match stable_file_snapshot(&target) {
@@ -2473,6 +2662,7 @@ async fn finish_delivered_change(
         .native_format
         .as_deref()
         .unwrap_or("file");
+    let _moving = moving(grant_id, &folder, relative_path, Way::ToSpectra);
     match upload_resource_payload(
         deployment,
         credential,
@@ -2483,23 +2673,49 @@ async fn finish_delivered_change(
     )
     .await
     {
-        Ok(_) => journal.acknowledge_change(
-            &delivery.item,
-            &delivery.envelope.change.resource_id,
-            Some(&hash),
-        ),
+        Ok(_) => {
+            journal.acknowledge_change(
+                &delivery.item,
+                &delivery.envelope.change.resource_id,
+                Some(&hash),
+            )?;
+            forget_left_out(journal, grant_id, relative_path);
+            tell("toSpectra", relative_path, &format!("Sent the change to {relative_path} to Spectra"));
+            Ok(())
+        }
         // The cloud said no to these exact bytes; asking again gets the same
         // answer. The file stays on disk and its next change is a new upload.
-        Err(error) if error.downcast_ref::<CloudRefused>().is_some() => journal.fail_queue(
-            &delivery.item,
-            "upload-refused",
-            "Spectra did not accept this version of the file, so it is no longer being sent. Saving the file again sends the new version.",
-        ),
+        Err(error) if error.downcast_ref::<CloudRefused>().is_some() => {
+            tell("error", relative_path, &format!("Couldn't send {relative_path}: Spectra did not accept this version. Saving the file again sends the new one."));
+            journal.fail_queue(
+                &delivery.item,
+                "upload-refused",
+                "Spectra did not accept this version of the file, so it is no longer being sent. Saving the file again sends the new version.",
+            )
+        }
         Err(_) => journal.retry_queue(
             delivery.item.id,
             Backoff::delay_for_attempt(delivery.item.attempts, &delivery.item.op_id),
         ),
     }
+}
+
+/// A change Spectra declined: said where the person looks, and kept among the
+/// files left out, rather than dropped without a word.
+fn note_declined_change(grants: &GrantRegistry, journal: &Journal, envelope: &QueuedChangeEnvelope, code: &str) {
+    let Some(path) = envelope.change.relative_path.as_deref().filter(|_| envelope.change.op == "upsert") else {
+        return;
+    };
+    let said = match code {
+        "approval-required" => format!("{path} is new and waits for your answer"),
+        "artifact-access-revoked" => format!("{path} was deleted in Spectra, so it stays only on this computer"),
+        "filtered" | "explicit-only" | "ignored-by-user" => format!("{path} was left out by this folder's settings"),
+        _ => format!("{path} could not be added to Spectra; renaming or moving it may help"),
+    };
+    if let Some(reason) = left_out_reason(Some(code)) {
+        remember_one_left_out(journal, &envelope.grant_id, path, reason);
+    }
+    log_sync_in(journal, Some(&envelope.grant_id), Some(path), &grant_label(grants, &envelope.grant_id), "scan", &said);
 }
 
 /// What one full pass found on disk before asking the cloud about it.
@@ -2731,6 +2947,13 @@ fn scan_local_files(
     Ok(local)
 }
 
+/// Files of one folder uploaded side by side.
+const UPLOADS_AT_ONCE: usize = 4;
+/// Changed files whose bytes are read and sent side by side.
+const CHANGES_AT_ONCE: usize = 4;
+/// Up to this many files a pass sent are named in the log one by one.
+const SENT_LISTED: usize = 12;
+
 const FULL_VERIFY_EVERY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// How a pass treats a file the cloud declined to register.
@@ -2953,14 +3176,6 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
         complete,
         ..MountPass::default()
     };
-    set_mount_status(
-        journal,
-        &grant.id,
-        "syncing",
-        "Making files available in Spectra…",
-        0,
-        files.len(),
-    )?;
     journal
         .set_config(
             &format!("mount_double_sync:{}", grant.id),
@@ -2978,6 +3193,7 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
         double_sync_risk,
         &owner_lock_paths,
         grant.selected_file().and_then(|name| name.to_str()),
+        spectra_bridge_core::cloud_drive::cloud_place(&grant.selection_path()).as_ref(),
     )
     .await
     .map_err(|error| error.to_string())?;
@@ -3007,13 +3223,25 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
         .cloned()
         .collect::<Vec<_>>();
     let mut processed = total - to_report.len();
+    // A pass with nothing to send is only a check, and is never shown as syncing.
+    if !to_report.is_empty() && (trust_reported || !same_mount) {
+        set_mount_status(
+            journal,
+            &grant.id,
+            "syncing",
+            "Making files available in Spectra…",
+            processed,
+            total,
+        )?;
+    }
+    let mut sent = Vec::new();
     for page in to_report.chunks(100) {
         let registrations =
             discover_resources_page_with_timeout_split(&deployment, &credential, &mount_id, page)
                 .await
                 .map_err(|error| error.to_string())?;
+        let mut uploads = Vec::new();
         for (resource, registration) in page.iter().zip(registrations.iter()) {
-            processed += 1;
             let name = || resource.relative_path.clone();
             if registration.skipped {
                 if let Some(reason) = left_out_reason(registration.reason.as_deref()) {
@@ -3046,16 +3274,25 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
                     &resource.local_resource_id,
                     resource.content_hash.as_deref(),
                 );
-            } else if upload_discovered_resource(
-                &deployment,
-                &credential,
-                grant,
-                resource,
-                registration,
-            )
-            .await
-            .is_err()
-            {
+            } else {
+                uploads.push((resource, registration));
+                continue;
+            }
+            processed += 1;
+        }
+        // A few at once: one slow or large file never holds the others back.
+        let mut waiting = uploads.into_iter();
+        let mut uploading = futures_util::stream::FuturesUnordered::new();
+        for (resource, registration) in waiting.by_ref().take(UPLOADS_AT_ONCE) {
+            uploading.push(upload_in_pass(&deployment, &credential, grant, resource, registration));
+        }
+        while let Some((resource, carried, outcome)) = uploading.next().await {
+            if let Some((resource, registration)) = waiting.next() {
+                uploading.push(upload_in_pass(&deployment, &credential, grant, resource, registration));
+            }
+            processed += 1;
+            let name = || resource.relative_path.clone();
+            if outcome.is_err() {
                 // One file's upload must not hold the folder back: it retries
                 // on its own schedule, and only a file that cannot be queued
                 // waits for the next repair pass. A file Office holds open is
@@ -3076,6 +3313,9 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
                     &resource.local_resource_id,
                     resource.content_hash.as_deref(),
                 );
+                if carried {
+                    sent.push(name());
+                }
             }
             set_mount_status(
                 journal,
@@ -3086,6 +3326,13 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
                 total,
             )?;
         }
+    }
+    if sent.len() <= SENT_LISTED {
+        for path in &sent {
+            log_sync_in(journal, Some(&grant.id), Some(path), &grant.label, "toSpectra", &format!("Sent {path} to Spectra"));
+        }
+    } else {
+        log_sync_in(journal, Some(&grant.id), None, &grant.label, "toSpectra", &format!("Sent {} files to Spectra", sent.len()));
     }
     if pass.complete && pass.online_only == 0 {
         let records = journal
@@ -3166,7 +3413,6 @@ fn remember_left_out(
     whole: bool,
     files: &[DiscoveredResource],
 ) {
-    let key = format!("mount_left_out:{grant_id}");
     let mut list: Vec<NotIncludedFile> = found
         .iter()
         .map(|(path, reason)| NotIncludedFile { path: path.replace('\\', "/"), reason: (*reason).to_owned() })
@@ -3181,11 +3427,36 @@ fn remember_left_out(
     }
     list.sort_by(|left, right| left.path.cmp(&right.path));
     list.truncate(LEFT_OUT_LIMIT);
+    write_left_out(journal, grant_id, &list);
+}
+
+fn write_left_out(journal: &Journal, grant_id: &str, list: &[NotIncludedFile]) {
+    let key = format!("mount_left_out:{grant_id}");
     let _ = if list.is_empty() {
         journal.delete_config(&key)
     } else {
-        journal.set_config(&key, &serde_json::to_string(&list).unwrap_or_default())
+        journal.set_config(&key, &serde_json::to_string(list).unwrap_or_default())
     };
+}
+
+fn remember_one_left_out(journal: &Journal, grant_id: &str, path: &str, reason: &str) {
+    let path = path.replace('\\', "/");
+    let mut list = read_left_out(journal, grant_id);
+    list.retain(|entry| entry.path != path);
+    list.push(NotIncludedFile { path, reason: reason.to_owned() });
+    list.sort_by(|left, right| left.path.cmp(&right.path));
+    list.truncate(LEFT_OUT_LIMIT);
+    write_left_out(journal, grant_id, &list);
+}
+
+fn forget_left_out(journal: &Journal, grant_id: &str, path: &str) {
+    let path = path.replace('\\', "/");
+    let mut list = read_left_out(journal, grant_id);
+    let before = list.len();
+    list.retain(|entry| entry.path != path);
+    if list.len() != before {
+        write_left_out(journal, grant_id, &list);
+    }
 }
 
 fn read_left_out(journal: &Journal, grant_id: &str) -> Vec<NotIncludedFile> {
@@ -3244,6 +3515,7 @@ async fn process_write_request(
         return onenote_sync::process_write(journal, deployment, credential, request).await;
     }
     record_write_progress(journal, "resolving-target", Some(&request), None);
+    let _moving = moving(&request.grant_id, &grant_label(grants, &request.grant_id), &request.relative_path, Way::FromSpectra);
     let relative = std::path::Path::new(&request.relative_path);
     let target = match resolve_write_target(
         grants,
@@ -3476,7 +3748,12 @@ async fn drain_pending_payload_uploads(
     paused_grants: &HashSet<String>,
 ) -> anyhow::Result<usize> {
     let mut uploaded = 0usize;
+    let mut notebook_pages = 0usize;
     for _ in 0..10 {
+        // OneNote reads these one by one: a few at a time, the rest on the next pass.
+        if notebook_pages >= 3 {
+            break;
+        }
         let page = claim_pending_payload_upload(deployment, credential).await?;
         let Some(request) = page.request else {
             if page.has_more {
@@ -3489,10 +3766,13 @@ async fn drain_pending_payload_uploads(
             // on a later pass, after the folder resumes; other folders go on.
             continue;
         }
-        if !finish_pending_payload_upload(grants, journal, deployment, credential, request).await? {
-            break;
+        if onenote_sync::is_onenote_grant(journal, &request.grant_id) {
+            notebook_pages += 1;
         }
-        uploaded += 1;
+        // One file that can't be read now never holds back the ones after it.
+        if finish_pending_payload_upload(grants, journal, deployment, credential, request).await? {
+            uploaded += 1;
+        }
     }
     Ok(uploaded)
 }
@@ -4115,7 +4395,8 @@ fn spawn_grant_watcher(
                 } else {
                     watcher_start_attempts = 0;
                     next_watcher_start = std::time::Instant::now();
-                    let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
+                    // Back first: each file stands where it stood, then the
+                    // pass reports what changed while the drive was away.
                     let marker_key = format!("mount_availability:{}", grant.id);
                     let was_unavailable = journal.config(&marker_key).ok().flatten().as_deref()
                         == Some("unavailable");
@@ -4129,6 +4410,9 @@ fn spawn_grant_watcher(
                                 {
                                     let _ = journal.delete_config(&marker_key);
                                 }
+                    let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
+                    // A file the pass could not send waits in the queue now.
+                    wake.wake();
                     stability = StabilityTracker::new(config.stability_window);
                     pending_files.clear();
                     pending_missing.clear();
@@ -4396,6 +4680,50 @@ fn spawn_grant_watcher(
     });
 }
 
+/// The folder's status before a pass, put back if the pass never says how it went.
+struct PassStatus<'a> {
+    journal: &'a Journal,
+    key: String,
+    before: Option<String>,
+}
+
+impl<'a> PassStatus<'a> {
+    fn watch(journal: &'a Journal, grant_id: &str) -> Self {
+        let key = format!("mount_status:{grant_id}");
+        let before = journal.config(&key).ok().flatten().filter(|value| !is_mid_pass(value));
+        Self { journal, key, before }
+    }
+}
+
+impl Drop for PassStatus<'_> {
+    fn drop(&mut self) {
+        let mid_pass = self.journal.config(&self.key).ok().flatten().is_some_and(|value| is_mid_pass(&value));
+        if !mid_pass {
+            return;
+        }
+        let _ = match &self.before {
+            Some(value) => self.journal.set_config(&self.key, value),
+            None => self.journal.delete_config(&self.key),
+        };
+    }
+}
+
+fn is_mid_pass(status: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(status)
+        .ok()
+        .and_then(|value| value.get("state").and_then(|state| state.as_str()).map(|state| state == "scanning" || state == "syncing"))
+        .unwrap_or(false)
+}
+
+/// A pass that was running when the app last closed is not running now.
+fn settle_interrupted_passes(journal: &Journal) {
+    for (key, value) in journal.config_prefix("mount_status:").unwrap_or_default() {
+        if is_mid_pass(&value) {
+            let _ = journal.delete_config(&key);
+        }
+    }
+}
+
 async fn sync_grant(
     grant: &Grant,
     journal: &Journal,
@@ -4424,6 +4752,8 @@ async fn sync_grant(
         )?;
         return Ok(MountSyncOutcome::Completed);
     }
+    // A pass cut short (paused, unpaired, quitting) leaves no "syncing" behind.
+    let _status = PassStatus::watch(journal, &grant.id);
     match lease.run(run_sync(grant, journal)).await {
         None => Ok(MountSyncOutcome::Paused),
         Some(Ok(())) => Ok(MountSyncOutcome::Completed),
@@ -4481,11 +4811,13 @@ async fn complete_pairing_offer(
             value
         }
     };
+    // A key the system won't hand back (a Mac's Keychain after an update)
+    // pairs afresh: the same installation keeps its device in Spectra.
     let existing = match journal.config("device_id").map_err(|error| error.to_string())? {
-        Some(device_id) => {
-            HostPlatform.read_credential(&device_id)
-                .map_err(|_| "Spectra cannot read this computer's saved key right now. Try again when your system keyring is available.".to_string())?
-        }
+        Some(device_id) => HostPlatform.read_credential(&device_id).unwrap_or_else(|error| {
+            eprintln!("[pairing] saved key unreadable, pairing afresh: {error:#}");
+            None
+        }),
         None => None,
     };
     let resumed = if let Some(credential) = existing {
@@ -4661,7 +4993,7 @@ async fn prepare_work_account(
         std::env::var_os("LOCALAPPDATA")
             .or_else(|| std::env::var_os("HOME"))
             .map(std::path::PathBuf::from)
-            .map(|root| root.join("Spectra/works/works.db"))
+            .map(|root| root.join(edition::FOLDER).join("works/works.db"))
             .unwrap_or_else(|| path.clone())
     };
     state
@@ -4791,6 +5123,28 @@ fn note_update(app: &tauri::AppHandle, note: Option<String>) {
         Some(note) => runtime.journal.set_config(UPDATE_NOTE_KEY, &note),
         None => runtime.journal.delete_config(UPDATE_NOTE_KEY),
     };
+}
+
+/// What a note from before this start still has to say. Windows' installer ends
+/// this process before it could take back "Installing…", and a note about a
+/// version this already is has nothing left to say.
+fn note_still_stands(note: &str, version: &str) -> bool {
+    let numbers = |value: &str| -> Vec<u32> {
+        value.split('.').filter_map(|part| part.parse().ok()).collect()
+    };
+    note.contains("could not be installed")
+        && note
+            .strip_prefix("Spectra ")
+            .and_then(|rest| rest.split_whitespace().next())
+            .is_some_and(|about| numbers(about) > numbers(version))
+}
+
+fn drop_finished_update_note(journal: &Journal) {
+    if let Ok(Some(note)) = journal.config(UPDATE_NOTE_KEY)
+        && !note_still_stands(&note, env!("CARGO_PKG_VERSION"))
+    {
+        let _ = journal.delete_config(UPDATE_NOTE_KEY);
+    }
 }
 
 /// The version downloaded and waiting for a restart, which pages show as a Restart pill.
@@ -4932,7 +5286,10 @@ async fn request_bridge_update(app: &tauri::AppHandle) -> Result<String, String>
             })
         }
         // A check is what the button asks for, so its answer is said plainly.
-        Ok(None) => Ok("Spectra is up to date.".into()),
+        Ok(None) => {
+            note_update(app, None);
+            Ok("Spectra is up to date.".into())
+        }
         Err(error) => {
             eprintln!("[update] check failed: {error}");
             Ok("Spectra couldn't check for an update just now. It tries again by itself.".into())
@@ -4956,7 +5313,10 @@ fn start_update_checks(app: tauri::AppHandle) {
                         install_when_idle(app.clone(), update).await;
                         true
                     }
-                    Ok(None) => true,
+                    Ok(None) => {
+                        note_update(&app, None);
+                        true
+                    }
                     Err(error) => {
                         eprintln!("[update] check failed: {error}");
                         false
@@ -5040,6 +5400,16 @@ mod update_tests {
         // Work in progress still comes first.
         let busy = BridgeActivity { window_open: true, ..activity(0, 1, 0) };
         assert_eq!(update_gate(busy, Duration::ZERO), UpdateGate::Wait);
+    }
+
+    #[test]
+    fn a_note_about_an_update_that_happened_is_dropped_at_the_next_start() {
+        let stands = |note| super::note_still_stands(note, "0.2.0");
+        assert!(!stands("Installing Spectra 0.2.0…"));
+        assert!(!stands("Installing Spectra 0.3.0…"));
+        assert!(!stands("Spectra 0.2.0 is ready. Restart Spectra to finish, or it finishes when you close its window."));
+        assert!(!stands("Spectra 0.2.0 could not be installed: denied."));
+        assert!(stands("Spectra 0.10.0 could not be installed: denied."));
     }
 
     #[test]
@@ -5188,6 +5558,8 @@ impl PickerOwner {
                 let _ = window.set_focus();
                 return Self { window: Some(window), owned: false };
             }
+        #[cfg(target_os = "macos")]
+        mac::come_to_front(app);
         if !cfg!(windows) {
             return Self { window: None, owned: false };
         }
@@ -5195,7 +5567,7 @@ impl PickerOwner {
         let label = format!("picker-{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let Ok(url) = "about:blank".parse() else { return Self { window: None, owned: false } };
         let builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(url))
-            .title("Spectra")
+            .title(edition::NAME)
             .inner_size(1.0, 1.0)
             .decorations(false)
             .resizable(false)
@@ -5241,7 +5613,7 @@ async fn select_mount_impl(
     journal: &Arc<Journal>,
     wake: &PollWake,
     active_mount_syncs: &ActiveMountSyncs,
-) -> Result<Option<(String, String)>, String> {
+) -> Result<Option<SyncedFile>, String> {
     let (selection_tx, selection_rx) = tokio::sync::oneshot::channel();
     let owner = PickerOwner::new(app);
     owner.file(app).pick_folder(move |selection| {
@@ -5267,44 +5639,155 @@ async fn sync_named_impl(
     journal: &Arc<Journal>,
     wake: &PollWake,
     active_mount_syncs: &ActiveMountSyncs,
-) -> Result<Option<String>, String> {
+) -> Result<Option<SyncedFile>, String> {
     let path = spectra_bridge_core::computer_names::resolve(relative)
         .map_err(|error| error.to_string())?;
-    let (answer_tx, answer_rx) = tokio::sync::oneshot::channel();
-    let owner = PickerOwner::new(app);
-    let message = app.dialog().message(format!(
-            "Spectra AI asked to sync this with your Spectra Library:
+    let words = format!(
+        "Spectra AI asked to sync this with your Spectra Library:
 
 {relative}
 
 It stays on this computer and stays in step with Spectra. Spectra AI can't run anything on this computer or delete your files."
-        ));
+    );
+    let confirmed = agreed(app, words, "Sync with Spectra", "Sync").await;
+    if !confirmed {
+        return Ok(None);
+    }
+    if path.is_dir() {
+        return add_folder_at(&path, grants, journal, wake, active_mount_syncs).map(Some);
+    }
+    let files = add_files_at(&[path], grants, journal, wake, active_mount_syncs)?;
+    Ok(files.added.into_iter().chain(files.existing).next())
+}
+
+/// Asks on this computer, in front of whatever is there.
+async fn agreed(app: &tauri::AppHandle, words: String, title: &str, yes: &str) -> bool {
+    let (answer_tx, answer_rx) = tokio::sync::oneshot::channel();
+    let owner = PickerOwner::new(app);
+    let message = app.dialog().message(words);
     let message = match &owner.window {
         Some(window) => message.parent(window),
         None => message,
     };
     message
-        .title("Sync with Spectra")
-        .buttons(MessageDialogButtons::OkCancelCustom("Sync".into(), "Not now".into()))
+        .title(title)
+        .buttons(MessageDialogButtons::OkCancelCustom(yes.into(), "Not now".into()))
         .show(move |confirmed| {
             let _ = answer_tx.send(confirmed);
         });
     let confirmed = matches!(answer_rx.await, Ok(true));
     drop(owner);
-    if !confirmed {
-        return Ok(None);
+    confirmed
+}
+
+const BRING_IN_AT_MOST: usize = 20;
+const COPY_BYTES: u64 = 10 * 1024 * 1024;
+const COPIES_BYTES: u64 = 24 * 1024 * 1024;
+
+/// Office files and folders start to sync; any other file is read and given
+/// over as a copy. All of it behind one question.
+async fn bring_in_impl(
+    paths: &[String],
+    app: &tauri::AppHandle,
+    grants: &Arc<GrantRegistry>,
+    journal: &Arc<Journal>,
+    wake: &PollWake,
+    active_mount_syncs: &ActiveMountSyncs,
+) -> Result<Option<Vec<BroughtIn>>, String> {
+    if paths.is_empty() || paths.len() > BRING_IN_AT_MOST {
+        return Err(format!("Name between 1 and {BRING_IN_AT_MOST} files or folders."));
     }
-    if path.is_dir() {
-        return add_folder_at(&path, grants, journal, wake, active_mount_syncs)
-            .map(|(grant_id, _)| Some(grant_id));
+    let named: Vec<(String, Result<std::path::PathBuf, String>)> = paths
+        .iter()
+        .map(|path| {
+            let real = spectra_bridge_core::computer_names::resolve(path);
+            (path.clone(), real.map_err(|error| error.to_string()))
+        })
+        .collect();
+    let stays_in_step = |path: &std::path::Path| path.is_dir() || carries_native_payload(&native_format(path));
+    let found: Vec<(&str, bool)> = named
+        .iter()
+        .filter_map(|(path, real)| Some((path.as_str(), stays_in_step(real.as_ref().ok()?))))
+        .collect();
+    if !found.is_empty() {
+        let what = match (found.iter().any(|item| item.1), found.iter().any(|item| !item.1)) {
+            (true, false) => "It stays on this computer and stays in step with Spectra.",
+            (true, true) => "Folders and Office files stay in step with Spectra. Other files come in as copies.",
+            _ => "Spectra gets a copy. Nothing on this computer changes.",
+        };
+        let list = found.iter().map(|item| item.0).collect::<Vec<_>>().join("\n");
+        let words = format!(
+            "Spectra AI asked to bring this into your Spectra Library:
+
+{list}
+
+{what} Spectra AI can't run anything on this computer or delete your files."
+        );
+        if !agreed(app, words, "Bring into Spectra", "Bring in").await {
+            return Ok(None);
+        }
     }
-    let files = add_files_at(&[path], grants, journal, wake, active_mount_syncs)?;
-    Ok(files
-        .added
-        .into_iter()
-        .chain(files.existing)
-        .next()
-        .map(|file| file.grant_id))
+    let mut copied = 0;
+    let mut brought = Vec::new();
+    for (path, real) in named {
+        let mut item = BroughtIn { path, ..BroughtIn::default() };
+        match real {
+            Err(error) => item.error = Some(error),
+            Ok(real) if real.is_dir() => {
+                match add_folder_at(&real, grants, journal, wake, active_mount_syncs) {
+                    Ok(synced) => {
+                        item.synced = Some(synced);
+                        item.other_files = files_that_do_not_sync(&real);
+                    }
+                    Err(error) => item.error = Some(error),
+                }
+            }
+            Ok(real) if stays_in_step(&real) => {
+                match add_files_at(&[real], grants, journal, wake, active_mount_syncs) {
+                    Ok(files) => item.synced = files.added.into_iter().chain(files.existing).next(),
+                    Err(error) => item.error = Some(error),
+                }
+            }
+            Ok(real) => match copy_of(&real, COPIES_BYTES - copied).await {
+                Ok(bytes) => {
+                    copied += bytes.len() as u64;
+                    item.name = real.file_name().map(|name| name.to_string_lossy().into_owned());
+                    item.data_base64 = Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes));
+                }
+                Err(error) => item.error = Some(error),
+            },
+        }
+        brought.push(item);
+    }
+    Ok(Some(brought))
+}
+
+async fn copy_of(path: &std::path::Path, left: u64) -> Result<Vec<u8>, String> {
+    let size = tokio::fs::metadata(path).await.map_err(|error| error.to_string())?.len();
+    if size > COPY_BYTES {
+        return Err("It is larger than 10 MB. Add it in the Library instead.".into());
+    }
+    if size > left {
+        return Err("Too much at once. Bring it in on its own.".into());
+    }
+    tokio::fs::read(path).await.map_err(|error| error.to_string())
+}
+
+fn files_that_do_not_sync(folder: &std::path::Path) -> Vec<String> {
+    let Ok(listing) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = listing
+        .flatten()
+        .take(2_000)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter(|entry| !carries_native_payload(&native_format(&entry.path())))
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.') && !name.starts_with("~$") && !name.eq_ignore_ascii_case("desktop.ini"))
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.truncate(60);
+    names
 }
 
 fn add_folder_at(
@@ -5313,7 +5796,7 @@ fn add_folder_at(
     journal: &Arc<Journal>,
     wake: &PollWake,
     active_mount_syncs: &ActiveMountSyncs,
-) -> Result<(String, String), String> {
+) -> Result<SyncedFile, String> {
     let label = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -5330,7 +5813,7 @@ fn add_folder_at(
     // Already here: the same folder, or a folder inside one. Its watcher runs.
     if already_synced.contains(&grant.id) {
         wake.wake();
-        return Ok((grant.id, grant.label));
+        return Ok(SyncedFile { relative_path: GrantRegistry::place_within(&grant, path), grant_id: grant.id });
     }
     if let Err(error) = persist_folder_grant(journal, &grant) {
         grants.remove(&grant.id);
@@ -5361,7 +5844,7 @@ fn add_folder_at(
         active_mount_syncs.clone(),
     );
     wake.wake();
-    Ok((grant.id, label))
+    Ok(SyncedFile { grant_id: grant.id, relative_path: String::new() })
 }
 
 fn persist_file_grant(journal: &Journal, grant: &Grant) -> anyhow::Result<()> {
@@ -5421,6 +5904,7 @@ fn grant_config_matches_pairing(journal: &Journal, config: &serde_json::Value) -
 /// Rehydrate only the current device's saved permissions; other accounts stay
 /// on disk for their next connection and never enter the active registry.
 fn restore_current_grants(grants: &GrantRegistry, journal: &Journal) -> anyhow::Result<()> {
+    settle_interrupted_passes(journal);
     let mut persisted = journal.config_prefix("mount:")?;
     persisted.extend(journal.config_prefix("file-mount:")?);
     for (key, value) in persisted {
@@ -5693,11 +6177,9 @@ fn open_office_document(app: &str, path: &std::path::Path) -> std::io::Result<()
 fn open_with_system(path: &std::ffi::OsStr) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("explorer.exe")
-            .arg(path)
-            .creation_flags(WINDOWS_CREATE_NO_WINDOW)
-            .spawn()?;
+        // Handed to the shell as it is: explorer.exe reads a link with "=" or ","
+        // in it as a folder, and opens Documents instead.
+        desktop::shell_open(path)?;
     }
     #[cfg(target_os = "macos")]
     {
@@ -5785,6 +6267,8 @@ async fn run_sync_iteration(
     deployment: &mut Option<String>,
     configuration_dirty: &mut bool,
     health: &mut HealthReporter,
+    wake: &PollWake,
+    outbound_only: bool,
 ) -> PollResult {
     if *configuration_dirty || deployment.is_none() {
         match deployment_url(journal) {
@@ -5887,35 +6371,6 @@ async fn run_sync_iteration(
     let _ = journal.delete_config("replica_migration_error");
 
     let mut failed = false;
-    let device_grants = grants.device_grants();
-    retain_current_mounts(
-        restored_grants_reconciled,
-        device_grants.iter().map(|grant| grant.id.clone()),
-    );
-    for grant in device_grants {
-        if restored_grants_reconciled.contains(&grant.id) || paused_grants.contains(&grant.id) {
-            continue;
-        }
-        // A folder that finished a pass moments ago is not rescanned just
-        // because the connection blinked; its watcher kept every change since.
-        if synced_within(journal, &grant.id, RESTORE_RESCAN_MIN_MS)
-            && !mount_repair_retry_due(journal, &grant.id)
-        {
-            restored_grants_reconciled.insert(grant.id);
-            continue;
-        }
-        match sync_grant(&grant, journal, active_mount_syncs).await {
-            Ok(MountSyncOutcome::Completed | MountSyncOutcome::RetryScheduled) => {
-                restored_grants_reconciled.insert(grant.id);
-            }
-            Ok(MountSyncOutcome::AlreadyRunning) => {
-                restored_grants_reconciled.insert(grant.id);
-            }
-            Ok(MountSyncOutcome::Paused) => {}
-            Err(_) => failed = true,
-        }
-    }
-
     let mut cloud_request_succeeded = false;
     let native_ack_handled = match drain_native_ack_queue(journal, deployment, &credential).await {
         Ok(handled) => {
@@ -5930,16 +6385,22 @@ async fn run_sync_iteration(
         }
     };
     match drain_cloud_queue_holding(journal, deployment, &credential, &paused_grants).await {
-        Ok(deliveries) => {
+        Ok(drained) => {
             cloud_request_succeeded = true;
+            for (envelope, code) in &drained.declined {
+                note_declined_change(grants, journal, envelope, code);
+            }
             let mut delivery_failed = false;
             let mut delivery_tasks = tokio::task::JoinSet::new();
-            for delivery in deliveries {
+            let room = Arc::new(tokio::sync::Semaphore::new(CHANGES_AT_ONCE));
+            for delivery in drained.delivered {
+                let room = room.clone();
                 let grants = grants.clone();
                 let journal = journal.clone();
                 let deployment = deployment.to_owned();
                 let device_credential = credential.clone();
                 delivery_tasks.spawn(async move {
+                    let _room = room.acquire_owned().await;
                     finish_delivered_change(
                         &grants,
                         &journal,
@@ -5985,6 +6446,40 @@ async fn run_sync_iteration(
                 }
             }
         }
+    }
+
+    if outbound_only {
+        // A file was due another try; nothing new is asked of Spectra for it.
+        if cloud_request_succeeded && journal.config("health_report_error").ok().flatten().is_none() {
+            state.mark_cloud_seen();
+        }
+        return if failed { PollResult::FailedRequest } else { PollResult::SuccessfulIdle };
+    }
+
+    let device_grants = grants.device_grants();
+    retain_current_mounts(
+        restored_grants_reconciled,
+        device_grants.iter().map(|grant| grant.id.clone()),
+    );
+    for grant in device_grants {
+        if restored_grants_reconciled.contains(&grant.id) || paused_grants.contains(&grant.id) {
+            continue;
+        }
+        // A folder that finished a pass moments ago is not rescanned just
+        // because the connection blinked; its watcher kept every change since.
+        if synced_within(journal, &grant.id, RESTORE_RESCAN_MIN_MS)
+            && !mount_repair_retry_due(journal, &grant.id)
+        {
+            restored_grants_reconciled.insert(grant.id);
+            continue;
+        }
+        // On its own: a large folder never holds back the files waiting in the others.
+        restored_grants_reconciled.insert(grant.id.clone());
+        let (journal, active_mount_syncs, wake) = (journal.clone(), active_mount_syncs.clone(), wake.clone());
+        tauri::async_runtime::spawn(async move {
+            let _ = sync_grant(&grant, &journal, &active_mount_syncs).await;
+            wake.wake();
+        });
     }
 
     let structure_handled =
@@ -6113,7 +6608,15 @@ async fn agent_hub_ticket_for(
 struct WorkSignal {
     live: std::sync::atomic::AtomicBool,
     busy: std::sync::atomic::AtomicBool,
+    /// When Spectra's first waiting save may be tried again (Unix ms); 0 for none.
+    retry_at: std::sync::atomic::AtomicU64,
 }
+
+/// A save Spectra says is due is asked for at most this often, whatever this
+/// computer's clock says.
+const CLAIM_RETRY_FLOOR: std::time::Duration = std::time::Duration::from_secs(10);
+/// What waits here is looked at again no more often than this.
+const OUTBOUND_RETRY_FLOOR: std::time::Duration = std::time::Duration::from_secs(1);
 
 const CLOUD_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -6124,6 +6627,7 @@ async fn run_work_signal(
     state: Arc<ServerState>,
     wake: PollWake,
     signal: Arc<WorkSignal>,
+    works: tokio::sync::watch::Sender<spectra_bridge_core::work_keeper::WorksSignal>,
 ) {
     use std::sync::atomic::Ordering;
     loop {
@@ -6141,7 +6645,8 @@ async fn run_work_signal(
             let watched = spectra_bridge_core::sync::watch_work_signal(
                 &deployment,
                 &credential,
-                |busy, changed, exports| {
+                |busy, changed, exports, retry_at| {
+                    signal.retry_at.store(retry_at.unwrap_or(0), Ordering::Relaxed);
                     signal.live.store(true, Ordering::Relaxed);
                     signal.busy.store(busy, Ordering::Relaxed);
                     if changed {
@@ -6150,6 +6655,13 @@ async fn run_work_signal(
                     if exports && let Some(one) = onenote_sync::here() {
                         one.exports_requested();
                     }
+                },
+                |now| {
+                    works.send_if_modified(|known| {
+                        let changed = *known != now;
+                        *known = now;
+                        changed
+                    });
                 },
             );
             let watching = async {
@@ -6176,6 +6688,8 @@ async fn run_work_signal(
                 _ = watching => {}
             }
             signal.live.store(false, Ordering::Relaxed);
+            // Nothing is moved on what was last heard.
+            works.send_replace(Default::default());
             wake.wake();
         }
         tokio::time::sleep(CLOUD_CHECK_EVERY).await;
@@ -6200,6 +6714,7 @@ async fn run_sync_worker(
     let mut deployment = None;
     let mut configuration_dirty = true;
     let mut health = HealthReporter::default();
+    let mut outbound_only = false;
     // Work claimed before a restart is absent from the live work signal.
     // Recheck once after those leases have expired, even on a quiet device.
     let startup_claim_check = std::time::Instant::now()
@@ -6231,6 +6746,8 @@ async fn run_sync_worker(
                     &mut deployment,
                     &mut configuration_dirty,
                     &mut health,
+                    &wake,
+                    outbound_only,
                 ))
                 .await
                 .unwrap_or(PollResult::Disconnected)
@@ -6241,6 +6758,7 @@ async fn run_sync_worker(
             restored_grants_reconciled.clear();
         }
         scheduler.record(result);
+        outbound_only = false;
         let mut delay = if signal.live.load(std::sync::atomic::Ordering::Relaxed) {
             scheduler.next_delay_signalled(signal.busy.load(std::sync::atomic::Ordering::Relaxed))
         } else {
@@ -6249,9 +6767,27 @@ async fn run_sync_worker(
         if before_startup_claim_check {
             delay = delay.min(startup_claim_check.saturating_duration_since(std::time::Instant::now()));
         }
+        if result == PollResult::SuccessfulIdle && !sync_paused(&journal) {
+            let now = current_time_ms();
+            // A file due another try is tried when it is due, not on the next
+            // hourly look: that is what kept files waiting for hours.
+            let retry_at = signal.retry_at.load(std::sync::atomic::Ordering::Relaxed);
+            if signal.live.load(std::sync::atomic::Ordering::Relaxed) && retry_at > 0 {
+                let wait = std::time::Duration::from_millis(retry_at.saturating_sub(now));
+                delay = delay.min(wait.max(CLAIM_RETRY_FLOOR));
+            }
+            if let Some(due) = next_outbound_at(&journal, &paused_mounts(&grants, &journal)) {
+                let wait = std::time::Duration::from_millis(due.saturating_sub(now)).max(OUTBOUND_RETRY_FLOOR);
+                if wait < delay {
+                    delay = wait;
+                    outbound_only = true;
+                }
+            }
+        }
         match wake.wait(delay).await {
             WaitResult::Shutdown => break,
             WaitResult::Woken => {
+                outbound_only = false;
                 // A wake may represent pairing, a credential/config change,
                 // or local journal work. Only the first two require re-reading
                 // deployment config; repeated signals are coalesced by PollWake.
@@ -6269,8 +6805,28 @@ fn launched_by_person() -> bool {
     !std::env::args().any(|argument| argument == "--autostart")
 }
 
+/// The app as tauri.conf.json describes it; the development app under its own name.
+fn app_context() -> tauri::Context {
+    let mut context = tauri::generate_context!();
+    if edition::DEVELOPMENT {
+        context.config_mut().identifier = edition::IDENTIFIER.into();
+        context.config_mut().product_name = Some(edition::NAME.into());
+        context.package_info_mut().name = edition::NAME.into();
+        if let Some(icon) = context.default_window_icon() {
+            let icon = tauri::image::Image::new_owned(development_colours(icon.rgba()), icon.width(), icon.height());
+            context.set_default_window_icon(Some(icon));
+        }
+    }
+    context
+}
+
 fn main() {
     configure_embedded_release_environment();
+    // Started again after a crash: the old app lets go of its single-instance lock first.
+    if std::env::args().any(|argument| argument == "--after-crash") {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
+    restart_after_crash();
     record_process_start();
     let sync_wake = PollWake::new();
     let shutdown_wake = sync_wake.clone();
@@ -6282,6 +6838,12 @@ fn main() {
                 open_spectra(app, None);
             }
         }))
+        .invoke_handler(tauri::generate_handler![
+            page_bridge::bridge_request,
+            page_bridge::bridge_socket_open,
+            page_bridge::bridge_socket_send,
+            page_bridge::bridge_socket_close
+        ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
@@ -6292,25 +6854,31 @@ fn main() {
         .setup(move |app| {
             start_update_checks(app.handle().clone());
             let sync_wake = sync_wake.clone();
-            // Debug and release binaries must share the same per-user journal
-            // by default. Test isolation is opt-in through the explicit
-            // SPECTRA_BRIDGE_DATA_DIR environment variable; silently deriving
-            // a workspace-local journal creates duplicate devices and leaves
-            // queued writes attached to an offline Bridge.
+            // One journal per app: the installed Spectra's, or the development
+            // app's own (edition.rs). Another place is only ever chosen by
+            // SPECTRA_BRIDGE_DATA_DIR; deriving one silently would create
+            // duplicate devices and leave queued writes with an offline Bridge.
             let isolated_runtime = std::env::var_os("SPECTRA_BRIDGE_DATA_DIR");
-            if isolated_runtime.is_none() {
-                // Starting at login must never stop Bridge starting now. If the
-                // logon task cannot be made, the plain login entry stays.
-                if let Err(error) = app.autolaunch().enable() {
-                    eprintln!("[autostart] login entry could not be set: {error}");
-                }
-                if let Err(error) = repair_windows_autostart_command() {
+            // A build run from where it was compiled never starts itself: the
+            // login entry belongs to the installed Spectra.
+            if isolated_runtime.is_none() && !spectra_bridge_core::development_build() {
+                // Starting at login must never stop Spectra starting now. Where
+                // there is no logon task (or none can be made), it is the plain
+                // login entry.
+                let task = desktop::start_at_logon();
+                if let Err(error) = &task {
                     eprintln!("[autostart] logon task could not be made: {error:#}");
+                }
+                if !matches!(task, Ok(true))
+                    && let Err(error) = app.autolaunch().enable()
+                {
+                    eprintln!("[autostart] login entry could not be set: {error}");
                 }
             }
             let data_dir = resolve_bridge_data_dir(isolated_runtime, app.path().app_data_dir()?)?;
             std::fs::create_dir_all(&data_dir)?;
             let journal = Arc::new(Journal::open(&data_dir.join("bridge.sqlite"))?);
+            drop_finished_update_note(&journal);
             onenote_sync::initialize_ink_cache(&data_dir.join("onenote-ink-cache.sqlite"), &journal);
             let active_mount_syncs: ActiveMountSyncs = Arc::new(MountSyncs::default());
             let state = Arc::new(ServerState::unpaired());
@@ -6345,6 +6913,7 @@ fn main() {
                 && let Some(device_id) = journal.config("device_id")? {
                     state.set_device_id(device_id);
                 }
+            page_bridge::allow(app.handle(), &state.origins());
             app.manage(state.clone());
             let grants = Arc::new(GrantRegistry::default());
             let mut persisted_mounts = journal.config_prefix("mount:")?;
@@ -6418,11 +6987,21 @@ fn main() {
                     .await;
                 });
             }
+            let (works_signal, works_asked) = tokio::sync::watch::channel(Default::default());
             tauri::async_runtime::spawn(run_work_signal(
                 sync_journal.clone(),
                 sync_state.clone(),
                 sync_wake.clone(),
                 work_signal.clone(),
+                works_signal,
+            ));
+            let (paused_journal, told_journal, keeper_wake) = (sync_journal.clone(), sync_journal.clone(), sync_wake.clone());
+            tauri::async_runtime::spawn(spectra_bridge_core::work_keeper::run(
+                sync_state.clone(),
+                works_asked,
+                move || sync_paused(&paused_journal),
+                move || keeper_wake.is_shutdown(),
+                move |event| log_works(&told_journal, event),
             ));
             tauri::async_runtime::spawn(run_sync_worker(
                 sync_grants,
@@ -6460,10 +7039,11 @@ fn main() {
             });
             // Connection recovery must remain available without access to the
             // previously paired account's Devices page.
-            let open = MenuItem::with_id(app, "open", "Open Spectra", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", format!("Open {}", edition::NAME), true, None::<&str>)?;
             let account = MenuItem::with_id(app, "account", "Not connected to Spectra", false, None::<&str>)?;
             let pause = MenuItem::with_id(app, "pause", "Pause syncing", true, None::<&str>)?;
             let log = MenuItem::with_id(app, "log", "Show sync log", true, None::<&str>)?;
+            let reload = MenuItem::with_id(app, "reload", "Reload Spectra", true, None::<&str>)?;
             let check = MenuItem::with_id(
                 app,
                 "update",
@@ -6476,18 +7056,18 @@ fn main() {
                 None::<&str>,
             )?;
             let disconnect = MenuItem::with_id(app, "disconnect", "Disconnect this computer", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Spectra", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", format!("Quit {}", edition::NAME), true, None::<&str>)?;
             let separator = tauri::menu::PredefinedMenuItem::separator(app)?;
             let separator_end = tauri::menu::PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(
                 app,
-                &[&account, &separator, &open, &pause, &log, &check, &separator_end, &disconnect, &quit],
+                &[&account, &separator, &open, &reload, &pause, &log, &check, &separator_end, &disconnect, &quit],
             )?;
             let tray_journal = journal.clone();
             let tray_wake = sync_wake.clone();
             TrayIconBuilder::with_id(TRAY_ID)
                 .menu(&menu)
-                .tooltip("Spectra")
+                .tooltip(edition::NAME)
                 // A click opens Spectra; the menu is on the other button.
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
@@ -6500,13 +7080,13 @@ fn main() {
                         open_spectra(tray.app_handle(), None);
                     }
                 })
-                .icon(tauri::image::Image::from_bytes(tray_icon_png(
-                    taskbar_is_light(),
-                    TrayDot::Grey,
-                    32,
-                ))?)
+                .icon(tray_image(taskbar_is_light(), TrayDot::Grey, 32)?)
                 .on_menu_event(move |app, event| match event.id().as_ref() {
                     "open" => open_spectra(app, None),
+                    "reload" => {
+                        open_spectra(app, None);
+                        desktop::reload_windows(app);
+                    }
                     "log" => {
                         if let Err(error) = open_sync_log(app) {
                             app.dialog().message(error).title("Could not show the sync log").show(|_| {});
@@ -6562,15 +7142,18 @@ fn main() {
                 }
             });
             desktop::retire_bridge_install(&journal);
+            desktop::ensure_start_menu_entry(&journal);
             // A person opening Spectra gets its window; a login start lives in the tray.
             if launched_by_person() {
                 open_spectra(app.handle(), None);
             } else {
                 desktop::set_dock_presence(app.handle());
             }
+            #[cfg(target_os = "macos")]
+            mac::offer_applications(app.handle(), &journal);
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(app_context())
         .expect("Spectra failed to start")
         .run(move |_app, event| match event {
             // `code: None` means the last window closed. Spectra lives on in the tray with
@@ -6644,6 +7227,20 @@ mod missing_folder_tests {
             missing_after_scan(sight(true, false, true), &records[..1], 2),
             vec!["a"]
         );
+    }
+
+    #[test]
+    fn a_crash_starts_the_app_again_but_a_run_of_them_does_not() {
+        let now = 100_000;
+        assert!(super::crash_restart_allowed("", now).1);
+        let (recent, allowed) = super::crash_restart_allowed("99500 boom
+1000 old
+", now);
+        assert_eq!(recent, vec![99500]);
+        assert!(allowed);
+        assert!(!super::crash_restart_allowed("99500 a
+99800 b
+", now).1);
     }
 
     #[test]

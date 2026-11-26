@@ -3,16 +3,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { AddMenu } from "./add-menu";
 import type { DeviceTone } from "./devices-model";
-import type { DeviceFlow, HubSummary } from "./hub-model";
+import type { DeviceFlow, DeviceItems, HubSummary, QueueItem } from "./hub-model";
+import { QueueGlyph } from "./sections/queue-ui";
 import { LivePrism } from "@/app/landing/spectra/prism/live-prism";
 import type { PrismMode } from "@/features/spectra/life/prism";
 
-/** What a computer's lines show: still, carrying files, paused, broken by being offline, strained by a problem, or being built. */
+/** What a computer's line shows: still, carrying files, paused, broken by being offline, strained by a problem, or being built. */
 export type PipeState = "idle" | "flow" | "paused" | "offline" | "problem" | "setup";
-
-/** One synced folder or file, drawn as its own line in its own colour. */
-export type BandFolder = { id: string; name: string; ink?: string };
 
 export type BandComputer = {
   key: string;
@@ -22,57 +22,50 @@ export type BandComputer = {
   tone: DeviceTone;
   pipe: PipeState;
   flow: DeviceFlow;
-  folders: BandFolder[];
+  /** The rows behind the counts, shown when someone asks about them. */
+  items?: DeviceItems;
+  /** Something syncs from it. */
+  linked: boolean;
   /** Nothing syncs from it yet and folders can be added here. */
   canAdd?: boolean;
 };
 
-/** Something that just happened, sent along its folder's line once. */
-export type BandArrival = { id: string; key: string; way: "up" | "down"; ink?: string };
+/** Something that just arrived, marked where it landed. */
+export type BandArrival = { id: string; key: string; way: "up" | "down" };
 
 type Point = [number, number];
-type Strand = { id: string; name: string; ink?: string; from: Point; to: Point; c1: Point; c2: Point };
-type Pipe = { key: string; strands: Strand[] };
+type Pipe = { key: string; from: Point; to: Point; c1: Point; c2: Point };
 
-/** Lines drawn per computer; past this, the rest share the last line. */
-const MAX_STRANDS = 7;
-/** Slips on one computer's lines at once; more are said by the count. */
-const MAX_SLIPS = 6;
-const SLIP_MS = 1500;
+/** One dot each way per stretch of syncing: more within this long say nothing new. */
+const QUIET_MS = 20_000;
+const SLIP_MS = 1700;
 /** Below this width the diagram stands up: computers above, the prism below. */
 const STACK_BELOW = 620;
 
-function bezier(strand: Strand, t: number): Point {
+function bezier(pipe: Pipe, t: number): Point {
   const u = 1 - t;
-  const [a, b, c, d] = [strand.from, strand.c1, strand.c2, strand.to];
+  const [a, b, c, d] = [pipe.from, pipe.c1, pipe.c2, pipe.to];
   return [
     u * u * u * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t * t * t * d[0],
     u * u * u * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t * t * t * d[1],
   ];
 }
 
-const pathOf = (strand: Strand) => `M${strand.from.join(" ")} C${strand.c1.join(" ")} ${strand.c2.join(" ")} ${strand.to.join(" ")}`;
-const middleOf = (pipe: Pipe) => pipe.strands[Math.floor((pipe.strands.length - 1) / 2)]!;
+const pathOf = (pipe: Pipe) => `M${pipe.from.join(" ")} C${pipe.c1.join(" ")} ${pipe.c2.join(" ")} ${pipe.to.join(" ")}`;
 
 function reducedMotion() {
   return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 }
 
-/** The folders a computer's lines stand for: one each, or one empty line when there are none. */
-function strandsOf(computer: BandComputer | undefined): BandFolder[] {
-  const folders = computer?.folders ?? [];
-  return folders.length ? folders.slice(0, MAX_STRANDS) : [{ id: "", name: "" }];
-}
-
 /*
  * The bridge (PLAN.md, Overview). What Spectra is doing, said in a sentence,
  * over a drawing of it: each computer on the left, Spectra's prism on the
- * right, and between them one line per synced folder in that folder's
- * colour, gathered at each end like a loosened cable. A file crosses on its
- * own folder's line the way it goes, the line lights while it does, and the
- * prism turns as it lands. A line says what stops it by its shape: dotted
- * when paused, broken when offline, strained when something is stuck. With
- * nothing synced, a single dashed line invites the first folder.
+ * right, and one line between them that everything it syncs shares. When a
+ * stretch of syncing begins, one dot crosses each way it goes, and the prism
+ * turns as it lands; while it lasts the line stays lit and nothing repeats.
+ * What is on its way is counted in one pill on the line, and opens under the
+ * pointer. A line says what stops it by its shape: dotted when paused, broken
+ * when offline. With nothing synced, a dashed line invites the first folder.
  */
 export function BridgeBand({
   computers,
@@ -83,8 +76,6 @@ export function BridgeBand({
   onReview,
   onComputer,
   onPipe,
-  onFolder,
-  onAdd,
   setupStep,
   children,
 }: {
@@ -97,8 +88,6 @@ export function BridgeBand({
   onReview: () => void;
   onComputer: (key: string) => void;
   onPipe: (key: string) => void;
-  onFolder: (id: string) => void;
-  onAdd: () => void;
   /** Not set up yet: how many of the three steps are done. */
   setupStep?: number;
   /** Below the drawing: the setup steps. */
@@ -112,12 +101,10 @@ export function BridgeBand({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const pipesRef = useRef(pipes);
   pipesRef.current = pipes;
-  const computersRef = useRef(computers);
-  computersRef.current = computers;
   const stacked = size.width > 0 && size.width < STACK_BELOW;
-  const shape = computers.map((computer) => `${computer.key}:${strandsOf(computer).map((folder) => folder.id).join(",")}`).join("|");
+  const shape = computers.map((computer) => computer.key).join("|");
 
-  /* Lay each computer's lines to the prism, again whenever anything moves. */
+  /* Lay each computer's line to the prism, again whenever anything moves. */
   const measure = useCallback(() => {
     const root = diagram.current;
     const target = lens.current;
@@ -128,25 +115,19 @@ export function BridgeBand({
     const nodes = [...root.querySelectorAll<HTMLElement>("[data-band-node]")];
     const next = nodes.map((node, index): Pipe => {
       const key = node.dataset.bandNode!;
-      const folders = strandsOf(computersRef.current.find((computer) => computer.key === key));
       const rect = node.getBoundingClientRect();
       // Several computers meet the prism side by side, not on one point.
-      const meet = (index - (nodes.length - 1) / 2) * 10;
-      const strands = folders.map((folder, at): Strand => {
-        // Gathered tight at each end, loose in the middle.
-        const o = (at - (folders.length - 1) / 2) * 3.2;
-        if (vertical) {
-          const from: Point = [rect.left + rect.width / 2 - box.left + o, rect.bottom - box.top + 6];
-          const to: Point = [end.left + end.width / 2 - box.left + meet + o * 0.5, end.top - box.top + 8];
-          const dy = (to[1] - from[1]) * 0.5;
-          return { ...folder, from, to, c1: [from[0] + o * 4, from[1] + dy], c2: [to[0] + o * 3, to[1] - dy] };
-        }
-        const from: Point = [rect.right - box.left + 8, rect.top + rect.height / 2 - box.top + o];
-        const to: Point = [end.left - box.left + 10, end.top + end.height / 2 - box.top + meet + o * 0.5];
-        const dx = (to[0] - from[0]) * 0.42;
-        return { ...folder, from, to, c1: [from[0] + dx, from[1] + o * 4.5], c2: [to[0] - dx, to[1] + o * 3.5] };
-      });
-      return { key, strands };
+      const meet = (index - (nodes.length - 1) / 2) * 12;
+      if (vertical) {
+        const from: Point = [rect.left + rect.width / 2 - box.left, rect.bottom - box.top + 6];
+        const to: Point = [end.left + end.width / 2 - box.left + meet, end.top - box.top + 8];
+        const dy = (to[1] - from[1]) * 0.5;
+        return { key, from, to, c1: [from[0], from[1] + dy], c2: [to[0], to[1] - dy] };
+      }
+      const from: Point = [rect.right - box.left + 8, rect.top + rect.height / 2 - box.top];
+      const to: Point = [end.left - box.left + 10, end.top + end.height / 2 - box.top + meet];
+      const dx = (to[0] - from[0]) * 0.42;
+      return { key, from, to, c1: [from[0] + dx, from[1]], c2: [to[0] - dx, to[1]] };
     });
     setSize({ width: box.width, height: box.height });
     setPipes(next);
@@ -161,83 +142,64 @@ export function BridgeBand({
     return () => observer.disconnect();
   }, [measure, shape]);
 
-  /* One file along its folder's line; the line lights while it travels, and the far end answers. */
-  const launch = useCallback((key: string, way: "up" | "down", ink: string | undefined) => {
-    const layer = slips.current;
-    const pipe = pipesRef.current.find((candidate) => candidate.key === key);
-    if (!layer || !pipe || reducedMotion()) return;
-    if (layer.querySelectorAll(`[data-slip="${CSS.escape(key)}"]`).length >= MAX_SLIPS) return;
-    const strand = pipe.strands.find((candidate) => ink && candidate.ink === ink) ?? middleOf(pipe);
-    const slip = document.createElement("span");
-    slip.className = "hub-slip";
-    slip.dataset.slip = key;
-    slip.dataset.way = way;
-    const color = ink ?? strand.ink;
-    if (color) slip.style.setProperty("--slip-ink", `var(${color})`);
-    layer.appendChild(slip);
-    const line = diagram.current?.querySelector<SVGPathElement>(`[data-strand="${CSS.escape(`${key}:${strand.id}`)}"]`);
-    line?.setAttribute("data-lit", "");
-    const steps = 30;
-    const frames: Keyframe[] = [];
-    for (let i = 0; i <= steps; i += 1) {
-      const t = way === "up" ? i / steps : 1 - i / steps;
-      const [x, y] = bezier(strand, t);
-      const edge = Math.min(i, steps - i) / 3;
-      frames.push({ transform: `translate(${x}px, ${y}px) scale(${Math.min(1, 0.4 + edge * 0.6)})`, opacity: Math.min(1, edge) });
-    }
-    const animation = slip.animate(frames, { duration: SLIP_MS, easing: "cubic-bezier(0.5, 0, 0.3, 1)" });
-    const done = () => {
-      slip.remove();
-      if (!layer.querySelector(`[data-slip="${CSS.escape(key)}"]`)) line?.removeAttribute("data-lit");
-    };
-    animation.onfinish = () => {
-      done();
-      land(key, way, color);
-    };
-    animation.oncancel = done;
+  const ripple = useCallback((key: string, way: "up" | "down") => {
+    const target = way === "up" ? lens.current : diagram.current?.querySelector<HTMLElement>(`[data-band-node="${CSS.escape(key)}"] [data-band-light]`);
+    if (!target || reducedMotion()) return;
+    const ring = document.createElement("span");
+    ring.className = "hub-ripple";
+    target.appendChild(ring);
+    ring.addEventListener("animationend", () => ring.remove(), { once: true });
   }, []);
 
-  function land(key: string, way: "up" | "down", ink: string | undefined) {
-    const root = diagram.current;
-    if (!root) return;
-    const target = way === "up" ? lens.current : root.querySelector<HTMLElement>(`[data-band-node="${CSS.escape(key)}"] [data-band-light]`);
-    if (!target) return;
-    if (way === "up") setTurns((count) => count + 1);
-    const ripple = document.createElement("span");
-    ripple.className = "hub-ripple";
-    if (ink) ripple.style.setProperty("--slip-ink", `var(${ink})`);
-    target.appendChild(ripple);
-    ripple.addEventListener("animationend", () => ripple.remove(), { once: true });
-  }
-
-  /* While a computer's lines carry files, files keep crossing, more often the more there are. */
-  const moving = computers.filter((computer) => computer.pipe === "flow").map((computer) => `${computer.key}:${computer.flow.up}:${computer.flow.down}`).join("|");
-  useEffect(() => {
-    if (!moving || reducedMotion()) return;
-    const timers: number[] = [];
-    for (const computer of computersRef.current) {
-      if (computer.pipe !== "flow") continue;
-      const ways: Array<"up" | "down"> = [];
-      if (computer.flow.up) ways.push("up");
-      if (computer.flow.down) ways.push("down");
-      if (!ways.length) ways.push("up");
-      const inks = computer.folders.map((folder) => folder.ink).filter((ink): ink is string => Boolean(ink));
-      const count = Math.max(1, computer.flow.up + computer.flow.down);
-      const every = Math.round(Math.min(2200, Math.max(560, 2400 / Math.sqrt(count))));
-      let turn = 0;
-      const send = () => {
-        const way = ways[turn % ways.length]!;
-        const ink = inks.length ? inks[turn % inks.length] : undefined;
-        turn += 1;
-        launch(computer.key, way, ink);
+  /* One dot along a computer's line; whatever else moves that way soon after rides with it. */
+  const sent = useRef(new Map<string, number>());
+  const launch = useCallback((key: string, way: "up" | "down", delay = 0) => {
+    const lane = `${key}:${way}`;
+    const last = sent.current.get(lane);
+    const at = performance.now();
+    if (last !== undefined && at - last < QUIET_MS) return;
+    sent.current.set(lane, at);
+    if (reducedMotion()) return;
+    window.setTimeout(() => {
+      const layer = slips.current;
+      const pipe = pipesRef.current.find((candidate) => candidate.key === key);
+      if (!layer || !pipe) return;
+      const slip = document.createElement("span");
+      slip.className = "hub-slip";
+      slip.dataset.way = way;
+      layer.appendChild(slip);
+      const steps = 30;
+      const frames: Keyframe[] = [];
+      for (let i = 0; i <= steps; i += 1) {
+        const t = way === "up" ? i / steps : 1 - i / steps;
+        const [x, y] = bezier(pipe, t);
+        const edge = Math.min(i, steps - i) / 3;
+        frames.push({ transform: `translate(${x}px, ${y}px) scale(${Math.min(1, 0.4 + edge * 0.6)})`, opacity: Math.min(1, edge) });
+      }
+      const animation = slip.animate(frames, { duration: SLIP_MS, easing: "cubic-bezier(0.5, 0, 0.3, 1)" });
+      animation.onfinish = () => {
+        slip.remove();
+        if (way === "up") setTurns((count) => count + 1);
+        ripple(key, way);
       };
-      timers.push(window.setTimeout(send, 120));
-      timers.push(window.setInterval(send, every));
-    }
-    return () => timers.forEach((timer) => window.clearInterval(timer));
-  }, [moving, launch, pipes]);
+      animation.oncancel = () => slip.remove();
+    }, delay);
+  }, [ripple]);
 
-  /* Each thing that just happened crosses once. */
+  /* A stretch of syncing begins: one dot goes out, and one comes back when something is coming back. */
+  const before = useRef(new Map<string, { up: boolean; down: boolean }>());
+  useEffect(() => {
+    if (!pipes.length) return;
+    for (const computer of computers) {
+      const was = before.current.get(computer.key) ?? { up: false, down: false };
+      const is = { up: computer.flow.up > 0, down: computer.flow.down > 0 };
+      before.current.set(computer.key, is);
+      if (is.up && !was.up) launch(computer.key, "up");
+      if (is.down && !was.down) launch(computer.key, "down", is.up && !was.up ? SLIP_MS + 200 : 0);
+    }
+  }, [computers, launch, pipes.length]);
+
+  /* What finished without being seen moving has already crossed: only where it landed shows it. */
   const seen = useRef(new Set<string>());
   const primed = useRef(false);
   useEffect(() => {
@@ -247,14 +209,16 @@ export function BridgeBand({
       primed.current = pipes.length > 0 || arrivals.length > 0;
       return;
     }
-    let delay = 0;
+    const landed = new Map<string, BandArrival>();
     for (const arrival of arrivals) {
       if (seen.current.has(arrival.id)) continue;
       seen.current.add(arrival.id);
-      window.setTimeout(() => launch(arrival.key, arrival.way, arrival.ink), delay);
-      delay += 260;
+      const sentAt = sent.current.get(`${arrival.key}:${arrival.way}`);
+      if (sentAt !== undefined && performance.now() - sentAt < QUIET_MS) continue;
+      landed.set(`${arrival.key}:${arrival.way}`, arrival);
     }
-  }, [arrivals, launch, pipes.length]);
+    for (const arrival of landed.values()) ripple(arrival.key, arrival.way);
+  }, [arrivals, pipes.length, ripple]);
 
   // The landing page's prism: it works while files move, asks when something needs a person, and can be spun.
   const mode: PrismMode = summary.tone === "attention" ? "needs" : summary.tone === "busy" ? "working" : "rest";
@@ -279,31 +243,13 @@ export function BridgeBand({
         <svg className="hub-pipes" width={size.width} height={size.height} aria-hidden>
           {pipes.map((pipe) => {
             const computer = computers.find((candidate) => candidate.key === pipe.key);
-            const state = computer?.pipe ?? "idle";
-            const flow = computer?.flow;
-            const ways = state === "flow" ? (flow?.up || flow?.down ? [flow.up ? "up" : null, flow.down ? "down" : null].filter(Boolean) : ["up"]) : [];
+            const d = pathOf(pipe);
             return (
-              <g key={pipe.key} className="hub-pipe" data-state={state}>
-                {pipe.strands.map((strand) => {
-                  const d = pathOf(strand);
-                  const style = strand.ink ? ({ "--strand-ink": `var(${strand.ink})` } as CSSProperties) : undefined;
-                  return (
-                    <g key={strand.id || "empty"} style={style} data-empty={strand.id ? undefined : ""}>
-                      <path d={d} className="hub-strand" data-strand={`${pipe.key}:${strand.id}`} pathLength={100} />
-                      {ways.map((way) => (
-                        <path key={way} d={d} className="hub-strand-flow" data-way={way!} pathLength={100} />
-                      ))}
-                      {state === "setup" ? (
-                        <path d={d} className="hub-strand-built" pathLength={100} style={{ "--laid": Math.min(3, setupStep ?? 0) } as CSSProperties} />
-                      ) : null}
-                      {strand.id ? (
-                        <path d={d} className="hub-strand-hit" onClick={() => onFolder(strand.id)}>
-                          <title>{strand.name}</title>
-                        </path>
-                      ) : null}
-                    </g>
-                  );
-                })}
+              <g key={pipe.key} className="hub-pipe" data-state={computer?.pipe ?? "idle"} data-empty={computer?.linked ? undefined : ""}>
+                <path d={d} className="hub-strand" pathLength={100} />
+                {computer?.pipe === "setup" ? (
+                  <path d={d} className="hub-strand-built" pathLength={100} style={{ "--laid": Math.min(3, setupStep ?? 0) } as CSSProperties} />
+                ) : null}
               </g>
             );
           })}
@@ -328,59 +274,21 @@ export function BridgeBand({
           ))}
         </div>
 
-        {/* What sits on each computer's lines: counts, the pause, the gap, the problem, the first folder. */}
+        {/* On each computer's line: one pill for everything on its way, or the invitation to add the first thing. */}
         {pipes.map((pipe) => {
           const computer = computers.find((candidate) => candidate.key === pipe.key);
           if (!computer) return null;
-          const centre = middleOf(pipe);
-          const [mx, my] = bezier(centre, 0.5);
-          const [cx, cy] = bezier(centre, stacked ? 0.4 : 0.32);
-          const { up, down, waiting } = computer.flow;
-          const empty = !computer.folders.length;
-          return (
-            <div key={pipe.key} className="hub-pipe-marks">
-              {up || down || waiting ? (
-                <button type="button" className="hub-pipe-count" style={{ left: cx, top: cy }} onClick={() => onPipe(computer.key)} aria-label={`What's on its way for ${computer.name}`}>
-                  {up ? (
-                    <span data-way="up">
-                      <Icon name="arrowUp" size={12} />
-                      {up}
-                    </span>
-                  ) : null}
-                  {down ? (
-                    <span data-way="down">
-                      <Icon name="arrowDown" size={12} />
-                      {down}
-                    </span>
-                  ) : null}
-                  {waiting ? (
-                    <span data-way="wait">
-                      <Icon name="clock" size={12} />
-                      {waiting}
-                    </span>
-                  ) : null}
-                </button>
-              ) : null}
-              {computer.pipe === "paused" ? (
-                <span className="hub-pipe-badge" data-kind="paused" style={{ left: mx, top: my }} title="Paused">
-                  <Icon name="pause" size={12} />
-                </span>
-              ) : computer.pipe === "offline" ? (
-                <span className="hub-pipe-badge" data-kind="offline" style={{ left: mx, top: my }} title="Not connected">
-                  <Icon name="offline" size={13} />
-                </span>
-              ) : computer.pipe === "problem" ? (
-                <button type="button" className="hub-pipe-badge" data-kind="problem" style={{ left: mx, top: my }} onClick={onReview} aria-label={`Something on ${computer.name} needs you`}>
-                  <Icon name="problem" size={13} />
-                </button>
-              ) : empty && computer.canAdd ? (
-                <button type="button" className="hub-pipe-add" style={{ left: mx, top: my }} onClick={onAdd}>
+          const [left, top] = bezier(pipe, stacked ? 0.42 : 0.5);
+          if (!computer.linked && computer.canAdd)
+            return (
+              <AddMenu key={pipe.key}>
+                <button type="button" className="hub-pipe-add" style={{ left, top }}>
                   <Icon name="add" size={13} />
-                  Add a folder
+                  Add something to sync
                 </button>
-              ) : null}
-            </div>
-          );
+              </AddMenu>
+            );
+          return <PipePill key={pipe.key} computer={computer} style={{ left, top }} onOpen={() => onPipe(computer.key)} />;
         })}
 
         <div ref={slips} className="hub-slips" aria-hidden />
@@ -395,5 +303,136 @@ export function BridgeBand({
 
       {children ? <div className="hub-band-below">{children}</div> : null}
     </section>
+  );
+}
+
+/** Long enough that a pointer passing over opens nothing. */
+const OPEN_MS = 90;
+const CLOSE_MS = 160;
+const SHOWN = 4;
+
+/*
+ * Everything on a computer's line in one pill, its counts in one row. Under
+ * the pointer, on focus or on a press it opens into what they stand for: what
+ * goes each way, and what waits and why.
+ */
+function PipePill({ computer, style, onOpen }: { computer: BandComputer; style: CSSProperties; onOpen: () => void }) {
+  const [open, setOpen] = useState(false);
+  const timer = useRef(0);
+  const pressed = useRef(false);
+  const later = (next: boolean) => {
+    window.clearTimeout(timer.current);
+    if (!next && pressed.current) return;
+    timer.current = window.setTimeout(() => setOpen(next), next ? OPEN_MS : CLOSE_MS);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const { up, down, waiting, stuck, moving } = computer.flow;
+  const stopped = computer.pipe === "paused" ? "pause" : computer.pipe === "offline" ? "offline" : null;
+  const checking = computer.pipe === "flow" && moving && !up && !down;
+  if (!up && !down && !waiting && !stuck && !stopped && !checking) return null;
+  const items = computer.items ?? { needs: [], now: [], next: [] };
+  const needs = items.needs.filter((item) => item.way === "stuck" || item.way === "both");
+  const groups: Array<{ title: string; rows: QueueItem[] }> = [
+    { title: "Needs you", rows: needs },
+    { title: "Going to Spectra", rows: items.now.filter((item) => item.way === "up") },
+    { title: `Coming to ${computer.key === "this" ? "this computer" : computer.name}`, rows: items.now.filter((item) => item.way === "down") },
+    { title: "Looking through", rows: items.now.filter((item) => item.way !== "up" && item.way !== "down") },
+    { title: "Waiting", rows: items.next },
+  ].filter((group) => group.rows.length);
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) return;
+        pressed.current = false;
+        setOpen(false);
+      }}
+    >
+      <PopoverAnchor asChild>
+        <button
+          type="button"
+          className="hub-pipe-pill"
+          data-stuck={stuck ? "" : undefined}
+          style={style}
+          aria-label={`What's on its way for ${computer.name}`}
+          aria-expanded={open}
+          onPointerEnter={(event) => (event.pointerType === "touch" ? undefined : later(true))}
+          onPointerLeave={(event) => (event.pointerType === "touch" ? undefined : later(false))}
+          onClick={() => {
+            window.clearTimeout(timer.current);
+            // A press keeps it open; another lets it go.
+            pressed.current = !(open && pressed.current);
+            setOpen(pressed.current);
+          }}
+        >
+          {stopped ? <Icon name={stopped} size={13} /> : null}
+          {stuck ? (
+            <span data-way="stuck">
+              <Icon name="problem" size={13} />
+              {stuck}
+            </span>
+          ) : null}
+          {up ? (
+            <span data-way="up">
+              <Icon name="arrowUp" size={12} />
+              {up}
+            </span>
+          ) : null}
+          {down ? (
+            <span data-way="down">
+              <Icon name="arrowDown" size={12} />
+              {down}
+            </span>
+          ) : null}
+          {checking ? (
+            <span data-way="check">
+              <Icon name="syncing" size={13} animate />
+            </span>
+          ) : null}
+          {waiting ? (
+            <span data-way="wait">
+              <Icon name="clock" size={12} />
+              {waiting}
+            </span>
+          ) : null}
+        </button>
+      </PopoverAnchor>
+      <PopoverContent
+        side="bottom"
+        sideOffset={8}
+        className="hub-pipe-card"
+        aria-label={`What's on its way for ${computer.name}`}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+        onPointerEnter={() => later(true)}
+        onPointerLeave={() => later(false)}
+      >
+        {stopped ? (
+          <p className="hub-pipe-card-lede">
+            {stopped === "pause" ? "Paused. Nothing moves until you resume." : "Not connected. Changes wait here and go when it's back."}
+          </p>
+        ) : null}
+        {groups.map((group) => (
+          <section key={group.title}>
+            <h4>{group.title}</h4>
+            <ul>
+              {group.rows.slice(0, SHOWN).map((item) => (
+                <li key={item.id}>
+                  <QueueGlyph item={item} size={14} />
+                  <span className="hub-pipe-card-name">{item.title}</span>
+                  <span className="hub-pipe-card-why">
+                    {item.progress ? `${item.progress.synced.toLocaleString()} of ${item.progress.total.toLocaleString()}` : item.reason}
+                  </span>
+                </li>
+              ))}
+              {group.rows.length > SHOWN ? <li className="hub-pipe-card-more">and {group.rows.length - SHOWN} more</li> : null}
+            </ul>
+          </section>
+        ))}
+        <button type="button" className="hub-link" onClick={onOpen}>
+          See in Activity
+        </button>
+      </PopoverContent>
+    </Popover>
   );
 }

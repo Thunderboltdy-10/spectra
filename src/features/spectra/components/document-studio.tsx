@@ -1,5 +1,9 @@
 ﻿"use client";
 
+import { ignoreWord } from "../writing/autocorrect-state";
+import { Autocorrect, misspelling } from "../editor/autocorrect";
+import { IslandMark } from "@/components/ui/island-marks";
+import { FormatPainter, heldFormat } from "../editor/format-painter";
 import { loadPdfjs } from "@/lib/pdfjs";
 import { StudioToolPane } from "./studio-pane";
 import { describeFailure } from "@/components/ui/truthful-state";
@@ -11,7 +15,9 @@ import { LocalTrailingParagraph } from "../editor/local-trailing-paragraph";
 import { documentSchemaExtensions } from "../editor/document-extensions";
 import { isLocalCollaborativeDocumentChange } from "../editor/collaboration-change";
 import { applyDocumentStudioProjection } from "../editor/document-studio-projection";
+import { DocumentTab } from "../editor/document-tab";
 import { LinkOpener } from "../editor/link-opener";
+import { changeCase, isTextCase } from "../editor/text-case";
 import Placeholder from "@tiptap/extension-placeholder";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
@@ -48,6 +54,9 @@ import {
 import { createPortal } from "react-dom";
 import { useStudioContextItems, useLatest, type StudioMenuGroup } from "./studio-context-menu";
 import type * as Y from "yjs";
+import { createKeptWork } from "../bridge/device-works";
+import type { VisualStorage } from "../editor/visual-node";
+import { widgetArtifactArgs } from "../widgets/widget-artifact";
 import { toast } from "@/components/ui/toast";
 import { SpectraTiptapAutocomplete } from "../compute/autocomplete";
 import {
@@ -103,6 +112,7 @@ import {
   useDocumentCanvas,
   useDocumentSpread,
 } from "./document-spread";
+import { useSettledLayout } from "../editor/settle-layout";
 import {
   DocumentStatusRail,
   useDocumentZoom,
@@ -539,6 +549,7 @@ function DocumentInlinePanel({
   return (
     <div
       className="spectra-document-inline-panel"
+      data-fields={children ? "" : undefined}
       role="group"
       aria-label={label}
     >
@@ -854,13 +865,14 @@ export function DocumentStudio({
         schemaVersion: number;
       };
     }): Promise<ReferenceNode> => {
+      const interaction = "interact" as const;
       const result = await createReference({
         containerType: "artifact",
         containerId: artifactId,
         containerRegionId,
         sourceArtifactId: sourceArtifactId as Id<"spectraArtifacts">,
         mode: "compact",
-        interaction: "read",
+        interaction,
         versionPolicy: "live",
         contextPolicy: "summary",
         displayPreferences: target
@@ -878,7 +890,7 @@ export function DocumentStudio({
         containerRegionId,
         sourceArtifactId,
         mode: "compact",
-        interaction: "read",
+        interaction,
         versionPolicy: "live",
         contextPolicy: "summary",
         displayPreferences: target
@@ -1105,6 +1117,7 @@ export function DocumentStudio({
   }, [artifactId, focusMode]);
 
   // The extension holds this box for the editor's life; the handler in it is replaced each render.
+  const formatPainterAllowed = useRef({ edit: !readOnly, lists: !strictNative });
   const [wordConflictChoose] = useState<{ current: ((regionId: string, choice: WordConflictChoice) => void) | null }>(() => ({ current: null }));
   const onWordConflictChoose = wordConflicts?.onChoose;
   useEffect(() => {
@@ -1128,12 +1141,15 @@ export function DocumentStudio({
             ]
           : []),
         LinkOpener,
+        DocumentTab,
         DragHandle,
         FormatMenu,
+        Autocorrect,
         PageFlow,
         AiRegionDecoration,
         AiSpeculationDecoration,
         WordConflictDecoration.configure({ choose: wordConflictChoose }),
+        FormatPainter.configure({ allowed: formatPainterAllowed }),
         AiTextResolve,
         SpectraTiptapAutocomplete.configure({
           enabled:
@@ -1203,7 +1219,7 @@ export function DocumentStudio({
           if (!target || !nodeType) return false;
           if (strictNative) {
             toast.error(
-              "This file keeps strict native compatibility. Change it to Enhanced before adding a live reference.",
+              "An Office file holds only what Office can, so artifacts can't be embedded in it.",
             );
             return true;
           }
@@ -1226,13 +1242,15 @@ export function DocumentStudio({
                 return;
               }
               const node = nodeType.create(reference);
+              // An embed is the writer's change, even before the first key.
+              editorReadyForUserChanges.current = true;
               view.dispatch(
                 view.state.tr.replaceSelectionWith(node).scrollIntoView(),
               );
             })
             .catch((error) =>
               toast.error(
-                describeFailure(error, { fallback: "The live reference could not be added." }).message,
+                describeFailure(error, { fallback: "The embed could not be added." }).message,
               ),
             );
           return true;
@@ -1243,7 +1261,7 @@ export function DocumentStudio({
           transaction.getMeta("spectra-reference-migration"),
         );
         if (
-          (!editorReadyForUserChanges.current && !referenceMigration) ||
+          (!editorReadyForUserChanges.current && !referenceMigration && !transaction.getMeta("spectra-embed-restored")) ||
           readOnly ||
           !transaction.docChanged
         )
@@ -1262,7 +1280,7 @@ export function DocumentStudio({
                 }),
               ).catch((error) =>
                 toast.error(
-                  describeFailure(error, { fallback: "The reference could not be removed." }).message,
+                  describeFailure(error, { fallback: "The embed could not be removed." }).message,
                 ),
               );
           for (const embedId of after)
@@ -1273,7 +1291,7 @@ export function DocumentStudio({
                 }),
               ).catch((error) =>
                 toast.error(
-                  describeFailure(error, { fallback: "The reference could not be restored." }).message,
+                  describeFailure(error, { fallback: "The embed could not be restored." }).message,
                 ),
               );
         }
@@ -1397,6 +1415,7 @@ export function DocumentStudio({
   useStudioViewportReady(
     Boolean(editor && !editor.isDestroyed && editor.isInitialized && editor.view),
   );
+  useSettledLayout(editor, studioRef, pageLayout === "continuous");
   const spread = useDocumentSpread(editor, deskRef, pageLayout === "spread");
   const [zoom, setZoom] = useDocumentZoom();
   const sheetScale = zoom * useSheetFit(deskRef, pageLayout === "page");
@@ -1529,7 +1548,7 @@ export function DocumentStudio({
           toast.error(
             error instanceof Error
               ? error.message
-              : "An older live reference could not be restored.",
+              : "An older embed could not be restored.",
           );
         });
     }
@@ -1554,15 +1573,15 @@ export function DocumentStudio({
           if (hostWorkId !== artifactId) return;
           if (!editor || readOnly)
             throw new Error(
-              "This document is read-only, so the reference was not added.",
+              "This document is read-only, so nothing was embedded.",
             );
           if (strictNative)
             throw new Error(
-              "This file keeps strict native compatibility. Change it to Enhanced before adding a live reference.",
+              "An Office file holds only what Office can, so artifacts can't be embedded in it.",
             );
           if (!suppliedReference && !target)
             throw new Error(
-              "Choose source artifact before adding a live reference.",
+              "Choose the artifact to embed first.",
             );
           const reference =
             suppliedReference ??
@@ -1577,6 +1596,8 @@ export function DocumentStudio({
                 schemaVersion: target!.schemaVersion,
               },
             }));
+          // An embed is the writer's change, even before the first key.
+          editorReadyForUserChanges.current = true;
           const inserted = stackOnto
             ? stackReference(editor, stackOnto, reference as Record<string, unknown>)
             : editor
@@ -1590,10 +1611,10 @@ export function DocumentStudio({
                 embedId: reference.embedId as Id<"artifactEmbeds">,
               }).catch(() => undefined);
             throw new Error(
-              "The live reference could not be placed in this document.",
+              "The embed could not be placed in this document.",
             );
           }
-          return { status: "completed", message: "Reference inserted." };
+          return { status: "completed", message: "Embedded." };
         },
       ),
     [
@@ -1611,9 +1632,9 @@ export function DocumentStudio({
       spectraBus.handle("reference.remove", async ({ hostWorkId, embedId }) => {
         if (hostWorkId !== artifactId) return;
         if (!editor || !editor.isInitialized || editor.isDestroyed)
-          throw new Error("The document is not ready to remove this reference.");
+          throw new Error("The document is not ready to remove this embed.");
         if (readOnly || strictNative || docMode === "read")
-          throw new Error("This document cannot remove the reference in its current mode.");
+          throw new Error("This document cannot remove the embed in its current mode.");
         let range: { from: number; to: number } | undefined;
         editor.state.doc.descendants((node, position) => {
           if (
@@ -1626,10 +1647,10 @@ export function DocumentStudio({
           return range === undefined;
         });
         if (!range)
-          throw new Error("The reference is no longer present in this document.");
+          throw new Error("The embed is no longer in this document.");
         if (!editor.chain().focus().deleteRange(range).run())
-          throw new Error("The reference could not be removed from this document.");
-        return { status: "completed", message: "Reference removed." };
+          throw new Error("The embed could not be removed from this document.");
+        return { status: "completed", message: "Embed removed." };
       }),
     [artifactId, docMode, editor, readOnly, strictNative],
   );
@@ -2334,6 +2355,46 @@ export function DocumentStudio({
    * ------------------------------------------------------------------ */
 
   const canEdit = !readOnly && docMode === "write";
+  // A visual drawn into the page becomes an artifact beside it, and its embed takes its place.
+  const createWork = useMutation(api.spectraArtifacts.create);
+  useEffect(() => {
+    const storage = (editor?.storage as { visual?: VisualStorage } | undefined)?.visual;
+    if (!editor || !storage) return;
+    storage.save = !canEdit || strictNative ? null : async (visual, position) => {
+      const args = widgetArtifactArgs(visual);
+      const made = await createKeptWork(args, (home) =>
+        createWork({ ...args, source: "manual", besideArtifactId: artifactId as Id<"spectraArtifacts">, ...home }),
+      );
+      const reference = await createLiveReference({ sourceArtifactId: String(made.artifactId) });
+      const at = position();
+      const node = at === undefined || editor.isDestroyed ? null : editor.state.doc.nodeAt(at);
+      if (at === undefined || node?.type.name !== "visual") {
+        toast.success(`"${visual.title}" is an artifact now, in the same folder as this page.`);
+        return;
+      }
+      editorReadyForUserChanges.current = true;
+      editor.view.dispatch(editor.state.tr.replaceWith(at, at + node.nodeSize, editor.schema.nodes.spectraReference!.create({ ...reference, blockId: node.attrs.blockId ?? null })));
+      toast.success(`"${visual.title}" is an artifact now, in the same folder as this page.`);
+    };
+    return () => {
+      storage.save = null;
+    };
+  }, [artifactId, canEdit, createLiveReference, createWork, editor, strictNative]);
+  useEffect(() => {
+    formatPainterAllowed.current = { edit: canEdit, lists: !strictNative };
+  }, [canEdit, formatPainterAllowed, strictNative]);
+  const brush = editor ? heldFormat(editor.state) : null;
+  const brushPressedAt = useRef(0);
+  /** Once for the next words, twice in a row to keep the brush until Escape. */
+  const pressBrush = () => {
+    if (!editor || !canEdit) return;
+    const again = Date.now() - brushPressedAt.current < 450;
+    brushPressedAt.current = Date.now();
+    editorReadyForUserChanges.current = true;
+    if (again) editor.chain().focus().holdFormat(true).run();
+    else if (brush) editor.chain().focus().dropFormat().run();
+    else editor.chain().focus().holdFormat().run();
+  };
   const imageRef = useRef<HTMLInputElement>(null);
 
   /** Runs an editor change, and marks the frame as genuine user input. */
@@ -2568,8 +2629,9 @@ export function DocumentStudio({
     withEdit(() => {
       if (inList) {
         const chain = editor!.chain().focus();
-        if (steps > 0) chain.sinkListItem("listItem").run();
-        else chain.liftListItem("listItem").run();
+        const item = editor!.isActive("taskItem") ? "taskItem" : "listItem";
+        if (steps > 0) chain.sinkListItem(item).run();
+        else chain.liftListItem(item).run();
         return;
       }
       editor!.chain().focus().shiftParagraphIndent(steps).run();
@@ -2868,7 +2930,7 @@ export function DocumentStudio({
         increase: () => shiftIndent(1),
         decrease: () => shiftIndent(-1),
         canDecrease: inList
-          ? Boolean(editor?.can().liftListItem("listItem"))
+          ? Boolean(editor?.can().liftListItem(editor.isActive("taskItem") ? "taskItem" : "listItem"))
           : Number(blockAttrs.indentLevel) > -8,
       },
       clear: () =>
@@ -2878,6 +2940,7 @@ export function DocumentStudio({
       disabled: !canEdit,
       generalPins: ["fontFamily", "fontSize", "bold", "italic"],
     },
+    painter: { held: Boolean(brush), press: pressBrush },
     paragraph: {
       ...(typeof blockAttrs.spacingAfter === "number"
         ? { spacingAfter: blockAttrs.spacingAfter }
@@ -2921,6 +2984,11 @@ export function DocumentStudio({
           : "none",
       setBorder: (kind) =>
         withEdit(() => editor!.chain().focus().setParagraphBorder(kind).run()),
+      changeCase: (to) =>
+        withEdit(() => {
+          if (isTextCase(to)) changeCase(editor!, to);
+          editor!.commands.focus();
+        }),
       shading:
         typeof blockAttrs.frameShading === "string"
           ? blockAttrs.frameShading
@@ -2951,7 +3019,7 @@ export function DocumentStudio({
       demote: () => shiftIndent(1),
       promote: () => shiftIndent(-1),
       canPromote: inList
-        ? Boolean(editor?.can().liftListItem("listItem"))
+        ? Boolean(editor?.can().liftListItem(editor.isActive("taskItem") ? "taskItem" : "listItem"))
         : Number(blockAttrs.indentLevel) > 0,
       moveUp: () => withEdit(() => editor!.chain().focus().moveBlock(-1).run()),
       moveDown: () =>
@@ -3008,6 +3076,10 @@ export function DocumentStudio({
         ),
       divider: () =>
         withEdit(() => editor!.chain().focus().setHorizontalRule().run()),
+      symbol: (character) =>
+        withEdit(() => editor!.chain().focus().insertContent({ type: "text", text: character }).run()),
+      date: () =>
+        withEdit(() => editor!.chain().focus().insertContent({ type: "text", text: new Date().toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) }).run()),
       taskList: () =>
         withEdit(() => editor!.chain().focus().toggleTaskList().run()),
       taskListActive: editor?.isActive("taskList"),
@@ -3401,10 +3473,26 @@ export function DocumentStudio({
     ],
   );
   const runDocumentCommandLatest = useLatest((id: string) => void runDocumentCommand(id));
-  useStudioContextItems(({ target, selection }) => {
+  useStudioContextItems(({ target, selection, x, y }) => {
     if (target.closest("[data-reference-id]") || !target.closest(".ProseMirror")) return null;
     const run = (id: string) => () => runDocumentCommandLatest.current(id);
     const groups: StudioMenuGroup[] = [];
+    const pressed = canEdit && editor ? editor.view.posAtCoords({ left: x, top: y }) : null;
+    const wrong = pressed && editor ? misspelling(editor.view, pressed.pos) : null;
+    if (wrong && editor) {
+      // First, as in Word: what it was meant to be, or that it is right.
+      groups.push(
+        wrong.offers.map((offer) => ({
+          key: `spelling-${offer}`,
+          label: offer,
+          onSelect: () => {
+            if (editor.state.doc.textBetween(wrong.from, wrong.to) !== wrong.word) return;
+            editor.view.dispatch(editor.state.tr.insertText(offer, wrong.from, wrong.to));
+          },
+        })),
+        [{ key: "spelling-add", label: `Leave “${wrong.word}” alone`, onSelect: () => ignoreWord(wrong.word.toLowerCase()) }],
+      );
+    }
     if (canEdit && target.closest("td, th")) {
       groups.push([
         { key: "row-before", label: "Insert row above", onSelect: run("document.table.row.before") },
@@ -4268,6 +4356,7 @@ export function DocumentStudio({
           </main>
         </div>
       </div>
+      {mode === "tab" && !focusMode ? <IslandMark kind="raised" /> : null}
       {!focusMode ? (
         <DocumentStatusRail
           canvas={pageLayout}

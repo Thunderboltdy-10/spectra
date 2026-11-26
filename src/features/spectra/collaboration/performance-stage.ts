@@ -25,6 +25,8 @@ const SETTLE_MS = 300;
 const FAST_SETTLE_MS = 60;
 /** How long the last frame may wait for the commit to reach this document. */
 const COMMIT_WAIT_MS = 4_000;
+/** Later than this, the hand skips to where it should be. */
+const CATCH_UP_MS = 500;
 const SEEN_LIMIT = 400;
 const stages = new Set<PerformanceStage>();
 
@@ -175,9 +177,17 @@ export class PerformanceStage {
     this.onChange();
     const following = beats[playing.index + 1];
     if (following) {
+      const due = this.now() + Math.max(0, following.delayMs);
       playing.timer = setTimeout(() => {
+        if (this.destroyed) return;
         playing.index += 1;
-        if (!this.destroyed) this.show(key, playing);
+        // Timers slow down in a tab nobody is looking at: what is already past is not played out.
+        let late = this.now() - due;
+        while (late > CATCH_UP_MS && playing.index < beats.length - 1) {
+          playing.index += 1;
+          late -= Math.max(0, beats[playing.index]!.delayMs);
+        }
+        this.show(key, playing);
       }, Math.max(0, following.delayMs));
       return;
     }

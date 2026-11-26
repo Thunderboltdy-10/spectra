@@ -43,6 +43,7 @@ export type Hub = {
   justPaired: boolean;
   latestVersion: string | null;
   updateMessage?: string;
+  closeUpdateMessage: () => void;
   focus: HubFocus;
   /** Runs it and says how it went in the status line; false when it failed. */
   act: (request: LocalDeviceRequest) => Promise<boolean>;
@@ -51,8 +52,14 @@ export type Hub = {
   connect: () => void;
   cancelPairing: () => void;
   reconnect: () => void;
+  /** Safari on a Mac: this browser can't reach Spectra's app, whatever the person does. */
+  sealed: boolean;
+  /** Says which of the computers this Mac is, or that none is. */
+  chooseThisMac?: (id: string | null) => void;
   notify: (message: string | undefined) => void;
   removeDevice: (device: DeviceView) => void;
+  /** The OneNote picker: which notebooks sync, and which of their sections and pages. Named, it opens on that one. */
+  openNotebooks: (name?: string) => void;
 };
 
 export const HubContext = createContext<Hub | null>(null);

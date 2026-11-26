@@ -54,7 +54,7 @@ describe("reference durable acknowledgement", () => {
 
   it("retains the strict-native limitation before creating a provisional embed", async () => {
     seams.query.mockResolvedValueOnce({ blueprintKey: "document", compatibilityProfile: "strict-native" });
-    await expect(executeReferenceInsertion(input)).rejects.toThrow("Enhanced");
+    await expect(executeReferenceInsertion(input)).rejects.toThrow("can't be embedded");
     expect(seams.mutate).not.toHaveBeenCalled();
   });
 });

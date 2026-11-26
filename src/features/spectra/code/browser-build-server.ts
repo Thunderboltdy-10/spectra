@@ -7,6 +7,8 @@ import * as t from "@babel/types";
 import { build, type BuildFailure, type Loader, type Plugin } from "esbuild";
 import { posix } from "path";
 import type { CodeFile } from "./model";
+import { libraryGlobal, librariesPlugin } from "./libraries-server";
+import { librariesUsed } from "./libraries";
 
 type BrowserSourceFile = {
   id?: string;
@@ -180,6 +182,9 @@ function sourceReference(value: string) {
   return value.split(/[?#]/, 1)[0] ?? "";
 }
 
+const JAVASCRIPT = /^(?:text|application)\/(?:javascript|ecmascript)$/;
+const SCRIPT_LANGUAGES = /^text\/(?:babel|jsx|typescript|tsx)$/;
+
 function containsModuleSyntax(source: string) {
   return /(?:^|[;\n])\s*(?:import|export)\s/m.test(source);
 }
@@ -219,12 +224,13 @@ function browserModulePlugin(files: readonly BrowserSourceFile[]): Plugin {
           export const onHostChange = (listener) => bridge?.onHostChange(listener) ?? (() => {});
         `,
       }));
-      api.onResolve({ filter: /.*/, namespace: "" }, (args) => {
+      api.onResolve({ filter: /.*/ }, (args) => {
+        if (args.kind !== "entry-point") return null;
         const direct = resolveLocal(byPath, cleanPath(args.path));
         return direct ? { path: direct, namespace: "spectra-source" } : null;
       });
       api.onResolve(
-        { filter: /^(?:\.|\/)/, namespace: "spectra-source" },
+        { filter: /^(?:\.|\/[^/])/, namespace: "spectra-source" },
         (args) => {
           const reference = sourceReference(args.path);
           const candidate = args.path.startsWith("/")
@@ -241,16 +247,6 @@ function browserModulePlugin(files: readonly BrowserSourceFile[]): Plugin {
                 ],
               };
         },
-      );
-      api.onResolve(
-        { filter: /^[^./]/, namespace: "spectra-source" },
-        (args) => ({
-          errors: [
-            {
-              text: `Browser modules may import only local files or @spectra/sdk; blocked ${args.path}.`,
-            },
-          ],
-        }),
       );
       api.onLoad({ filter: /.*/, namespace: "spectra-source" }, (args) => {
         const file = byPath.get(args.path);
@@ -339,7 +335,7 @@ export async function compileBrowserArtifact(
         const type = /\btype\s*=\s*(["'])(.*?)\1/i
           .exec(attributes)?.[2]
           ?.toLowerCase();
-        const referenced = src
+        const referenced = src && !/^(?:https?:)?\/\//i.test(src)
           ? resolveLocal(
               filesByPath,
               cleanPath(
@@ -347,16 +343,25 @@ export async function compileBrowserArtifact(
               ),
             )
           : undefined;
+        // The libraries are Spectra's own: where they would come from does not matter.
+        if (type === "importmap") return "";
         const looksLikeModule =
           type === "module" ||
+          Boolean(type && SCRIPT_LANGUAGES.test(type)) ||
+          Boolean(referenced && /\.(?:tsx?|jsx)$/i.test(referenced)) ||
           Boolean(referenced && /\.mjs$/i.test(referenced)) ||
           Boolean(
             referenced &&
             containsModuleSyntax(filesByPath.get(referenced)?.source ?? ""),
           ) ||
-          (!src && containsModuleSyntax(inlineSource));
+          (!src && (!type || JAVASCRIPT.test(type)) && containsModuleSyntax(inlineSource));
         if (!looksLikeModule) return match;
-        if (src && !referenced) {
+        if (src && !referenced && /^(?:https?:)?\/\//i.test(src)) {
+          inlineIndex += 1;
+          const path = `__spectra_inline_module_${inlineIndex}.js`;
+          inlineModules.push({ path, language: "javascript", source: `import ${JSON.stringify(src)};` });
+          moduleEntries.push(path);
+        } else if (src && !referenced) {
           moduleReferenceIssues.push({
             message: `Browser module not found or unavailable: ${src}`,
             file: htmlEntry.path,
@@ -364,7 +369,7 @@ export async function compileBrowserArtifact(
         } else if (referenced) moduleEntries.push(referenced);
         else if (inlineSource.trim()) {
           inlineIndex += 1;
-          const path = `__spectra_inline_module_${inlineIndex}.js`;
+          const path = `__spectra_inline_module_${inlineIndex}.${type && SCRIPT_LANGUAGES.test(type) ? "tsx" : "js"}`;
           inlineModules.push({
             path,
             language: "javascript",
@@ -382,6 +387,14 @@ export async function compileBrowserArtifact(
     /\.(?:m?js|jsx|tsx?)$/i.test(selectedEntry.path)
   ) {
     moduleEntries = [selectedEntry.path];
+  }
+  if (preparedHtmlSource !== null) {
+    // A library a page loads with a script tag is put in that tag's place.
+    const scripts = [...preparedHtmlSource.matchAll(/<script\b[^>]*\bsrc\s*=\s*(["'])((?:https?:)?\/\/.*?)\1[^>]*>\s*<\/script\s*>/gi)];
+    for (const [tag, , src] of scripts) {
+      const script = await libraryGlobal(src!);
+      if (script) preparedHtmlSource = preparedHtmlSource.replace(tag, () => `<script data-spectra-guarded>${script.replace(/<\/script/gi, "<\\/script")}</script>`);
+    }
   }
   moduleEntries = [...new Set(moduleEntries)];
   let bundleJs = "";
@@ -410,8 +423,11 @@ export async function compileBrowserArtifact(
         outdir: "spectra-browser-build",
         legalComments: "none",
         treeShaking: true,
+        jsx: "automatic",
+        define: { "process.env.NODE_ENV": '"production"' },
+        ...(librariesUsed(moduleFiles).size ? { minifyWhitespace: true, minifySyntax: true } : {}),
         logLevel: "silent",
-        plugins: [browserModulePlugin(moduleFiles)],
+        plugins: [browserModulePlugin(moduleFiles), librariesPlugin("spectra-source")],
       });
       bundleJs =
         bundled.outputFiles.find((file) => file.path.endsWith(".js"))?.text ??
@@ -420,7 +436,8 @@ export async function compileBrowserArtifact(
         bundled.outputFiles.find((file) => file.path.endsWith(".css"))?.text ??
         "";
     } catch (error) {
-      const failure = error as Partial<BuildFailure>;
+      if (!Array.isArray((error as Partial<BuildFailure>).errors)) throw error;
+    const failure = error as Partial<BuildFailure>;
       throw new BrowserArtifactBuildError(
         Array.isArray(failure.errors)
           ? failure.errors.map(buildIssue)
@@ -434,7 +451,7 @@ export async function compileBrowserArtifact(
     const injection = `${bundleCss ? `<style>${bundleCss.replace(/<\/style/gi, "<\\/style")}</style>` : ""}<script data-spectra-guarded>${bundleJs.replace(/<\/script/gi, "<\\/script")}</script>`;
     preparedHtmlSource = preparedHtmlSource
       ? /<\/body\s*>/i.test(preparedHtmlSource)
-        ? preparedHtmlSource.replace(/<\/body\s*>/i, `${injection}</body>`)
+        ? preparedHtmlSource.replace(/<\/body\s*>/i, () => `${injection}</body>`)
         : `${preparedHtmlSource}${injection}`
       : `<!doctype html><html><head><meta charset="utf-8"></head><body><main id="spectra-root"></main>${injection}</body></html>`;
     preparedHtmlPath ??= "index.html";

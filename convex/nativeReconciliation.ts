@@ -123,6 +123,26 @@ export const head = query({
   },
 });
 
+/** How many of a room's last edits are looked through to tell which side moved something last. */
+const RECENT_EDITS = 24;
+
+/** When people and Spectra's AI last touched each part of a work, newest first. Asked only when both sides moved the same thing. */
+export const recentEdits = query({
+  args: { workId: v.id("spectraArtifacts") },
+  handler: async (ctx, { workId }) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
+    await authorizedArtifact(ctx, workId, actor.accountId);
+    const room = await ctx.db.query("collaborationRooms")
+      .withIndex("by_artifact_partition", q => q.eq("artifactId", workId).eq("partitionKey", "root")).unique();
+    if (!room) return [];
+    const updates = await ctx.db.query("collaborationUpdates")
+      .withIndex("by_room_sequence", q => q.eq("roomId", room._id)).order("desc").take(RECENT_EDITS);
+    return updates.filter(update => !update.nativeReconciliationOperationId)
+      .map(update => ({ at: update.createdAt, regionIds: update.regionIds }));
+  },
+});
+
 /** Legacy callers may record a conflict or read a real completed receipt, but
  * cannot install a projection outside the canonical Yjs/history transaction. */
 export async function recordExternalConflict(ctx: MutationCtx, args: ExternalReconciliation) {

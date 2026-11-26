@@ -1,6 +1,6 @@
 export type NativeWriteProgress =
   | { state: "queueing" }
-  | { state: "pending"; hash: string };
+  | { state: "pending"; hash: string; baseHash?: string };
 
 type NativeLocalReplica = {
   state: string;
@@ -27,5 +27,9 @@ export function nativeMaterializationStale(
   if (!materialization || materialization.state !== "pending" || !local) return false;
   if (local.state === "error" || local.state === "diverged" || local.state === "ahead")
     return true;
-  return Boolean(local.contentHash && local.contentHash !== materialization.hash);
+  // The file as it was before the write is the write not there yet.
+  return Boolean(
+    local.state !== "pending" && local.contentHash && local.contentHash !== materialization.hash &&
+    local.contentHash !== materialization.baseHash,
+  );
 }

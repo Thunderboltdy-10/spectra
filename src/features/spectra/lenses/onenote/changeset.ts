@@ -14,8 +14,9 @@
  */
 import { boundsOf, inkContent, inkScale, strokeToBoard, type InkPoints } from "../../whiteboard/ink";
 import { whiteboardNodeText, type WhiteboardNode } from "../../whiteboard/model";
-import { notesLayerId, PX_PER_PT, type OnenoteBoard, type OpenedFamily, type OpenedPage } from "./board";
+import { notesLayerId, PX_PER_PT, type NativeStroke, type OnenoteBoard, type OpenedFamily, type OpenedPage } from "./board";
 import { nativeKey, ONENOTE_SOURCE } from "./hash";
+import { isPlainInk, matchInk, type InkShape } from "./ink-identity";
 import { encodeIsf, HIMETRIC_PER_POINT } from "./isf";
 import { linesMarkdown, normalizeOutlineMath, outlineLines, pageStyles, sameWordsBeforeRunStyles, writeOutline, type PageStyles } from "./outline";
 import { blobOf, writeChangeSet, type ChangeStep, type FamilyPackage, type PageRef } from "./package";
@@ -353,28 +354,29 @@ export async function buildChangeSet(
 
     // Ink.
     const strokesNow = new Set<string>();
-    const unnamedNative = opened ? new Map(opened.strokes) : new Map();
-    for (const node of nodes) if (node.type === "drawing") for (const stroke of inkContent(node.content).strokes) if (stroke.n) unnamedNative.delete(stroke.n);
+    // Strokes written before and read back, not yet merged: the same ones,
+    // wherever either side has moved them since.
+    const unclaimed = opened ? new Map(opened.strokes) : new Map<string, NativeStroke>();
+    const unnamed: Array<InkShape & { at: string }> = [];
+    for (const node of nodes) {
+      if (node.type !== "drawing") continue;
+      const ink = inkContent(node.content);
+      for (const [index, stroke] of ink.strokes.entries()) {
+        if (stroke.n) unclaimed.delete(stroke.n);
+        else unnamed.push({ at: `${node.id} ${index}`, pageId: page.id, tool: stroke.tool, color: stroke.color.toLowerCase(), points: strokeToBoard(node, ink.box, stroke) });
+      }
+    }
+    const recognisedInk = new Map([...matchInk(unnamed, [...unclaimed.values()].map((stroke) => ({ stroke, pageId: page.id, tool: stroke.tool, color: stroke.color.toLowerCase(), points: stroke.points })),
+      (mine, distance) => distance < 2 || !isPlainInk(mine.points))].map(([mine, found]) => [mine.at, found.stroke]));
     for (const node of nodes) {
       if (node.type !== "drawing") continue;
       const ink = inkContent(node.content);
       const scale = inkScale(node, ink.box);
-      for (const packed of ink.strokes) {
+      for (const [index, packed] of ink.strokes.entries()) {
         const stroke = { ...packed, width: packed.width * scale };
         const points = strokeToBoard(node, ink.box, stroke);
-        let nativeStroke = stroke.n ? opened?.strokes.get(stroke.n) : undefined;
-        if (!stroke.n) {
-          // Written before and read back, not yet merged: the same stroke.
-          const bounds = boundsOf(points);
-          for (const [key, candidate] of unnamedNative) {
-            const other = boundsOf(candidate.points);
-            if (candidate.tool === stroke.tool && candidate.color === stroke.color && near(other.x, bounds.x, 2) && near(other.y, bounds.y, 2) && near(other.width, bounds.width, 2) && near(other.height, bounds.height, 2)) {
-              nativeStroke = candidate;
-              unnamedNative.delete(key);
-              break;
-            }
-          }
-        } else if (!nativeStroke) continue; // Erased in OneNote meanwhile.
+        const nativeStroke = stroke.n ? opened?.strokes.get(stroke.n) : recognisedInk.get(`${node.id} ${index}`);
+        if (stroke.n && !nativeStroke) continue; // Erased in OneNote meanwhile.
         if (nativeStroke) {
           strokesNow.add(nativeStroke.key);
           const before = boundsOf(nativeStroke.points), after = boundsOf(points);

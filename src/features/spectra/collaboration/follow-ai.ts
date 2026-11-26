@@ -92,6 +92,12 @@ function dispatchSurface(location: AiSurfaceLocation): void {
   void spectraBus.command("navigation.show", location);
 }
 
+/** Where the AI is now: the last place it was, never one it passed on the way. */
+function dispatchLatest(work: AiLocation | null | undefined, surface: AiSurfaceLocation | null | undefined): void {
+  if (surface && (!work || surface.updatedAt > work.updatedAt)) dispatchSurface(surface);
+  else if (work?.artifactId) dispatchOpen(work.artifactId);
+}
+
 function visibleLocation(): AiLocation | null {
   if (followedActorId) return locationsByActor.get(followedActorId) ?? null;
   return location;
@@ -222,8 +228,7 @@ export function setFollowingAi(next: boolean): void {
     const actorSurface = followedActorId
       ? (surfacesByActor.get(followedActorId) ?? null)
       : surfaceLocation;
-    if (actorLocation?.artifactId) dispatchOpen(actorLocation.artifactId);
-    if (actorSurface) dispatchSurface(actorSurface);
+    dispatchLatest(actorLocation, actorSurface);
   }
   emit();
 }
@@ -241,8 +246,7 @@ export function followAiActor(actorId: string | null): void {
   lastDispatchedSurfaceKey = null;
   const actorLocation = locationsByActor.get(normalized);
   const actorSurface = surfacesByActor.get(normalized);
-  if (actorLocation?.artifactId) dispatchOpen(actorLocation.artifactId);
-  if (actorSurface) dispatchSurface(actorSurface);
+  dispatchLatest(actorLocation, actorSurface);
   emit();
 }
 

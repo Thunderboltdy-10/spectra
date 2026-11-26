@@ -5,7 +5,7 @@ import type { SearchHit, SearchResponse } from "../backend";
 import { formatComments } from "../comments";
 import { webSourceId } from "../sources";
 import { ToolInputError, type HarnessTool } from "../types";
-import { typeName } from "./artifacts";
+import { fileWords, typeName } from "./artifacts";
 import {
   oneOf,
   optionalNumber,
@@ -28,7 +28,7 @@ export function listLibraryTool(session: HarnessSession): HarnessTool<ListArgs> 
   return {
     name: "list_library",
     description:
-      "List the user's artifacts, newest first: titles, types, ids and where each lives. Filter by a title query, a type, or a folder or workspace id. Use it to find something the user mentions before reading or editing it.",
+      "List the user's artifacts and files, newest first: titles, types, ids and where each lives. Filter by a title query, a type, or a folder or workspace id. Use it to find something the user mentions before reading or editing it.",
     parameters: {
       type: "object",
       properties: {
@@ -53,21 +53,23 @@ export function listLibraryTool(session: HarnessSession): HarnessTool<ListArgs> 
       };
     },
     execute: async (args, ctx) => {
-      const items = await session.backend.listLibrary(args, ctx.signal);
+      const listed = await session.backend.listLibrary({ ...args, limit: args.limit + 1 }, ctx.signal);
+      const items = listed.slice(0, args.limit);
       for (const item of items) if (item.artifactId && item.type) rememberTitle(session, item.artifactId, item.title, item.type);
       if (!items.length)
-        return { ok: true, content: args.query ? `Nothing in the library matches "${args.query}".` : "The library is empty here." };
+        return { ok: true, content: args.query ? `Nothing in the library matches "${args.query}".` : "The library is empty here.", ...(args.query ? { doneLabel: `Found nothing for "${args.query}"` } : {}) };
       return {
         ok: true,
         content: [
           `${plural(items.length, "item")}:`,
           ...items.map((item) =>
             item.kind === "work"
-              ? `- ${item.title} (${typeName(item.type ?? "")}, id ${item.artifactId ?? item.id}${item.location ? `, in ${item.location}` : ""}${item.onComputer ? ", kept on a computer" : ""})`
+              ? `- ${item.title} (${item.format ? `${item.format.toUpperCase()} file` : typeName(item.type ?? "")}, id ${item.artifactId ?? item.id}${item.location ? `, in ${item.location}` : ""}${item.onComputer ? ", kept on a computer" : ""})`
               : `- ${item.title} (${item.kind}, folderId ${item.id})`,
           ),
+          ...(listed.length > items.length ? [`(There are more: ${args.limit < 50 ? "ask for a larger limit, or " : ""}narrow it with a query, a type or a folder.)`] : []),
         ].join("\n"),
-        doneLabel: args.query ? `Looked for "${args.query}"` : "Looked through your library",
+        doneLabel: args.query ? `Found ${plural(items.length, "item")} for "${args.query}"` : "Looked through your library",
       };
     },
   };
@@ -155,11 +157,11 @@ export function searchTool(session: HarnessSession): HarnessTool<SearchArgs> {
         if (hit.kind === "artifact" && hit.subtype) rememberTitle(session, hit.id, hit.title, hit.subtype);
       const note = searchModeNote(response);
       if (!response.hits.length)
-        return { ok: true, content: [`No results for "${args.query}".`, note].filter(Boolean).join("\n"), doneLabel: `Searched for "${args.query}"` };
+        return { ok: true, content: [`No results for "${args.query}".`, note].filter(Boolean).join("\n"), doneLabel: `Found nothing for "${args.query}"` };
       return {
         ok: true,
         content: [`${plural(response.hits.length, "result")}, best first:`, ...response.hits.map(hitLine), note].filter(Boolean).join("\n"),
-        doneLabel: `Searched for "${args.query}"`,
+        doneLabel: `Found ${plural(response.hits.length, "result")} for "${args.query}"`,
         sources: response.hits.filter((hit) => hit.kind === "artifact").map((hit) => ({ id: hit.id, title: hit.title, workId: hit.id })),
       };
     },
@@ -205,6 +207,45 @@ export function readThreadTool(session: HarnessSession): HarnessTool<ThreadArgs>
       content: await session.backend.readThread(args, ctx.signal),
       doneLabel: args.query ? `Looked for "${args.query}" in your chats` : "Read earlier messages",
     }),
+  };
+}
+
+type AttachmentArgs = { file: string; from?: number };
+
+/** Files attached earlier in the conversation are kept once and opened again only when needed. */
+export function readAttachmentTool(session: HarnessSession): HarnessTool<AttachmentArgs> {
+  return {
+    name: "read_attachment",
+    description:
+      "Open a file the user attached earlier in this conversation (an image, PDF or document), by its file id or name. Earlier messages only note that a file was attached; open it before answering anything that depends on it, and never ask the user to attach it again. A long text continues with from.",
+    parameters: {
+      type: "object",
+      properties: {
+        file: { type: "string", description: "The file id, or its name." },
+        from: { type: "number", description: "Continue a long text from this character." },
+      },
+      required: ["file"],
+      additionalProperties: false,
+    },
+    effect: "read",
+    label: (args) => (/\.\w{2,5}$/.test(args.file) ? `Opening “${args.file}”` : "Opening your attached file"),
+    parse: (raw) => ({ file: requireString(raw, "file", 300), from: optionalNumber(raw, "from") }),
+    execute: async (args, ctx) => {
+      if (!session.backend.readAttachment) return { ok: false, content: "Attached files cannot be opened here." };
+      const read = await session.backend.readAttachment({ file: args.file }, ctx.signal);
+      if ("missing" in read)
+        return {
+          ok: false,
+          content: read.missing.length
+            ? `No attached file matches "${args.file}". Attached in this conversation: ${read.missing.map((name) => `"${name}"`).join(", ")}.`
+            : "No file was attached in this conversation.",
+        };
+      return {
+        ok: true,
+        ...fileWords(read.name, read.parts, args.from, "read_attachment"),
+        doneLabel: `Opened “${read.name}”`,
+      };
+    },
   };
 }
 
@@ -274,7 +315,7 @@ export function webSearchTool(session: HarnessSession): HarnessTool<WebArgs> {
         content: shown
           .map((result) => `[source ${result.id}] ${result.title} — ${result.url}${result.publishedAt ? ` (${result.publishedAt})` : ""}\n${result.snippet}`)
           .join("\n\n"),
-        doneLabel: `Searched the web for "${args.query}"`,
+        doneLabel: `Found ${plural(shown.length, "page")} on the web for "${args.query}"`,
         sources: shown.map((result) => ({ id: result.id, title: result.title, url: result.url })),
       };
     },
@@ -282,6 +323,19 @@ export function webSearchTool(session: HarnessSession): HarnessTool<WebArgs> {
 }
 
 type CalendarArgs = { from: string; to: string; title?: string };
+
+/** " for *Biology test*", " for 5 Oct", " from 5 Oct to 9 Oct". */
+function calendarSpan(args: CalendarArgs) {
+  if (args.title) return ` for *${args.title.slice(0, 80)}*`;
+  const day = (value: string) => {
+    const at = /^\d{4}-\d{2}-\d{2}/.exec(value) ? Date.parse(`${value.slice(0, 10)}T12:00:00Z`) : Number.NaN;
+    return Number.isNaN(at) ? null : new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  };
+  const from = day(args.from);
+  const to = day(args.to);
+  if (!from || !to) return "";
+  return from === to ? ` for ${from}` : ` from ${from} to ${to}`;
+}
 
 function zonedTime(value: string, timeZone: string, field: string, endOfDay: boolean) {
   const local = /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T${endOfDay ? "23:59" : "00:00"}` : value;
@@ -310,7 +364,7 @@ export function readCalendarTool(session: HarnessSession): HarnessTool<CalendarA
       additionalProperties: false,
     },
     effect: "read",
-    label: () => "Checking your calendar",
+    label: (args) => `Checking your calendar${calendarSpan(args)}`,
     parse: (raw) => ({ from: requireString(raw, "from", 40), to: requireString(raw, "to", 40), title: optionalString(raw, "title", 200) }),
     execute: async (args, ctx) => {
       const from = zonedTime(args.from, session.backend.timeZone, "from", false);
@@ -319,7 +373,7 @@ export function readCalendarTool(session: HarnessSession): HarnessTool<CalendarA
       return {
         ok: true,
         content: await session.backend.readCalendar({ from, to, title: args.title }, ctx.signal),
-        doneLabel: "Checked your calendar",
+        doneLabel: `Checked your calendar${calendarSpan(args)}`,
       };
     },
   };
@@ -375,13 +429,13 @@ export function readSyllabusTool(session: HarnessSession): HarnessTool<SyllabusA
   return {
     name: "read_syllabus",
     description:
-      "Read an IB course: Spectra's compact summary and the official IB guide's own text (syllabus with every sub-topic, assessment, papers, marking criteria and command terms). No subject lists the courses. Subject and level give the summary and the guide's sections. section reads the guide: a code (\"A.2\", \"C1.3\", \"SL 2.6\"; several as \"A.1, A.2\"), a heading (\"Paper 1\", \"Internal assessment criteria\", \"Command terms\") or words to search for; separate several with \";\". section \"all\" gives the whole summary. Supply examYear to check the student's examination cohort. Use before course-aligned study, revision or practice.",
+      "Read an IB course: Spectra's compact summary and the official IB guide's own text (syllabus with every sub-topic, papers, internal assessment, marking criteria and command terms). The core is here too: \"TOK\" (exhibition, essay, how each is marked), \"Extended essay\" (guidance for each subject, structure, reflection, criteria) and \"CAS\". No subject lists the courses. Subject and level give the summary and the guide's sections. section reads the guide: a code (\"A.2\", \"C1.3\", \"SL 2.6\"; several as \"A.1, A.2\"), \"IA\" (everything the IA asks for, with its criteria), \"criteria\", a heading (\"Paper 1\", \"Command terms\"; for the extended essay a subject, \"Physics\") or words to search for; separate several with \";\". section \"all\" gives the whole summary. Supply examYear to check the student's examination cohort. Read it when the answer depends on what the course includes (a study plan, exam coverage, practice marked to the criteria) and before helping with an IA, TOK or extended essay (what it asks for, its limits, how it is marked), not for explaining a topic you already know. Ask for every section you need in one call; what you have read stays in the conversation, so never read it again.",
     parameters: {
       type: "object",
       properties: {
-        subject: { type: "string", description: "The subject or class name, e.g. \"Physics HL\"." },
+        subject: { type: "string", description: "The subject or class name, e.g. \"Physics HL\", \"TOK\", \"Extended essay\"." },
         level: { type: "string", enum: ["SL", "HL"] },
-        section: { type: "string", description: "A code, a heading or words, e.g. \"A.1\", \"Paper 2\", \"command terms\"." },
+        section: { type: "string", description: "A code, a heading or words, e.g. \"A.1\", \"IA\", \"Paper 2\", \"command terms\"." },
         examYear: { type: "integer", minimum: 2021, maximum: 2099, description: "Student's examination year, not the current school year." },
       },
       additionalProperties: false,
@@ -391,17 +445,60 @@ export function readSyllabusTool(session: HarnessSession): HarnessTool<SyllabusA
     carry: true,
     label: (args) => (args.subject ? `Reading the ${args.subject} syllabus${args.section ? `: ${args.section}` : ""}` : "Checking the syllabi"),
     parse: (raw) => ({
-      subject: optionalString(raw, "subject", 200),
+      ...courseAsked(optionalString(raw, "subject", 200), optionalString(raw, "section", 200)),
       level: raw.level === undefined || raw.level === null || raw.level === "" ? undefined : oneOf(raw, "level", ["SL", "HL"] as const),
-      section: optionalString(raw, "section", 200),
       examYear: typeof raw.examYear === "number" && Number.isInteger(raw.examYear) && raw.examYear >= 2021 && raw.examYear <= 2099 ? raw.examYear : undefined,
     }),
     execute: async (args, ctx) => ({
       ok: true,
-      content: await readCourse(session, args, ctx.signal),
+      content: await readCourseOnce(session, args, ctx.signal),
       doneLabel: args.subject ? `Read the ${args.subject} syllabus${args.section ? `: ${args.section}` : ""}` : "Checked the syllabi",
     }),
   };
+}
+
+/** "Physics EE" is the extended essay's guidance for physics, and "Physics IA" is that course's IA. */
+export function courseAsked(subject: string | undefined, section: string | undefined) {
+  const essay = /\b(?:ee|extended essay)\b/i;
+  if (subject && essay.test(subject)) {
+    const about = subject.replace(essay, " ").replace(/\b(?:in|for|the|guide|sl|hl)\b/gi, " ").replace(/\b20\d\d\b/g, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    return { subject: "Extended essay", section: section ?? (about || undefined) };
+  }
+  if (subject && !section && /\b(?:ia|internal assessment)\b/i.test(subject)) return { subject, section: "IA" };
+  return { subject, section };
+}
+
+/** Reading past this many parts of one course is browsing: the next result says so. */
+const COURSE_READS = 3;
+
+/**
+ * A part of a course is given once. Asked for again, alone or among others, it
+ * points at the conversation; asked a third time, it has left the context and is
+ * read again.
+ */
+async function readCourseOnce(session: HarnessSession, args: SyllabusArgs, signal: AbortSignal) {
+  const entry = args.subject ? findSyllabus(args.subject, args.examYear ?? examYearIn(args.subject)) : null;
+  if (!entry) return readCourse(session, args, signal);
+  const level = args.level ?? syllabusForClass(args.subject!)?.level ?? levelIn(args.subject!) ?? "";
+  const part = (section: string) => `${level}|${section.toLowerCase().replace(/\s+/g, " ").trim()}`;
+  const wanted = args.section ? args.section.split(/[;,]/).map((section) => section.trim()).filter(Boolean) : [""];
+  const course = session.courses.get(entry.id) ?? { given: new Map<string, number>(), reads: 0 };
+  session.courses.set(entry.id, course);
+  const missing = wanted.filter((section) => course.given.get(part(section)) !== 1);
+  // Pointed at once, then given again the next time.
+  for (const section of wanted) course.given.set(part(section), missing.includes(section) ? 1 : 2);
+  if (!missing.length)
+    return `You already have ${args.section ? `"${args.section}"` : "the overview"} of this course above in this conversation, unchanged. Answer from it.`;
+  course.reads += 1;
+  const partial = missing.length < wanted.length;
+  const content = await readCourse(session, partial ? { ...args, section: missing.join("; ") } : args, signal);
+  return [
+    content,
+    partial ? "The other sections you asked for are above in this conversation." : "",
+    course.reads >= COURSE_READS ? "You now have a good part of this course. Write from what you have read unless one specific part is still missing." : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 const LEVEL_NOTE = {

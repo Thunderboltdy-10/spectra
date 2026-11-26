@@ -176,7 +176,7 @@ export function ShareInvite({
             placeholder="Add a note, if it helps"
           />
           <SelectField layer="modal" ariaLabel="What they can do" value={level} onChange={(next) => setLevel(next as ShareLevel)} options={SHARE_LEVEL_OPTIONS} size="md" triggerClassName="share-quiet-select w-[112px]" />
-          <Button variant="primary" size="md" disabled={sending} onClick={() => void send()}>
+          <Button variant="primary" size="md" disabled={sending} onClick={() => send()}>
             {sending ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
             {chosen.length === 1 ? "Send invite" : `Send ${chosen.length} invites`}
           </Button>

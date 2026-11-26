@@ -3,8 +3,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 /*
- * On a phone the island rests out of the way: a faint lip at the bottom edge
- * that a swipe up (or a tap) raises. A page showing the island off — Setup's
+ * On a phone the island rests as Spectra's icon at the bottom of the screen,
+ * which a press opens. A page showing the island off — Setup's
  * island step — keeps it up while it is on screen.
  */
 const PHONE = "(max-width: 639px)";

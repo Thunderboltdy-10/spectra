@@ -83,12 +83,12 @@ export function ViewportReferencePicker() {
             typeof value.message === "string",
         );
       if (dispatched.listeners === 0) {
-        setSelectionError("Reference insertion is not available on this artifact.");
+        setSelectionError("Artifacts cannot be embedded here.");
         return;
       }
       if (outcome?.status !== "completed") {
         setSelectionError(
-          outcome?.message ?? "The reference was not inserted. Try again.",
+          outcome?.message ?? "Nothing was embedded. Try again.",
         );
         return;
       }
@@ -97,7 +97,7 @@ export function ViewportReferencePicker() {
       setSelectionError(
         error instanceof Error
           ? error.message
-          : "The reference was not inserted. Try again.",
+          : "Nothing was embedded. Try again.",
       );
     }
   }

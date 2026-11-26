@@ -99,8 +99,8 @@ export function decideAiAuthority(input: AiAuthorityInput): AiAuthorityResult {
         reason: "A real local-file effect requires explicit approval.",
         consequence:
           count === 0
-            ? "No files on this PC would change."
-            : `This will affect ${fileLabel} on this PC.`,
+            ? "No files on this computer would change."
+            : `This will affect ${fileLabel} on this computer.`,
       };
     case "managebac_sync":
       return {

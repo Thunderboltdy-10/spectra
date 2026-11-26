@@ -68,9 +68,7 @@ describe("layering contract", () => {
 
   it("mutes the island while a modal dialog or version history overlay is open", () => {
     const appCss = readFileSync(APP_CSS_PATH, "utf8");
-    expect(appCss).toMatch(/body:has\(\[role="dialog"\]\[aria-modal="true"\]\) \[data-island-root\],/);
-    expect(appCss).toMatch(/body:has\(\[role="dialog"\]\[aria-modal="true"\]\) \[data-island-root\] \*/);
-    expect(appCss).toMatch(/body:has\(\.version-stage\) \[data-island-root\]/);
+    expect(appCss).toContain(`[data-island-root]:is([data-marks~="inert"], [data-marks~="hidden"])`);
     expect(appCss).not.toContain("spectra-workbench-live-stack");
     const adminDialog = readFileSync(
       join(process.cwd(), "src/features/spectra/administration/shared.tsx"),

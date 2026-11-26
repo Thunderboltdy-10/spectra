@@ -235,7 +235,7 @@ describe("Spectra embed placementOperationId idempotency", () => {
     ).toHaveLength(1);
   });
 
-  it("inserts a fresh row after provisional purge/expiry hard-deletes the prior placement", async () => {
+  it("keeps a placement no saved version confirmed, so it cannot vanish from its page", async () => {
     const t = setupTest();
     const fixture = await seedPlacementFixture(t);
     const asOwner = t.withIdentity(identity);
@@ -256,12 +256,9 @@ describe("Spectra embed placementOperationId idempotency", () => {
         embedId: first.embedId,
         placementOperationId,
       }),
-    ).resolves.toMatchObject({ expired: true });
-    expect(await t.run((ctx) => ctx.db.get(first.embedId))).toBeNull();
-
+    ).resolves.toMatchObject({ expired: false });
     const second = await asOwner.mutation(api.artifactEmbeds.create, args);
-    expect(second.embedId).not.toBe(first.embedId);
-    expect("idempotent" in second ? second.idempotent : false).toBeFalsy();
+    expect(second.embedId).toBe(first.embedId);
     const rows = await rowsForOp(
       t,
       String(fixture.containerArtifactId),

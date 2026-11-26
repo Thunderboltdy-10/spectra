@@ -49,9 +49,9 @@ const ISLAND_CLEARANCE_VAR = "--spectra-composer-safe-area";
 export function clearOfIsland(layer: SpectraLayer, padding: number) {
   if (typeof document === "undefined") return padding;
   if (LAYERS.indexOf(layer) >= LAYERS.indexOf("composer-dock")) return padding;
-  const island = Number.parseFloat(
-    getComputedStyle(document.documentElement).getPropertyValue(ISLAND_CLEARANCE_VAR),
-  );
+  // Read from the root's own style, where it is published: asking for the
+  // computed one makes the browser work out the whole page's styles first.
+  const island = Number.parseFloat(document.documentElement.style.getPropertyValue(ISLAND_CLEARANCE_VAR));
   return Number.isFinite(island) && island > padding
     ? { top: padding, right: padding, left: padding, bottom: island }
     : padding;

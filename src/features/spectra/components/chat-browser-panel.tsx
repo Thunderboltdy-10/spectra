@@ -1,5 +1,6 @@
 "use client";
 
+import { IslandMark, useStudioPanelHost } from "@/components/ui/island-marks";
 import { SearchField } from "@/components/ui/search-field";
 import { buttonVariants } from "@/components/ui/button";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -78,6 +79,7 @@ export function ChatBrowserPanel({
   const [preview, setPreview] = useState<{ id: string; text: string } | null>(null);
   const [isMobile, setIsMobile] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
+  useStudioPanelHost(panelRef, !isMobile);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
@@ -244,6 +246,7 @@ export function ChatBrowserPanel({
         className={`${isMobile ? "fixed inset-0 z-modal w-full" : overlay ? "absolute inset-y-0 right-0 z-panel" : "relative z-chrome h-full shrink-0"} flex min-w-0 flex-col overflow-hidden border-[var(--border-default)] bg-[var(--bg-primary)] shadow-hover ${isMobile ? "border-t" : "border-l"}`}
         style={isMobile ? undefined : { width: `min(${width ?? 440}px, calc(100vw - 24px))` }}
       >
+      {isMobile ? <IslandMark kind="inert" /> : null}
       {onWidthChange && !isMobile ? <button type="button" aria-label="Resize threads" title="Resize" className="absolute inset-y-0 left-0 z-chrome w-2 -translate-x-1/2 cursor-ew-resize bg-transparent transition-colors hover:bg-[color-mix(in_oklab,var(--brand-primary)_24%,transparent)]" onPointerDown={(event) => { event.preventDefault(); setResizing(true); }} /> : null}
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-4">
         <span className="grid size-8 place-items-center rounded-control bg-[color-mix(in_oklab,var(--brand-primary)_10%,var(--bg-elevated))] text-[var(--brand-primary)]"><MessagesSquare className="size-4" /></span>

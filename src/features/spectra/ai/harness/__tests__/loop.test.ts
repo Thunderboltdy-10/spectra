@@ -634,6 +634,46 @@ describe("runHarnessLoop", () => {
     });
     expect(resumed.status).toBe("completed");
     expect(resumed.state.text).toContain("Chosen: Biology");
+    // The answer stays tied to its question, in the model's words and in the saved reply.
+    expect(resumed.state.text).toContain('answers your question "Which subject?"');
+    expect(resumed.state.answers).toEqual([{ toolCallId: "q", kind: "question", question: "Which subject?", label: "Biology", textAt: 0 }]);
+  });
+
+  it("says when an answer came days after its question", async () => {
+    const ask = tool({
+      name: "ask_user",
+      execute: async () => ({ ok: true, content: "", pause: { kind: "question", question: "Which one?" } }),
+    });
+    const model = scripted([
+      { text: "", toolCalls: [call("q", "ask_user", {})] },
+      (messages) => ({ text: String((messages.at(-1) as { content: string }).content), toolCalls: [] }),
+    ]);
+    const paused = await runHarnessLoop(emptyLoopState([user("go")]), deps({ callModel: model.caller, tools: [ask], now: () => 1_000 }));
+    if (paused.status !== "paused") throw new Error("expected a pause");
+    const resumed = await runHarnessLoop(
+      paused.state,
+      deps({ callModel: model.caller, tools: [ask], now: () => 1_000 + 3 * 86_400_000 }),
+      { kind: "question", text: "The second" },
+    );
+    expect(resumed.state.text).toContain("The user answered: The second");
+    expect(resumed.state.text).toContain("3 days after you asked");
+  });
+
+  it("shows the model the files a tool opened after the turn's results", async () => {
+    const open = tool({
+      name: "open_file",
+      execute: async () => ({ ok: true, content: "Shown below.", parts: [{ type: "image", mimeType: "image/png", dataUrl: "data:image/png;base64,AA" } as never] }),
+    });
+    let seen: unknown;
+    const model = scripted([
+      { text: "", toolCalls: [call("o", "open_file", {})] },
+      (messages) => {
+        seen = messages.slice(-2);
+        return { text: "A graph.", toolCalls: [] };
+      },
+    ]);
+    await runHarnessLoop(emptyLoopState([user("what does it show?")]), deps({ callModel: model.caller, tools: [open] }));
+    expect(seen).toMatchObject([{ role: "tool" }, { role: "user", content: [{ type: "text" }, { type: "image" }] }]);
   });
 
   it("compacts before a turn when the compactor says so", async () => {

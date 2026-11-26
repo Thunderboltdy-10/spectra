@@ -69,7 +69,7 @@ export function insertOperationReference(type: string, content: unknown, referen
     const board = normalizeWhiteboardContent(content);
     const pageId = board.viewport.pageId;
     const layer = board.layers.find((candidate) => candidate.pageId === pageId && candidate.visible && !candidate.locked);
-    if (!layer) throw new Error("Unlock a visible board layer before adding a live reference.");
+    if (!layer) throw new Error("Unlock a visible board layer before embedding another artifact.");
     const pageNodes = board.nodes.filter((node) => node.pageId === pageId);
     const x = pageNodes.length ? Math.max(...pageNodes.map((node) => node.x + node.width)) + 24 : board.viewport.x;
     const y = pageNodes.length ? Math.min(...pageNodes.map((node) => node.y)) : board.viewport.y;
@@ -144,7 +144,7 @@ export function insertOperationReference(type: string, content: unknown, referen
     const slides = host.slides.map((candidate) => candidate.id === targetSlide.id ? updatedSlide : candidate);
     return { ...host, slides };
   }
-  throw new Error("Live references can be inserted into documents, whiteboards, and presentations. Use one of those as the host.");
+  throw new Error("Artifacts can be embedded in documents, whiteboards, and presentations. Use one of those as the host.");
 }
 
 function withoutReference(node: DocumentJsonNode, embedId: string): { node: DocumentJsonNode; removed: number } {

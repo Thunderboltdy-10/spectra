@@ -286,7 +286,8 @@ describe("first visible output for hello", () => {
     const measured = await scheduledFirstOutputMs({ mode: "resume", prompt: "hello", surface: "chat", threadId: "thread-1", timeZone: "Europe/Madrid" });
     console.info("[latency] scheduled resume, known session", JSON.stringify({ firstText: measured.firstText, modelAt: measured.modelAt, calls: measured.calls }));
     expect(measured.calls.some((entry) => entry.name === "clerk:getSessionList")).toBe(false);
-    expect(measured.firstText).toBeLessThanOrEqual(1_150);
+    // One read more than a resume with its saved state: without it, the thread's own words stand in.
+    expect(measured.firstText).toBeLessThanOrEqual(1_150 + DEFAULT_QUERY_MS);
   });
 
   it("scheduled admission (request until the worker is scheduled)", async () => {

@@ -4,9 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# The development app (bridge-core/src/edition.rs). Never part of a release.
+dev-app = ["spectra-bridge-core/dev-app"]
+
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+base64.workspace = true
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect"] }
 hex.workspace = true
 reqwest.workspace = true
 uuid.workspace = true
@@ -23,6 +30,11 @@ serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_TaskScheduler", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+trash.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

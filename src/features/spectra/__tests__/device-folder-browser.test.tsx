@@ -32,10 +32,10 @@ afterEach(cleanup);
 
 describe("files in a folder on a computer", () => {
   it("lists folders first, opens an artifact, and opens a folder into the path", () => {
-    render(<DeviceFolderBrowser rootNodeId="root" name="School" onClose={vi.fn()} />);
+    render(<DeviceFolderBrowser rootNodeId="root" name="School" />);
     const names = screen.getAllByRole("checkbox", { name: /^Select / }).map((box) => box.getAttribute("aria-label")).filter(Boolean);
     expect(names).toEqual(["Select Labs", "Select Essay.docx", "Select Notes.txt", "Select Data.xlsx"]);
-    expect(screen.getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/library?artifactId=art-1");
+    expect(screen.getByRole("link", { name: "Essay.docx" }).getAttribute("href")).toBe("/library?artifactId=art-1");
     fireEvent.click(screen.getByRole("button", { name: "Labs" }));
     expect(screen.getByText("Lab 1.docx")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "School" }));
@@ -43,8 +43,8 @@ describe("files in a folder on a computer", () => {
   });
 
   it("picks with shift for a range, sends the picks, and adds nothing until something is picked", () => {
-    render(<DeviceFolderBrowser rootNodeId="root" name="School" onClose={vi.fn()} />);
-    expect((screen.getByRole("button", { name: "Add to…" }) as HTMLButtonElement).disabled).toBe(true);
+    render(<DeviceFolderBrowser rootNodeId="root" name="School" />);
+    expect(screen.queryByRole("button", { name: /Put in a workspace/ })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Essay.docx" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select Data.xlsx" }), { shiftKey: true });
     expect(screen.getByText("3 selected")).toBeTruthy();
@@ -53,13 +53,13 @@ describe("files in a folder on a computer", () => {
       ["root"],
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-    expect(screen.getByText("Select files to add them to a workspace or folder.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Put in a workspace/ })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select everything here" }));
     expect(screen.getByText("4 selected")).toBeTruthy();
   });
 
   it("says when a folder is still empty", () => {
-    render(<DeviceFolderBrowser rootNodeId="empty" name="New" onClose={vi.fn()} />);
+    render(<DeviceFolderBrowser rootNodeId="empty" name="New" />);
     expect(screen.getByText("Nothing here yet. Files appear as they sync.")).toBeTruthy();
   });
 });

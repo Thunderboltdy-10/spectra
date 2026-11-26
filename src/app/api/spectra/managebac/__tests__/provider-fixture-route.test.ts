@@ -523,7 +523,12 @@ describe("ManageBac route provider fixture", () => {
     const essay = current.tasks.find((task) => task.title === "Sequences essay");
     expect(essay).toBeDefined();
     const detail = await t.withIdentity(identity).query(api.school.task, { recordId: essay!.recordId as never });
-    expect(detail?.grade).toMatchObject({ score: 18, maxScore: 24, label: "6", feedback: "Clear argument; cite the sources." });
+    expect(detail?.grade).toMatchObject({
+      score: 18, maxScore: 24, feedback: "<p>Clear argument; cite the sources.</p>",
+      criteria: [{ name: "Criterion A: Knowledge", score: "6" }, { name: "B: Analysing", score: "N/A" }],
+    });
+    expect(detail?.handedIn).toBe("on_time");
+    expect(detail?.submissionsShared).toBe(true);
     expect(detail?.submission?.files).toEqual([
       expect.objectContaining({ providerFileId: "8801", filename: "sequences-essay.txt", state: "listed" }),
     ]);

@@ -127,11 +127,29 @@ export function resolveEffectivePolicy(
     const { scopeKind, scopeId, ...values } = policy;
     return { ...values, source: { kind: scopeKind, id: scopeId } };
   }
+  // With nothing chosen, files are normal files: an edit on either side reaches the other.
   return {
-    ...POLICY_PRESETS.spectra,
-    discovery: "auto",
+    ...POLICY_PRESETS.both,
     source: { kind: "default", id: "account" },
   };
+}
+
+/** A choice never to write to files on the computer is recorded under this key. */
+export const NEVER_WRITES_KEY = "devices:native-writes:never:";
+
+/**
+ * A stored policy that only says "nothing chosen" the way it used to be said.
+ * Choosing which files come in, or what to skip, used to copy the old default
+ * (edits stay in Spectra) into the account's policy with it, so a person who
+ * never asked for that stopped having their files saved. Only "Never" asks for it.
+ */
+export function isUnchosenWriteback(policy: Pick<ScopedSyncPolicy, "scopeKind" | "preset" | "contentDirection" | "protectedOriginal">) {
+  return (
+    policy.scopeKind !== "item" &&
+    policy.preset === "spectra" &&
+    policy.contentDirection === "manual" &&
+    !policy.protectedOriginal
+  );
 }
 
 function globToRegExp(glob: string) {

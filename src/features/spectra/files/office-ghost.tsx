@@ -1,5 +1,14 @@
+import { SlowNote } from "@/components/ui/slow-note";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { OfficeViewKind } from "./file-kind";
+
+const READING: Record<OfficeViewKind | "notebook" | "file", string> = {
+  document: "Reading the Word file",
+  sheet: "Reading the Excel file",
+  slides: "Reading the PowerPoint file",
+  notebook: "Reading the OneNote page",
+  file: "Getting the file",
+};
 
 /** The ghost of what is coming, at the real content's places (LIFE.md, "Load"). */
 export function OfficeGhost({ kind, filename, note }: { kind: OfficeViewKind | "notebook" | "file"; filename: string; note?: string }) {
@@ -17,7 +26,6 @@ export function OfficeGhost({ kind, filename, note }: { kind: OfficeViewKind | "
             <svg className="file-viewer-ghost-ink" viewBox="0 0 220 60" aria-hidden="true">
               <path d="M6 40c18-26 34-30 42-10s22 22 36 0 30-24 40-4 26 18 44 2 26-12 46-6" />
             </svg>
-            {note ? <span className="file-viewer-ghost-note">{note}</span> : null}
           </span>
         </>
       ) : kind === "slides" ? (
@@ -39,6 +47,8 @@ export function OfficeGhost({ kind, filename, note }: { kind: OfficeViewKind | "
       ) : (
         <Skeleton className="h-full w-full" />
       )}
+      {/* OneNote's own words come at once: only it can give the page. The rest speak up only when slow. */}
+      <SlowNote note={note ?? READING[kind]} now={Boolean(note)} />
     </div>
   );
 }

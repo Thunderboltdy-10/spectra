@@ -7,6 +7,7 @@ import { createCollaborationGatewayBridgeClient } from "./collaboration-gateway-
 import { initializeNativeArtifactDocument, nativeArtifactProjection, nativeChangedRegionIds, isNativeArtifactDocument, NATIVE_PROJECTION_REGION } from "./collaboration-native-projection.mjs";
 import { isRebaseablePersistenceFailure, samePersistenceBatch } from "./collaboration-persist.mjs";
 import { planMergedUpdatePersist } from "./collaboration-durable-capacity.mjs";
+import { editClashes } from "../shared/edit-clashes.mjs";
 import { MAX_DURABLE_UPDATE_BYTES } from "./collaboration-update-envelope.mjs";
 
 const projection = doc => JSON.stringify(nativeArtifactProjection(doc, 4));
@@ -36,14 +37,14 @@ it("commits a disjoint group without erasing a later native-conflicting draft", 
     return { ...prepared, result: { sequence, duplicate: false } };
   });
   const sent = vi.fn();
-  const deps = { Y, createHash, samePersistenceBatch, planMergedUpdatePersist, MAX_DURABLE_UPDATE_BYTES,
+  const deps = { Y, createHash, samePersistenceBatch, planMergedUpdatePersist, MAX_DURABLE_UPDATE_BYTES, editClashes, nativeArtifactProjection,
     canonicalRoom: () => room, nativeChangedRegionIds, nativeOverlap, isNativeArtifactDocument, NATIVE_PROJECTION_REGION,
     prepareCanonicalAppend, artifactProjection: projection, mergeCanonicalIntoLive, appendWithRetry: appended,
     documentPersistenceQueues: new WeakMap(), unappliedDocumentMessages: new WeakSet(), documentDurableAnchors: new WeakMap(), openDocuments: new Map(), sendGatewayState: sent,
     documentFrontierHash: durableFrontierHash, documentStateVectorHash: stateVectorHash,
     checkpointScheduler: () => ({ note: vi.fn() }) };
   const source = readFileSync("scripts/collaboration-gateway.mjs", "utf8");
-  const code = source.slice(source.indexOf("async function persistAcceptedMessages("), source.indexOf("function schedulePersistence("));
+  const code = source.slice(source.indexOf("function groupClashes("), source.indexOf("function schedulePersistence("));
   const persist = new Function(...Object.keys(deps), `${code}; return persistAcceptedMessages;`)(...Object.values(deps));
   const context = { artifactId: "a", partitionKey: "root", schemaVersion: 4, actorKind: "human", policyVersion: 0, roomId: "room" };
   live.broadcastStateless = vi.fn();

@@ -16,6 +16,9 @@ export type LiveStep = {
   createdAt: number;
   /** How much of the reply was written when this began: where it sits among the words. */
   textAt?: number;
+  /** Lines a write added and removed. */
+  added?: number;
+  removed?: number;
 };
 
 export type LiveWidget = { id: string; title: string; html: string };
@@ -29,8 +32,8 @@ export type HarnessAnswerValue =
   | { kind: "approval"; allowed: boolean; alwaysAllow?: boolean }
   | { kind: "question"; choiceKey?: string; text?: string };
 
-/** An answered question or approval, kept as one line. */
-export type AnsweredInput = { toolCallId: string; kind: HarnessInputView["kind"]; question: string; label: string };
+/** An answered question or approval, and where in the reply it was asked. */
+export type AnsweredInput = { toolCallId: string; kind: HarnessInputView["kind"]; question: string; label: string; textAt?: number; createdAt?: number };
 
 export type HarnessExchangeFields = {
   steps: LiveStep[];
@@ -49,15 +52,15 @@ export type HarnessExchangeFields = {
 const writtenSoFar = (exchange: HarnessExchangeFields & { content?: unknown }) =>
   typeof exchange.content === "string" ? exchange.content.length : (exchange.written ?? 0);
 
-export type ReplyBlock<T> = { kind: "work"; steps: T[] } | { kind: "text"; text: string };
+export type ReplyBlock<T> = { kind: "work"; steps: T[] } | { kind: "text"; text: string } | { kind: "answers"; answers: AnsweredInput[] };
 
 /**
  * A reply in the order it happened: the work before the first words, then words,
  * then whatever was done after them, and so on. Always starts with a work block,
  * which is where the run's time is shown, even when nothing was done before writing.
  */
-export function replyBlocks<T extends { textAt?: number }>(content: string, steps: readonly T[]): ReplyBlock<T>[] {
-  const positionOf = (step: T) => {
+export function replyBlocks<T extends { textAt?: number; createdAt?: number }>(content: string, steps: readonly T[], answers: readonly AnsweredInput[] = []): ReplyBlock<T>[] {
+  const positionOf = (step: { textAt?: number }) => {
     const at = Math.min(step.textAt ?? 0, content.length);
     // A turn's words end where the next turn's blank line starts. Anything else
     // (a saved reply that was tidied up) moves to the paragraph's end, never mid-sentence.
@@ -65,18 +68,35 @@ export function replyBlocks<T extends { textAt?: number }>(content: string, step
     const next = content.indexOf("\n\n", at);
     return next < 0 ? content.length : next;
   };
-  const stops = [...new Set(steps.map(positionOf))].sort((a, b) => a - b);
-  const blocks: ReplyBlock<T>[] = [{ kind: "work", steps: steps.filter((step) => positionOf(step) === 0) }];
+  const stops = [...new Set([...steps, ...answers].map(positionOf))].sort((a, b) => a - b);
+  const blocks: ReplyBlock<T>[] = [{ kind: "work", steps: [] }];
+  // What was done at one point of the reply, with each answer where it came.
+  const addWork = (stop: number) => {
+    const asked = answers.filter((answer) => positionOf(answer) === stop).sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+    let work = steps.filter((step) => positionOf(step) === stop);
+    const push = (done: T[]) => {
+      const last = blocks[blocks.length - 1]!;
+      if (last.kind === "work") last.steps.push(...done);
+      else if (done.length) blocks.push({ kind: "work", steps: done });
+    };
+    for (const answer of asked) {
+      const before = work.filter((step) => answer.createdAt === undefined || (step.createdAt ?? 0) <= answer.createdAt);
+      push(before);
+      work = work.filter((step) => !before.includes(step));
+      const last = blocks[blocks.length - 1]!;
+      if (last.kind === "answers") last.answers.push(answer);
+      else blocks.push({ kind: "answers", answers: [answer] });
+    }
+    push(work);
+  };
+  addWork(0);
   let from = 0;
   for (const stop of stops) {
     if (stop === 0) continue;
     const text = content.slice(from, stop).trim();
     if (text) blocks.push({ kind: "text", text });
     from = stop;
-    const work = steps.filter((step) => positionOf(step) === stop);
-    const last = blocks[blocks.length - 1]!;
-    if (last.kind === "work") last.steps.push(...work);
-    else blocks.push({ kind: "work", steps: work });
+    addWork(stop);
   }
   const rest = content.slice(from).trim();
   if (rest) blocks.push({ kind: "text", text: rest });
@@ -133,9 +153,14 @@ export function applyHarnessEvent<T extends HarnessExchangeFields>(exchange: T, 
   switch (event.type) {
     case "step": {
       const known = exchange.steps.some((step) => step.id === event.id);
+      const extra = {
+        ...(event.detail ? { summary: event.detail } : {}),
+        ...(event.added ? { added: event.added } : {}),
+        ...(event.removed ? { removed: event.removed } : {}),
+      };
       const steps = known
-        ? exchange.steps.map((step) => (step.id === event.id ? { ...step, title: event.label, status: event.status, ...(event.detail ? { summary: event.detail } : {}) } : step))
-        : [...settleThinking(exchange.steps), { id: event.id, title: event.label, status: event.status, createdAt: now, textAt: writtenSoFar(exchange), ...(event.detail ? { summary: event.detail } : {}) }];
+        ? exchange.steps.map((step) => (step.id === event.id ? { ...step, title: event.label, status: event.status, ...extra } : step))
+        : [...settleThinking(exchange.steps), { id: event.id, title: event.label, status: event.status, createdAt: now, textAt: writtenSoFar(exchange), ...extra }];
       return { ...exchange, steps: steps.slice(-MAX_STEPS) };
     }
     case "reasoning_delta": {
@@ -189,7 +214,7 @@ export function applyHarnessEvent<T extends HarnessExchangeFields>(exchange: T, 
         input: open ? undefined : exchange.input,
         answers: [
           ...(exchange.answers ?? []),
-          { toolCallId: event.toolCallId, kind: open?.kind ?? "question", question: open?.question ?? "", label: event.label },
+          { toolCallId: event.toolCallId, kind: open?.kind ?? "question", question: open?.question ?? "", label: event.label, textAt: writtenSoFar(exchange), createdAt: now },
         ],
       };
     }

@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toast";
 import { treeFailureMessage, useTreeActions, useTreeContainers, type TreeNode } from "../organization/tree-client";
 
@@ -82,9 +82,15 @@ export function PlaceInMenu({
   skip,
   emptyHint,
   onPlaced,
+  opened,
+  onOpened,
 }: {
   items: readonly Placeable[];
+  /** What opens it; with `opened`, what it opens beside. */
   children: ReactNode;
+  /** Opened from elsewhere, such as an item in another menu. */
+  opened?: boolean;
+  onOpened?: (open: boolean) => void;
   align?: "start" | "end";
   /** Places that make no sense for these items, such as a folder itself. */
   skip?: ReadonlySet<string>;
@@ -92,7 +98,9 @@ export function PlaceInMenu({
   emptyHint?: string;
   onPlaced?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [own, setOwn] = useState(false);
+  const open = opened ?? own;
+  const setOpen = onOpened ?? setOwn;
   const { createReference } = useTreeActions();
   const place = async (target: TreeNode) => {
     setOpen(false);
@@ -115,7 +123,7 @@ export function PlaceInMenu({
   };
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      {opened === undefined ? <PopoverTrigger asChild>{children}</PopoverTrigger> : <PopoverAnchor asChild>{children}</PopoverAnchor>}
       <PopoverContent align={align} className="place-in-menu">
         {items.length === 0 ? (
           <p className="px-2 py-1.5 text-caption text-[var(--text-secondary)]">{emptyHint ?? "Nothing selected."}</p>

@@ -1,5 +1,6 @@
 "use client";
 
+import { StudioNote } from "../../components/studio-note";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,7 @@ import { BridgeInstallSteps, IntelMacLink } from "../bridge-install-steps";
 import { DeviceCard } from "../device-card";
 import { timeAgo, type DeviceView } from "../devices-model";
 import { useHub } from "../hub-context";
-import { deviceFlows, deviceKey, visibleDone, type DeviceFlow, type QueueItem } from "../hub-model";
+import { deviceFlows, deviceItems, deviceKey, visibleDone, type DeviceFlow, type QueueItem } from "../hub-model";
 import { PairingPanel, THIS_COMPUTER_LIFE_KEY } from "../pairing-panel";
 import { useOfficeRecents } from "../use-office-recents";
 import { inkStyle, QueueButtons, QueueGlyph, shortWhen } from "./queue-ui";
@@ -26,8 +27,13 @@ const NEEDS_SHOWN = 3;
  */
 export function OverviewSection({ permission, bridgeMissing }: { permission: string; bridgeMissing: boolean }) {
   const hub = useHub();
-  const { model, here, queue, summary, inks, now } = hub;
+  const { model, here, queue, summary, now } = hub;
   const flows = useMemo(() => deviceFlows(model, queue), [model, queue]);
+  const items = useMemo(() => deviceItems(model, queue), [model, queue]);
+  const leftOut = useMemo(
+    () => new Map((hub.local.status?.mounts ?? []).flatMap((mount) => (mount.notIncluded?.length ? [[mount.id, mount.notIncluded] as const] : []))),
+    [hub.local.status],
+  );
   const devices = useMemo(() => [...(here ? [here] : []), ...model.others], [here, model.others]);
 
   const computers: BandComputer[] = devices.map((device) => {
@@ -40,7 +46,8 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
       tone: device.tone,
       pipe: pipeState(device, flow, hub.online),
       flow,
-      folders: device.folders.map((folder) => ({ id: folder.id, name: folder.name, ink: inks.get(folder.id) })),
+      items: items.get(key),
+      linked: device.folders.length > 0,
       canAdd: device.isThisComputer && device.live,
     };
   });
@@ -52,16 +59,16 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
       tone: "offline",
       pipe: "setup",
       flow: NO_FLOW,
-      folders: [],
+      linked: false,
     });
 
-  // What just happened on this computer crosses its pipe once.
+  // What just arrived on this computer, marked where it landed.
   const arrivals: BandArrival[] = useMemo(
     () =>
       queue.done
         .filter((item) => item.way === "up" || item.way === "down")
         .slice(0, 8)
-        .map((item) => ({ id: item.id, key: "this", way: item.way as "up" | "down", ink: item.ink })),
+        .map((item) => ({ id: item.id, key: "this", way: item.way as "up" | "down" })),
     [queue.done],
   );
 
@@ -94,18 +101,15 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
         onReview={() => hub.go("activity", { filter: "needs" })}
         onComputer={scrollToComputer}
         onPipe={() => hub.go("activity")}
-        onFolder={(folder) => hub.go("files", { folder })}
-        onAdd={() => void hub.act({ action: "add_folder" })}
         setupStep={setupStep}
       >
         {!here ? <SetUp permission={permission} bridgeMissing={bridgeMissing} /> : null}
       </BridgeBand>
 
       {permission === "denied" && hub.local.reachability !== "connected" ? (
-        <div className="device-problem" role="alert">
-          <p className="device-problem-title">Your browser is blocking Spectra from reaching Spectra for desktop</p>
-          <p>Spectra talks to the app on this computer, and the browser was told not to allow that. {NETWORK_PERMISSION_FIX}</p>
-        </div>
+        <StudioNote artifactId="devices" identity="network-denied" role="alert" tone="danger" wide keep="visit">
+          <strong>Your browser is blocking Spectra from reaching Spectra for desktop.</strong> {NETWORK_PERMISSION_FIX}
+        </StudioNote>
       ) : null}
       <PairingPanel state={hub.pairing} onCancel={hub.cancelPairing} onRetry={hub.connect} />
 
@@ -116,7 +120,7 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
           <h2 id="hub-computers" className="hub-heading">
             Your computers
           </h2>
-          <div className="hub-computer-grid">
+          <div className="hub-computer-grid" data-single={devices.length === 1 || undefined}>
             {devices.map((device) => (
               <DeviceCard
                 key={device.id ?? "this-computer"}
@@ -126,25 +130,29 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
                 fresh={device.isThisComputer && hub.justPaired}
                 lifeKey={device.isThisComputer ? THIS_COMPUTER_LIFE_KEY : `device:${device.id}`}
                 onAction={(request) => void hub.act(request)}
+                choose={hub.chooseThisMac && (device.sealed || (device.platformLabel === "Mac" && !here)) ? () => hub.chooseThisMac!(device.sealed ? null : device.id) : undefined}
                 onReconnect={device.isThisComputer && !hub.connecting && hub.isAuthenticated ? hub.reconnect : undefined}
                 downloadUrl={hub.local.reachability === "not-running" || device.updateRequired || hub.updateMessage ? hub.downloadUrl : null}
                 backlog={hub.backlog}
                 latestVersion={hub.latestVersion}
                 updateMessage={device.isThisComputer ? hub.updateMessage : undefined}
+                onCloseUpdate={hub.closeUpdateMessage}
                 places={hub.places}
+                leftOut={device.isThisComputer ? leftOut : undefined}
               />
             ))}
-            {here?.live ? <RecentActivity fullWidth={devices.length % 2 === 0} /> : null}
           </div>
         </section>
       ) : null}
 
+      {here?.live ? <RecentActivity /> : null}
       {here?.live ? <Suggestions /> : null}
     </div>
   );
 }
 
 function deviceLine(device: DeviceView, now: number) {
+  if (device.sealed) return device.online ? "This computer" : "This computer, off";
   if (device.isThisComputer) return device.live ? `This computer, ${device.label.toLocaleLowerCase()}` : "This computer, not connected";
   if (!device.online && device.lastSeenAt) return `Off, on ${timeAgo(device.lastSeenAt, now)}`;
   return device.label;
@@ -152,7 +160,7 @@ function deviceLine(device: DeviceView, now: number) {
 
 function pipeState(device: DeviceView, flow: DeviceFlow, online: boolean): PipeState {
   if (!online) return "offline";
-  if (device.isThisComputer ? !device.live : !device.online) return "offline";
+  if (device.isThisComputer && !device.sealed ? !device.live : !device.online) return "offline";
   if (device.paused) return "paused";
   if (flow.stuck || device.tone === "attention") return "problem";
   if (flow.moving) return "flow";
@@ -191,6 +199,22 @@ function SetUp({ permission, bridgeMissing }: { permission: string; bridgeMissin
         <Button variant="primary" size="sm" onClick={hub.connect}>
           {removedHere ? "Pair again" : "Connect this computer"}
         </Button>
+      </div>
+    );
+  if (hub.sealed && downloadUrl)
+    return (
+      <div className="hub-setup" data-step="sealed">
+        <p className="hub-setup-lede">
+          Safari can&apos;t reach apps on this Mac. Connect it in Spectra&apos;s own app or in Chrome; everything it syncs shows here too.
+          {hub.chooseThisMac ? " If this Mac is one of the computers below, say so on its card." : null}
+        </p>
+        <Button asChild variant="primary" size="sm">
+          <a href={downloadUrl} rel="noopener">
+            <Icon name="download" size={16} />
+            Download for Mac
+          </a>
+        </Button>
+        <IntelMacLink href={downloadUrl} platform={platform} />
       </div>
     );
   if (desktop || !bridgeMissing || !downloadUrl)
@@ -293,7 +317,7 @@ function NeedsYou({ items }: { items: QueueItem[] }) {
  * turning glyph, or the last thing done, and today's counts. Opened, the last
  * few things done, one line each.
  */
-function RecentActivity({ fullWidth }: { fullWidth: boolean }) {
+function RecentActivity() {
   const hub = useHub();
   const { queue, now } = hub;
   const [open, setOpen] = useState(false);
@@ -319,7 +343,7 @@ function RecentActivity({ fullWidth }: { fullWidth: boolean }) {
   const latest = live ?? done[0];
   const body = useRef<HTMLDivElement>(null);
   return (
-    <section className="hub-recent" data-full-width={fullWidth || undefined} data-open={open || undefined} aria-label="Recent activity">
+    <section className="hub-recent" data-open={open || undefined} aria-label="Recent activity">
       <button type="button" className="hub-recent-line" aria-expanded={open} onClick={toggle}>
         {latest ? <QueueGlyph item={latest} /> : <Icon name="done" size={14} />}
         <span className="hub-recent-what">
@@ -406,7 +430,7 @@ function Suggestions() {
                   }
                   title={`Add ${file.name} to Spectra`}
                 >
-                  <Icon name={file.app === "word" ? "document" : file.app === "excel" ? "sheet" : "slides"} size={14} />
+                  <Icon name={file.app} size={14} />
                   <span className="min-w-0 truncate">{file.name}</span>
                   <Icon name={office.adding.has(file.handle) ? "syncing" : "add"} size={14} animate={office.adding.has(file.handle)} />
                 </button>

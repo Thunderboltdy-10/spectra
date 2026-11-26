@@ -12,6 +12,7 @@
 import { boundsOf, inkNodeFrame, packInto, type InkPoints, type InkStroke } from "../../whiteboard/ink";
 import type { WhiteboardContent, WhiteboardNode } from "../../whiteboard/model";
 import { nativeKey, nodeIdFor, ONENOTE_SOURCE, pageIdFor } from "./hash";
+import type { InkShape } from "./ink-identity";
 import { decodeIsf, HIMETRIC_PER_POINT } from "./isf";
 import { linesMarkdown, outlineLines, pageStyles } from "./outline";
 import { blobOf, type FamilyPackage, type FamilyPage } from "./package";
@@ -46,6 +47,8 @@ export type OpenedPage = {
   /** Native objects on the page by key. */
   objects: Map<string, XmlElement>;
   strokes: Map<string, NativeStroke>;
+  /** Handwriting OneNote keeps inside its notes: what it looks like, not where it is. */
+  textInk: InkShape[];
 };
 
 function num(value: string | undefined, fallback = 0) {
@@ -98,6 +101,28 @@ export function nativeStrokes(pkg: FamilyPackage, page: FamilyPage): Map<string,
       z: box.z,
     });
   }
+  return out;
+}
+
+/** The strokes of the handwriting inside a page's notes. */
+function inkInNotes(pkg: FamilyPackage, page: FamilyPage, boardId: string): InkShape[] {
+  const out: InkShape[] = [];
+  const scale = PX_PER_PT / HIMETRIC_PER_POINT;
+  for (const outline of elements(page.xml, "one:Outline")) walk(outline, (element) => {
+    if (element.name !== "one:InkWord") return;
+    const blob = blobOf(pkg, element);
+    if (!blob) return;
+    let strokes: ReturnType<typeof decodeIsf>;
+    try {
+      strokes = decodeIsf(blob.bytes);
+    } catch {
+      return;
+    }
+    for (const stroke of strokes) out.push({
+      pageId: boardId, tool: stroke.attrs.highlighter ? "highlighter" : "pen", color: stroke.attrs.color.toLowerCase(),
+      points: { x: stroke.x.map((value) => value * scale), y: stroke.y.map((value) => value * scale) },
+    });
+  });
   return out;
 }
 
@@ -334,7 +359,7 @@ export function openPage(pkg: FamilyPackage, page: FamilyPage, readOnly: boolean
   }
   const title = textOf(child(page.xml, "one:Title") ?? page.xml).trim() || page.title || "Untitled page";
   return {
-    opened: { page, boardId, objects, strokes } satisfies OpenedPage,
+    opened: { page, boardId, objects, strokes, textInk: inkInNotes(pkg, page, boardId) } satisfies OpenedPage,
     page: { id: boardId, name: title.slice(0, 120), ...(page.level > 1 ? { level: page.level } : {}) } satisfies OnenoteBoardPage,
     layers: [
       { id: layerId, pageId: boardId, name: "OneNote", visible: true, locked: readOnly, origin: "native" as const },

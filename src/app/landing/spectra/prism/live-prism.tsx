@@ -106,16 +106,17 @@ export function LivePrism({
     };
     wakeRef.current = wake;
 
-    const sized = new ResizeObserver(() => {
+    // Older browsers (and the error screen must work there) may lack either observer.
+    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       side = box.clientWidth;
       draw(true);
     });
-    sized.observe(box);
-    const seen = new IntersectionObserver((entries) => {
+    sized?.observe(box);
+    const seen = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver((entries) => {
       visible = entries.some((entry) => entry.isIntersecting);
       if (visible) wake();
     });
-    seen.observe(box);
+    seen?.observe(box);
     const onVisibility = () => wake();
     document.addEventListener("visibilitychange", onVisibility);
 
@@ -166,8 +167,8 @@ export function LivePrism({
     wake();
     return () => {
       cancelAnimationFrame(frame);
-      sized.disconnect();
-      seen.disconnect();
+      sized?.disconnect();
+      seen?.disconnect();
       theme.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pointermove", onPointerMove);

@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, type Ref, type RefCallback, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type Ref, type RefCallback, type RefObject } from "react";
 import type { LightColour, Rect } from "./engine";
 import { figureOf, hasVisibleFrame, replacementOf, type ElementFigureOptions } from "./figure-dom";
 import { isVeiled, veil, VEIL_MAX_MS } from "./veil";
-import { outlineFigure, rowsFigure, type Figure, type Point } from "./figure";
-import { life, type Formed } from "./life";
+import { outlineFigure, type Figure, type Point } from "./figure";
+import { life } from "./life";
 import { STATUS_COLOURS } from "./prism";
 
 /*
@@ -111,10 +111,9 @@ let lastPress: { point: Point; at: number } | null = null;
 let pressWatch = false;
 /**
  * The user just opened something from a card or a row (MOTION.md, "Shared
- * elements"), or made something whose ghost is waiting for it (`seed`): the
- * surface that opens next lands.
+ * elements"), or made something: the surface that opens next lands.
  */
-let launch: { seed?: Formed; at: number } | null = null;
+let launch: { at: number } | null = null;
 const LAUNCHERS = "[data-spectra-card], [data-life-launch]";
 
 /** The next surface opens out of `element` (a Side panel going full, say), whatever was pressed. */
@@ -306,72 +305,87 @@ export function useLifeVerdict(ref: RefObject<HTMLElement | null>, verdict: Verd
 
 export type Creation = {
   /**
-   * It exists now: what it becomes (the surface that opens, or the item that
-   * arrives) grows out of the gathered dots. `key`, for an item: the arrival
-   * key of exactly what was made, so only it claims them.
+   * It exists now: the surface that opens takes the skeleton's place, or the
+   * item arrives. `key`, for an item: the arrival key of exactly what was made.
    */
   land(key?: string): void;
-  /** It was not made: the dots part where they gathered. */
+  /** It was not made: its skeleton goes. */
   cancel(): void;
 };
 
 export type CreationOptions = {
-  /** Where the dots gather. Defaults to the last press. */
-  from?: Point;
   /**
    * What it becomes: a `surface` that opens (a work's studio, landing through
    * `useLifeLanding`), or an `item` that arrives in a list (an event, a
    * comment, arriving through `useLifeArrival` as "human").
    */
   into?: "surface" | "item";
+  /** For a surface: the kind of work, whose editor's skeleton stands where it will open. */
+  type?: string;
 };
 
-const NO_CREATION: Creation = { land() {}, cancel() {} };
+/** How long a skeleton waits for a work that exists to open. */
+const CREATION_OPEN_MS = 8000;
+/** The work on its way to opening. */
+let creating: { type: string } | null = null;
+const creatingListeners = new Set<() => void>();
 
-/** A gathered item waiting for the row it becomes: the one under `key`, or without one the next made by hand. */
-let seeded: { figure: Formed; at: number; key?: string } | null = null;
+function setCreating(next: typeof creating) {
+  creating = next;
+  for (const listener of creatingListeners) listener();
+}
 
-function takeSeed(key: string, kind: ArrivalKind | undefined): Formed | null {
-  if (!seeded || performance.now() - seeded.at > LAUNCH_WINDOW_MS) return null;
-  if (seeded.key ? seeded.key !== key : kind !== "human") return null;
-  const { figure } = seeded;
+/** A work is being made: what opens now takes its skeleton's place. */
+export const creationPending = () => creating !== null;
+
+/** The kind of work being made right now, for the place it will open. */
+export function usePendingCreation(): string | null {
+  return useSyncExternalStore(
+    (listener) => {
+      creatingListeners.add(listener);
+      return () => creatingListeners.delete(listener);
+    },
+    () => creating?.type ?? null,
+    () => null,
+  );
+}
+
+/** An item waiting for the row it becomes: the one under `key`, or without one the next made by hand. */
+let seeded: { at: number; key?: string } | null = null;
+
+function takeSeed(key: string, kind: ArrivalKind | undefined) {
+  if (!seeded || performance.now() - seeded.at > LAUNCH_WINDOW_MS) return false;
+  if (seeded.key ? seeded.key !== key : kind !== "human") return false;
   seeded = null;
-  return figure;
+  return true;
 }
 
 /**
  * Making something by hand (LIFE.md, "Create by hand"): while the request is
- * on its way, dots gather where the user acted into the outline of what is
- * being made, breathing light. When it exists, what it becomes morphs out of
- * them; if it fails, they part.
+ * on its way, the place the work will open shows its editor's skeleton. When
+ * it exists, the surface takes the skeleton's place, crossed by its band; an
+ * item arrives in its list.
  */
-export function beginCreation({ from, into = "surface" }: CreationOptions = {}): Creation {
-  if (!life.on) return NO_CREATION;
-  const [x, y] = from ?? recentCause() ?? [window.innerWidth / 2, window.innerHeight / 2];
-  const [width, height] = into === "surface" ? [128, 88] : [112, 40];
-  const rect = { x: x - width / 2, y: y - height / 2, width, height };
-  const outline = outlineFigure(rect, { radius: into === "surface" ? 12 : 8 });
-  const rows = rowsFigure(rect, into === "surface" ? [0.62, 0.86, 0.48] : [0.7]);
-  const seed = life.ghost({ strokes: [...outline.strokes, ...rows.strokes] }, { from: [x, y] });
+export function beginCreation({ into = "surface", type }: CreationOptions = {}): Creation {
+  const own = into === "surface" && type ? { type } : null;
+  if (own) setCreating(own);
   let settled = false;
+  const gone = () => {
+    if (own && creating === own) setCreating(null);
+  };
   return {
     land(key) {
       if (settled) return;
       settled = true;
       const at = performance.now();
-      if (into === "surface") launch = { seed, at };
-      else seeded = { figure: seed, at, key };
-      // Nothing grew from it in time: the dots go back to the field.
-      window.setTimeout(() => {
-        if (launch?.seed === seed) launch = null;
-        if (seeded?.figure === seed) seeded = null;
-        seed.release();
-      }, LAUNCH_WINDOW_MS);
+      if (into === "item") seeded = { at, key };
+      else launch = { at };
+      if (own) window.setTimeout(gone, CREATION_OPEN_MS);
     },
     cancel() {
       if (settled) return;
       settled = true;
-      void life.unform(seed);
+      gone();
     },
   };
 }
@@ -442,24 +456,14 @@ export function useLifeArrival(ref: RefObject<HTMLElement | null>, key: string |
     if (arrived.has(key)) return;
     arrived.add(key);
     if (!life.on) return;
-    // Made by hand just now: the skeleton that gathered while it was on its way is waiting for it.
-    const seed = takeSeed(key, kind);
-    if (!seed) {
+    // Made by hand just now, it arrives even as its list is still filling in.
+    if (!takeSeed(key, kind)) {
       if (!kind) return;
       const settling = performance.now() - navigatedAt < 1600;
       if (settling && kind !== "ai") return;
     }
     arrivedHere.add(element);
-    // Nothing stood in for it while it was on its way: it is simply there, settling into place.
-    if (!seed) return markArrival(element);
-    // The skeleton that held its place becomes it.
-    const show = veil(element);
-    void life.pin(life.morph(seed, figureOf(element, { bars: "h2, h3, h4, [data-card-title], p", maxBars: 6, ...figure })), element).formed.then(show);
-    const fallback = window.setTimeout(show, 800);
-    return () => {
-      window.clearTimeout(fallback);
-      show();
-    };
+    return markArrival(element);
     // Once per key: an arrival is a moment, not a state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -666,8 +670,8 @@ const LAUNCH_WINDOW_MS = 2500;
 export function useLifeLanding(ref: RefObject<HTMLElement | null>, key: string | null | undefined) {
   useLayoutEffect(() => {
     const element = ref.current;
+    if (key && element && creating) setCreating(null);
     if (!key || !element || !launch || performance.now() - launch.at > LAUNCH_WINDOW_MS) return;
-    launch.seed?.release();
     launch = null;
     markArrival(element);
     // Once per key: a landing is a moment.

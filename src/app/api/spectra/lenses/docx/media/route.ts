@@ -33,6 +33,18 @@ function hasMagic(mediaType: string, bytes: Uint8Array) {
   );
 }
 
+/** The last packages opened, by hash: a document asks for each of its pictures at once. */
+const opened = new Map<string, Promise<Document>>();
+function openOnce(hash: string, payload: Uint8Array) {
+  const known = opened.get(hash);
+  if (known) return known;
+  const document = prepareBoundedArchiveBytes(payload, OFFICE_ARCHIVE_LIMITS).then((bytes) => Document.open(bytes));
+  opened.set(hash, document);
+  document.catch(() => opened.delete(hash));
+  while (opened.size > 3) opened.delete(opened.keys().next().value!);
+  return document;
+}
+
 export async function GET(request: NextRequest) {
   try {
     const input = requestSchema.parse({
@@ -40,15 +52,13 @@ export async function GET(request: NextRequest) {
       payloadHash: request.nextUrl.searchParams.get("payloadHash"),
       partName: request.nextUrl.searchParams.get("partName"),
     });
-    let payload: Uint8Array;
+    let payload: Awaited<ReturnType<typeof fetchVerifiedNativePayload>> | Awaited<ReturnType<typeof fetchVerifiedNativePayloadByHash>>;
     let servedFromCurrentRevision = false;
     try {
-      payload = (
-        await fetchVerifiedNativePayloadByHash(
-          input.payloadHash,
-          input.artifactId as Id<"spectraArtifacts">,
-        )
-      ).payload;
+      payload = await fetchVerifiedNativePayloadByHash(
+        input.payloadHash,
+        input.artifactId as Id<"spectraArtifacts">,
+      );
     } catch (error) {
       // Projections can outlive their native source package. If the package
       // payload has been released, use the current linked DOCX and resolve
@@ -59,18 +69,14 @@ export async function GET(request: NextRequest) {
         error.message !== "NATIVE_PAYLOAD_UNAVAILABLE"
       )
         throw error;
-      payload = (
-        await fetchVerifiedNativePayload(
-          input.artifactId as Id<"spectraArtifacts">,
-          "cloud",
-        )
-      ).payload;
+      payload = await fetchVerifiedNativePayload(
+        input.artifactId as Id<"spectraArtifacts">,
+        "cloud",
+      );
       servedFromCurrentRevision = true;
     }
 
-    const document = await Document.open(
-      await prepareBoundedArchiveBytes(payload, OFFICE_ARCHIVE_LIMITS),
-    );
+    const document = await openOnce(payload.truth.hash, payload.payload);
     const relationship = document.office.mainPart
       .relationships()
       .byType(IMAGE_RELATIONSHIP)

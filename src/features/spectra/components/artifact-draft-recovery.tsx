@@ -16,7 +16,8 @@ import type {
   RecoveryBranch,
 } from "../collaboration/recovery-controller";
 import { downloadDocumentBlob } from "./artifact-studio-file-utils";
-import { DismissibleArtifactNotice } from "./dismissible-artifact-notice";
+import { StudioNote } from "./studio-note";
+import { VersionChoice } from "./version-choice";
 
 type Action = "inspect" | "export" | "adopt" | "reapply" | "discard";
 
@@ -60,6 +61,8 @@ type Props = {
   controller: LocalRecoveryController;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Where the version that is not from here comes from, such as Word. */
+  otherSide?: string;
 };
 
 export function ArtifactDraftRecovery(props: Props) {
@@ -73,8 +76,10 @@ function ArtifactDraftRecoveryView({
   controller,
   open,
   onOpenChange,
+  otherSide,
 }: Props) {
   const { recovery } = controller;
+  const choosing = recovery.state === "review_required" && Boolean(recovery.clashes?.length);
   const [selectedId, setSelectedId] = useState<string>();
   const selected = recovery.branches.find((branch) => branch.id === selectedId);
   const [inspection, setInspection] = useState<LocalRecoveryInspection | null>(
@@ -339,20 +344,23 @@ function ArtifactDraftRecoveryView({
   return (
     <>
       {active && (recovery.state === "review_required" || saving) ? (
-        <DismissibleArtifactNotice
+        <StudioNote
           artifactId={artifactId}
           identity={active.id}
-          className="shrink-0 border-y border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-5 py-2 text-caption text-[var(--text-secondary)]"
+          tone="warning"
+          actions={
+            <button type="button" onClick={() => onOpenChange(true)}>
+              {choosing ? "Choose" : "Review local draft"}
+            </button>
+          }
         >
-          <span className="min-w-0 flex-1">
-            A local draft needs review. It is kept on this device.
-          </span>
-          <Button size="sm" onClick={() => onOpenChange(true)}>
-            Review local draft
-          </Button>
-        </DismissibleArtifactNotice>
+          {choosing
+            ? `The same words were changed here and ${otherSide ? `in ${otherSide}` : "somewhere else"}. Both versions are kept.`
+            : "A local draft needs review. It is kept on this device."}
+        </StudioNote>
       ) : null}
-      <Dialog open={open} onOpenChange={onOpenChange}>
+      <VersionChoice controller={controller} open={open && choosing} onOpenChange={onOpenChange} otherSide={otherSide} />
+      <Dialog open={open && !choosing} onOpenChange={onOpenChange}>
         <DialogContent className="max-h-[85dvh] max-w-3xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Local drafts</DialogTitle>
@@ -409,7 +417,7 @@ function ArtifactDraftRecoveryView({
                   size="sm"
                   variant="destructive"
                   disabled={Boolean(busy) || saving}
-                  onClick={() => void discardRetained()}
+                  onClick={() => discardRetained()}
                 >
                   {busy === "discard" ? "Deleting…" : `Delete ${retained.length} drafts`}
                 </Button>
@@ -485,7 +493,7 @@ function ArtifactDraftRecoveryView({
                   ? "Review again before applying changes."
                   : "Current access is unavailable. You can inspect and export this local draft."}
               </span>
-              <Button size="sm" onClick={() => void inspect(selected)}>
+              <Button size="sm" onClick={() => inspect(selected)}>
                 Review again
               </Button>
             </div>
@@ -573,7 +581,7 @@ function ArtifactDraftRecoveryView({
                 size="sm"
                 variant="destructive"
                 disabled={Boolean(busy) || saving}
-                onClick={() => void perform("discard")}
+                onClick={() => perform("discard")}
               >
                 {busy === "discard" ? "Deleting…" : "Delete draft"}
               </Button>
@@ -594,7 +602,7 @@ function ArtifactDraftRecoveryView({
               <Button
                 size="sm"
                 disabled={Boolean(busy) || saving}
-                onClick={() => void perform("export")}
+                onClick={() => perform("export")}
               >
                 {busy === "export" ? "Preparing export…" : "Export draft"}
               </Button>
@@ -602,7 +610,7 @@ function ArtifactDraftRecoveryView({
                 <Button
                   size="sm"
                   disabled={Boolean(busy) || saving || !hasCurrentReview}
-                  onClick={() => void perform("adopt")}
+                  onClick={() => perform("adopt")}
                 >
                   {busy === "adopt"
                     ? "Keeping draft and switching…"
@@ -619,7 +627,7 @@ function ArtifactDraftRecoveryView({
                   !selected.canReapply ||
                   regionIds.length === 0
                 }
-                onClick={() => void perform("reapply")}
+                onClick={() => perform("reapply")}
               >
                 {busy === "reapply"
                   ? "Applying changes…"

@@ -17,6 +17,7 @@ import { subscriptionOneShot, subscriptionProviderFrom, type RuntimeTarget } fro
 import { jsonSize, traceEvent, traceSpan } from "./run-trace";
 import {
   ProviderUnavailableError,
+  type HarnessContentPart,
   type HarnessMessage,
   type ModelTurn,
   type ProviderToolSpec,
@@ -73,6 +74,20 @@ export type ModelRequest = {
  * checkpointed, never reaches another provider, and never reaches Codex or Claude.
  */
 type ReasoningMemory = Map<string, { details: Array<Record<string, unknown>>; route: "primary" | "fallback" }>;
+
+/** A request as OpenRouter takes it: what was only for an AI that opens files itself is left out. */
+function plainParts(messages: HarnessMessage[]): HarnessMessage[] {
+  return messages.map((message) =>
+    message.role !== "user" || typeof message.content === "string" || !message.content.some((part) => part.type !== "text")
+      ? message
+      : {
+          ...message,
+          content: message.content.flatMap((part): HarnessContentPart[] =>
+            part.type === "file" ? (part.also ? [] : [{ type: part.type, file: part.file }]) : part.type === "image_url" ? [{ type: part.type, image_url: part.image_url }] : [part],
+          ),
+        },
+  );
+}
 
 /** The transcript for one route, with the reasoning only that route can read. */
 function messagesForRoute(messages: HarnessMessage[], memory: ReasoningMemory | undefined, route: "primary" | "fallback") {
@@ -132,7 +147,7 @@ async function attempt(
     stream: true,
     stream_options: { include_usage: true },
     ...(provider ? { provider } : {}),
-    messages: messagesForRoute(request.messages, request.reasoningMemory, route),
+    messages: messagesForRoute(plainParts(request.messages), request.reasoningMemory, route),
     ...(request.tools?.length
       ? { tools: request.tools, tool_choice: request.toolChoice ?? "auto" }
       : {}),

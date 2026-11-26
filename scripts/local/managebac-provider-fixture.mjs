@@ -208,7 +208,17 @@ export function createManageBacProviderFixture({
     if (resultMatch)
       return send(response, 200, {
         students: [
-          { id: 9001, grade: "6", score: 18, max_score: 24, comments: "Clear argument; cite the sources.", updated_at: revision },
+          {
+            id: 9001,
+            name: "Fixture Student",
+            dropbox_status: "on_time",
+            assessments: {
+              comments: "<p>Clear argument; cite the sources.</p>",
+              points: { score: 18, max_score: 24 },
+              criteria: [{ id: 1, label: "A", criterion: "Criterion A: Knowledge", type: "rubric", score: 6, not_applicable: false }, { id: 2, label: "B", criterion: "Analysing", type: "myp", score: null, not_applicable: true }],
+            },
+            updated_at: revision,
+          },
           // Answered even when the request named one student: dropped by Spectra.
           { id: 9002, grade: "3", comments: "Not yours." },
         ].filter((row) => resultMatch[2] === "3003" || row.id === 0),

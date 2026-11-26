@@ -98,8 +98,9 @@ function hash(value: string) {
  * Gives each block a stable id from its place and its content, so a block
  * that has not changed keeps its identity while the text around it streams.
  */
-export function identifyBlocks(drafts: readonly RichBlockDraft[], prefix = "rich"): RichBlock[] {
-  return drafts.map((draft, index) => {
+export function identifyBlocks(drafts: readonly RichBlockDraft[], prefix = "rich", from = 0): RichBlock[] {
+  return drafts.map((draft, offset) => {
+    const index = from + offset;
     const raw = draft.raw ?? JSON.stringify(draft);
     const block = { ...draft, raw, complete: draft.complete ?? true, id: `${prefix}:${index}:${hash(raw)}` } as RichBlock;
     // Nested blocks are keyed under their parent.

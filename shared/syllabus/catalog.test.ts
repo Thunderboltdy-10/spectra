@@ -4,7 +4,7 @@ import { findSyllabus, listSyllabi, readSyllabus, syllabusForClass, syllabusVari
 
 describe("shipped IB references", () => {
   it("ships exactly the requested families, with no first assessment later than 2027", () => {
-    const expected = ["biology", "chemistry", "physics", "computer-science", "maths-aa", "maths-ai", "business-management", "history", "economics", "ess", "psychology", "tok", "extended-essay",
+    const expected = ["biology", "chemistry", "physics", "computer-science", "maths-aa", "maths-ai", "business-management", "history", "economics", "ess", "psychology", "tok", "extended-essay", "cas",
       ...["english", "french", "spanish"].flatMap((language) => ["a-literature", "a-language-literature", "b", "ab-initio", "literature-performance"].map((route) => `${language}-${route}`))];
     expect(listSyllabi().map((entry) => entry.id).sort()).toEqual(expected.sort());
     expect(listSyllabi()).toEqual(collectSyllabi());

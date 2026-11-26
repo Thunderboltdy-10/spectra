@@ -26,18 +26,20 @@ function runtime(authoredStyle = "") {
       },
     ],
   });
-  const dom = new JSDOM(result.srcDoc, { runScripts: "outside-only" });
+  const dom = new JSDOM(result.srcDoc, {
+    runScripts: "dangerously",
+    beforeParse(win) {
+      win.fetch = async () => new Response();
+      win.requestAnimationFrame = () => 0;
+      win.ResizeObserver = class {
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+      };
+    },
+  });
   documents.push(dom);
   const win = dom.window;
-  win.fetch = async () => new Response();
-  win.requestAnimationFrame = () => 0;
-  win.ResizeObserver = class {
-    observe() {}
-    disconnect() {}
-    unobserve() {}
-  };
-  for (const script of Array.from(win.document.scripts))
-    win.eval(script.textContent);
   function message(change, correctSource = true) {
     win.dispatchEvent(
       new win.MessageEvent("message", {

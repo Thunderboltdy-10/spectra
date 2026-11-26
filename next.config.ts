@@ -32,6 +32,18 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@lobehub/icons", "@lobehub/ui", "es-toolkit", "y-prosemirror", "@tiptap/y-tiptap",
     "y-protocols", "@hocuspocus/provider", "@hocuspocus/common"],
   serverExternalPackages: ["pdfjs-dist", "@napi-rs/canvas", "esbuild"],
+  // What the checker of code artifacts opens by itself, so no import tells of it.
+  outputFileTracingIncludes: {
+    "/api/spectra/**": [
+      "./node_modules/typescript/lib/lib*.d.ts",
+      "./node_modules/@types/react/**/*.d.ts",
+      "./node_modules/@types/react/package.json",
+      "./node_modules/@types/react-dom/**/*.d.ts",
+      "./node_modules/@types/react-dom/package.json",
+      "./node_modules/csstype/index.d.ts",
+      "./node_modules/csstype/package.json",
+    ],
+  },
   turbopack: {
     root: projectRoot,
     resolveAlias: {

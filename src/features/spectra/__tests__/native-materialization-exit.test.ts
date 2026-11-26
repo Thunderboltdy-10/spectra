@@ -42,4 +42,11 @@ describe("native materialization exit", () => {
       }),
     ).toBe(false);
   });
+
+  it("keeps waiting while the file is still as it was before the write", () => {
+    const waiting = { ...pending, baseHash: "before" };
+    expect(nativeMaterializationStale(waiting, { state: "current", contentHash: "before" })).toBe(false);
+    expect(nativeMaterializationStale(waiting, { state: "pending", contentHash: "before" })).toBe(false);
+    expect(nativeMaterializationStale(waiting, { state: "error", contentHash: "before" })).toBe(true);
+  });
 });

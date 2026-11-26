@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/icons";
-import { SpectraMark } from "@/components/spectra-mark";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 import { presenceColor, type InteractionState } from "@/features/spectra/collaboration/interaction-model";
 import type { CollaborationPresence } from "@/features/spectra/collaboration/types";
 import { CollaborationPresenceIndicator } from "@/features/spectra/components/collaboration-presence";
@@ -268,7 +268,7 @@ export function Together() {
                   style={{ ["--person" as string]: presenceColor(CAST[person.id]) }}
                 >
                   <span className="sp-person-mark" aria-hidden>
-                    {person.ai ? <SpectraMark size={18} /> : <Icon name="pointer" size={14} />}
+                    {person.ai ? <PrismLoader size={18} optics={now ? "working" : "dormant"} interactive /> : <Icon name="pointer" size={14} />}
                   </span>
                   <span className="sp-person-text">
                     <strong>{person.ai ? "Spectra" : nameOf(person.id)}</strong>

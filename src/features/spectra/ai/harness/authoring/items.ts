@@ -1,5 +1,6 @@
 import { plannerTaskBlueprint } from "../../../artifacts/schema/planner-task";
 import { validateQuizForPublishing } from "../../../quiz/interchange";
+import { carriedMarkdown } from "./carry-formatting";
 import { notFoundMessage } from "./locate";
 import { AuthoringError, type IdFactory, defaultIdFactory, isPlaceholder, list, record, text, truncate } from "./shared";
 
@@ -375,7 +376,7 @@ export function applyListEdits(type: string, content: unknown, ops: ListEditOp[]
         items = items.map((item) => {
           const copy = { ...item };
           for (const field of kind.textFields)
-            if (typeof copy[field] === "string") copy[field] = (copy[field] as string).split(op.find).join(op.replace);
+            if (typeof copy[field] === "string") copy[field] = carriedMarkdown(copy[field] as string, (copy[field] as string).split(op.find).join(op.replace));
           return copy;
         });
         break;

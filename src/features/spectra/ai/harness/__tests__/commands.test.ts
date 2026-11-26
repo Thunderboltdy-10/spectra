@@ -52,7 +52,7 @@ describe("find_commands", () => {
       { text: "Ready.", toolCalls: [] },
     ]);
     const result = toolResults(outcome.state.messages).join("\n");
-    expect(result).toContain('run_command {id: "work.insert_reference", args: {hostWorkId: string, targetWorkId: string, label?: string, after?: string}}');
+    expect(result).toContain('run_command {id: "work.insert_reference", args: {hostWorkId: string, targetWorkId: string, label?: string, after?: string, show?: one|all, sections?: array}}');
     expect(result).toContain("after names a heading");
     expect(result).not.toContain("call insert_reference directly");
   });

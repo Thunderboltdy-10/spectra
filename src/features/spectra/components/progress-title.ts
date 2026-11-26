@@ -1,18 +1,90 @@
 const IRREGULAR_PROGRESS_VERBS: Record<string, string> = {
+  agreeing: "agreed",
   being: "was",
+  becoming: "became",
   beginning: "began",
+  breaking: "broke",
+  bringing: "brought",
   building: "built",
+  catching: "caught",
   choosing: "chose",
+  coming: "came",
+  cutting: "cut",
+  dealing: "dealt",
   doing: "did",
+  drawing: "drew",
+  feeding: "fed",
+  feeling: "felt",
   finding: "found",
+  fitting: "fitted",
+  forgetting: "forgot",
+  freeing: "freed",
+  getting: "got",
+  giving: "gave",
+  going: "went",
+  having: "had",
+  hearing: "heard",
+  hiding: "hid",
+  hitting: "hit",
+  holding: "held",
   keeping: "kept",
+  knowing: "knew",
+  laying: "laid",
+  leading: "led",
+  learning: "learned",
+  leaving: "left",
+  letting: "let",
+  losing: "lost",
   making: "made",
+  meeting: "met",
+  overwriting: "overwrote",
+  paying: "paid",
+  proving: "proved",
+  putting: "put",
   reading: "read",
+  rebuilding: "rebuilt",
+  redoing: "redid",
+  redrawing: "redrew",
+  remaking: "remade",
+  rereading: "reread",
+  resending: "resent",
+  resetting: "reset",
+  rethinking: "rethought",
+  retaking: "retook",
   rewriting: "rewrote",
   running: "ran",
+  saying: "said",
+  seeing: "saw",
+  seeking: "sought",
+  sending: "sent",
+  setting: "set",
+  showing: "showed",
+  speaking: "spoke",
+  spending: "spent",
+  splitting: "split",
+  spreading: "spread",
+  standing: "stood",
+  sticking: "stuck",
+  sweeping: "swept",
+  swapping: "swapped",
   taking: "took",
+  teaching: "taught",
+  telling: "told",
+  thinking: "thought",
+  throwing: "threw",
+  tying: "tied",
+  understanding: "understood",
+  undoing: "undid",
+  untying: "untied",
+  weaving: "wove",
+  winning: "won",
+  withdrawing: "withdrew",
   writing: "wrote",
 };
+
+/** Words that end in -ing and are not what is being done. */
+const NOT_PROGRESS =
+  /^(?:accord|anyth|ceil|concern|curr|dur|even|everyth|exclud|follow|includ|interest|k|lightn|mean|miss|morn|noth|outstand|pend|regard|remain|r|s|sibl|someth|spr|str|th|underly|w|wedd)ing$/i;
 
 /** A step that failed never reads as done: "Moving X to the Trash" stays unfinished. */
 export function failedProgressTitle(title: string): string {
@@ -45,12 +117,13 @@ export function pastTenseProgressTitle(
   const match = trimmed.match(/^(\S+)([\s\S]*)$/);
   if (!match) return trimmed;
   const [, first, rest] = match;
-  if (!/ing$/i.test(first)) return trimmed;
+  if (!/ing$/i.test(first) || NOT_PROGRESS.test(first)) return trimmed;
   const lower = first.toLowerCase();
   let past = IRREGULAR_PROGRESS_VERBS[lower];
   if (!past) {
     const stem = first.slice(0, -3);
-    if (/ying$/i.test(first)) past = `${first.slice(0, -4)}ied`;
+    if (/[aeiou]ying$/i.test(first)) past = `${stem}ed`;
+    else if (/ying$/i.test(first)) past = `${first.slice(0, -4)}ied`;
     else past = `${stem}ed`;
   }
   // Preserve original capitalization of the first letter.

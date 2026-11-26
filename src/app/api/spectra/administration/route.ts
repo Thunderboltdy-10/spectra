@@ -70,6 +70,9 @@ const PLATFORM_READS = new Set([
   "platformSecurityLog",
   "schoolDirectory",
   "schoolDetail",
+  "platformActivity",
+  "platformHere",
+  "platformPeople",
   "platformMessages",
   "onboardingSagas",
   "platformRequests",
@@ -233,6 +236,10 @@ export async function GET(request: NextRequest) {
           schoolId: text(params.get("schoolId"), 180),
         }),
       );
+    if (action === "platformActivity") return ok(await convexQuery("activity:platform", {}));
+    if (action === "platformHere") return ok(await convexQuery("activity:here", {}));
+    if (action === "platformPeople")
+      return ok(await convexQuery("activity:people", { schoolId: optionalText(params.get("schoolId"), 180) }));
     if (action === "platformMessages")
       return ok({
         messages: await convexQuery("administration:platformMessages", {}),
@@ -512,7 +519,7 @@ export async function POST(request: NextRequest) {
           body: text(body.body, 30_000),
           audience: text(body.audience, 20),
           schoolIds: strings(body.schoolIds, 500),
-          email: optionalText(body.email, 320),
+          accountIds: strings(body.accountIds, 500),
           requestId,
         }),
       );

@@ -25,12 +25,15 @@ describe("native live promotion", () => {
         ],
       }),
     ).toBe("intro\tUNIQUE-A UNIQUE-B\ntail\tUNIQUE-AFTER-DOWN");
-    expect(
-      nativeLiveContentKey({
-        nativeBinding: { semanticDigest: "stale" },
-        sheets: [{ cells: { A1: { value: "1" } } }],
-      }),
-    ).toBe("");
+  });
+
+  it("keys a workbook and a deck by what they hold, not which sheet is in front", () => {
+    const book = { sheets: [{ id: "a", cells: { A1: { value: "1" } } }], activeSheetId: "a", nativeBinding: { semanticDigest: "stale" } };
+    const key = nativeLiveContentKey(book);
+    expect(key).toMatch(/^sheets\t/);
+    expect(nativeLiveContentKey({ ...book, activeSheetId: "b", nativeBinding: {} })).toBe(key);
+    expect(nativeLiveContentKey({ ...book, sheets: [{ id: "a", cells: { A1: { value: "2" } } }] })).not.toBe(key);
+    expect(nativeLiveContentKey({ slides: [{ id: "s" }] })).toMatch(/^slides\t/);
   });
 
   it("keys a board by what is on it, not where it is looked at", () => {

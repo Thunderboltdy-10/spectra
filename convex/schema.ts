@@ -837,6 +837,17 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_school_period", ["schoolId", "category", "periodKey"]),
 
+  /** Whether a person is using Spectra: eight weeks of days, one number each (shared/activity.ts). */
+  accountActivity: defineTable({
+    accountId: v.id("accounts"),
+    schoolId: v.optional(v.id("schools")),
+    seenAt: v.number(),
+    day: v.number(),
+    days: v.array(v.number()),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_seen", ["seenAt"]),
+
   operationalCounters: defineTable({
     schoolId: v.optional(v.id("schools")),
     day: v.string(),
@@ -926,6 +937,8 @@ export default defineSchema({
     schoolId: v.id("schools"),
     provider: v.literal("managebac"),
     baseUrl: v.string(),
+    /** The school's own ManageBac site, learnt from the links in its tasks: the API never names it. */
+    portalOrigin: v.optional(v.string()),
     referenceUrl: v.optional(v.string()),
     authHeaderName: v.string(),
     authScheme: v.union(v.literal("raw"), v.literal("bearer")),
@@ -1489,6 +1502,15 @@ export default defineSchema({
     overlayHash: v.optional(v.string()),
     /** A timetable slot's lessons exist up to `through` for this version of the slot. */
     lessonWindow: v.optional(v.object({ hash: v.string(), through: v.string() })),
+    /** What ManageBac last changed in this task, until the student has seen it. */
+    change: v.optional(v.union(
+      v.object({ at: v.number(), kind: v.literal("removed") }),
+      v.object({ at: v.number(), kind: v.literal("changed"), fields: v.array(v.union(
+        v.object({ field: v.literal("due"), before: v.optional(v.number()), after: v.optional(v.number()) }),
+        v.object({ field: v.literal("title"), before: v.string(), after: v.string() }),
+        v.object({ field: v.literal("description"), before: v.optional(v.string()), after: v.optional(v.string()) }),
+      )) }),
+    )),
     state: v.union(
       v.literal("active"),
       v.literal("detached"),
@@ -1504,7 +1526,8 @@ export default defineSchema({
     .index("by_projection", ["projectionType", "projectionId"])
     .index("by_account_updated", ["accountId", "updatedAt"])
     /** A personal sync reads its own projections of a widely shared source. */
-    .index("by_account_record", ["accountId", "recordId"]),
+    .index("by_account_record", ["accountId", "recordId"])
+    .index("by_account_change", ["accountId", "change.at"]),
 
   /**
    * Account-scoped receipt for an explicit provider-resource download. The
@@ -2143,6 +2166,50 @@ export default defineSchema({
     .index("by_account", ["accountId", "createdAt"])
     .index("by_account_store", ["accountId", "storeId", "createdAt"]),
 
+  /** Requests too large for the server's body limit, held in storage until it has read them. */
+  stagedUploads: defineTable({
+    accountId: v.id("accounts"),
+    storageId: v.optional(v.id("_storage")),
+    createdAt: v.number(),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_storage", ["storageId"])
+    .index("by_created", ["createdAt"]),
+
+  /** Works made online only because Spectra for desktop was away. They go to
+   * the computer they were meant for as soon as it answers again. */
+  deviceWorksAwaiting: defineTable({
+    accountId: v.id("accounts"),
+    artifactId: v.id("spectraArtifacts"),
+    /** The computer it was made on, when that is known. */
+    storeId: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_account", ["accountId", "createdAt"])
+    .index("by_artifact", ["artifactId"]),
+
+  /** Someone changed where their work is kept: what is on the other side follows. One per account. */
+  deviceWorkMoves: defineTable({
+    accountId: v.id("accounts"),
+    to: v.union(v.literal("device"), v.literal("cloud")),
+    /** The computer to move to; moving online, every computer sends what it holds. */
+    storeId: v.optional(v.string()),
+    /** Each change of mind. A computer still moving for an earlier one stops. */
+    revision: v.number(),
+    /** Nothing moves before this, so a choice undone straight away moves nothing. */
+    startsAt: v.number(),
+    state: v.union(v.literal("waiting"), v.literal("moving"), v.literal("done")),
+    total: v.optional(v.number()),
+    moved: v.number(),
+    /** Can't move (shared, published). */
+    stayed: v.number(),
+    /** Too large for the Bridge: an open Spectra moves them. */
+    left: v.number(),
+    /** Open or just edited: moved once they are left alone. */
+    later: v.optional(v.number()),
+    updatedAt: v.number(),
+  }).index("by_account", ["accountId"]),
+
   spectraArtifacts: defineTable({
     /** Kept on a computer through Bridge rather than here. */
     storageHome: v.optional(v.literal("device")),
@@ -2435,6 +2502,8 @@ export default defineSchema({
       lastSyncAt: v.optional(v.number()),
       reportedAt: v.number(),
     })),
+    /** When files older than Spectra's copy were last sent again. */
+    filesCaughtUpAt: v.optional(v.number()),
     /** Where else this computer can sync from, besides folders, and whether
      * each is ready right now (absent from older Bridges: folders only). */
     providers: v.optional(v.array(v.object({
@@ -2492,6 +2561,11 @@ export default defineSchema({
     lastScanAt: v.optional(v.number()),
     lastScanId: v.optional(v.string()),
     doubleSyncRisk: v.boolean(),
+    // Where it is inside a cloud drive (OneDrive or the like), the same on
+    // every computer whatever the path there, and the drive's account when the
+    // computer can tell. Both are digests.
+    cloudKey: v.optional(v.string()),
+    cloudAccount: v.optional(v.string()),
     // Set by hand: this folder is the same one as that mount on another
     // computer (OneDrive or the like at a different path there), so their
     // files are one set of works with a copy on each computer.
@@ -2503,6 +2577,7 @@ export default defineSchema({
     .index("by_device_state", ["deviceId", "state"])
     .index("by_device_root_key", ["deviceId", "rootKey"])
     .index("by_device_grant", ["deviceId", "grantId"])
+    .index("by_account_cloud_key", ["accountId", "cloudKey"])
     .index("by_linked_to", ["linkedToMountId"]),
 
   syncPolicies: defineTable({
@@ -2730,11 +2805,16 @@ export default defineSchema({
     errorMessage: v.optional(v.string()),
     errorAt: v.optional(v.number()),
     unavailableReason: v.optional(v.string()),
+    // Where it stood when its folder's drive went away, to stand there again after.
+    stateBefore: v.optional(v.string()),
     // Someone opened a work whose native content was never read (a OneNote
     // page family discovered without a payload): the Bridge reads it next.
     exportRequestedAt: v.optional(v.number()),
     // A visit asked for a page Spectra already has (`requestExport` refresh).
     exportRefreshedAt: v.optional(v.number()),
+    // When someone last had the OneNote page open in Spectra. OneNote pages stay
+    // on the computer: their content travels only around a visit.
+    contentWantedAt: v.optional(v.number()),
     nativeObservationId: v.optional(v.id("syncOperations")),
     updatedAt: v.number(),
   })
@@ -2742,6 +2822,7 @@ export default defineSchema({
     .index("by_device_export", ["deviceId", "exportRequestedAt"])
     .index("by_account_state", ["accountId", "state"])
     .index("by_mount", ["mountId"])
+    .index("by_mount_state", ["mountId", "state"])
     .index("by_device_resource", ["deviceId", "localResourceId"])
     .index("by_device_state", ["deviceId", "state"])
     .index("by_device_mount_path", ["deviceId", "mountId", "relativePath"])
@@ -2851,6 +2932,8 @@ export default defineSchema({
     .index("by_state_updated", ["state", "updatedAt"]),
 
   bridgeWriteRequests: defineTable({
+    /** The cloud revision the bytes were made from, when the file was behind it. */
+    cloudBaseRevision: v.optional(v.string()),
     accountId: v.id("accounts"),
     workId: v.id("spectraArtifacts"),
     replicaId: v.id("workReplicas"),
@@ -2987,16 +3070,18 @@ export default defineSchema({
 
   // A replica's projection base, kept off the replica row so replica reads stay small
   // (see replicaProjectionBase.ts).
-  // One row per Word, Excel or PowerPoint work whose file on disk is behind
-  // Spectra (or ahead of it). Overwritten, never appended: the server brings
-  // the two sides together when nobody's editor is open to do it.
+  // One row per Word, Excel, PowerPoint or OneNote work whose copy on a
+  // computer is behind Spectra (or ahead of it). Overwritten, never appended:
+  // the server brings the two sides together when nobody's editor is open to
+  // do it. A parked row ran out of tries and waits for something to change.
   nativeOutbox: defineTable({
     workId: v.id("spectraArtifacts"),
     accountId: v.id("accounts"),
     // Word has a save Spectra has not taken in / Spectra has changes Word lacks.
     reconcile: v.boolean(),
     materialize: v.boolean(),
-    state: v.union(v.literal("waiting"), v.literal("sending")),
+    // "settled": nothing owed; the row stays so its send budget and what was last sent are kept.
+    state: v.union(v.literal("waiting"), v.literal("sending"), v.literal("parked"), v.literal("settled")),
     // Bumped by every change; a send clears only what it saw.
     generation: v.number(),
     sentGeneration: v.optional(v.number()),
@@ -3006,9 +3091,20 @@ export default defineSchema({
     dueAt: v.number(),
     attempts: v.number(),
     lastError: v.optional(v.string()),
+    // What each side looked like when a send of that action last came back
+    // fine: the same inputs are never sent again, whatever the flags say.
+    sentKey: v.optional(v.string()),
+    reconciledKey: v.optional(v.string()),
+    materializedKey: v.optional(v.string()),
+    // Sends in the current hour and day, so nothing can run on by itself.
+    hourAt: v.optional(v.number()),
+    hourSends: v.optional(v.number()),
+    dayAt: v.optional(v.number()),
+    daySends: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_work", ["workId"])
+    .index("by_account_state", ["accountId", "state", "dueAt"])
     .index("by_state_due", ["state", "dueAt"]),
   replicaProjectionBases: defineTable({
     replicaId: v.id("workReplicas"),
@@ -4653,10 +4749,14 @@ export default defineSchema({
     // Works gathered on a shelf as one card with a tab each (LIBRARY.md,
     // "Stacks"). Where each lives is unchanged; this only groups how they show.
     stackId: v.optional(v.string()),
+    // The folder on a computer this Library folder stands for. Its files keep
+    // coming here wherever it is moved or whatever it is renamed to.
+    bridgeFolder: v.optional(v.object({ mountId: v.id("bridgeMounts"), path: v.string() })),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_account_stack", ["accountId", "stackId"])
+    .index("by_bridge_folder", ["bridgeFolder.mountId", "bridgeFolder.path"])
     .index("by_account_parent_order", ["accountId", "parentId", "orderKey"])
     .index("by_account_parent_live_order", [
       "accountId",

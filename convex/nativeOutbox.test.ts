@@ -4,7 +4,7 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { enqueueNativeOutbox, OUTBOX_IDLE_MS } from "./nativeOutbox";
+import { enqueueNativeOutbox, OUTBOX_IDLE_MS, OUTBOX_SENDS_PER_DAY, OUTBOX_SENDS_PER_HOUR } from "./nativeOutbox";
 
 const modules = import.meta.glob("./**/*.ts");
 const make = () => convexTest(schema, modules);
@@ -55,7 +55,7 @@ describe("the native outbox brings Word and Spectra together with no studio open
     expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "sending", action: "materialize" });
     expect(await t.mutation(internal.nativeOutbox.finish, { workId, action: "materialize", generation: 2, ok: true, state: "applied" }))
       .toMatchObject({ state: "done" });
-    expect(await row(t, workId)).toBeNull();
+    expect(await row(t, workId)).toMatchObject({ state: "settled" });
   });
 
   it("works without a local Office file cost one read and leave nothing behind", async () => {
@@ -104,10 +104,10 @@ describe("the native outbox brings Word and Spectra together with no studio open
       direction: "cloud-to-local", state: "pending", actorKind: "user", createdAt: Date.now(), updatedAt: Date.now() }));
     later(OUTBOX_IDLE_MS);
     expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "settled" });
-    expect(await row(t, workId)).toBeNull();
+    expect(await row(t, workId)).toMatchObject({ state: "settled" });
   });
 
-  it("a Bridge write in flight waits; failures back off, then give up; refusals stop at once", async () => {
+  it("a Bridge write in flight waits; failures back off, then park; refusals park at once", async () => {
     const t = make();
     const { workId, replicaId } = await seed(t, { state: "pending" });
     await enqueue(t, workId, "materialize");
@@ -125,14 +125,131 @@ describe("the native outbox brings Word and Spectra together with no studio open
     await t.mutation(internal.nativeOutbox.claim, { workId });
     const generation = (await row(t, workId))!.generation;
     expect(await t.mutation(internal.nativeOutbox.finish, { workId, action: "materialize", generation, ok: false, error: "HTTP_502" }))
-      .toMatchObject({ state: "given-up" });
+      .toMatchObject({ state: "parked" });
 
     const refused = await seed(t);
     await enqueue(t, refused.workId, "materialize");
     later(OUTBOX_IDLE_MS + 1);
     await t.mutation(internal.nativeOutbox.claim, { workId: refused.workId });
     expect(await t.mutation(internal.nativeOutbox.finish, { workId: refused.workId, action: "materialize", generation: 1, ok: false,
-      error: "DOCX_LENS_FAILED: NATIVE_WRITES_DISABLED" })).toMatchObject({ state: "given-up" });
+      error: "DOCX_LENS_FAILED: NATIVE_WRITES_DISABLED" })).toMatchObject({ state: "parked" });
+    // What is owed is not forgotten: the next change sends it.
+    await enqueue(t, refused.workId, "materialize");
+    expect(await row(t, refused.workId)).toMatchObject({ state: "waiting", attempts: 0 });
+  });
+
+  it("OneNote edits wait for their computer, and go when it is back", async () => {
+    const t = make();
+    const { accountId, workId, replicaId } = await seed(t, { nativeFormat: "onepage" });
+    const device = (name: string) => t.run((ctx) => ctx.db.insert("bridgeDevices", { accountId, installationId: `install-${name}`, name, platform: "windows",
+      credentialHash: name, protocolVersion: "1.0", appVersion: "1.0.0", pairedAt: Date.now(), lastSeenAt: Date.now(), state: "active" }));
+    const [here, other] = [await device("here"), await device("other")];
+    await t.run((ctx) => ctx.db.patch(replicaId, { state: "unavailable", deviceId: here }));
+    await enqueue(t, workId, "materialize");
+    later(OUTBOX_IDLE_MS + 1);
+    expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "parked" });
+    expect(await t.mutation(internal.fileCatchUp.run, { deviceId: other })).toBe(0);
+    await t.run((ctx) => ctx.db.patch(replicaId, { state: "current" }));
+    expect(await t.mutation(internal.fileCatchUp.run, { deviceId: here })).toBe(1);
+    later(1_000);
+    expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "sending", action: "materialize" });
+    // Saving to OneNote turned off meanwhile: the answer is not "done".
+    expect(await t.mutation(internal.nativeOutbox.finish, { workId, action: "materialize", generation: 1, ok: true, state: "deferred_native" }))
+      .toMatchObject({ state: "parked" });
+  });
+
+  it("a copy still marked ahead after its revision was taken in never loops (OneNote, Word, Excel, PowerPoint)", async () => {
+    for (const nativeFormat of ["onepage", "docx", "xlsx", "pptx"]) {
+      const t = make();
+      const { workId, replicaId } = await seed(t, { state: "ahead", nativeFormat });
+      await t.run((ctx) => ctx.db.patch(replicaId, { payloadRef: "p1" }));
+      // A write lost a race: the copy is marked ahead and both actions are queued.
+      await enqueue(t, workId, "reconcile");
+      await enqueue(t, workId, "materialize");
+      later(OUTBOX_IDLE_MS + 1);
+      expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ action: "reconcile" });
+      let generation = (await row(t, workId))!.generation;
+      // The lens finds the revision already imported and answers "current"; the copy stays ahead.
+      expect(await t.mutation(internal.nativeOutbox.finish, { workId, action: "reconcile", generation, ok: true, state: "current" }))
+        .toMatchObject({ state: "continuing" });
+      later(OUTBOX_IDLE_MS + 1);
+      // Not the same take-in again: the write goes, once.
+      expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ action: "materialize" });
+      generation = (await row(t, workId))!.generation;
+      expect(await t.mutation(internal.nativeOutbox.finish, { workId, action: "materialize", generation, ok: true, state: "pending" }))
+        .toMatchObject({ state: "done" });
+      // The write loses the race again and queues both: nothing changed, so nothing is sent.
+      await enqueue(t, workId, "reconcile");
+      await enqueue(t, workId, "materialize");
+      later(OUTBOX_IDLE_MS + 1);
+      expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "settled" });
+      expect(await row(t, workId)).toMatchObject({ state: "settled", reconcile: false, materialize: false });
+    }
+  });
+
+  it("a revision with a verified take-in is not taken in again, however long ago it was", async () => {
+    const t = make();
+    const { workId, replicaId, accountId } = await seed(t, { state: "ahead", nativeFormat: "onepage" });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(replicaId, { payloadRef: "p1" });
+      const work = (await ctx.db.get(workId))!;
+      const roomId = await ctx.db.insert("collaborationRooms", { artifactId: workId, schoolId: work.schoolId, typeKey: "whiteboard",
+        provider: "self_hosted_yjs", partitionKey: "root", schemaVersion: 1, policyVersion: 0, status: "active", nextSequence: 2,
+        snapshotSequence: 0, lastProjectionSequence: 1, uncompactedBytes: 0, createdAt: Date.now(), updatedAt: Date.now() });
+      const versionId = await ctx.db.insert("spectraArtifactVersions", { artifactId: workId, ownerAccountId: accountId,
+        schoolId: work.schoolId, source: "manual", after: {}, createdAt: Date.now() } as never);
+      await ctx.db.insert("syncOperations", { accountId, workId, replicaId, idempotencyKey: "import", direction: "external",
+        state: "verified", actorKind: "external-edit", revisionAfter: "r1",
+        reconciliationReceipt: { versionId, roomId, sequence: 1, updateDigest: "u", projectionHash: "h", localReplicaId: replicaId,
+          localPayloadRef: "p1", localRevision: "r1", committedAt: Date.now() },
+        createdAt: Date.now(), updatedAt: Date.now() });
+    });
+    later(3 * 60_000);
+    await enqueue(t, workId, "reconcile");
+    later(OUTBOX_IDLE_MS + 1);
+    expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "settled" });
+  });
+
+  it("no work sends more than its budget, even when every answer looks like progress", async () => {
+    const t = make();
+    const { workId, replicaId } = await seed(t);
+    let sends = 0;
+    let limited = false;
+    for (let round = 0; round < 3 * OUTBOX_SENDS_PER_HOUR && !limited; round += 1) {
+      // Each round a genuinely new revision arrives, as two sides answering each other would make.
+      await t.run((ctx) => ctx.db.patch(replicaId, { revision: `r${round + 2}` }));
+      await enqueue(t, workId, "materialize");
+      later(OUTBOX_IDLE_MS + 1);
+      const claimed = await t.mutation(internal.nativeOutbox.claim, { workId });
+      if (claimed.state !== "sending") limited = true;
+      else {
+        sends += 1;
+        await t.mutation(internal.nativeOutbox.finish, { workId, action: "materialize", generation: (await row(t, workId))!.generation, ok: true, state: "pending" });
+      }
+    }
+    expect(sends).toBe(OUTBOX_SENDS_PER_HOUR);
+    expect((await row(t, workId))!.dueAt).toBeGreaterThan(Date.now() + 30 * 60_000);
+    expect(OUTBOX_SENDS_PER_DAY).toBeLessThanOrEqual(24);
+  });
+
+  it("nothing is sent while syncing is paused on the computer, and it goes when resumed", async () => {
+    const t = make();
+    const { accountId, workId, replicaId } = await seed(t);
+    const deviceId = await t.run((ctx) => ctx.db.insert("bridgeDevices", { accountId, installationId: "install-paused", name: "here",
+      platform: "windows", credentialHash: "paused", protocolVersion: "1.0", appVersion: "1.0.0", pairedAt: Date.now(),
+      lastSeenAt: Date.now(), state: "active", health: { paused: true, folders: 1, reportedAt: Date.now() } }));
+    await t.run((ctx) => ctx.db.patch(replicaId, { deviceId }));
+    await enqueue(t, workId, "materialize");
+    later(OUTBOX_IDLE_MS + 1);
+    expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "parked" });
+    // Another edit while paused still sends nothing.
+    await enqueue(t, workId, "materialize");
+    later(OUTBOX_IDLE_MS + 1);
+    expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "parked" });
+    await t.run((ctx) => ctx.db.patch(deviceId, { health: { paused: false, folders: 1, reportedAt: Date.now() } }));
+    await enqueue(t, workId, "materialize");
+    later(OUTBOX_IDLE_MS + 1);
+    expect(await t.mutation(internal.nativeOutbox.claim, { workId })).toMatchObject({ state: "sending" });
   });
 
   it("a send that never answered is picked up by the sweep", async () => {

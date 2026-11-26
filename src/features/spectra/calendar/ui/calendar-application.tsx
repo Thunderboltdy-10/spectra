@@ -1,10 +1,11 @@
 "use client";
 
+import { pinchAsWheel } from "@/lib/pinch-as-wheel";
+import { CalendarWeekGhost } from "./calendar-week-ghost";
 import { ChevronLeft, ChevronRight, LockKeyhole, School } from "@/components/icons/glyph-icons";
 import Link from "next/link";
 import type { BarCommand } from "@/components/ui/adaptive-bar";
 import { IconButton } from "@/components/ui/icon-button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/ui/page-header";
 import { life } from "../../life/life";
 import { prismPoint, useLifeArrival, useLifeDeparture } from "../../life/use-life";
@@ -40,12 +41,14 @@ import {
   startOfLocalWeek,
 } from "../domain/local-days";
 import { requestSpectra } from "../../data/request";
+import { deadlinesInLessons } from "../domain/in-lesson";
 import { layoutTimedLanes, type TimedLane } from "../domain/timed-lanes";
 import { useClassBook } from "../../school/use-class-book";
 import { useDeadlineClasses, type DeadlineClass } from "../../school/use-deadline-classes";
 import { planWorkId } from "./calendar-plans";
 import { TaskPeek } from "./task-peek";
 import { isAdoptable, isPeekable, schoolRecordOf, useTaskPeek } from "./use-task-peek";
+import { CalendarSchoolChanges } from "../../school/school-change";
 import { useOpenSchoolTask } from "../../school/open-school-task";
 import { formatTime, isDeadline, isReschedulable, layerFor } from "../domain/item-format";
 import { CalendarItemCard, type OpenedCalendarItem } from "./calendar-item-card";
@@ -1357,7 +1360,11 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
       changeDaySpan(daySpanRef.current + direction);
     };
     scroller.addEventListener("wheel", onWheel, { passive: false });
-    return () => scroller.removeEventListener("wheel", onWheel);
+    const stopPinch = pinchAsWheel(scroller);
+    return () => {
+      scroller.removeEventListener("wheel", onWheel);
+      stopPinch();
+    };
   }, [changeDaySpan, error, overview, still]);
 
   const importCalendar = async (file: File) => {
@@ -1428,10 +1435,11 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
               <IconButton icon="zoomIn" label="Show fewer days" disabled={daySpan <= MIN_DAYS} onClick={() => changeDaySpan(daySpan - 1)} />
             </div>
           </div>
+          <CalendarSchoolChanges timeZone={timezone} onOpen={openWork} />
           {continuation && !error ? (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-caption text-[var(--text-secondary)]" role="status">
-              <span>Calendar is partly loaded.</span>
-              <Button variant="secondary" size="sm" disabled={refreshing} onClick={() => void load("merge", continuation.from, continuation.to, true, continuation)}>
+              <span>More of this range can be loaded.</span>
+              <Button variant="secondary" size="sm" disabled={refreshing} onClick={() => load("merge", continuation.from, continuation.to, true, continuation)}>
                 {refreshing ? "Loading more…" : "Load more"}
               </Button>
             </div>
@@ -1492,7 +1500,7 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
                 title="Calendar could not be loaded"
                 detail={error}
                 action={
-                  <Button variant="primary" size="sm" onClick={() => void load("replace", visibleRange.from, visibleRange.to, true)}>
+                  <Button variant="primary" size="sm" onClick={() => load("replace", visibleRange.from, visibleRange.to, true)}>
                     Try again
                   </Button>
                 }
@@ -1624,21 +1632,6 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
 }
 
 const CALENDAR_BAR_PLAN = [{ toMenu: "export" }, { toMenu: "import" }, { hideLabel: "layers" }, { toMenu: "refresh" }, { toMenu: "layers" }] as const;
-
-/** While the week loads: its days as ghosts, so it opens with what is in it rather than empty. */
-function CalendarWeekGhost({ span }: { span: number }) {
-  return (
-    <div className="spectra-calendar-ghost" role="status" aria-label="Loading the week" style={{ ["--ghost-days" as string]: span }}>
-      {Array.from({ length: span }, (_, day) => (
-        <div key={day} data-life-ghost className="spectra-calendar-ghost-day">
-          <Skeleton bar className="h-4 w-1/3" />
-          <Skeleton bar className="h-6 w-2/3" />
-          {day % 2 ? <Skeleton bar className="mt-16 h-6 w-full" /> : <Skeleton bar className="mt-28 h-6 w-4/5" />}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 /**
  * A deadline the block of time dragged out of it can be dropped back on: the
@@ -1830,8 +1823,19 @@ function WeekGrid({
         </div>
         {dayDates.map((day) => {
           const columnItems = timedByDay.get(localDayKey(day.getTime())) ?? [];
+          // What is due during a lesson sits inside it, so the lesson keeps its width.
+          const held = deadlinesInLessons(columnItems, (deadline, lesson) => {
+            const ink = schoolClassOf(deadline)?.identity?.ink;
+            return Boolean(ink) && ink === lessonInkOf(lesson);
+          });
+          const inLesson = new Map(
+            [...held].flatMap(([lessonId, due]) => {
+              const lesson = columnItems.find((item) => item.id === lessonId)!;
+              return due.map((item, index) => [item.id, { lesson, index, of: due.length }] as const);
+            }),
+          );
           const lanes = layoutTimedLanes(
-            columnItems.map((item) => ({
+            columnItems.filter((item) => !inLesson.has(item.id)).map((item) => ({
               id: item.id,
               start: item.startAt!,
               end: item.startAt! + timedBlockDuration(item),
@@ -1884,7 +1888,9 @@ function WeekGrid({
                     item={item}
                     schoolClass={schoolClassOf(item)}
                     lessonInk={lessonInkOf(item)}
-                    lane={lanes.get(item.id) ?? { lane: 0, lanes: 1 }}
+                    lane={lanes.get(inLesson.get(item.id)?.lesson.id ?? item.id) ?? { lane: 0, lanes: 1 }}
+                    inLesson={inLesson.get(item.id)}
+                    holds={held.get(item.id)?.length ?? 0}
                     timezone={timezone}
                     previewing={gesturePreview?.itemId === item.id}
                     pending={pendingItemIds.has(item.id)}
@@ -1984,6 +1990,8 @@ function TimedBlock({
   schoolClass,
   lessonInk,
   lane,
+  inLesson,
+  holds,
   timezone,
   previewing,
   pending,
@@ -2003,6 +2011,10 @@ function TimedBlock({
   /** The ink of the class a lesson is for. */
   lessonInk?: string;
   lane: TimedLane;
+  /** The lesson a deadline falls in, and its place among what is due there. */
+  inLesson?: { lesson: CalendarItem; index: number; of: number };
+  /** How many deadlines sit inside this lesson. */
+  holds: number;
   timezone: string;
   previewing: boolean;
   pending: boolean;
@@ -2038,6 +2050,22 @@ function TimedBlock({
   const due = isDeadline(item);
   const short = due || height < 40;
   const [merging, setMerging] = useState(false);
+  // In a lesson the pin runs along its foot (a short one's right half), sharing the line with the rest due there.
+  const place = (() => {
+    if (!inLesson) return { top, height: due ? 24 : height, left: `calc(${lane.lane * laneWidth}% + 4px)`, width: `calc(${laneWidth}% - 8px)` };
+    const lessonTop = (minutesOnDay(inLesson.lesson.startAt!, timezone) / 60) * HOUR_PX;
+    const lessonHeight = Math.max(24, (timedBlockDuration(inLesson.lesson) / HOUR) * HOUR_PX);
+    const beside = lessonHeight < 46;
+    const pin = beside ? Math.min(20, lessonHeight - 4) : 21;
+    const from = beside ? 50 : 0;
+    const share = (laneWidth * (100 - from)) / 100 / inLesson.of;
+    return {
+      top: lessonTop + (beside ? (lessonHeight - pin) / 2 : lessonHeight - pin - 4),
+      height: pin,
+      left: `calc(${lane.lane * laneWidth + (laneWidth * from) / 100 + share * inLesson.index}% + 11px)`,
+      width: `calc(${share}% - 19px)`,
+    };
+  })();
   return (
     <button
       ref={ref}
@@ -2064,17 +2092,16 @@ function TimedBlock({
       onPointerEnter={(event) => onRest(event.currentTarget)}
       onPointerLeave={() => onRest(null)}
       data-due={due || undefined}
+      data-holds={holds || undefined}
       className={cn(
         "spectra-calendar-block group absolute z-chrome overflow-hidden text-left",
         short && "spectra-calendar-block--short",
+        inLesson && "spectra-calendar-block--in-lesson",
         previewing && "opacity-25",
         pending && "animate-pulse",
       )}
       style={{
-        top,
-        height: due ? 24 : height,
-        left: `calc(${lane.lane * laneWidth}% + 4px)`,
-        width: `calc(${laneWidth}% - 8px)`,
+        ...place,
         ["--block-ink" as string]: ink,
       }}
     >
@@ -2087,7 +2114,7 @@ function TimedBlock({
       ) : null}
       <span className="spectra-calendar-block-time">
         {formatTime(item.startAt!, timezone)}
-        {item.endAt && !due && !short ? ` – ${formatTime(item.endAt, timezone)}` : ""}
+        {item.endAt && !due && !short ? <span className="spectra-calendar-block-until"> – {formatTime(item.endAt, timezone)}</span> : null}
         {item.sourceLocked && !short ? <LockKeyhole className="ml-1 inline size-2.5" /> : null}
       </span>
       <span className="spectra-calendar-block-title">{item.title}</span>

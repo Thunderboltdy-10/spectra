@@ -499,10 +499,14 @@ export async function sha256Hex(text: string) {
 }
 
 /** Adds the title context, the folded search text and a content hash to each draft. */
+const wellFormed = (text: string) => text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+
 export async function finalizeChunks(title: string, drafts: ChunkDraft[]): Promise<SemanticChunk[]> {
   const cleanTitle = title.trim() || "Untitled";
-  return Promise.all(drafts.map(async (draft, ordinal) => {
-    const embedText = fitBytes([cleanTitle.slice(0, 300), draft.label, draft.text].filter(Boolean).join("\n"), EMBED_TEXT_MAX_BYTES);
+  return Promise.all(drafts.map(async (written, ordinal) => {
+    // A cut in the middle of an emoji, or text pasted broken, is not valid JSON for Convex to carry.
+    const draft = { ...written, text: wellFormed(written.text), label: written.label === undefined ? undefined : wellFormed(written.label) };
+    const embedText = wellFormed(fitBytes([cleanTitle.slice(0, 300), draft.label, draft.text].filter(Boolean).join("\n"), EMBED_TEXT_MAX_BYTES));
     return { ...draft, ordinal, embedText, searchText: foldForSearch(embedText), contentHash: (await sha256Hex(embedText)).slice(0, 32) };
   }));
 }

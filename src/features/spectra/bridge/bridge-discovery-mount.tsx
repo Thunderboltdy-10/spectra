@@ -10,16 +10,19 @@ import { toast } from "@/components/ui/toast";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { backUpNow, backupIsDue, handOverEdits, mergeHandOvers, type BackupServer } from "./device-backup";
-import { deviceStoreSummary, publishDeviceState, retryPendingRemovals, useDeviceState } from "./device-works";
+import { WorkHomeQuestion } from "./work-home-question";
+import { bringAwaitingWorks, deviceStoreSummary, publishDeviceState, retryPendingRemovals, useDeviceState } from "./device-works";
 import { recheckAgentRuntime, useAgentRuntime } from "../ai/use-agent-runtime";
 import { rejoinBridge } from "../devices/pairing";
 import { setPickWithinFolders } from "../devices/device-actions";
-import { publishBridgeAvailability } from "./availability";
+import { publishBridgeAvailability, SAFARI_BRIDGE_REASON } from "./availability";
+import { sealedBrowser } from "../devices/this-mac";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { useSetupDue } from "../onboarding/setup-state";
 import { useTourStore } from "../onboarding/tour-store";
 import { useBridgeHealth } from "./use-bridge";
 import { NewWorksToDisk } from "./new-works-to-disk";
+import { WorkMoves } from "./work-moves";
 import {
   BRIDGE_DISCOVERY_STORAGE_KEY,
   BRIDGE_SESSION_STORAGE_KEY,
@@ -67,6 +70,8 @@ function offeredRecently() {
     return true;
   }
 }
+
+const AWAITING_LEFT_MS = 5 * 60_000;
 
 const WORK_HOME_ASKED_KEY = "spectra:work-home-asked";
 
@@ -166,7 +171,7 @@ export function BridgeConnection() {
   }, [activation, checked, isAuthenticated, requestPairing, revision, status?.paired, unjoined]);
   // The choice stays with the person; Bridge hears it whenever it's here to listen.
   const joined = Boolean(status?.paired);
-  const { storeId } = useDeviceState();
+  const { storeId, bridgeMoves } = useDeviceState();
   const workSettings = useQuery(api.deviceWorks.settings, isAuthenticated ? (storeId ? { storeId } : {}) : "skip");
   useEffect(() => {
     if (!joined || !hydrated) return;
@@ -177,12 +182,12 @@ export function BridgeConnection() {
       .then(() => { if (accountStorageMatches(revision)) recheckAgentRuntime(); });
   }, [hydrated, joined, revision]);
   useEffect(() => {
-    if (workSettings) publishDeviceState({ storage: workSettings.storage });
+    if (workSettings) publishDeviceState({ storage: workSettings.storage, storageKnown: true });
   }, [workSettings]);
   const [storeKnown, setStoreKnown] = useState(false);
   useEffect(() => {
     if (!joined) {
-      publishDeviceState({ storeId: null });
+      publishDeviceState({ storeId: null, storeAsked: false, bridgeMoves: false });
       setStoreKnown(false);
       return;
     }
@@ -191,11 +196,11 @@ export function BridgeConnection() {
     void deviceStoreSummary({ evenIfAway: true })
       .then((summary) => {
         if (!live) return;
-        publishDeviceState({ storeId: summary.storeId });
+        publishDeviceState({ storeId: summary.storeId, storeAsked: true, bridgeMoves: summary.moves === true });
         setStoreKnown(true);
       })
       // An older Bridge has no store; work simply stays in the cloud until it updates.
-      .catch(() => { if (live) publishDeviceState({ storeId: null }); });
+      .catch(() => { if (live) publishDeviceState({ storeId: null, storeAsked: true }); });
     return () => {
       live = false;
     };
@@ -209,6 +214,18 @@ export function BridgeConnection() {
     if (!storeKnown || !storeId || !handOvers) return;
     void mergeHandOvers(handOvers.split(","), () => convex.query(api.deviceWorks.handOverBackups, { storeId })).catch(() => undefined);
   }, [convex, handOvers, storeId, storeKnown]);
+  // Made online only because this computer was away: here now, they come to it.
+  const awaiting = workSettings?.awaiting?.join(",") ?? "";
+  useEffect(() => {
+    if (!storeKnown || !storeId || !awaiting) return;
+    const timer = window.setTimeout(() => {
+      void bringAwaitingWorks(awaiting.split(","), storeId).then((moved) => {
+        if (moved) toast.success(`${moved === 1 ? "An artifact" : `${moved} artifacts`} made while Spectra for desktop was away ${moved === 1 ? "is" : "are"} on this computer now.`);
+      }).catch(() => undefined);
+    // A Bridge that moves works itself brings them; the page is only there if it can't.
+    }, bridgeMoves ? AWAITING_LEFT_MS : 8_000);
+    return () => window.clearTimeout(timer);
+  }, [awaiting, bridgeMoves, storeId, storeKnown]);
   useEffect(() => {
     if (!storeKnown || !workSettings || !storeId || !("handOvers" in workSettings)) return;
     const server: BackupServer = {
@@ -255,10 +272,19 @@ export function BridgeConnection() {
     if (entryPromptShown || !checked || hasDevice === undefined || desktop) return;
     if (pathname.startsWith("/devices") || bridgePlatform() === "other") return;
     entryPromptShown = true;
+    const kept = workSettings?.storage !== "cloud";
     toast.warning(
-      hasDevice
-        ? "Spectra for desktop isn't running here. Open it to keep your files and artifacts on this computer in step."
-        : "Install Spectra for desktop to sync local files and keep your artifacts on this computer in step.",
+      sealedBrowser()
+        ? hasDevice
+          ? SAFARI_BRIDGE_REASON
+          : "Install Spectra for desktop, then use its own window or Chrome: Safari can't reach it on a Mac."
+        : hasDevice
+        ? kept
+          ? "Spectra for desktop isn't running here. Your artifacts are kept on this computer: open it to work on them and keep your files in step."
+          : "Spectra for desktop isn't running here. Open it to keep your files on this computer in step."
+        : kept
+          ? "Install Spectra for desktop: your artifacts are kept on your computer, and it is what keeps them there."
+          : "Install Spectra for desktop to sync local files on this computer.",
       {
         id: "bridge-entry",
         // It stays until closed, and comes back on the next visit while the app is still missing.
@@ -267,7 +293,7 @@ export function BridgeConnection() {
         action: { label: hasDevice ? "Open Devices" : "Get the app", onClick: () => router.push("/devices") },
       },
     );
-  }, [checked, desktop, discovery.kind, hasDevice, inSetup, joined, pathname, router]);
+  }, [checked, desktop, discovery.kind, hasDevice, inSetup, joined, pathname, router, workSettings?.storage]);
   // A downloaded update waits while a window is open; the person picks the moment.
   const updateReady = discovery.kind === "running" ? discovery.health.updateReady : undefined;
   useEffect(() => {
@@ -294,6 +320,8 @@ export function BridgeConnection() {
     <>
       {undecided ? <OwnAgentByDefault onFound={(runtime) => update("ai", { runtime })} /> : null}
       {deviceId ? <NewWorksToDisk deviceId={deviceId} /> : null}
+      {deviceId && storeKnown && storeId ? <WorkMoves storeId={storeId} bridgeMoves={bridgeMoves} /> : null}
+      <WorkHomeQuestion />
     </>
   );
 }

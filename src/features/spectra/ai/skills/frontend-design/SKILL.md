@@ -5,8 +5,8 @@ description: Building widgets, embeds and code visualisations that look intentio
 
 # Frontend design
 
-Use this for anything you build in HTML, CSS, SVG or JavaScript: a `show_widget` visual, a code
-artifact's interface, an embed. Adapted from Anthropic's frontend-design skill (see NOTICE.md
+Use this for anything you build in HTML, CSS, SVG or JavaScript: a `show_widget` visual, a
+`visual` in a document, a code artifact's interface, an embed. Adapted from Anthropic's frontend-design skill (see NOTICE.md
 beside this file).
 
 ## Start from the subject
@@ -36,10 +36,9 @@ should look like water moving, not like a stats card.
 ## Inside Spectra
 
 Spectra's own visual language comes first. Load `spectra-design` for the palette and type. In a
-`show_widget` visual:
+`show_widget` visual, or one drawn into a document:
 
-- It sits directly on the conversation's page, like a figure in a book, with a caption the app
-  adds beneath. Don't paint a page background, a border round the whole thing or a title card:
+- It sits directly on the conversation's or document's page, like a figure in a book. Don't paint a page background, a border round the whole thing or a title card:
   draw on the page, and give a panel `var(--paper-1)` only when it needs one.
 - Use the theme variables, never hard-coded colours: `color: var(--ink-1)`, quieter text in
   `var(--ink-2)`, a highlighted series in `var(--blue)`, a soft fill in `var(--blue-tint)`.
@@ -54,6 +53,34 @@ Spectra's own visual language comes first. Load `spectra-design` for the palette
   labels to long path dumps.
 - Size to content: the frame grows to fit the document height up to a limit, so avoid
   `height: 100vh` layouts.
+
+## Drawing a diagram
+
+A good diagram can be read without anyone explaining it. Plan it on a grid before writing any
+of it.
+
+- SVG with a `viewBox` about 640 wide, `width: 100%`, no fixed height. Decide the few shapes,
+  their centres and sizes first; keep 16 units or more between things and 12 from the edges.
+- Labels of 13–15 units, beside what they name, joined by a thin line when they can't touch it.
+  Text in SVG never wraps: keep a label to a few words or split it with `<tspan>`. Allow about
+  0.56 × the font size for each letter, and check that no label leaves the box, crosses a line or
+  overlaps another. Give text over a line or a fill a background of its own.
+- Every shape has an explicit `fill`; `fill="none"` for lines and curves. Arrowheads are a
+  `<marker>`. Lines 1.5–2 units, one heavier weight for what matters.
+- Two or three colours, each with one meaning, the same in every visual of the piece. Ink for
+  structure, a hue for what the eye should follow.
+- Draw it true: correct proportions, directions, order and units. Compute a curve from its
+  formula in script rather than guessing a path; axes carry names, units and a few round ticks.
+  Work out positions with numbers (an image at v = uf/(u − f) is below the axis, at height −v/u
+  of the object's), and carry a line all the way to where it ends or meets another.
+- Use the space: what the figure is about fills the width, big enough to show the detail that
+  tells its parts apart (in a row of cells, what the chromosomes do in each).
+- Before sending, go over every mark and compare it with the sentences beside it. If the text
+  says inverted, meeting, moving apart or smaller, the drawing shows exactly that.
+- A step-by-step process shows one step at a time with Previous and Next (and the step's
+  sentence), or all of them at once when there are four or fewer.
+- Make it interactive only when changing something teaches the idea; a still diagram, drawn
+  well, is often the better figure.
 
 ## Interaction
 

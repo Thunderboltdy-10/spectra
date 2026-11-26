@@ -225,6 +225,22 @@ impl GrantRegistry {
         Ok(selection)
     }
 
+    /// Where a chosen folder sits inside the grant that carries it: nothing
+    /// when it is that folder, or its path when a larger one already syncs.
+    pub fn place_within(grant: &Grant, chosen: &Path) -> String {
+        let chosen = chosen.canonicalize().unwrap_or_else(|_| chosen.to_path_buf());
+        chosen
+            .strip_prefix(&grant.root)
+            .map(|relative| {
+                relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .unwrap_or_default()
+    }
+
     /// Which grant already carries this file, and where it sits within it.
     fn synced_file(&self, path: &Path) -> Option<SyncedFile> {
         let grants = self.grants.reading();

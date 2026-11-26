@@ -119,13 +119,14 @@
 .spectra-document-studio[data-layout="continuous"] .document-page .ProseMirror {
   flex: 1 0 auto;
   min-height: 320px;
-  padding: 56px max(56px, calc((100% - 720px) / 2)) calc(var(--spectra-composer-safe-area, 0px) + 96px);
+  padding: 64px max(56px, calc((100% - 720px) / 2)) calc(var(--spectra-composer-safe-area, 0px) + 96px);
 }
 /* A long document opens as fast as a short one: blocks out of view are not
-   laid out or painted until they scroll near, keeping the size they last had.
+   laid out or painted at first. The rest is laid out right after opening
+   (editor/settle-layout.ts), so nothing fills in under a scroll.
    Flowing only, since the page views measure every block to place breaks;
    pictures and floats are left whole, as containment would clip them. */
-.spectra-document-studio[data-layout="continuous"] .ProseMirror > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, .tableWrapper):not([data-editor-selection]):not(:has(img, [data-float])) {
+.spectra-document-studio[data-layout="continuous"]:not([data-settled]) .ProseMirror > :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, .tableWrapper):not([data-editor-selection]):not(:has(img, [data-float])) {
   content-visibility: auto;
   contain-intrinsic-size: auto 1.6em;
 }
@@ -665,7 +666,7 @@
   padding: 0 10px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
-  background: color-mix(in oklab, var(--card-paper) 70%, var(--bg-primary));
+  background: var(--bg-primary);
   color: var(--text-primary);
   font-size: var(--text-caption);
   outline: none;
@@ -808,7 +809,7 @@
   --prose-leading: 1.62;
   min-height: 320px;
   /* Room on the left for the block handles, which stand in the margin. */
-  padding: 24px 32px calc(var(--spectra-composer-safe-area, 0px) + 48px) 64px;
+  padding: 32px 32px calc(var(--spectra-composer-safe-area, 0px) + 48px) 64px;
 }
 .spectra-document-studio[data-compact][data-layout="page"] .document-desk {
   padding: 20px 16px calc(var(--spectra-composer-safe-area, 0px) + 32px);
@@ -1051,4 +1052,9 @@
 ::highlight(spectra-find-current) {
   background-color: color-mix(in oklab, var(--brand-primary) 45%, transparent);
   color: var(--text-primary);
+}
+
+/* Carrying a look: the pointer is the brush that will give it. */
+.spectra-document-studio .ProseMirror[data-format-brush] {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3v12M3 3h4M3 15h4' stroke='white' stroke-width='3.5'/%3E%3Cpath d='M5 3v12M3 3h4M3 15h4' stroke='%23222' stroke-width='1.5'/%3E%3Cpath d='M20 3l-7 7M13 10c-1.800-.400-3.300.800-3.600 2.600-.200 1.300-.900 2-2 2.400 2.600 1 6.200.300 7-2.200.300-1.200-.300-2.300-1.400-2.800z' fill='%23fff' stroke='%23222' stroke-width='1.500'/%3E%3C/svg%3E") 5 9, copy;
 }

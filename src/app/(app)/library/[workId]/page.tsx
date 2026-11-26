@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import Loading from "./loading";
 import { SpectraShell } from "@/features/spectra/pages/spectra-shell";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +12,7 @@ export default async function LibraryWorkPage({
   const { workId } = await params;
   return (
     <Suspense
-      fallback={<div className="h-full min-h-0" />}
+      fallback={<Loading />}
     >
       <SpectraShell surface="library" initialArtifactId={workId} />
     </Suspense>

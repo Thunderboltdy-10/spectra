@@ -15,7 +15,14 @@ export function nativeMaterializationRequest(artifactId: string) {
  */
 export function nativeLiveContentKey(content: unknown): string {
   if (content == null || typeof content !== "object") return "";
-  const value = content as Record<string, unknown>;
+  let key = keys.get(content);
+  if (key === undefined) keys.set(content, key = contentKeyOf(content as Record<string, unknown>));
+  return key;
+}
+
+const keys = new WeakMap<object, string>();
+
+function contentKeyOf(value: Record<string, unknown>): string {
   if (Array.isArray(value.blocks)) {
     return value.blocks
       .map((block) => {
@@ -38,6 +45,13 @@ export function nativeLiveContentKey(content: unknown): string {
       Object.entries(value).filter(([key]) => key !== "viewport" && key !== "nativeBinding"),
     );
     return `board\t${digest(JSON.stringify(board))}`;
+  }
+  // A workbook or a deck: which sheet is in front is a view, not an edit.
+  if (Array.isArray(value.sheets) || Array.isArray(value.slides)) {
+    const held = Object.fromEntries(
+      Object.entries(value).filter(([key]) => key !== "activeSheetId" && key !== "nativeBinding"),
+    );
+    return `${Array.isArray(value.sheets) ? "sheets" : "slides"}\t${digest(JSON.stringify(held))}`;
   }
   return "";
 }

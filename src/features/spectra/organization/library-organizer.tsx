@@ -1,5 +1,8 @@
 "use client";
 
+import { HiddenTypesProvider, onlyType, useHiddenTypesChoice, useHiddenTypesSetting } from "./hidden-types";
+import { LoadingRows } from "@/components/ui/page-state";
+import { WorkHomeCancelled } from "../bridge/device-works";
 import {
   useCallback,
   useEffect,
@@ -72,7 +75,6 @@ import {
   windowRange,
   type SortDirection,
   type SortKey,
-  type TypeFilter,
 } from "./tree-model";
 import { IconButton } from "@/components/ui/icon-button";
 import { useOrganizerDrag } from "./organizer-drag";
@@ -84,10 +86,12 @@ import type { SpectraCommandOutcome } from "../events/contracts";
 import { subscribeIdleSurfaceRefresh } from "../data/idle-surface";
 import { LIBRARY_IMPORT_ACCEPT } from "./library-import";
 import {
+  SurfaceHiddenTypes,
   SurfaceMoreMenu,
   SurfaceNewMenu,
   SurfaceSearch,
   SurfaceSelectToggle,
+  SurfaceTasksToggle,
   SurfaceViewSwitch,
   type BlueprintChoiceKey,
 } from "./surface-chrome";
@@ -95,8 +99,10 @@ import { LayoutGrid, Rows3 } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
 import { beginCreation, sendInto } from "../life/use-life";
 import { ClassShelf, classWorkspaceIdentity, isClassWorkspace } from "./class-shelf";
-import { LibraryShelf, LibraryShelfSkeleton } from "./library-shelf";
+import { LibraryShelf } from "./library-shelf";
+import { LibraryShelfSkeleton } from "./library-shelf-skeleton";
 import { FolderShelf } from "./folder-shelf";
+import { ArrivingRows, ArrivingShelf, MovingFilesProvider, useMovingFiles, useMovingFilesHere } from "./moving-files";
 import { LibraryCrumbs, crumbSteps } from "./library-crumbs";
 import { useLibraryView, useQuickPane } from "./library-view";
 import type { WorkPicking } from "./library-note";
@@ -268,7 +274,7 @@ function LibraryFailure({ onRetry, attempt }: { onRetry: () => void; attempt: nu
     const timer = window.setTimeout(onRetry, 1_200);
     return () => window.clearTimeout(timer);
   }, [attempt, onRetry]);
-  if (attempt === 0) return <p role="status" className="p-4 text-body text-[var(--text-secondary)]">Opening the Library again.</p>;
+  if (attempt === 0) return <LoadingRows count={6} label="Opening the Library again" className="p-4" />;
   return (
     <div role="alert" className="p-4 text-body text-[var(--text-secondary)]">
       <p>The Library didn&apos;t load. Your artifacts are safe.</p>
@@ -282,6 +288,7 @@ function LibraryFailure({ onRetry, attempt }: { onRetry: () => void; attempt: nu
 export function LibraryOrganizer(props: LibraryOrganizerProps) {
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  const hiddenTypes = useHiddenTypesChoice();
   return (
     <IsolatedErrorBoundary
       key={`${props.scope?.nodeId ?? "root"}:${attempt}`}
@@ -295,7 +302,11 @@ export function LibraryOrganizer(props: LibraryOrganizerProps) {
         )
       }
     >
-      <LibraryOrganizerContent {...props} />
+      <HiddenTypesProvider value={hiddenTypes}>
+        <MovingFilesProvider>
+          <LibraryOrganizerContent {...props} />
+        </MovingFilesProvider>
+      </HiddenTypesProvider>
     </IsolatedErrorBoundary>
   );
 }
@@ -330,6 +341,7 @@ function LibraryOrganizerContent({
   const book = useClassBook();
   const productOnline = useProductOnline();
   const folderSync = useFolderSync();
+  const moving = useMovingFiles();
   const [replicaRows, setReplicaRows] = useState<
     | ReadonlyArray<{
         workId: string;
@@ -381,7 +393,9 @@ function LibraryOrganizerContent({
   const [selection, setSelection] = useState(EMPTY_SELECTION);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [term, setTerm] = useState("");
-  const [filter, setFilter] = useState<TypeFilter>("all");
+  /** Kinds of work put out of sight, kept on this device; `only` when one is left. */
+  const [hidden, setHidden] = useHiddenTypesSetting();
+  const only = onlyType(hidden);
   const [sortKey, setSortKey] = useState<"manual" | SortKey>("manual");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const [scrollTop, setScrollTop] = useState(0);
@@ -430,22 +444,21 @@ function LibraryOrganizerContent({
   // Folder/class shelves own their paginated reads. Keep the hidden list
   // unsubscribed; the root shelf still uses this query for its places.
   const nestedShelf = inFolder && currentParentId !== null && !searching &&
-    filter === "all" && view === "shelf" && renamingId === null;
+    view === "shelf" && renamingId === null;
   const children = useTreeChildren(currentParentId, {
     enabled: inFolder && !searching && !nestedShelf,
     sortKey,
     direction: sortDirection,
-    typeFilter: filter,
     withoutThreads: true,
   });
   /* Threads are kept behind the Threads button, not among the work; only
      search reaches them here. */
-  const search = useTreeSearch(term, undefined, floorId, filter);
+  const search = useTreeSearch(term, undefined, floorId, only ?? undefined);
   const quick = useTreeQuickView(
     !searching && location.kind === "quick" ? location.view : null,
     PLACES_AND_WORK,
     floorId,
-    filter,
+    only ?? undefined,
   );
   const trash = useTreeTrash(!searching && location.kind === "trash");
   const path = useTreePath(inFolder ? location.nodeId : null);
@@ -468,13 +481,14 @@ function LibraryOrganizerContent({
   const hasMore = paginated && (page.status === "CanLoadMore" || page.status === "LoadingMore");
 
   const rows = useMemo(() => {
-    const base = filterRows(source ?? [], filter);
+    const base = filterRows(source ?? [], hidden, flat && location.kind !== "trash" ? (only ?? "all") : "all");
     if (!flat || sortKey === "manual") return base;
     return sortRows(base, sortKey, sortDirection);
-  }, [source, filter, sortKey, sortDirection, flat]);
+  }, [source, hidden, only, sortKey, sortDirection, flat, location.kind]);
 
   // Picking keeps the shelf: its cards are picked where they stand.
   const atShelfRoot = inFolder && currentParentId === null && !scope;
+  const arrivingHere = useMovingFilesHere(inFolder && !searching ? currentParentId : undefined);
   const folderShelf = inFolder && currentParentId !== null && path?.node.nodeId === currentParentId ? path.node : null;
   /* A class's workspace opens as the class (LIBRARY.md, "A class"), with the
      same switch to its plain rows. */
@@ -485,7 +499,7 @@ function LibraryOrganizerContent({
   const shelfable = inFolder && !searching;
   // Shelf cards have no name field. Use the existing row editor during a
   // rename, then return to the reader's chosen view without changing it.
-  const shelf = shelfable && filter === "all" && view === "shelf" && renamingId === null;
+  const shelf = shelfable && view === "shelf" && renamingId === null;
 
   const picking = useMemo<WorkPicking | undefined>(
     () =>
@@ -618,6 +632,7 @@ function LibraryOrganizerContent({
       await operation();
       if (failureToastId !== undefined) toast.dismiss(failureToastId);
     } catch (error) {
+      if (error instanceof WorkHomeCancelled) return;
       showRetryToast(
         treeFailureMessage(error, label),
         (id) => execute(label, operation, id),
@@ -695,6 +710,10 @@ function LibraryOrganizerContent({
     };
   }, []);
 
+  /* A folder opened from where it is also shown (a workspace, say) keeps the
+     path that led to it, rather than jumping to the one it lives at. */
+  const [enteredThrough, setEnteredThrough] = useState<{ nodeId: string; steps: ReturnType<typeof crumbSteps> } | null>(null);
+  const crumbsNow = useRef<ReturnType<typeof crumbSteps>>([]);
   const openNode = useCallback(
     (node: TreeNode) => {
       // A workspace is a place: it opens on its own, unless it is where this surface already stands.
@@ -720,6 +739,7 @@ function LibraryOrganizerContent({
         return;
       }
       if (target && (kind === "folder" || kind === "workspace")) {
+        setEnteredThrough(location.kind === "folder" ? { nodeId: target.nodeId, steps: crumbsNow.current } : null);
         navigate({ kind: "folder", nodeId: target.nodeId });
         return;
       }
@@ -727,7 +747,7 @@ function LibraryOrganizerContent({
       if (kind === "work") onOpenWork(sourceId);
       else if (kind === "thread") onOpenThread(sourceId, name);
     },
-    [floorId, navigate, onOpenThread, onOpenWork, onOpenWorkspace],
+    [floorId, location, navigate, onOpenThread, onOpenWork, onOpenWorkspace],
   );
 
   const moveNodes = useCallback(
@@ -830,7 +850,6 @@ function LibraryOrganizerContent({
 
   const createFolderHere = useCallback(() => {
     void run("The folder was not created.", async () => {
-      // Dots gather at the press; the folder's row grows out of them.
       const creation = beginCreation({ into: "item" });
       const created = await actions.createFolder("New folder", currentParentId).catch((error: unknown) => {
         creation.cancel();
@@ -857,8 +876,8 @@ function LibraryOrganizerContent({
       run("The artifact was not created.", async () => {
         const payload = createDefaultArtifactPayload(blueprintKey);
         if (title) payload.title = title;
-        // Dots gather at the press; the work's studio grows out of them.
-        const creation = beginCreation();
+        // Its editor's skeleton stands where it opens until it does.
+        const creation = beginCreation({ type: blueprintKey });
         const created = await actions
           .createWorkHere({
             blueprintKey,
@@ -1112,15 +1131,18 @@ function LibraryOrganizerContent({
 
   /* The path runs from the top of the Library, through the workspace the
      surface is in, to the open folder (LIBRARY.md, "The path"). */
-  const crumbs = useMemo(
-    () =>
-      crumbSteps({
-        path: path && inFolder && path.node.nodeId === currentParentId ? [...path.ancestors, path.node] : [],
-        floor: scope ? { nodeId: scope.nodeId, label: scope.label } : null,
-        onLeaveFloor: onLeaveScope ? () => onLeaveScope() : undefined,
-      }),
-    [path, inFolder, currentParentId, scope, onLeaveScope],
-  );
+  const crumbs = useMemo(() => {
+    const steps = crumbSteps({
+      path: path && inFolder && path.node.nodeId === currentParentId ? [...path.ancestors, path.node] : [],
+      floor: scope ? { nodeId: scope.nodeId, label: scope.label } : null,
+      onLeaveFloor: onLeaveScope ? () => onLeaveScope() : undefined,
+    });
+    const through = enteredThrough ? steps.findIndex((step) => step.nodeId === enteredThrough.nodeId) : -1;
+    return through < 0 ? steps : [...enteredThrough!.steps, ...steps.slice(through)];
+  }, [path, inFolder, currentParentId, scope, onLeaveScope, enteredThrough]);
+  useEffect(() => {
+    crumbsNow.current = crumbs;
+  }, [crumbs]);
 
   /* Somewhere picked in the quick access pane, with the way down to it. A
      place in another workspace is that workspace's; one outside every
@@ -1216,11 +1238,7 @@ function LibraryOrganizerContent({
           {shelfable ? (
             <SurfaceViewSwitch
               view={shelf ? "shelf" : "list"}
-              onChange={(next) => {
-                setView(next);
-                // The shelf shows everything; asking for it lifts a type filter.
-                if (next === "shelf") setFilter("all");
-              }}
+              onChange={setView}
               views={VIEW_CHOICES}
             />
           ) : null}
@@ -1247,6 +1265,7 @@ function LibraryOrganizerContent({
         </div>
 
         <div className="surface-bar-tools">
+          {location.kind === "trash" ? null : <SurfaceHiddenTypes hidden={hidden} onClear={() => setHidden([])} />}
           {/* One search, one filter, one create menu, for both views. */}
           <SurfaceSearch
             value={term}
@@ -1290,14 +1309,15 @@ function LibraryOrganizerContent({
             onSyncFiles={{ label: "Sync computer files", run: () => void folderSync.syncFiles(currentParentId) }}
           />
           )}
+          {location.kind === "trash" ? null : <SurfaceTasksToggle hidden={hidden} onChange={setHidden} />}
           {onToggleSelect && location.kind !== "trash" ? (
             <SurfaceSelectToggle selecting={Boolean(selecting)} onToggle={onToggleSelect} />
           ) : null}
           {/* How the place is shown, narrowed and ordered: one menu, so the
               bar is where you are, search, New and Select. */}
           <SurfaceMoreMenu
-            filter={filter}
-            onFilterChange={setFilter}
+            hidden={hidden}
+            onHiddenChange={setHidden}
             sortKey={sortKey}
             direction={sortDirection}
             onSortKeyChange={setSortKey}
@@ -1334,6 +1354,7 @@ function LibraryOrganizerContent({
 
         {shelf && classFolder ? (
           <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6">
+            <ArrivingShelf folderId={classFolder.nodeId} />
             <ClassShelf
               key={classFolder.nodeId}
               folderId={classFolder.nodeId}
@@ -1356,6 +1377,7 @@ function LibraryOrganizerContent({
           </section>
         ) : shelf && atShelfRoot ? (
           <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6">
+            <ArrivingShelf folderId={null} />
             <LibraryShelf
               nodes={children.nodes}
               loading={loading}
@@ -1374,6 +1396,7 @@ function LibraryOrganizerContent({
           </section>
         ) : shelf && folderShelf ? (
           <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6">
+            <ArrivingShelf folderId={folderShelf.nodeId} />
             <FolderShelf
               key={folderShelf.nodeId}
               folderId={folderShelf.nodeId}
@@ -1489,7 +1512,7 @@ function LibraryOrganizerContent({
                 <p role="status" className="px-2 py-6 text-body text-[var(--text-secondary)]">
                   No matching items on this page. Load more to continue looking.
                 </p>
-              ) : rows.length === 0 ? (
+              ) : rows.length === 0 && arrivingHere.length ? null : rows.length === 0 ? (
                 <EmptyState
                   location={location}
                   searching={searching}
@@ -1500,9 +1523,9 @@ function LibraryOrganizerContent({
                     location.kind === "folder" &&
                     location.nodeId === floorId
                   }
-                  filtered={filter !== "all"}
+                  filtered={hidden.length > 0 && location.kind !== "trash"}
                   onNewFolder={createFolderHere}
-                  onClearFilter={() => setFilter("all")}
+                  onClearFilter={() => setHidden([])}
                 />
               ) : (
                 <div
@@ -1543,19 +1566,23 @@ function LibraryOrganizerContent({
                           : undefined
                       }
                       syncLabel={
-                        node.sourceId
+                        moving.labelOf(node.nodeId) ??
+                        (node.sourceId
                           ? syncByWorkId.get(node.sourceId)?.label
-                          : undefined
+                          : undefined)
                       }
                       syncTone={
-                        node.sourceId
-                          ? syncByWorkId.get(node.sourceId)?.tone
-                          : undefined
+                        moving.labelOf(node.nodeId)
+                          ? "neutral"
+                          : node.sourceId
+                            ? syncByWorkId.get(node.sourceId)?.tone
+                            : undefined
                       }
                     />
                   ))}
                 </div>
               )}
+              {loading ? null : <ArrivingRows names={arrivingHere} />}
             </div>
 
             <footer className="flex h-8 shrink-0 items-center gap-3 border-t border-[var(--border-subtle)] px-4 text-micro text-[var(--text-tertiary)]">
@@ -1633,6 +1660,7 @@ function LibraryOrganizerContent({
           }
           destinations={destinations}
           onMoveTo={(nodes, to) => void transfer.moveTo(nodes, to)}
+          onShowIn={(nodes, to) => void transfer.showIn(nodes, to)}
           onDuplicateTo={(nodes, to) => void transfer.duplicateTo(nodes, to)}
           onNewFolder={createFolderHere}
           onNewWork={createWorkHere}
@@ -1751,6 +1779,7 @@ function NodeMenu({
   onCopy,
   destinations,
   onMoveTo,
+  onShowIn,
   onDuplicateTo,
   onNewFolder,
   onNewWork,
@@ -1773,6 +1802,7 @@ function NodeMenu({
   /** The workspaces (and the Library outside them) things can be sent to. */
   destinations: readonly Destination[];
   onMoveTo: (nodes: TreeNode[], to: Destination) => void;
+  onShowIn: (nodes: TreeNode[], to: Destination) => void;
   onDuplicateTo: (nodes: TreeNode[], to: Destination) => void;
   onNewFolder: () => void;
   onNewWork: (key: Parameters<typeof createDefaultArtifactPayload>[0]) => void;
@@ -1928,6 +1958,7 @@ function NodeMenu({
               </DropdownMenuItem>
             ) : null}
             {sendable ? sendMenu("Move to workspace", ArrowRight, (to) => onMoveTo(nodes, to)) : null}
+            {sendable ? sendMenu("Also show in", Link2, (to) => onShowIn(nodes, to)) : null}
             {duplicable ? sendMenu("Duplicate to workspace", Copy, (to) => onDuplicateTo(nodes, to)) : null}
             {sharable ? (
               <DropdownMenuItem onSelect={() => onSetShared(nodes, !allShared)}>
@@ -2035,8 +2066,8 @@ function EmptyState({
       }
     : filtered
       ? {
-          title: "Nothing of that type here",
-          body: "The filter is hiding everything in this folder.",
+          title: "Nothing to show here",
+          body: "Some types of work are hidden. Show everything to see what this folder holds.",
         }
       : location.kind === "trash"
         ? { title: "The Trash is empty", body: "Nothing has been thrown away." }
@@ -2079,7 +2110,7 @@ function EmptyState({
           onClick={onClearFilter}
           className="mt-2 flex h-8 items-center gap-1.5 rounded-control border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 text-ui text-[var(--text-primary)]"
         >
-          Clear the filter
+          Show everything
         </button>
       ) : !searching && location.kind === "folder" ? (
         <button

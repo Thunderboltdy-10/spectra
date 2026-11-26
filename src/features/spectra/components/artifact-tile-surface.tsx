@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { HostLayer } from "@/components/ui/layer-context";
 import { GripVertical, Maximize2, Plus, X } from "@/components/icons/glyph-icons";
 import {
   useEffect,
@@ -16,7 +17,7 @@ import type { SpectraArtifact } from "../data/api";
 import type { ApplicationCommandDispatcher } from "../commands/application-dispatcher";
 import { getWorkDefinition } from "../work/registry";
 import { isArtifactTypeKey } from "../artifacts/registry";
-import { presentWork, type PresentedWorkType } from "../artifacts/presentation";
+import { presentArtifact } from "../artifacts/presentation";
 import { spectraBus } from "../events";
 import {
   createAutomaticWorkbenchLayout,
@@ -210,6 +211,7 @@ export function ArtifactTileSurface({
   if (visibleArtifacts.length === 0) return null;
 
   return (
+    <HostLayer layer={isolated ? undefined : "panel"}>
     <section
       ref={stageRef}
       className={
@@ -362,6 +364,7 @@ export function ArtifactTileSurface({
         ) : null}
       </div>
     </section>
+    </HostLayer>
   );
 }
 
@@ -421,7 +424,7 @@ function AddWorkPicker({
             className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-left transition hover:bg-[var(--bg-hover)]"
           >
             <span className="min-w-0 flex-1 truncate text-ui text-[var(--text-primary)]">{artifact.title}</span>
-            <span className="text-micro text-[var(--text-tertiary)]">{presentWork(artifact.blueprintKey as PresentedWorkType, artifact.title)?.label}</span>
+            <span className="text-micro text-[var(--text-tertiary)]">{presentArtifact(artifact).label}</span>
           </button>
         ))}
         {found.length === 0 ? (

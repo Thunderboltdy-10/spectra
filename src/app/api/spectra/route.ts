@@ -1,7 +1,8 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { NextRequest } from "next/server";
 import { createHash, randomBytes } from "crypto";
 import { isAuthNoSchool, requireActor } from "@/lib/auth-server";
-import { convexMutation, convexQuery, storeArtifactContent } from "@/lib/convex-server";
+import { checkpointArtifactDurableContent, convexMutation, convexQuery, storeArtifactContent } from "@/lib/convex-server";
 import { badRequest, ok } from "@/lib/http";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 import { aiPublicLinkToken } from "@/lib/server-secrets";
@@ -840,7 +841,7 @@ export async function GET(request: NextRequest) {
   }, request);
 }
 
-export async function POST(request: NextRequest) {
+async function handlePost(request: NextRequest) {
   return withRouteErrorHandling(async () => {
     const _actor = await requireActor({ fresh: true });
     const body = (await request.json()) as Record<string, unknown>;
@@ -1436,12 +1437,29 @@ export async function POST(request: NextRequest) {
       return ok(result);
     }
 
-    if (action === "workMovedToDevice") {
-      const result = await spectraMutation("deviceWorks:movedToDevice", {
+    if (action === "awaitDevice") {
+      return ok(await spectraMutation("deviceWorks:awaitDevice", {
         artifactId: requireString(body.artifactId, "artifactId"),
-        storeId: requireString(body.storeId, "storeId"),
-      });
-      return ok(result);
+        ...(typeof body.storeId === "string" && body.storeId ? { storeId: body.storeId } : {}),
+      }));
+    }
+
+    if (action === "stopAwaiting") {
+      return ok(await spectraMutation("deviceWorks:stopAwaiting", {
+        artifactIds: Array.isArray(body.artifactIds) ? body.artifactIds.filter((id): id is string => typeof id === "string") : [],
+      }));
+    }
+
+    if (action === "workMovedToDevice") {
+      const artifactId = requireString(body.artifactId, "artifactId");
+      const storeId = requireString(body.storeId, "storeId");
+      try {
+        return ok(await spectraMutation("deviceWorks:movedToDevice", { artifactId, storeId }));
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.includes("WORK_STILL_SAVING")) throw error;
+        await checkpointArtifactDurableContent(artifactId);
+        return ok({ moved: false });
+      }
     }
 
     if (action === "workMovedToCloud") {
@@ -1455,6 +1473,7 @@ export async function POST(request: NextRequest) {
         tags: Array.isArray(body.tags) ? body.tags.filter((tag): tag is string => typeof tag === "string") : [],
         content,
         textIndex: typeof body.text === "string" ? body.text : "",
+        ...(typeof body.schemaVersion === "number" ? { schemaVersion: body.schemaVersion } : {}),
       });
       return ok(result);
     }
@@ -1950,3 +1969,5 @@ export async function POST(request: NextRequest) {
     return badRequest("That Spectra action is not available.");
   }, request);
 }
+
+export const POST = withStagedBody(handlePost);

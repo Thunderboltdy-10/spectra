@@ -81,8 +81,8 @@ describe("provider projection baseline", () => {
     expect(copied.summary).toBe("New instructions");
     expect(copied.content).toMatchObject({ description: "New instructions" });
   });
-  it("rejects a stale baseline while explicit rebase preserves uncertain personal text", () => {
-    const input = { previousSourceHash: "older", previous: { title: "Essay", description: "", summary: "" }, next };
+  it("advances text still reading as ManageBac sent it over a stale baseline, and keeps what was rewritten", () => {
+    const input = { previousSourceHash: "older", previous: { title: "Another title", description: "Other", summary: "Other" }, next };
     expect(refreshPlannerSourceProjection(current, input)).toBeNull();
     const rebased = refreshPlannerSourceProjection(current, { ...input, force: true })!;
     expect(rebased.title).toBe("Essay");

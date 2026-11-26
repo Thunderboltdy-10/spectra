@@ -44,12 +44,12 @@ import {
   FIELD_OBJECTS,
   BULK_BATCH,
   MAX_BANDS,
-  SEEN_MS,
   WARM_UP_MS,
   chooseSource,
   planBatch,
   useEditorFieldMoments,
 } from "../components/editor-field-moments";
+import { SEEN_MS } from "../components/ai-unseen";
 
 const RECT = { x: 100, y: 200, width: 300, height: 60 };
 

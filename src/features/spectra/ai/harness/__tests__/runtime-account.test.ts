@@ -21,6 +21,9 @@ class Socket extends EventTarget {
       queueMicrotask(() => {
         const emit = (value: unknown) => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) }));
         emit({ relay: "started" });
+        if (usage) emit({ type: "control_response", response: { request_id: "spectra-usage-init", response: { models: [
+          { value: "opus", displayName: "Opus 5.5" },
+        ] } } });
         if (usage) emit({ type: "control_response", response: { request_id: "spectra-usage", response: { rate_limits: {
           five_hour: { utilization: 8.5, resets_at: "2026-11-22T21:00:00Z" }, seven_day: { utilization: 0 },
         } } } });
@@ -173,7 +176,11 @@ it("returns both providers' subscription usage only when requested", async () =>
   const regular = await runtimeStatus("owner");
   expect(regular.codex.usage).toBeUndefined();
   expect(regular.claude.usage).toBeUndefined();
-  expect(io.urls).toHaveLength(2);
+  expect(regular.claude.models).toEqual([{ id: "opus", label: "Opus 5.5" }]);
+  // Asked once for its models, and not again for the next look.
+  expect(io.urls).toHaveLength(3);
+  await runtimeStatus("owner");
+  expect(io.urls).toHaveLength(5);
   const status = await runtimeStatus("owner", true);
   expect(status.codex.usage).toEqual({ fiveHour: { usedPercent: 14, resetsAt: 1_800_000_000_000 }, weekly: { usedPercent: 25 } });
   expect(status.claude.usage).toEqual({ fiveHour: { usedPercent: 8.5, resetsAt: Date.parse("2026-11-22T21:00:00Z") }, weekly: { usedPercent: 0 } });

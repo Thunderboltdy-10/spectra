@@ -9,21 +9,82 @@
 
 /* --- The header -------------------------------------------------------- */
 
+/* One line above the work: what kind it is (its mark), its name, where it is
+   kept, and on the right what can be done with it. */
 .spectra-artifact-studio[data-studio-mode] .spectra-artifact-header {
-  padding-top: 14px;
-  padding-bottom: 8px;
+  padding-block: 5px;
+}
+.spectra-artifact-kind {
+  display: grid;
+  width: 24px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+}
+.spectra-artifact-identity {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 14px;
+  padding-top: 3px;
 }
 .spectra-artifact-studio[data-studio-mode] .spectra-artifact-title {
-  font-size: 26px !important;
+  min-width: 4ch;
+  max-width: 100%;
+  max-height: 2.4em;
+  flex: 0 1 auto;
+  font-size: 21px !important;
   font-weight: 400;
   line-height: 1.2 !important;
+  field-sizing: content;
+}
+/* At rest it is one line: a long name fades out (a textarea has no ellipsis),
+   and is whole again while it is being changed. */
+.spectra-artifact-studio[data-studio-mode] .spectra-artifact-title:not(:focus) {
+  height: 1.4em;
+  max-height: 1.4em;
+  min-height: 0;
+  padding-block: 0.1em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.spectra-artifact-studio[data-studio-mode] .spectra-artifact-title[data-long]:not(:focus) {
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent 100%);
 }
 .spectra-artifact-header textarea:first-of-type {
   letter-spacing: -0.012em;
 }
-.spectra-artifact-studio[data-studio-mode] .spectra-artifact-kind {
-  color: var(--text-tertiary);
-  font-weight: 500;
+.spectra-artifact-identity .work-origin,
+.spectra-artifact-identity > .flex {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  white-space: nowrap;
+}
+.spectra-artifact-identity > .flex,
+.spectra-artifact-identity > .work-origin {
+  flex-shrink: 1000;
+}
+/* No room for both: the name stays, and where it is kept is its folder alone. */
+@container work-header (max-width: 34rem) {
+  .spectra-artifact-identity .work-origin-path,
+  .spectra-artifact-identity > .flex > span {
+    display: none;
+  }
+}
+
+.work-description {
+  width: 100%;
+  margin-top: 10px;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  outline: none;
+  resize: none;
+  field-sizing: content;
 }
 
 /* --- The work's ink ------------------------------------------------------

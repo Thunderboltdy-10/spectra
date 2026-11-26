@@ -32,6 +32,7 @@ export function ConfirmDialog({
   pending = false,
   confirmDisabled = false,
   layer = "modal",
+  other,
   onCancel,
   onConfirm,
 }: {
@@ -46,6 +47,8 @@ export function ConfirmDialog({
   /** The action is not possible; `detail` must say why. */
   confirmDisabled?: boolean;
   layer?: SpectraLayer;
+  /** A third way out, quieter than the two answers. */
+  other?: { label: string; onSelect: () => void };
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -60,18 +63,23 @@ export function ConfirmDialog({
       <DialogContent
         role="alertdialog"
         layer={layer}
-        hideCloseButton
+        hideCloseButton={pending}
         className="max-w-[380px] gap-5 p-5"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancelRef.current?.focus();
         }}
       >
-        <DialogHeader>
+        <DialogHeader className="pr-8">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{detail}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
+          {other ? (
+            <Button variant="ghost" className="sm:mr-auto" disabled={pending} onClick={other.onSelect}>
+              {other.label}
+            </Button>
+          ) : null}
           <Button
             ref={cancelRef}
             variant="secondary"

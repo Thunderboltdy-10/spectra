@@ -1,0 +1,143 @@
+"use client";
+
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { PrismLoader, type PrismOptics } from "@/components/spectra-prism-optic";
+import type { PrismStatus } from "../life/prism";
+
+/*
+ * The island folded into Spectra's mark (the "icon" rest). It stands alone at
+ * the bottom of the screen, says with its own body what Spectra is doing, and
+ * feels the pointer coming: inside NEAR the bar unrolls out of it and the mark
+ * rolls to the left, to the place it has on the bar. Nothing invisible covers
+ * the page for that; the distance is measured as the pointer moves.
+ */
+
+/** How close the pointer comes before the island opens, from the mark's middle. */
+const NEAR = 92;
+/** The pointer has to mean it: passing by on the way elsewhere opens nothing. */
+const DWELL_MS = 110;
+/** Opened this way, how far from the bar the pointer goes before it folds again. */
+const KEEP = 64;
+
+const OPTICS: Partial<Record<PrismStatus, PrismOptics>> = { working: "working", needs: "waiting", done: "completed", problem: "failed" };
+
+const apart = (event: PointerEvent, box: DOMRect) =>
+  Math.hypot(Math.max(box.left - event.clientX, 0, event.clientX - box.right), Math.max(box.top - event.clientY, 0, event.clientY - box.bottom));
+
+function within(seat: Element | null | undefined, at: { clientX: number; clientY: number } | null) {
+  const box = seat?.getBoundingClientRect();
+  return Boolean(box && at && Math.hypot(at.clientX - (box.x + box.width / 2), at.clientY - (box.y + box.height / 2)) <= NEAR);
+}
+
+/** How many threads have something new, on Spectra's mark. */
+export function IslandUnread({ count }: { count: number }) {
+  return count ? (
+    <span className="island-unread" aria-label={`${count} unread`} role="status">
+      {count > 9 ? "9+" : count}
+    </span>
+  ) : null;
+}
+
+export function IslandSeal({
+  sealRef,
+  open,
+  status,
+  unread,
+  busy,
+  barOf,
+  onOpen,
+  onAway,
+}: {
+  sealRef: RefObject<HTMLButtonElement | null>;
+  open: boolean;
+  status: PrismStatus | null;
+  /** Threads with something new to read. */
+  unread: number;
+  /** Something stands over the page (a dialog, a menu): the mark waits. */
+  busy: () => boolean;
+  /** The bar it unrolls into. */
+  barOf: () => HTMLElement | null | undefined;
+  onOpen: (how: "near" | "press") => void;
+  /** The pointer that opened it left again without touching the bar. */
+  onAway: () => void;
+}) {
+  const [turns, setTurns] = useState(0);
+  const before = useRef(open);
+  // Closed under a pointer that is still there (Escape), it waits for that pointer to leave first.
+  const armed = useRef(true);
+  const pointer = useRef<{ clientX: number; clientY: number } | null>(null);
+  const latest = useRef({ busy, barOf, onOpen, onAway });
+  latest.current = { busy, barOf, onOpen, onAway };
+
+  useEffect(() => {
+    if (before.current === open) return;
+    before.current = open;
+    if (!open) armed.current = !within(sealRef.current?.parentElement, pointer.current);
+    setTurns((count) => count + 1);
+  }, [open, sealRef]);
+
+  // Where the mark sits on the bar, so it rolls there rather than fading where it stood.
+  const [travel, setTravel] = useState({ x: 0, y: 0 });
+  useEffect(() => {
+    if (!open) return;
+    const seal = sealRef.current?.parentElement?.getBoundingClientRect();
+    const mark = latest.current.barOf()?.querySelector("[data-agent-switch]")?.getBoundingClientRect();
+    if (seal && mark?.width) setTravel({ x: mark.x + mark.width / 2 - (seal.x + seal.width / 2), y: mark.y + mark.height / 2 - (seal.y + seal.height / 2) });
+  }, [open, sealRef]);
+
+  useEffect(() => {
+    let dwell = 0;
+    let leaving = false;
+    const stop = () => {
+      window.clearTimeout(dwell);
+      dwell = 0;
+    };
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      pointer.current = { clientX: event.clientX, clientY: event.clientY };
+      if (open) {
+        const bar = latest.current.barOf()?.getBoundingClientRect();
+        const away = Boolean(bar && apart(event, bar) > KEEP);
+        if (away && !leaving) latest.current.onAway();
+        leaving = away;
+        return;
+      }
+      if (!within(sealRef.current?.parentElement, event)) {
+        armed.current = true;
+        stop();
+      } else if (armed.current && !dwell && !event.buttons && !latest.current.busy()) {
+        dwell = window.setTimeout(() => {
+          dwell = 0;
+          latest.current.onOpen("near");
+        }, DWELL_MS);
+      }
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("pointerdown", stop, { passive: true });
+    return () => {
+      stop();
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerdown", stop);
+    };
+  }, [open, sealRef]);
+
+  return (
+    <div className="island-seal-seat" style={{ "--seal-x": `${travel.x}px`, "--seal-y": `${travel.y}px` } as React.CSSProperties}>
+      <button
+        ref={sealRef}
+        type="button"
+        className="island-seal"
+        data-open={open || undefined}
+        data-state={status ?? undefined}
+        data-island-home={open ? undefined : ""}
+        aria-label={status === "needs" ? "Open the island. Spectra has a question" : status === "working" ? "Open the island. Spectra is working" : "Open the island"}
+        aria-keyshortcuts="Control+J"
+        inert={open}
+        onClick={() => onOpen("press")}
+      >
+        <PrismLoader size={24} optics={(status && OPTICS[status]) || "dormant"} interactive turns={turns} />
+        <IslandUnread count={unread} />
+      </button>
+    </div>
+  );
+}

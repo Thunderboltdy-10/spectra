@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { X } from "@/components/icons/glyph-icons";
+import { SuggestInput, useSuggestions } from "@/components/ui/suggest-input";
 
 /**
  * Words added one at a time, for tags and standards on any sheet: Enter or a
@@ -25,8 +26,9 @@ export function ChipInput({
 }) {
   const [draft, setDraft] = useState("");
   const full = max !== undefined && values.length >= max;
-  const add = () => {
-    const value = draft.trim().replace(/^#+/, "").replace(/,$/, "");
+  const known = useSuggestions(label, values);
+  const add = (word = draft) => {
+    const value = word.trim().replace(/^#+/, "").replace(/,$/, "");
     setDraft("");
     if (!value || full || values.some((candidate) => candidate.toLowerCase() === value.toLowerCase())) return;
     onChange([...values, value]);
@@ -44,12 +46,14 @@ export function ChipInput({
         </span>
       ))}
       {disabled || full ? null : (
-        <input
+        <SuggestInput
           value={draft}
+          options={known}
           placeholder={values.length ? "Add" : `Add a ${label}`}
           aria-label={`Add ${label}`}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={add}
+          onChange={setDraft}
+          onPick={add}
+          onBlur={() => add()}
           onKeyDown={(event) => {
             if (event.key !== "Enter" && event.key !== ",") return;
             event.preventDefault();

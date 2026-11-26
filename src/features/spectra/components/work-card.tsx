@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { presentWork, type PresentedWorkType } from "../artifacts/presentation";
+import { officeAppOf, presentWork, type PresentedWorkType } from "../artifacts/presentation";
 import { fileKind, previewExtent, type TaskStatus, type WorkPreview } from "../artifacts/work-preview";
 import { PageThumbnail } from "../whiteboard/page-thumbnail";
 import { nativePictureUrl } from "../whiteboard/onenote-media";
@@ -33,6 +33,8 @@ const SlideCanvas = dynamic(
 export type WorkCardContent = {
   type: PresentedWorkType;
   title: string;
+  /** The Office or OneNote format it came from: it shows that app's icon. */
+  nativeFormat?: string | null;
   /** `undefined` while it is being read; `null` when the work has nothing to show. */
   preview: WorkPreview | null | undefined;
   summary?: string;
@@ -48,10 +50,10 @@ export type WorkCardContent = {
  * on a view across every place (Home, the Library's shelf), the ink of the
  * place it lives in.
  */
-export function workCardStyle(type: PresentedWorkType, ink?: string | null, name?: string) {
+export function workCardStyle(type: PresentedWorkType, ink?: string | null, name?: string, nativeFormat?: string | null) {
   if (ink) return { "--work-hue": ink, "--work-tint": `color-mix(in oklab, ${ink} 16%, var(--card-paper))` } as CSSProperties;
   // A file wears the colour of what it holds (a spreadsheet, a slide deck), named by its extension.
-  const meta = presentWork(type, name) ?? presentWork("resource");
+  const meta = presentWork(type, name, nativeFormat) ?? presentWork("resource");
   return { "--work-hue": meta.color, "--work-tint": meta.soft } as CSSProperties;
 }
 
@@ -72,7 +74,7 @@ export function WorkCard({
   workId?: string;
 }) {
   return (
-    <Link href={href} prefetch={false} onClick={onOpen ? sideClick(onOpen) : undefined} data-work-card={content.type} data-work-source={workId} style={workCardStyle(content.type, ink, content.title)} className={cn("work-card group", className)}>
+    <Link href={href} prefetch={false} onClick={onOpen ? sideClick(onOpen) : undefined} data-work-card={content.type} data-work-source={workId} style={workCardStyle(content.type, ink, content.title, content.nativeFormat)} className={cn("work-card group", className)}>
       <WorkCardBody {...content} />
     </Link>
   );
@@ -81,6 +83,7 @@ export function WorkCard({
 export function WorkCardBody({
   type,
   title,
+  nativeFormat,
   preview,
   summary,
   place,
@@ -100,7 +103,7 @@ export function WorkCardBody({
   /** The face alone, where the tabs above it are someone else's (a stack). */
   bare?: boolean;
 }) {
-  const meta = presentWork(type, title);
+  const meta = presentWork(type, title, nativeFormat);
   return (
     <>
       {bare ? null : (
@@ -116,7 +119,7 @@ export function WorkCardBody({
           {title}
         </span>
         <span className="work-card-preview" aria-hidden>
-          <PreviewFace type={type} title={title} preview={preview} summary={summary} live={live} />
+          <PreviewFace type={type} title={title} nativeFormat={nativeFormat} preview={preview} summary={summary} live={live} />
         </span>
         {status}
         <span className="work-card-foot">
@@ -143,12 +146,21 @@ function isBlank(preview: WorkPreview | null, title: string) {
   return (!heading || heading === title.trim()) && preview.lines.every((line) => typeof line === "string") && BLANK_TEXT.test(preview.lines.join(" ").trim());
 }
 
-function PreviewFace({ type, title, preview, summary, live }: { type: PresentedWorkType; title: string; preview: WorkPreview | null | undefined; summary?: string; live?: boolean }) {
+function PreviewFace({ type, title, nativeFormat, preview, summary, live }: { type: PresentedWorkType; title: string; nativeFormat?: string | null; preview: WorkPreview | null | undefined; summary?: string; live?: boolean }) {
   if (preview === undefined) return <PreviewGhost />;
   // Spectra is writing a work that has nothing in it yet: the lines it will take, as a skeleton.
   if (live && isBlank(preview, title)) return <GhostLines count={4} className="pt-1" />;
   if (!preview) {
-    const kind = type === "resource" ? fileKind(title) : null;
+    // An Office file or OneNote page whose words have not come yet: the app it is from, on its page.
+    const app = type === "resource" ? officeAppOf(nativeFormat ?? fileKind(title)) : null;
+    if (app)
+      return (
+        <span className="work-preview-app">
+          <Icon name={presentWork(type, title, nativeFormat).glyph} size={40} />
+          <span>{app === "OneNote" ? "A page in OneNote" : `From ${app}`}</span>
+        </span>
+      );
+    const kind = type === "resource" ? fileKind(title) ?? (nativeFormat ? nativeFormat.toUpperCase() : null) : null;
     if (kind) return <span className="work-preview-file">{kind}</span>;
     return summary ? <span className="work-preview-text line-clamp-4">{summary}</span> : <span className="work-preview-empty">Nothing in it yet</span>;
   }

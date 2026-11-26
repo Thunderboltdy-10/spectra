@@ -36,6 +36,7 @@ import {
   WordField,
 } from "./reference-citation-nodes";
 import { StableBlockId } from "./stable-block-id";
+import { VisualNode } from "./visual-node";
 import { WordChart } from "./word-chart";
 
 /** How a table's lines are drawn: every line, the rows only, the outside only, or none. */
@@ -231,6 +232,7 @@ export function documentSchemaExtensions(options: DocumentSchemaOptions = {}): A
     Callout,
     Equation,
     InlineEquation,
+    VisualNode,
     SpectraReferenceNode,
     SpectraCitationNode,
     WordCommentBoundary,

@@ -1,5 +1,6 @@
 "use client";
 
+import { noteHomeThread } from "../components/page-sides";
 import dynamic from "next/dynamic";
 import { requestFullView } from "../components/full-view-origin";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -334,20 +335,12 @@ export function ChatShell() {
     "spectra.shared.artifactStudio",
     artifacts,
   );
-  const clearedWorkspaceArtifactRef = useRef(false);
+  // What was open beside this thread opens beside it again.
   const carriedWorkRef = useRef<string | null>(null);
   useEffect(() => {
-    if (clearedWorkspaceArtifactRef.current) return;
-    clearedWorkspaceArtifactRef.current = true;
-    // The work open beside the last page stays open here (a thread going full
-    // screen, or moving between pages); everything else starts closed.
     carriedWorkRef.current = carriedSplitWorkId();
-    studio.closeStudio();
-    closePresentation("split");
-    closePresentation("tab");
-    closePresentation("tile");
-    closePresentation("thread-panel");
-  }, [closePresentation, studio]);
+  }, []);
+  useEffect(() => noteHomeThread(threadId ?? undefined), [threadId]);
   const openArtifact = useCallback(
     (artifactId: string) => {
       // A user-chosen open ends spectating; a follow-dispatched open does not.
@@ -450,6 +443,16 @@ export function ChatShell() {
     [openArtifact, preferences, replacePreferences, router],
   );
 
+  /** Works under the one open, each opened from inside the one before it. */
+  const coveredRef = useRef<string[]>([]);
+  const closeBeside = () => {
+    const back = coveredRef.current.pop();
+    if (back) openArtifact(back);
+    // Closed from its full view, it is beside the thread again.
+    else if (studio.mode === "tab" && studio.activeArtifact) studio.openSplit(studio.activeArtifact);
+    else studio.closeStudio();
+  };
+
   const focusedArtifact = studio.activeArtifact;
   useEffect(() => {
     setVisibleArtifactIds(focusedArtifact ? [focusedArtifact._id] : []);
@@ -489,8 +492,15 @@ export function ChatShell() {
   });
 
   useEffect(() => {
-    const removeWork = spectraBus.handle("work.open", ({ workId, region }) => {
+    const removeWork = spectraBus.handle("work.open", ({ workId, region, surface, from }) => {
       expectLanding(workId, region);
+      const shown = studio.activeArtifactId;
+      coveredRef.current = from && shown && shown !== workId && surface !== "full" ? [...coveredRef.current, shown] : [];
+      if (surface === "full") {
+        requestFullView(workId);
+        router.push(`/library/${encodeURIComponent(workId)}`);
+        return;
+      }
       return openArtifact(workId);
     });
     const removeConversation = spectraBus.handle(
@@ -524,7 +534,7 @@ export function ChatShell() {
       removeConversation();
       removeStop();
     };
-  }, [openArtifact, runEngine, selectThread]);
+  }, [openArtifact, router, runEngine, selectThread, studio.activeArtifactId]);
 
   useEffect(() => {
     if (requestedThreadId && !detail) return;
@@ -841,7 +851,7 @@ export function ChatShell() {
           panelWidth={studioPanelWidth}
           sourceLabel="Chat"
           onPanelWidthChange={setStudioPanelWidth}
-          onClose={studio.closeStudio}
+          onClose={closeBeside}
           onExpand={studio.openTab}
           onActivateTab={studio.activateTab}
           onCloseTab={studio.closeTab}

@@ -10,60 +10,112 @@ import { act, mutate, query } from "./io";
  * never read again as the request's own.
  */
 
-const MAX_FILES = 4;
+/** Files stored at the same time. */
+const AT_ONCE = 4;
 
-/** Stores the files and returns their run attachment ids, in order. */
+type KeptFiles = {
+  ids: string[];
+  /** The files that were stored, as the run reads them. */
+  stored: PreparedAttachment[];
+  failed: Array<{ name: string; reason: string }>;
+};
+
+/** Stores the files of a message. One that cannot be stored leaves the others. */
 export async function persistRunAttachments(
   runId: string,
   executionId: string,
   input: AttachmentInput[] | undefined,
   prepared: PreparedAttachment[],
   options: { steer?: boolean } = {},
+): Promise<KeptFiles> {
+  const rows = Array.isArray(input) ? input : [];
+  const results = new Array<{ id: string } | { reason: string }>(rows.length);
+  let next = 0;
+  const work = async () => {
+    for (let index = next++; index < rows.length; index = next++) {
+      try {
+        results[index] = { id: await storeFile(runId, executionId, rows[index]!, prepared[index], options) };
+      } catch (error) {
+        results[index] = { reason: error instanceof Error ? error.message.slice(0, 200) : "It could not be stored." };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(AT_ONCE, rows.length) }, work));
+  const kept: KeptFiles = { ids: [], stored: [], failed: [] };
+  results.forEach((result, index) => {
+    const file = prepared[index];
+    if ("id" in result) {
+      kept.ids.push(result.id);
+      if (file) kept.stored.push(file);
+    } else if (!file?.pageOf) kept.failed.push({ name: file?.name ?? rows[index]!.name ?? "attachment", reason: result.reason });
+  });
+  return kept;
+}
+
+async function storeFile(
+  runId: string,
+  executionId: string,
+  row: AttachmentInput,
+  preparedRow: PreparedAttachment | undefined,
+  options: { steer?: boolean },
 ) {
-  const rows = Array.isArray(input) ? input.slice(0, MAX_FILES) : [];
-  const ids: string[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index]!;
-    const preparedRow = prepared[index];
-    if (!preparedRow || !row.handling) throw new Error("ATTACHMENT_SERIALIZATION_INVALID");
-    const bytes = attachmentInputBytes(row);
-    const beginning = await mutate<
-      Record<string, unknown>,
-      { runAttachmentId: string; reused: boolean; uploadReceipt?: string; uploadUrl?: string }
-    >("spectraRuns:beginRunAttachmentUpload", {
-      runId,
-      executionId,
-      originalFileId: preparedRow.id ?? row.assetId ?? row.importId ?? `file:${preparedRow.name}:${bytes.byteLength}`,
-      name: preparedRow.name,
-      mimeType: preparedRow.mimeType,
-      size: bytes.byteLength,
-      handling: row.handling,
-      sha256: attachmentSha256(bytes),
-      sourceMap: preparedRow.sourceMap,
-      provenance: { ...preparedRow.provenance, ...(row.sourceRef ? { sourceRef: row.sourceRef } : {}), ...(options.steer ? { steer: true } : {}) },
-    });
-    ids.push(beginning.runAttachmentId);
-    if (beginning.reused) continue;
-    if (!beginning.uploadUrl || !beginning.uploadReceipt) throw new Error("ATTACHMENT_UPLOAD_INTENT_MISSING");
-    const uploaded = await fetch(beginning.uploadUrl, {
-      method: "POST",
-      headers: { "Content-Type": preparedRow.mimeType, "Content-Length": String(bytes.byteLength) },
-      body: bytes,
-    });
-    if (!uploaded.ok) throw new Error("ATTACHMENT_STORAGE_UPLOAD_FAILED");
-    const payload = (await uploaded.json()) as { storageId?: string };
-    if (!payload.storageId) throw new Error("ATTACHMENT_STORAGE_ID_MISSING");
-    const stored = await act<
-      { runAttachmentId: string; storageId: string; uploadReceipt: string },
-      { status?: string; errorCode?: string }
-    >("artifactIntakeActions:verifyUploadedRunAttachment", {
-      runAttachmentId: beginning.runAttachmentId,
-      storageId: payload.storageId,
-      uploadReceipt: beginning.uploadReceipt,
-    });
-    if (stored.status !== "active") throw new Error(stored.errorCode ?? "ATTACHMENT_UPLOAD_INTEGRITY_FAILED");
+  if (!preparedRow || !row.handling) throw new Error("ATTACHMENT_SERIALIZATION_INVALID");
+  const bytes = attachmentInputBytes(row);
+  const beginning = await mutate<
+    Record<string, unknown>,
+    { runAttachmentId: string; reused: boolean; uploadReceipt?: string; uploadUrl?: string }
+  >("spectraRuns:beginRunAttachmentUpload", {
+    runId,
+    executionId,
+    originalFileId: preparedRow.id ?? row.assetId ?? row.importId ?? `file:${preparedRow.name}:${bytes.byteLength}`,
+    name: preparedRow.name,
+    mimeType: storedMime(preparedRow),
+    size: bytes.byteLength,
+    handling: row.handling,
+    sha256: attachmentSha256(bytes),
+    sourceMap: preparedRow.sourceMap,
+    provenance: {
+      ...preparedRow.provenance,
+      ...(row.sourceRef ? { sourceRef: row.sourceRef } : {}),
+      ...(preparedRow.pageOf ? { pageOf: preparedRow.pageOf } : {}),
+      ...(options.steer ? { steer: true } : {}),
+    },
+  });
+  if (beginning.reused) return beginning.runAttachmentId;
+  if (!beginning.uploadUrl || !beginning.uploadReceipt) throw new Error("ATTACHMENT_UPLOAD_INTENT_MISSING");
+  const uploaded = await fetch(beginning.uploadUrl, {
+    method: "POST",
+    headers: { "Content-Type": storedMime(preparedRow), "Content-Length": String(bytes.byteLength) },
+    body: bytes,
+  });
+  if (!uploaded.ok) throw new Error("ATTACHMENT_STORAGE_UPLOAD_FAILED");
+  const payload = (await uploaded.json()) as { storageId?: string };
+  if (!payload.storageId) throw new Error("ATTACHMENT_STORAGE_ID_MISSING");
+  const stored = await act<
+    { runAttachmentId: string; storageId: string; uploadReceipt: string },
+    { status?: string; errorCode?: string }
+  >("artifactIntakeActions:verifyUploadedRunAttachment", {
+    runAttachmentId: beginning.runAttachmentId,
+    storageId: payload.storageId,
+    uploadReceipt: beginning.uploadReceipt,
+  });
+  if (stored.status !== "active") throw new Error(stored.errorCode ?? "ATTACHMENT_UPLOAD_INTEGRITY_FAILED");
+  return beginning.runAttachmentId;
+}
+
+/**
+ * The type a file is stored under, from what it was read as: the one the
+ * browser gave it is often missing, and storage checks the bytes against it.
+ */
+function storedMime(file: PreparedAttachment) {
+  switch (file.handling) {
+    case "text": return "text/plain";
+    case "pdf": return "application/pdf";
+    case "docx": return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    case "xlsx": return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    case "pptx": return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    default: return file.mimeType;
   }
-  return ids;
 }
 
 /**
@@ -74,19 +126,25 @@ export async function loadRunAttachments(runId: string, executionId: string, run
   if (runAttachmentIds && !runAttachmentIds.length) return [];
   const rows = await query<
     { runId: string; executionId: string; runAttachmentIds?: string[] },
-    Array<{
-      runAttachmentId: string;
-      originalFileId?: string;
-      name: string;
-      mimeType: string;
-      size: number;
-      handling: PreparedAttachment["handling"];
-      sourceMap?: PreparedAttachment["sourceMap"];
-      provenance?: PreparedAttachment["provenance"];
-      url: string | null;
-    }>
+    StoredAttachment[]
   >("spectraRuns:listRunAttachments", { runId, executionId, ...(runAttachmentIds ? { runAttachmentIds } : {}) });
-  if (!rows.length) return [];
+  return rows.length ? prepareStoredAttachments(rows) : [];
+}
+
+export type StoredAttachment = {
+  runAttachmentId: string;
+  originalFileId?: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  handling: PreparedAttachment["handling"];
+  sourceMap?: PreparedAttachment["sourceMap"];
+  provenance?: PreparedAttachment["provenance"] & { pageOf?: string };
+  url: string | null;
+};
+
+/** Stored files read back and prepared for the model. */
+export async function prepareStoredAttachments(rows: StoredAttachment[]) {
   const raw = await Promise.all(
     rows.map(async (row) => {
       if (!row.url) throw new Error("ATTACHMENT_STORAGE_URL_EXPIRED");
@@ -95,12 +153,15 @@ export async function loadRunAttachments(runId: string, executionId: string, run
       const bytes = new Uint8Array(await response.arrayBuffer());
       return {
         row,
-        input: attachmentBytesAsInput(bytes, {
-          id: row.originalFileId ?? row.runAttachmentId,
-          name: row.name,
-          mimeType: row.mimeType,
-          handling: row.handling,
-        }),
+        input: {
+          ...attachmentBytesAsInput(bytes, {
+            id: row.originalFileId ?? row.runAttachmentId,
+            name: row.name,
+            mimeType: row.mimeType,
+            handling: row.handling,
+          }),
+          ...(row.provenance?.pageOf ? { pageOf: row.provenance.pageOf } : {}),
+        },
       };
     }),
   );

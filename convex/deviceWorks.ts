@@ -1,18 +1,26 @@
+import { unedited } from "../shared/work-edit";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
-import {
-  defaultArtifactContent,
-  defaultArtifactSchemaVersion,
-  requireArtifactCapability,
-  requireSpectraActor,
-  type BlueprintKey,
-} from "./spectraShared";
+import { requireArtifactCapability, requireSpectraActor } from "./spectraShared";
 import { findPrimaryNode, syncSourceNodes } from "./orgTreeShared";
-import { retireRoomsForStorageMove } from "./collaboration";
+import {
+  DEVICE_WORK_TYPES,
+  editsStillArriving,
+  findOwnedWorks,
+  heldBy,
+  movableToDevice,
+  planMove,
+  rootRoom,
+  settleOnDevice,
+  settleOnline,
+  stopAwaitingWork,
+  whyStaysOnline,
+  type WorkPlacement,
+} from "./deviceMovesShared";
 
 /*
  * Work kept on someone's computer. Its words live in Bridge; the row
@@ -22,20 +30,10 @@ import { retireRoomsForStorageMove } from "./collaboration";
 
 export const vWorkStorage = v.union(v.literal("device_backup"), v.literal("device_only"), v.literal("cloud"));
 
-/** What can live on a computer. Files from Office keep their own sync, and calendars and agents run from the cloud. */
-export const DEVICE_WORK_TYPES = new Set(["document", "flashcard_deck", "quiz", "presentation", "sheets", "code", "whiteboard"]);
-
 const BACKUPS_KEPT = 7;
 /** A computer that wrote after it was taken over hands its edits on for this long. */
 const HAND_OVER_MS = 30 * 24 * 60 * 60_000;
 const DELETE_PAGE = 100;
-
-type SummaryPlacement = {
-  storageHome?: "device";
-  storageStoreId?: string;
-  nativeFormat?: string;
-  resourceClass?: string;
-};
 
 /**
  * Where this account's works live, read from their compact summaries rather
@@ -55,39 +53,11 @@ async function ownedPlacements(ctx: QueryCtx, accountId: Id<"accounts">, perKind
       ),
     ),
   );
-  return pages.flat().map((row) => (row.projection ?? {}) as SummaryPlacement);
-}
-
-/**
- * Works of this account that match, newest first per kind, until `limit`
- * are found. Unlike a fixed window it looks past works that don't match (an
- * Office file, one already moved), so a long run of those never hides older
- * works still to move; the scan stops at `scanPerKind` to stay bounded.
- */
-async function findOwnedWorks(
-  ctx: QueryCtx,
-  accountId: Id<"accounts">,
-  match: (row: Doc<"spectraArtifacts">) => boolean,
-  limit: number,
-  scanPerKind = 400,
-) {
-  const found: Doc<"spectraArtifacts">[] = [];
-  for (const blueprintKey of DEVICE_WORK_TYPES) {
-    let scanned = 0;
-    for await (const row of ctx.db
-      .query("spectraArtifacts")
-      .withIndex("by_account_blueprint", (q) => q.eq("ownerAccountId", accountId).eq("blueprintKey", blueprintKey as BlueprintKey))
-      .order("desc")) {
-      if (match(row)) found.push(row);
-      if (found.length >= limit || ++scanned >= scanPerKind) break;
-    }
-    if (found.length >= limit) break;
-  }
-  return found;
+  return pages.flat().map((row) => (row.projection ?? {}) as WorkPlacement);
 }
 
 /** Backups addressed to a store by the computers its works moved from. */
-async function handOversFor(ctx: QueryCtx, accountId: Id<"accounts">, storeId: string) {
+export async function handOversFor(ctx: QueryCtx, accountId: Id<"accounts">, storeId: string) {
   const since = Date.now() - HAND_OVER_MS;
   const rows = await ctx.db
     .query("deviceBackups")
@@ -96,6 +66,9 @@ async function handOversFor(ctx: QueryCtx, accountId: Id<"accounts">, storeId: s
     .take(60);
   return rows.filter((row) => row.storeId !== storeId && row.handOverTo?.includes(storeId));
 }
+
+/** Backups are made only when chosen: nothing chosen yet keeps work on the computer alone. */
+export const backUpChoice = (storage: string | undefined) => storage === "device_backup";
 
 /** Each computer keeps its own chain of backups; another computer's never counts as this one's. */
 export const settings = query({
@@ -112,9 +85,25 @@ export const settings = query({
           .take(BACKUPS_KEPT + 1)
       : [];
     const handOvers = storeId ? await handOversFor(ctx, actor._id, storeId) : [];
+    const storage = account?.workStorage ?? null;
+    const devices = await ctx.db
+      .query("bridgeDevices")
+      .withIndex("by_account_state", (q) => q.eq("accountId", actor._id).eq("state", "active"))
+      .take(2);
+    const waiting = storeId && storage !== "cloud"
+      ? await ctx.db.query("deviceWorksAwaiting").withIndex("by_account", (q) => q.eq("accountId", actor._id)).take(50)
+      : [];
     return {
       accountId: actor._id,
-      storage: account?.workStorage ?? null,
+      storage,
+      /** A computer is connected, so "away" is the only reason work can't be kept on one. */
+      hasDevice: devices.length > 0,
+      /** More than one computer: a backup is what lets them share what is kept. */
+      severalDevices: devices.length > 1,
+      /** Made online while this computer was away. With several computers, only those known to be this one's. */
+      awaiting: waiting
+        .filter((row) => (row.storeId ? row.storeId === storeId : devices.length === 1))
+        .map((row) => String(row.artifactId)),
       backupEveryHours: account?.workBackupEveryHours ?? 24,
       lastBackupAt: recent[0]?.createdAt ?? null,
       lastFullBackupAt: recent.find((row) => row.full)?.createdAt ?? null,
@@ -124,15 +113,59 @@ export const settings = query({
 });
 
 export const choose = mutation({
-  args: { storage: vWorkStorage, backupEveryHours: v.optional(v.number()) },
+  args: {
+    storage: vWorkStorage,
+    backupEveryHours: v.optional(v.number()),
+    /** The computer it was chosen on, which is where kept work goes. */
+    storeId: v.optional(v.string()),
+  },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
+    const side = (storage: string | null | undefined) => (!storage ? null : storage === "cloud" ? "cloud" as const : "device" as const);
+    const before = side((await ctx.db.get(actor._id))?.workStorage);
+    await planMove(ctx, actor._id, side(args.storage)!, { from: before, storeId: args.storeId?.slice(0, 120) });
     const hours = args.backupEveryHours === undefined ? undefined : Math.min(24 * 7, Math.max(1, args.backupEveryHours));
     await ctx.db.patch(actor._id, {
       workStorage: args.storage,
       ...(hours === undefined ? {} : { workBackupEveryHours: hours }),
     });
     return { storage: args.storage };
+  },
+});
+
+/** A work that had to be made online because its computer was away: it goes there once it answers. */
+export const awaitDevice = mutation({
+  args: { artifactId: v.id("spectraArtifacts"), storeId: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const { actor, artifact } = await requireArtifactCapability(ctx, args.artifactId, "modify");
+    if (artifact.ownerAccountId !== actor.accountId || artifact.storageHome === "device") return null;
+    if (!DEVICE_WORK_TYPES.has(artifact.blueprintKey) || artifact.nativeFormat) return null;
+    const known = await ctx.db
+      .query("deviceWorksAwaiting")
+      .withIndex("by_artifact", (q) => q.eq("artifactId", args.artifactId))
+      .first();
+    if (!known)
+      await ctx.db.insert("deviceWorksAwaiting", {
+        accountId: actor.accountId,
+        artifactId: args.artifactId,
+        ...(args.storeId ? { storeId: args.storeId.slice(0, 120) } : {}),
+        createdAt: Date.now(),
+      });
+    return null;
+  },
+});
+
+/** No longer waiting: it was moved, or it can't be (shared, deleted) and stays where it is. */
+export const stopAwaiting = mutation({
+  args: { artifactIds: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    for (const value of args.artifactIds.slice(0, 50)) {
+      const artifactId = ctx.db.normalizeId("spectraArtifacts", value);
+      if (!artifactId) continue;
+      await stopAwaitingWork(ctx, artifactId, actor._id);
+    }
+    return null;
   },
 });
 
@@ -163,17 +196,10 @@ export const movable = query({
   args: { limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    const rows = await findOwnedWorks(
-      ctx,
-      actor._id,
-      (row) => row.status !== "deleted" && row.storageHome !== "device" && row.resourceClass !== "resource" && !row.nativeFormat,
-      Math.min(50, args.limit ?? 20),
-    );
-    return rows.map((row) => row._id);
+    return findOwnedWorks(ctx, actor._id, movableToDevice, Math.min(50, args.limit ?? 20));
   },
 });
 
-/** What's held by this computer, for moving it back online. */
 /** Which of these works live on a computer rather than here. */
 export const homesOf = query({
   args: { artifactIds: v.array(v.string()) },
@@ -192,17 +218,12 @@ export const homesOf = query({
   },
 });
 
+/** What's held by this computer, for moving it back online. */
 export const onThisComputer = query({
   args: { storeId: v.string(), limit: v.optional(v.number()) },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    const rows = await findOwnedWorks(
-      ctx,
-      actor._id,
-      (row) => row.status !== "deleted" && row.storageHome === "device" && row.storageStoreId === args.storeId,
-      Math.min(50, args.limit ?? 20),
-    );
-    return rows.map((row) => row._id);
+    return findOwnedWorks(ctx, actor._id, heldBy(args.storeId), Math.min(50, args.limit ?? 20));
   },
 });
 
@@ -312,14 +333,15 @@ export const touch = mutation({
       (summary !== undefined && summary !== artifact.summary) ||
       (args.tags !== undefined && JSON.stringify(args.tags) !== JSON.stringify(artifact.tags));
     if (!changed && !args.edited) return { touched: false };
+    const edited = Boolean(args.edited || retitled);
     await ctx.db.patch(args.artifactId, {
       ...(title ? { title, textIndex: title } : {}),
       ...(summary !== undefined ? { summary } : {}),
       ...(args.tags ? { tags: args.tags.slice(0, 80) } : {}),
-      updatedAt: Date.now(),
+      updatedAt: edited ? Date.now() : unedited(artifact.updatedAt),
     });
     // The node carries the activity the sidebar and Library sort by, so an edit stamps it even with the same title.
-    await syncSourceNodes(ctx, "work", args.artifactId, title || artifact.title);
+    await syncSourceNodes(ctx, "work", args.artifactId, title || artifact.title, { edited });
     return { touched: true };
   },
 });
@@ -364,28 +386,13 @@ export const movedToDevice = mutation({
   handler: async (ctx, args) => {
     const { actor, artifact } = await requireArtifactCapability(ctx, args.artifactId, "modify");
     if (artifact.ownerAccountId !== actor.accountId) throw new Error("Only the owner can keep this on their computer.");
-    if (!DEVICE_WORK_TYPES.has(artifact.blueprintKey) || artifact.nativeFormat)
-      throw new Error("This kind of artifact stays in the cloud.");
-    const shared = await ctx.db
-      .query("accessGrants")
-      .withIndex("by_resource", (q) => q.eq("resourceType", "artifact").eq("resourceId", args.artifactId))
-      .first();
-    if (shared) throw new Error("A shared artifact stays online so everyone can open it.");
-    const blueprintKey = artifact.blueprintKey as BlueprintKey;
-    await retireRoomsForStorageMove(ctx, artifact);
-    await ctx.db.patch(args.artifactId, {
-      storageHome: "device",
-      storageStoreId: args.storeId,
-      storageSeeded: true,
-      storageEpoch: (artifact.storageEpoch ?? 0) + 1,
-      storageMovedAt: Date.now(),
-      liveStateVectorHash: undefined,
-      content: defaultArtifactContent(blueprintKey),
-      schemaVersion: defaultArtifactSchemaVersion(blueprintKey),
-      textIndex: artifact.title,
-      projectionPayloadRef: undefined,
-      updatedAt: Date.now(),
-    });
+    // The Bridge, or another tab, brought it first.
+    if (artifact.storageHome === "device" && artifact.storageStoreId === args.storeId) return { moved: true };
+    const stays = await whyStaysOnline(ctx, artifact);
+    if (stays) throw new Error(stays);
+    // Another page of someone's may have just written: those words arrive first.
+    if (editsStillArriving(await rootRoom(ctx, artifact._id))) throw new Error("WORK_STILL_SAVING: This artifact is still being saved. Try again in a moment.");
+    await settleOnDevice(ctx, artifact, args.storeId);
     return { moved: true };
   },
 });
@@ -399,25 +406,12 @@ export const movedToCloud = mutation({
     tags: v.array(v.string()),
     content: v.any(),
     textIndex: v.string(),
+    schemaVersion: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const { artifact } = await requireArtifactCapability(ctx, args.artifactId, "modify");
     if (artifact.storageHome !== "device") return { moved: false };
-    await retireRoomsForStorageMove(ctx, artifact);
-    await ctx.db.patch(args.artifactId, {
-      storageHome: undefined,
-      storageStoreId: undefined,
-      storageSeeded: undefined,
-      storageEpoch: (artifact.storageEpoch ?? 0) + 1,
-      storageMovedAt: undefined,
-      liveStateVectorHash: undefined,
-      title: args.title,
-      ...(args.summary !== undefined ? { summary: args.summary } : {}),
-      tags: args.tags,
-      content: args.content,
-      textIndex: args.textIndex.slice(0, 200_000),
-      updatedAt: Date.now(),
-    });
+    await settleOnline(ctx, artifact, args);
     return { moved: true };
   },
 });
@@ -456,10 +450,14 @@ export const recordBackup = mutation({
       ...(computerName ? { computerName } : {}),
       ...(handOverTo?.length ? { handOverTo } : {}),
     });
-    await ctx.scheduler.runAfter(0, internal.deviceWorks.pruneBackups, { accountId: actor._id, storeId: args.storeId });
+    await pruneBackupsSoon(ctx, actor._id, args.storeId);
     return { at: now };
   },
 });
+
+export async function pruneBackupsSoon(ctx: MutationCtx, accountId: Id<"accounts">, storeId: string) {
+  await ctx.scheduler.runAfter(0, internal.deviceWorks.pruneBackups, { accountId, storeId });
+}
 
 /** Later backups hold only changes, so each computer's newest full one and everything after stay. */
 export const pruneBackups = internalMutation({

@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { resolveConflict, RESOLVE_INLINE_PROJECTIONS } from "./managebac";
-import { OPEN_CONFLICT_COUNT_LIMIT, syncRunOutcome } from "./managebacProjectionJobs";
 import { observeDatabase } from "../scripts/perf-read-ledger";
 import { bridgeKey, calendarFixture, identity } from "../scripts/test-fixtures/managebac-calendar";
 
@@ -70,24 +69,6 @@ const scanned = (reads: { table: string; operation: string; documentsReturned: n
   reads.filter(row => row.table === table && row.operation !== "get").reduce((sum, row) => sum + row.documentsReturned, 0);
 
 describe("ManageBac conflict reads stay bounded for a large class", () => {
-  it("settles a school run without reading every open conflict in the school", async () => {
-    const f = await sharedRecordFixture();
-    const measured = await f.t.run(async ctx => {
-      const now = Date.now();
-      const schoolRunId = await ctx.db.insert("externalSyncRuns", {
-        integrationId: f.seed.integrationId, schoolId: f.seed.schoolId, kind: "scheduled", status: "running",
-        trigger: "schedule", stage: "ingesting", capabilityIds: [f.seed.capabilityId],
-        counts: { fetched: 0, created: 0, updated: 0, unchanged: 0, tombstoned: 0, projected: 0, skipped: 0, quarantined: 0, conflicts: 0, errors: 0 },
-        attemptCount: 1, nextAttemptAt: now, startedAt: now, createdAt: now, updatedAt: now,
-      });
-      const observer = observeDatabase(ctx.db);
-      const outcome = await syncRunOutcome({ ...ctx, db: observer.db }, (await ctx.db.get(schoolRunId))!);
-      return { outcome, ...observer.snapshot() };
-    });
-    expect(measured.outcome).toEqual({ status: "awaiting_review", conflicts: OPEN_CONFLICT_COUNT_LIMIT });
-    expect(scanned(measured.reads, "externalSyncConflicts")).toBeLessThanOrEqual(OPEN_CONFLICT_COUNT_LIMIT);
-  });
-
   it("resolves a personal conflict from that account's projections only", async () => {
     const f = await sharedRecordFixture();
     const measured = await f.t.run(async ctx => {

@@ -103,6 +103,14 @@
   background: var(--bg-primary) !important;
 }
 
+/* The page it makes fills the pane and scrolls by itself. */
+.code-preview-body {
+  position: relative;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
 /* Run again and full view wait in the corner and show with the pointer. */
 .code-preview-controls {
   position: absolute;
@@ -120,6 +128,13 @@
 }
 .code-preview-surface:is(:hover, :focus-within) .code-preview-controls {
   opacity: 1;
+}
+
+/* Which of the project's pages is running. */
+.code-preview-pages {
+  flex: none;
+  padding: 3px 8px;
+  border-top: 1px solid var(--card-border-soft);
 }
 
 .code-preview-alert {
@@ -227,7 +242,7 @@
 }
 
 .code-tray-output {
-  height: clamp(140px, 26vh, 260px);
+  height: clamp(120px, 18vh, 200px);
   overflow: auto;
   border-top: 1px solid var(--card-border);
   padding: 8px 12px 10px;
@@ -248,6 +263,54 @@
   .code-tray-output,
   .code-preview-controls {
     animation: none;
+    transition: none;
+  }
+}
+
+/* ---- A visual while it is being written ------------------------------- */
+
+.visual-draft {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+}
+
+.visual-draft-frame {
+  min-height: 0;
+  overflow: hidden;
+  transition: height var(--motion-base) var(--ease-standard, ease);
+}
+
+/* The code that will move it, running past and fading out at the top. */
+.visual-draft-code {
+  overflow: hidden;
+  padding: 6px 0;
+  mask-image: linear-gradient(to bottom, transparent, #000 70%);
+}
+
+.visual-draft-code pre {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 17px;
+  text-overflow: ellipsis;
+}
+
+.visual-draft figcaption {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-display);
+  font-size: var(--text-caption);
+  font-style: italic;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visual-draft-frame {
     transition: none;
   }
 }

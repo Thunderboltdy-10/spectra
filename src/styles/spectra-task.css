@@ -453,9 +453,35 @@
 }
 .task-brief-text {
   --prose-leading: 1.6;
-  max-height: 14em;
-  overflow: auto;
   color: var(--text-primary);
+}
+.task-brief .task-brief-text {
+  max-height: 26em;
+  overflow: auto;
+}
+
+/* One line a criterion: its name, then the level the teacher gave. */
+.task-criteria {
+  display: grid;
+  gap: 6px;
+  max-width: 62ch;
+  margin: 10px 0 12px;
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+.task-criteria > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+}
+.task-criteria dt {
+  color: var(--text-secondary);
+}
+.task-criteria dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 /* A task set in ManageBac says so once, quietly, with the way back to it. */
@@ -476,6 +502,161 @@
 }
 .task-school-notice a:hover {
   text-decoration-color: currentColor;
+}
+
+/* What ManageBac changed (school/school-change.tsx): the old struck, the new
+   beside it. On the task a slip under its title; on the Calendar one each. */
+.school-change {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-left: 42px;
+  padding: 9px 8px 9px 14px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--task-ink) 8%, var(--card-paper));
+}
+.school-change[data-removed] {
+  background: color-mix(in oklab, var(--danger) 7%, var(--card-paper));
+}
+.school-change > ul {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+}
+.school-change li {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+.school-change li > svg,
+.school-change li > span:first-child {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--text-tertiary);
+}
+.school-change-text {
+  max-width: 62ch;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-line;
+  color: var(--text-secondary);
+}
+:is(.school-change, .school-changes) ins {
+  text-decoration: none;
+}
+:is(.school-change, .school-changes) del {
+  color: var(--text-tertiary);
+  text-decoration-color: color-mix(in oklab, currentColor 70%, transparent);
+}
+.school-change-text ins {
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--success) 16%, transparent);
+  color: var(--text-primary);
+  box-decoration-break: clone;
+}
+.school-change-text del {
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--danger) 10%, transparent);
+  box-decoration-break: clone;
+}
+.school-change-swap {
+  display: inline-flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 7px;
+}
+.school-change-arrow {
+  align-self: center;
+  color: var(--text-tertiary);
+}
+
+.school-changes {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.school-changes > ul {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.school-change-slip {
+  --task-ink: var(--type-task);
+  display: flex;
+  flex-shrink: 0;
+  max-width: min(440px, 80vw);
+  align-items: center;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--task-ink) 9%, var(--card-paper));
+  padding: 2px 3px 2px 0;
+  font-size: var(--text-caption);
+}
+.school-change-slip[data-removed] {
+  --task-ink: var(--danger);
+}
+.school-change-slip > button:first-child {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 4px 5px 12px;
+  border-radius: 8px;
+  text-align: left;
+  color: var(--text-primary);
+}
+.school-change-slip > button:first-child:hover .school-change-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.school-change-title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.school-change-slip[data-removed] .school-change-title {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+.school-change-slip .school-change-swap {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.school-change-was {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.school-change-gone {
+  flex-shrink: 0;
+  color: var(--danger);
+}
+.school-change-size {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.school-change-size ins {
+  color: var(--success);
+}
+.school-change-size del {
+  color: var(--danger);
+  text-decoration: none;
 }
 
 .task-notes {

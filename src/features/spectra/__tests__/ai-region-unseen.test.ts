@@ -2,7 +2,8 @@
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AiRegionDecoration, UNSEEN_FALLBACK_MS, aiRegionDecorationKey } from "../editor/ai-region-decoration";
+import { UNSEEN_FALLBACK_MS } from "../components/ai-unseen";
+import { AiRegionDecoration, aiRegionDecorationKey } from "../editor/ai-region-decoration";
 
 const query = (editor: Editor, selector: string) => editor.view.dom.querySelectorAll(selector);
 

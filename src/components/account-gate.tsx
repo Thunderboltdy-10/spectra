@@ -57,7 +57,7 @@ function Blocked({
       </div>
       <div className="flex flex-col gap-2">
         {action}
-        <Button size="lg" variant={action ? "ghost" : "secondary"} className="w-full" onClick={() => void signOut({ redirectUrl: "/sign-in" })}>
+        <Button size="lg" variant={action ? "ghost" : "secondary"} className="w-full" onClick={() => signOut({ redirectUrl: "/sign-in" })}>
           Sign out
         </Button>
       </div>

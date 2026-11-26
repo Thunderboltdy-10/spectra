@@ -4,7 +4,9 @@ import { createHash } from "crypto";
 import { build, type BuildFailure, type Loader, type Plugin } from "esbuild";
 import { join, posix, relative, resolve } from "path";
 import ts from "typescript";
-import { instrumentJavaScript } from "./browser-build-server";
+import { BrowserArtifactBuildError, instrumentJavaScript } from "./browser-build-server";
+import { librariesPlugin } from "./libraries-server";
+import { CODE_LIBRARIES, codeLibrary } from "./libraries";
 
 export type ReactSourceFile = {
   id?: string;
@@ -45,17 +47,7 @@ export class ReactArtifactBuildError extends Error {
 export const REACT_MAX_SOURCE_BYTES = 900_000;
 export const REACT_MAX_OUTPUT_BYTES = 2_500_000;
 export const REACT_MAX_FILES = 300;
-const CORE_DEPENDENCIES = new Set(["react", "react-dom"]);
-export const OPTIONAL_DEPENDENCIES = new Map([
-  ["recharts", "2.15.4"],
-  ["d3", "7.9.0"],
-  ["lucide-react", "0.563.0"],
-  ["date-fns", "4.1.0"],
-]);
-const TYPECHECK_CACHE = new Map<
-  string,
-  { errors: ReactBuildIssue[]; warnings: ReactBuildIssue[] }
->();
+const TYPECHECK_CACHE = new Map<string, ReactBuildIssue[]>();
 
 export function cleanReactSourcePath(value: string) {
   const normalized = posix
@@ -86,50 +78,6 @@ function loaderFor(path: string): Loader {
 
 function sourceReference(value: string) {
   return value.split(/[?#]/, 1)[0] ?? "";
-}
-
-function dependencyRoot(specifier: string) {
-  if (specifier.startsWith("@"))
-    return specifier.split("/").slice(0, 2).join("/");
-  return specifier.split("/")[0] ?? specifier;
-}
-
-function assertAllowedImports(
-  files: readonly ReactSourceFile[],
-  requestedDependencies: Record<string, string>,
-) {
-  for (const dependency of Object.keys(requestedDependencies)) {
-    if (!OPTIONAL_DEPENDENCIES.has(dependency)) {
-      throw new Error(
-        `DEPENDENCY_NOT_ALLOWED: ${dependency} is not in the Spectra browser-runtime allowlist.`,
-      );
-    }
-  }
-  const pattern =
-    /(?:\bimport\s*(?:[^"']*?\sfrom\s*)?|\bexport\s+[^"']*?\sfrom\s*|\brequire\s*\(|\bimport\s*\()\s*["']([^"']+)["']/g;
-  for (const file of files) {
-    for (const match of file.source.matchAll(pattern)) {
-      const specifier = match[1]!;
-      if (
-        specifier.startsWith(".") ||
-        specifier.startsWith("/") ||
-        specifier === "@spectra/sdk"
-      )
-        continue;
-      const root = dependencyRoot(specifier);
-      if (
-        !CORE_DEPENDENCIES.has(root) &&
-        !(
-          OPTIONAL_DEPENDENCIES.has(root) &&
-          Object.hasOwn(requestedDependencies, root)
-        )
-      ) {
-        throw new Error(
-          `DEPENDENCY_NOT_DECLARED: Add ${root} to this artifact's allowlisted dependencies before importing it.`,
-        );
-      }
-    }
-  }
 }
 
 function sourcePlugin(files: readonly ReactSourceFile[]): Plugin {
@@ -175,15 +123,19 @@ function sourcePlugin(files: readonly ReactSourceFile[]): Plugin {
           export const onHostChange = (listener) => bridge?.onHostChange(listener) ?? (() => {});
         `,
       }));
-      api.onResolve({ filter: /.*/, namespace: "" }, (args) => {
+      api.onResolve({ filter: /.*/ }, (args) => {
+        if (args.kind !== "entry-point") return null;
         const direct = resolveSource(cleanReactSourcePath(args.path));
         return direct ? { path: direct, namespace: "spectra-source" } : null;
       });
       api.onResolve(
-        { filter: /^(?:\.|\/)/, namespace: "spectra-source" },
+        { filter: /^(?:\.|\/[^/]|@\/|~\/)/, namespace: "spectra-source" },
         (args) => {
           const reference = sourceReference(args.path);
-          const candidate = args.path.startsWith("/")
+          const rooted = /^[@~]\//.test(reference) ? reference.slice(2) : null;
+          const candidate = rooted !== null
+            ? (resolveSource(cleanReactSourcePath(rooted)) ?? cleanReactSourcePath(`src/${rooted}`))
+            : args.path.startsWith("/")
             ? cleanReactSourcePath(reference)
             : cleanReactSourcePath(
                 posix.join(posix.dirname(args.importer), reference),
@@ -200,15 +152,6 @@ function sourcePlugin(files: readonly ReactSourceFile[]): Plugin {
               };
         },
       );
-      api.onResolve(
-        { filter: /^[^./]/, namespace: "spectra-source" },
-        async (args) =>
-          api.resolve(args.path, {
-            kind: args.kind,
-            resolveDir: process.cwd(),
-            namespace: "file",
-          }),
-      );
       api.onLoad({ filter: /.*/, namespace: "spectra-source" }, (args) => {
         const file = byPath.get(args.path);
         if (!file)
@@ -223,12 +166,16 @@ function sourcePlugin(files: readonly ReactSourceFile[]): Plugin {
   };
 }
 
-function typecheckReactSource(files: readonly ReactSourceFile[]) {
-  if (!files.some((file) => /\.tsx?$/i.test(file.path)))
-    return {
-      errors: [] as ReactBuildIssue[],
-      warnings: [] as ReactBuildIssue[],
-    };
+/** What a slip looks like, as against a type not spelled out: names, members, arguments and values that are not there. */
+const SLIPS = new Set([2300, 2304, 2305, 2307, 2339, 2349, 2451, 2454, 2551, 2552, 2554, 2555, 2588, 2614, 2724, 2741]);
+const LIBRARY_TYPES = CODE_LIBRARIES.filter((library) => !library.name.startsWith("react")).flatMap((library) => [library.name, `${library.name}/*`]);
+
+/**
+ * Slips the types show. The program runs without them being mended, as
+ * any bundler runs it, so they are said rather than stop it.
+ */
+export function typecheckSource(files: readonly ReactSourceFile[]) {
+  if (!files.some((file) => /\.(?:tsx?|jsx?)$/i.test(file.path))) return [];
   const cacheKey = createHash("sha256")
     .update(
       JSON.stringify(
@@ -259,12 +206,16 @@ function typecheckReactSource(files: readonly ReactSourceFile[]) {
       export function listParameters(): string[];
       export function emit(name: string, detail?: unknown): void;
       export function onHostChange(listener: (message: unknown) => void): () => void;
-    }`,
+    }
+    declare module "*.css";
+    declare module "*.txt" { const text: string; export default text; }
+    ${[...LIBRARY_TYPES, "react-dom/*", "http*"].map((name) => `declare module ${JSON.stringify(name)};`).join("\n    ")}
+    declare const SpectraEmbed: any;`,
   );
   const options: ts.CompilerOptions = {
     allowJs: true,
     allowSyntheticDefaultImports: true,
-    checkJs: false,
+    checkJs: true,
     esModuleInterop: true,
     forceConsistentCasingInFileNames: true,
     isolatedModules: true,
@@ -275,7 +226,10 @@ function typecheckReactSource(files: readonly ReactSourceFile[]) {
     noEmit: true,
     resolveJsonModule: true,
     skipLibCheck: true,
-    strict: true,
+    strict: false,
+    strictBindCallApply: true,
+    noImplicitAny: false,
+    types: [],
     target: ts.ScriptTarget.ES2022,
   };
   const baseHost = ts.createCompilerHost(options, true);
@@ -327,18 +281,11 @@ function typecheckReactSource(files: readonly ReactSourceFile[]) {
       ...(sourceLine ? { sourceLine: sourceLine.slice(0, 500) } : {}),
     };
   };
-  const result = {
-    errors: diagnostics
-      .filter(
-        (diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error,
-      )
-      .map(payload),
-    warnings: diagnostics
-      .filter(
-        (diagnostic) => diagnostic.category === ts.DiagnosticCategory.Warning,
-      )
-      .map(payload),
-  };
+  // Without its own library files the checker knows nothing: it has nothing to say.
+  const blind = diagnostics.some((diagnostic) => diagnostic.code === 2318 || diagnostic.code === 6053);
+  const result = blind
+    ? []
+    : diagnostics.filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error && diagnostic.file && virtualFiles.has(key(diagnostic.file.fileName)) && SLIPS.has(diagnostic.code)).map(payload);
   if (TYPECHECK_CACHE.size >= 80)
     TYPECHECK_CACHE.delete(TYPECHECK_CACHE.keys().next().value!);
   TYPECHECK_CACHE.set(cacheKey, result);
@@ -367,16 +314,43 @@ function issuePayload(issue: {
   };
 }
 
+const MOUNTS = /\b(?:createRoot|hydrateRoot)\s*\(|\bReactDOM\s*\.\s*render\s*\(/;
+
+/** Places the program asks for by id that the preview's page does not have. */
+function placeSource(files: readonly ReactSourceFile[]) {
+  const ids = new Set<string>();
+  for (const file of files) {
+    if (!/\.(?:tsx?|jsx?|mjs)$/i.test(file.path) || !MOUNTS.test(file.source)) continue;
+    for (const match of file.source.matchAll(/getElementById\(\s*["'`]([\w-]+)["'`]|querySelector\(\s*["'`]#([\w-]+)["'`]/g)) ids.add(match[1] ?? match[2]!);
+  }
+  return `for (const id of ${JSON.stringify([...ids])}) if (!document.getElementById(id)) { const place = document.createElement("main"); place.id = id; document.body.append(place); }`;
+}
+
+/** Starts the program: an entry that only exports its component is put on the page for it. */
+function entrySource(entry: ReactSourceFile, files: readonly ReactSourceFile[]) {
+  const parts = [`import "./__spectra_place.js";`];
+  // Styles nothing imports still belong to the project.
+  const styles = files.filter((file) => /\.css$/i.test(file.path));
+  if (!files.some((file) => /\.(?:tsx?|jsx?|mjs)$/i.test(file.path) && /["'][^"']+\.css["']/.test(file.source)))
+    parts.push(...styles.map((file) => `import ${JSON.stringify(`./${file.path}`)};`));
+  if (files.some((file) => MOUNTS.test(file.source)) || !/\bexport\s+default\b|\bas\s+default\b/.test(entry.source)) parts.push(`import ${JSON.stringify(`./${entry.path}`)};`);
+  else
+    parts.push(
+      `import { createElement } from "react"; import { createRoot } from "react-dom/client"; import Entry from ${JSON.stringify(`./${entry.path}`)};`,
+      `createRoot(document.getElementById("root") ?? document.body.appendChild(document.createElement("main"))).render(createElement(Entry));`,
+    );
+  return parts.join("\n");
+}
+
 export async function compileReactArtifact({
   files: inputFiles,
   entryFileId,
-  dependencies: inputDependencies = {},
-  sourceMap = false,
+  check = true,
 }: {
   files: readonly ReactSourceFile[];
   entryFileId?: unknown;
-  dependencies?: Record<string, string>;
-  sourceMap?: boolean;
+  /** Also says what the types show is wrong; slower. */
+  check?: boolean;
 }): Promise<ReactArtifactBuild> {
   if (inputFiles.length < 1 || inputFiles.length > REACT_MAX_FILES) {
     throw new Error("INVALID_FILES: Provide between 1 and 300 source files.");
@@ -405,44 +379,49 @@ export async function compileReactArtifact({
   const entry =
     files.find((file) => file.id === entryFileId) ??
     files.find((file) =>
-      /^(?:src\/)?(?:main|index)\.(?:tsx|jsx|ts|js)$/i.test(file.path),
+      /^(?:src\/)?(?:main|index|app)\.(?:tsx|jsx|ts|js)$/i.test(file.path),
     );
   if (!entry) {
     throw new Error(
       "ENTRY_FILE_REQUIRED: Choose a JavaScript, TypeScript, JSX, or TSX entry file.",
     );
   }
-  assertAllowedImports(files, inputDependencies);
-  const typecheck = typecheckReactSource(files);
-  if (typecheck.errors.length)
-    throw new ReactArtifactBuildError(typecheck.errors, typecheck.warnings);
-  const guardedFiles = files.map((file) =>
-    /\.(?:tsx?|jsx?)$/i.test(file.path)
-      ? {
-          ...file,
-          source: instrumentJavaScript(file.source, file.path),
-        }
-      : file,
-  );
+  const typeWarnings = check ? typecheckSource(files) : [];
+  let guardedFiles: ReactSourceFile[];
+  try {
+    guardedFiles = files.map((file) =>
+      /\.(?:tsx?|jsx?|mjs)$/i.test(file.path)
+        ? { ...file, source: instrumentJavaScript(file.source, file.path) }
+        : file,
+    );
+  } catch (error) {
+    if (error instanceof BrowserArtifactBuildError) throw new ReactArtifactBuildError(error.issues, typeWarnings);
+    throw error;
+  }
+  const entryPath = "__spectra_entry.js";
+  guardedFiles.push({ path: "__spectra_place.js", source: placeSource(files) }, { path: entryPath, source: entrySource(entry, files) });
+  const used = new Set<string>();
   let result;
   try {
     result = await build({
-      entryPoints: [entry.path],
+      entryPoints: [entryPath],
       bundle: true,
       write: false,
       platform: "browser",
       format: "iife",
       target: ["es2022"],
       jsx: "automatic",
-      sourcemap: sourceMap ? "inline" : false,
       legalComments: "none",
       treeShaking: true,
+      minifyWhitespace: true,
+      minifySyntax: true,
       outdir: "spectra-build",
-      plugins: [sourcePlugin(guardedFiles)],
+      plugins: [sourcePlugin(guardedFiles), librariesPlugin("spectra-source", used)],
       define: { "process.env.NODE_ENV": '"production"' },
       logLevel: "silent",
     });
   } catch (error) {
+    if (!Array.isArray((error as Partial<BuildFailure>).errors)) throw error;
     const failure = error as Partial<BuildFailure>;
     throw new ReactArtifactBuildError(
       Array.isArray(failure.errors)
@@ -472,12 +451,7 @@ export async function compileReactArtifact({
     css,
     sourceBytes,
     outputBytes,
-    lockedDependencies: Object.fromEntries(
-      Object.keys(inputDependencies).map((name) => [
-        name,
-        OPTIONAL_DEPENDENCIES.get(name)!,
-      ]),
-    ),
-    warnings: [...typecheck.warnings, ...result.warnings.map(issuePayload)],
+    lockedDependencies: Object.fromEntries([...used].sort().map((name) => [name, codeLibrary(name)!.version])),
+    warnings: [...typeWarnings, ...result.warnings.map(issuePayload)],
   };
 }

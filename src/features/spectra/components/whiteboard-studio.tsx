@@ -1,5 +1,8 @@
 "use client";
 
+import { pinchAsWheel } from "@/lib/pinch-as-wheel";
+import { IslandMark } from "@/components/ui/island-marks";
+import { StudioNote } from "./studio-note";
 import { isDefaultView, openingView } from "../whiteboard/view";
 import { loadPdfjs } from "@/lib/pdfjs";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
@@ -86,6 +89,7 @@ import {
   type FocusEvent as ReactFocusEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { ColorField } from "@/components/ui/color-picker";
 import { useModalFocus } from "@/components/ui/use-modal-focus";
 import {
   abortArtifactImportUpload,
@@ -254,6 +258,37 @@ const FILL_SWATCHES = [
   "#e7e5df",
   "transparent",
 ] as const;
+
+type InkCase = Record<InkTool, { color: string; width: number }>;
+const INK_CASE_KEY = "spectra:ink-case:v1";
+
+/** The pens as this person last left them, on any board on this device. */
+function readInkCase(): InkCase {
+  const plain: InkCase = {
+    pen: { color: PEN_COLORS[0], width: PEN_WIDTHS.pen[1] },
+    highlighter: { color: HIGHLIGHTER_COLORS[0], width: PEN_WIDTHS.highlighter[1] },
+  };
+  if (typeof window === "undefined") return plain;
+  try {
+    const kept = JSON.parse(window.localStorage.getItem(INK_CASE_KEY) ?? "{}") as Partial<Record<InkTool, { color?: unknown; width?: unknown }>>;
+    for (const tool of ["pen", "highlighter"] as const) {
+      const { color, width } = kept[tool] ?? {};
+      if (typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)) plain[tool].color = color;
+      if (typeof width === "number" && Number.isFinite(width)) plain[tool].width = clampTo(width, INK_RANGE[tool]);
+    }
+  } catch {
+    // Unreadable: the pens start plain.
+  }
+  return plain;
+}
+
+function keepInkCase(value: InkCase) {
+  try {
+    window.localStorage.setItem(INK_CASE_KEY, JSON.stringify(value));
+  } catch {
+    // Kept for this board only.
+  }
+}
 
 function clampTo(value: number, range: { min: number; max: number; step: number }) {
   const stepped = Math.round(value / range.step) * range.step;
@@ -1406,10 +1441,8 @@ export function WhiteboardStudio({
   const localPageView = useRef<{ id: string; name: string } | null>(null);
   const [tool, setTool] = useState<Tool>("select");
   /** Each pen keeps its own colour and width, as a pencil case does. */
-  const [inkStyle, setInkStyle] = useState<Record<InkTool, { color: string; width: number }>>({
-    pen: { color: PEN_COLORS[0], width: PEN_WIDTHS.pen[1] },
-    highlighter: { color: HIGHLIGHTER_COLORS[0], width: PEN_WIDTHS.highlighter[1] },
-  });
+  const [inkStyle, setInkStyle] = useState(readInkCase);
+  useEffect(() => keepInkCase(inkStyle), [inkStyle]);
   /** The shape the Shape tool draws next. */
   const [shapeChoice, setShapeChoice] = useState<ShapeKind>("rounded");
   /** Stroke rubs out whole strokes; area cuts away only what it passes over. */
@@ -1469,6 +1502,19 @@ export function WhiteboardStudio({
   }, []);
   // A connector is an object too: it can be selected, labelled and deleted.
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>();
+  // A pen in hand and something picked never go together: taking the pen lets go of what was picked, and
+  // picking something (from the rail, by pasting) puts the pen down.
+  const toolBefore = useRef(tool);
+  const picked = selectedNodeIds.length > 0 || Boolean(selectedEdgeId);
+  useEffect(() => {
+    const taken = toolBefore.current !== tool;
+    toolBefore.current = tool;
+    if (!isInkTool(tool) || !picked) return;
+    if (taken) {
+      setSelectedNodeIds([]);
+      setSelectedEdgeId(undefined);
+    } else setTool("select");
+  }, [picked, tool]);
   const [connectorFrom, setConnectorFrom] = useState<string>();
   const [panel, setPanel] = useState<
     "none" | "layers" | "outline" | "templates" | "search"
@@ -1882,7 +1928,8 @@ export function WhiteboardStudio({
           return;
         }
         const node = nodeById.get(nodeId);
-        if (node && !compact) selectNode(node, additive);
+        // A palm resting on something, or a dot drawn on it, is not choosing it.
+        if (node && !compact && !isInkTool(tool)) selectNode(node, additive);
       },
       pointerDown: (nodeId, event, compact) => {
         const node = nodeById.get(nodeId);
@@ -1956,18 +2003,18 @@ export function WhiteboardStudio({
           if (hostWorkId !== artifactId) return;
           if (readOnly)
             throw new Error(
-              "This board is read-only, so the reference was not added.",
+              "This board is read-only, so nothing was embedded.",
             );
           if (!suppliedReference && !target)
             throw new Error(
-              "Choose source artifact before adding a live reference.",
+              "Choose the artifact to embed first.",
             );
           const layer = layers.find(
             (candidate) => !candidate.locked && candidate.visible,
           );
           if (!layer)
             throw new Error(
-              "Unlock a visible board layer before adding a live reference.",
+              "Unlock a visible board layer before embedding another artifact.",
             );
           // Added by right-clicking the board, it lands where that was.
           const center = referencePointRef.current
@@ -2041,7 +2088,7 @@ export function WhiteboardStudio({
           setSelectedNodeId(node.id);
           onActiveRegionChange?.(node.id);
           setTool("select");
-          return { status: "completed", message: "Reference inserted." };
+          return { status: "completed", message: "Embedded." };
         },
       ),
     [
@@ -2068,7 +2115,7 @@ export function WhiteboardStudio({
       spectraBus.handle("reference.remove", async ({ hostWorkId, embedId }) => {
         if (hostWorkId !== artifactId) return;
         if (readOnly)
-          throw new Error("This board is read-only, so the reference was not removed.");
+          throw new Error("This board is read-only, so the embed was not removed.");
         const removedIds = new Set(
           board.nodes
             .filter(
@@ -2079,7 +2126,7 @@ export function WhiteboardStudio({
             .map((node) => node.id),
         );
         if (!removedIds.size)
-          throw new Error("The reference is no longer present on this board.");
+          throw new Error("The embed is no longer on this board.");
         mutate((draft) => {
           draft.nodes = draft.nodes.filter((node) => !removedIds.has(node.id));
           draft.edges = draft.edges.filter(
@@ -2095,7 +2142,7 @@ export function WhiteboardStudio({
             ),
           ),
         );
-        return { status: "completed", message: "Reference removed." };
+        return { status: "completed", message: "Embed removed." };
       }),
     [artifactId, board.nodes, mutate, readOnly],
   );
@@ -2169,7 +2216,7 @@ export function WhiteboardStudio({
       });
     } catch (error) {
       setIoNotice(
-        describeFailure(error, { fallback: "The live reference could not be changed." }).message,
+        describeFailure(error, { fallback: "The embed could not be changed." }).message,
       );
     } finally {
       setLinkingEmbed(false);
@@ -3058,6 +3105,8 @@ export function WhiteboardStudio({
     };
   }
   function movePointer(event: ReactPointerEvent<HTMLDivElement>) {
+    // A pen hovering has the page before it touches: the palm that lands first is already a palm.
+    if (event.pointerType === "pen") penSeenRef.current = true;
     const here = worldPoint(event.clientX, event.clientY);
     lastPointerRef.current = here;
     if (tool === "eraser") setEraserRing(here);
@@ -3413,7 +3462,11 @@ export function WhiteboardStudio({
     if (!wheelTarget) return;
     const listener = (event: WheelEvent) => wheel(event);
     wheelTarget.addEventListener("wheel", listener, { passive: false });
-    return () => wheelTarget.removeEventListener("wheel", listener);
+    const stopPinch = pinchAsWheel(wheelTarget);
+    return () => {
+      wheelTarget.removeEventListener("wheel", listener);
+      stopPinch();
+    };
   }, [wheelTarget]);
   async function reconcileEmbedRows(next: WhiteboardContent) {
     const ids = (value: WhiteboardContent) =>
@@ -3457,7 +3510,7 @@ export function WhiteboardStudio({
       await reconcileEmbedRows(previous);
     } catch (error) {
       setIoNotice(
-        describeFailure(error, { fallback: "The board references could not be restored." }).message,
+        describeFailure(error, { fallback: "The board's embeds could not be restored." }).message,
       );
       return;
     }
@@ -3478,7 +3531,7 @@ export function WhiteboardStudio({
       await reconcileEmbedRows(next);
     } catch (error) {
       setIoNotice(
-        describeFailure(error, { fallback: "The board references could not be restored." }).message,
+        describeFailure(error, { fallback: "The board's embeds could not be restored." }).message,
       );
       return;
     }
@@ -4594,6 +4647,16 @@ export function WhiteboardStudio({
           } as CSSProperties
         }
         onClick={compact ? undefined : canvasClick}
+        // A hand held still on the page while drawing is not asking for a menu.
+        onContextMenuCapture={
+          compact
+            ? undefined
+            : (event) => {
+                if (!isInkTool(tool) || (event.nativeEvent as PointerEvent).pointerType === "mouse") return;
+                event.preventDefault();
+                event.stopPropagation();
+              }
+        }
         onDoubleClick={compact ? undefined : canvasDoubleClick}
         onPointerDownCapture={compact ? undefined : touchDown}
         onPointerMoveCapture={compact ? undefined : touchMove}
@@ -4941,9 +5004,9 @@ export function WhiteboardStudio({
           </div>
         ) : null}
         {!compact && oneNoteReadOnly ? (
-          <p className="whiteboard-readonly-note" role="note">
+          <StudioNote artifactId={artifactId} identity="onenote-read-only" role="note" keep="device">
             OneNote has this page as read-only. What you add here stays in Spectra.
-          </p>
+          </StudioNote>
         ) : null}
         {!compact && minimap && overviewShown ? (
           <button
@@ -5151,6 +5214,7 @@ export function WhiteboardStudio({
     {
       id: "pen-color",
       label: "Pen colour",
+      icon: PenLine,
       tab: "Draw",
       group: "Pen",
       requires: "edit",
@@ -5180,6 +5244,7 @@ export function WhiteboardStudio({
     {
       id: "highlighter-color",
       label: "Highlighter colour",
+      icon: Highlighter,
       tab: "Draw",
       group: "Highlighter",
       requires: "edit",
@@ -5206,9 +5271,11 @@ export function WhiteboardStudio({
         setTool("highlighter");
       },
     },
+    // The eraser's own settings, so they are never mistaken for the pen's.
+    ...(tool === "eraser" ? ([
     {
       id: "eraser-mode",
-      label: "Eraser",
+      label: "Rubs out",
       tab: "Draw",
       group: "Eraser",
       requires: "edit",
@@ -5217,14 +5284,13 @@ export function WhiteboardStudio({
         kind: "segmented",
         value: eraser.mode,
         options: [
-          { value: "stroke", label: "Stroke", hint: "Rubs out whole strokes" },
-          { value: "area", label: "Area", hint: "Rubs out only what it passes over" },
+          { value: "stroke", label: "Whole strokes", hint: "Rubs out every stroke it touches, whole" },
+          { value: "area", label: "Only under it", hint: "Rubs out just the ink it passes over" },
         ],
       },
       onSelect: (value) => {
         if (value !== "stroke" && value !== "area") return;
         setEraser((current) => ({ ...current, mode: value }));
-        setTool("eraser");
       },
     },
     {
@@ -5239,9 +5305,9 @@ export function WhiteboardStudio({
         const size = Number(value);
         if (!Number.isFinite(size)) return;
         setEraser((current) => ({ ...current, size: clampTo(size, ERASER_RANGE) }));
-        setTool("eraser");
       },
     },
+    ] satisfies CommandBinding[]) : []),
     // View
     {
       id: "zoom-out",
@@ -5663,7 +5729,8 @@ export function WhiteboardStudio({
   /** The pencil case: which pen, its colour and its width, over the board while one is in hand. */
   function renderInkTray(current: InkTool | "eraser") {
     const style = current === "eraser" ? undefined : inkStyle[current];
-    const colors = current === "highlighter" ? HIGHLIGHTER_COLORS : PEN_COLORS;
+    const colors: readonly string[] = current === "highlighter" ? HIGHLIGHTER_COLORS : PEN_COLORS;
+    const ownInk = Boolean(style && !colors.includes(style.color));
     const setStyle = (change: Partial<{ color: string; width: number }>) => {
       if (current === "eraser") return;
       setInkStyle((all) => ({ ...all, [current]: { ...all[current], ...change } }));
@@ -5692,6 +5759,20 @@ export function WhiteboardStudio({
                   onClick={() => setStyle({ color })}
                 />
               ))}
+              <ColorField
+                value={style.color}
+                swatches={current === "highlighter" ? HIGHLIGHTER_COLORS : PEN_COLORS}
+                names={INK_COLOR_NAMES}
+                label="Your own colour"
+                className="whiteboard-ink-own"
+                onPick={(color) => setStyle({ color })}
+              >
+                <span
+                  aria-hidden="true"
+                  data-chosen={ownInk ? "" : undefined}
+                  style={ownInk ? ({ "--ink": style.color } as CSSProperties) : undefined}
+                />
+              </ColorField>
             </div>
             <label className="whiteboard-ink-size">
               <span className="whiteboard-ink-preview" aria-hidden="true">
@@ -5719,8 +5800,8 @@ export function WhiteboardStudio({
             <div className="whiteboard-ink-modes" role="radiogroup" aria-label="Eraser">
               {(
                 [
-                  ["stroke", "Stroke", "Rubs out whole strokes"],
-                  ["area", "Area", "Rubs out only what it passes over"],
+                  ["stroke", "Whole strokes", "Rubs out every stroke it touches, whole"],
+                  ["area", "Only under it", "Rubs out just the ink it passes over"],
                 ] as const
               ).map(([mode, label, hint]) => (
                 <button
@@ -6108,6 +6189,7 @@ export function WhiteboardStudio({
               aria-modal="true"
               aria-label="Whiteboard presentation"
             >
+              <IslandMark kind="inert" />
               <div className="whiteboard-presenter-bar">
                 <strong>{page.name}</strong>
                 <button type="button" onClick={() => setPresenting(false)}>

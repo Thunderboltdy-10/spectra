@@ -1,5 +1,6 @@
 "use client";
 
+import { AutocorrectMount } from "@/features/spectra/writing/autocorrect-mount";
 import { useLayoutEffect, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useAccountStorageReady } from "../account-storage-boundary";
@@ -26,7 +27,9 @@ import { FirstTipsMount } from "@/features/spectra/onboarding/first-tips";
 import { SetupMount } from "@/features/spectra/onboarding/setup";
 import { AppChoreographyMount } from "@/features/spectra/collaboration/app-choreography-host";
 import { spectraBus } from "@/features/spectra/events";
-import { Rail, rememberLibraryPlace } from "./rail";
+import { ActivityBeat } from "@/features/spectra/activity/activity-beat";
+import { rememberPagePlace, showPage } from "@/features/spectra/components/page-sides";
+import { Rail } from "./rail";
 import { ScrollMemory } from "./scroll-memory";
 
 const under = (pathname: string, roots: readonly string[]) =>
@@ -63,12 +66,15 @@ function AppShellContent({ children }: { children: ReactNode }) {
     settleRestoredWorkToAddress();
   }, []);
 
+  // Each page brings back what it had open before anything is drawn.
+  useLayoutEffect(() => showPage(window.location.pathname, window.location.search), [pathname]);
+
   /* The stage starts where the rail ends: both read --spectra-rail-width
      (spectra-field.css), so they agree before and after hydration. */
   return (
     <div
       onClickCapture={(event) => {
-        rememberLibraryPlace();
+        rememberPagePlace();
         captureSpectraNavigation(event);
       }}
       style={{
@@ -89,6 +95,7 @@ function AppShellContent({ children }: { children: ReactNode }) {
       <Rail />
       <main
         id="main-content"
+        data-tabbed={workTabs ? "" : undefined}
         tabIndex={-1}
         className={cn(
           "spectra-sheet relative flex min-h-0 flex-col",
@@ -109,6 +116,8 @@ function AppShellContent({ children }: { children: ReactNode }) {
         <BridgeDiscoveryMount />
         <BridgeConnection />
         <LivePulseMount />
+        <ActivityBeat />
+        <AutocorrectMount />
         <AppChoreographyMount />
         <ViewportReadinessMount />
         <ScrollMemory />

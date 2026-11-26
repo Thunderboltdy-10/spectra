@@ -21,6 +21,8 @@ export type HarnessSession = {
   created: Map<string, string>;
   /** A student, whose own quizzes are for answering rather than for handing out. */
   learner?: boolean;
+  /** What each course's guide has already given this run, by part. */
+  courses: Map<string, { given: Map<string, number>; reads: number }>;
   /** The agent changed its notes itself, so they need no second look after the run. */
   memoryWritten?: boolean;
   /** The time now, as the run sees it. */
@@ -48,6 +50,7 @@ export function createSession(input: {
     ...(input.places ? { places: input.places } : {}),
     ...(input.learner ? { learner: true } : {}),
     created: new Map(),
+    courses: new Map(),
     now: input.now ?? Date.now,
   };
 }

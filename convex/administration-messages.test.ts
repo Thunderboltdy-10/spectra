@@ -71,7 +71,7 @@ describe("school and platform messages", () => {
     expect(history[0]).toMatchObject({ title: "Maintenance tonight", audience: "admins", schools: 1, recipients: 1, read: 0 });
 
     await f.operator.mutation(api.administration.sendPlatformMessage, {
-      title: "Just you", body: "A word about your account.", audience: "person", email: PUPIL.email,
+      title: "Just you", body: "A word about your account.", audience: "people", accountIds: [f.pupilId],
     });
     expect((await f.pupil.query(api.notificationCenter.listMine, { unreadOnly: false, limit: 30 })).messages[0]).toMatchObject({ title: "Just you", personal: true });
   });

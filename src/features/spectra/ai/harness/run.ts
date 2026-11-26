@@ -57,13 +57,14 @@ export type HarnessEvent =
   | { type: "text"; delta: string }
   | { type: "text_reset"; text: string }
   | { type: "step_start"; id: string; label: string; effect: ToolEffect; work?: string; detail?: string }
-  | { type: "step_end"; id: string; ok: boolean; label: string; durationMs: number; detail?: string }
+  | { type: "step_end"; id: string; ok: boolean; label: string; durationMs: number; detail?: string; change?: { added: number; removed: number } }
   | { type: "reasoning"; id: string; delta: string; done?: boolean }
   | { type: "artifact"; artifact: ArtifactTouch }
   /** Everything the run has read that its reply may cite, so far. */
   | { type: "sources"; sources: RunSource[] }
   | { type: "todos"; todos: TodoItem[] }
   | { type: "widget"; id: string; widget: WidgetOutput }
+  | { type: "visual_draft"; id: string; withdrawn?: true; kind?: "widget" | "code"; title?: string; workId?: string; path?: string; from?: number; text?: string }
   | { type: "ui_event"; key: string; payload?: Record<string, unknown> }
   | { type: "compacted"; summary: string }
   | { type: "input_required"; pending: PendingInput }
@@ -150,6 +151,8 @@ export type HarnessRunResult = LoopOutcome & {
   moved: boolean;
 };
 
+const TITLE_CONTEXT_MS = 250;
+
 function userMessage(prompt: string, attachments?: HarnessContentPart[]): HarnessMessage {
   if (!attachments?.length) return { role: "user", content: prompt };
   return { role: "user", content: [{ type: "text", text: prompt }, ...attachments] };
@@ -224,7 +227,11 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
   const places = input.environment.here ? undefined : input.environment.places;
   const titling: Promise<void> =
     writeTitle && input.wantTitle
-      ? (input.otherThreadTitles?.().catch(() => []) ?? Promise.resolve([] as string[]))
+      ? Promise.race([
+          input.otherThreadTitles?.().catch(() => []) ?? Promise.resolve([] as string[]),
+          // The other names only help it differ; they never hold the name back.
+          new Promise<string[]>((resolve) => setTimeout(() => resolve([]), TITLE_CONTEXT_MS)),
+        ])
           .then((others) => {
             const focus = input.environment.open?.[0]?.title;
             return writeTitle(
@@ -396,6 +403,9 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
           const work = step.args ? step.tool?.shows?.(step.args) : undefined;
           emit({ type: "step_start", id: step.call.id, label: step.label, effect: step.effect, ...(work ? { work } : {}) });
         },
+        onToolLabel: (step) => {
+          if (!step.tool?.quiet) emit({ type: "step_start", id: step.call.id, label: step.label, effect: step.effect });
+        },
         onReasoning: (delta: string) => {
           if (!delta) return;
           if (!thinkingPart) {
@@ -408,6 +418,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
           endThinking();
           emit({ type: "step_start", id: draft.id, label: draft.label, effect: "write" });
         },
+        onVisualDraft: (draft) => emit({ type: "visual_draft", ...draft }),
         onToolEnd: (step) => {
           traceEvent("tool.end", {
             id: step.call.id,
@@ -420,7 +431,14 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
           });
           if (step.tool?.quiet) return;
           const label = step.outcome.doneLabel ?? step.label;
-          emit({ type: "step_end", id: step.call.id, ok: step.outcome.ok, label, durationMs: step.durationMs });
+          emit({
+            type: "step_end",
+            id: step.call.id,
+            ok: step.outcome.ok,
+            label,
+            durationMs: step.durationMs,
+            ...(step.outcome.ok && step.outcome.change ? { change: step.outcome.change } : {}),
+          });
         },
         onTodos: (todos) => emit({ type: "todos", todos }),
         onWidget: (widget, step) => emit({ type: "widget", id: step.call.id, widget }),

@@ -174,6 +174,8 @@ export type CommandControl =
       sections: readonly CommandGallerySection[];
       /** Tiles per row. */
       columns: number;
+      /** The tiles are characters to write, not maths to draw. */
+      plain?: boolean;
       /** Maths drawn on the bar's button beside the label. */
       glyph?: string;
     };

@@ -7,6 +7,7 @@ import {
   type WhiteboardEdge,
   type WhiteboardNode,
 } from "../../../whiteboard/model";
+import { carriedMarkdown } from "./carry-formatting";
 import { notFoundMessage } from "./locate";
 import {
   addDrawing,
@@ -454,8 +455,9 @@ function layoutNodes(board: WhiteboardContent, layout: WhiteboardLayout) {
 
 // ---------------------------------------------------------------- edits
 
-function setNodeText(node: WhiteboardNode, value: string, title?: string) {
+function setNodeText(node: WhiteboardNode, written: string, title?: string) {
   const content = record(node.content);
+  const value = typeof content.text === "string" && written !== undefined ? carriedMarkdown(content.text, written) : written;
   if (node.type === "card") {
     node.content = { ...content, ...(title !== undefined ? { title } : {}), ...(value !== undefined ? { text: value } : {}) };
   } else node.content = { ...content, text: value };
@@ -739,7 +741,7 @@ export function applyWhiteboardEdits(
           const content = record(node.content);
           const next = { ...content };
           for (const key of ["text", "title"] as const)
-            if (typeof content[key] === "string") next[key] = (content[key] as string).split(op.find).join(op.replace);
+            if (typeof content[key] === "string") next[key] = carriedMarkdown(content[key] as string, (content[key] as string).split(op.find).join(op.replace));
           node.content = next;
         }
         for (const edge of board.edges) if (edge.label) edge.label = edge.label.split(op.find).join(op.replace);

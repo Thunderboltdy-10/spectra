@@ -504,12 +504,12 @@ button.occlusion-empty:hover {
 }
 /* The session takes the deck's place under its bar, whose verb becomes Edit.
    The deck stays mounted behind it, so leaving finds it as it was. */
-.spectra-flashcard-studio .spectra-editor-body:has(> .spectra-deck-study) {
+.spectra-flashcard-studio .spectra-editor-body[data-studying] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
-.spectra-flashcard-studio .spectra-editor-body:has(> .spectra-deck-study) > :not(.spectra-deck-study) {
+.spectra-flashcard-studio .spectra-editor-body[data-studying] > :not(.spectra-deck-study) {
   display: none;
 }
 .spectra-flashcard-studio .spectra-deck-study {

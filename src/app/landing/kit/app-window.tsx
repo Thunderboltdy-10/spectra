@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon, type IconName } from "@/components/icons";
-import { SpectraMark } from "@/components/spectra-mark";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 
 /*
  * Spectra as it is on Henry's screen: the desk, the rail with its
@@ -43,8 +43,8 @@ export function AppWindow({
   at: RailPlace;
   /** Recent threads under the destinations, newest first. */
   threads?: string[];
-  /** Whose Spectra it is, for the account line. */
-  who?: string;
+  /** Whose Spectra it is, for the account line; null while nobody is named. */
+  who?: string | null;
   /** "slim" keeps only the glyphs until the pointer opens it; "full" holds it open; "none" shows the page alone. */
   rail?: "full" | "slim" | "none";
   className?: string;
@@ -61,8 +61,8 @@ export function AppWindow({
     >
       {rail === "none" ? null : (
       <aside className="landing-window-rail" aria-hidden>
-        <div className="landing-window-brand">
-          <SpectraMark size={20} />
+        <div className="landing-window-brand" data-prism-host>
+          <PrismLoader size={20} optics="dormant" interactive />
           <span>Spectra</span>
         </div>
         <ul className="landing-window-places">
@@ -102,7 +102,7 @@ export function AppWindow({
           <span className="landing-window-face">
             <Icon name="identity" size={14} />
           </span>
-          <span>{who}</span>
+          {who ? <span>{who}</span> : <span className="landing-window-nobody" />}
         </div>
       </aside>
       )}

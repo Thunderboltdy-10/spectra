@@ -1,11 +1,12 @@
 "use client";
 
+import { ClassSkeleton } from "./school-skeletons";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { EmptyState, LoadingRows } from "@/components/ui/page-state";
+import { EmptyState } from "@/components/ui/page-state";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -188,7 +189,7 @@ export function ClassDetails({
     };
   }, []);
 
-  if (book.loading || preferences === undefined) return <LoadingRows label="Loading the class" count={4} />;
+  if (book.loading || preferences === undefined) return <ClassSkeleton />;
   const item = book.classes.find((entry) => entry.providerClassId === providerClassId);
   if (!item) return <EmptyState compact icon="school" title="This class isn't here any more" detail="ManageBac no longer lists it for you." />;
   const identity = book.of(item.providerClassId, item.title)!;

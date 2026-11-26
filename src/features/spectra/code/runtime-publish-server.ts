@@ -294,8 +294,6 @@ export async function publishRuntime(
         const compiled = await compileReactArtifact({
           files: initialContent.files,
           entryFileId: initialContent.entryFileId,
-          dependencies: initialContent.dependencies,
-          sourceMap: false,
         });
         publishedFiles = compiledFiles(compiled.js, compiled.css);
         buildSourceBytes = compiled.sourceBytes;

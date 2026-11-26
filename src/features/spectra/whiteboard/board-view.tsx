@@ -1,7 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { SpectraStoredText } from "../components/spectra-rich-content";
+import { InkDrawing, paperUnderInk } from "./ink-view";
 import { normalizeWhiteboardContent, whiteboardNodeText, type WhiteboardNode } from "./model";
+import { BoardArtifactContext, onenoteMediaUrl, onenoteObjectMediaUrl, withOnenotePictures } from "./onenote-media";
+import { shapeKind, shapePath, shapeTextInset } from "./shapes";
 
 const PAD = 48;
 
@@ -29,10 +33,127 @@ function colour(value: string | number) {
   return PAPER_DEFAULTS.has(chosen.toLowerCase()) ? "var(--card-paper)" : chosen;
 }
 
+/** A OneNote outline keeps OneNote's own type, so its words wrap as they do there. */
+function nativeType(node: WhiteboardNode) {
+  const style = node.style ?? {};
+  const named = typeof style.fontFamily === "string" && style.fontFamily ? style.fontFamily : undefined;
+  if (node.type !== "text" || (!named && node.provenance?.source !== "onenote")) return undefined;
+  const size = Number(style.fontSize);
+  return { size: named && size > 0 ? size : 44 / 3, family: `"${named ?? "Calibri"}", Carlito, var(--font-sans)` };
+}
+
+function Words({ node, value, heading }: { node: WhiteboardNode; value: string; heading?: string }) {
+  const artifactId = useContext(BoardArtifactContext);
+  const content = record(node.content);
+  const native = nativeType(node);
+  const inset = node.type === "shape" ? shapeTextInset(shapeKind(content.shape)) : undefined;
+  if (!value.trim() && !heading) return null;
+  return (
+    <div
+      className="whiteboard-node-text"
+      style={
+        {
+          "--prose-size": `${native?.size ?? Number(paint(node, "fontSize", ["fontSize"], node.type === "text" ? 20 : 14))}px`,
+          ...(native ? { "--prose-font": native.family, "--prose-heading-font": native.family } : {}),
+          fontWeight: paint(node, "fontWeight", ["fontWeight"], node.type === "text" ? 500 : 450),
+          fontStyle: content.fontStyle === "italic" ? "italic" : undefined,
+          textAlign: ["left", "right", "center"].includes(String(content.textAlign)) ? content.textAlign : node.type === "shape" ? "center" : undefined,
+          ...(inset ? { position: "absolute", inset: `${inset.y * 100}% ${inset.x * 100}%`, width: "auto", height: "auto" } : {}),
+        } as CSSProperties
+      }
+    >
+      {heading ? <strong className="whiteboard-card-heading">{heading}</strong> : null}
+      <SpectraStoredText value={withOnenotePictures(value, artifactId)} />
+    </div>
+  );
+}
+
+function Picture({ node }: { node: WhiteboardNode }) {
+  const artifactId = useContext(BoardArtifactContext);
+  const content = record(node.content);
+  const sha = typeof content.nativeBlob === "string" ? content.nativeBlob : undefined;
+  const object = node.provenance?.source === "onenote" ? node.provenance.sourceId : undefined;
+  const assetId = typeof content.assetId === "string" ? content.assetId : undefined;
+  const candidates = [
+    artifactId && sha ? onenoteMediaUrl(artifactId, sha) : undefined,
+    artifactId && object ? onenoteObjectMediaUrl(artifactId, object) : undefined,
+    assetId ? `/api/spectra/assets/content?assetId=${encodeURIComponent(assetId)}` : undefined,
+  ].filter((url): url is string => Boolean(url));
+  const key = candidates.join(" ");
+  const [failed, setFailed] = useState<readonly string[]>([]);
+  useEffect(() => setFailed([]), [key]);
+  const src = candidates.find((url) => !failed.includes(url));
+  if (!src) return <span className="board-view-placeholder">{node.semanticLabel || "Picture"}</span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={src} alt={node.semanticLabel ?? ""} draggable={false} loading="lazy" onError={() => setFailed((current) => [...current, src])} />;
+}
+
+function Body({ node, paper }: { node: WhiteboardNode; paper?: string }) {
+  const content = record(node.content);
+  switch (node.type) {
+    case "drawing":
+      return <InkDrawing content={node.content} width={node.width} height={node.height} label={node.semanticLabel} paper={paper} />;
+    case "image":
+      return <Picture node={node} />;
+    case "table": {
+      const rows = Array.isArray(content.rows) ? (content.rows as unknown[]).filter(Array.isArray) as unknown[][] : [];
+      return (
+        <table className="board-view-table">
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={index}>
+                {row.map((cell, column) => (
+                  <td key={column}>{typeof cell === "string" || typeof cell === "number" ? cell : ""}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      );
+    }
+    case "group":
+      return null;
+    case "embed":
+      return <span className="board-view-placeholder">{node.semanticLabel || "Embedded artifact"}</span>;
+    case "frame":
+      return <span className="board-view-frame-title">{typeof content.title === "string" ? content.title : ""}</span>;
+    case "shape": {
+      const kind = shapeKind(content.shape);
+      const strokeWidth = Number(paint(node, "strokeWidth", ["strokeWidth"], 1.5));
+      return (
+        <>
+          <svg className="whiteboard-shape" viewBox={`0 0 ${node.width} ${node.height}`} preserveAspectRatio="none" aria-hidden="true">
+            <path
+              d={shapePath(kind, node.width, node.height, strokeWidth / 2)}
+              style={{
+                fill: colour(paint(node, "fill", ["fill"], "var(--card-paper)")),
+                stroke: String(paint(node, "stroke", ["stroke"], "var(--text-secondary)")),
+                strokeWidth,
+              }}
+            />
+          </svg>
+          <Words node={node} value={whiteboardNodeText(node)} />
+        </>
+      );
+    }
+    case "card":
+      return content.kind === "file" || content.kind === "onenote-attachment" ? (
+        <span className="board-view-placeholder">{String(content.name ?? content.title ?? "File")}</span>
+      ) : (
+        <Words
+          node={node}
+          heading={typeof content.title === "string" ? content.title : typeof content.header === "string" ? content.header : undefined}
+          value={typeof content.body === "string" ? content.body : typeof content.title === "string" ? (typeof content.text === "string" ? content.text : "") : whiteboardNodeText(node)}
+        />
+      );
+    default:
+      return <Words node={node} value={whiteboardNodeText(node)} />;
+  }
+}
+
 function nodeStyle(node: WhiteboardNode): CSSProperties {
   const note = node.type === "note";
-  const text = node.type === "text";
-  const shape = String(paint(node, "shape", ["shape"], ""));
+  const shape = node.type === "shape";
   return {
     left: node.x,
     top: node.y,
@@ -40,67 +161,39 @@ function nodeStyle(node: WhiteboardNode): CSSProperties {
     height: node.height,
     zIndex: node.zIndex,
     transform: node.rotation ? `rotate(${node.rotation}deg)` : undefined,
-    background: text
+    background: shape
       ? "transparent"
       : colour(paint(node, "fill", ["fill"], note ? "color-mix(in oklab, var(--accent-gold) 28%, var(--card-paper))" : "var(--card-paper)")),
-    borderColor: text
-      ? "transparent"
-      : colour(paint(node, "stroke", ["stroke"], note ? "transparent" : "var(--card-border)")),
-    borderWidth: Number(paint(node, "strokeWidth", ["strokeWidth"], 1)),
-    borderRadius:
-      shape === "ellipse" || shape === "circle"
-        ? "50%"
-        : Number(paint(node, "borderRadius", ["borderRadius", "radius"], note ? 3 : 10)),
+    borderColor: colour(paint(node, "stroke", ["stroke"], note ? "transparent" : "var(--card-border)")),
+    borderWidth: shape ? 0 : Number(paint(node, "strokeWidth", ["strokeWidth"], 1)),
+    borderRadius: Number(paint(node, "borderRadius", ["borderRadius", "radius"], note ? 3 : 10)),
     color: String(paint(node, "color", ["textColor", "color"], "var(--text-primary)")),
-    fontSize: Number(paint(node, "fontSize", ["fontSize"], text ? 30 : 16)),
-    fontWeight: paint(node, "fontWeight", ["fontWeight"], text ? 650 : 500) as CSSProperties["fontWeight"],
   };
 }
 
-function Body({ node }: { node: WhiteboardNode }) {
-  const content = record(node.content);
-  if (node.type === "table") {
-    const rows = Array.isArray(content.rows) ? (content.rows as unknown[]).filter(Array.isArray) as unknown[][] : [];
-    return (
-      <table className="board-view-table">
-        <tbody>
-          {rows.map((row, index) => (
-            <tr key={index}>
-              {row.map((cell, column) => (
-                <td key={column}>{typeof cell === "string" || typeof cell === "number" ? cell : ""}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    );
-  }
-  if (node.type === "image" || node.type === "embed")
-    return <span className="board-view-placeholder">{node.semanticLabel || (node.type === "image" ? "Picture" : "Embedded artifact")}</span>;
-  if (node.type === "frame")
-    return <span className="board-view-frame-title">{typeof content.title === "string" ? content.title : ""}</span>;
-  if (node.type === "card" && typeof content.title === "string")
-    return (
-      <>
-        <strong className="board-view-card-title">{content.title}</strong>
-        {typeof content.text === "string" ? <span>{content.text}</span> : null}
-      </>
-    );
-  return <span>{whiteboardNodeText(node)}</span>;
-}
-
 /**
- * A board as a reader sees it outside the studio: the first page with every
- * object at its own place, size and colour, scaled to the width it is given,
- * and nothing that edits. Public links and other read-only views draw this
- * rather than a list of labels, so a board keeps its layout wherever it goes.
+ * A board as a reader sees it outside the studio: one page (the one named, or
+ * the board's own) with every object at its own place, size and colour, its
+ * ink and its pictures, scaled to the width it is given, and nothing that
+ * edits. Embeds, public links and other read-only views draw this.
  */
-export function BoardView({ content: raw }: { content: unknown }) {
-  const content = normalizeWhiteboardContent(raw);
-  const pageId = content.pages.some((page) => page.id === content.viewport.pageId)
-    ? content.viewport.pageId
-    : content.pages[0]?.id;
-  const nodes = content.nodes.filter((node) => node.pageId === pageId && !node.hidden);
+export function BoardView({ content: raw, pageId: wanted, artifactId }: {
+  content: unknown;
+  pageId?: string;
+  /** The board's own id, for pictures read from its OneNote page. */
+  artifactId?: string;
+}) {
+  const content = useMemo(() => normalizeWhiteboardContent(raw), [raw]);
+  const pageId = [wanted, content.viewport.pageId].find((id) => content.pages.some((page) => page.id === id)) ?? content.pages[0]?.id;
+  const nodes = useMemo(
+    () =>
+      content.nodes
+        // An empty text box holds nothing to show.
+        .filter((node) => node.pageId === pageId && !node.hidden && (node.type !== "text" || whiteboardNodeText(node).trim()))
+        .sort((a, b) => a.zIndex - b.zIndex),
+    [content, pageId],
+  );
+  const paper = useMemo(() => paperUnderInk(nodes), [nodes]);
   const edges = content.edges.filter((edge) => edge.pageId === pageId);
   const frame = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -114,7 +207,7 @@ export function BoardView({ content: raw }: { content: unknown }) {
     return () => observer.disconnect();
   }, []);
 
-  if (!nodes.length) return <p className="text-ui text-[var(--text-secondary)]">This board is empty.</p>;
+  if (!nodes.length) return <p className="text-ui text-[var(--text-secondary)]">{content.pages.length > 1 ? "This page is empty." : "This board is empty."}</p>;
   const left = Math.min(...nodes.map((node) => node.x)) - PAD;
   const top = Math.min(...nodes.map((node) => node.y)) - PAD;
   const boardWidth = Math.max(...nodes.map((node) => node.x + node.width)) + PAD - left;
@@ -165,13 +258,19 @@ export function BoardView({ content: raw }: { content: unknown }) {
               );
             })}
           </svg>
-          {[...nodes]
-            .sort((a, b) => a.zIndex - b.zIndex)
-            .map((node) => (
-              <div key={node.id} className="board-view-node" data-type={node.type} style={nodeStyle(node)}>
-                <Body node={node} />
+          <BoardArtifactContext.Provider value={artifactId}>
+            {nodes.map((node) => (
+              <div
+                key={node.id}
+                className="whiteboard-node board-view-node"
+                data-type={node.type}
+                data-native={node.provenance?.source === "onenote" || Boolean(nativeType(node)) || undefined}
+                style={nodeStyle(node)}
+              >
+                <Body node={node} paper={paper.get(node.id)} />
               </div>
             ))}
+          </BoardArtifactContext.Provider>
         </div>
       ) : null}
     </div>

@@ -67,12 +67,13 @@ export const DOCUMENT_SLASH_COMMANDS: readonly SlashCommandSpec[] = [
   { id: "code", markdown: "```", commandId: "document.format.code.block", label: "Code block", description: "Insert a code block", icon: "code", section: "Blocks", aliases: ["pre"] },
   { id: "equation", commandId: "document.insert.equation", label: "Equation", description: "Insert an editable LaTeX equation", icon: "sigma", section: "Blocks", aliases: ["math", "latex", "formula"] },
   { id: "inline-equation", commandId: "document.insert.equation.inline", label: "Inline equation", description: "An equation inside the sentence", icon: "sigma", section: "Blocks", aliases: ["imath"] },
+  { id: "date", commandId: "document.insert.date", label: "Date", description: "Today's date, written out", icon: "text", section: "Text", aliases: ["today"] },
   { id: "divider", markdown: "---", commandId: "document.insert.divider", label: "Divider", description: "Separate sections visually", icon: "minus", section: "Blocks", aliases: ["hr", "separator"] },
   { id: "page-break", commandId: "document.insert.pageBreak", label: "Page break", description: "Start what follows on a new page", icon: "minus", section: "Blocks", aliases: ["pagebreak", "newpage"] },
   { id: "section-break", commandId: "document.insert.sectionBreak", label: "Section break", description: "Start a section with its own page setup", icon: "columns", section: "Blocks", aliases: ["section"] },
   { id: "table", commandId: "document.insert.table", label: "Table", description: "Insert a 3 × 3 table", icon: "table", section: "Media", aliases: ["grid"] },
   { id: "image", commandId: "document.insert.image", label: "Image", description: "Insert an image from your device", icon: "image", section: "Media", aliases: ["picture", "photo"] },
-  { id: "reference", commandId: "document.insert.reference", label: "Reference", description: "Show another artifact here, live, without copying it", icon: "link", section: "Media", aliases: ["embed", "work"], opensPicker: true },
+  { id: "reference", commandId: "document.insert.reference", label: "Embed", description: "Show another artifact here, live, without copying it", icon: "link", section: "Media", aliases: ["reference", "artifact", "work"], opensPicker: true },
   { id: "link", commandId: "document.insert.link", label: "Link", description: "Link the selection to a web address", icon: "link", section: "Media", aliases: ["url", "href"] },
   { id: "citation", commandId: "document.insert.citation", label: "Citation", description: "Insert a Spectra research citation (not a Word citation field)", icon: "book", section: "References", aliases: ["cite", "source"] },
   { id: "footnote", commandId: "document.insert.footnote", label: "Footnote", description: "A numbered note at the foot of the page", icon: "book", section: "References", aliases: ["note"] },
@@ -154,7 +155,7 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     };
     input.click();
   } },
-  { id: "reference", label: "Reference", description: "Show another artifact here, live, without copying it", icon: "link", section: "Media", aliases: ["embed", "work"], opensPicker: true, action: (editor) => {
+  { id: "reference", label: "Embed", description: "Show another artifact here, live, without copying it", icon: "link", section: "Media", aliases: ["reference", "artifact", "work"], opensPicker: true, action: (editor) => {
     const hostWorkId = editor.view.dom.dataset.workId;
     if (hostWorkId) spectraBus.command("reference.add", { hostWorkId, at: caretPoint(editor.view) });
   } },

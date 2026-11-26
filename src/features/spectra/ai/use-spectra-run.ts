@@ -1,5 +1,7 @@
 "use client";
 
+import { endRunVisualDrafts, endVisualDraft, noteVisualDraft } from "../widgets/visual-drafts";
+import { noteActivity } from "../activity/activity-beat";
 import { followRunRelay, isRunRelayInvite, type RunRelayInvite } from "./run-relay-client";
 import { closeLocalRunStream, localRunStream, publishLocalRunEvent, subscribeLocalRunStreams } from "./local-run-streams";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
@@ -20,7 +22,8 @@ import {
   type SpectraRunTab,
 } from "../data/api";
 import { requestSpectra, spectraFailureMessage } from "../data/request";
-import type { CommandAttachment } from "../components/command-attachments";
+import { attachmentsToSend, type CommandAttachment } from "../components/command-attachments";
+import { rememberSentFiles, shownFiles, type ShownFile } from "../components/message-files";
 import { getRunLedger, recordRunEvent } from "../collaboration/run-ledger";
 import { endFollowedRun, noteAiLocation } from "../collaboration/follow-ai";
 import {
@@ -43,6 +46,8 @@ import { knownUnreachableRuntimes } from "./use-agent-runtime";
 const runFeedArtifacts = new Map<string, Set<string>>();
 const RUN_FEED_SOURCE = "run-feed";
 const RUN_BEGIN_TIMEOUT_MS = 90_000;
+/** Files take their time to arrive on a slow connection. */
+const FILES_BEGIN_MS = 180_000;
 
 /** An item named by id, type and title only: what the run's environment block lists. Never content. */
 export type SpectraRunPointer = { id: string; type: string; title: string };
@@ -86,6 +91,7 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
         event.type !== "confirmation_required"
       ) {
         clearRunFeedActivity(runId);
+        endRunVisualDrafts(runId);
         stopObservingUiRun(runId, true);
         if (event.type !== "interrupted") endFollowedRun(runId);
       }
@@ -126,7 +132,14 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
     case "ui_event":
       handleSpectraAiUiEvent({ ...event, runId });
       break;
+    case "visual_draft":
+      noteVisualDraft(event);
+      return;
+    case "widget":
+      endVisualDraft(event.id);
+      break;
     case "step":
+      if (event.status !== "running") endVisualDraft(event.id);
       // Where the run is: a followed view opens the work as Spectra starts reading or editing it, so the edit lands in sight.
       if (event.status === "running" && event.work) {
         noteAiLocation({ actorId: runId, artifactId: event.work, note: event.label.replace(/\*/g, "") });
@@ -159,6 +172,7 @@ function feedLedger(event: ReturnType<typeof parseSpectraStreamEvent>): void {
     case "error":
       recordRunEvent({ type: event.type, runId, message: event.message });
       clearRunFeedActivity(runId);
+      endRunVisualDrafts(runId);
       stopObservingUiRun(runId, true);
       break;
     default:
@@ -174,6 +188,8 @@ export type SpectraLiveExchange = Omit<HarnessExchangeFields, "steps"> & {
   runId?: string;
   threadId?: string;
   prompt: string;
+  /** Files sent with it, to show before the message is kept. */
+  files?: ShownFile[];
   content: string;
   steps: Array<{
     id: string;
@@ -183,6 +199,8 @@ export type SpectraLiveExchange = Omit<HarnessExchangeFields, "steps"> & {
     status: "running" | "done" | "error";
     createdAt: number;
     textAt?: number;
+    added?: number;
+    removed?: number;
   }>;
   /** "waiting": the run asked a question or for approval and is paused. "stopped": the user stopped it; what it showed stays. */
   status: "starting" | "streaming" | "waiting" | "failed" | "stopped";
@@ -397,6 +415,12 @@ function stoppedExchange(exchange: SpectraLiveExchange): SpectraLiveExchange {
     status: "stopped",
     steps: exchange.steps.map((step) => (step.status === "running" ? { ...step, status: "done" as const } : step)),
   };
+}
+
+/** The generated name shows everywhere at once; the lists catch up behind it. */
+function showThreadName(event: { threadId?: string; title: string }) {
+  if (event.threadId) spectraBus.emit("thread.named", { threadId: event.threadId, title: event.title });
+  spectraBus.emit("threads.changed", {});
 }
 
 export function useSpectraRun({
@@ -618,7 +642,7 @@ export function useSpectraRun({
       )
         upsert(event.card);
       if (event.type === "input_required" && event.card) upsert(event.card);
-      if (event.type === "thread_title") spectraBus.emit("threads.changed", {});
+      if (event.type === "thread_title") showThreadName(event);
       if (event.type === "artifact_touched") void onDataChanged?.();
       if (
         event.type === "text_delta" ||
@@ -981,6 +1005,7 @@ export function useSpectraRun({
       onAcknowledged?: (runId: string) => void,
       joinedRun?: (runId: string, prompt: string) => void,
     ) => {
+      noteActivity("ask");
       const controller = new AbortController();
       let requestRunId: string | null = null;
       let requestReachedTerminal = false;
@@ -1043,7 +1068,10 @@ export function useSpectraRun({
               promptByRun.current.set(event.runId, body.prompt);
             setLiveExchange((current) =>
               current && (!liveExchangeId || current.id === liveExchangeId)
-                ? { ...current, runId: event.runId, status: "streaming" }
+                ? current.runId && current.runId !== event.runId && typeof body.prompt === "string"
+                  ? // Not the run that was waiting after all: this is a request of its own.
+                    { id: current.id, threadId: current.threadId, prompt: body.prompt, content: "", steps: [], runId: event.runId, status: "streaming", startedAt: Date.now() }
+                  : { ...current, runId: event.runId, status: "streaming" }
                 : current,
             );
             activeRunIds.current.add(event.runId);
@@ -1088,7 +1116,7 @@ export function useSpectraRun({
             changed = sawInput = true;
           }
           if (event.type === "artifact_touched") changed = true;
-          if (event.type === "thread_title") spectraBus.emit("threads.changed", {});
+          if (event.type === "thread_title") showThreadName(event);
           if (event.type === "text_delta")
             setLiveExchange((current) =>
               current && (!liveExchangeId || current.id === liveExchangeId)
@@ -1406,17 +1434,43 @@ export function useSpectraRun({
         };
         setStopSuppressed(false);
         setActiveRequestCount((count) => count + 1);
+        const sent = attachmentsToSend(attachments);
+        rememberSentFiles(sent);
         // A message that joins a working run keeps that run's exchange.
         const previousExchange = liveExchangeRef.current;
-        setLiveExchange({
-          id: exchangeId,
-          threadId: continuedThreadId,
-          prompt: clean,
-          content: "",
-          steps: [],
-          status: "starting",
-          startedAt: Date.now(),
-        });
+        // What is written to a run that waits is its answer: the reply so far stays, with the answer in it.
+        const waitingFor = previousExchange?.status === "waiting" && previousExchange.runId && previousExchange.input?.kind === "question" &&
+          continuedThreadId && previousExchange.threadId === continuedThreadId && !options?.practice
+          ? previousExchange.input
+          : undefined;
+        // A message that never gets through leaves the question open as it was.
+        const beforeSend = waitingFor ? previousExchange : null;
+        const now = Date.now();
+        setLiveExchange(
+          waitingFor && previousExchange
+            ? {
+                ...previousExchange,
+                id: exchangeId,
+                status: "starting",
+                input: undefined,
+                waitingSince: undefined,
+                waitedMs: (previousExchange.waitedMs ?? 0) + (previousExchange.waitingSince === undefined ? 0 : Math.max(0, now - previousExchange.waitingSince)),
+                answers: [
+                  ...(previousExchange.answers ?? []).filter((answer) => answer.toolCallId !== waitingFor.toolCallId),
+                  { toolCallId: waitingFor.toolCallId, kind: waitingFor.kind, question: waitingFor.question, label: clean, textAt: previousExchange.content.length, createdAt: now },
+                ],
+              }
+            : {
+                id: exchangeId,
+                threadId: continuedThreadId,
+                prompt: clean,
+                ...(sent.length ? { files: shownFiles(sent) } : {}),
+                content: "",
+                steps: [],
+                status: "starting",
+                startedAt: now,
+              },
+        );
         upsert({
           id: optimisticCardId,
           runId: `pending:${exchangeId}`,
@@ -1447,13 +1501,13 @@ export function useSpectraRun({
             current.filter((card) => card.id !== optimisticCardId),
           );
           setLiveExchange((current) =>
-            current?.id === exchangeId ? null : current,
+            current?.id === exchangeId ? beforeSend : current,
           );
           toast.error(
             "Spectra is still preparing this run. Try again; your artifacts and conversation are safe.",
           );
           settleBegin(false);
-        }, RUN_BEGIN_TIMEOUT_MS);
+        }, RUN_BEGIN_TIMEOUT_MS + (sent.length ? FILES_BEGIN_MS : 0));
         void consume(
           {
             action: "run",
@@ -1481,7 +1535,7 @@ export function useSpectraRun({
             ...(options?.references?.length ? { references: options.references } : {}),
             currentView,
             timeZone: userTimeZone(),
-            attachments,
+            attachments: sent,
             ...(knownUnreachableRuntimes().length ? { unreachable: knownUnreachableRuntimes() } : {}),
           },
           optimisticCardId,
@@ -1502,7 +1556,7 @@ export function useSpectraRun({
           .catch((error) => {
             window.clearTimeout(beginTimeout);
             if (!beginSettled)
-              setLiveExchange((current) => current?.id === exchangeId ? null : current);
+              setLiveExchange((current) => current?.id === exchangeId ? beforeSend : current);
             setCards((current) =>
               current.filter((card) => card.id !== optimisticCardId),
             );
@@ -1563,6 +1617,7 @@ export function useSpectraRun({
     ) => {
       const clean = text.trim();
       if ((!clean && !nextAttachments.length) || queuedSteering.current.has(runId)) return false;
+      rememberSentFiles(nextAttachments);
       queuedSteering.current.add(runId);
       try {
         const version = await resolveDisplayedRunVersion(runId, true);
@@ -1575,7 +1630,7 @@ export function useSpectraRun({
             executionId: version.executionId,
             text: clean,
             submissionKey: crypto.randomUUID(),
-            ...(nextAttachments.length ? { attachments: nextAttachments } : {}),
+            ...(nextAttachments.length ? { attachments: attachmentsToSend(nextAttachments) } : {}),
           }),
         });
         if (queued.ok) {

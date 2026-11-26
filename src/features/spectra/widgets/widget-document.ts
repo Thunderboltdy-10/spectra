@@ -12,6 +12,7 @@
  * freeze the app.
  */
 
+import { CONTENT_HEIGHT_SCRIPT } from "../embed/content-height";
 import { guardWidgetScripts, widgetWatchdogScript } from "./widget-watchdog";
 
 export const WIDGET_LIMITS = Object.freeze({
@@ -21,7 +22,7 @@ export const WIDGET_LIMITS = Object.freeze({
   maxScriptChars: 40_000,
   maxTitleChars: 120,
   minHeight: 80,
-  maxHeight: 720,
+  maxHeight: 8_000,
   defaultHeight: 320,
 });
 
@@ -162,7 +163,7 @@ const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Reports the content height, follows the app's theme and takes its typefaces; nothing else crosses the frame. */
-const BRIDGE = `(function(){var root=document.documentElement;var last=0;function report(){var h=Math.ceil(Math.max(root.scrollHeight,document.body?document.body.scrollHeight:0));if(h!==last){last=h;parent.postMessage({type:"${WIDGET_MESSAGE.size}",height:h},"*");}}window.addEventListener("message",function(e){if(e.source!==parent)return;var d=e.data;if(d&&d.type==="${WIDGET_MESSAGE.theme}"&&(d.theme==="light"||d.theme==="dark"))root.setAttribute("data-theme",d.theme);if(d&&d.type==="${WIDGET_MESSAGE.fonts}"&&typeof d.css==="string"&&!document.getElementById("spectra-fonts")){var s=document.createElement("style");s.id="spectra-fonts";s.textContent=d.css;document.head.appendChild(s);}});if(typeof ResizeObserver==="function")new ResizeObserver(report).observe(root);window.addEventListener("load",report);report();})();`;
+const BRIDGE = `(function(){var root=document.documentElement;var last=0;${CONTENT_HEIGHT_SCRIPT}function report(){var h=spectraContentHeight();if(h&&h!==last){last=h;parent.postMessage({type:"${WIDGET_MESSAGE.size}",height:h},"*");}}window.addEventListener("message",function(e){if(e.source!==parent)return;var d=e.data;if(d&&d.type==="${WIDGET_MESSAGE.theme}"&&(d.theme==="light"||d.theme==="dark"))root.setAttribute("data-theme",d.theme);if(d&&d.type==="${WIDGET_MESSAGE.fonts}"&&typeof d.css==="string"&&!document.getElementById("spectra-fonts")){var s=document.createElement("style");s.id="spectra-fonts";s.textContent=d.css;document.head.appendChild(s);}});if(typeof ResizeObserver==="function"){var ro=new ResizeObserver(report);ro.observe(root);if(document.body)ro.observe(document.body);}if(typeof MutationObserver==="function"){var due=0;new MutationObserver(function(){if(due)return;due=requestAnimationFrame(function(){due=0;report();});}).observe(root,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("load",report,true);report();})();`;
 
 /** In the thread the visual sits on the conversation's own page, not a panel of its own. */
 const INLINE_SURFACE = "html,body{background:transparent}body{padding:8px 0}";

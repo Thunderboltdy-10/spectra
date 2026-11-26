@@ -45,6 +45,7 @@ async function fixture() {
   room.getMap(LIVE_META).set("title", "Native title");
   let current: RecoveryCurrent = { update: Y.encodeStateAsUpdate(room), anchor: anchorFor(room, 5), level: "modify" };
   const transport = { clientId: "c", document: doc,
+    settleConflict: vi.fn((next: RecoveryCurrent) => { Y.applyUpdate(doc, next.update, "room"); return true; }),
     readRecoveryCurrent: vi.fn(async () => current) } as unknown as ArtifactCollaborationTransport;
   return { base, store, doc, persistence, room, transport,
     setCurrent: (next: RecoveryCurrent) => { current = next; },
@@ -66,6 +67,41 @@ describe("local recovery controller", () => {
     expect(inspection.previews).toEqual([{ regionId: "metadata:title", label: "Title", draft: "Offline title", current: "Native title" }]);
     // Inspection never writes into the live, quarantined document.
     expect(f.doc.getMap(LIVE_META).get("title")).toBe("Offline title");
+    await f.destroy();
+  });
+
+  it("puts two edits that belong together without asking", async () => {
+    const f = await fixture();
+    const apart = new Y.Doc(); apart.clientID = 9;
+    Y.applyUpdate(apart, Y.encodeStateAsUpdate(f.base));
+    apart.getMap(LIVE_META).set("summary", "From Excel");
+    f.setCurrent({ update: Y.encodeStateAsUpdate(apart), anchor: anchorFor(apart, 5), level: "modify" });
+    const { result, rerender } = renderHook(() => useLocalRecoveryController({ typeKey: "sheets", transport: f.transport,
+      persistence: f.persistence, durability: f.persistence.getSnapshot(), level: "modify", syncState: "synchronized",
+      sessionReady: true, reopen: vi.fn(), restoreRegions: vi.fn() }));
+    await waitFor(() => expect(f.transport.settleConflict).toHaveBeenCalledOnce());
+    rerender();
+    expect(result.current.recovery.state).not.toBe("review_required");
+    expect(f.persistence.getSnapshot().recoveryConflict).toBeFalsy();
+    expect(f.doc.getMap(LIVE_META).toJSON()).toMatchObject({ title: "Offline title", summary: "From Excel" });
+    apart.destroy(); await f.destroy();
+  });
+
+  it.each(["mine", "theirs"] as const)("settles a real clash the way it was chosen (%s)", async (side) => {
+    const f = await fixture();
+    const restoreRegions = vi.fn(async () => ({ applied: true }));
+    const { result, rerender } = renderHook(() => useLocalRecoveryController({ typeKey: "sheets", transport: f.transport,
+      persistence: f.persistence, durability: f.persistence.getSnapshot(), level: "modify", syncState: "synchronized",
+      sessionReady: true, reopen: vi.fn(), restoreRegions }));
+    await waitFor(() => expect(result.current.recovery.clashes).toEqual(["metadata:title"]));
+    expect(f.transport.settleConflict).not.toHaveBeenCalled();
+    await act(() => result.current.resolveLocalConflict({ choices: { "metadata:title": side }, expectedCurrentAnchor: f.current().anchor }));
+    expect(restoreRegions).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: side === "mine" ? "Offline title" : "Native title" }), ["metadata:title"]);
+    rerender();
+    await waitFor(() => expect(result.current.recovery.state).not.toBe("review_required"));
+    // What was chosen against stays with the local drafts.
+    expect((await f.persistence.listRecoveryRecords()).filter((record) => record.key !== "work:1")).toHaveLength(side === "theirs" ? 1 : 0);
     await f.destroy();
   });
 

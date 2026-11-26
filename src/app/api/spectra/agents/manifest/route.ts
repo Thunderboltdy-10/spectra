@@ -1,3 +1,4 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { auth } from "@clerk/nextjs/server";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -66,7 +67,7 @@ function errorResponse(error: unknown) {
   return NextResponse.json({ ok: false, error: message }, { status });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     const session = await auth();
     if (!session.userId) throw new Error("AUTH_NOT_SIGNED_IN");
@@ -127,3 +128,5 @@ export async function POST(request: Request) {
     return errorResponse(error);
   }
 }
+
+export const POST = withStagedBody(handlePost);

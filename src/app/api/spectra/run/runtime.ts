@@ -1,7 +1,7 @@
 import { revertRun } from "./harness/revert-run";
 import { getSpectraModelId } from "@/features/spectra/ai/model-config";
 import { withSpectraRequestLog } from "@/features/spectra/ai/run-log";
-import { prepareAttachmentsKeepingFailures } from "@/features/spectra/compute/files/attachment-preprocessor";
+import { prepareAttachmentsKeepingFailures, type UnreadFile } from "@/features/spectra/compute/files/attachment-preprocessor";
 import { createNdjsonResponse } from "@/features/spectra/runs/streaming/ndjson-response";
 import { requireActor } from "@/lib/auth-server";
 import { errorStatus } from "@/lib/route-handler";
@@ -198,15 +198,33 @@ type JoiningMessage = {
   attachments?: { input: AttachmentInput[] | undefined; prepared: PreparedAttachment[] };
 };
 
+/** What the AI is told about files that could not be read. */
+function leftOutNote(files: Array<{ name: string; reason: string }>) {
+  if (!files.length) return "";
+  const one = files.length === 1;
+  return `
+
+[Spectra could not read ${one ? "this attached file" : "these attached files"}, so ${one ? "it was" : "they were"} left out: ${files.map((file) => `${file.name} (${file.reason})`).join("; ")}. Say so briefly and carry on with the rest.]`;
+}
+
+/** What a message keeps of its files: their names and kinds, and why one could not be read. */
+function messageFiles(prepared: PreparedAttachment[], unread: UnreadFile[] = []) {
+  return [
+    ...prepared.filter((file) => !file.pageOf).map(({ name, mimeType, size, handling }) => ({ name, mimeType, size, handling })),
+    ...unread.map(({ name, size, handling, reason }) => ({ name, mimeType: "application/octet-stream", size, handling, unread: reason })),
+  ];
+}
+
 /**
  * Queues a message for the run's next turn. Files are stored first as this
  * attempt's run attachments, so whichever worker runs the turn can read them.
  */
 async function queueSteer(actorClerkId: string, runId: string, executionId: string, message: JoiningMessage) {
-  const attachmentIds = message.attachments?.prepared.length
+  const stored = message.attachments?.prepared.length
     ? await persistRunAttachments(runId, executionId, message.attachments.input, message.attachments.prepared, { steer: true })
-    : [];
-  const text = message.text.trim().slice(0, 8_000);
+    : null;
+  const attachmentIds = stored?.ids ?? [];
+  const text = `${message.text.trim().slice(0, 8_000)}${leftOutNote(stored?.failed ?? [])}`.trim();
   if (!text && !attachmentIds.length) return null;
   return mutate<unknown & object, { queued: boolean; threadId: string | null }>("spectraHarness:queueSteer", {
     actorClerkId,
@@ -226,9 +244,11 @@ async function keepJoiningMessage(input: {
   text: string;
   submissionKey?: string;
   prepared: PreparedAttachment[];
+  unread?: UnreadFile[];
   metadata: Record<string, unknown>;
 }) {
   if (!input.threadId) return;
+  const files = messageFiles(input.prepared, input.unread);
   await mutate("spectraThreads:appendMessage", {
     actorClerkId: input.actorClerkId,
     threadId: input.threadId,
@@ -239,9 +259,7 @@ async function keepJoiningMessage(input: {
     ...(input.submissionKey?.trim() ? { clientMessageId: input.submissionKey.trim() } : {}),
     metadata: {
       ...input.metadata,
-      ...(input.prepared.length
-        ? { attachments: input.prepared.map(({ name, mimeType, size, handling }) => ({ name, mimeType, size, handling })) }
-        : {}),
+      ...(files.length ? { attachments: files } : {}),
     },
   }).catch(() => null);
 }
@@ -317,10 +335,14 @@ type JoinableRun = {
  */
 async function joinableRun(actorClerkId: string, threadId: string | undefined, steerRunId: string | undefined) {
   if (!threadId && !steerRunId) return null;
-  return query<unknown & object, JoinableRun | null>("spectraHarness:joinableRun", {
-    actorClerkId,
-    ...(steerRunId ? { runId: steerRunId } : { threadId }),
-  }).catch(() => null);
+  const find = (target: { runId?: string; threadId?: string }) => {
+    const read = () => query<unknown & object, JoinableRun | null>("spectraHarness:joinableRun", { actorClerkId, ...target });
+    // Missing a run that waits would answer its question out of context, so the read is tried twice.
+    return read().catch(() => read().catch(() => null));
+  };
+  const named = steerRunId ? await find({ runId: steerRunId }) : null;
+  // The named run may have ended since: another in the thread can still be waiting.
+  return named ?? (threadId ? find({ threadId }) : null);
 }
 
 async function joinRun(input: {
@@ -329,9 +351,10 @@ async function joinRun(input: {
   prompt: string;
   submissionKey?: string;
   timeZone?: string;
-  attachments: { input: AttachmentInput[] | undefined; prepared: PreparedAttachment[] };
+  attachments: { input: AttachmentInput[] | undefined; prepared: PreparedAttachment[]; failed: UnreadFile[] };
 }) {
   const { actorClerkId, run, prompt } = input;
+  const promptForModel = `${prompt}${leftOutNote(input.attachments.failed)}`;
   const files = input.attachments.prepared.length ? input.attachments : undefined;
   if (run.pending) {
     await keepJoiningMessage({
@@ -342,6 +365,7 @@ async function joinRun(input: {
       text: prompt,
       submissionKey: input.submissionKey,
       prepared: input.attachments.prepared,
+      unread: input.attachments.failed,
       metadata: { answersInput: run.pending.toolCallId },
     });
     // The text answers a question; for an approval it says what to do instead.
@@ -351,14 +375,14 @@ async function joinRun(input: {
       runId: run.runId,
       executionId: run.executionId,
       toolCallId: run.pending.toolCallId,
-      answer: approval ? { kind: "approval", allowed: false } : { kind: "question", text: prompt },
-      ...(approval || files ? { message: { text: approval ? prompt : "", ...(files ? { attachments: files } : {}) } } : {}),
+      answer: approval ? { kind: "approval", allowed: false } : { kind: "question", text: promptForModel },
+      ...(approval || files ? { message: { text: approval ? promptForModel : "", ...(files ? { attachments: files } : {}) } } : {}),
       timeZone: input.timeZone,
       asNewTurn: true,
     });
   }
   try {
-    await queueSteer(actorClerkId, run.runId, run.executionId, { text: prompt, ...(files ? { attachments: files } : {}) });
+    await queueSteer(actorClerkId, run.runId, run.executionId, { text: promptForModel, ...(files ? { attachments: files } : {}) });
   } catch (error) {
     return new Response(publicError(error), { status: 409 });
   }
@@ -370,6 +394,7 @@ async function joinRun(input: {
     text: prompt,
     submissionKey: input.submissionKey,
     prepared: input.attachments.prepared,
+    unread: input.attachments.failed,
     metadata: { steer: true },
   });
   return ndjson(async (emit) => {
@@ -455,13 +480,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
       chosenAgentId ? agentIsAvailable(actor.clerkId, chosenAgentId) : Promise.resolve(true),
     ]);
     let attachments = prepared.prepared;
-    let attachmentInput = prepared.kept;
-    const unreadFiles = [...prepared.failed];
-    const promptForModel = () => unreadFiles.length
-      ? `${prompt}
-
-[Spectra could not read ${unreadFiles.length === 1 ? "this attached file" : "these attached files"}, so ${unreadFiles.length === 1 ? "it was" : "they were"} left out: ${unreadFiles.map((file) => `${file.name} (${file.reason})`).join("; ")}. Say so briefly and carry on with the rest.]`
-      : prompt;
+    const unreadFiles: Array<{ name: string; reason: string }> = [...prepared.failed];
     if (joinable)
       return joinRun({
         actorClerkId: actor.clerkId,
@@ -469,7 +488,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
         prompt,
         submissionKey: body.submissionKey,
         timeZone: body.timeZone,
-        attachments: { input: attachmentInput, prepared: attachments },
+        attachments: { input: prepared.kept, prepared: attachments, failed: prepared.failed },
       });
     if (!agentAvailable) return agentUnavailable();
     let created: {
@@ -494,22 +513,18 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
         ...(Object.keys(pointers).length ? { pointers } : {}),
         ...(body.agentId === null ? { clearRetainedAgent: true } : {}),
         messageMetadata: {
-          attachments: attachments.map(({ name, mimeType, size, handling }) => ({ name, mimeType, size, handling })),
+          attachments: messageFiles(attachments, prepared.failed),
         },
       });
     } catch (error) {
       return new Response(publicError(error), { status: 409 });
     }
     if (created.created && attachments.length > 0) {
-      try {
-        await persistRunAttachments(created.runId, created.executionId, attachmentInput, attachments);
-      } catch (error) {
-        // The thread and the message already exist: the run goes on without
-        // the files rather than leaving a message that never gets an answer.
-        unreadFiles.push(...attachments.map(({ name }) => ({ name, reason: publicError(error) })));
-        attachments = [];
-        attachmentInput = [];
-      }
+      // The thread and the message already exist: the run goes on without a
+      // file that could not be stored rather than never answering.
+      const kept = await persistRunAttachments(created.runId, created.executionId, prepared.kept, attachments);
+      unreadFiles.push(...kept.failed.map(({ name, reason }) => ({ name, reason: publicError(new Error(reason)) })));
+      attachments = kept.stored;
     }
     const initialCard = created.card ?? (await latestCard(actor.clerkId, created.runId));
     const prelude = (emit: (event: unknown) => void) => {
@@ -525,7 +540,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
       executionId: created.executionId,
       payload: {
         mode: "start",
-        prompt: promptForModel(),
+        prompt: `${prompt}${leftOutNote(unreadFiles)}`,
         surface,
         threadId: created.threadId,
         workspaceId: created.workspaceId ?? body.workspaceId,
@@ -583,11 +598,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
     const prepared: PreparedAttachment[] = files.prepared;
     if (!steer && !prepared.length)
       return new Response(files.failed.length ? `Spectra could not read ${files.failed.map((file) => file.name).join(", ")}.` : "Write a message first.", { status: 400 });
-    const steerText = files.failed.length
-      ? `${steer}
-
-[Spectra could not read ${files.failed.map((file) => `${file.name} (${file.reason})`).join("; ")}, so it was left out.]`.trim()
-      : steer;
+    const steerText = `${steer}${leftOutNote(files.failed)}`.trim();
     let queued: { threadId: string | null } | null;
     try {
       queued = await queueSteer(actor.clerkId, runId, expectedExecutionId, {
@@ -607,6 +618,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
       text: steer,
       submissionKey: body.submissionKey,
       prepared,
+      unread: files.failed,
       metadata: { steer: true },
     });
     return Response.json({ queued: true });

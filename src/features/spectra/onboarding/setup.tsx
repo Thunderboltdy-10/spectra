@@ -1,8 +1,9 @@
 "use client";
 
+import { IslandMark } from "@/components/ui/island-marks";
 import { useDesktop } from "../desktop/desktop";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useConvex, useConvexAuth, useMutation } from "convex/react";
+import { useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { api } from "../../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
@@ -18,45 +19,49 @@ import { useSpectraPreferences } from "../settings/preference-store";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { HOME_PATH } from "../chat/home-routes";
 import { spectraBus } from "../events";
-import { useBridgeAvailability } from "../bridge/availability";
-import { bridgePlatform, setBridgeRemovedHere, type BridgePlatform } from "../bridge/client";
+import { SAFARI_BRIDGE_REASON, useBridgeAvailability } from "../bridge/availability";
+import { sealedBrowser } from "../devices/this-mac";
+import { bridgeDownloadUrl, bridgePlatform, setBridgeRemovedHere, type BridgePlatform } from "../bridge/client";
 import { NETWORK_PERMISSION_FIX, useNetworkPermission } from "../bridge/network-permission";
 import { PairingPanel } from "../devices/pairing-panel";
 import { devicePairing } from "../devices/pairing";
 import { BridgeInstallSteps } from "../devices/bridge-install-steps";
-import { moveEveryWork, WorkHomeChoice } from "../devices/work-home-choice";
-import { useDeviceState } from "../bridge/device-works";
+import { WorkHomeChoice, type Computers } from "../devices/work-home-choice";
+import { useDeviceState, type WorkStorage } from "../bridge/device-works";
 import { SubscriptionSetup } from "../ai/provider-setup";
 import { useAgentRuntime } from "../ai/use-agent-runtime";
 import { MODE_LABEL } from "../school/school-model";
 import { life } from "../life/life";
 import { useIslandShowcase } from "../island/phone-rest";
+import { EmbedStep } from "./embed-step";
+import { BridgeFlow } from "./bridge-flow";
 import { useSetupDue } from "./setup-state";
 
 /*
  * Setup: what a new account does once, before the app. A step at a time, in
  * the order the choices depend on each other: the year's classes, Spectra
  * Bridge on this computer, where artifacts are kept and an AI subscription
- * (both only once Bridge is here), the island and the few settings worth
+ * (both only once Bridge is here), embedding tried once, the island and the few settings worth
  * choosing on day one, then what keeps coming in from ManageBac. Each step
  * says how far along it is; a step that needs nothing from this person is
  * not shown. It cannot be put away, only answered (some answers are "not
  * now"), and it carries on where it was, on any computer. The tour follows.
  */
 
-type StepId = "classes" | "bridge" | "storage" | "subscriptions" | "island" | "syncs";
+type StepId = "classes" | "bridge" | "storage" | "subscriptions" | "embeds" | "island" | "syncs";
 
 const STEP_NAME: Record<StepId, string> = {
   classes: "Classes",
   bridge: "Spectra for desktop",
   storage: "Your artifacts",
   subscriptions: "AI subscription",
+  embeds: "Embedding",
   island: "The island",
   syncs: "ManageBac",
 };
 
 /** The spectrum the progress line fills with, a hue for each step done. */
-const STEP_HUES = ["--hue-red", "--hue-orange", "--hue-yellow", "--hue-green", "--hue-blue", "--hue-violet"];
+const STEP_HUES = ["--hue-red", "--hue-orange", "--hue-yellow", "--hue-green", "--hue-blue", "--brand-primary", "--hue-violet"];
 
 const noop = () => () => {};
 /** The platform after mount: the server cannot tell which computer this is. */
@@ -64,7 +69,7 @@ function usePlatform(): BridgePlatform | null {
   return useSyncExternalStore(noop, () => bridgePlatform(), () => null);
 }
 
-const STEP_ORDER: readonly StepId[] = ["classes", "bridge", "storage", "subscriptions", "island", "syncs"];
+const STEP_ORDER: readonly StepId[] = ["classes", "bridge", "storage", "subscriptions", "embeds", "island", "syncs"];
 
 export function savedStepIndex(steps: readonly StepId[], saved: StepId) {
   const exact = steps.indexOf(saved);
@@ -118,7 +123,7 @@ function Setup() {
     if (schoolConnected) list.push("classes");
     if (platform !== null && platform !== "other") list.push("bridge");
     if (bridgeHere) list.push("storage", "subscriptions");
-    list.push("island");
+    list.push("embeds", "island");
     if (schoolConnected && syncChoices > 0) list.push("syncs");
     return list;
   }, [bridgeHere, platform, schoolConnected, syncChoices]);
@@ -162,10 +167,11 @@ function Setup() {
   }, []);
 
   if (school === undefined || platform === null || (schoolConnected && syncs === undefined) || (bridgeUnknown && platform !== "other"))
-    return <section className="spectra-setup" aria-busy="true" aria-label="Setting up Spectra" />;
+    return <section className="spectra-setup" aria-busy="true" aria-label="Setting up Spectra"><IslandMark kind="hidden" /></section>;
 
   return (
     <section className="spectra-setup" data-step={step} role="dialog" aria-modal={step !== "island" || undefined} aria-labelledby="setup-heading">
+      {step !== "island" ? <IslandMark kind="hidden" /> : null}
       <div className="spectra-setup-sheet">
         <header className="spectra-setup-progress">
           <p className="spectra-setup-count">
@@ -200,6 +206,8 @@ function Setup() {
             <StorageStep onDone={next} onBack={back} />
           ) : step === "subscriptions" ? (
             <SubscriptionsStep onDone={next} onBack={back} />
+          ) : step === "embeds" ? (
+            <EmbedStep frame={StepFrame} onDone={next} onBack={back} />
           ) : step === "island" ? (
             <IslandStep onDone={next} onBack={back} last={index === steps.length - 1} />
           ) : (
@@ -296,6 +304,9 @@ function BridgeStep({ platform, ready, onDone, onBack }: { platform: BridgePlatf
   const connecting = pairingState.phase !== "idle" && pairingState.phase !== "paired";
   const computer = platform === "macos" ? "Mac" : "computer";
   const desktop = useDesktop();
+  // Safari can't reach the app at all: setting it up here would wait forever.
+  const [safari, setSafari] = useState(false);
+  useEffect(() => setSafari(sealedBrowser()), []);
 
   const connect = () => {
     setBridgeRemovedHere(false);
@@ -313,10 +324,10 @@ function BridgeStep({ platform, ready, onDone, onBack }: { platform: BridgePlatf
       title={ready ? `Spectra for desktop is on this ${computer}` : `Put Spectra for desktop on this ${computer}`}
       about={
         ready
-          ? "Spectra can now keep the folders you choose in sync, open files on this computer, and run Codex or Claude Code for you."
+          ? "Your class folders sync from here on, and Spectra can open files on this computer and run Codex or Claude Code for you."
           : desktop
-          ? "Bridge runs inside this app. Connect it to keep the folders you choose on this computer in sync with your Library, and to run Codex or Claude Code on your own subscription."
-          : "Install Spectra for desktop to sync local files: the folders you choose on this computer stay in step with your Library, and Codex or Claude Code run on your own subscription. It only ever sees what you allow."
+          ? "Connect this computer so the folders you pick stay in step with your Library. It also runs Codex or Claude Code on your own subscription."
+          : "It keeps the folders you pick on this computer in step with your Library, and runs Codex or Claude Code on your own subscription. It only sees what you allow."
       }
       actions={
         <Actions onBack={onBack}>
@@ -329,7 +340,13 @@ function BridgeStep({ platform, ready, onDone, onBack }: { platform: BridgePlatf
               <Button variant="ghost" onClick={() => setSkipping(true)}>
                 Not now
               </Button>
-              {connecting ? null : (
+              {connecting ? null : safari ? (
+                <Button asChild variant="primary">
+                  <a href={bridgeDownloadUrl(platform) ?? "#"} rel="noopener">
+                    Download for Mac
+                  </a>
+                </Button>
+              ) : (
                 <Button variant="primary" onClick={connect}>
                   {desktop ? "Connect" : "Set it up"}
                 </Button>
@@ -344,9 +361,17 @@ function BridgeStep({ platform, ready, onDone, onBack }: { platform: BridgePlatf
           <span aria-hidden className="spectra-setup-check" />
           Connected
         </p>
-      ) : connecting ? (
+      ) : null}
+      {ready || connecting ? null : <BridgeFlow computer={computer} />}
+      {ready ? null : connecting ? (
         <PairingPanel state={pairingState} onCancel={() => pairing.cancel()} onRetry={connect} />
-      ) : desktop ? null : (
+      ) : desktop ? null : safari ? (
+        <div className="spectra-setup-note">
+          <p>{SAFARI_BRIDGE_REASON}</p>
+          <BridgeInstallSteps platform={platform} />
+          <p className="text-micro text-[var(--text-tertiary)]">Spectra&apos;s own window picks up setup where you left it, already connected.</p>
+        </div>
+      ) : (
         <div className="spectra-setup-note">
           <p>Setting it up takes about a minute:</p>
           <BridgeInstallSteps platform={platform} />
@@ -377,32 +402,31 @@ function BridgeStep({ platform, ready, onDone, onBack }: { platform: BridgePlatf
 
 /* ── Where artifacts are kept ────────────────────────────────────────── */
 
+const COMPUTER_OPTIONS = [
+  { value: "one", label: "Just this one" },
+  { value: "several", label: "More than one" },
+] as const;
+
 function StorageStep({ onDone, onBack }: { onDone: () => void; onBack?: () => void }) {
   const choose = useMutation(api.deviceWorks.choose);
-  const convex = useConvex();
   const { storeId } = useDeviceState();
-  const [only, setOnly] = useState<boolean | null>(null);
+  const [computers, setComputers] = useState<Computers>("one");
+  const [pick, setPick] = useState<WorkStorage>("device_only");
   const [saving, setSaving] = useState(false);
-  const pick = only === null ? null : only ? ("device_backup" as const) : ("cloud" as const);
   return (
     <StepFrame
-      title="Is this your only computer?"
-      about="It decides where your artifacts are kept. They look and work the same either way, and you can change it on Devices."
+      title="Where should your artifacts be kept?"
+      about="They look and work the same either way, and you can change it on Devices."
       actions={
         <Actions onBack={onBack}>
           <Button
             variant="primary"
-            disabled={!pick || saving}
+            disabled={saving}
             onClick={() => {
-              if (!pick) return;
               setSaving(true);
-              void choose({ storage: pick })
-                .then(() => {
-                  // Whatever is already on the other side follows the choice,
-                  // quietly, while Setup goes on; Devices shows what's left.
-                  if (storeId) void moveEveryWork(convex, storeId, pick === "cloud").catch(() => undefined);
-                  onDone();
-                })
+              // What is on the other side follows quietly while Setup goes on.
+              void choose({ storage: pick, ...(storeId ? { storeId } : {}) })
+                .then(onDone)
                 .finally(() => setSaving(false));
             }}
           >
@@ -411,22 +435,21 @@ function StorageStep({ onDone, onBack }: { onDone: () => void; onBack?: () => vo
         </Actions>
       }
     >
-      <div role="radiogroup" aria-label="Is this your only computer?" className="spectra-setup-answers">
-        <button type="button" role="radio" aria-checked={only === true} onClick={() => setOnly(true)}>
-          Yes, I mostly use this one
-        </button>
-        <button type="button" role="radio" aria-checked={only === false} onClick={() => setOnly(false)}>
-          No, I use more than one
-        </button>
+      <div className="spectra-setup-computers">
+        <span>How many computers will you use Spectra on?</span>
+        <Segmented
+          size="compact"
+          label="How many computers will you use Spectra on?"
+          value={computers}
+          options={COMPUTER_OPTIONS}
+          onChange={(next) => {
+            setComputers(next);
+            // Follows the answer until something else is picked by hand.
+            setPick((current) => (current === "cloud" ? current : next === "one" ? "device_only" : "device_backup"));
+          }}
+        />
       </div>
-      {pick ? (
-        <div className="mt-4">
-          <p className="mb-2 text-caption text-[var(--text-secondary)]">
-            {only ? "Then keep them here, with a daily backup:" : "Then keep them online, so every computer has them:"}
-          </p>
-          <WorkHomeChoice compact only={pick} />
-        </div>
-      ) : null}
+      <WorkHomeChoice compact value={pick} onValue={setPick} computers={computers} />
     </StepFrame>
   );
 }
@@ -479,6 +502,12 @@ const THEME_OPTIONS = [
   { value: "system", label: "Match computer" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
+] as const;
+
+const REST_OPTIONS = [
+  { value: "prism", label: "Stays up" },
+  { value: "icon", label: "Becomes an icon" },
+  { value: "edge", label: "Hides" },
 ] as const;
 
 const CENTRE_OPTIONS = [
@@ -536,6 +565,21 @@ function IslandStep({ onDone, onBack, last }: { onDone: () => void; onBack?: () 
           </dd>
         </div>
         <div>
+          <dt>
+            When you aren&apos;t using it
+            <small>Move near the icon, or to the bottom of the screen when it hides, and it opens. Ctrl J does too.</small>
+          </dt>
+          <dd>
+            <Segmented
+              size="compact"
+              label="When you aren't using the island"
+              value={ai.islandWake}
+              options={REST_OPTIONS}
+              onChange={(islandWake) => update("ai", { islandWake })}
+            />
+          </dd>
+        </div>
+        <div>
           <dt>Look</dt>
           <dd>
             <Segmented size="compact" label="Look" value={appearance.theme} options={THEME_OPTIONS} onChange={chooseTheme} />
@@ -582,7 +626,7 @@ function SyncsStep({ onDone, onBack }: { onDone: () => void; onBack?: () => void
   return (
     <StepFrame
       title="What comes in from ManageBac"
-      about={`${MODE_LABEL.auto} keeps it up to date in the background, ${MODE_LABEL.manual} only when you press Sync now. Past tasks stay out unless you bring back the ones you want from School, where you can also change any of this.`}
+      about={`${MODE_LABEL.auto} keeps it current in the background; ${MODE_LABEL.manual} waits for Sync now. Past tasks stay out unless you bring them back from School, where all of this can change.`}
       actions={
         <Actions onBack={onBack}>
           <Button variant="primary" onClick={onDone}>

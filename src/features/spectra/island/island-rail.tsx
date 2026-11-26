@@ -1,5 +1,6 @@
 "use client";
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { Icon } from "@/components/icons";
 import { WorkingMark } from "@/components/ui/skeleton";
@@ -12,6 +13,9 @@ import type { TabGhost as TabGhostRect } from "./use-tab-drag";
 /** The scroller's fade at its far end and the gap between tabs (spectra-island.css). */
 const RAIL_FADE = 36;
 const RAIL_GAP = 3;
+const RAIL_DIVIDER = 11;
+/** Threads across the field at once. */
+const RAIL_ACROSS = 3;
 
 /*
  * The island's threads (ISLAND.md, "The rail"): folder tabs standing on the
@@ -24,9 +28,10 @@ const RAIL_GAP = 3;
 /** Seen threads the rail keeps in reach at most; the rest are in Threads. */
 export const RAIL_DONE = 8;
 
+export type IslandRest = "prism" | "icon" | "edge";
+
 export type RailHandlers = {
-  onHover: (tab: IslandTab, point: { x: number; y: number }) => void;
-  onMove: (tab: IslandTab, point: { x: number; y: number }) => void;
+  onHover: (tab: IslandTab) => void;
   onLeave: (tab: IslandTab) => void;
   onPress: (tab: IslandTab) => void;
   onMenu: (tab: IslandTab, x: number, y: number) => void;
@@ -51,6 +56,9 @@ export function IslandRail({
   threadsOpen,
   onThreads,
   onNew,
+  rests,
+  onRest,
+  onReadAll,
 }: {
   play: readonly IslandTab[];
   done: readonly IslandTab[];
@@ -76,6 +84,11 @@ export function IslandRail({
   onThreads: () => void;
   /** The tab for a new thread, in hand when nothing else is. */
   onNew: () => void;
+  /** How the island rests (the `islandWake` setting). Null where that is no choice. */
+  rests: IslandRest | null;
+  onRest: (where: IslandRest) => void;
+  /** Several threads have something new: they can all be marked read at once. */
+  onReadAll?: (() => void) | null;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const focusRef = useRef<HTMLSpanElement>(null);
@@ -85,12 +98,19 @@ export function IslandRail({
     const element = current ? tabRefs.current.get(current) : focusTitle ? focusRef.current : null;
     const scroller = scrollerRef.current;
     if (!element || !scroller) return;
-    const r = element.getBoundingClientRect();
-    const box = scroller.getBoundingClientRect();
-    if (r.left < box.left) scroller.scrollBy({ left: r.left - box.left - 12, behavior: "smooth" });
-    else if (r.right > box.right) scroller.scrollBy({ left: r.right - box.right + 12, behavior: "smooth" });
-  }, [current, focusTitle, tabRefs]);
+    const show = () => {
+      const r = element.getBoundingClientRect();
+      const box = scroller.getBoundingClientRect();
+      if (r.left < box.left - 1 || r.right > box.right + 1) scroller.scrollBy({ left: r.left - box.left, behavior: "smooth" });
+    };
+    show();
+    // Tabs standing up or lying down change width: looked at again once they have.
+    const timer = window.setTimeout(show, 420);
+    return () => window.clearTimeout(timer);
+  }, [current, focusTitle, settled, raised, tabRefs]);
   const fresh = !current && !focusTitle;
+  // Three or fewer all fit, so nothing runs on past the edge.
+  const fits = play.length + done.length + (focusTitle ? 1 : 0) <= RAIL_ACROSS;
   let order = 0;
   const tab = (item: IslandTab) => (
     <RailTab
@@ -115,9 +135,9 @@ export function IslandRail({
       data-settled={settled || undefined}
       inert={!raised}
       onKeyDown={onKeyDown}
-      // Three threads across, all three readable: a third of the room between the
-      // two ends once the end fade (36px) and the gaps between tabs are set aside.
-      style={{ bottom, maxWidth, "--rail-tab-min": `${Math.max(76, Math.floor((maxWidth - 96 - RAIL_FADE - 2 * RAIL_GAP) / 3))}px` } as CSSProperties}
+      // Three threads across, all three readable: a third of the room between the ends
+      // once the gaps between tabs (and, where they run on, the end fade) are set aside.
+      style={{ bottom, maxWidth, "--rail-tab-min": `${Math.max(76, Math.floor((maxWidth - 80 - (rests ? 32 : 0) - (onReadAll ? 32 : 0) - RAIL_DIVIDER - (fits ? 0 : RAIL_FADE) - 4 * RAIL_GAP) / RAIL_ACROSS))}px` } as CSSProperties}
       className="island-rail"
     >
       {/* New thread and every thread hold the two ends; the threads in hand run between them. */}
@@ -138,8 +158,9 @@ export function IslandRail({
       </Tooltip>
       <div
         ref={scrollerRef}
-        data-overflow-start={overflow.start || undefined}
-        data-overflow-end={overflow.end || undefined}
+        data-fits={fits || undefined}
+        data-overflow-start={(!fits && overflow.start) || undefined}
+        data-overflow-end={(!fits && overflow.end) || undefined}
         onWheel={(event) => {
           // A wheel turned over the rail runs it sideways.
           if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY;
@@ -156,6 +177,21 @@ export function IslandRail({
       <span ref={dividerRef} aria-hidden data-rail-divider data-empty={!play.length || !done.length || undefined} className="island-rail-divider" />
       {done.map(tab)}
       </div>
+      {onReadAll ? (
+        <Tooltip label="Mark all as read" side="top">
+          <button
+            type="button"
+            data-rail-tab
+            data-island-read-all
+            aria-label="Mark all as read"
+            onClick={onReadAll}
+            style={{ "--order": order++ } as CSSProperties}
+            className="island-rail-tab island-rail-end island-rail-threads"
+          >
+            <Icon name="done" size={15} />
+          </button>
+        </Tooltip>
+      ) : null}
       <Tooltip label="All threads" shortcut="Ctrl Shift F" side="top">
         <button
           type="button"
@@ -172,7 +208,40 @@ export function IslandRail({
           <Icon name="conversations" size={15} />
         </button>
       </Tooltip>
+      {rests ? (
+        <DropdownMenu modal={false}>
+          <Tooltip label="When I'm not using the island" side="top">
+            <DropdownMenuTrigger
+              data-rail-tab
+              data-island-rest
+              aria-label="When I'm not using the island"
+              style={{ "--order": order++ } as CSSProperties}
+              className="island-rail-tab island-rail-end island-rail-threads"
+            >
+              <IslandRestGlyph down={rests === "prism"} />
+            </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent side="top" align="end" layer="toast">
+            <DropdownMenuLabel>When I&apos;m not using it</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={rests} onValueChange={(value) => onRest(value as IslandRest)}>
+              <DropdownMenuRadioItem value="prism">Stays up</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="icon">Folds into Spectra&apos;s icon</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="edge">Hides below the screen</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
     </div>
+  );
+}
+
+/** An arrow at the screen's edge: down onto it, or up off it. */
+function IslandRestGlyph({ down }: { down: boolean }) {
+  return (
+    <svg aria-hidden width={15} height={15} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2.5 13.5h11" />
+      <path d={down ? "M8 2.5v7.7M5 7.3l3 3 3-3" : "M8 10.5V3M5 6l3-3 3 3"} />
+    </svg>
   );
 }
 
@@ -189,10 +258,13 @@ function useOverflow(ref: RefObject<HTMLElement | null>, contents: string) {
     };
     measure();
     element.addEventListener("scroll", measure, { passive: true });
+    // Tabs change width as they stand up: measured again once they have.
+    element.addEventListener("transitionend", measure);
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(element);
     return () => {
       element.removeEventListener("scroll", measure);
+      element.removeEventListener("transitionend", measure);
       observer?.disconnect();
     };
   }, [ref, contents]);
@@ -240,12 +312,11 @@ function RailTab({
       aria-pressed={current}
       aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Delete"
       style={{ "--order": order } as CSSProperties}
-      onPointerEnter={(event) => {
-        // Its card opens on a held hover: start reading the thread now.
+      onPointerEnter={() => {
+        // Its card opens on hover: start reading the thread now.
         prefetchThread(tab.threadId);
-        handlers.onHover(tab, { x: event.clientX, y: event.clientY });
+        handlers.onHover(tab);
       }}
-      onPointerMove={(event) => handlers.onMove(tab, { x: event.clientX, y: event.clientY })}
       onPointerLeave={() => handlers.onLeave(tab)}
       onPointerDown={(event) => handlers.onPointerDown(tab, event)}
       onClick={() => handlers.onPress(tab)}

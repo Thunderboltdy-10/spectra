@@ -397,7 +397,7 @@ function choreographyForOperations(
   return undefined;
 }
 
-function readLiveYjsDocument(document: Y.Doc, typeKey: ArtifactTypeKey) {
+export function readLiveYjsDocument(document: Y.Doc, typeKey: ArtifactTypeKey) {
   return (
     readNativeArtifactYjsDocument(document, typeKey) ??
     readArtifactYjsDocument(document, typeKey)

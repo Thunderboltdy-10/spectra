@@ -6,6 +6,8 @@ import { internalMutation, mutation } from "./orgNodeMutation";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getActorForAccountId, getAuthenticatedActor } from "./identityShared";
+import { digest, requireDevice } from "./bridgeAuth";
+import { moveSignal } from "./deviceMovesShared";
 import { createFolderNode, placeSourceNode, purgeNode, purgeSourceNodes, trashNode, findNodesForSource, findPrimaryNode, moveNode, renameNode, restoreTrashedNode, ensureGeneralNode, artifactSummaryFor, ARTIFACT_SUMMARY_READ_MODEL_VERSION } from "./orgTreeShared";
 import { z } from "zod";
 import {
@@ -19,7 +21,16 @@ import { decideMissingResourceAction, policyIncludesPath } from "../shared/sync-
 import type { SyncPolicyValues } from "../shared/sync-policy";
 import { formatByteCount } from "../shared/human-format";
 import { agentHubTicket as signTicketFor } from "../shared/agent-hub-ticket.mjs";
-import { classWorkspaceNodes, matchClass, mountPathBase } from "./bridgePlacement";
+import {
+  classWorkspaceNodes,
+  ensureMountFolder,
+  matchClass,
+  mountPathBase,
+  restampMountFolders,
+  sameCloudPlace,
+  type SyncedRoot,
+  twinMounts,
+} from "./bridgePlacement";
 import {
   BRIDGE_CLAIM_REDRIVE_MS,
   BRIDGE_WRITE_EXPIRES_MS,
@@ -89,20 +100,6 @@ async function writeRevisionStillApplicable(
     payload.state === "active" && payload.hash === request.contentHash);
 }
 
-async function digest(value: string) {
-  const bytes = new TextEncoder().encode(value);
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))).map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function requireDevice(ctx: Parameters<typeof getActorForAccountId>[0], credential: string) {
-  const credentialHash = await digest(z.string().min(32).max(256).parse(credential));
-  const device = await ctx.db.query("bridgeDevices").withIndex("by_credential_hash", (q) => q.eq("credentialHash", credentialHash)).unique();
-  if (!device || device.state !== "active") throw new Error("BRIDGE_CREDENTIAL_INVALID");
-  const actor = await getActorForAccountId(ctx, device.accountId);
-  if (!actor) throw new Error("BRIDGE_ACCOUNT_UNAVAILABLE");
-  return { device, actor };
-}
-
 /**
  * What a Bridge waits on. A live subscription costs nothing while nothing
  * changes, so the Bridge only claims work when there is some. `busy` means
@@ -115,11 +112,14 @@ export const workSignal = query({
     const credentialHash = await digest(z.string().min(32).max(256).parse(args.credential));
     const device = await ctx.db.query("bridgeDevices").withIndex("by_credential_hash", (q) => q.eq("credentialHash", credentialHash)).unique();
     if (!device || device.state !== "active") throw new Error("BRIDGE_CREDENTIAL_INVALID");
-    const [write, fs, transition, exportRequest] = await Promise.all([
-      ctx.db.query("bridgeWriteRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
-      ctx.db.query("bridgeFsRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
+    const [write, dueWrite, fs, transition, exportRequest, works] = await Promise.all([
+      // The newest, so one more save behind a file Office holds still wakes it.
+      ctx.db.query("bridgeWriteRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).order("desc").first(),
+      ctx.db.query("bridgeWriteRequests").withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
+      ctx.db.query("bridgeFsRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).order("desc").first(),
       ctx.db.query("storageStrategyTransitions").withIndex("by_account_state", (q) => q.eq("accountId", device.accountId).eq("state", "pending")).first(),
       ctx.db.query("workReplicas").withIndex("by_device_export", (q) => q.eq("deviceId", device._id).gt("exportRequestedAt", 0)).first(),
+      moveSignal(ctx, device.accountId),
     ]);
     return {
       busy: Boolean(write || fs || exportRequest),
@@ -128,6 +128,10 @@ export const workSignal = query({
       transition: transition?._id ?? null,
       // Older Bridges read only the fields above; this one is OneNote's.
       export: exportRequest?._id ?? null,
+      // When the first waiting save may be tried again, so it is tried then.
+      retryAt: dueWrite?.retryAt ?? null,
+      // Works to take in or send up: works the Bridge moves with no page open.
+      ...works,
     };
   },
 });
@@ -187,52 +191,11 @@ async function requireArtifactModify(
   if (!(await hasArtifactModify(ctx, actor, workId))) throw new Error("WORK_NOT_FOUND");
 }
 
-async function ensureFolderPath(ctx: Parameters<typeof createFolderNode>[0], accountId: Id<"accounts">, schoolId: Id<"schools">, rootId: Id<"orgNodes">, segments: string[]) {
-  let parentId = rootId;
-  for (const name of segments) {
-    const existing = await ctx.db.query("orgNodes").withIndex("by_account_parent_live_name", (q) => q.eq("accountId", accountId).eq("parentId", parentId).eq("deletedAt", undefined).eq("name", name)).filter((q) => q.eq(q.field("kind"), "folder")).unique();
-    parentId = existing?._id ?? (await createFolderNode(ctx, { accountId, schoolId, name, parentId }))._id;
-  }
-  return parentId;
-}
-
 /**
  * The Library folder for a newly added Bridge folder. The same folder on this
  * computer, brought in before by a Bridge since reinstalled, keeps its Library
  * folder; a new one goes into the class it is named for, or the top level.
  */
-/**
- * The same folder selected on another of this account's computers. The root
- * key is a hash of the folder's full path, so a OneDrive (or Dropbox, iCloud)
- * folder at the same place on two computers is one folder: its files are one
- * set of works with a copy on each computer, never brought in twice.
- */
-async function twinMounts(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, mount: { deviceId: Id<"bridgeDevices">; rootKey?: string; selectedFile?: string; _id?: Id<"bridgeMounts">; linkedToMountId?: Id<"bridgeMounts"> }) {
-  const twins: Doc<"bridgeMounts">[] = [];
-  // Folders linked by hand: the same folder at a different path on each computer.
-  const linked = [
-    ...(mount.linkedToMountId ? [await ctx.db.get(mount.linkedToMountId)] : []),
-    ...(mount._id ? await ctx.db.query("bridgeMounts").withIndex("by_linked_to", (q) => q.eq("linkedToMountId", mount._id)).take(10) : []),
-  ];
-  for (const twin of linked)
-    if (twin && twin._id !== mount._id && twin.deviceId !== mount.deviceId && twin.state !== "revoked" && twin.selectedFile === mount.selectedFile && twin.accountId === accountId)
-      twins.push(twin);
-  const rootKey = mount.rootKey;
-  if (!rootKey) return twins;
-  const devices = await ctx.db.query("bridgeDevices")
-    .withIndex("by_account_state", (q) => q.eq("accountId", accountId).eq("state", "active"))
-    .take(20);
-  for (const other of devices) {
-    if (other._id === mount.deviceId) continue;
-    const twin = await ctx.db.query("bridgeMounts")
-      .withIndex("by_device_root_key", (q) => q.eq("deviceId", other._id).eq("rootKey", rootKey))
-      .unique();
-    if (twin && twin._id !== mount._id && twin.state !== "revoked" && twin.selectedFile === mount.selectedFile && twin.accountId === accountId && !twins.some((known) => known._id === twin._id))
-      twins.push(twin);
-  }
-  return twins;
-}
-
 /** Another live folder keeps this Library folder too (the same OneDrive folder on another computer). */
 async function rootSharedWithOtherMount(ctx: QueryCtx | MutationCtx, mount: Doc<"bridgeMounts">) {
   if (!mount.rootOrgNodeId) return false;
@@ -276,6 +239,44 @@ export const unlinkSameFolder = mutation({
   },
 });
 
+/** How many of a folder's files are read to see that two folders are one. */
+const TWIN_EVIDENCE = 100;
+
+/**
+ * Two computers that already brought in one cloud folder each, told apart by
+ * their paths, become one set of works: the later joins the earlier. Where no
+ * computer can tell whose drive it is, a file they share has to say so first.
+ */
+export const joinCloudTwin = internalMutation({
+  args: { mountId: v.id("bridgeMounts") },
+  handler: async (ctx, args) => {
+    const mount = await ctx.db.get(args.mountId);
+    if (!mount?.cloudKey || mount.state !== "active") return null;
+    const twin = (await twinMounts(ctx, mount.accountId, mount)).find((candidate) => candidate.state === "active" && candidate.cloudKey === mount.cloudKey);
+    if (!twin) return null;
+    const [joining, kept] = mount.createdAt > twin.createdAt ? [mount, twin] : [twin, mount];
+    const oneFolder = joining.rootOrgNodeId === kept.rootOrgNodeId && !joining.selectedFile;
+    if (oneFolder) return null;
+    if (!joining.cloudAccount || joining.cloudAccount !== kept.cloudAccount) {
+      let shared = false;
+      const files = await ctx.db.query("workReplicas").withIndex("by_mount", (q) => q.eq("mountId", joining._id)).take(TWIN_EVIDENCE);
+      for (const file of files) {
+        if (!file.relativePath || !file.contentHash) continue;
+        const relativePath = file.relativePath;
+        const other = await ctx.db.query("workReplicas")
+          .withIndex("by_device_mount_path", (q) => q.eq("deviceId", kept.deviceId).eq("mountId", kept._id).eq("relativePath", relativePath))
+          .first();
+        if (other?.contentHash !== file.contentHash) continue;
+        shared = true;
+        break;
+      }
+      if (!shared) return null;
+    }
+    await ctx.scheduler.runAfter(0, internal.bridgeSync.mergeLinkedFolder, { mountId: joining._id, twinId: kept._id });
+    return null;
+  },
+});
+
 const MERGE_PAGE = 100;
 
 /**
@@ -285,10 +286,12 @@ const MERGE_PAGE = 100;
  * moves to the same place under the twin's, and the emptied folder goes.
  */
 export const mergeLinkedFolder = internalMutation({
-  args: { mountId: v.id("bridgeMounts"), cursor: v.optional(v.string()), phase: v.optional(v.literal("tree")) },
+  // `twinId`: the folder to join when it was told by its place in a cloud drive rather than by hand.
+  args: { mountId: v.id("bridgeMounts"), twinId: v.optional(v.id("bridgeMounts")), cursor: v.optional(v.string()), phase: v.optional(v.literal("tree")) },
   handler: async (ctx, args) => {
     const mount = await ctx.db.get(args.mountId);
-    const twin = mount?.linkedToMountId ? await ctx.db.get(mount.linkedToMountId) : null;
+    const twinId = args.twinId ?? mount?.linkedToMountId;
+    const twin = twinId ? await ctx.db.get(twinId) : null;
     if (!mount || !twin || twin.state === "revoked" || mount.state === "revoked") return null;
     const actor = await getActorForAccountId(ctx, mount.accountId);
     if (!actor) return null;
@@ -321,8 +324,8 @@ export const mergeLinkedFolder = internalMutation({
             if (node.accountId === mount.accountId && node.deletedAt === undefined) await trashNode(ctx, node);
       }
       await ctx.scheduler.runAfter(0, internal.bridgeSync.mergeLinkedFolder, page.isDone
-        ? { mountId: mount._id, phase: "tree" as const }
-        : { mountId: mount._id, cursor: page.continueCursor });
+        ? { mountId: mount._id, twinId: args.twinId, phase: "tree" as const }
+        : { mountId: mount._id, twinId: args.twinId, cursor: page.continueCursor });
       return null;
     }
     const oldRootId = mount.rootOrgNodeId;
@@ -349,12 +352,11 @@ export const mergeLinkedFolder = internalMutation({
       }
     }
     for (const { node, path } of found) {
-      const base = await mountPathBase(ctx, mount.accountId, twinRootId, path);
-      const parent = await ensureFolderPath(ctx, mount.accountId, actor.schoolId, base, path);
+      const parent = await ensureMountFolder(ctx, actor, { _id: twin._id, rootOrgNodeId: twinRootId }, path);
       if (node.parentId !== parent) await moveNode(ctx, node, { parentId: parent });
     }
     if (found.length) {
-      await ctx.scheduler.runAfter(0, internal.bridgeSync.mergeLinkedFolder, { mountId: mount._id, phase: "tree" as const });
+      await ctx.scheduler.runAfter(0, internal.bridgeSync.mergeLinkedFolder, { mountId: mount._id, twinId: args.twinId, phase: "tree" as const });
       return null;
     }
     await ctx.db.patch(mount._id, { rootOrgNodeId: twinRootId, updatedAt: Date.now() });
@@ -371,17 +373,18 @@ export const mergeLinkedFolder = internalMutation({
 async function mountRootFor(
   ctx: MutationCtx,
   actor: { accountId: Id<"accounts">; schoolId: Id<"schools"> },
-  rootLabel: string,
-  rootKey: string,
-  selectedFile?: string,
+  mount: { rootLabel: string; rootKey: string; selectedFile?: string; cloudKey?: string; cloudAccount?: string },
 ): Promise<{ rootNodeId: Id<"orgNodes">; earlier?: Doc<"bridgeMounts"> }> {
+  const { rootLabel, rootKey, selectedFile } = mount;
   const retiredDevices = await ctx.db.query("bridgeDevices")
     .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "revoked"))
     .take(50);
+  // A computer set up again may have another user name: its cloud folders are told by their place in the drive.
+  const cloudMounts = mount.cloudKey ? await sameCloudPlace(ctx, actor.accountId, mount) : [];
   for (const retired of retiredDevices) {
     const earlier = await ctx.db.query("bridgeMounts")
       .withIndex("by_device_root_key", (q) => q.eq("deviceId", retired._id).eq("rootKey", rootKey))
-      .unique();
+      .unique() ?? cloudMounts.find((candidate) => candidate.deviceId === retired._id);
     const root = earlier?.rootOrgNodeId ? await ctx.db.get(earlier.rootOrgNodeId) : null;
     if (root && root.accountId === actor.accountId && earlier?.selectedFile === selectedFile) {
       if (root.deletedAt !== undefined) await restoreTrashedNode(ctx, root);
@@ -506,26 +509,57 @@ async function takeOverFromMount(
   if (!previous || previous.deviceId !== deviceId) return;
   const now = Date.now();
   await ctx.db.patch(replica._id, { mountId: mount._id, relativePath, updatedAt: now });
+  const path = relativePath.replaceAll("\\", "/");
+  const parts = path.split("/").filter(Boolean);
+  parts.pop();
+  const within = replica.relativePath?.replaceAll("\\", "/");
+  // A smaller folder keeps its Library folder, which from now on stands for its
+  // place in the larger one: its files stay together, wherever it was put.
+  const prefix = !previous.selectedFile && within && path.endsWith(`/${within}`) ? path.slice(0, -within.length - 1) : "";
+  if (prefix && mount.rootOrgNodeId && previous.rootOrgNodeId && previous.rootOrgNodeId !== mount.rootOrgNodeId)
+    await joinLargerFolder(ctx, actor, previous.rootOrgNodeId, { _id: mount._id, rootOrgNodeId: mount.rootOrgNodeId }, prefix);
   if (node && node.deletedAt === undefined && node.parentId === previous.rootOrgNodeId && mount.rootOrgNodeId) {
-    const parts = relativePath.replaceAll("\\", "/").split("/").filter(Boolean);
-    parts.pop();
-    const base = await mountPathBase(ctx, actor.accountId, mount.rootOrgNodeId, parts);
-    const parent = await ensureFolderPath(ctx, actor.accountId, actor.schoolId, base, parts);
+    const parent = await ensureMountFolder(ctx, actor, { _id: mount._id, rootOrgNodeId: mount.rootOrgNodeId }, parts);
     if (node.parentId !== parent) await moveNode(ctx, node, { parentId: parent });
   }
   if (previous.state === "active") {
     const left = await ctx.db.query("workReplicas")
       .withIndex("by_device_mount_path", (q) => q.eq("deviceId", deviceId).eq("mountId", previous._id))
       .first();
-    if (!left) await ctx.db.patch(previous._id, { state: "revoked", updatedAt: now });
+    if (!left) {
+      await ctx.db.patch(previous._id, { state: "revoked", updatedAt: now });
+      if (prefix) await restampMountFolders(ctx, previous._id, mount._id, prefix);
+    }
   }
 }
 
+/** A folder's Library folder, now part of a larger synced one. Left where it was filed on purpose. */
+async function joinLargerFolder(
+  ctx: MutationCtx,
+  actor: { accountId: Id<"accounts">; schoolId: Id<"schools"> },
+  rootId: Id<"orgNodes">,
+  mount: SyncedRoot,
+  prefix: string,
+) {
+  const root = await ctx.db.get(rootId);
+  if (!root || root.kind !== "folder" || root.deletedAt !== undefined) return;
+  if (root.bridgeFolder?.mountId === mount._id && root.bridgeFolder.path === prefix) return;
+  await ctx.db.patch(root._id, { bridgeFolder: { mountId: mount._id, path: prefix } });
+  if (root.parentId !== null) return;
+  const parts = prefix.split("/");
+  const parent = parts.length > 1
+    ? await ensureMountFolder(ctx, actor, mount, parts.slice(0, -1))
+    : await mountPathBase(ctx, actor.accountId, mount.rootOrgNodeId, parts);
+  if (parent !== root._id) await moveNode(ctx, root, { parentId: parent });
+}
+
 export const registerMount = mutation({
-  args: { credential: v.string(), rootLabel: v.string(), selectedFile: v.optional(v.string()), grantId: v.string(), rootKey: v.string(), scanId: v.string(), fileCount: v.number(), doubleSyncRisk: v.boolean(), ownerLockPaths: v.array(v.string()), provider: v.optional(v.literal("onenote")) },
+  args: { credential: v.string(), rootLabel: v.string(), selectedFile: v.optional(v.string()), grantId: v.string(), rootKey: v.string(), scanId: v.string(), fileCount: v.number(), doubleSyncRisk: v.boolean(), ownerLockPaths: v.array(v.string()), provider: v.optional(v.literal("onenote")), cloudKey: v.optional(v.string()), cloudAccount: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
     const input = z.object({
+      cloudKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      cloudAccount: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       rootLabel: z.string().min(1).max(255),
       selectedFile: z.string().min(1).max(255).refine((name) => !/[\\/:\u0000]/.test(name) && name !== "." && name !== ".." && !name.startsWith("~$")).optional(),
       grantId: z.string().regex(/^grant_[a-f0-9]+$/),
@@ -550,6 +584,11 @@ export const registerMount = mutation({
       if (existing.selectedFile !== input.selectedFile || existing.provider !== args.provider) throw new Error("BRIDGE_SELECTION_SCOPE_CHANGED");
       const existingRoot = existing.rootOrgNodeId ? await ctx.db.get(existing.rootOrgNodeId) : null;
       if (existingRoot?.deletedAt !== undefined) await restoreTrashedNode(ctx, existingRoot);
+      if (!existingRoot) {
+        // Its Library folder was deleted for good: new files need one again.
+        const { rootNodeId } = await mountRootFor(ctx, actor, input);
+        await ctx.db.patch(existing._id, { rootOrgNodeId: rootNodeId, updatedAt: now });
+      }
       if (!input.selectedFile && existingRoot && existing.state !== "active" && existingRoot.parentId === null) {
         // A folder coming back (a reinstall, a re-pair) settles into its class
         // if it was left at the top level.
@@ -561,8 +600,13 @@ export const registerMount = mutation({
       const same = existing.rootLabel === input.rootLabel && existing.grantId === input.grantId &&
         existing.rootKey === input.rootKey && existing.fileCount === input.fileCount &&
         existing.doubleSyncRisk === input.doubleSyncRisk && existing.state === "active" &&
+        existing.cloudKey === input.cloudKey && existing.cloudAccount === input.cloudAccount &&
         now - (existing.lastScanAt ?? 0) < MOUNT_SCAN_STAMP_MS;
-      if (!same) await ctx.db.patch(existing._id, { rootLabel: input.rootLabel, grantId: input.grantId, rootKey: input.rootKey, fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, state: "active", lastScanAt: now, lastScanId: input.scanId, updatedAt: now });
+      if (!same) await ctx.db.patch(existing._id, { rootLabel: input.rootLabel, grantId: input.grantId, rootKey: input.rootKey, fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount, state: "active", lastScanAt: now, lastScanId: input.scanId, updatedAt: now });
+      // First told where it is in its cloud drive: the same folder synced from
+      // another computer, brought in as two until now, becomes one.
+      if (input.cloudKey && (existing.cloudKey !== input.cloudKey || existing.cloudAccount !== input.cloudAccount))
+        await ctx.scheduler.runAfter(0, internal.bridgeSync.joinCloudTwin, { mountId: existing._id });
       for (const ownerLockPath of input.ownerLockPaths) {
         const staleOwnerLocks = await ctx.db.query("workReplicas")
           .withIndex("by_device_mount_path", (q) =>
@@ -600,16 +644,16 @@ export const registerMount = mutation({
       }
       return existing._id;
     }
-    const twin = input.selectedFile ? undefined : (await twinMounts(ctx, actor.accountId, { deviceId: device._id, rootKey: input.rootKey }))
+    const twin = input.selectedFile ? undefined : (await twinMounts(ctx, actor.accountId, { deviceId: device._id, rootKey: input.rootKey, doubleSyncRisk: input.doubleSyncRisk, provider: args.provider, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount }))
       .find((candidate) => candidate.rootOrgNodeId);
     const twinRoot = twin?.rootOrgNodeId ? await ctx.db.get(twin.rootOrgNodeId) : null;
     let placement: { rootNodeId: Id<"orgNodes">; earlier?: Doc<"bridgeMounts"> };
     if (twinRoot && twinRoot.accountId === actor.accountId) {
       if (twinRoot.deletedAt !== undefined) await restoreTrashedNode(ctx, twinRoot);
       placement = { rootNodeId: twinRoot._id };
-    } else placement = await mountRootFor(ctx, actor, input.rootLabel, input.rootKey, input.selectedFile);
+    } else placement = await mountRootFor(ctx, actor, input);
     const { rootNodeId, earlier } = placement;
-    const mountId = await ctx.db.insert("bridgeMounts", { accountId: actor.accountId, deviceId: device._id, rootLabel: input.rootLabel, selectedFile: input.selectedFile, provider: args.provider, grantId: input.grantId, rootKey: input.rootKey, rootOrgNodeId: rootNodeId, state: "active", fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, lastScanAt: now, lastScanId: input.scanId, createdAt: now, updatedAt: now });
+    const mountId = await ctx.db.insert("bridgeMounts", { accountId: actor.accountId, deviceId: device._id, rootLabel: input.rootLabel, selectedFile: input.selectedFile, provider: args.provider, grantId: input.grantId, rootKey: input.rootKey, rootOrgNodeId: rootNodeId, state: "active", fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount, lastScanAt: now, lastScanId: input.scanId, createdAt: now, updatedAt: now });
     if (earlier) {
       // The earlier files move to this mount, so the scan finds each unchanged
       // file's work by its path instead of bringing it in a second time.
@@ -617,6 +661,7 @@ export const registerMount = mutation({
         .withIndex("by_device_mount_path", (q) => q.eq("deviceId", earlier.deviceId).eq("mountId", earlier._id))
         .take(5_000);
       for (const replica of replicas) await ctx.db.patch(replica._id, { deviceId: device._id, mountId, updatedAt: now });
+      await restampMountFolders(ctx, earlier._id, mountId);
     }
     return mountId;
   },
@@ -640,6 +685,49 @@ async function markReplicaMissing(
     const reason = action === "ask" ? "missing-awaiting-decision" : "missing-on-disk";
     await ctx.db.patch(replica._id, { state: "unavailable", unavailableReason: reason, updatedAt: Date.now() });
     return "unavailable" as const;
+}
+
+const LEFT_OUT = "left-out";
+
+/**
+ * A file the person took out of what syncs. Like a folder that stops syncing,
+ * its place in the Library goes to the bin, with any folder it leaves empty;
+ * one filed elsewhere on purpose stays where it is.
+ */
+async function leaveOut(ctx: MutationCtx, actor: BridgeActor, mount: Doc<"bridgeMounts">, replica: Doc<"workReplicas">) {
+  await ctx.db.patch(replica._id, { state: "unavailable", unavailableReason: LEFT_OUT, exportRequestedAt: undefined, updatedAt: Date.now() });
+  const node = await findPrimaryNode(ctx, actor.accountId, "work", String(replica.workId));
+  if (!node || node.deletedAt !== undefined || !mount.rootOrgNodeId) return;
+  const above: Doc<"orgNodes">[] = [];
+  let parentId = node.parentId;
+  while (parentId !== mount.rootOrgNodeId) {
+    const parent: Doc<"orgNodes"> | null = parentId ? await ctx.db.get(parentId) : null;
+    if (!parent || parent.kind !== "folder" || above.length >= 30) return;
+    above.push(parent);
+    parentId = parent.parentId;
+  }
+  await trashNode(ctx, node);
+  for (const folder of above) {
+    const live = await ctx.db.query("orgNodes")
+      .withIndex("by_account_parent_live_name", (q) => q.eq("accountId", folder.accountId).eq("parentId", folder._id).eq("deletedAt", undefined))
+      .first();
+    if (live) return;
+    await trashNode(ctx, folder);
+  }
+}
+
+/** Back among what syncs: its folders first, so it returns where it was. */
+async function bringBack(ctx: MutationCtx, node: Doc<"orgNodes">) {
+  const above: Doc<"orgNodes">[] = [];
+  let parentId = node.parentId;
+  while (parentId && above.length < 30) {
+    const parent: Doc<"orgNodes"> | null = await ctx.db.get(parentId);
+    if (!parent || parent.deletedAt === undefined || parent.isTrashRoot !== true) break;
+    above.push(parent);
+    parentId = parent.parentId;
+  }
+  for (const folder of above.reverse()) await restoreTrashedNode(ctx, folder);
+  await restoreTrashedNode(ctx, node);
 }
 
 /** Writes Spectra's copy back to where a local file was. False when there is nothing to write. */
@@ -748,6 +836,8 @@ export const reportMissingResources = mutation({
     credential: v.string(),
     mountId: v.id("bridgeMounts"),
     localResourceIds: v.array(v.string()),
+    /** Still on the computer, but no longer chosen to sync (pages of a notebook). */
+    leftOut: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
@@ -762,6 +852,11 @@ export const reportMissingResources = mutation({
         .take(10);
       for (const replica of replicas) {
         if (replica.mountId !== mount._id || replica.kind !== "local" || replica.state === "unavailable") continue;
+        if (args.leftOut) {
+          await leaveOut(ctx, actor, mount, replica);
+          unavailable += 1;
+          continue;
+        }
         const result = await markReplicaMissing(ctx, actor, mount._id, replica);
         if (result === "unavailable") unavailable += 1;
         if (result === "restoring") restoring += 1;
@@ -900,7 +995,23 @@ function resourceDiscoveryLookups(ctx: MutationCtx, actor: BridgeActor, mount: D
   return {
     mountPolicy: () => policy ??= computeEffectivePolicy(ctx, actor.accountId, { mount: String(mount._id) }),
     twins: () => twins ??= twinMounts(ctx, actor.accountId, mount),
+    /** The same folder on other computers, kept in the same Library folder. */
+    sharing: async () => (await (twins ??= twinMounts(ctx, actor.accountId, mount)))
+      .filter((twin) => twin.rootOrgNodeId === mount.rootOrgNodeId)
+      .map((twin) => twin._id),
   };
+}
+
+/** A folder the person chose inside this one: everything in it comes in, whatever the rule for new files. */
+async function inChosenFolder(ctx: MutationCtx, mountId: Id<"bridgeMounts">, relativePath: string) {
+  const parts = relativePath.replaceAll("\\", "/").split("/").filter(Boolean);
+  for (let depth = parts.length - 1; depth > 0; depth--) {
+    const row = await ctx.db.query("syncDiscoveryRequests")
+      .withIndex("by_mount_path", (q) => q.eq("mountId", mountId).eq("relativePath", `${parts.slice(0, depth).join("/")}/`))
+      .first();
+    if (row?.state === "approved") return true;
+  }
+  return false;
 }
 
 async function discoverResourceForMount(
@@ -908,13 +1019,14 @@ async function discoverResourceForMount(
   device: Doc<"bridgeDevices">,
   actor: BridgeActor,
   mount: Doc<"bridgeMounts"> & { rootOrgNodeId: Id<"orgNodes"> },
-  input: z.infer<typeof discoveredResourceSchema>,
+  reported: z.infer<typeof discoveredResourceSchema>,
   lookups = resourceDiscoveryLookups(ctx, actor, mount),
   depth = 0,
 ): Promise<
   | { skipped: true; reason: string; workId?: undefined; replicaId?: undefined; revision?: undefined; payloadHash?: undefined; needsPayload?: undefined }
   | { skipped?: undefined; reason?: undefined; workId: Id<"spectraArtifacts">; replicaId: Id<"workReplicas">; revision: string; payloadHash: string | undefined; needsPayload: boolean }
 > {
+    let input = reported;
     if (!isOfficeFormat(input.nativeFormat)) return { skipped: true as const, reason: "filtered" as const };
     if (mount.selectedFile && input.relativePath !== mount.selectedFile) throw new Error("BRIDGE_FILE_SELECTION_PATH_NOT_ALLOWED");
     const isOfficeOwnerLock = input.relativePath.replaceAll("\\", "/").split("/").pop()?.startsWith("~$") ?? false;
@@ -1001,7 +1113,10 @@ async function discoverResourceForMount(
       if (!(await hasArtifactModify(ctx, actor, existingReplica.workId)))
         return { skipped: true as const, reason: "artifact-access-revoked" as const };
       const existingNode = await findPrimaryNode(ctx, actor.accountId, "work", String(existingReplica.workId));
-      if (existingNode?.deletedAt !== undefined) await restoreTrashedNode(ctx, existingNode);
+      if (existingNode?.deletedAt !== undefined) {
+        if (existingReplica.unavailableReason === LEFT_OUT) await bringBack(ctx, existingNode);
+        else await restoreTrashedNode(ctx, existingNode);
+      }
       const policy = await computeEffectivePolicy(ctx, actor.accountId, {
         account: String(actor.accountId),
         mount: String(mount._id),
@@ -1009,6 +1124,11 @@ async function discoverResourceForMount(
       });
       const existingCloud = scored.find(({ candidate }) => candidate._id === existingReplica._id)?.cloud;
       const activeWrite = await activeWriteForReplica(ctx, existingReplica);
+      // A change to a OneNote page nobody has open stays on the computer: the
+      // page is listed, and read again by the next visit.
+      const staysHere = isOneNoteFormat(input.nativeFormat) && !activeWrite &&
+        Date.now() - (existingReplica.contentWantedAt ?? existingReplica.exportRefreshedAt ?? 0) > CONTENT_WANTED_MS;
+      if (staysHere && input.contentHash !== existingReplica.contentHash) input = { ...input, contentHash: undefined };
       const nativePayloadAllowed = policy.cloudContent === "full";
       // One file on this computer is one work, however it first came in. When a
       // folder takes over a file chosen alone or a smaller folder, the work comes
@@ -1039,12 +1159,13 @@ async function discoverResourceForMount(
         ? "diverged" as const
         : activeWrite
           ? "pending" as const
-          : !changed && existingReplica.state === "behind"
-            ? "behind" as const
           : !input.contentHash
             ? "ahead" as const
+            // The same bytes on both sides, whatever was remembered before.
             : existingCloud?.payloadRef && existingCloud.contentHash === input.contentHash
               ? "current" as const
+              : !changed && existingReplica.state === "behind"
+                ? "behind" as const
               : nativePayloadAllowed
                 ? "ahead" as const
                 : "current" as const;
@@ -1074,6 +1195,8 @@ async function discoverResourceForMount(
         lastVerifiedAt: input.contentHash ? verifiedAt : existingReplica.lastVerifiedAt,
         updatedAt: verifiedAt,
       });
+      // Spectra's version is newer and nothing is on its way to the file: send it.
+      if (!unchanged && nextState === "behind") await enqueueNativeOutbox(ctx, existingReplica.workId, "materialize");
       if (
         nextState === "current" &&
         input.contentHash &&
@@ -1135,8 +1258,7 @@ async function discoverResourceForMount(
           const nextParts = input.relativePath.replaceAll("\\", "/").split("/").filter(Boolean);
           const nextName = displayName(nextParts.pop()!, input.nativeFormat);
           if (policy.structure === "mirror-from-disk" || policy.structure === "mirror-both") {
-            const nextBase = await mountPathBase(ctx, actor.accountId, mount.rootOrgNodeId, nextParts);
-            const nextParent = await ensureFolderPath(ctx, actor.accountId, actor.schoolId, nextBase, nextParts);
+            const nextParent = await ensureMountFolder(ctx, actor, mount, nextParts, await lookups.sharing());
             if (node.parentId !== nextParent) await moveNode(ctx, node, { parentId: nextParent });
           }
           if (node.name !== nextName) await renameNode(ctx, node, nextName);
@@ -1159,7 +1281,7 @@ async function discoverResourceForMount(
         replicaId: existingReplica._id,
         revision: existingReplica.revision,
         payloadHash: existingReplica.contentHash,
-        needsPayload: nativePayloadAllowed && carriesNativePayload(input.nativeFormat) &&
+        needsPayload: !staysHere && nativePayloadAllowed && carriesNativePayload(input.nativeFormat) &&
           (!existingReplica.payloadRef || input.contentHash !== existingReplica.contentHash),
       };
     }
@@ -1210,7 +1332,9 @@ async function discoverResourceForMount(
     // pick" or "ask me" rule never holds back a page of it, one by one. A rule
     // set on the notebook itself still does.
     const choseNotebook = mount.provider === "onenote" && mountPolicy.source.kind !== "mount";
-    if (!mount.selectedFile && discoveryRequest?.state !== "approved") {
+    const heldBack = !mount.selectedFile && discoveryRequest?.state !== "approved" &&
+      (!policyIncludesPath(mountPolicy, input.relativePath) || ((mountPolicy.discovery === "explicit" || mountPolicy.discovery === "ask") && !choseNotebook));
+    if (heldBack && !(await inChosenFolder(ctx, mount._id, input.relativePath))) {
       if (!policyIncludesPath(mountPolicy, input.relativePath)) return { skipped: true as const, reason: "filtered" as const };
       if (mountPolicy.discovery === "explicit" && !choseNotebook) return { skipped: true as const, reason: "explicit-only" as const };
       if (mountPolicy.discovery === "ask" && !choseNotebook) {
@@ -1249,10 +1373,11 @@ async function discoverResourceForMount(
         return { skipped: true as const, reason: "approval-required" as const };
       }
     }
+    // A OneNote page is listed without what it says until someone opens it.
+    if (isOneNoteFormat(input.nativeFormat)) input = { ...input, contentHash: undefined };
     const parts = input.relativePath.replaceAll("\\", "/").split("/").filter(Boolean);
     const title = displayName(parts.pop()!, input.nativeFormat);
-    const base = await mountPathBase(ctx, actor.accountId, mount.rootOrgNodeId, parts);
-    const parentId = await ensureFolderPath(ctx, actor.accountId, actor.schoolId, base, parts);
+    const parentId = await ensureMountFolder(ctx, actor, mount, parts, await lookups.sharing());
     const now = Date.now();
     const workId = await ctx.db.insert("spectraArtifacts", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, blueprintKey: "resource", resourceClass: "resource", nativeFormat: input.nativeFormat, compatibilityProfile: "strict-native", title, summary: isOneNoteFormat(input.nativeFormat) ? "OneNote page" : formatByteCount(input.size), content: null, schemaVersion: 1, contentHash: input.contentHash, tags: [], status: "active", createdFrom: { source: "manual" }, createdAt: now, updatedAt: now });
     const replicaId = await ctx.db.insert("workReplicas", { accountId: actor.accountId, workId, kind: "local", deviceId: device._id, mountId: mount._id, localResourceId: input.localResourceId, relativePath: input.relativePath, nativeFormat: input.nativeFormat, revision: input.contentHash ?? `discovered:${input.localResourceId}`, contentHash: input.contentHash, state: input.contentHash && mountPolicy.cloudContent !== "full" ? "current" : "ahead", lastVerifiedAt: input.contentHash ? now : undefined, updatedAt: now });
@@ -1263,9 +1388,15 @@ async function discoverResourceForMount(
       replicaId,
       revision: input.contentHash ?? `discovered:${input.localResourceId}`,
       payloadHash: undefined,
-      needsPayload: mountPolicy.cloudContent === "full" && carriesNativePayload(input.nativeFormat),
+      needsPayload: !isOneNoteFormat(input.nativeFormat) && mountPolicy.cloudContent === "full" && carriesNativePayload(input.nativeFormat),
     };
 }
+
+/**
+ * How long after a visit a OneNote page's changes still come over. An open
+ * board asks again every two minutes, so it is always within this.
+ */
+const CONTENT_WANTED_MS = 20 * 60_000;
 
 /** How soon the same work may ask its computer to read it again. */
 const EXPORT_REQUEST_REPEAT_MS = 30_000;
@@ -1301,7 +1432,7 @@ export const requestExport = mutation({
         continue;
       }
       if (args.refresh && local.payloadRef && local.exportRefreshedAt && now - local.exportRefreshedAt < EXPORT_REFRESH_REPEAT_MS) continue;
-      await ctx.db.patch(local._id, { exportRequestedAt: now, ...(local.payloadRef ? { exportRefreshedAt: now } : {}) });
+      await ctx.db.patch(local._id, { exportRequestedAt: now, contentWantedAt: now, ...(local.payloadRef ? { exportRefreshedAt: now } : {}) });
       requested += 1;
     }
     return { requested: requested > 0 };
@@ -1450,7 +1581,7 @@ export const pendingDiscovery = query({
  * Bridge to look again.
  */
 export const pickWithinFolders = mutation({
-  args: { items: v.array(v.object({ grantId: v.string(), relativePath: v.string() })) },
+  args: { items: v.array(v.object({ grantId: v.string(), relativePath: v.string(), folder: v.optional(v.boolean()) })) },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
@@ -1462,9 +1593,10 @@ export const pickWithinFolders = mutation({
     const now = Date.now();
     const rescan = new Set<string>();
     const results: Array<{ grantId: string; relativePath: string; state: "synced" | "approved" | "unknown" }> = [];
-    for (const { grantId, relativePath } of args.items) {
+    for (const { grantId, relativePath, folder } of args.items) {
       const mount = byGrant.get(grantId);
-      const path = relativePath.replaceAll("\\", "/");
+      const named = relativePath.replaceAll("\\", "/");
+      const path = folder && named && !named.endsWith("/") ? `${named}/` : named;
       if (!mount || !path || path.length > 1024 || mount.selectedFile) {
         results.push({ grantId, relativePath, state: "unknown" });
         continue;
@@ -2395,7 +2527,8 @@ export const completeWrite = mutation({
       // A different cloud head without a queued descendant is not evidence
       // that this old receipt may replace it, even when disk still has B.
       const unrelatedCloudHead = cloud?.payloadRef && !hasNewerWrite &&
-        cloud.revision !== request.baseRevision && cloud.revision !== result.revision;
+        cloud.revision !== request.baseRevision && cloud.revision !== result.revision &&
+        cloud.revision !== request.cloudBaseRevision;
       if (newerTerminalWrite || unrelatedCloudHead || !(await writeRevisionStillApplicable(ctx, request, replica, changeSet ? result.revision : undefined))) {
         const errorCode = "superseded-by-newer-write";
         await ctx.db.patch(request._id, {
@@ -2531,7 +2664,8 @@ export const completeWrite = mutation({
         await ctx.db.patch(request.replicaId, { nativeObservationId: observation });
       }
       if (strategyTransition) {
-        if (strategyTransition.toPreset === "device" || strategyTransition.toPreset === "linked") {
+        if (strategyTransition.toPreset === "device" ||
+          (strategyTransition.toPreset === "linked" && !isSyncableNativeFormat((await ctx.db.get(request.workId))?.nativeFormat))) {
           const transitionCloud = await ctx.db.query("workReplicas")
             .withIndex("by_work_kind", (q) => q.eq("workId", request.workId).eq("kind", "cloud"))
             .unique();
@@ -2663,15 +2797,57 @@ export const setMountAvailability = mutation({
     const grantId = z.string().regex(/^grant_[a-f0-9]+$/).parse(args.grantId);
     const mount = await ctx.db.query("bridgeMounts").withIndex("by_device_grant", (q) => q.eq("deviceId", device._id).eq("grantId", grantId)).unique();
     if (!mount || mount.accountId !== actor.accountId) throw new Error("MOUNT_NOT_FOUND");
-    const now = Date.now();
-    await ctx.db.patch(mount._id, { state: args.available ? "active" : "detached", updatedAt: now });
-    const replicas = await ctx.db.query("workReplicas")
-      .withIndex("by_mount", (q) => q.eq("mountId", mount._id))
-      .filter((q) => q.eq(q.field("accountId"), actor.accountId))
-      .take(2_000);
-    for (const replica of replicas) await ctx.db.patch(replica._id, args.available ? { state: "behind", unavailableReason: undefined, updatedAt: now } : { state: "unavailable", unavailableReason: "mount-unavailable", updatedAt: now });
+    await ctx.db.patch(mount._id, { state: args.available ? "active" : "detached", updatedAt: Date.now() });
+    await markMountFiles(ctx, mount._id, args.available, null);
     return { state: args.available ? "active" as const : "detached" as const };
   },
+});
+
+const MOUNT_FILES_PAGE = 40;
+
+/**
+ * A folder's files, as its drive goes away or comes back, a page at a time.
+ * Back, each file stands where it stood: the copies are compared again rather
+ * than all being called behind with nothing on its way.
+ */
+async function markMountFiles(ctx: MutationCtx, mountId: Id<"bridgeMounts">, available: boolean, cursor: string | null) {
+  const mount = await ctx.db.get(mountId);
+  // The drive went or came back again meanwhile: that pass has the last word.
+  if (!mount || mount.state !== (available ? "active" : "detached")) return;
+  const page = await ctx.db.query("workReplicas")
+    .withIndex("by_mount", (q) => q.eq("mountId", mountId))
+    .paginate({ cursor, numItems: MOUNT_FILES_PAGE });
+  const now = Date.now();
+  for (const replica of page.page) {
+    if (replica.accountId !== mount.accountId || replica.kind !== "local") continue;
+    if (!available) {
+      if (replica.state !== "unavailable")
+        await ctx.db.patch(replica._id, { state: "unavailable", unavailableReason: "mount-unavailable", stateBefore: replica.state, updatedAt: now });
+      continue;
+    }
+    if (replica.state !== "unavailable" || replica.unavailableReason !== "mount-unavailable") continue;
+    const state = await stateAfterReturn(ctx, replica);
+    await ctx.db.patch(replica._id, { state, unavailableReason: undefined, stateBefore: undefined, updatedAt: now });
+    if (state === "behind") await enqueueNativeOutbox(ctx, replica.workId, "materialize");
+    else if (state === "ahead" && replica.payloadRef && !isOneNoteFormat(replica.nativeFormat)) await enqueueNativeOutbox(ctx, replica.workId, "reconcile");
+  }
+  if (!page.isDone) await ctx.scheduler.runAfter(0, internal.bridgeSync.markMountFilesPage, { mountId, available, cursor: page.continueCursor });
+}
+
+async function stateAfterReturn(ctx: MutationCtx, replica: Doc<"workReplicas">): Promise<Doc<"workReplicas">["state"]> {
+  if (await activeWriteForReplica(ctx, replica)) return "pending";
+  // Changes the computer had that Spectra did not, and edits on both sides, still stand.
+  if (!replica.contentHash || replica.stateBefore === "ahead" || replica.stateBefore === "diverged")
+    return replica.stateBefore === "diverged" ? "diverged" : "ahead";
+  const cloud = await ctx.db.query("workReplicas")
+    .withIndex("by_work_kind", (q) => q.eq("workId", replica.workId).eq("kind", "cloud"))
+    .first();
+  return !cloud?.payloadRef || cloud.contentHash === replica.contentHash ? "current" : "behind";
+}
+
+export const markMountFilesPage = internalMutation({
+  args: { mountId: v.id("bridgeMounts"), available: v.boolean(), cursor: v.string() },
+  handler: async (ctx, args) => markMountFiles(ctx, args.mountId, args.available, args.cursor),
 });
 
 export const migrateCloudReplicaPage = mutation({
@@ -2980,12 +3156,14 @@ export const waitingForDisk = query({
       .order("desc")
       .take(40);
     const makesFolders = bridgeMakesFolders(device.appVersion);
-    const waiting: Array<{ artifactId: Id<"spectraArtifacts">; mountId: Id<"bridgeMounts">; folderPath: string[]; updatedAt: number }> = [];
+    const waiting: Array<{ artifactId: Id<"spectraArtifacts">; mountId: Id<"bridgeMounts">; folderPath: string[]; updatedAt: number; kept?: true }> = [];
     for (const summary of recent) {
       if (waiting.length >= 10) break;
       if (summary.status !== "active" && summary.status !== "draft") continue;
       const projection = (summary.projection ?? {}) as { nativeFormat?: string; storageHome?: string; resourceClass?: string };
-      if (projection.storageHome === "device" || projection.resourceClass === "resource") continue;
+      if (projection.resourceClass === "resource") continue;
+      // Kept on a computer: it goes online once, since a work with a file stays online so the file keeps up.
+      const kept = projection.storageHome === "device";
       // A document made in Spectra goes to disk as a Word file (/api/spectra/native).
       if (!PACKAGE_TYPES.has(summary.blueprintKey) && summary.blueprintKey !== "document" && !isOfficeFormat(projection.nativeFormat ?? "")) continue;
       const locals = await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", summary.artifactId).eq("kind", "local")).take(20);
@@ -3013,7 +3191,7 @@ export const waitingForDisk = query({
           .first();
         if (!present) continue;
       }
-      waiting.push({ artifactId: summary.artifactId, mountId: mount._id, folderPath, updatedAt: summary.updatedAt });
+      waiting.push({ artifactId: summary.artifactId, mountId: mount._id, folderPath, updatedAt: summary.updatedAt, ...(kept ? { kept: true as const } : {}) });
     }
     return waiting;
   },

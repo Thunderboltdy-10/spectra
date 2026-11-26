@@ -1246,21 +1246,49 @@ export const agentHistory = query({
     const { thread } = await requireOwnedThread(ctx, args.threadId);
     const limit = Math.max(1, Math.min(Math.round(args.limit ?? 80), 120));
     const through = thread.summaryThrough ?? 0;
-    const page = await ctx.db
+    const read = await ctx.db
       .query("spectraMessages")
       .withIndex("by_thread_created", (q) => q.eq("threadId", args.threadId).gt("createdAt", through))
       .order("desc")
       .take(limit + 1);
+    const page = read.slice(0, limit).reverse();
+    const replied = new Set(page.flatMap((message) => (message.role === "assistant" && message.runId ? [message.runId] : [])));
+    // What came with a message, so a later run can open it again; newest first when there are many.
+    const withFiles = page.filter((message) => message.role === "user" && message.runId && Array.isArray(record(message.metadata).attachments)).slice(-12);
+    const files = new Map(
+      await Promise.all(
+        withFiles.map(async (message) => {
+          const names = new Set((record(message.metadata).attachments as unknown[]).map((file) => String(record(file).name ?? "")));
+          const rows = await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", message.runId!)).take(60);
+          const own = rows.filter((row) => row.ownerAccountId === thread.ownerAccountId && row.status !== "quarantined" && row.status !== "uploading" && row.storageId && names.has(row.name));
+          return [message._id, [...new Map(own.map((row) => [row.sha256 ?? row.name, row])).values()].map((row) => ({ id: row._id, name: row.name }))] as const;
+        }),
+      ),
+    );
+    // A run that stopped at a question without ever replying: its question is part of what was said.
+    const unanswered = new Map(
+      await Promise.all(
+        [...new Map(page.filter((message) => message.role === "user" && message.runId && !replied.has(message.runId)).map((message) => [message.runId!, message])).values()]
+          .slice(-4)
+          .map(async (message) => {
+            const row = await ctx.db.query("spectraHarnessStates").withIndex("by_run", (q) => q.eq("runId", message.runId!)).unique();
+            const pending = record(row?.pending);
+            return [message._id, pending.kind === "question" && typeof pending.question === "string" ? pending.question : null] as const;
+          }),
+      ),
+    );
     return {
       notes: thread.summaryLong,
       through,
       /** Older unfolded messages exist beyond this page. */
-      more: page.length > limit,
+      more: read.length > limit,
       messages: page
-        .slice(0, limit)
-        .reverse()
         .map((message) => ({
           role: message.role, content: message.content, runId: message.runId, createdAt: message.createdAt,
+          ...(files.get(message._id)?.length ? { files: files.get(message._id) } : {}),
+          ...(unanswered.get(message._id) ? { asked: unanswered.get(message._id) } : {}),
+          ...(message.role === "user" && typeof record(message.metadata).answersInput === "string" ? { answersInput: record(message.metadata).answersInput } : {}),
+          ...(message.role === "assistant" && Array.isArray(record(message.metadata).answers) ? { answers: record(message.metadata).answers } : {}),
           // Course guides the run read, so the next run starts with them instead of reading again.
           ...(message.role === "assistant" && Array.isArray(message.metadata?.carriedReads) ? { carriedReads: message.metadata.carriedReads } : {}),
         })),

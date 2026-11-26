@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bridge-socket-send"
+description = "Enables the bridge_socket_send command without any pre-configured scope."
+commands.allow = ["bridge_socket_send"]
+
+[[permission]]
+identifier = "deny-bridge-socket-send"
+description = "Denies the bridge_socket_send command without any pre-configured scope."
+commands.deny = ["bridge_socket_send"]

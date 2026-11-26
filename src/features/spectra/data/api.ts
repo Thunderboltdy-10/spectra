@@ -219,19 +219,6 @@ export type SpectraManageBacSyncRun = {
   errorSummary?: string;
 };
 
-export type SpectraManageBacConflict = {
-  _id: string;
-  kind: string;
-  projectionType: string;
-  oldSource: unknown;
-  newSource: unknown;
-  overlay?: unknown;
-  affectedLinks: string[];
-  suggestedActions: string[];
-  status: "open" | "resolved" | "dismissed";
-  createdAt: number;
-};
-
 export type SpectraManageBacOverview = {
   admin: boolean;
   data: {
@@ -260,7 +247,6 @@ export type SpectraManageBacOverview = {
     } | null;
     capabilities: SpectraManageBacCapability[];
     syncRuns: SpectraManageBacSyncRun[];
-    conflicts: SpectraManageBacConflict[];
     records?: SpectraManageBacRecord[];
     previews?: SpectraManageBacRecord[];
     quarantine?: Array<{
@@ -884,6 +870,7 @@ export type SpectraArtifactEmbed =
   source?: {
     /** Kept on the owner's computer: the contents come from Bridge, not this row. */
     storageHome?: "device";
+    nativeFormat?: string;
     artifactId: string;
     title: string;
     summary?: string;
@@ -1367,19 +1354,6 @@ export async function getSpectraManageBacOverview(scope?: "school" | "personal")
   );
 }
 
-export type SpectraManageBacComparison = {
-  state: "available" | "private" | "missing" | "unmaterialized";
-  fields?: Record<string, unknown>;
-  savedAt?: number;
-};
-
-export async function getSpectraManageBacComparison(conflictId: string) {
-  return readJson<SpectraManageBacComparison>(await requestSpectra(
-    `/api/spectra/managebac?action=conflictComparison&conflictId=${encodeURIComponent(conflictId)}`,
-    { cache: "no-store" },
-  ));
-}
-
 export async function configureSpectraManageBac(input: {
   baseUrl: string;
   token: string;
@@ -1524,22 +1498,6 @@ export async function importSpectraManageBacResource(input: {
     sourceHash?: string;
     replayed?: boolean;
   }>({ action: "importResource", ...input });
-}
-
-export async function resolveSpectraManageBacConflict(input: {
-  conflictId: string;
-  resolution:
-    | "rebase"
-    | "keep_overlay"
-    | "detach"
-    | "archive_projection"
-    | "link_existing";
-  linkProjectionId?: string;
-}) {
-  return postManageBac<{ conflictId: string; resolution: string }>({
-    action: "resolveConflict",
-    ...input,
-  });
 }
 
 export async function disconnectSpectraManageBac() {

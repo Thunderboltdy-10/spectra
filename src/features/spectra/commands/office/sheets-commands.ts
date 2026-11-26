@@ -42,7 +42,6 @@ import {
   Grid3x3,
   Hand,
   Hash,
-  Highlighter,
   History,
   Indent,
   Info,
@@ -57,6 +56,7 @@ import {
   Outdent,
   Paintbrush,
   PaintBucket,
+  PenLine,
   Palette,
   PanelBottom,
   PanelLeft,
@@ -207,7 +207,7 @@ export const SHEETS_TEXT_ROTATIONS: readonly number[] = [-90, -45, 0, 45, 90];
 
 /** Fill colours that stay readable behind black grid text. */
 export const SHEETS_FILL_COLORS: readonly string[] = [
-  "var(--bg-elevated)", "#f2f4f7", "#e4e7ec", "#fef0c7", "#fee4e2",
+  "#ffffff", "#f2f4f7", "#e4e7ec", "#fef0c7", "#fee4e2",
   "#ecfdf3", "#d1e9ff", "#e9d7fe", "#fdf2fa", "#fffaeb",
 ];
 
@@ -1119,7 +1119,7 @@ export function sheetsCommandBindings(handlers: SheetsCommandHandlers): CommandB
     bindings.push({
       id: "format.borders.color",
       label: "Border colour",
-      icon: PaintBucket,
+      icon: PenLine,
       tab: "Format",
       group: "Borders",
       priority: "advanced",
@@ -1138,7 +1138,7 @@ export function sheetsCommandBindings(handlers: SheetsCommandHandlers): CommandB
     bindings.push({
       id: "format.fill",
       label: "Fill colour",
-      icon: Highlighter,
+      icon: PaintBucket,
       tab: "Format",
       group: "Fill",
       priority: "essential",

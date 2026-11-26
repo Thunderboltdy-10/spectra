@@ -3,7 +3,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { readConvexError } from "../../shared/convex-error.mjs";
 import { humanizePublicFailure } from "@/features/spectra/bridge/humanize";
-import { Icon } from "@/components/icons";
+import { LivePrism } from "@/app/landing/spectra/prism/live-prism";
 import { Button } from "@/components/ui/button";
 import { SPECTRA_REQUEST_UNREACHABLE } from "@/features/spectra/data/request";
 
@@ -69,6 +69,9 @@ export class IsolatedErrorBoundary extends Component<IsolatedProps, IsolatedStat
         <Button size="sm" onClick={failure.retry}>
           Try again
         </Button>
+        <Button size="sm" variant="ghost" onClick={() => window.location.reload()}>
+          Reload
+        </Button>
       </div>
     );
   }
@@ -86,9 +89,7 @@ export function ErrorScreen({ error, onRetry }: { error?: unknown; onRetry: () =
     );
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-5 bg-[var(--bg-primary)] p-8 text-[var(--text-primary)]">
-      <span aria-hidden className="grid size-10 place-items-center text-[var(--danger)]" data-icon-host>
-        <Icon name="problem" size={24} />
-      </span>
+      <LivePrism width="104px" mode="problem" interactive label="Spectra. Drag to spin it." />
       <div className="max-w-md text-center">
         <h1 className="text-title font-semibold">Something went wrong</h1>
         <p className="mt-2 text-ui leading-6 text-[var(--text-secondary)]">
@@ -97,7 +98,7 @@ export function ErrorScreen({ error, onRetry }: { error?: unknown; onRetry: () =
             : humanizePublicFailure(error)}
         </p>
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap justify-center gap-2">
         {!needsReload && (
           <Button variant="primary" size="lg" onClick={onRetry}>
             Try again
@@ -106,6 +107,19 @@ export function ErrorScreen({ error, onRetry }: { error?: unknown; onRetry: () =
         <Button variant={needsReload ? "primary" : "secondary"} size="lg" onClick={() => window.location.reload()}>
           Reload page
         </Button>
+        {/* The app has no browser buttons of its own. A full load, so what broke here is gone there. */}
+        {needsReload ? null : <Button
+          variant="ghost"
+          size="lg"
+          onClick={() => {
+            if (window.history.length > 1) {
+              window.addEventListener("popstate", () => window.location.reload(), { once: true });
+              window.history.back();
+            } else window.location.assign(window.location.origin);
+          }}
+        >
+          Go back
+        </Button>}
       </div>
     </div>
   );

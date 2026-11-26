@@ -24,7 +24,7 @@ const REVERSIBLE_COMMANDS = new Set([
 ]);
 
 /** Writes that change nothing the user owns, so they neither arm Undo nor need a way back. */
-const NOTHING_TO_UNDO = new Set(["show_work", "save_version", "trigger_managebac_sync", "navigate_spectra", "read_devices"]);
+const NOTHING_TO_UNDO = new Set(["show_work", "save_version", "trigger_managebac_sync", "navigate_spectra", "read_devices", "read_computer_names"]);
 
 export function commandCanBeReversed(command: unknown) {
   return typeof command === "string" && REVERSIBLE_COMMANDS.has(command);

@@ -1,5 +1,7 @@
 "use client";
 
+import { useThisMac } from "./this-mac";
+import { openWorkInSide } from "../components/side-open";
 import { useNetworkPermission } from "../bridge/network-permission";
 import { useDesktop } from "../desktop/desktop";
 import { SubscriptionStatus } from "../ai/provider-setup";
@@ -9,6 +11,7 @@ import { useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useSyncBacklog } from "./sync-backlog";
 import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
+import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
@@ -31,6 +34,7 @@ import { spectraBus } from "../events";
 import { permissionChoicePatch } from "../settings/schema/ai-permissions";
 import { useSpectraPreferences } from "../settings/preference-store";
 import type { LocalDeviceRequest } from "./actions";
+import { AddMenu } from "./add-menu";
 import { AlreadySyncedNotice } from "./already-synced-notice";
 import { runLocalDeviceAction } from "./device-actions";
 import { devicesModel, nativeWritesChoice, nativeWritesPlan, timeAgo, type CloudOverview, type DeviceView, type NativeWrites } from "./devices-model";
@@ -40,13 +44,14 @@ import { firstTipMoment } from "../onboarding/first-tips";
 import { accountStorageMatches, accountStorageRevision } from "@/lib/account-storage-scope";
 import { buildQueue, folderInks, hubSummary, type HubCloud, type HubPlace, type QueueRun } from "./hub-model";
 import { HubContext, isHubTab, type Hub, type HubFocus, type HubTab } from "./hub-context";
+import { NotebooksDialog } from "./onenote-notebooks";
 import { OverviewSection } from "./sections/overview-section";
 import { ActivitySection } from "./sections/activity-section";
 import { FilesSection } from "./sections/files-section";
 import { OfficeSection } from "./sections/office-section";
 import { SettingsSection } from "./sections/settings-section";
 
-const BAR_PLAN: readonly CollapseStep[] = [{ hideLabel: "pause" }, { hideLabel: "sync" }, { toMenu: "pause" }, { hideLabel: "add" }, { hideLabel: "add-files" }];
+const BAR_PLAN: readonly CollapseStep[] = [{ hideLabel: "pause" }, { hideLabel: "sync" }, { toMenu: "pause" }];
 
 /** While something moves (or Activity is open), the Bridge is asked this often; otherwise less. */
 const LIVE_POLL_MS = 2_500;
@@ -96,6 +101,7 @@ export function DevicesPage() {
   const approveMove = useMutation(api.bridgeStructure.approve);
   const declineMove = useMutation(api.bridgeStructure.decline);
   const linkSameFolder = useMutation(api.bridgeSync.linkSameFolder);
+  const syncWorks = useMutation(api.bridge.syncNow);
   const router = useRouter();
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
   const { preferences, update } = useSpectraPreferences();
@@ -113,6 +119,7 @@ export function DevicesPage() {
   const latestVersion = useLatestBridgeVersion();
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [notebooks, setNotebooks] = useState<{ name?: string } | null>(null);
   const [removeFiles, setRemoveFiles] = useState(false);
   const [justPaired, setJustPaired] = useState(false);
   const [wantTick, setWantTick] = useState(0);
@@ -124,9 +131,10 @@ export function DevicesPage() {
     return () => window.clearInterval(timer);
   }, []);
 
+  const thisMac = useThisMac(cloud?.devices, local.reachability === "connected" || local.reachability === "running");
   const model = useMemo(
-    () => devicesModel({ local: { reachability: local.reachability, status: local.status }, cloud, now }),
-    [cloud, local.reachability, local.status, now],
+    () => devicesModel({ local: { reachability: local.reachability, status: local.status }, cloud, now, sealedId: thisMac.id }),
+    [cloud, local.reachability, local.status, now, thisMac.id],
   );
   const here = model.thisComputer;
   // Read after mount: the server cannot tell which computer this is.
@@ -195,6 +203,8 @@ export function DevicesPage() {
     }
     return pairing.subscribe(() => setWantTick((tick) => tick + 1));
   }, [pairing]);
+  // The tour walks through each section while the page is showing.
+  useEffect(() => spectraBus.on("devices.section", ({ section }) => go(section)), [go]);
   useEffect(() => {
     if (!isAuthenticated) return;
     const wanted = pairing.takeWanted() || connectParam.current;
@@ -263,12 +273,13 @@ export function DevicesPage() {
     return outcome.status !== "failed";
   }
 
-  /** Every folder on this computer, looked through again at once. */
+  /** Every folder on this computer, looked through again at once, and all that waits to be sent. */
   async function syncNow() {
     if (!here?.live) return;
     const folders = here.folders.filter((folder) => folder.actionable && !folder.paused);
     if (!folders.length) return;
     setBusy("sync_now");
+    void syncWorks({}).catch(() => undefined);
     const outcomes = await Promise.all(folders.map((folder) => runLocalDeviceAction({ action: "retry_folder", grantId: folder.id })));
     setBusy(null);
     const failed = outcomes.find((outcome) => outcome.status === "failed");
@@ -280,11 +291,20 @@ export function DevicesPage() {
     try {
       if (action.kind === "device") return await act(action.request);
       if (action.kind === "open") {
+        // A file opens beside the page it was pressed on.
+        const workId = new URLSearchParams(action.href.split("?")[1]).get("artifactId");
+        if (workId && openWorkInSide(workId)) return true;
         router.push(action.href);
         return true;
       }
       if (action.kind === "reconnect") {
         reconnect();
+        return true;
+      }
+      if (action.kind === "sync") {
+        await syncWorks({ workId: action.workId as Id<"spectraArtifacts"> });
+        if (action.grantId) void runLocalDeviceAction({ action: "retry_folder", grantId: action.grantId });
+        setNotice("Syncing it now.");
         return true;
       }
       if (action.kind === "discovery") {
@@ -374,7 +394,7 @@ export function DevicesPage() {
           if (!/BRIDGE_DEVICE_INVALID/.test(String(error))) throw error;
         }
         if (!accountStorageMatches(revision)) return;
-        if (confirm.device.isThisComputer) {
+        if (confirm.device.isThisComputer && !confirm.device.sealed) {
           setBridgeRemovedHere(true);
           await unpairBridge();
           if (!accountStorageMatches(revision)) return;
@@ -406,12 +426,23 @@ export function DevicesPage() {
     }
   }
 
-  const selecting = busy === "add_folder" || busy === "add_files";
   const commands: BarCommand[] = [
     ...(here?.live
       ? [
-          { id: "add", icon: "add", label: "Add folder", disabled: selecting, onSelect: () => void act({ action: "add_folder" }) },
-          { id: "add-files", icon: "document", label: "Add files", disabled: selecting, onSelect: () => void act({ action: "add_files" }) },
+          {
+            id: "add",
+            icon: "add",
+            label: "Add",
+            pinned: true,
+            render: () => (
+              <AddMenu align="end">
+                <Button variant="primary" size="sm" disabled={busy === "add_folder" || busy === "add_files"}>
+                  <Icon name="add" size={16} />
+                  Add
+                </Button>
+              </AddMenu>
+            ),
+          },
           {
             id: "sync",
             icon: "syncing",
@@ -429,7 +460,7 @@ export function DevicesPage() {
         ] satisfies BarCommand[]
       : []),
     // Connecting for the first time is the page's own call to action; the bar offers it again only to reconnect.
-    ...(here && !here.live && !connecting
+    ...(here && !here.live && !here.sealed && !connecting
       ? [
           {
             id: "connect",
@@ -468,6 +499,7 @@ export function DevicesPage() {
     justPaired,
     latestVersion,
     updateMessage,
+    closeUpdateMessage: () => setUpdateMessage(undefined),
     focus,
     act,
     run,
@@ -475,8 +507,11 @@ export function DevicesPage() {
     connect,
     cancelPairing: () => pairing.cancel(),
     reconnect,
+    sealed: thisMac.sealed,
+    chooseThisMac: thisMac.choose,
     notify: setNotice,
     removeDevice: (device) => setConfirm({ kind: "remove-device", device }),
+    openNotebooks: (name) => setNotebooks({ name }),
   };
   const moving = queue.now.length > 0;
   const tabs = [
@@ -490,8 +525,8 @@ export function DevicesPage() {
   return (
     <HubContext.Provider value={hub}>
       <div className="spectra-wave-y relative isolate flex h-full min-h-0 flex-1" data-spectra-app-surface="true" data-devices-page>
-        <div className="devices-scroll min-w-0 flex-1 overflow-y-auto" data-activity={tab === "activity" || undefined}>
-          <PageBody className="hub-body" data-activity={tab === "activity" || undefined}>
+        <div className="devices-scroll min-w-0 flex-1 overflow-y-auto">
+          <PageBody className="hub-body">
             <PageHeader title="Devices" commands={commands} plan={BAR_PLAN} barLabel="Devices commands" accessory={<SubscriptionStatus />} description={tab === "overview" ? undefined : summary.sentence} />
             <PanelTabs label="Devices sections" tabs={tabs} value={tab} onChange={(id) => go(id as HubTab)} className="hub-tabs" />
             <p role="status" aria-live="polite" className="hub-notice">
@@ -519,6 +554,8 @@ export function DevicesPage() {
             </div>
           </PageBody>
         </div>
+
+        <NotebooksDialog open={notebooks !== null} name={notebooks?.name} onClose={() => setNotebooks(null)} />
 
         <ConfirmDialog
           open={confirm !== null}

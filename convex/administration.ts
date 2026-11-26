@@ -398,25 +398,6 @@ export const schoolOverview = mutation({
     ).length;
     const classWorkspaces = workspaces;
     const computedAt = Date.now();
-    // The overview only needs to know whether review is needed. Never load the
-    // school's complete conflict payloads to draw its connection status.
-    // Each open conflict is one person's own decision (their edit against the
-    // source), or the school's when it belongs to no one. A bounded read: the
-    // overview names who has some, it never lists them.
-    const openConflicts = integration
-      ? await ctx.db.query("externalSyncConflicts")
-          .withIndex("by_integration_status", (q) => q.eq("integrationId", integration._id).eq("status", "open"))
-          .take(300)
-      : [];
-    const conflictsByPerson = new Map<string, number>();
-    let schoolConflicts = 0;
-    let ownConflicts = 0;
-    for (const conflict of openConflicts) {
-      if (!conflict.accountId) schoolConflicts += 1;
-      else if (conflict.accountId === actor.accountId) ownConflicts += 1;
-      else conflictsByPerson.set(conflict.accountId, (conflictsByPerson.get(conflict.accountId) ?? 0) + 1);
-    }
-    const openConflict = schoolConflicts + ownConflicts > 0;
     const directMetricState = { kind: "available" as const, updatedAt: computedAt };
     const counterMetricState = counters.length
       ? directMetricState
@@ -525,17 +506,6 @@ export const schoolOverview = mutation({
             status: integration.status,
             lastSyncAt: integration.lastSyncAt,
             nextSyncAt: integration.nextSyncAt,
-            hasOpenConflicts: openConflict,
-            conflicts: {
-              school: schoolConflicts,
-              mine: ownConflicts,
-              others: [...conflictsByPerson].slice(0, 20).map(([accountId, count]) => ({
-                accountId,
-                name: memberRows.find(({ account }) => account?._id === accountId)?.account?.name || "Someone",
-                count,
-              })),
-              othersTotal: [...conflictsByPerson.values()].reduce((sum, count) => sum + count, 0),
-            },
             syncFreshness: !integration.lastSyncAt
               ? "never" as const
               : computedAt - integration.lastSyncAt > integration.freshnessSlaMinutes * 60_000
@@ -2357,6 +2327,8 @@ export const platformOverview = mutation({
         retentionPercent: accounts.length
           ? Math.round((activeAccounts.length / accounts.length) * 100)
           : 0,
+        aiRuns: selectedCounters.length ? counterTotal("ai_run_started") : null,
+        aiRunsFailed: selectedCounters.length ? counterTotal("ai_run_failed") : null,
       },
       metricStates: {
         activeSchools: directMetricState,
@@ -2533,6 +2505,7 @@ export const platformSecurityLog = mutation({
  * school's admins can see what was sent to their school.
  */
 const PLATFORM_MESSAGE_SCHOOLS = 500;
+const PLATFORM_MESSAGE_PEOPLE = 500;
 
 export const sendPlatformMessage = mutation({
   args: {
@@ -2541,12 +2514,12 @@ export const sendPlatformMessage = mutation({
     audience: v.union(
       v.literal("everyone"),
       v.literal("admins"),
-      v.literal("person"),
+      v.literal("people"),
     ),
     /** The schools it goes to; none named means every active school. */
     schoolIds: v.optional(v.array(v.id("schools"))),
-    /** For one person: their email. */
-    email: v.optional(v.string()),
+    /** For chosen people: who. */
+    accountIds: v.optional(v.array(v.id("accounts"))),
     requestId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -2567,31 +2540,19 @@ export const sendPlatformMessage = mutation({
 
     const named = args.schoolIds?.length ? new Set<string>(args.schoolIds) : null;
     let targets: Array<{ schoolId: Id<"schools">; accountIds: Id<"accounts">[] }> = [];
-    if (args.audience === "person") {
-      const email = clean(args.email ?? "", 320).toLowerCase();
-      const account = email
-        ? await ctx.db
-            .query("accounts")
-            .withIndex("by_email", (q) => q.eq("email", email))
-            .first()
-        : null;
-      const memberships = account
-        ? await ctx.db
-            .query("schoolMemberships")
-            .withIndex("by_account_status", (q) =>
-              q.eq("accountId", account._id).eq("status", "active"),
-            )
-            .collect()
-        : [];
-      targets = memberships
-        .filter((membership) => !named || named.has(membership.schoolId))
-        // One copy is enough: the person reads it once, from whichever school they are in.
-        .slice(0, 1)
-        .map((membership) => ({ schoolId: membership.schoolId, accountIds: [membership.accountId] }));
+    if (args.audience === "people") {
+      const bySchool = new Map<Id<"schools">, Id<"accounts">[]>();
+      for (const accountId of [...new Set(args.accountIds ?? [])].slice(0, PLATFORM_MESSAGE_PEOPLE)) {
+        // One copy is enough: the person reads it once, from the school they are in.
+        const membership = await ctx.db
+          .query("schoolMemberships")
+          .withIndex("by_account_status", (q) => q.eq("accountId", accountId).eq("status", "active"))
+          .first();
+        if (membership) bySchool.set(membership.schoolId, [...(bySchool.get(membership.schoolId) ?? []), accountId]);
+      }
+      targets = [...bySchool].map(([schoolId, accountIds]) => ({ schoolId, accountIds }));
       if (!targets.length)
-        throw new Error(
-          "ANNOUNCEMENT_AUDIENCE_EMPTY: No one with that email is active at a school in Spectra.",
-        );
+        throw new Error("ANNOUNCEMENT_AUDIENCE_EMPTY: None of those people are active at a school in Spectra now.");
     } else {
       const schools = named
         ? (await Promise.all([...named].map((id) => ctx.db.get(id as Id<"schools">)))).filter(
@@ -2623,9 +2584,9 @@ export const sendPlatformMessage = mutation({
         schoolId: target.schoolId,
         title,
         body,
-        targetKind: args.audience === "person" ? "people" : args.audience === "admins" ? "roles" : "school",
+        targetKind: args.audience === "people" ? "people" : args.audience === "admins" ? "roles" : "school",
         targetIds:
-          args.audience === "person"
+          args.audience === "people"
             ? target.accountIds
             : args.audience === "admins"
               ? ["school_admin"]

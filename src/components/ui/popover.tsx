@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
+import { Icon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { clearOfIsland, LAYER_CLASS, type SpectraLayer } from "./layers";
 import { useFloatingLayer } from "./layer-context";
@@ -75,6 +76,8 @@ const PopoverContent = React.forwardRef<
   React.ElementRef<typeof PopoverPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content> & {
     layer?: SpectraLayer;
+    /** A close button in its corner, for one that reads as a small page rather than a menu. */
+    closable?: boolean;
   }
 >(
   (
@@ -83,6 +86,8 @@ const PopoverContent = React.forwardRef<
       sideOffset = 5,
       collisionPadding = 8,
       layer: explicitLayer,
+      closable = false,
+      children,
       ...props
     },
     ref,
@@ -112,7 +117,19 @@ const PopoverContent = React.forwardRef<
             className,
           )}
           {...props}
-        />
+        >
+          {closable ? (
+            <span className="pointer-events-none sticky top-0 z-chrome -mb-8 flex h-8 justify-end">
+              <PopoverPrimitive.Close
+                aria-label="Close"
+                className="pointer-events-auto mr-1.5 mt-1.5 grid size-7 shrink-0 place-items-center rounded-control text-[var(--text-tertiary)] outline-none transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+              >
+                <Icon name="close" size={14} aria-hidden="true" />
+              </PopoverPrimitive.Close>
+            </span>
+          ) : null}
+          {children}
+        </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
     );
   },

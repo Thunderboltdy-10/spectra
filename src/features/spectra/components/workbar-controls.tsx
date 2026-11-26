@@ -1,7 +1,8 @@
 "use client";
 
-import { Check, ChevronDown, Minus, Plus } from "lucide-react";
+import { Check, ChevronDown, Minus, Palette, Plus } from "lucide-react";
 import { useState, type ReactElement, type ReactNode } from "react";
+import { ColorPalette } from "@/components/ui/color-picker";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
@@ -41,6 +42,7 @@ function ControlPopover({
   children,
   ariaLabel,
   width,
+  className,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -48,6 +50,7 @@ function ControlPopover({
   children: ReactNode;
   ariaLabel: string;
   width?: number;
+  className?: string;
 }) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -57,7 +60,7 @@ function ControlPopover({
         aria-label={ariaLabel}
         align="start"
         layer="dropdown"
-        className="spectra-workbar-control-popover"
+        className={className ?? "spectra-workbar-control-popover"}
         style={width ? { width } : undefined}
       >
         {children}
@@ -357,6 +360,9 @@ function NumericControl({
 
 /* ------------------------------------------------------------------- color */
 
+/** Colours for a command that names none of its own. */
+const PLAIN_COLORS = ["#1f1f1f", "#667085", "#ffffff", "#b42318", "#c4320a", "#e2b203", "#027a48", "#175cd3", "#5925dc", "#c11574"] as const;
+
 function ColorSwatchGrid({
   control,
   emit,
@@ -367,39 +373,19 @@ function ColorSwatchGrid({
   onDone?: () => void;
 }) {
   return (
-    <div className="spectra-workbar-color-grid">
-      {(control.swatches ?? []).map((swatch) => (
-        <button
-          key={swatch}
-          type="button"
-          role="option"
-          aria-selected={swatch.toLowerCase() === control.value?.toLowerCase()}
-          aria-label={swatch}
-          title={swatch}
-          onClick={() => {
-            emit(swatch);
-            onDone?.();
-          }}
-          className="spectra-workbar-color-swatch"
-          data-selected={swatch.toLowerCase() === control.value?.toLowerCase() || undefined}
-          style={{ background: swatch }}
-        />
-      ))}
-      {control.clearLabel ? (
-        <button
-          type="button"
-          role="option"
-          aria-selected={!control.value}
-          onClick={() => {
-            emit(null);
-            onDone?.();
-          }}
-          className="spectra-workbar-color-clear"
-        >
-          {control.clearLabel}
-        </button>
-      ) : null}
-    </div>
+    <ColorPalette
+      value={control.value}
+      swatches={control.swatches ?? PLAIN_COLORS}
+      clearLabel={control.clearLabel}
+      onPick={(color) => {
+        emit(color);
+        onDone?.();
+      }}
+      onClear={() => {
+        emit(null);
+        onDone?.();
+      }}
+    />
   );
 }
 
@@ -413,35 +399,38 @@ function ColorControl({
   emit: Emit;
 }) {
   const [open, setOpen] = useState(false);
-  const Icon = action.icon;
+  const Icon = action.icon ?? Palette;
   return (
     <ControlPopover
       open={open}
       onOpenChange={setOpen}
       ariaLabel={action.label}
-      width={168}
+      className="color-popover"
       trigger={
         <button
-        type="button"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={action.label}
-        title={action.hint ? `${action.label} · ${action.hint}` : action.label}
-        disabled={action.disabled}
-        onClick={() => setOpen((value) => !value)}
-        className="spectra-workbar-control spectra-workbar-control-color"
-      >
-        {Icon ? <Icon className="size-3.5 shrink-0" /> : null}
-        <span
-          className="spectra-workbar-color-bar"
-          aria-hidden="true"
-          data-empty={control.value ? undefined : true}
-          style={control.value ? { background: control.value } : undefined}
-        />
-      </button>
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-label={action.label}
+          title={action.hint ? `${action.label} · ${action.hint}` : action.label}
+          disabled={action.disabled}
+          onClick={() => setOpen((value) => !value)}
+          className="spectra-workbar-control spectra-workbar-control-color"
+        >
+          <span className="spectra-workbar-color-face">
+            <Icon className="size-3.5 shrink-0" />
+            <span
+              className="spectra-workbar-color-bar"
+              aria-hidden="true"
+              data-empty={control.value && control.value !== "transparent" ? undefined : true}
+              style={control.value && control.value !== "transparent" ? { background: control.value } : undefined}
+            />
+          </span>
+          <ChevronDown className="spectra-workbar-color-caret size-2.5 shrink-0" />
+        </button>
       }
     >
-        <ColorSwatchGrid control={control} emit={emit} onDone={() => setOpen(false)} />
+      <ColorSwatchGrid control={control} emit={emit} onDone={() => setOpen(false)} />
     </ControlPopover>
   );
 }
@@ -524,7 +513,11 @@ function GalleryGrid({
                 onClick={() => emit(option.value)}
               >
                 {wide ? <span className="spectra-gallery-tile-label">{option.label}</span> : null}
-                <MathGlyph latex={option.math ?? option.value} display={wide} fit={!wide} />
+                {control.plain ? (
+                  <span className="spectra-gallery-tile-character">{option.value}</span>
+                ) : (
+                  <MathGlyph latex={option.math ?? option.value} display={wide} fit={!wide} />
+                )}
               </button>
             ))}
           </div>

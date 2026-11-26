@@ -2,11 +2,12 @@
 
 import { SearchField } from "@/components/ui/search-field";
 import { useRef, type ReactNode } from "react";
-import { Loader2, FolderPlus, Laptop, Plus, SlidersHorizontal, X, ArrowDownUp, Columns3, Upload, MoreHorizontal, CheckSquare } from "@/components/icons/glyph-icons";
+import { Loader2, FolderPlus, Laptop, Plus, SlidersHorizontal, X, ArrowDownUp, Columns3, Upload, MoreHorizontal, CheckSquare, CalendarCheck2, EyeOff } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
@@ -21,9 +22,9 @@ import {
   blueprintChoices,
   createDefaultArtifactPayload,
 } from "../components/artifact-blueprint-sheet";
-import { workTypeMeta } from "../components/artifact-card";
 import { workTypeFilters } from "./node-identity";
-import type { SortDirection, SortKey, TypeFilter } from "./tree-model";
+import { hiddenTypesLabel, TASK_TYPE } from "./hidden-types";
+import type { SortDirection, SortKey } from "./tree-model";
 
 /**
  * The chrome every view of the tree shares (CANON D41).
@@ -46,20 +47,6 @@ export const controlClass =
 /** The engaged state: a control that is currently narrowing what you see. */
 export const controlActiveClass =
   "bg-[var(--bg-hover)] text-[var(--text-primary)]";
-
-/**
- * One vocabulary for "what kind of thing".
- *
- * The server keys its type index on exactly these values (`orgNodes.typeKey`),
- * so the filter and the create menu speak the same words.
- */
-export const TYPE_FILTERS: ReadonlyArray<{ key: string; label: string }> =
-  workTypeFilters.map((type) => ({ key: type.key, label: type.label }));
-
-export function typeFilterLabel(filter: TypeFilter) {
-  if (filter === "all") return "All types";
-  return TYPE_FILTERS.find((type) => type.key === filter)?.label ?? "Filtered";
-}
 
 /** Search, once. The only search input any view of the tree renders. */
 export function SurfaceSearch({
@@ -153,45 +140,70 @@ export function SurfaceViewSwitch<View extends string>({
   );
 }
 
-/** Narrow to one kind of thing. Understood identically by every view. */
-export function SurfaceTypeFilter({
-  filter,
-  onChange,
-}: {
-  filter: TypeFilter;
-  onChange: (next: TypeFilter) => void;
-}) {
+/**
+ * What is in sight: each kind of work can be hidden or shown, or be the only
+ * one left. The menu stays open while it is being set.
+ */
+function ShownTypes({ hidden, onChange }: { hidden: readonly string[]; onChange: (next: readonly string[]) => void }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        className={cn(controlClass, filter !== "all" && controlActiveClass)}
-        aria-label="Filter by type"
-        title={typeFilterLabel(filter)}
+    <>
+      <DropdownMenuItem
+        disabled={!hidden.length}
+        onSelect={(event) => {
+          event.preventDefault();
+          onChange([]);
+        }}
       >
-        <SlidersHorizontal className="size-3.5" />
-        <span className="surface-bar-label">{typeFilterLabel(filter)}</span>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-[200px]">
-        <DropdownMenuRadioGroup
-          value={filter}
-          onValueChange={(value) => onChange(value as TypeFilter)}
-        >
-          <DropdownMenuRadioItem value="all">All types</DropdownMenuRadioItem>
-          <DropdownMenuSeparator />
-          {TYPE_FILTERS.map((type) => {
-            const Icon =
-              workTypeMeta[type.key as keyof typeof workTypeMeta]?.icon ??
-              workTypeMeta.thread_reference.icon;
-            return (
-              <DropdownMenuRadioItem key={type.key} value={type.key}>
-                <Icon className="size-3.5 text-[var(--text-tertiary)]" />
-                {type.label}
-              </DropdownMenuRadioItem>
-            );
-          })}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        Show everything
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      {workTypeFilters.map((type) => {
+        const shown = !hidden.includes(type.key);
+        const only = workTypeFilters.filter((other) => other.key !== type.key).map((other) => other.key);
+        return (
+          <DropdownMenuCheckboxItem
+            key={type.key}
+            className="group/type"
+            checked={shown}
+            onCheckedChange={(next) => onChange(next ? hidden.filter((key) => key !== type.key) : [...hidden, type.key])}
+            onSelect={(event) => event.preventDefault()}
+            onKeyDown={(event) => {
+              if (event.key !== "ArrowRight") return;
+              event.preventDefault();
+              onChange(only);
+            }}
+          >
+            <span className={cn("min-w-0 flex-1 truncate", !shown && "text-[var(--text-tertiary)]")}>{type.label}</span>
+            <button
+              type="button"
+              tabIndex={-1}
+              className="-my-1 ml-2 rounded-chip px-1.5 py-1 text-micro text-[var(--text-secondary)] opacity-0 hover:bg-[var(--bg-active)] hover:text-[var(--text-primary)] group-hover/type:opacity-100 group-data-[highlighted]/type:opacity-100"
+              title={`Show only ${type.label}`}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onChange(only);
+              }}
+            >
+              Only
+            </button>
+          </DropdownMenuCheckboxItem>
+        );
+      })}
+    </>
+  );
+}
+
+/** Said beside the place while something is out of sight, with the way back. */
+export function SurfaceHiddenTypes({ hidden, onClear }: { hidden: readonly string[]; onClear: () => void }) {
+  // Tasks on their own are said by their own button.
+  if (!hidden.length || (hidden.length === 1 && hidden[0] === TASK_TYPE)) return null;
+  return (
+    <button type="button" className={cn(controlClass, "shrink-0 text-[var(--text-secondary)]")} title="Show everything again" aria-label={`${hiddenTypesLabel(hidden)}. Show everything again`} onClick={onClear}>
+      <SlidersHorizontal className="size-3.5" />
+      <span className="surface-bar-label">{hiddenTypesLabel(hidden)}</span>
+      <X className="size-3" />
+    </button>
   );
 }
 
@@ -444,6 +456,27 @@ export function SurfaceSelectToggle({ selecting, onToggle }: { selecting: boolea
 }
 
 /**
+ * Tasks in and out of sight in one press: a class keeps dozens of them beside
+ * its notes, so they need no trip through the menu's types.
+ */
+export function SurfaceTasksToggle({ hidden, onChange }: { hidden: readonly string[]; onChange: (next: readonly string[]) => void }) {
+  const shown = !hidden.includes(TASK_TYPE);
+  return (
+    <button
+      type="button"
+      aria-pressed={shown}
+      title={shown ? "Hide tasks" : "Show tasks"}
+      aria-label="Tasks"
+      onClick={() => onChange(shown ? [...hidden, TASK_TYPE] : hidden.filter((type) => type !== TASK_TYPE))}
+      className={cn(controlClass, !shown && "text-[var(--text-tertiary)]")}
+    >
+      {shown ? <CalendarCheck2 className="size-3.5" /> : <EyeOff className="size-3.5" />}
+      <span className={cn("surface-bar-label", !shown && "line-through decoration-[var(--border-strong)]")}>Tasks</span>
+    </button>
+  );
+}
+
+/**
  * Everything the bar does that is not finding, making or picking something:
  * how the shelf is shown, what it holds, its order. One menu, so the bar
  * stays the place you are, a search, and New (LIBRARY.md, "Views").
@@ -451,8 +484,8 @@ export function SurfaceSelectToggle({ selecting, onToggle }: { selecting: boolea
 export function SurfaceMoreMenu({
   view,
   onViewChange,
-  filter,
-  onFilterChange,
+  hidden,
+  onHiddenChange,
   sortKey,
   direction,
   onSortKeyChange,
@@ -461,15 +494,15 @@ export function SurfaceMoreMenu({
 }: {
   view?: "shelf" | "list";
   onViewChange?: (next: "shelf" | "list") => void;
-  filter: TypeFilter;
-  onFilterChange: (next: TypeFilter) => void;
+  hidden: readonly string[];
+  onHiddenChange: (next: readonly string[]) => void;
   sortKey: "manual" | SortKey;
   direction: SortDirection;
   onSortKeyChange: (next: "manual" | SortKey) => void;
   onDirectionChange: (next: SortDirection) => void;
   onEmptyTrash?: () => void;
 }) {
-  const narrowed = filter !== "all" || sortKey !== "manual";
+  const narrowed = hidden.length > 0 || sortKey !== "manual";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -493,18 +526,10 @@ export function SurfaceMoreMenu({
           <DropdownMenuSubTrigger>
             <SlidersHorizontal className="size-3.5 text-[var(--text-tertiary)]" />
             Show
-            <span className="ml-auto pr-1 text-micro text-[var(--text-tertiary)]">{typeFilterLabel(filter)}</span>
+            <span className="ml-auto truncate pr-1 text-micro text-[var(--text-tertiary)]">{hiddenTypesLabel(hidden)}</span>
           </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-[200px]">
-            <DropdownMenuRadioGroup value={filter} onValueChange={(next) => onFilterChange(next as TypeFilter)}>
-              <DropdownMenuRadioItem value="all">All types</DropdownMenuRadioItem>
-              <DropdownMenuSeparator />
-              {TYPE_FILTERS.map((type) => (
-                <DropdownMenuRadioItem key={type.key} value={type.key}>
-                  {type.label}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
+          <DropdownMenuSubContent className="w-[230px]">
+            <ShownTypes hidden={hidden} onChange={onHiddenChange} />
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuSub>

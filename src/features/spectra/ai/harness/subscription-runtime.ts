@@ -285,25 +285,35 @@ class RelaySocket {
   }
 }
 
-function contentText(content: string | HarnessContentPart[]) {
+/**
+ * A message as words. Its pictures go beside the words, so each is named by its
+ * place among them (`pictures` counts; none for a message whose pictures are not
+ * sent again). Claude opens a PDF itself, so it needs no pictures of its pages.
+ */
+function contentText(content: string | HarnessContentPart[], reads: "codex" | "claude" = "codex", pictures: { count: number } | null = { count: 0 }) {
   if (typeof content === "string") return content;
   return content
-    .map((part) => {
-      if (part.type === "text") return part.text;
-      if (part.type === "image_url") return "[Attached image]";
-      return `[Attached file: ${part.file.filename}]`;
+    .flatMap((part) => {
+      if (part.type === "text") return [part.text];
+      if (part.type === "image_url") return reads === "claude" && part.page ? [] : [pictures ? `[This is picture ${(pictures.count += 1)} of the pictures attached below]` : "[A picture sent earlier]"];
+      return part.also && reads !== "claude" ? [] : [`[Attached file: ${part.file.filename}]`];
     })
     .join("\n");
 }
 
 /** A PDF without extracted text: Codex takes only text and images. */
 function unreadableFile(content: string | HarnessContentPart[]) {
-  return typeof content !== "string" && content.some((part) => part.type === "file");
+  return typeof content !== "string" && content.some((part) => part.type === "file" && !part.also);
 }
 
 function imageUrls(content: string | HarnessContentPart[]) {
   if (typeof content === "string") return [];
   return content.flatMap((part) => (part.type === "image_url" ? [part.image_url.url] : []));
+}
+
+function picturesOfLast(messages: HarnessMessage[]) {
+  const last = messages[messages.length - 1];
+  return last?.role === "user" ? imageUrls(last.content) : [];
 }
 
 /** Tool names and instructions a thread was started with; it cannot change them later. */
@@ -312,12 +322,13 @@ function threadShape(messages: HarnessMessage[], tools: ProviderToolSpec[]) {
 }
 
 /** Prior messages as one text, for a provider thread that has not seen them. */
-function transcriptFor(messages: HarnessMessage[]) {
-  if (messages.length === 1 && messages[0]?.role === "user") return contentText(messages[0].content);
+function transcriptFor(messages: HarnessMessage[], reads: "codex" | "claude") {
+  if (messages.length === 1 && messages[0]?.role === "user") return contentText(messages[0].content, reads);
+  const current = messages.length - 1;
   const lines: string[] = [];
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
     if (message.role === "system") continue;
-    if (message.role === "user") lines.push(`User:\n${contentText(message.content)}`);
+    if (message.role === "user") lines.push(`User:\n${contentText(message.content, reads, index === current ? { count: 0 } : null)}`);
     if (message.role === "assistant") {
       if (message.content) lines.push(`You replied:\n${message.content}`);
       for (const call of message.tool_calls ?? [])
@@ -850,7 +861,7 @@ function codexModelCaller(target: RuntimeTarget): DisposableModelCaller {
         await startThread(input.messages, input.tools);
         firstUser = headKey;
         shape = nextShape;
-        await startTurn(codexInput(transcriptFor(rest), last?.role === "user" ? imageUrls(last.content) : []));
+        await startTurn(codexInput(transcriptFor(rest, "codex"), picturesOfLast(rest)));
       } else {
         const fresh = rest.slice(conveyed);
         for (const [callId, requestId] of held) {
@@ -941,7 +952,7 @@ async function codexOneShot(request: OneShotRequest): Promise<ModelTurn> {
     await connection.request("turn/start", {
       threadId,
       effort,
-      input: codexInput(transcriptFor(rest)),
+      input: codexInput(transcriptFor(rest, "codex"), picturesOfLast(rest)),
       ...(schema ? { outputSchema: schema } : {}),
     });
     const { turn } = await readTurn({
@@ -1070,6 +1081,8 @@ function claudeUserFrame(text: string, content?: string | HarnessContentPart[]) 
   const blocks: Array<Record<string, unknown>> = [{ type: "text", text }];
   if (content && typeof content !== "string") {
     for (const part of content) {
+      // The PDF itself is here, and Claude sees its pages in it.
+      if (part.type === "image_url" && part.page) continue;
       const url = part.type === "image_url" ? part.image_url.url : part.type === "file" ? part.file.file_data : "";
       const data = /^data:([^;,]+);base64,([\s\S]*)$/.exec(url ?? "");
       if (part.type === "image_url")
@@ -1140,7 +1153,7 @@ function claudeModelCaller(target: RuntimeTarget): DisposableModelCaller {
       relay.onClose = (reason) => stream.push({ type: "lost", reason });
       await relay.ready;
       const last = rest[rest.length - 1];
-      relay.send(claudeUserFrame(transcriptFor(rest), last?.role === "user" ? last.content : undefined));
+      relay.send(claudeUserFrame(transcriptFor(rest, "claude"), last?.role === "user" ? last.content : undefined));
       turnActive = true;
     } else {
       const fresh = rest.slice(conveyed);
@@ -1153,7 +1166,7 @@ function claudeModelCaller(target: RuntimeTarget): DisposableModelCaller {
       }
       const newUser = fresh.filter((message) => message.role === "user");
       if (newUser.length) {
-        for (const message of newUser) relay.send(claudeUserFrame(contentText(message.content), message.content));
+        for (const message of newUser) relay.send(claudeUserFrame(contentText(message.content, "claude"), message.content));
         turnActive = true;
       } else if (!turnActive) {
         throw new ProviderUnavailableError("The AI session ended before the run finished.");
@@ -1187,7 +1200,9 @@ async function claudeOneShot(request: OneShotRequest): Promise<ModelTurn> {
   relay.onClose = (reason) => stream.push({ type: "lost", reason });
   try {
     await relay.ready;
-    relay.send(claudeUserFrame(transcriptFor(request.messages.filter((message) => message.role !== "system"))));
+    const rest = request.messages.filter((message) => message.role !== "system");
+    const last = rest[rest.length - 1];
+    relay.send(claudeUserFrame(transcriptFor(rest, "claude"), last?.role === "user" ? last.content : undefined));
     const { turn } = await readTurn({
       stream,
       signal: request.signal,
@@ -1327,7 +1342,7 @@ async function codexStatus(accountId: string | undefined, includeUsage: boolean)
   }
 }
 
-/** The CLI's own aliases, so the list follows Claude Code's updates instead of going stale. */
+/** Named by the CLI's own aliases until it says which version each stands for. */
 const CLAUDE_MODELS = [
   { id: "fable", label: "Fable" },
   { id: "opus", label: "Opus" },
@@ -1335,25 +1350,79 @@ const CLAUDE_MODELS = [
   { id: "haiku", label: "Haiku" },
 ];
 
-async function claudeUsage(accountId: string | undefined): Promise<SubscriptionUsage | undefined> {
+/**
+ * The newest model of each family Claude Code lists ("Opus 5.5"), chosen by its
+ * alias while that stands for the newest, so the choice follows the CLI's updates.
+ */
+export function newestClaudeModels(rows: unknown): Array<{ id: string; label: string }> {
+  const families = new Map<string, { id: string; label: string; version: number[] }>();
+  for (const row of Array.isArray(rows) ? (rows as Array<{ value?: unknown; displayName?: unknown }>) : []) {
+    const [, family, number] = /^([A-Za-z]+) (\d+(?:\.\d+)*)$/.exec(String(row?.displayName ?? "")) ?? [];
+    if (!family || !number || typeof row.value !== "string") continue;
+    const version = number.split(".").map(Number);
+    const kept = families.get(family.toLowerCase());
+    const ahead = kept ? version[0]! - kept.version[0]! || (version[1] ?? 0) - (kept.version[1] ?? 0) : 1;
+    if (ahead > 0 || (ahead === 0 && row.value === family.toLowerCase()))
+      families.set(family.toLowerCase(), { id: row.value, label: `${family} ${number}`, version });
+  }
+  const known = CLAUDE_MODELS.map((model) => model.id);
+  const place = (family: string) => (known.includes(family) ? known.indexOf(family) : known.length);
+  return [...families]
+    .sort(([left], [right]) => place(left) - place(right))
+    .map(([, { id, label }]) => ({ id, label }));
+}
+
+const CLAUDE_MODELS_KEPT_MS = 6 * 60 * 60_000;
+const claudeModelLists = new Map<string, { models: Array<{ id: string; label: string }>; at: number }>();
+
+/** What Claude Code answers when it starts: its models at once, and the quota a moment later. */
+function askClaude(accountId: string | undefined) {
   const relay = new RelaySocket("claude", { args: [], claude: { mode: "usage" } }, accountId);
-  const response = deferred<SubscriptionUsage | undefined>();
-  relay.onClose = () => response.resolve(undefined);
+  const models = deferred<void>();
+  const usage = deferred<SubscriptionUsage | undefined>();
+  const end = () => {
+    models.resolve();
+    usage.resolve(undefined);
+  };
+  relay.onClose = end;
+  relay.ready.catch(end);
   relay.onFrame = (frame) => {
     type Window = { utilization?: number; resets_at?: string };
-    const envelope = frame.response as { request_id?: string; response?: { rate_limits?: { five_hour?: Window; seven_day?: Window } } } | undefined;
-    if (frame.type !== "control_response" || envelope?.request_id !== "spectra-usage") return;
+    const envelope = frame.response as
+      | { request_id?: string; response?: { models?: unknown; rate_limits?: { five_hour?: Window; seven_day?: Window } } }
+      | undefined;
+    if (frame.type !== "control_response") return;
+    if (envelope?.request_id === "spectra-usage-init") {
+      const listed = newestClaudeModels(envelope.response?.models);
+      claudeModelLists.set(accountId ?? "", { models: listed.length ? listed : CLAUDE_MODELS, at: Date.now() });
+      models.resolve();
+    }
+    if (envelope?.request_id !== "spectra-usage") return;
+    models.resolve();
     const limits = envelope.response?.rate_limits;
     const read = (window?: Window) => usageWindow(window?.utilization, Date.parse(window?.resets_at ?? ""));
-    response.resolve(limits ? { fiveHour: read(limits.five_hour), weekly: read(limits.seven_day) } : undefined);
+    usage.resolve(limits ? { fiveHour: read(limits.five_hour), weekly: read(limits.seven_day) } : undefined);
   };
-  try {
-    return await withinStatusTime(relay.ready.then(() => response.promise), 18_000);
-  } catch {
-    return undefined;
-  } finally {
-    relay.close();
+  return { models: models.promise, usage: usage.promise, close: () => relay.close() };
+}
+
+/** Claude's models, and its quota when asked for. The models alone are asked for a few times a day. */
+async function claudeDetails(accountId: string | undefined, includeUsage: boolean) {
+  const known = claudeModelLists.get(accountId ?? "");
+  const listed = known && Date.now() - known.at < CLAUDE_MODELS_KEPT_MS;
+  let usage: SubscriptionUsage | undefined;
+  if (includeUsage || !listed) {
+    const asked = askClaude(accountId);
+    try {
+      if (includeUsage) usage = await withinStatusTime(asked.usage, 18_000);
+      else await withinStatusTime(asked.models, 8_000);
+    } catch {
+      // Slow to say: the plain names do for now.
+    } finally {
+      asked.close();
+    }
   }
+  return { models: claudeModelLists.get(accountId ?? "")?.models ?? CLAUDE_MODELS, usage };
 }
 
 async function claudeStatus(accountId: string | undefined, includeUsage: boolean): Promise<RuntimeProviderStatus> {
@@ -1373,7 +1442,11 @@ async function claudeStatus(accountId: string | undefined, includeUsage: boolean
         return { state: "ready", account: status.email, plan: status.subscriptionType, models: CLAUDE_MODELS };
       })(),
     );
-    if (status.state === "ready" && includeUsage) status.usage = await claudeUsage(accountId);
+    if (status.state === "ready") {
+      const { models, usage } = await claudeDetails(accountId, includeUsage);
+      status.models = models;
+      if (usage) status.usage = usage;
+    }
     return status;
   } catch (error) {
     return statusFromError(error);

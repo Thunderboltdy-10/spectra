@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { useLocalAutocomplete } from "@/features/spectra/compute/autocomplete";
 import { useSpectraPreferences } from "@/features/spectra/settings/preference-store";
 import { transitionFor, useSpectraMotion } from "../motion";
-import { readCommandAttachment, type CommandAttachment } from "./command-attachments";
+import { MAX_ATTACHMENTS, readCommandAttachment, type CommandAttachment } from "./command-attachments";
 
 type CommandBarProps = {
   placeholder: string;
@@ -224,10 +224,10 @@ export function CommandBar({
 
   async function addFiles(files: FileList | null) {
     if (!files) return;
-    const available = Math.max(0, 4 - attachments.length);
+    const available = Math.max(0, MAX_ATTACHMENTS - attachments.length);
     const selected = Array.from(files).slice(0, available);
     const next = await Promise.all(
-      selected.map(readCommandAttachment),
+      selected.map((file) => readCommandAttachment(file)),
     );
     setAttachments((current) => [...current, ...next]);
     setMenuOpen(false);
@@ -360,8 +360,7 @@ export function CommandBar({
         type="file"
         multiple
         hidden
-        accept=".pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.json,.png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-        onChange={(event) => {
+                onChange={(event) => {
           void addFiles(event.target.files);
           event.currentTarget.value = "";
         }}

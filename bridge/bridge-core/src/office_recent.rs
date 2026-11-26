@@ -6,6 +6,7 @@
 
 use std::path::Path;
 
+pub mod older;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -23,6 +24,14 @@ pub struct RecentItem {
     /// A path on this computer, or a web address for a file kept online only.
     pub target: String,
     pub opened_at: Option<u64>,
+    /// When the file last changed, for one found on the computer rather than in a list.
+    pub changed_at: Option<u64>,
+}
+
+impl RecentItem {
+    pub fn opened(target: String, opened_at: Option<u64>) -> Self {
+        Self { target, opened_at, changed_at: None }
+    }
 }
 
 /// Reads one value of Office's recent list:
@@ -39,7 +48,7 @@ pub fn parse_mru_item(value: &str) -> Option<RecentItem> {
         .find_map(|part| part.strip_prefix('T'))
         .and_then(|hex| u64::from_str_radix(hex, 16).ok())
         .and_then(filetime_ms);
-    Some(RecentItem { target: target.to_owned(), opened_at })
+    Some(RecentItem::opened(target.to_owned(), opened_at))
 }
 
 /// An address Office opened from OneDrive or SharePoint, not a local path.
@@ -87,10 +96,21 @@ pub fn plain_place(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
+/// A path as Office writes it: a chosen folder's is kept with Windows' long-path
+/// marker in front, which never appears in an app's own list.
+fn plain(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let text = match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned(),
+    };
+    text.replace('\\', "/")
+}
+
 /// Same file, whatever the case of its letters (Windows paths ignore it).
 pub fn same_path(left: &Path, right: &Path) -> bool {
     if cfg!(windows) {
-        left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+        plain(left).to_lowercase() == plain(right).to_lowercase()
     } else {
         left == right
     }
@@ -99,14 +119,15 @@ pub fn same_path(left: &Path, right: &Path) -> bool {
 /// The path inside `root`, with forward slashes, when it is inside it.
 pub fn inside(root: &Path, path: &Path) -> Option<String> {
     if cfg!(windows) {
-        let root = root.to_string_lossy().to_lowercase().trim_end_matches(['\\', '/']).to_owned();
-        let full = path.to_string_lossy();
-        let lower = full.to_lowercase();
-        let rest = lower.strip_prefix(&root)?;
-        if !rest.starts_with(['\\', '/']) {
-            return None;
+        let (root, full) = (plain(root), plain(path));
+        let mut rest = full.split('/');
+        for part in root.trim_end_matches('/').split('/') {
+            if rest.next()?.to_lowercase() != part.to_lowercase() {
+                return None;
+            }
         }
-        Some(full[full.len() - rest.len() + 1..].replace('\\', "/"))
+        let rest = rest.collect::<Vec<_>>().join("/");
+        (!rest.is_empty()).then_some(rest)
     } else {
         path.strip_prefix(root).ok().map(|rest| rest.to_string_lossy().replace('\\', "/"))
     }
@@ -115,8 +136,8 @@ pub fn inside(root: &Path, path: &Path) -> Option<String> {
 /// The apps whose lists are read, as the page names them and as Office's keys do.
 pub const OFFICE_APPS: [(&str, &str); 3] = [("word", "Word"), ("powerpoint", "PowerPoint"), ("excel", "Excel")];
 
-/// How many files each app shows.
-pub const RECENT_PER_APP: usize = 12;
+/// How many files each app's own list gives: Office keeps up to fifty.
+pub const RECENT_PER_APP: usize = 50;
 
 /// Keeps one line per file (its latest opening), newest first, at most `RECENT_PER_APP`.
 pub fn newest_unique(mut items: Vec<RecentItem>) -> Vec<RecentItem> {
@@ -127,12 +148,21 @@ pub fn newest_unique(mut items: Vec<RecentItem>) -> Vec<RecentItem> {
     items
 }
 
-/// A handle that names a file without saying where it is.
-pub fn new_handle() -> String {
+/// A handle that names a file without saying where it is: the same one for the
+/// same file while the Bridge runs, so a list read again still opens it.
+pub fn handle_for(target: &str) -> String {
     use rand::RngCore;
-    let mut bytes = [0u8; 12];
-    rand::rng().fill_bytes(&mut bytes);
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    use sha2::{Digest, Sha256};
+    static SALT: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    let salt = SALT.get_or_init(|| {
+        let mut bytes = [0u8; 32];
+        rand::rng().fill_bytes(&mut bytes);
+        bytes
+    });
+    let mut hash = Sha256::new();
+    hash.update(salt);
+    hash.update(target.as_bytes());
+    hex::encode(&hash.finalize()[..12])
 }
 
 #[cfg(test)]
@@ -158,11 +188,19 @@ mod tests {
     }
 
     #[test]
+    fn a_handle_stays_the_same_and_says_nothing() {
+        let handle = handle_for("C:\\Users\\Ana\\Essay.docx");
+        assert_eq!(handle, handle_for("C:\\Users\\Ana\\Essay.docx"));
+        assert_ne!(handle, handle_for("C:\\Users\\Ana\\Essay 2.docx"));
+        assert_eq!(handle.len(), 24);
+    }
+
+    #[test]
     fn keeps_the_latest_opening_once() {
         let items = newest_unique(vec![
-            RecentItem { target: "C:\\a.docx".into(), opened_at: Some(1) },
-            RecentItem { target: "C:\\A.docx".into(), opened_at: Some(5) },
-            RecentItem { target: "C:\\b.docx".into(), opened_at: Some(3) },
+            RecentItem::opened("C:\\a.docx".into(), Some(1)),
+            RecentItem::opened("C:\\A.docx".into(), Some(5)),
+            RecentItem::opened("C:\\b.docx".into(), Some(3)),
         ]);
         assert_eq!(items.iter().map(|item| item.opened_at).collect::<Vec<_>>(), vec![Some(5), Some(3)]);
     }
@@ -177,6 +215,13 @@ mod tests {
     #[test]
     fn finds_a_path_inside_a_folder() {
         assert_eq!(inside(Path::new("/home/ana/Biology"), Path::new("/home/ana/Biology/Labs/One.docx")).as_deref(), Some("Labs/One.docx"));
+        if cfg!(windows) {
+            let chosen = Path::new(r"\\?\C:\Users\Ana\Biology");
+            assert_eq!(inside(chosen, Path::new(r"c:\users\ana\biology\Labs\İ One.docx")).as_deref(), Some("Labs/İ One.docx"));
+            assert_eq!(inside(chosen, Path::new(r"C:\Users\Ana\Biology 2\One.docx")), None);
+            assert_eq!(inside(Path::new(r"\\?\UNC\server\share"), Path::new(r"\\server\share\One.docx")).as_deref(), Some("One.docx"));
+            assert!(same_path(&chosen.join("One.docx"), Path::new(r"C:\Users\Ana\Biology\one.docx")));
+        }
         assert_eq!(inside(Path::new("/home/ana/Bio"), Path::new("/home/ana/Biology/One.docx")), None);
     }
 }

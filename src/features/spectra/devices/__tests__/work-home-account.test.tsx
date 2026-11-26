@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({ query: vi.fn(), restore: vi.fn(async () => ["w1"])
 vi.mock("../../../../../convex/_generated/api", () => ({ api: {
   bridge: { overview: { _name: "overview" } },
   deviceWorks: Object.fromEntries(["settings", "counts", "choose", "deleteBackups", "onThisComputer", "movable", "backupUploadUrl", "recordBackup", "adoptRestored", "backupsToRestore"].map(_name => [_name, { _name }])),
+  deviceMoves: Object.fromEntries(["current", "start", "report"].map(name => [name, { _name: `moves:${name}` }])),
 } }));
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }), useConvex: () => ({ query: h.query }), useMutation: (ref: { _name: string }) => ref._name === "adoptRestored" ? h.adopt : vi.fn() }));
 vi.mock("@/features/spectra/data/use-kept-query", () => ({ useQuery: (ref: { _name: string }) => ref._name === "settings" ? { storage: "device_backup", backupEveryHours: 24, lastBackupAt: null, lastFullBackupAt: null } : ref._name === "counts" ? { elsewhere: 1, here: 0, cloud: 0 } : { devices: [] } }));

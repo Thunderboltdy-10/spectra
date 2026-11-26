@@ -17,20 +17,25 @@ export function StorageToggleGroup({
   protectedOriginal = false,
   onProtectedChange,
   showProtected = false,
+  oneNote = false,
+  choices = STORAGE_TOGGLES.map((toggle) => toggle.choice),
 }: {
-  value: StorageChoice;
+  /** None while what is stored is not what any choice says. */
+  value: StorageChoice | null;
   onChange: (choice: StorageChoice) => void;
   disabled?: boolean;
   hasLocalCopy?: boolean;
   protectedOriginal?: boolean;
   onProtectedChange?: (next: boolean) => void;
   showProtected?: boolean;
+  oneNote?: boolean;
+  choices?: readonly StorageChoice[];
 }) {
   return (
     <div className="grid gap-2">
-      {STORAGE_TOGGLES.map((toggle) => {
+      {STORAGE_TOGGLES.filter((toggle) => choices.includes(toggle.choice)).map((toggle) => {
         const selected = value === toggle.choice;
-        const sentence = consequenceFor(toggle.choice, hasLocalCopy);
+        const sentence = consequenceFor(toggle.choice, hasLocalCopy, oneNote);
         return (
           <button
             key={toggle.choice}

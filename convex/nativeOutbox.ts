@@ -1,13 +1,13 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation } from "./functions";
 import { derivedKey, postSigned } from "./executionScheduler";
 import { isSyncableNativeFormat, nativeFormatFamily } from "../shared/native-formats";
 
 /*
- * The server outbox keeps a Word, Excel or PowerPoint file and its Spectra
+ * The server outbox keeps a Word, Excel or PowerPoint file, or a OneNote page, and its Spectra
  * work together when no studio tab is open to do it: an AI edit made while
  * the student is elsewhere still reaches the file on their computer, and a
  * Word save still reaches Spectra.
@@ -21,6 +21,19 @@ import { isSyncableNativeFormat, nativeFormatFamily } from "../shared/native-for
  * anyway. The base-revision checks behind both actions make a send that
  * races an open studio harmless; the studio's own operation, seen at claim
  * time, makes it unnecessary.
+ *
+ * A send that cannot land now (writes off, the computer gone, tries used up)
+ * parks its row rather than dropping it: what is owed stays owed. A new change
+ * on either side, turning writes on, the computer's daily catch-up or the
+ * person asking sends it again.
+ *
+ * Nothing here can run on by itself. Each send remembers what both sides
+ * looked like when it went (`sentKey`); once an action has come back fine for
+ * those inputs it is never sent for them again, so a flag that stays set
+ * (a copy still marked "ahead" after its revision was taken in) settles the
+ * row instead of sending again. And every work has a budget of sends per
+ * hour and per day: past it the row waits for the next window, so even two
+ * sides answering each other can't keep a server busy for a person who left.
  */
 
 export const OUTBOX_IDLE_MS = 15_000;
@@ -31,6 +44,11 @@ const SEND_STALE_MS = 10 * 60_000;
 /** Bridge write still in flight: look again shortly. */
 const PENDING_RETRY_MS = 30_000;
 const RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+/** A change needs at most a take-in and a write; a few edits an hour fit easily. */
+export const OUTBOX_SENDS_PER_HOUR = 8;
+export const OUTBOX_SENDS_PER_DAY = 24;
 /** Formats whose lens can run with no tab open. Every Office family member (a
  * .docm or .xlsm is as much Word or Excel as a .docx), never Spectra's own package. */
 function outboxCarries(nativeFormat: string | undefined) {
@@ -40,21 +58,31 @@ function outboxCarries(nativeFormat: string | undefined) {
 type OutboxAction = "materialize" | "reconcile";
 type OutboxCtx = Pick<MutationCtx, "db" | "scheduler">;
 
-/** Errors no retry will fix: the row is dropped and the studio takes over when opened. */
-const TERMINAL_ERRORS = [
-  "WORK_NOT_FOUND",
+/** Nothing is owed any more. */
+const DROPPED_ERRORS = ["WORK_NOT_FOUND", "NATIVE_PROMOTION_PROTECTED"];
+/** Trying again soon won't help; something has to change first. */
+const PARKED_ERRORS = [
   "NATIVE_WRITES_DISABLED",
-  "NATIVE_PROMOTION_PROTECTED",
   "LOCAL_REPLICA_UNAVAILABLE",
   "NATIVE_PAYLOAD_UNAVAILABLE",
   "OUTBOX_UNCONFIGURED",
+  "SYNC_PAUSED",
 ];
+/** A lens that could not reach the computer's copy says so as a result, not an error. */
+const DEFERRED_STATE = "deferred_native";
 
+/**
+ * The copy on a computer that has something to say: one whose changes Spectra
+ * has not taken in, then any other still there. A copy left by a computer that
+ * is gone never answers for it.
+ */
 async function localReplica(ctx: Pick<MutationCtx, "db">, workId: Id<"spectraArtifacts">) {
-  return ctx.db
+  const copies = await ctx.db
     .query("workReplicas")
     .withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "local"))
-    .first();
+    .take(10);
+  const rank = (state: string) => (state === "ahead" || state === "diverged" ? 0 : state === "unavailable" ? 2 : 1);
+  return copies.sort((a, b) => rank(a.state) - rank(b.state))[0] ?? null;
 }
 
 export function outboxRoute(nativeFormat: string) {
@@ -105,14 +133,126 @@ export async function enqueueNativeOutbox(
     generation: existing.generation + 1,
     changedAt: now,
     // A fresh change after failures starts the retries over.
-    attempts: existing.state === "waiting" ? 0 : existing.attempts,
+    attempts: existing.state === "sending" ? existing.attempts : 0,
     updatedAt: now,
   });
+  if (existing.state === "parked" || existing.state === "settled") await unpark(ctx, existing, now + OUTBOX_IDLE_MS);
+}
+
+/** Nothing is owed now. The row stays, with what was last sent and the send budget. */
+async function settle(ctx: Pick<MutationCtx, "db">, row: Doc<"nativeOutbox">, patch: Partial<Doc<"nativeOutbox">> = {}) {
+  const now = Date.now();
+  await ctx.db.patch(row._id, {
+    ...patch, state: "settled", reconcile: false, materialize: false, attempts: 0, lastError: undefined, dueAt: now, updatedAt: now,
+  });
+}
+
+/** When this row may send next, by its budget, or now. */
+function budgetOpensAt(row: Doc<"nativeOutbox">, now: number) {
+  if (row.dayAt !== undefined && now - row.dayAt < DAY_MS && (row.daySends ?? 0) >= OUTBOX_SENDS_PER_DAY) return row.dayAt + DAY_MS;
+  if (row.hourAt !== undefined && now - row.hourAt < HOUR_MS && (row.hourSends ?? 0) >= OUTBOX_SENDS_PER_HOUR) return row.hourAt + HOUR_MS;
+  return now;
+}
+
+function spend(row: Doc<"nativeOutbox">, now: number) {
+  const newHour = row.hourAt === undefined || now - row.hourAt >= HOUR_MS;
+  const newDay = row.dayAt === undefined || now - row.dayAt >= DAY_MS;
+  return {
+    hourAt: newHour ? now : row.hourAt,
+    hourSends: (newHour ? 0 : row.hourSends ?? 0) + 1,
+    dayAt: newDay ? now : row.dayAt,
+    daySends: (newDay ? 0 : row.daySends ?? 0) + 1,
+  };
+}
+
+/** Sends a parked row again, with its tries started over, once its budget allows. */
+async function unpark(ctx: OutboxCtx, row: Doc<"nativeOutbox">, dueAt: number) {
+  dueAt = Math.max(dueAt, budgetOpensAt(row, Date.now()));
+  await ctx.db.patch(row._id, { state: "waiting", attempts: 0, lastError: undefined, dueAt, updatedAt: Date.now() });
+  await ctx.scheduler.runAt(dueAt, internal.nativeOutbox.claim, { workId: row.workId });
+}
+
+/** What is parked for an account's files, oldest first. */
+export function parkedOutbox(ctx: Pick<QueryCtx, "db">, accountId: Id<"accounts">, limit: number) {
+  return ctx.db
+    .query("nativeOutbox")
+    .withIndex("by_account_state", (q) => q.eq("accountId", accountId).eq("state", "parked"))
+    .take(limit);
+}
+
+/** Sends what is parked for files on this computer; the rest keeps waiting for its own. */
+export async function retryParked(ctx: OutboxCtx, device: Pick<Doc<"bridgeDevices">, "_id" | "accountId">, limit: number) {
+  let sent = 0;
+  for (const row of await parkedOutbox(ctx, device.accountId, limit)) {
+    const local = await localReplica(ctx, row.workId);
+    if (local && local.deviceId !== device._id) {
+      // Another computer's, or one that is gone: it waits behind the rest.
+      await ctx.db.patch(row._id, { dueAt: Date.now() });
+      continue;
+    }
+    await unpark(ctx, row, Date.now() + sent * 500);
+    sent += 1;
+  }
+  return sent;
+}
+
+/** Someone asked: both sides are brought together now, whatever was waiting or given up. */
+export async function sendNow(ctx: OutboxCtx, workId: Id<"spectraArtifacts">) {
+  await enqueueNativeOutbox(ctx, workId, "materialize");
+  const row = await ctx.db.query("nativeOutbox").withIndex("by_work", (q) => q.eq("workId", workId)).unique();
+  if (!row || row.state === "sending") return;
+  const now = Date.now();
+  // Asked for: both sides are looked at again even if nothing seems to have changed.
+  const dueAt = budgetOpensAt(row, now);
+  await ctx.db.patch(row._id, {
+    state: "waiting", changedAt: now - OUTBOX_IDLE_MS, dueAt, attempts: 0, lastError: undefined,
+    reconciledKey: undefined, materializedKey: undefined, updatedAt: now,
+  });
+  await ctx.scheduler.runAt(dueAt, internal.nativeOutbox.claim, { workId });
+}
+
+async function park(ctx: Pick<MutationCtx, "db">, row: Doc<"nativeOutbox">, error: string) {
+  const now = Date.now();
+  await ctx.db.patch(row._id, { state: "parked", lastError: error.slice(0, 300), dueAt: now, updatedAt: now });
 }
 
 async function wait(ctx: OutboxCtx, row: Doc<"nativeOutbox">, dueAt: number, patch: Partial<Doc<"nativeOutbox">> = {}) {
   await ctx.db.patch(row._id, { ...patch, state: "waiting", dueAt, updatedAt: Date.now() });
   await ctx.scheduler.runAt(dueAt, internal.nativeOutbox.claim, { workId: row.workId });
+}
+
+/**
+ * What each action would work from. Taking in reads the copy on the
+ * computer; writing reads the work and that copy. Any edit moves the room's
+ * sequence, any new file or page moves the copy's revision.
+ */
+async function outboxKeys(ctx: Pick<MutationCtx, "db">, work: Doc<"spectraArtifacts">, local: Doc<"workReplicas">) {
+  const room = await ctx.db
+    .query("collaborationRooms")
+    .withIndex("by_artifact_partition", (q) => q.eq("artifactId", work._id).eq("partitionKey", "root"))
+    .unique();
+  const copy = [local._id, local.revision, local.payloadRef ?? "", local.nativeObservationId ?? ""].join("|");
+  const spectra = [room?._id ?? "", room?.nextSequence ?? 0, work.contentHash ?? ""].join("|");
+  return { reconcile: copy, materialize: `${spectra}|${copy}` };
+}
+
+/**
+ * The copy's revision, exactly as it is now, has a verified take-in: whoever
+ * did it (a studio, the outbox, a lens), it was imported, so a copy still
+ * marked "ahead" (a write that lost a race marks it so) has nothing to bring.
+ */
+async function alreadyTakenIn(ctx: Pick<MutationCtx, "db">, local: Doc<"workReplicas">) {
+  if (!local.payloadRef) return false;
+  const recent = await ctx.db
+    .query("syncOperations")
+    .withIndex("by_work_created", (q) => q.eq("workId", local.workId))
+    .order("desc")
+    .take(25);
+  return recent.some((operation) => {
+    const receipt = operation.reconciliationReceipt;
+    return operation.state === "verified" && operation.replicaId === local._id && operation.direction === "external" &&
+      receipt?.localReplicaId === local._id && receipt.localPayloadRef === local.payloadRef && receipt.localRevision === local.revision;
+  });
 }
 
 /** Did an open studio already do this since the change? */
@@ -140,6 +280,8 @@ export const claim = internalMutation({
     if (row.state === "sending") {
       if (now - (row.sentAt ?? 0) < SEND_STALE_MS) return { state: "busy" as const };
     }
+    if (row.state === "parked") return { state: "parked" as const };
+    if (row.state === "settled") return { state: "settled" as const };
     if (row.state === "waiting" && row.dueAt > now + 1_000) return { state: "early" as const };
     const quietAt = row.changedAt + OUTBOX_IDLE_MS;
     if (quietAt > now) {
@@ -156,11 +298,26 @@ export const claim = internalMutation({
     // Word has a save Spectra has not taken in: that comes first.
     if (local.state === "ahead" || local.state === "diverged") reconcile = true;
     else if (reconcile && local.state !== "pending") reconcile = false;
+    // This copy, exactly as it is, was taken in already: a flag still set says nothing new.
+    const keys = await outboxKeys(ctx, work, local);
+    if (reconcile && (row.reconciledKey === keys.reconcile || await alreadyTakenIn(ctx, local))) reconcile = false;
+    if (materialize && row.materializedKey === keys.materialize) materialize = false;
     if (reconcile && await handledByStudio(ctx, row, "reconcile")) reconcile = false;
     if (!reconcile && materialize && await handledByStudio(ctx, row, "materialize")) materialize = false;
     if (!reconcile && !materialize) {
-      await ctx.db.delete(row._id);
+      await settle(ctx, row);
       return { state: "settled" as const };
+    }
+    // Paused on its computer: nothing about its files moves, here either.
+    const device = local.deviceId ? await ctx.db.get(local.deviceId) : null;
+    if (device?.health?.paused) {
+      await park(ctx, { ...row, reconcile, materialize }, "SYNC_PAUSED");
+      return { state: "parked" as const };
+    }
+    // A page in OneNote is only reachable through its computer.
+    if (local.state === "unavailable" && outboxRoute(local.nativeFormat) === "onenote") {
+      await park(ctx, { ...row, reconcile, materialize }, "LOCAL_REPLICA_UNAVAILABLE");
+      return { state: "parked" as const };
     }
     // A Bridge write is still landing: its outcome decides what is next.
     if (local.state === "pending") {
@@ -172,10 +329,17 @@ export const claim = internalMutation({
       await ctx.db.delete(row._id);
       return { state: "dropped" as const };
     }
+    const opensAt = budgetOpensAt(row, now);
+    if (opensAt > now) {
+      await wait(ctx, row, opensAt, { reconcile, materialize });
+      return { state: "limited" as const };
+    }
     const action: OutboxAction = reconcile ? "reconcile" : "materialize";
     await ctx.db.patch(row._id, {
+      ...spend(row, now),
       reconcile,
       materialize,
+      sentKey: keys[action],
       state: "sending",
       sentAction: action,
       sentGeneration: row.generation,
@@ -252,14 +416,23 @@ export const finish = internalMutation({
     if (!args.ok) {
       const error = args.error ?? "OUTBOX_SEND_FAILED";
       const delay = RETRY_DELAYS_MS[row.attempts];
-      if (TERMINAL_ERRORS.some((code) => error.includes(code)) || delay === undefined) {
+      if (DROPPED_ERRORS.some((code) => error.includes(code))) {
         await ctx.db.delete(row._id);
         return { state: "given-up" as const };
+      }
+      if (PARKED_ERRORS.some((code) => error.includes(code)) || delay === undefined) {
+        await park(ctx, row, error);
+        return { state: "parked" as const };
       }
       await wait(ctx, row, now + delay, { attempts: row.attempts + 1, lastError: error });
       return { state: "retrying" as const };
     }
     const changedSince = row.generation !== args.generation;
+    if (args.state === DEFERRED_STATE && !changedSince) {
+      await park(ctx, row, "LOCAL_REPLICA_UNAVAILABLE");
+      return { state: "parked" as const };
+    }
+    const keys = args.action === "reconcile" ? { reconciledKey: row.sentKey } : { materializedKey: row.sentKey };
     const next = {
       reconcile: args.action === "reconcile" && !changedSince ? false : row.reconcile,
       materialize: args.action === "materialize" && !changedSince ? false : row.materialize,
@@ -267,16 +440,18 @@ export const finish = internalMutation({
     // A conflict waits for the student's choice; trying again would only
     // record it again.
     if (args.state === "conflicted") {
-      await ctx.db.delete(row._id);
+      await settle(ctx, row, keys);
       return { state: "conflicted" as const };
     }
     if (!next.reconcile && !next.materialize) {
-      await ctx.db.delete(row._id);
+      await settle(ctx, row, keys);
       return { state: "done" as const };
     }
     // Taking in Word may leave Spectra's own edits for Word: send them next.
+    // What came back fine for these inputs is not sent for them again.
     await wait(ctx, row, Math.max(now + 1_000, row.changedAt + OUTBOX_IDLE_MS), {
       ...next,
+      ...keys,
       attempts: 0,
       lastError: undefined,
     });

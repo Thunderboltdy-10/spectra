@@ -55,7 +55,7 @@ describe("DOCX media route", () => {
   });
 
   it("serves the exact retained source package with immutable caching", async () => {
-    fetchVerifiedNativePayloadByHash.mockResolvedValue({ payload: new Uint8Array([1]) });
+    fetchVerifiedNativePayloadByHash.mockResolvedValue({ payload: new Uint8Array([1]), truth: { hash: payloadHash } });
 
     const response = await requestMedia();
 

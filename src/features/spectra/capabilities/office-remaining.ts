@@ -195,6 +195,11 @@ const DOCUMENT_SPECS: Spec<"document">[] = [
     { requires: false, exposed: false },
   ],
   [
+    "format.painter",
+    "Pick up how the selected text looks and give it to other text.",
+    { requires: "edit", exposed: false, touches: ["body"], delta: "format-runs" },
+  ],
+  [
     "format.paragraphSpacing",
     "Set space after the current paragraph.",
     { params: num, delta: "format-paragraph", touches: ["body"], field: true },
@@ -223,6 +228,11 @@ const DOCUMENT_SPECS: Spec<"document">[] = [
     "format.smallCaps",
     "Toggle small capitals on the current selection.",
     { requires: "edit", delta: "format-runs", touches: ["body"], manifest: "format_blocks" },
+  ],
+  [
+    "format.case",
+    "Change the capitals of the selected words.",
+    { params: text, delta: "format-runs", touches: ["body"], field: true },
   ],
   [
     "format.border",
@@ -376,6 +386,16 @@ const DOCUMENT_SPECS: Spec<"document">[] = [
       touches: ["sections"],
       manifest: "insert_blocks",
     },
+  ],
+  [
+    "insert.symbol",
+    "Insert a special character at the caret.",
+    { params: text, delta: "insert-paragraph", touches: ["body"], manifest: "insert_blocks", field: true },
+  ],
+  [
+    "insert.date",
+    "Insert today's date at the caret.",
+    { delta: "insert-paragraph", touches: ["body"], manifest: "insert_blocks" },
   ],
   [
     "insert.divider",

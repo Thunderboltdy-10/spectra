@@ -318,7 +318,7 @@ describe("OneNote lens (synthetic families)", () => {
     });
     const merged = mergeBoards(opened.content, ours, theirs).content;
     const content = merged.nodes.find((node) => node.type === "text")!.content as Record<string, unknown>;
-    expect(content).toMatchObject({ text: "Ours", fontWeight: 600, nativeBlob: "sha-new" });
+    expect(content).toMatchObject({ text: "Ours\nTheirs", fontWeight: 600, nativeBlob: "sha-new" });
   });
 
   it("keeps a sticky note's box when OneNote reads it back as a shorter outline", () => {

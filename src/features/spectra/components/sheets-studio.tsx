@@ -1,4 +1,7 @@
 "use client";
+import { ColorField } from "@/components/ui/color-picker";
+import { SHARED_TEXT_COLORS } from "../commands/shared/text-format";
+import { SHEETS_FILL_COLORS } from "../commands/office/sheets-commands";
 import { StudioToolPane } from "./studio-pane";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
 import { conditionalCellCss, conditionalFormatStyles } from "../sheets/conditional-format";
@@ -4170,11 +4173,8 @@ export const SheetsStudio = memo(function SheetsStudio({
           />
         </form>
         {locked ? (
-          <span
-            title="Read-only. Copy and charts are available; cells cannot change."
-            className="min-w-0 shrink truncate px-2.5 text-micro text-[var(--text-secondary)]"
-          >
-            Read-only. Copy and charts are available; cells cannot change.
+          <span title="You can copy cells and make charts; cells cannot change." className="shrink-0 px-2.5 text-micro text-[var(--text-secondary)]">
+            Read only
           </span>
         ) : null}
         {cachedOnlyFormulaCount ? (
@@ -4990,26 +4990,19 @@ export const SheetsStudio = memo(function SheetsStudio({
                 <div className="grid grid-cols-2 gap-2">
                   {(
                     [
-                      ["Text", "textColor", "#222522"],
-                      ["Fill", "fillColor", "var(--bg-elevated)"],
+                      ["Text", "textColor"],
+                      ["Fill", "fillColor"],
                     ] as const
-                  ).map(([label, key, fallback]) => (
-                    <label key={key} className="block">
+                  ).map(([label, key]) => (
+                    <div key={key}>
                       <span className={PANEL_LABEL}>{label}</span>
-                      <input
-                        type="color"
-                        value={activeCell?.format?.[key] ?? fallback}
-                        onChange={(event) =>
-                          runCommand(
-                            key === "textColor"
-                              ? "format.color"
-                              : "format.fill",
-                            event.target.value,
-                          )
-                        }
-                        className="h-8 w-full cursor-pointer rounded-control border border-[var(--border-default)] bg-[var(--bg-primary)] p-1"
+                      <ColorField
+                        value={activeCell?.format?.[key] ?? (key === "textColor" ? "#222522" : null)}
+                        swatches={key === "textColor" ? SHARED_TEXT_COLORS : SHEETS_FILL_COLORS}
+                        label={key === "textColor" ? "Text colour" : "Fill colour"}
+                        onPick={(color) => runCommand(key === "textColor" ? "format.color" : "format.fill", color)}
                       />
-                    </label>
+                    </div>
                   ))}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -5425,17 +5418,15 @@ export const SheetsStudio = memo(function SheetsStudio({
                     label: option.label,
                   }))}
                 />
-                <label className="block">
+                <div>
                   <span className={PANEL_LABEL}>Colour</span>
-                  <input
-                    type="color"
+                  <ColorField
                     value={borderColor ?? "#667085"}
-                    onChange={(event) =>
-                      runCommand("format.borders.color", event.target.value)
-                    }
-                    className="h-8 w-full cursor-pointer rounded-control border border-[var(--border-default)] bg-[var(--bg-primary)] p-1"
+                    swatches={SHARED_TEXT_COLORS}
+                    label="Border colour"
+                    onPick={(color) => runCommand("format.borders.color", color)}
                   />
-                </label>
+                </div>
                 <div className="sheets-border-presets">
                   {SHEETS_BORDER_PRESETS.map((preset) => (
                     <button

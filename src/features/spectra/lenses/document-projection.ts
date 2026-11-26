@@ -795,7 +795,7 @@ export function docxOperationsBetween(
       // editor default (first row is a header), so a Yjs round trip that
       // merely makes that default explicit is not a structural edit.
       if (block.attrs?.headerRow !== undefined && block.attrs.headerRow !== (old.attrs?.headerRow ?? true))
-        throw new Error("DOCX_UNSUPPORTED_EDIT: Changing an existing Word table's header structure is unavailable.");
+        operations.push({ kind: "set-table-look", regionId: block.id, headerRow: block.attrs.headerRow === true });
       const oldRows = rowsFor(old);
       const newRows = rowsFor(block);
       if (newRows.length > oldRows.length)
@@ -887,14 +887,19 @@ export function docxOperationsBetween(
         operations.push(...deletedImages, ...otherImageOperations, ...layoutOperations);
         return;
       }
+      // Words beside an equation, a note or a picture travel with it: written
+      // as words alone they would land next to what they already include.
+      const holdsObjects = [...previousInline, ...nextInline].some((item) => item.kind !== "text");
       const textInlineContent = block.inlineContent
         ? inlineContentForTextOperation(previousInline, nextInline)
-        : undefined;
+        : holdsObjects
+          ? (block.text ? [{ kind: "text" as const, text: block.text }] : [])
+          : undefined;
       operations.push(...deletedImages, {
         kind: "replace-paragraph",
         regionId: block.id,
         text: block.text,
-        ...(richChanged && textInlineContent ? { inlineContent: textInlineContent } : {}),
+        ...((richChanged || holdsObjects) && textInlineContent ? { inlineContent: textInlineContent } : {}),
       }, ...otherImageOperations, ...layoutOperations);
       // Apply retained text before adding/replacing drawings so the text rewrite
       // never clears a surviving picture operation that follows it.
@@ -1098,6 +1103,40 @@ function wordRepresentableBlocks(value: unknown) {
   return { ...(value as Record<string, unknown>), blocks };
 }
 
+/**
+ * Copying a paragraph copies the notes and comments attached to it, and Word
+ * allows each only one place: the original keeps them, the copy keeps its words.
+ */
+function withoutRepeatedAnchors(blocks: DocxProjection["blocks"], known: ReadonlyMap<string, unknown>): DocxProjection["blocks"] {
+  const keyOf = (item: DocxRichInline) =>
+    item.kind === "noteRef" ? `note:${item.noteType}:${item.noteId}`
+      : item.kind === "commentBoundary" ? `comment:${item.commentId}:${item.boundary}`
+        : item.kind === "revision" ? `revision:${item.revisionKind}:${item.revisionId}`
+          : item.kind === "bibliography" ? "bibliography"
+            : item.kind === "citation" ? `citation:${item.citationId}`
+              : undefined;
+  if (!blocks.some((block) => block.inlineContent?.some(keyOf))) return blocks;
+  const held = new Set<string>();
+  for (const block of blocks)
+    if (known.has(block.id))
+      for (const item of block.inlineContent ?? []) {
+        const key = keyOf(item);
+        if (key) held.add(key);
+      }
+  return blocks.map((block) => {
+    if (known.has(block.id) || !block.inlineContent?.some(keyOf)) return block;
+    const kept = block.inlineContent.filter((item) => {
+      const key = keyOf(item);
+      if (!key) return true;
+      if (held.has(key)) return false;
+      held.add(key);
+      return true;
+    });
+    const { inlineContent: _inline, ...rest } = block;
+    return kept.length ? { ...rest, inlineContent: kept } : rest;
+  });
+}
+
 export function docxProjectionFromContent(
   value: unknown,
   base: DocxProjection,
@@ -1105,7 +1144,7 @@ export function docxProjectionFromContent(
   // A linked file can be opened before its semantic projection has ever been
   // activated. Convex legitimately carries `null` in that state; the native
   // projection we just read is the only safe starting point.
-  if (value == null) return { projection: base, operations: [] };
+  if (value == null) return { projection: base, operations: [] as DocxOperation[], insertLike: undefined };
   const baseById = new Map(base.blocks.map((block) => [block.id, block]));
   const untouched = untouchedAfterEditorTrip(base);
   const isUntouched = (block: unknown) => {
@@ -1286,7 +1325,7 @@ export function docxProjectionFromContent(
         ];
       })();
   const projection = docxProjectionSchema.parse({
-    blocks,
+    blocks: withoutRepeatedAnchors(blocks, baseById),
     outline: parsed.outline ?? base.outline,
     ...(parsed.pageSetup
       ? { pageSetup: settlePageSetup(base.pageSetup, parsed.pageSetup) }
@@ -1301,6 +1340,7 @@ export function docxProjectionFromContent(
     : undefined;
   return {
     projection,
+    insertLike,
     // The editor's native intent predates page/header/footer operations and
     // may therefore omit those changes. Keep explicit block operations, then
     // add the inferred chrome/section operations exactly once.

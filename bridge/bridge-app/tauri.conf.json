@@ -35,6 +35,9 @@
         "installMode": "currentUser"
       }
     },
+    "publisher": "Spectra",
+    "copyright": "Spectra",
+    "homepage": "https://spectra.ink",
     "shortDescription": "Spectra, with your files on this computer"
   },
   "plugins": {

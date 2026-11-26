@@ -277,6 +277,10 @@ function officialPersonalCapabilities() {
           className: ["class_name", "class.title"],
           updatedAt: "updated_at",
         },
+        // A teacher's draft isn't set yet: students don't see it in ManageBac.
+        skipWhen: "draft",
+        // Kept only when true, so an ordinary task reads as it always has.
+        flags: { hideResults: "hide_assessment_results" },
       },
     },
     {
@@ -425,11 +429,13 @@ function officialPersonalCapabilities() {
         classification: "personal",
         audienceScope: "mapped_user",
         fields: {
-          grade: ["grade", "result.grade", "mark"],
-          score: ["score", "points", "result.score"],
-          maxScore: ["max_score", "out_of", "max_points"],
-          feedback: ["comments", "feedback", "teacher_comment", "result.comments"],
-          criteria: ["criteria", "assessment_criteria", "rubric"],
+          grade: ["assessments.grade", "assessments.group_mark", "grade", "result.grade", "mark"],
+          score: ["assessments.points.score", "score", "points", "result.score"],
+          maxScore: ["assessments.points.max_score", "assessments.points.max_points", "max_score", "out_of", "max_points"],
+          feedback: ["assessments.comments", "comments", "feedback", "teacher_comment", "result.comments"],
+          criteria: ["assessments.criteria", "criteria", "assessment_criteria", "rubric"],
+          binary: ["assessments.binary", "binary"],
+          dropboxStatus: "dropbox_status",
           status: ["status", "state"],
           gradedAt: ["graded_at", "assessed_at", "updated_at"],
           updatedAt: "updated_at",
@@ -498,6 +504,24 @@ function officialPersonalCapabilities() {
 
 function exactDigest(value: unknown) {
   return createHash("sha256").update(canonicalJson(value)).digest("base64url");
+}
+
+/**
+ * A school keeps the routes it was connected with until one of its
+ * administrators syncs. Where an official route is the same one, Spectra's
+ * present reading of its answer is used, for every student at once.
+ */
+function withTodaysReading(context: ConnectorContext): ConnectorContext {
+  const official = new Map(officialPersonalCapabilities().map((route) => [`${route.name} ${route.path}`, route]));
+  return {
+    ...context,
+    capabilities: context.capabilities.map((item) => {
+      const route = official.get(`${item.name} ${item.path}`);
+      return route && route.recordType === item.recordType
+        ? { ...item, normalization: { ...object(item.normalization), ...route.normalization } }
+        : item;
+    }),
+  };
 }
 
 async function ensureOfficialPersonalCapabilityManifest(
@@ -829,8 +853,9 @@ function normalizeProviderPage(
       (!idFromRoute ||
         Object.values(fieldMap).some((path) => {
           const value = atFirstPath(raw, path);
-          return value !== undefined && !(Array.isArray(value) && value.length === 0);
-        })),
+          return value !== undefined && value !== null && value !== "" && !(Array.isArray(value) && value.length === 0);
+        })) &&
+      !(config.skipWhen && atPath(raw, string(config.skipWhen, 120)) === true),
   );
   if (config.singleRecord === true && rawRecords.length > 1)
     throw new Error(
@@ -867,6 +892,8 @@ function normalizeProviderPage(
       const value = atFirstPath(raw, path);
       if (value !== undefined) normalized[key] = normalizedScalar(value);
     }
+    for (const [key, path] of Object.entries(object(config.flags)))
+      if (atPath(raw, string(path, 300)) === true) normalized[key] = true;
     // Grades and submissions name the task they belong to.
     if (taskIdFromRoute) normalized.taskId = taskIdFromRoute;
     const keyTemplate =
@@ -2148,11 +2175,11 @@ async function runOneScheduledSync(workerId: string, deadline: number) {
   });
   if (!claimed) return { worked: false };
   try {
-    const context = await connectorContext(
+    const context = withTodaysReading(await connectorContext(
       claimed.actor,
       claimed.integrationId,
       claimed.serviceSubject,
-    );
+    ));
     const secret = await loadSchoolSecretForConnector({
       schoolId: claimed.schoolId,
       purpose: "managebac-api-token",
@@ -2229,10 +2256,6 @@ export async function GET(request: NextRequest) {
   return withRouteErrorHandling(async () => {
     const actor = await requireActor({ fresh: true });
     const action = request.nextUrl.searchParams.get("action") ?? "overview";
-    if (action === "conflictComparison")
-      return ok(await convexQuery("managebac:conflictComparison", {
-        conflictId: request.nextUrl.searchParams.get("conflictId") ?? "",
-      }));
     if (action === "myClasses") {
       return ok({
         data: await convexQuery("managebac:listMyClassCandidates", {}),
@@ -2528,6 +2551,7 @@ export async function POST(request: NextRequest) {
         integrationId,
         context,
       );
+    context = withTodaysReading(context);
     const secret = await loadSchoolSecretForConnector({
       schoolId: actor.schoolId,
       purpose: "managebac-api-token",
@@ -2567,7 +2591,7 @@ export async function POST(request: NextRequest) {
         object(identity.result).status === "verified" &&
         body.syncClasses === true
       ) {
-        const refreshed = await connectorContext(actor, integrationId);
+        const refreshed = withTodaysReading(await connectorContext(actor, integrationId));
         const classes = await runStudentSync(actor, refreshed, secret.value, "classes");
         return ok({ identity, classes });
       }
@@ -2584,7 +2608,7 @@ export async function POST(request: NextRequest) {
         const identity = await resolveIdentity(actor, integrationId, context, secret.value);
         if (object(identity.result).status !== "verified")
           throw new Error("INTEGRATION_IDENTITY_REQUIRED: No unique ManageBac student matches your verified email. Ask your school to check the email on your ManageBac account.");
-        context = await connectorContext(actor, integrationId);
+        context = withTodaysReading(await connectorContext(actor, integrationId));
       }
       const result = await runStudentSync(
         actor, context, secret.value, loginAttempt?.classesOnly ? "classes" : isSchoolSyncKind(body.kind) ? body.kind : undefined,
@@ -2609,27 +2633,6 @@ export async function POST(request: NextRequest) {
         await fetchSchoolFile(context, secret.value, {
           submissionRecordId,
           providerFileId,
-        }),
-      );
-    }
-
-    if (action === "resolveConflict") {
-      const resolution = string(body.resolution, 80);
-      if (
-        ![
-          "rebase",
-          "keep_overlay",
-          "detach",
-          "archive_projection",
-          "link_existing",
-        ].includes(resolution)
-      )
-        throw new Error("Choose a valid conflict resolution.");
-      return ok(
-        await convexMutation("managebac:resolveConflict", {
-          conflictId: string(body.conflictId, 200),
-          resolution,
-          linkProjectionId: string(body.linkProjectionId, 300) || undefined,
         }),
       );
     }

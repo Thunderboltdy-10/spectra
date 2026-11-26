@@ -61,6 +61,7 @@ const TEXT_SYMBOLS = [
 const document: WorkbarPlan = {
   symbols: [
     ...TEXT_SYMBOLS,
+    "format.painter",
     "format.list.demote",
     "format.list.promote",
     "format.indent.increase",
@@ -138,7 +139,7 @@ const document: WorkbarPlan = {
       ...hide("insert.link.remove", "insert.divider", "insert.taskList"),
       ...hide("insert.table", "insert.image", "insert.link"),
       ...fold("References", "Links"),
-      ...more("group:Blocks", "group:Lists", "group:Breaks", "group:Math"),
+      ...more("group:Text", "group:Blocks", "group:Lists", "group:Breaks", "group:Math"),
       ...fold("Media"),
       ...more("group:References", "group:Links"),
     ],

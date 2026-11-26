@@ -43,6 +43,7 @@ import {
   PanelBottom,
   PanelLeft,
   PanelTop,
+  Paintbrush,
   Pencil,
   Pilcrow,
   Plus,
@@ -50,7 +51,10 @@ import {
   RefreshCw,
   Rows3,
   Subscript as Subscript_,
+  CalendarDays,
+  CaseSensitive,
   CaseUpper,
+  Omega,
   IndentIncrease,
   SeparatorHorizontal,
   Sigma,
@@ -151,6 +155,28 @@ export const DOCUMENT_MARGIN_PRESETS: readonly CommandControlOption[] = [
 /** Space after a paragraph, in points — Word's own ladder. */
 export const DOCUMENT_PARAGRAPH_SPACING: readonly number[] = [0, 4, 6, 8, 12, 18, 24];
 
+/** Capitals, as Word's Change Case has them. */
+export const DOCUMENT_CASE_OPTIONS: readonly CommandControlOption[] = [
+  { value: "sentence", label: "Sentence case." },
+  { value: "lower", label: "lower case" },
+  { value: "upper", label: "UPPER CASE" },
+  { value: "title", label: "Each Word" },
+];
+
+const symbolOptions = (symbols: string): CommandControlOption[] =>
+  symbols.split(" ").map((entry) => {
+    const [value, label] = entry.split("|");
+    return { value, label: (label ?? value).replaceAll("_", " ") };
+  });
+
+/** Characters a keyboard does not have, by what they are for. */
+export const DOCUMENT_SYMBOLS = [
+  { label: "Maths", options: symbolOptions("°|Degree ±|Plus_or_minus ×|Times ÷|Divided_by ≈|About ≠|Not_equal ≤|At_most ≥|At_least √|Root ∞|Infinity ½|Half ¼|Quarter ¾|Three_quarters ²|Squared ³|Cubed ∑|Sum ∫|Integral ∂|Partial ∈|In ∴|Therefore") },
+  { label: "Greek", options: symbolOptions("α|Alpha β|Beta γ|Gamma δ|Delta Δ|Capital_delta ε|Epsilon η|Eta θ|Theta λ|Lambda µ|Micro π|Pi ρ|Rho σ|Sigma Σ|Capital_sigma τ|Tau φ|Phi χ|Chi ψ|Psi ω|Omega Ω|Ohm") },
+  { label: "Arrows", options: symbolOptions("→|Right ←|Left ↑|Up ↓|Down ↔|Both_ways ⇒|Implies ⇔|If_and_only_if ⇌|Equilibrium ↗|Up_right ↘|Down_right") },
+  { label: "Writing", options: symbolOptions("—|Em_dash –|En_dash …|Ellipsis •|Bullet ·|Middle_dot “|Opening_quote ”|Closing_quote «|Opening_guillemet »|Closing_guillemet ¿|Opening_question ¡|Opening_exclamation §|Section ¶|Paragraph †|Dagger ©|Copyright ®|Registered ™|Trademark €|Euro £|Pound ¥|Yen") },
+];
+
 export const DOCUMENT_BORDER_OPTIONS: readonly CommandControlOption[] = [
   { value: "none", label: "No border", icon: SquareX },
   { value: "all", label: "Box", icon: Square },
@@ -235,6 +261,7 @@ export type DocumentParagraphHandlers = {
   smallCaps: DocumentToggle;
   border?: string;
   setBorder: (kind: string) => void;
+  changeCase: (to: string) => void;
   shading?: string | null;
   setShading: (color: string | null) => void;
   quote: DocumentToggle;
@@ -267,6 +294,8 @@ export type DocumentCommandHandlers = {
   comments: CommentsAdapter;
   /** Character and paragraph formatting the document can honestly perform. */
   format: TextFormatAdapter;
+  /** The format painter: whether a look is being carried, and its press. */
+  painter: { held: boolean; press: () => void };
   paragraph: DocumentParagraphHandlers;
   namedStyles: DocumentNamedStyleHandlers;
   outline: DocumentOutlineHandlers;
@@ -319,6 +348,24 @@ function foundationBindings(handlers: DocumentCommandHandlers): CommandBinding[]
     ...historyBindings(handlers.history),
     // General is the document's Home: the formatting used every few seconds
     // comes first on it, as well as on Format.
+    {
+      id: "format.painter",
+      label: "Format painter",
+      icon: Paintbrush,
+      tab: "Format",
+      group: "Font",
+      priority: "secondary",
+      general: true,
+      disabled: !handlers.editable || undefined,
+      active: handlers.painter.held,
+      hint: handlers.painter.held
+        ? "Drag over the words to change. Escape puts the brush down."
+        : "Copy how this text looks onto other text. Press twice to keep the brush.",
+      shortcut: "Mod+Alt+C",
+      touches: ["body"],
+      undo: "yjs",
+      onSelect: () => handlers.painter.press(),
+    },
     ...textFormatBindings("document", {
       ...handlers.format,
       generalPins: ["fontFamily", "fontSize", "bold", "italic", "underline", "strike", "color", "highlight", "alignment"],
@@ -457,6 +504,23 @@ function paragraphBindings(handlers: DocumentCommandHandlers): CommandBinding[] 
       onSelect: (value) => {
         const next = typeof value === "number" ? value : Number(value);
         if (Number.isFinite(next)) paragraph.setSpacingAfter(Math.min(96, Math.max(0, next)));
+      },
+    },
+    {
+      id: "format.case",
+      label: "Change case",
+      icon: CaseSensitive,
+      tab: "Format",
+      group: "Font",
+      priority: "secondary",
+      requires: "edit",
+      disabled,
+      hint: "Capitals of the selected words (Shift+F3 goes round them)",
+      touches: ["body"],
+      manifestOps: ["format_blocks"],
+      control: { kind: "menu", options: DOCUMENT_CASE_OPTIONS },
+      onSelect: (value) => {
+        if (typeof value === "string") paragraph.changeCase(value);
       },
     },
     {
@@ -676,9 +740,12 @@ export type DocumentInsertHandlers = {
   equationInline: () => void;
   callout: (kind: "info" | "warning" | "tip") => void;
   divider: () => void;
+  symbol: (character: string) => void;
+  /** Today's date, written out. */
+  date: () => void;
   taskList: () => void;
   taskListActive?: boolean;
-  /** Places another Spectra work as a live reference rather than a copy. */
+  /** Places another Spectra work as an embed rather than a copy. */
   reference: () => void;
   citation: () => void;
   citationHint?: string;
@@ -838,6 +905,37 @@ function insertBindings(handlers: DocumentCommandHandlers): CommandBinding[] {
       onSelect: () => insert.sectionBreak(),
     },
     {
+      id: "insert.symbol",
+      label: "Symbol",
+      icon: Omega,
+      tab: "Insert",
+      group: "Text",
+      priority: "secondary",
+      requires: "edit",
+      disabled,
+      hint: "A character your keyboard does not have",
+      touches: ["body"],
+      manifestOps: ["insert_blocks"],
+      control: { kind: "gallery", columns: 10, plain: true, sections: DOCUMENT_SYMBOLS },
+      onSelect: (value) => {
+        if (typeof value === "string" && value) insert.symbol(value);
+      },
+    },
+    {
+      id: "insert.date",
+      label: "Date",
+      icon: CalendarDays,
+      tab: "Insert",
+      group: "Text",
+      priority: "secondary",
+      requires: "edit",
+      disabled,
+      hint: "Today's date, written out",
+      touches: ["body"],
+      manifestOps: ["insert_blocks"],
+      onSelect: () => insert.date(),
+    },
+    {
       id: "insert.divider",
       label: "Divider",
       icon: Minus,
@@ -869,7 +967,7 @@ function insertBindings(handlers: DocumentCommandHandlers): CommandBinding[] {
     ...callouts,
     {
       id: "insert.reference",
-      label: "Reference an artifact",
+      label: "Embed an artifact",
       icon: Link2,
       tab: "Insert",
       group: "Media",
@@ -1955,6 +2053,7 @@ export function documentStubHandlers(): DocumentCommandHandlers {
       clear: noop,
       generalPins: ["fontFamily", "fontSize", "bold", "italic"],
     },
+    painter: { held: false, press: noop },
     paragraph: {
       spacingAfter: 0,
       setSpacingAfter: noop,
@@ -1967,6 +2066,7 @@ export function documentStubHandlers(): DocumentCommandHandlers {
       smallCaps: { active: false, toggle: noop },
       border: "none",
       setBorder: noop,
+      changeCase: noop,
       shading: null,
       setShading: noop,
       quote: { active: false, toggle: noop },
@@ -1997,6 +2097,8 @@ export function documentStubHandlers(): DocumentCommandHandlers {
       equationInline: noop,
       callout: noop,
       divider: noop,
+      symbol: noop,
+      date: noop,
       taskList: noop,
       reference: noop,
       citation: noop,

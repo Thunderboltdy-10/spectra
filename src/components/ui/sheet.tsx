@@ -1,5 +1,6 @@
 "use client";
 
+import { IslandMark } from "./island-marks";
 import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Icon } from "@/components/icons";
@@ -53,6 +54,7 @@ const SheetContent = React.forwardRef<
           {...props}
           {...focusReturn}
         >
+          <IslandMark kind="inert" />
           <HostLayer layer={layer}>{children}</HostLayer>
           <DialogPrimitive.Close
             aria-label="Close panel"

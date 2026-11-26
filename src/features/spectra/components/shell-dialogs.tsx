@@ -1,6 +1,8 @@
 "use client";
 
-import { BookOpen, Loader2, BarChart3, CheckCircle2, GraduationCap, Trash2, Atom, Brain, Calculator, FlaskConical, NotebookOpen, Sprout } from "@/components/icons/glyph-icons";
+import type { CSSProperties } from "react";
+import { ColorField } from "@/components/ui/color-picker";
+import { BookOpen, Loader2, BarChart3, CheckCircle2, GraduationCap, Plus, Trash2, Atom, Brain, Calculator, FlaskConical, NotebookOpen, Sprout } from "@/components/icons/glyph-icons";
 import {
   Dialog,
   DialogContent,
@@ -111,6 +113,7 @@ function TypeSentence({ sentence }: { sentence: string }) {
 /** The colour a workspace carries through the Library and its rail. */
 export function WorkspaceColorPicker({ value, onChange }: { value: string; onChange: (color: string) => void }) {
   const current = workspaceInk(value);
+  const own = !WORKSPACE_INKS.some(([ink]) => ink === current);
   return (
     <>
       <span className="text-micro font-semibold text-[var(--text-tertiary)]">Colour</span>
@@ -130,6 +133,16 @@ export function WorkspaceColorPicker({ value, onChange }: { value: string; onCha
             <span className="size-5 rounded-full" style={{ background: ink }} />
           </button>
         ))}
+        <ColorField
+          value={current}
+          swatches={WORKSPACE_INKS.map(([ink]) => ink)}
+          names={Object.fromEntries(WORKSPACE_INKS)}
+          label="Your own colour"
+          className="flex size-8 cursor-pointer items-center justify-center rounded-full border border-[var(--border-default)]"
+          onPick={onChange}
+        >
+          {own ? <i className="color-dot" style={{ "--dot": current, width: 20, height: 20 } as CSSProperties} /> : <i className="color-dot color-dot-new" style={{ width: 20, height: 20 }} aria-hidden="true"><Plus className="size-3" /></i>}
+        </ColorField>
       </div>
     </>
   );

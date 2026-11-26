@@ -1014,7 +1014,7 @@ describe("DOCX preservation lens", () => {
     );
   });
 
-  it("refuses duplicate persisted paraIds instead of guessing a Word region", async () => {
+  it("gives a repeated paraId its own name, and the first paragraph keeps it", async () => {
     const source = await fixture("complex-structure.docx");
     const { unzipSync, zipSync, strFromU8, strToU8 } = await import("fflate");
     const files = unzipSync(source);
@@ -1029,12 +1029,14 @@ describe("DOCX preservation lens", () => {
       count += 1;
       return count <= 2 ? `${match} w14:paraId="ABCDEF12"` : match;
     }));
-    await expect(docxLens.open(zipSync(files))).rejects.toMatchObject({
-      code: "DOCX_IDENTITY_AMBIGUOUS",
-    });
+    const opened = await docxLens.open(zipSync(files));
+    const ids = opened.projection.blocks.map((block) => block.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const again = await docxLens.open(zipSync(files));
+    expect(again.projection.blocks.map((block) => block.id)).toEqual(ids);
   });
 
-  it("refuses duplicated existing paraIds on a materialized package instead of treating it as corrupt XML", async () => {
+  it("opens a materialized package whose paraIds repeat", async () => {
     const source = await fixture("complex-structure.docx");
     const opened = await docxLens.open(source);
     const projection = structuredClone(opened.projection);
@@ -1058,9 +1060,9 @@ describe("DOCX preservation lens", () => {
       }),
     );
     expect(count).toBeGreaterThanOrEqual(2);
-    await expect(docxLens.open(zipSync(files))).rejects.toMatchObject({
-      code: "DOCX_IDENTITY_AMBIGUOUS",
-    });
+    const reopened = await docxLens.open(zipSync(files));
+    const ids = reopened.projection.blocks.map((block) => block.id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it("avoids a generated paraId collision while replacing a native placeholder", async () => {
@@ -1278,7 +1280,7 @@ describe("DOCX preservation lens", () => {
     ).rejects.toMatchObject({ code: "DOCX_REGION_READ_ONLY" });
   });
 
-  it("refuses an unanchored plain-text overwrite of a native Word comment range", async () => {
+  it("keeps a Word comment around a paragraph whose words are replaced", async () => {
     const source = await fixture("macro-enabled.docm");
     const opened = await docxLens.open(source);
     const commented = opened.projection.blocks.find((block) =>
@@ -1286,13 +1288,15 @@ describe("DOCX preservation lens", () => {
     );
     expect(commented).toBeTruthy();
     expect(commented?.inlineContent?.some((item) => item.kind === "commentBoundary")).toBe(true);
-    await expect(
-      docxLens.mutate(opened.preservedCarry, {
-        kind: "replace-paragraph",
-        regionId: commented!.id,
-        text: "Do not flatten native Word comment anchors.",
-      }),
-    ).rejects.toMatchObject({ code: "DOCX_UNSUPPORTED_EDIT" });
+    const output = await docxLens.mutate(opened.preservedCarry, {
+      kind: "replace-paragraph",
+      regionId: commented!.id,
+      text: "Do not flatten native Word comment anchors.",
+    });
+    const after = (await docxLens.open(output)).projection.blocks.find((block) => block.id === commented!.id)!;
+    const anchors = (block: typeof after) => block.inlineContent?.filter((item) => item.kind === "commentBoundary").length;
+    expect(after.text).toContain("Do not flatten native Word comment anchors.");
+    expect(anchors(after)).toBe(anchors(commented!));
   });
 
   it("preserves multilingual text exactly through a safe unrelated edit", async () => {

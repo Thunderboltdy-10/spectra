@@ -153,6 +153,7 @@ describe("Calendar client continuation", () => {
     const pending = fetchCalendarOverview(1000, 2000, {
       signal: controller.signal,
     });
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
     controller.abort();
     resolveFetch(response(1, { visible: "another-page" }));
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });

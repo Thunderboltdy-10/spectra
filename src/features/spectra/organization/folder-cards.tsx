@@ -3,8 +3,7 @@
 import { forwardRef, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/icons";
-import { presentWork } from "../artifacts/presentation";
-import { PickMark, pickable, workType, type WorkPicking } from "./library-note";
+import { PickMark, pickable, presentNode, type WorkPicking } from "./library-note";
 import { relativeTime } from "./node-identity";
 import { isPlaceNode, useTreeChildren, type TreeNode } from "./tree-client";
 
@@ -19,10 +18,13 @@ import { isPlaceNode, useTreeChildren, type TreeNode } from "./tree-client";
 
 const PEEK_DELAY = 380;
 const PEEK_SHOWN = 6;
-const PEEK_WIDTH = 288;
+/** The room its list wants beside the folder; it takes the width its names need, up to what there is. */
+const PEEK_ROOM = 288;
 const GAP = 10;
 /** Long enough to cross the gap from the folder onto its list. */
 const LEAVE_DELAY = 300;
+
+type PeekPlace = { top: number; maxWidth: number } & ({ left: number } | { right: number });
 
 type Gather = (event: React.PointerEvent<HTMLElement>, nodeId: string, fromStack: boolean, placesOnly?: boolean) => void;
 
@@ -92,7 +94,7 @@ function FolderCard({
   const inside = contents.nodes.slice(0, PEEK_SHOWN);
   const held = Math.max(count, inside.length);
   const sheets = inside.slice(0, 2);
-  const [open, setOpen] = useState<{ left: number; top: number } | null>(null);
+  const [open, setOpen] = useState<PeekPlace | null>(null);
   const timer = useRef<number | undefined>(undefined);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -125,9 +127,10 @@ function FolderCard({
     timer.current = window.setTimeout(() => {
       const box = card.current?.getBoundingClientRect();
       if (!box) return;
-      const right = box.right + GAP + PEEK_WIDTH <= window.innerWidth - GAP;
+      const after = window.innerWidth - box.right - 2 * GAP;
+      const before = box.left - 2 * GAP;
       setOpen({
-        left: right ? box.right + GAP : Math.max(GAP, box.left - GAP - PEEK_WIDTH),
+        ...(after >= PEEK_ROOM || after >= before ? { left: box.right + GAP, maxWidth: after } : { right: window.innerWidth - box.left + GAP, maxWidth: before }),
         top: Math.max(GAP, Math.min(box.top, window.innerHeight - 340)),
       });
     }, PEEK_DELAY);
@@ -200,8 +203,7 @@ function FolderCard({
               }}
               onOpen={go}
               folder={node}
-              left={open.left}
-              top={open.top}
+              at={open}
               name={node.name}
               nodes={inside}
               more={Math.max(0, held - inside.length)}
@@ -217,8 +219,7 @@ function FolderCard({
 
 /** One of the folder's artifacts, peeking over its edge: its kind's colour and its name. */
 function Sheet({ node }: { node: TreeNode }) {
-  const type = workType(node);
-  const meta = presentWork(type, node.name);
+  const meta = presentNode(node);
   const place = isPlaceNode(node);
   return (
     <span className="folder-card-sheet" style={{ "--sheet-hue": place ? "var(--folder-kraft)" : meta.color } as CSSProperties}>
@@ -236,8 +237,7 @@ function Sheet({ node }: { node: TreeNode }) {
 const FolderPeek = forwardRef<
   HTMLDivElement,
   {
-    left: number;
-    top: number;
+    at: PeekPlace;
     folder: TreeNode;
     name: string;
     nodes: readonly TreeNode[];
@@ -249,14 +249,14 @@ const FolderPeek = forwardRef<
     onPointerLeave: () => void;
     onBlur: (event: React.FocusEvent<HTMLDivElement>) => void;
   }
->(function FolderPeek({ left, top, folder, name, nodes, more, now, loading, onOpen, onPointerEnter, onPointerLeave, onBlur }, ref) {
+>(function FolderPeek({ at, folder, name, nodes, more, now, loading, onOpen, onPointerEnter, onPointerLeave, onBlur }, ref) {
   return (
     <div
       ref={ref}
       role="group"
       aria-label={`In ${name}`}
       className="folder-peek"
-      style={{ left, top, width: PEEK_WIDTH }}
+      style={at}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       // Rendered elsewhere but still the folder's child to React: a press here
@@ -272,7 +272,7 @@ const FolderPeek = forwardRef<
       <ul>
         {nodes.map((child) => {
           const place = isPlaceNode(child);
-          const meta = presentWork(workType(child), child.name);
+          const meta = presentNode(child);
           return (
             <li key={child.nodeId} style={{ "--sheet-hue": place ? "var(--folder-kraft)" : meta.color } as CSSProperties}>
               <button type="button" className="folder-peek-item" onClick={() => onOpen(child)}>

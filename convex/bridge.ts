@@ -2,12 +2,17 @@ import { v } from "convex/values";
 import { internalMutation, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedActor, getOptionalAuthenticatedActor } from "./identityShared";
 import { z } from "zod";
+import { mountFolderChain, twinMounts } from "./bridgePlacement";
 import { createFolderNode, findNodesForSource, findPrimaryNode, trashNode } from "./orgTreeShared";
 import type { SyncPolicyValues } from "../shared/sync-policy";
 import { syncOperationForBridgeWrite } from "./bridgeWriteOperations";
+import { CATCH_UP_EVERY_MS, catchUpFiles } from "./fileCatchUp";
+import { parkedOutbox, retryParked, sendNow } from "./nativeOutbox";
+import { loadArtifactAuthority } from "./authorityShared";
+import { isOneNoteFormat } from "../shared/native-formats";
 
 const REVOCATION_BATCH_DELAY_MS = 100;
 const REVOCATION_STEPS = [
@@ -194,12 +199,17 @@ export const reportHealth = mutation({
       available: provider.available,
       reason: z.string().regex(/^[a-z][a-z-]{0,59}$/).optional().parse(provider.reason),
     }));
+    const catchUp = !args.paused && now - (device.filesCaughtUpAt ?? 0) >= CATCH_UP_EVERY_MS;
     await ctx.db.patch(device._id, {
       lastSeenAt: now,
       appVersion: z.string().trim().min(1).max(40).parse(args.appVersion),
       health,
       ...(providers ? { providers } : {}),
+      ...(catchUp ? { filesCaughtUpAt: now } : {}),
     });
+    if (catchUp) await catchUpFiles(ctx, device._id);
+    // Syncing resumed: what waited while it was paused goes now.
+    else if (device.health?.paused && !args.paused) await retryParked(ctx, device, 25);
     return String(device.accountId);
   },
 });
@@ -238,37 +248,133 @@ export const overview = query({ args: {}, handler: async (ctx) => {
   return { devices: devices.map(({ credentialHash: _credentialHash, ...device }) => device), mounts };
 } });
 
+/** Files read per folder and state. */
+const BACKLOG_PER_STATE = 60;
+/** Folders read; a person's files chosen one by one are folders of one. */
+const BACKLOG_MOUNTS = 40;
+
 /**
  * What each synced folder still has to move, both ways, file by file: work
- * changed in Spectra and not yet written to the computer ("behind", or a
- * write still pending), files changed on the computer and not yet in Spectra
- * ("ahead"), and the ones that need a person (changed on both sides, or a
- * write that failed). Read only from the replica states, a bounded page each.
+ * changed in Spectra and not yet written to the computer, files changed on the
+ * computer and not yet in Spectra, and the ones that need a person (changed on
+ * both sides, or a write that failed).
+ *
+ * `stage` says what is true of it now: "moving" (being sent or written),
+ * "waiting" (queued, with why and until when), or "opened" (nothing is queued;
+ * it is taken up the next time it is opened). `at` is its last sign of life, so
+ * the page can tell a move still going from one that stopped. OneNote pages are listed without
+ * what they say until someone opens them, so only those being read count.
  */
 export const syncBacklog = query({ args: {}, handler: async (ctx) => {
   const actor = await getOptionalAuthenticatedActor(ctx);
   if (!actor) return null;
   const mounts = await ctx.db.query("bridgeMounts")
     .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active"))
-    .take(100);
-  const grantOf = new Map(mounts.map((mount) => [String(mount._id), mount.grantId]));
+    .take(BACKLOG_MOUNTS);
   type Direction = "toComputer" | "toSpectra" | "conflict" | "problem";
+  type Row = {
+    grantId: string; workId: string; path: string; direction: Direction;
+    stage: "moving" | "waiting" | "opened"; why?: string; at: number; retryAt?: number;
+  };
+  const read = async (mount: Doc<"bridgeMounts">, replica: Doc<"workReplicas">, direction: Direction): Promise<Row | null> => {
+    const row = { grantId: mount.grantId, workId: String(replica.workId), path: replica.relativePath ?? "", direction, at: replica.updatedAt };
+    if (direction === "conflict" || direction === "problem") return { ...row, stage: "waiting", why: replica.errorCode };
+    if (direction === "toSpectra" && !replica.payloadRef)
+      // Its bytes are still on the way up; a Bridge that stopped says so itself.
+      return { ...row, stage: "moving", why: "upload" };
+    if (direction === "toComputer") {
+      const [claimed, pending] = await Promise.all((["claimed", "pending"] as const).map((state) =>
+        ctx.db.query("bridgeWriteRequests")
+          .withIndex("by_replica_state", (q) => q.eq("replicaId", replica._id).eq("state", state))
+          .order("desc").first()));
+      if (claimed) return { ...row, stage: "moving", at: claimed.claimedAt ?? claimed.updatedAt };
+      if (pending) return { ...row, stage: "waiting", why: pending.errorCode ?? "queued", at: pending.createdAt, retryAt: pending.retryAt };
+    }
+    const queued = await ctx.db.query("nativeOutbox").withIndex("by_work", (q) => q.eq("workId", replica.workId)).first();
+    if (!queued || queued.state === "settled") return { ...row, stage: "opened" };
+    if (queued.state === "sending") return { ...row, stage: "moving", at: queued.sentAt ?? queued.updatedAt };
+    return { ...row, stage: "waiting", why: queued.attempts > 0 ? "retry" : "settling", at: queued.changedAt, retryAt: queued.dueAt };
+  };
   const directions: Array<[Doc<"workReplicas">["state"], Direction]> = [
-    ["behind", "toComputer"], ["pending", "toComputer"], ["ahead", "toSpectra"], ["diverged", "conflict"], ["error", "problem"],
+    ["diverged", "conflict"], ["error", "problem"], ["pending", "toComputer"], ["behind", "toComputer"], ["ahead", "toSpectra"],
   ];
-  const files: Array<{ grantId: string; workId: string; path: string; direction: Direction }> = [];
-  for (const [state, direction] of directions) {
-    const rows = await ctx.db.query("workReplicas")
-      .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", state))
-      .take(200);
-    for (const row of rows) {
-      const grantId = row.kind === "local" && row.mountId ? grantOf.get(String(row.mountId)) : undefined;
-      if (!grantId) continue;
-      files.push({ grantId, workId: String(row.workId), path: row.relativePath ?? "", direction });
+  const rows = await Promise.all(mounts.flatMap((mount) => directions.map(async ([state, direction]) => {
+    if (mount.provider === "onenote" && state === "ahead") return [];
+    const replicas = await ctx.db.query("workReplicas")
+      .withIndex("by_mount_state", (q) => q.eq("mountId", mount._id).eq("state", state))
+      .take(BACKLOG_PER_STATE);
+    return Promise.all(replicas.filter((replica) => replica.kind === "local").map((replica) => read(mount, replica, direction)));
+  })));
+  const notebooks = new Map(mounts.filter((mount) => mount.provider === "onenote").map((mount) => [String(mount._id), mount]));
+  const reading: Row[] = [];
+  for (const deviceId of new Set([...notebooks.values()].map((mount) => mount.deviceId))) {
+    const asked = await ctx.db.query("workReplicas")
+      .withIndex("by_device_export", (q) => q.eq("deviceId", deviceId).gt("exportRequestedAt", 0))
+      .take(20);
+    for (const replica of asked) {
+      const mount = replica.mountId && notebooks.get(String(replica.mountId));
+      if (!mount) continue;
+      reading.push({
+        grantId: mount.grantId, workId: String(replica.workId), path: replica.relativePath ?? "", direction: "toSpectra",
+        stage: "moving", at: replica.exportRequestedAt ?? replica.updatedAt,
+      });
     }
   }
-  return { files };
+  const listed = rows.flat().filter((row): row is Row => row !== null);
+  // Owed to a file that looks in step: OneNote pages above all, whose copy never says it is behind.
+  const named = new Set(listed.map((row) => row.workId));
+  const byId = new Map(mounts.map((mount) => [String(mount._id), mount]));
+  const owed: Row[] = [];
+  for (const parked of await parkedOutbox(ctx, actor.accountId, 40)) {
+    if (named.has(String(parked.workId))) continue;
+    const local = (await ctx.db.query("workReplicas")
+      .withIndex("by_work_kind_account", (q) => q.eq("workId", parked.workId).eq("kind", "local").eq("accountId", actor.accountId))
+      .take(5)).find((replica) => replica.state !== "unavailable" && replica.mountId && byId.has(String(replica.mountId)));
+    if (!local) continue;
+    owed.push({
+      grantId: byId.get(String(local.mountId))!.grantId, workId: String(parked.workId), path: local.relativePath ?? "",
+      direction: "toComputer", stage: "waiting", why: parked.lastError?.includes("NATIVE_WRITES_DISABLED") ? "writes-off" : "parked", at: parked.changedAt,
+    });
+  }
+  return { files: [...listed, ...owed, ...reading] };
 } });
+
+/**
+ * Someone asked for a file, or everything, to be brought in step now: what
+ * waits for its next try goes at once, and what was given up is taken up again.
+ * Files the Bridge has to look at are its own to retry, through it.
+ */
+export const syncNow = mutation({
+  args: { workId: v.optional(v.id("spectraArtifacts")) },
+  handler: async (ctx, { workId }) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
+    const now = Date.now();
+    if (!workId) {
+      const devices = await ctx.db.query("bridgeDevices")
+        .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active"))
+        .take(10);
+      let sent = 0;
+      for (const device of devices) sent += await catchUpFiles(ctx, device._id);
+      return { sent };
+    }
+    const work = await loadArtifactAuthority(ctx, workId);
+    if (!work || work.lifecycle === "deleted" || work.ownerAccountId !== actor.accountId) throw new Error("WORK_NOT_FOUND");
+    const locals = await ctx.db.query("workReplicas")
+      .withIndex("by_work_kind_account", (q) => q.eq("workId", workId).eq("kind", "local").eq("accountId", actor.accountId))
+      .take(10);
+    for (const local of locals) {
+      if (local.state === "unavailable") continue;
+      const waiting = await ctx.db.query("bridgeWriteRequests")
+        .withIndex("by_replica_state", (q) => q.eq("replicaId", local._id).eq("state", "pending"))
+        .take(5);
+      for (const request of waiting) if ((request.retryAt ?? 0) > now) await ctx.db.patch(request._id, { retryAt: now, updatedAt: now });
+      if (isOneNoteFormat(local.nativeFormat) && local.deviceId) await ctx.db.patch(local._id, { exportRequestedAt: now });
+    }
+    if (locals.length) await sendNow(ctx, workId);
+    return { sent: locals.length ? 1 : 0 };
+  },
+});
 
 /**
  * The Devices hub's cloud side in one read: where each synced folder or file
@@ -299,10 +405,7 @@ export const hub = query({ args: {}, handler: async (ctx) => {
     let node: Doc<"orgNodes"> | null = null;
     if (!mount.selectedFile && mount.rootOrgNodeId) node = await ctx.db.get(mount.rootOrgNodeId);
     else if (mount.selectedFile) {
-      const replica = await ctx.db.query("workReplicas")
-        .withIndex("by_device_mount_path", (q) => q.eq("deviceId", mount.deviceId).eq("mountId", mount._id).eq("relativePath", mount.selectedFile!))
-        .first();
-      node = replica ? await findPrimaryNode(ctx, actor.accountId, "work", String(replica.workId)) : null;
+      node = await placedFile(ctx, mount, mount.selectedFile);
     }
     if (node && node.deletedAt === undefined) {
       const parent = node.parentId ? await ctx.db.get(node.parentId) : null;
@@ -346,6 +449,32 @@ export const hub = query({ args: {}, handler: async (ctx) => {
 } });
 
 /**
+ * Where a synced file stands in the Library. A path can have an older copy too
+ * (deleted and made again, or moved away and back), so the one that is there
+ * and filed answers for it.
+ */
+async function placedFile(ctx: QueryCtx, mount: Doc<"bridgeMounts">, relativePath: string) {
+  const copies = await ctx.db.query("workReplicas")
+    .withIndex("by_device_mount_path", (q) => q.eq("deviceId", mount.deviceId).eq("mountId", mount._id).eq("relativePath", relativePath))
+    .order("desc")
+    .take(5);
+  for (const replica of copies.sort((a, b) => Number(a.state === "unavailable") - Number(b.state === "unavailable"))) {
+    const node = await findPrimaryNode(ctx, mount.accountId, "work", String(replica.workId));
+    if (node && node.deletedAt === undefined) return node;
+  }
+  return null;
+}
+
+/** The Library folder standing for a folder inside a synced one, once any of its files is here. */
+async function placedFolder(ctx: QueryCtx, mount: Doc<"bridgeMounts">, relativePath: string) {
+  if (mount.selectedFile || !mount.rootOrgNodeId) return null;
+  const segments = relativePath.replaceAll("\\", "/").split("/").filter(Boolean).slice(0, 12);
+  const { nodeIds, whole } = await mountFolderChain(ctx, mount.accountId, { _id: mount._id, rootOrgNodeId: mount.rootOrgNodeId }, segments);
+  const node = whole ? await ctx.db.get(nodeIds[nodeIds.length - 1]!) : null;
+  return node?.kind === "folder" && node.deletedAt === undefined ? node : null;
+}
+
+/**
  * Where files from this account's computers stand in the Library. An empty
  * path asks for the synced folder itself. A file still arriving has no answer
  * yet, so it reads as null.
@@ -366,11 +495,50 @@ export const syncedNodes = query({
         const root = !mount.selectedFile && mount.rootOrgNodeId ? await ctx.db.get(mount.rootOrgNodeId) : null;
         return root && root.deletedAt === undefined ? { grantId, relativePath, nodeId: root._id, name: root.name } : null;
       }
-      const replica = await ctx.db.query("workReplicas")
-        .withIndex("by_device_mount_path", (q) => q.eq("deviceId", mount.deviceId).eq("mountId", mount._id).eq("relativePath", relativePath))
-        .first();
-      const node = replica ? await findPrimaryNode(ctx, actor.accountId, "work", String(replica.workId)) : null;
-      return node && node.deletedAt === undefined ? { grantId, relativePath, nodeId: node._id, name: node.name } : null;
+      const node = (await placedFile(ctx, mount, relativePath)) ?? (await placedFolder(ctx, mount, relativePath));
+      return node
+        ? { grantId, relativePath, nodeId: node._id, name: node.name, kind: node.kind, ...(node.kind === "work" && node.sourceId ? { workId: node.sourceId } : {}) }
+        : null;
+    }));
+  },
+});
+
+/**
+ * What Bridge is moving right now, as it stands in the Library: the row a file
+ * already has, or the folders a file still arriving will be filed under. Files
+ * in one folder share its lookups.
+ */
+export const movingFiles = query({
+  args: { items: v.array(v.object({ grantId: v.string(), relativePath: v.string() })) },
+  handler: async (ctx, args) => {
+    const actor = await getOptionalAuthenticatedActor(ctx);
+    if (!actor) return [];
+    const mounts = await ctx.db.query("bridgeMounts")
+      .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active"))
+      .take(100);
+    const byGrant = new Map(mounts.map((mount) => [mount.grantId, mount]));
+    const places = new Map<string, Promise<Id<"orgNodes">[]>>();
+    const placesOf = (mount: Doc<"bridgeMounts">, dir: string) => {
+      const key = `${mount._id}:${dir}`;
+      const known = places.get(key);
+      if (known) return known;
+      const found = (async () => {
+        if (mount.selectedFile || !mount.rootOrgNodeId) return [];
+        const root = await ctx.db.get(mount.rootOrgNodeId);
+        if (!root || root.deletedAt !== undefined) return [];
+        const parts = dir.split("/").filter(Boolean).slice(0, 12);
+        return (await mountFolderChain(ctx, actor.accountId, { _id: mount._id, rootOrgNodeId: root._id }, parts)).nodeIds;
+      })();
+      places.set(key, found);
+      return found;
+    };
+    return Promise.all(args.items.slice(0, 24).map(async ({ grantId, relativePath }) => {
+      const mount = byGrant.get(grantId);
+      if (!mount || !relativePath) return null;
+      const node = await placedFile(ctx, mount, relativePath);
+      if (node) return { nodeId: node._id, placeIds: [] };
+      const parts = relativePath.replaceAll("\\", "/").split("/");
+      return { nodeId: null, placeIds: await placesOf(mount, parts.slice(0, -1).join("/")) };
     }));
   },
 });
@@ -504,19 +672,8 @@ async function trashDeviceFiles(ctx: MutationCtx, accountId: Id<"accounts">, dev
     if (!mount.selectedFile && mount.rootOrgNodeId) {
       const rootOrgNodeId = mount.rootOrgNodeId;
       // A folder shared with another computer (the same OneDrive folder) stays for that one.
-      const shared = mount.rootKey
-        ? (await Promise.all(
-            (await ctx.db.query("bridgeDevices").withIndex("by_account_state", (q) => q.eq("accountId", accountId).eq("state", "active")).take(20))
-              .filter((other) => other._id !== deviceId)
-              .map((other) => ctx.db.query("bridgeMounts").withIndex("by_device_root_key", (q) => q.eq("deviceId", other._id).eq("rootKey", mount.rootKey)).unique()),
-          )).some((twin) => twin && twin.state !== "revoked" && twin.rootOrgNodeId === rootOrgNodeId)
-        : false;
-      // Or the same folder linked by hand from another computer.
-      const linked = [
-        ...(mount.linkedToMountId ? [await ctx.db.get(mount.linkedToMountId)] : []),
-        ...(await ctx.db.query("bridgeMounts").withIndex("by_linked_to", (q) => q.eq("linkedToMountId", mount._id)).take(10)),
-      ].some((twin) => twin && twin.deviceId !== deviceId && twin.state !== "revoked" && twin.rootOrgNodeId === rootOrgNodeId);
-      if (shared || linked) continue;
+      const shared = (await twinMounts(ctx, accountId, mount)).some((twin) => twin.rootOrgNodeId === rootOrgNodeId);
+      if (shared) continue;
       const root = await ctx.db.get(rootOrgNodeId);
       if (root && root.accountId === accountId) await trashNode(ctx, root);
       continue;

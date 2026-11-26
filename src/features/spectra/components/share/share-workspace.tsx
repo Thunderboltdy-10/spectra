@@ -78,7 +78,7 @@ export function ShareWorkspaceWorks({
             Invite the whole class
             <span className="share-quiet">{`Everyone in this ManageBac class, ${level === "modify" ? "able to edit" : "view only"}. It shows inside their own class.`}</span>
           </span>
-          <Button variant="secondary" size="sm" disabled={inviting} onClick={() => void invite()}>
+          <Button variant="secondary" size="sm" disabled={inviting} onClick={() => invite()}>
             {inviting ? "Inviting…" : "Invite the class"}
           </Button>
         </div>

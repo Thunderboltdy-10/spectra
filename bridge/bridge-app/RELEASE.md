@@ -84,3 +84,11 @@ keychain credential persistence, filesystem permission prompts, provider
 hydration/offline behavior, APFS identity continuity, and native-writer
 stability. Ad-hoc signing does not confer Apple publisher verification or
 notarization. None of those Mac runtime claims can be established on Windows.
+
+## The development app
+
+`npm run local:desktop -- --instance <n>` builds and starts **Spectra Dev** for that local stack: another program, with
+its own name, colours, port (47625), data (`.spectra-local/instances/<n>/bridge`), keys and Start menu entry, so it runs
+next to an installed Spectra and neither sees the other's files. It is the `dev-app` feature
+(`bridge-core/src/edition.rs`); no release step turns it on, and `bridge-core/build.rs` refuses to build it for anything
+but a Convex and web app on this computer.

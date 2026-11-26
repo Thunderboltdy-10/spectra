@@ -70,6 +70,9 @@ export function DuePicker({
     setOpen(false);
   };
   const spanning = spans && fromOpen;
+  // A time alone means today, so Set is never a button that does nothing.
+  const today = taskInputs(now, timeZone).date;
+  const ready = Boolean(date || time || (spanning && from));
 
   return (
     <Popover
@@ -110,13 +113,13 @@ export function DuePicker({
           data-span={spanning || undefined}
           onSubmit={(event) => {
             event.preventDefault();
-            if (date) choose(date, time || null, spanning ? from || null : null);
+            if (ready) choose(date || today, time || null, spanning ? from || null : null);
           }}
         >
           <DayField label="Day" value={date} onChange={setDate} />
           {spanning ? <TimeField label="From" placeholder="Start" value={from} onChange={setFrom} /> : null}
           <TimeField label={spanning ? "To" : "Time"} placeholder={spanning ? "End" : "Any time"} value={time} onChange={setTime} />
-          <button type="submit" className="due-picker-set" disabled={!date}>
+          <button type="submit" className="due-picker-set" disabled={!ready}>
             Set
           </button>
           <p className="due-picker-hint">

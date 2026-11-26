@@ -6,7 +6,7 @@
 //! Every call here is blocking: OneNote answers on its own COM thread. The
 //! app runs them on a blocking task and serialises them with one lock.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,8 +21,6 @@ use super::{OneNoteApi, OneNoteError, PageInfo, Scope};
 /// The native format of a family (`shared/native-formats.ts`).
 pub const FAMILY_FORMAT: &str = "onepage";
 pub const FAMILY_MEDIA_TYPE: &str = "application/vnd.spectra.onenote-family+zip";
-/// Families exported without anyone asking: the most recently changed ones.
-pub const RECENT_FAMILIES: usize = 30;
 
 /// A notebook this computer syncs. The id and path never leave the computer:
 /// Spectra knows the grant by its id, label and root key only.
@@ -34,6 +32,40 @@ pub struct OneNoteGrant {
     pub notebook_id: String,
     pub notebook_path: String,
     pub root_key: String,
+    /// The part of the notebook that syncs; all of it when nothing was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<OneNoteChoice>,
+}
+
+/// Part of a notebook: whole sections, whose new pages come along, and single
+/// pages with their subpages (by `resource_id`). Ids never leave the computer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OneNoteChoice {
+    #[serde(default)]
+    pub sections: BTreeSet<String>,
+    #[serde(default)]
+    pub pages: BTreeSet<String>,
+}
+
+impl OneNoteChoice {
+    pub fn is_empty(&self) -> bool {
+        self.sections.is_empty() && self.pages.is_empty()
+    }
+
+    fn includes(&self, section_id: &str, resource_id: &str) -> bool {
+        self.sections.contains(section_id) || self.pages.contains(resource_id)
+    }
+
+    /// "2 sections and 3 pages".
+    pub fn words(&self) -> String {
+        let count = |many: usize, one: &str| format!("{many} {one}{}", if many == 1 { "" } else { "s" });
+        match (self.sections.len(), self.pages.len()) {
+            (sections, 0) => count(sections, "section"),
+            (0, pages) => count(pages, "page"),
+            (sections, pages) => format!("{} and {}", count(sections, "section"), count(pages, "page")),
+        }
+    }
 }
 
 /// 64 hex characters naming the notebook, stable across computers that open
@@ -89,9 +121,22 @@ pub struct NotebookScan {
     /// Sections whose pages could not be listed (locked, or not downloaded):
     /// their families are not reported missing.
     pub unreadable_sections: Vec<String>,
+    /// Families in the notebook that were not chosen to sync.
+    pub left_out: HashSet<String>,
 }
 
 impl NotebookScan {
+    /// Keeps what was chosen. What is left out is still in OneNote, so it is
+    /// never mistaken for a page that was deleted there.
+    pub fn choose(&mut self, choice: Option<&OneNoteChoice>) {
+        let Some(choice) = choice else { return };
+        let (kept, left) = std::mem::take(&mut self.families)
+            .into_iter()
+            .partition::<Vec<_>, _>(|family| choice.includes(&family.section_id, &family.resource_id));
+        self.families = kept;
+        self.left_out.extend(left.into_iter().map(|family| family.resource_id));
+    }
+
     /// Changes whenever anything a family package depends on changes anywhere
     /// in the notebook. Equal tokens mean there is nothing to look at.
     pub fn token(&self) -> String {
@@ -110,14 +155,6 @@ impl NotebookScan {
 
     pub fn family(&self, resource_id: &str) -> Option<&ScannedFamily> {
         self.families.iter().find(|family| family.resource_id == resource_id)
-    }
-
-    /// The families worth exporting unasked: the most recently changed.
-    pub fn recent(&self, count: usize) -> Vec<&ScannedFamily> {
-        let mut families: Vec<&ScannedFamily> = self.families.iter().collect();
-        families.sort_by(|left, right| right.latest.cmp(&left.latest).then_with(|| left.resource_id.cmp(&right.resource_id)));
-        families.truncate(count);
-        families
     }
 }
 
@@ -441,6 +478,62 @@ pub fn open_notebooks(api: &dyn OneNoteApi) -> Result<Vec<(OpenNotebook, String)
         .collect())
 }
 
+/// What a notebook holds, for choosing which part of it syncs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotebookSection {
+    pub id: String,
+    pub name: String,
+    pub groups: Vec<String>,
+    /// Password-protected, or not downloaded by OneNote yet.
+    pub readable: bool,
+    pub pages: Vec<NotebookPage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotebookPage {
+    /// The family's resource id: the page with its subpages, one whiteboard in Spectra.
+    pub id: String,
+    pub title: String,
+    pub subpages: usize,
+    /// When any of them last changed (ISO), empty when OneNote doesn't say.
+    pub changed: String,
+}
+
+pub fn notebook_sections(api: &dyn OneNoteApi, notebook_id: &str, root_key: &str) -> Result<Vec<NotebookSection>, OneNoteError> {
+    let xml = api.hierarchy(notebook_id, Scope::Pages)?;
+    let hierarchy = Hierarchy::parse(&xml).map_err(|error| OneNoteError::Unavailable(error.0))?;
+    Ok(sections_from(&hierarchy, root_key))
+}
+
+pub fn sections_from(hierarchy: &Hierarchy, root_key: &str) -> Vec<NotebookSection> {
+    hierarchy
+        .sections
+        .iter()
+        .enumerate()
+        .map(|(index, section)| {
+            let readable = !(section.locked || (!section.all_pages_available && section.pages.is_empty()));
+            let families = if readable { hierarchy.families(index) } else { Vec::new() };
+            NotebookSection {
+                id: section.id.clone(),
+                name: section.name.clone(),
+                groups: section.groups.clone(),
+                readable,
+                pages: families
+                    .into_iter()
+                    .map(|family| NotebookPage {
+                        id: resource_id(root_key, &family.root().id),
+                        title: page_title(family.root()),
+                        subpages: family.pages.len() - 1,
+                        changed: family.pages.iter().map(|page| page.last_modified.clone()).max().unwrap_or_default(),
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
 /// A link Spectra may ask OneNote to open: a cloud notebook or a `onenote:` link.
 pub fn allowed_notebook_link(link: &str) -> bool {
     let link = link.trim();
@@ -506,10 +599,38 @@ mod tests {
         assert_eq!(scan.families[0].resource_id, resource_id(&key, "{P1}"));
         assert!(scan.families[0].resource_id.starts_with("lr_") && scan.families[0].resource_id.len() == 35);
         assert_eq!(scan.unreadable_sections, vec!["{S2}".to_string()]);
-        assert_eq!(scan.recent(1)[0].relative_path, "Algebra/Quadratics.onepage");
         let token = scan.token();
         fake.state.lock().unwrap().hierarchy = hierarchy(true);
         assert_eq!(scan_notebook(&fake, "{NB}", &key).unwrap().token(), token, "viewing a page changes nothing");
+    }
+
+    #[test]
+    fn syncs_only_the_chosen_sections_and_pages() {
+        let parsed = Hierarchy::parse(&hierarchy(false)).unwrap();
+        let sections = sections_from(&parsed, "root");
+        let everything = scan_from(&parsed, "root");
+        let listed: usize = sections.iter().map(|section| section.pages.len()).sum();
+        assert_eq!(listed, everything.families.len());
+        let mut whole = everything.clone();
+        whole.choose(None);
+        assert_eq!(whole, everything);
+
+        let first = sections.iter().find(|section| !section.pages.is_empty()).unwrap();
+        let mut by_section = everything.clone();
+        by_section.choose(Some(&OneNoteChoice { sections: [first.id.clone()].into(), pages: Default::default() }));
+        assert_eq!(by_section.families.len(), first.pages.len());
+        assert_eq!(by_section.left_out.len(), listed - first.pages.len());
+
+        let page = &first.pages[0];
+        let mut by_page = everything.clone();
+        by_page.choose(Some(&OneNoteChoice { sections: Default::default(), pages: [page.id.clone()].into() }));
+        assert_eq!(by_page.families.iter().map(|family| family.resource_id.as_str()).collect::<Vec<_>>(), vec![page.id.as_str()]);
+        assert_eq!(by_page.left_out.len(), listed - 1);
+
+        // A notebook chosen whole by an older Bridge is still whole.
+        let old: OneNoteGrant = serde_json::from_str(r#"{"id":"grant_1","label":"N","notebookId":"n","notebookPath":"p","rootKey":"k"}"#).unwrap();
+        assert!(old.choice.is_none());
+        assert_eq!(OneNoteChoice { sections: ["a".into(), "b".into()].into(), pages: ["c".into()].into() }.words(), "2 sections and 1 page");
     }
 
     #[test]

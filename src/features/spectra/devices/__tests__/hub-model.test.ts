@@ -74,9 +74,9 @@ describe("hub queue", () => {
   });
 
   it("shows a few waiting files as their own rows and many as one", () => {
-    const few = buildQueue(input({ files: [1, 2].map((n) => ({ grantId: "grant_a", workId: `w${n}`, path: `F${n}.docx`, direction: "toComputer" as const })) }));
+    const few = buildQueue(input({ files: [1, 2].map((n) => ({ grantId: "grant_a", workId: `w${n}`, path: `F${n}.docx`, direction: "toComputer" as const, stage: "moving" as const, at: NOW - 1_000 })) }));
     expect(few.now.map((item) => item.title)).toEqual(["F1.docx", "F2.docx"]);
-    const many = buildQueue(input({ files: [1, 2, 3, 4, 5].map((n) => ({ grantId: "grant_a", workId: `w${n}`, path: `F${n}.docx`, direction: "toSpectra" as const })) }));
+    const many = buildQueue(input({ files: [1, 2, 3, 4, 5].map((n) => ({ grantId: "grant_a", workId: `w${n}`, path: `F${n}.docx`, direction: "toSpectra" as const, stage: "moving" as const, at: NOW - 1_000 })) }));
     expect(many.now).toHaveLength(1);
     expect(many.now[0]).toMatchObject({ title: "5 files in Biology", count: 5, way: "up" });
   });
@@ -88,6 +88,37 @@ describe("hub queue", () => {
     expect(buildQueue(input({ files: [file], status: paused })).next.find((item) => item.title === "Essay.docx")?.reason).toBe("Paused");
     const open = status({ officeFiles: [{ name: "Essay.docx" }] } as Partial<BridgeStatus>);
     expect(buildQueue(input({ files: [file], status: open })).next[0]?.reason).toBe("Open in Word");
+  });
+
+  it("calls a file moving only while it is: what stopped or waits goes up next, with why", () => {
+    const file = { grantId: "grant_a", workId: "w1", path: "Essay.docx", direction: "toComputer" as const };
+    const read = (extra: object, s?: BridgeStatus) => {
+      const queue = buildQueue(input({ files: [{ ...file, ...extra }], status: s }));
+      return queue.now[0] ? `now: ${queue.now[0].reason}` : queue.next[0] ? `next: ${queue.next[0].reason}` : "nothing";
+    };
+    expect(read({ stage: "moving", at: NOW - 5_000 })).toBe("now: Saving to this computer");
+    expect(read({ stage: "moving", at: NOW - 10 * 60_000 })).toBe("next: Trying again soon");
+    expect(read({ stage: "waiting", why: "office-locked", at: NOW })).toBe("next: Open in Word");
+    expect(read({ stage: "waiting", why: "settling", at: NOW })).toBe("next: In a few seconds");
+    expect(read({ stage: "waiting", why: "save-failed", at: NOW, retryAt: NOW + 10 * 60_000 })).toMatch(/^next: Trying again at /);
+    // A server from before it said where a file stands never has it moving for days.
+    expect(read({})).toBe("next: On its way");
+    // Spectra has the file's newest bytes: nothing waits.
+    expect(read({ direction: "toSpectra", stage: "opened" })).toBe("nothing");
+    // The computer's own word wins.
+    const job = { id: "move-1", grantId: "grant_a", folder: "Biology", path: "Essay.docx", direction: "fromSpectra" as const, phase: "running" as const };
+    const working = status({ activity: [job] } as Partial<BridgeStatus>);
+    expect(read({ stage: "waiting", why: "queued", at: NOW - 60 * 60_000 }, working)).toBe("now: Saving to this computer");
+    expect(buildQueue(input({ files: [{ ...file, stage: "moving", at: NOW }], status: working })).now).toHaveLength(1);
+  });
+
+  it("reads what a newer Bridge says it sent, moved, or could not send", () => {
+    expect(readLogEntry(log({ kind: "toSpectra", detail: "Sent 40 files to Spectra" }))).toEqual({ way: "up", title: "Biology", words: "40 files sent" });
+    expect(readLogEntry(log({ kind: "toSpectra", path: "New/Cells.docx", detail: "Moved from Old/Cells.docx" }))).toEqual({ way: "move", title: "Cells.docx", words: "Moved" });
+    expect(readLogEntry(log({ kind: "error", path: "Film.mov", detail: "Couldn't send Film.mov: too large" }))).toEqual({ way: "stuck", title: "Film.mov", words: "Couldn't send" });
+    const waits = log({ path: "Cells.docx", detail: "Cells.docx is new and waits for your answer" });
+    expect(readLogEntry(waits)).toEqual({ way: "new", title: "Cells.docx", words: "Waits for your answer" });
+    expect(isRoutineCheck(waits)).toBe(false);
   });
 
   it("puts a file edited in both places in Needs you, with one way to fix it", () => {
@@ -103,8 +134,10 @@ describe("hub sentence", () => {
   it("leads with what needs a person, then what moves, then all clear", () => {
     const calm = input();
     expect(hubSummary({ model: calm.model, queue: buildQueue(calm), online: true, connecting: false, timeAgo })).toEqual({ tone: "ok", sentence: "Everything's up to date. Last synced a minute ago." });
-    const busy = input({ files: [{ grantId: "grant_a", workId: "w1", path: "Essay.docx", direction: "toSpectra" }] });
+    const busy = input({ files: [{ grantId: "grant_a", workId: "w1", path: "Essay.docx", direction: "toSpectra", stage: "moving", at: NOW }] });
     expect(hubSummary({ model: busy.model, queue: buildQueue(busy), online: true, connecting: false, timeAgo }).sentence).toBe("Syncing Essay.docx.");
+    const waits = input({ files: [{ grantId: "grant_a", workId: "w1", path: "Essay.docx", direction: "toComputer", stage: "waiting", why: "office-locked", at: NOW }] });
+    expect(hubSummary({ model: waits.model, queue: buildQueue(waits), online: true, connecting: false, timeAgo })).toEqual({ tone: "ok", sentence: "Essay.docx waits: open in Word." });
     const stuck = input({ files: [{ grantId: "grant_a", workId: "w1", path: "Essay.docx", direction: "conflict" }] });
     expect(hubSummary({ model: stuck.model, queue: buildQueue(stuck), online: true, connecting: false, timeAgo })).toEqual({ tone: "attention", sentence: "One thing needs you." });
   });

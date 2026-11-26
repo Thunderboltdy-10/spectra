@@ -1,0 +1,79 @@
+"use client";
+
+import { createContext, useCallback, useContext, useMemo, useState } from "react";
+import { workTypeFilters } from "./node-identity";
+
+/*
+ * The kinds of work a reader has put out of sight in the Library, such as
+ * tasks, kept on this device (LIBRARY.md, "Views"). Everything that reads the
+ * tree inside the Library leaves them out; places always stay. Outside the
+ * Library nothing is hidden.
+ */
+
+const KEY = "spectra.library.hidden-types";
+export const TASK_TYPE = "planner_task";
+
+type Choice = readonly [hidden: readonly string[], change: (next: readonly string[]) => void];
+
+const HiddenTypesContext = createContext<Choice>([[], () => undefined]);
+export const HiddenTypesProvider = HiddenTypesContext.Provider;
+
+/** The choice itself, for the surface that offers it. */
+export const useHiddenTypesSetting = () => useContext(HiddenTypesContext);
+
+/** The hidden types, as a query argument: left out when nothing is. */
+export function useHiddenTypes(): string[] | undefined {
+  const [hidden] = useContext(HiddenTypesContext);
+  return useMemo(() => (hidden.length ? [...hidden] : undefined), [hidden]);
+}
+
+export function useTypeHidden(type: string) {
+  return useContext(HiddenTypesContext)[0].includes(type);
+}
+
+const KNOWN = new Set<string>(workTypeFilters.map((type) => type.key));
+
+function read(): readonly string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(KEY) ?? "[]");
+    return Array.isArray(stored) ? stored.filter((type): type is string => KNOWN.has(type as string)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function useHiddenTypesChoice(): Choice {
+  const [hidden, setHidden] = useState(read);
+  const change = useCallback((next: readonly string[]) => {
+    // Everything hidden would be an empty Library with no way to see why.
+    const kept = next.length >= KNOWN.size ? [] : [...next].sort();
+    setHidden(kept);
+    try {
+      window.localStorage.setItem(KEY, JSON.stringify(kept));
+    } catch {
+      // A preference is a convenience; without storage it lasts this visit.
+    }
+  }, []);
+  return useMemo(() => [hidden, change] as const, [hidden, change]);
+}
+
+/** The one type left in sight, when only one is. */
+export function onlyType(hidden: readonly string[]): string | null {
+  if (hidden.length !== KNOWN.size - 1) return null;
+  return workTypeFilters.find((type) => !hidden.includes(type.key))?.key ?? null;
+}
+
+/** What is out of sight, in a few words. */
+export function hiddenTypesLabel(hidden: readonly string[]): string {
+  if (!hidden.length) return "Everything";
+  const label = (key: string) => workTypeFilters.find((type) => type.key === key)?.label ?? key;
+  const plural = (name: string) => (name.endsWith("s") || name === "Code" ? name : name === "Quiz" ? "Quizzes" : `${name}s`);
+  const only = onlyType(hidden);
+  if (only) return `${plural(label(only))} only`;
+  const shown = workTypeFilters.filter((type) => !hidden.includes(type.key));
+  if (hidden.length === 1) return `${plural(label(hidden[0]!))} hidden`;
+  if (shown.length <= 2) return `${shown.map((type) => plural(type.label)).join(" and ")} only`;
+  if (hidden.length === 2) return `${hidden.map((key) => plural(label(key))).join(" and ")} hidden`;
+  return `${hidden.length} types hidden`;
+}

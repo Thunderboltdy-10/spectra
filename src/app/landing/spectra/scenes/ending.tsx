@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Icon } from "@/components/icons";
-import { SpectraMark } from "@/components/spectra-mark";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 import { useNear } from "../../kit/build";
 import { Written } from "../../kit/written";
 import { dimAll, shine } from "../light/light";
@@ -138,8 +138,8 @@ export function Ending() {
       </div>
 
       <footer className="sp-footer">
-        <span className="sp-footer-brand">
-          <SpectraMark size={18} />
+        <span className="sp-footer-brand" data-prism-host>
+          <PrismLoader size={18} optics="dormant" interactive />
           Spectra
         </span>
         <nav aria-label="Legal">

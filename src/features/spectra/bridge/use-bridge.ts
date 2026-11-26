@@ -71,6 +71,8 @@ export function resetBridgeProbeForTests() {
 
 /** The shortest gap between two checks made because the page came back into view. */
 const FOCUS_RECHECK_MS = 3_000;
+/** How often to look while Bridge is moving files (a local probe, nothing leaves the computer). */
+const BUSY_INTERVAL_MS = 3_000;
 
 export function useBridgeHealth() {
   const [health, setHealth] = useState<BridgeHealth | null>(null);
@@ -98,6 +100,7 @@ export function useBridgeHealth() {
     let disposed = false;
     let misses = 0;
     let wasRunning = false;
+    let busy = false;
     let timer: number | null = null;
     let nextDueAt = 0;
     let lastCheckAt = 0;
@@ -115,7 +118,8 @@ export function useBridgeHealth() {
       // A device that never connected Bridge is not polled at all; the
       // storage listener below wakes it when Bridge is connected in any tab.
       if (disposed || !bridgeDiscoveryEnabled()) return;
-      const delay = bridgeDiscoveryDelay(misses);
+      // While something moves, what the pages show keeps up with it.
+      const delay = misses === 0 && busy ? BUSY_INTERVAL_MS : bridgeDiscoveryDelay(misses);
       nextDueAt = Date.now() + delay;
       timer = window.setTimeout(() => {
         if (document.visibilityState === "visible") void check(false);
@@ -132,6 +136,7 @@ export function useBridgeHealth() {
       if (next.discovery.kind === "not-set-up") misses = 0;
       // Bridge is busy, not gone: one slow answer doesn't disconnect anything.
       const running = next.discovery.kind === "running";
+      busy = Boolean(next.status?.activity?.some((item) => item.phase === "running" && item.direction !== "scan"));
       const session = Boolean(loadBridgeSession());
       const slow = session && (running ? !next.status : wasRunning && misses <= 2);
       if (running) wasRunning = true;

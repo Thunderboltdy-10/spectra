@@ -32,13 +32,19 @@ import { isOneNoteFormat, lensRouteFor, NATIVE_FORMATS } from "../../../../share
 
 export type NativeMaterialization =
   | { state: "queueing"; artifactId: string }
-  | { state: "pending"; artifactId: string; hash: string; receipt?: NativeSaveReceipt };
+  | { state: "pending"; artifactId: string; hash: string; baseHash?: string; receipt?: NativeSaveReceipt };
 
 type NativeMaterializationRetry = {
   artifactId: string;
   contentKey: string;
   attempt: number;
+  /** What the file can't take as it is: tried again slowly, a few times. */
+  slow?: boolean;
 };
+
+const SLOW_RETRIES_MS = [20_000, 90_000, 5 * 60_000];
+const QUICK_RETRIES = 8;
+const RECONCILE_RETRIES = 5;
 
 export type NativeConflict = {
   regionIds: string[];
@@ -65,6 +71,7 @@ type NativeLive = {
     value: { content: unknown } | null;
   };
   unsynchronizedChanges: number;
+  transport?: { refreshRoom?(): void } | null;
 };
 
 function isRetryableMaterializationError(error: unknown) {
@@ -113,7 +120,6 @@ export function useArtifactNativeSync({
   reconcilingRemoteRef,
   currentSnapshotRef,
   live,
-  initialLiveValue,
   replicas,
   recentOperations,
   bridgeAvailable,
@@ -133,7 +139,6 @@ export function useArtifactNativeSync({
   reconcilingRemoteRef: MutableRefObject<boolean>;
   currentSnapshotRef: MutableRefObject<EditorSnapshot>;
   live: NativeLive;
-  initialLiveValue: ArtifactLiveValue;
   replicas: readonly ReplicaRow[] | undefined;
   recentOperations?: readonly RecentNativeOperation[];
   bridgeAvailable?: boolean;
@@ -153,6 +158,10 @@ export function useArtifactNativeSync({
     useState<NativeMaterialization>();
   const [nativeMaterializationRetry, setNativeMaterializationRetry] =
     useState<NativeMaterializationRetry>();
+  /** Changes the file can't hold: they stay in Spectra while the rest is written. */
+  const [nativeUnwritten, setNativeUnwritten] = useState<{ artifactId: string; count: number }>();
+  const [reconcileRetry, setReconcileRetry] = useState(0);
+  const reconcileFailuresRef = useRef(0);
   const [nativeAttribution, setNativeAttribution] = useState<string>();
   const [nativeLensProjection, setNativeLensProjection] = useState<unknown>();
   const [nativeProjectionReady, setNativeProjectionReady] = useState(false);
@@ -160,7 +169,6 @@ export function useArtifactNativeSync({
     null,
   );
   const nativeReconciliationRevisionRef = useRef<string | undefined>(undefined);
-  const nativeProjectionArtifactRef = useRef<string | undefined>(undefined);
   const nativeLensRefreshRef = useRef<string | undefined>(undefined);
   const nativeLocalRevisionRef = useRef<string | undefined>(undefined);
   const pendingNativeProjectionRef = useRef<unknown>(undefined);
@@ -193,6 +201,7 @@ export function useArtifactNativeSync({
     };
   }, [artifactId, nativeFormat, bridgeAvailable, requestNativeExport]);
   const nativeMaterializationRetryAttemptsRef = useRef(new Map<string, number>());
+  const localHashRef = useRef<string | undefined>(undefined);
   const activeArtifactIdRef = useRef(artifactId);
   activeArtifactIdRef.current = artifactId;
   const currentNativeMaterialization =
@@ -209,6 +218,7 @@ export function useArtifactNativeSync({
     setNativeMaterializationRetry(undefined);
     setNativeConflict(null);
     nativeMaterializationRetryAttemptsRef.current.clear();
+    reconcileFailuresRef.current = 0;
   }, [artifactId]);
 
   useEffect(() => {
@@ -218,6 +228,8 @@ export function useArtifactNativeSync({
     bridgeWasAvailableRef.current = bridgeAvailable !== false;
   }, [bridgeAvailable]);
 
+  const refreshRoomRef = useRef<(() => void) | undefined>(undefined);
+  refreshRoomRef.current = () => live.transport?.refreshRoom?.();
   const applyExternalProjection = useCallback(
     async (
       projection: unknown,
@@ -302,11 +314,11 @@ export function useArtifactNativeSync({
             // any local pending branch; replaying this response as a new full
             // projection would manufacture a second, potentially stale edit.
             nativeProjectionOverrideRef.current = undefined;
-            nativeProjectionArtifactRef.current = artifactId;
             pendingNativeProjectionRef.current = undefined;
             setNativeLensProjection(undefined);
             setNativeProjectionReady(false);
             setNativeAttribution(result.attribution ?? `Edited in ${nativeOfficeApplication}`);
+            refreshRoomRef.current?.();
             return;
           }
           const projection = result?.content ?? result?.projection;
@@ -353,37 +365,6 @@ export function useArtifactNativeSync({
     nativeFormat,
   ]);
 
-  useEffect(() => {
-    if (
-      !nativeWordDocument ||
-      !live.modelSnapshot.initialized ||
-      live.modelSnapshot.validity !== "valid" ||
-      !live.modelSnapshot.value ||
-      dirty ||
-      userHasEditedRef.current ||
-      live.unsynchronizedChanges > 0
-    )
-      return;
-    if (nativeProjectionArtifactRef.current === artifactId) return;
-    nativeProjectionArtifactRef.current = artifactId;
-    const refreshedContent = initialLiveValue.content;
-    if (canonicalJsonEqual(live.modelSnapshot.value.content, refreshedContent))
-      return;
-    void live
-      .synchronize({ ...initialLiveValue, content: refreshedContent })
-      .catch(() => {
-        nativeProjectionArtifactRef.current = undefined;
-      });
-  }, [
-    artifactId,
-    dirty,
-    initialLiveValue,
-    live,
-    nativeWordDocument,
-    nativeFormat,
-    userHasEditedRef,
-  ]);
-
   const queueNativeMaterialization = useCallback(
     async (snapshot: { content?: unknown }) => {
       if (!nativeOfficeDocument) return;
@@ -408,6 +389,7 @@ export function useArtifactNativeSync({
           state?: string;
           receipt?: NativeSaveReceipt;
           conflict?: NativeConflict;
+          unwritten?: unknown[];
         } | null;
         if (!response.ok) {
           const error = new Error(
@@ -423,6 +405,8 @@ export function useArtifactNativeSync({
           });
           throw error;
         }
+        if (activeArtifactIdRef.current === artifactId)
+          setNativeUnwritten({ artifactId, count: result?.unwritten?.length ?? 0 });
         // cloud_saved / deferred_native: Spectra kept the edit; there is no
         // local Bridge replica (or no retained native payload URL yet). Do not
         // toast NATIVE_PAYLOAD_UNAVAILABLE as a false Word/Office writeback.
@@ -471,6 +455,7 @@ export function useArtifactNativeSync({
           state: "pending",
           artifactId,
           hash: result.hash,
+          baseHash: localHashRef.current,
           receipt: result.receipt,
         });
       } catch (error) {
@@ -482,13 +467,12 @@ export function useArtifactNativeSync({
               ? error.message
               : `This edit could not be written safely to the ${nativeOfficeApplication} file.`,
           );
-          if (isRetryableMaterializationError(error)) {
-            const attempt =
-              (nativeMaterializationRetryAttemptsRef.current.get(contentKey) ?? 0) + 1;
-            nativeMaterializationRetryAttemptsRef.current.set(contentKey, attempt);
-            if (attempt <= 8)
-              setNativeMaterializationRetry({ artifactId, contentKey, attempt });
-          }
+          const slow = !isRetryableMaterializationError(error);
+          const attempt =
+            (nativeMaterializationRetryAttemptsRef.current.get(contentKey) ?? 0) + 1;
+          nativeMaterializationRetryAttemptsRef.current.set(contentKey, attempt);
+          if (attempt <= (slow ? SLOW_RETRIES_MS.length : QUICK_RETRIES))
+            setNativeMaterializationRetry({ artifactId, contentKey, attempt, ...(slow ? { slow } : {}) });
         }
       } finally {
         nativeMaterializationInFlightRef.current.delete(artifactId);
@@ -677,12 +661,12 @@ export function useArtifactNativeSync({
         );
       if (result?.state === "applied" && result.durableNative) {
         nativeProjectionOverrideRef.current = undefined;
-        nativeProjectionArtifactRef.current = artifactId;
         pendingNativeProjectionRef.current = undefined;
         setNativeLensProjection(undefined);
         setNativeProjectionReady(false);
         setNativeAttribution(result.attribution ?? `Edited in ${nativeOfficeApplication}`);
         setNativeConflict(null);
+        refreshRoomRef.current?.();
       } else if (result?.state === "applied" && result.projection) {
         await applyExternalProjection(
           result.projection,
@@ -715,6 +699,7 @@ export function useArtifactNativeSync({
         );
       }
       setNativeWriteError(undefined);
+      reconcileFailuresRef.current = 0;
     },
     [
       applyExternalProjection,
@@ -724,6 +709,29 @@ export function useArtifactNativeSync({
       nativeFormat,
     ],
   );
+
+  /** Taking in a save failed: try again in a while, then leave it to the server. */
+  const reconcileFailed = useCallback(
+    (error: unknown) => {
+      setNativeWriteError(
+        error instanceof Error
+          ? error.message
+          : `The ${nativeOfficeApplication} edit could not be reconciled safely.`,
+      );
+      reconcileFailuresRef.current += 1;
+      if (reconcileFailuresRef.current <= RECONCILE_RETRIES) setReconcileRetry(reconcileFailuresRef.current);
+    },
+    [nativeOfficeApplication],
+  );
+  useEffect(() => {
+    if (!reconcileRetry) return;
+    const timer = window.setTimeout(() => {
+      setReconcileRetry(0);
+      nativeReconciliationRevisionRef.current = undefined;
+      void reconcileNativeRevision().catch(reconcileFailed);
+    }, syncRetryDelayMs(reconcileRetry + 1, `native-reconcile:${artifactId}`));
+    return () => window.clearTimeout(timer);
+  }, [artifactId, reconcileRetry, reconcileFailed, reconcileNativeRevision]);
 
   const nativeLocalReplica = nativeOfficeDocument
     ? replicas
@@ -735,6 +743,7 @@ export function useArtifactNativeSync({
           (left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0),
         )[0]
     : undefined;
+  localHashRef.current = nativeLocalReplica?.contentHash;
   const nativeCloudReplica = nativeOfficeDocument
     ? replicas?.find((replica) => replica.kind === "cloud")
     : undefined;
@@ -764,10 +773,12 @@ export function useArtifactNativeSync({
       lastFailedPromotionKeyRef.current = undefined;
       if (liveValue) void queueNativeMaterialization(liveValue);
     },
-    syncRetryDelayMs(
-      nativeMaterializationRetry.attempt,
-      `native-materialization:${artifactId}:${nativeMaterializationRetry.contentKey}`,
-    ));
+    nativeMaterializationRetry.slow
+      ? SLOW_RETRIES_MS[nativeMaterializationRetry.attempt - 1] ?? SLOW_RETRIES_MS.at(-1)!
+      : syncRetryDelayMs(
+          nativeMaterializationRetry.attempt,
+          `native-materialization:${artifactId}:${nativeMaterializationRetry.contentKey}`,
+        ));
     return () => window.clearTimeout(timer);
   }, [
     artifactId,
@@ -855,13 +866,7 @@ export function useArtifactNativeSync({
       return;
     nativeReconciliationRevisionRef.current = `current:${nativeLocalReplica.revision}`;
     const timer = window.setTimeout(() => {
-      void reconcileNativeRevision().catch((error: unknown) => {
-        setNativeWriteError(
-          error instanceof Error
-            ? error.message
-            : `The ${nativeOfficeApplication} edit could not be reconciled safely.`,
-        );
-      });
+      void reconcileNativeRevision().catch(reconcileFailed);
     }, 360);
     return () => window.clearTimeout(timer);
   }, [
@@ -869,10 +874,10 @@ export function useArtifactNativeSync({
     live.unsynchronizedChanges,
     nativeLocalReplica,
     currentNativeMaterialization,
-    nativeOfficeApplication,
     nativeOfficeDocument,
     nativeCloudReplica,
     reconcileNativeRevision,
+    reconcileFailed,
   ]);
 
   useEffect(() => {
@@ -944,13 +949,7 @@ export function useArtifactNativeSync({
     // and the next run must still send it.
     const timer = window.setTimeout(() => {
       nativeReconciliationRevisionRef.current = reconcilableLocalRevision;
-      void reconcileNativeRevision().catch((error: unknown) => {
-        setNativeWriteError(
-          error instanceof Error
-            ? error.message
-            : `The ${nativeOfficeApplication} edit could not be reconciled safely.`,
-        );
-      });
+      void reconcileNativeRevision().catch(reconcileFailed);
     }, 360);
     return () => window.clearTimeout(timer);
   }, [
@@ -959,13 +958,26 @@ export function useArtifactNativeSync({
     live.unsynchronizedChanges,
     nativeLocalReplica?.state,
     reconcileNativeRevision,
-    nativeOfficeApplication,
+    reconcileFailed,
     nativeOfficeDocument,
   ]);
 
+  /** Writes the file again now, whatever came of the last try. */
+  const retryNativeWrite = useCallback(() => {
+    nativeMaterializationRetryAttemptsRef.current.clear();
+    lastFailedPromotionKeyRef.current = undefined;
+    reconcileFailuresRef.current = 0;
+    setNativeWriteError(undefined);
+    const waiting = nativeLocalReplica?.state === "ahead" || nativeLocalReplica?.state === "diverged";
+    if (waiting) void reconcileNativeRevision().catch(reconcileFailed);
+    else void queueNativeMaterialization(currentSnapshotRef.current);
+  }, [currentSnapshotRef, nativeLocalReplica?.state, queueNativeMaterialization, reconcileFailed, reconcileNativeRevision]);
+
   return {
     nativeWriteError,
-    setNativeWriteError,
+    nativeWriteRetrying: Boolean(nativeMaterializationRetry || reconcileRetry),
+    nativeUnwritten: nativeUnwritten?.artifactId === artifactId ? nativeUnwritten.count : 0,
+    retryNativeWrite,
     nativeMaterialization: currentNativeMaterialization,
     nativeAttribution,
     setNativeAttribution,

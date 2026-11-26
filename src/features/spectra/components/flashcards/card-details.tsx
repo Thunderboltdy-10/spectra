@@ -1,9 +1,17 @@
 "use client";
 
+import { SuggestInput } from "@/components/ui/suggest-input";
 import { SelectField } from "@/components/ui/select";
 import { targetAttrs } from "../../collaboration/target-attributes";
 import { aiRegionAttr } from "../ai-region-path";
 import type { DeckCard } from "../artifact-content-model";
+
+/** The languages cards are most often written in; any other can be typed. */
+const LANGUAGES = [
+  "English", "Spanish", "French", "German", "Italian", "Portuguese", "Catalan", "Basque", "Galician", "Dutch", "Latin", "Ancient Greek",
+  "Arabic", "Chinese", "Danish", "Finnish", "Greek", "Hebrew", "Hindi", "Japanese", "Korean", "Norwegian", "Polish", "Romanian", "Russian",
+  "Swedish", "Turkish", "Ukrainian",
+].map((value) => ({ value }));
 
 /*
  * What most cards never need, folded under the sheet's "More options"
@@ -114,13 +122,14 @@ export function CardDetails({
       </div>
       <label className="sheet-option">
         <span>Language</span>
-        <input
+        <SuggestInput
           className="sheet-input"
+          options={LANGUAGES}
           value={card.language ?? ""}
           placeholder="English"
           aria-label="Language"
           readOnly={!canEdit}
-          onChange={(event) => onChange({ language: event.target.value })}
+          onChange={(language) => onChange({ language })}
           {...control("language")}
         />
       </label>

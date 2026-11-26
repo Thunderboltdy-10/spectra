@@ -1,4 +1,4 @@
-import { internal } from "./_generated/api";
+import { withEmbedShown } from "../shared/embed-sections";
 import { internalMutation, mutation, query } from "./functions";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -357,6 +357,7 @@ async function projection(
           artifactId: source._id,
           title: source.title,
           blueprintKey: source.blueprintKey,
+          ...(source.nativeFormat ? { nativeFormat: source.nativeFormat } : {}),
         },
       };
     }
@@ -475,6 +476,7 @@ async function projection(
         : source.summary,
       blueprintKey: source.blueprintKey,
       ...(source.storageHome ? { storageHome: source.storageHome } : {}),
+      ...(source.nativeFormat ? { nativeFormat: source.nativeFormat } : {}),
       tags: retainedAccess?.allowed
         ? Array.isArray(snapshotRecord.tags)
           ? snapshotRecord.tags.filter(
@@ -633,11 +635,6 @@ export const create = mutation({
           placementExpiresAt: now + 10 * 60_000,
           updatedAt: now,
         });
-        await (ctx.scheduler.runAfter as unknown as (delay: number, fn: unknown, args: unknown) => Promise<unknown>)(
-          10 * 60_000,
-          (internal as unknown as { artifactEmbeds: { expireProvisional: unknown } }).artifactEmbeds.expireProvisional,
-          { embedId: removed._id, placementOperationId: operationId },
-        );
         return { embedId: removed._id, idempotent: true };
       }
     }
@@ -657,7 +654,11 @@ export const create = mutation({
           embed.containerId === args.containerId.trim() &&
           embed.containerRegionId === region,
       );
-      if (same) return { embedId: same._id, idempotent: true };
+      if (same) {
+        if (args.displayPreferences !== undefined)
+          await ctx.db.patch(same._id, { displayPreferences: args.displayPreferences, updatedAt: now });
+        return { embedId: same._id, idempotent: true };
+      }
     }
     const embedId = await ctx.db.insert("artifactEmbeds", {
       containerType: args.containerType,
@@ -683,29 +684,18 @@ export const create = mutation({
       placementFingerprint,
       placementExpiresAt: operationId ? now + 10 * 60_000 : undefined,
     });
-    if (operationId) {
-      await (ctx.scheduler.runAfter as unknown as (delay: number, fn: unknown, args: unknown) => Promise<unknown>)(
-        10 * 60_000,
-        (internal as unknown as { artifactEmbeds: { expireProvisional: unknown } }).artifactEmbeds.expireProvisional,
-        { embedId, placementOperationId: operationId },
-      );
-    }
     return { embedId };
   },
 });
 
-/** Remove an editor intent that never became part of a committed version. */
+/**
+ * Once deleted a placement no saved version had confirmed within ten minutes.
+ * A page that was closed early, or saved by another route, still showed that
+ * embed, so it vanished. Kept only so calls already scheduled do nothing.
+ */
 export const expireProvisional = internalMutation({
   args: { embedId: v.id("artifactEmbeds"), placementOperationId: v.string() },
-  handler: async (ctx, args) => {
-    const embed = await ctx.db.get(args.embedId);
-    if (!embed || embed.placementOperationId !== args.placementOperationId || embed.placementState !== "provisional") return { expired: false };
-    if (embed.placementExpiresAt && embed.placementExpiresAt > Date.now()) return { expired: false };
-    const source = await ctx.db.get(embed.sourceArtifactId);
-    if (source?.status === "deleted" && embed.versionPolicy === "pinned" && embed.pinnedVersionId) return { expired: false };
-    await ctx.db.delete(embed._id);
-    return { expired: true };
-  },
+  handler: async () => ({ expired: false }),
 });
 
 /**
@@ -881,6 +871,11 @@ export const update = mutation({
     versionPolicy: v.optional(artifactEmbedVersionPolicyValidator),
     pinnedVersionId: v.optional(v.id("spectraArtifactVersions")),
     displayPreferences: v.optional(v.any()),
+    /** Which of the work's parts show, changed without touching the other preferences. */
+    shown: v.optional(v.object({
+      show: v.union(v.literal("one"), v.literal("all"), v.literal("section")),
+      sections: v.optional(v.array(v.string())),
+    })),
     contextPolicy: v.optional(artifactEmbedContextPolicyValidator),
   },
   handler: async (ctx, args) => {
@@ -925,8 +920,9 @@ export const update = mutation({
       interaction: nextInteraction,
       versionPolicy: nextVersionPolicy,
       pinnedVersionId: nextPinnedVersionId,
-      displayPreferences:
-        args.displayPreferences === undefined
+      displayPreferences: args.shown
+        ? withEmbedShown(args.displayPreferences ?? embed.displayPreferences, { show: args.shown.show, sections: args.shown.sections?.slice(0, 400) })
+        : args.displayPreferences === undefined
           ? embed.displayPreferences
           : args.displayPreferences,
       contextPolicy: args.contextPolicy ?? embed.contextPolicy,

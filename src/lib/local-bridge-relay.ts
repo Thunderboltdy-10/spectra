@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { convexQuery } from "./convex-server";
 import { getConvexUrl } from "./env";
-import { BRIDGE_HTTP_ORIGIN } from "../../shared/bridge-port";
+import { BRIDGE_FOLDER, BRIDGE_HTTP_ORIGIN } from "../../shared/bridge-port";
 
 /** A machine token alone never authorizes another student's local connection. */
 export class AccountMismatchError extends Error {
@@ -16,7 +16,7 @@ export async function localBridgeRelay(accountId?: string, timeoutMs = 2_500) {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const unavailable = () => new Error("DEVICE_STORE_UNAVAILABLE: Spectra for desktop cannot confirm this account's connection on this computer. Update it, or connect this computer again from Devices.");
-  const notRunning = () => new Error("DEVICE_STORE_UNAVAILABLE: Spectra for desktop isn't running on this computer. Open it from the Start menu.");
+  const notRunning = () => new Error("DEVICE_STORE_UNAVAILABLE: Spectra for desktop isn't running on this computer. Open it from the Start menu (or Applications on a Mac).");
   // A Bridge paired to someone else is running: say so, so the person reconnects it instead of restarting it.
   const otherAccount = () => new AccountMismatchError();
   try {
@@ -26,7 +26,7 @@ export async function localBridgeRelay(accountId?: string, timeoutMs = 2_500) {
         let token: string;
         let response: Response;
         try {
-          token = readFileSync(join(base, "Spectra", "agent-relay.token"), "utf8").trim();
+          token = readFileSync(join(base, BRIDGE_FOLDER, "agent-relay.token"), "utf8").trim();
           response = await fetch(`${BRIDGE_HTTP_ORIGIN}/v1/agent/identity`, {
             headers: { authorization: `Bearer ${token}` }, signal: controller.signal,
           });

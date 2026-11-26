@@ -87,10 +87,11 @@ Nothing new is ever sent to a Bridge that did not report it, so older Bridges ar
 
 01 D17 holds: families are discovered without a payload and exported when needed. Discovery
 reports a family with no hash, exactly as an Office file the server has not yet asked for. A
-family is exported when it is **loaded** (exported before, so it is live content), when it is
-among the 30 most recently modified families of the mount, or when someone opens it in Spectra
-(`exportRequestedAt` on its replica, set by the client and delivered through the Bridge's work
-signal).
+family is exported when someone opens it in Spectra (`exportRequestedAt` on its replica, set by
+the client and delivered through the Bridge's work signal), and again when it changes within 20
+minutes of a visit; an open board asks every two minutes. Otherwise its content stays on the
+computer, whatever the account's storage choice. The server holds older Bridges, which export
+the 30 most recent families, to the same rule (`contentWantedAt` in `bridgeSync.ts`).
 
 ## 6. Removed lines are deleted by name
 

@@ -1,10 +1,11 @@
 "use client";
 
+import { ReadingSkeleton } from "@/components/ui/page-skeletons";
 import { ArrowRight, LockKeyhole, ArrowLeft } from "@/components/icons/glyph-icons";
 import { Icon, type IconName } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
-import { EmptyState, LoadingRows, ProblemState } from "@/components/ui/page-state";
+import { EmptyState, ProblemState } from "@/components/ui/page-state";
 import { workTypeMeta } from "../artifacts/presentation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
@@ -640,7 +641,7 @@ export function PublicShareShell() {
       </nav>
       <div className="mx-auto max-w-[1120px] px-4 py-8 sm:px-7 sm:py-12">
         {state === "loading" ? (
-          <LoadingRows label="Opening the shared artifact" count={6} className="mx-auto max-w-[920px]" />
+          <ReadingSkeleton label="Opening the shared artifact" />
         ) : null}
         {state === "error" ? (
           <ProblemState
@@ -649,7 +650,7 @@ export function PublicShareShell() {
             detail={message}
             action={
               retryable ? (
-                <Button variant="secondary" size="sm" onClick={() => void load()}>
+                <Button variant="secondary" size="sm" onClick={() => load()}>
                   Try again
                 </Button>
               ) : (

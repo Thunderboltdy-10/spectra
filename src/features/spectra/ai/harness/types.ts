@@ -25,8 +25,10 @@ export type HarnessToolCall = { id: string; name: string; arguments: string };
 
 export type HarnessContentPart =
   | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string } }
-  | { type: "file"; file: { filename: string; file_data: string } };
+  /** `page`: a page of a PDF that is also here as a file. */
+  | { type: "image_url"; image_url: { url: string }; page?: true }
+  /** `also`: a file whose words or pages are here too, for an AI that reads the file itself. */
+  | { type: "file"; file: { filename: string; file_data: string }; also?: true };
 
 export type HarnessMessage =
   | { role: "system"; content: string }
@@ -74,7 +76,12 @@ export type PendingInput = {
   category?: PermissionCategory;
   /** Server-selected change an approval covers, retained across a resume. */
   approvalScope?: string;
+  /** When it was asked: an answer can come days later. */
+  askedAt?: number;
 };
+
+/** A question or approval the user answered, where in the reply it was asked. */
+export type AnsweredInputRecord = { toolCallId: string; kind: PendingInput["kind"]; question: string; label: string; textAt: number };
 
 export type InputAnswer =
   | { kind: "question"; choiceKey?: string; choiceLabel?: string; text?: string }
@@ -103,8 +110,12 @@ export type ToolOutcome = {
   uiEvents?: Array<{ key: string; payload?: Record<string, unknown> }>;
   todos?: TodoItem[];
   widget?: WidgetOutput;
+  /** Images and files the model sees for itself, shown to it after the turn's results. */
+  parts?: HarnessContentPart[];
   /** Shown in the trace when the step completes ("Added 3 slides"). */
   doneLabel?: string;
+  /** What a write changed, in lines: the trace shows it as +12 −3. */
+  change?: { added: number; removed: number };
 };
 
 export type ToolContext = {
@@ -114,6 +125,8 @@ export type ToolContext = {
   /** The user (or their stored choice) approved this call. */
   approved?: boolean;
   approvalScope?: string;
+  /** A better name for the step once the call knows it ("Editing *Photosynthesis*"). */
+  relabel?: (label: string) => void;
 };
 
 export class ToolInputError extends Error {

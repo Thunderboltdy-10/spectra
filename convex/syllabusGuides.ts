@@ -83,13 +83,19 @@ export const read = query({
     for (const wanted of sectionQueries(section)) {
       const found = findGuideSections(guide.outline, wanted, args.level);
       if (!found.length) missing.push(wanted);
+      const unread: string[] = [];
       for (const index of found) {
-        if (total >= GUIDE_TOTAL_LIMIT) break;
         const entry = guide.outline[index]!;
+        // What would barely begin is named instead.
+        if (total >= GUIDE_TOTAL_LIMIT - 1_500 && parts.length) {
+          unread.push(entry.title);
+          continue;
+        }
         const text = renderGuideSection(guide.outline, index, await segmentsOf(ctx, guide.guideId, entry), Math.min(GUIDE_SECTION_LIMIT, GUIDE_TOTAL_LIMIT - total));
         parts.push(text);
         total += text.length;
       }
+      if (unread.length) parts.push(`[Also part of this, read by section: ${unread.join("; ")}.]`);
     }
     if (parts.length) {
       return { title: guide.title, found: "section" as const, text: [...parts, missing.length ? `No section matches: ${missing.join(", ")}.` : ""].filter(Boolean).join("\n\n") };

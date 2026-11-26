@@ -8,6 +8,7 @@ import { jwtVerify } from "jose";
 import * as Y from "yjs";
 import { encodeDurableFrontier } from "../shared/collaboration-durable-frontier.mjs";
 import { readDurableRoomAnchor, recoveryRegionIds } from "../shared/collaboration-recovery.mjs";
+import { editClashes } from "../shared/edit-clashes.mjs";
 import * as decoding from "lib0/decoding";
 import { messageYjsSyncStep2, messageYjsUpdate } from "y-protocols/sync";
 import {
@@ -529,6 +530,18 @@ async function appendWithRetry(prepare, entries) {
   }
 }
 
+/** What a person must choose between before this batch may join the room's native edits; null when it cannot be told. */
+function groupClashes(first, last, canonical, update, schemaVersion) {
+  if (!first.nativeProjectionBefore || !last.nativeProjectionAfter || !isNativeArtifactDocument(canonical)) return null;
+  const merged = new Y.Doc();
+  try {
+    Y.applyUpdate(merged, Y.encodeStateAsUpdate(canonical));
+    Y.applyUpdate(merged, update);
+    return editClashes({ base: first.nativeProjectionBefore, ours: last.nativeProjectionAfter,
+      theirs: nativeArtifactProjection(canonical, schemaVersion), merged: nativeArtifactProjection(merged, schemaVersion) });
+  } finally { merged.destroy(); }
+}
+
 async function persistAcceptedMessages(document, entries) {
   if (!entries.length) return;
   let index = 0;
@@ -568,11 +581,14 @@ async function persistAcceptedMessages(document, entries) {
           : group.flatMap(entry => entry.regionIds);
         const overlap = nativeOverlap({ baseSequence: first.baseSequence, authoredRegions,
           nativeRegions: refreshed.nativeRegions, historyFloor: refreshed.historyFloor });
-        if (overlap) {
+        // Touching the same part is not a clash: both edits stay unless the
+        // same words were changed two ways or words would go missing.
+        const clashes = overlap ? groupClashes(first, group.at(-1), canonical, update, context.schemaVersion) ?? [overlap.regionId] : [];
+        if (clashes.length) {
           for (const entry of group) sendGatewayState(entry.connection, {
             type: "spectra.durable_failed", code: "COLLABORATION_NATIVE_OVERLAP",
-            message: "A native edit changed the same part of this work. Your local draft is preserved; review the conflicting changes before retrying.",
-            regionIds: [overlap.regionId], nativeOperationId: overlap.operationId,
+            message: "The same words were changed here and in the file. Both versions are kept; choose which one to use.",
+            regionIds: clashes.slice(0, 128), nativeOperationId: overlap.operationId,
           });
           throw new Error("COLLABORATION_NATIVE_OVERLAP");
         }

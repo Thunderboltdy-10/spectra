@@ -1,3 +1,4 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import type { Id } from "../../../../../convex/_generated/dataModel";
@@ -131,7 +132,7 @@ export async function GET(request: Request) {
   }
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   try {
     const input = materializeSchema.parse(await request.json());
     if (!input.mountId || !input.deviceId) {
@@ -181,3 +182,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "NATIVE_MATERIALIZATION_FAILED", message: error instanceof Error ? error.message : "The file could not be saved to the selected Bridge folder." }, { status: 400 });
   }
 }
+
+export const POST = withStagedBody(handlePost);

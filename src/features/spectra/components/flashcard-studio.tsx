@@ -1,5 +1,6 @@
 "use client";
 
+import { distinctWords, SuggestionsProvider } from "@/components/ui/suggest-input";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
 import { useMissingAssets } from "./use-missing-assets";
 import { currentTimeMs, shuffleInPlace, uniqueToken } from "@/lib/unique-token";
@@ -304,6 +305,7 @@ export function FlashcardStudio({
     () => Array.from(new Set(cards.map((card) => card.section || "Section 1"))),
     [cards],
   );
+  const knownWords = useMemo(() => ({ tag: distinctWords(cards.flatMap((card) => card.tags ?? [])) }), [cards]);
   const activeCard = cards.find((card) => card.id === activeCardId) ?? cards[0];
   const activeCardIndex = Math.max(
     0,
@@ -2094,7 +2096,7 @@ export function FlashcardStudio({
         // The deck's own tools wait behind the session; Edit brings them back.
         actions={studyShown ? [] : deckActions}
       />
-      <div className="spectra-editor-body">
+      <div className="spectra-editor-body" data-studying={studyOpen && studyQueue.length ? "" : undefined}>
       {deckUpdateNotice ? (
         <div
           className="spectra-deck-update-notice"
@@ -2343,6 +2345,7 @@ export function FlashcardStudio({
       ) : null}
       <section className="spectra-deck-card-editor min-w-0 flex-1 overflow-auto pb-10">
         {activeCard ? (
+          <SuggestionsProvider value={knownWords}>
           <CardSheet
             key={activeCard.id}
             card={activeCard}
@@ -2400,6 +2403,7 @@ export function FlashcardStudio({
             }}
             onFocusSide={(side) => onActiveRegionChange?.(`${activeCard.id}:${side}`)}
           />
+          </SuggestionsProvider>
         ) : null}
         {canEdit ? <QuickCardEntry onAdd={appendCard} /> : null}
       </section>

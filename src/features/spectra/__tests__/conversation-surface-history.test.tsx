@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("../data/use-catalog-pages", () => ({ useWorkspaceCatalog: () => mocks.workspaceCatalog }));
 
-vi.mock("convex/react", () => ({ useQuery: mocks.useQuery }));
+vi.mock("convex/react", () => ({ useQuery: mocks.useQuery, useConvex: () => ({ query: vi.fn().mockResolvedValue(null) }), useConvexAuth: () => ({ isAuthenticated: false, isLoading: false }) }));
 vi.mock("../data/use-authed-args", () => ({
   useAuthedArgs: (value: unknown) => value,
 }));

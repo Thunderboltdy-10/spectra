@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { SpectraMark } from "@/components/spectra-mark";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 import { Button } from "@/components/ui/button";
 import { placeNote, sameBox, spotlightBox, type Box, type Size } from "./tour-geometry";
 import { useStreamedText } from "./use-streamed-text";
@@ -166,8 +166,8 @@ export function TourLayer({
         data-side={place.side}
         style={{ transform: `translate3d(${place.left}px, ${place.top}px, 0)` }}
       >
-        <div className="flex gap-3">
-          <SpectraMark size={22} className="mt-0.5 shrink-0" />
+        <div className="flex gap-3" data-prism-host>
+          <PrismLoader size={22} optics={stream.done ? "dormant" : "working"} interactive className="mt-0.5" />
           {/* The whole note sits invisibly under the streamed words, so the
               note is its final size from the first word and never jumps. */}
           <p className="spectra-tour-text" onClick={stream.finish}>

@@ -1,3 +1,4 @@
+import { loadPdfjs } from "@/lib/pdfjs";
 import { request as httpRequest } from "node:http";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP, type LookupFunction } from "node:net";
@@ -506,7 +507,7 @@ function normalizePlainText(value: string) {
 }
 
 async function extractPdfText(bytes: Uint8Array, signal: AbortSignal) {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdfjs = await loadPdfjs();
   const loadingTask = pdfjs.getDocument({ data: bytes });
   const document = await awaitWithSignal(loadingTask.promise, signal);
   const ranges: SourceEvidenceRange[] = [];

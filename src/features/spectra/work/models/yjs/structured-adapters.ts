@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { isIdentityCollection } from "../../../../../../shared/yjs-collections.mjs";
+import { isIdentityCollection, isWholeValueList } from "../../../../../../shared/yjs-collections.mjs";
 import { withPlannerCollections } from "../../../../../../shared/planner-source.mjs";
 import { enumerateArtifactRegions, validateArtifactContent } from "../../../artifacts/registry";
 import type { ArtifactTypeKey, SemanticRegion } from "../../../artifacts/types";
@@ -316,6 +316,8 @@ function syncRecord(map: Y.Map<unknown>, value: JsonRecord, path: readonly strin
       const text = existing instanceof Y.Text ? existing : new Y.Text();
       if (!(existing instanceof Y.Text)) map.set(key, text);
       replaceYText(text, entry);
+    } else if (Array.isArray(entry) && isWholeValueList(entry)) {
+      if (!plainEqual(projectValue(existing), entry)) map.set(key, [...entry]);
     } else if (Array.isArray(entry)) {
       const keyed = isKeyedCollectionValue(existing, entry, nextPath);
       let attached = existing;

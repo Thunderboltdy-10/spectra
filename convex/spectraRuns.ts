@@ -430,7 +430,12 @@ function messageHasAttachmentInput(message: Doc<"spectraMessages">) {
     typeof message.metadata === "object" && !Array.isArray(message.metadata)
       ? (message.metadata as Record<string, unknown>)
       : undefined;
-  return Array.isArray(metadata?.attachments) && metadata.attachments.length > 0;
+  return carriesFiles(metadata?.attachments);
+}
+
+/** Files that were read: one left out was never part of the request. */
+function carriesFiles(attachments: unknown) {
+  return Array.isArray(attachments) && attachments.some((file) => !recordValue(file).unread);
 }
 
 async function runHasAttachmentInput(
@@ -684,6 +689,8 @@ const vMessageMetadata = v.object({
     mimeType: v.string(),
     size: v.number(),
     handling: v.union(v.literal("pdf"), v.literal("text"), v.literal("docx"), v.literal("xlsx"), v.literal("pptx"), v.literal("image")),
+    /** Why this file could not be read: it was left out. */
+    unread: v.optional(v.string()),
   }))),
 });
 
@@ -720,6 +727,9 @@ export const beginRun = mutation({
     if (!cleanPrompt) throw new Error("Write a message before starting a run.");
     if ((args.messageMetadata?.attachments?.length ?? 0) > MAX_RUN_ATTACHMENTS)
       throw new Error(`A message can carry at most ${MAX_RUN_ATTACHMENTS} files.`);
+    // Only the names and kinds of its files are kept, whatever else is sent.
+    if (args.messageMetadata && Object.keys(args.messageMetadata).some((key) => key !== "attachments"))
+      throw new Error("MESSAGE_METADATA_INVALID");
     const existingRun = await ctx.db
       .query("spectraAiRuns")
       .withIndex("by_account_submission", (q) =>
@@ -924,8 +934,7 @@ export const beginRun = mutation({
     // terminal run and never inherit across accounts or active work.
     let attachmentSourceRun = continuationRun;
     const incomingAttachments = recordValue(args.messageMetadata).attachments;
-    const hasIncomingAttachments =
-      Array.isArray(incomingAttachments) && incomingAttachments.length > 0;
+    const hasIncomingAttachments = carriesFiles(incomingAttachments);
     if (
       !attachmentSourceRun &&
       thread &&
@@ -3922,6 +3931,88 @@ export const listRunAttachments = query({
           url: row.storageId ? await ctx.storage.getUrl(row.storageId) : null,
         })),
     );
+  },
+});
+
+/** A picture of one page of a PDF belongs to it and is never a file of its own. */
+const pageOf = (row: Doc<"spectraRunAttachments">) => recordValue(row.provenance).pageOf;
+
+/** The files that came with a message, to show in its conversation. */
+export const messageFiles = query({
+  args: { runId: v.id("spectraAiRuns") },
+  handler: async (ctx, args) => {
+    await requireOwnedRun(ctx, args.runId);
+    const rows = await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", args.runId)).take(60);
+    const files = rows.filter((row) => !pageOf(row) && row.status !== "quarantined" && row.status !== "uploading" && row.storageId);
+    return await Promise.all(
+      [...new Map(files.map((row) => [`${row.name}:${row.sha256}`, row])).values()].slice(0, 24).map(async (row) => ({
+        name: row.name,
+        handling: row.handling,
+        url: await ctx.storage.getUrl(row.storageId!),
+      })),
+    );
+  },
+});
+
+/**
+ * One file attached earlier in a conversation, by its id or name: the newest of
+ * that name in this run or its thread. The stored file is read again, never copied.
+ */
+export const threadAttachment = query({
+  args: { runId: v.id("spectraAiRuns"), threadId: v.optional(v.id("spectraThreads")), file: v.string() },
+  handler: async (ctx, args) => {
+    const { actor, run } = await requireOwnedRun(ctx, args.runId);
+    if (args.threadId && run.threadId !== args.threadId) throw new Error("This file belongs to another conversation.");
+    const readable = (row: Doc<"spectraRunAttachments"> | null) =>
+      Boolean(row && row.ownerAccountId === actor._id && row.status !== "quarantined" && row.status !== "uploading" && row.storageId);
+    const stored = async (row: Doc<"spectraRunAttachments">) => ({
+      runAttachmentId: row._id,
+      originalFileId: row.originalFileId,
+      name: row.name,
+      mimeType: row.mimeType,
+      size: row.size,
+      handling: row.handling,
+      sourceMap: row.sourceMap,
+      provenance: row.provenance,
+      url: row.storageId ? await ctx.storage.getUrl(row.storageId) : null,
+    });
+    const answer = async (row: Doc<"spectraRunAttachments">) => {
+      // A PDF is opened with the pictures of its pages.
+      const beside = row.handling === "pdf"
+        ? await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", row.runId).eq("executionId", row.executionId)).take(60)
+        : [];
+      const pages = beside.filter((page) => readable(page) && row.originalFileId && pageOf(page) === row.originalFileId).slice(0, 12);
+      return { file: await stored(row), pages: await Promise.all(pages.map(stored)), names: [] as string[] };
+    };
+    const id = ctx.db.normalizeId("spectraRunAttachments", args.file);
+    const byId = id ? await ctx.db.get(id) : null;
+    if (byId && readable(byId)) {
+      const source = byId.runId === run._id ? run : await ctx.db.get(byId.runId);
+      if (source && source.threadId === run.threadId && (run.threadId || source._id === run._id)) return answer(byId);
+    }
+    const filesOf = async (runId: Id<"spectraAiRuns">) =>
+      (await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", runId)).order("desc").take(60)).filter((row) => readable(row) && !pageOf(row));
+    const names = new Set<string>();
+    const wanted = args.file.trim().toLowerCase();
+    const match = (rows: Doc<"spectraRunAttachments">[]) => {
+      for (const row of rows) names.add(row.name);
+      return rows.find((row) => row.name.toLowerCase() === wanted) ?? rows.find((row) => wanted.length > 2 && row.name.toLowerCase().includes(wanted));
+    };
+    const here = match(await filesOf(run._id));
+    if (here) return answer(here);
+    if (run.threadId) {
+      const messages = await ctx.db
+        .query("spectraMessages")
+        .withIndex("by_thread_created", (q) => q.eq("threadId", run.threadId!))
+        .order("desc")
+        .take(200);
+      const sources = [...new Set(messages.flatMap((message) => (message.role === "user" && message.runId && message.runId !== run._id && Array.isArray(recordValue(message.metadata).attachments) ? [message.runId] : [])))];
+      for (const runId of sources.slice(0, 20)) {
+        const found = match(await filesOf(runId));
+        if (found) return answer(found);
+      }
+    }
+    return { file: null, names: [...names].slice(0, 24) };
   },
 });
 

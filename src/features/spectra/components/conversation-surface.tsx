@@ -1,5 +1,7 @@
 "use client";
 
+import { useClosedNotice } from "@/components/ui/closed-notices";
+import { ReplyVisualDrafts } from "./live-visual-draft";
 import { cachedThread, readThread } from "../data/thread-cache";
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -12,10 +14,11 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { Code2, Loader2, ShieldCheck, AlertCircle, Bot, Check, ChevronDown, ExternalLink, FileText, FolderPlus, Star, ArrowDown, CircleDot, GitCompareArrows, Undo2, Wrench } from "@/components/icons/glyph-icons";
+import { Code2, Loader2, ShieldCheck, AlertCircle, Bot, Check, ChevronDown, ExternalLink, FileText, FolderPlus, Star, ArrowDown, CircleDot, GitCompareArrows, Undo2, Wrench, X } from "@/components/icons/glyph-icons";
 import { toast } from "@/components/ui/toast";
 import { SpectraMark } from "@/components/spectra-mark";
 import { PrismLoader, type PrismOptics } from "@/components/spectra-prism-optic";
+import { useFollowLatest } from "./use-follow-latest";
 import { SpectraRichContent, type CitationSource } from "./spectra-rich-content";
 import { useStreamingReveal } from "../runs/streaming/use-streaming-reveal";
 import { spectraBus } from "../events";
@@ -48,9 +51,10 @@ import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { useWorkspaceCatalog } from "../data/use-catalog-pages";
 import { CatalogProgress } from "./catalog-progress";
 import { ResultCardStack } from "./result-card";
-import { workTypeMeta } from "./artifact-card";
+import { presentArtifact, rememberNativeFormat } from "../artifacts/presentation";
 import { ArtifactEmbedList, useArtifactEmbedContainer } from "./artifact-embed-host";
 import { isReplyEmbedRegion, replyEmbedRegion } from "../../../../shared/artifact-embed";
+import { filesOfMessage, MessageFiles } from "./message-files";
 import { publicSpectraFailureText } from "../runs/live-dock";
 import { BatchedChoiceBlock, ChoiceBlock } from "./conversation-choice";
 import { compareConflictRegions } from "../collaboration/region-text";
@@ -60,7 +64,7 @@ import { runTabCard, useRunTabs } from "../island/run-tabs";
 import { AnsweredInputs, HarnessInputPanel, WorkTouchCards, messageTouches } from "./harness-run-parts";
 import { HarnessWidgets, messageWidgets } from "./thread-widget";
 import { answerLabel, forgetAnswered, liveAnswerKey, noteAnswered, useAnsweredNotes } from "../ai/answered-inputs";
-import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type HarnessAnswerValue, type HarnessExchangeFields } from "../ai/harness-exchange";
+import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields } from "../ai/harness-exchange";
 import { parseSpectraStreamEvent, type HarnessArtifactTouchView } from "../ai/stream-events";
 
 function operationLabel(
@@ -203,18 +207,6 @@ function RunDetailsDisclosure({
   );
 }
 
-function messageAttachments(message: SpectraThreadDetail["messages"][number]) {
-  const rows = message.metadata?.attachments;
-  return Array.isArray(rows)
-    ? rows.filter(
-        (row): row is { name: string; size?: number; handling?: string } =>
-          Boolean(row) &&
-          typeof row === "object" &&
-          typeof (row as { name?: unknown }).name === "string",
-      )
-    : [];
-}
-
 const NO_SOURCES: readonly CitationSource[] = [];
 
 /** How the prism beside a reply being written shows where the run is. */
@@ -239,16 +231,22 @@ function ReplyMark({ optics = "dormant" }: { optics?: PrismOptics }) {
 const DECISION_ACTIONS = new Set(["confirm", "cancel", "reject", "retry"]);
 
 /** The sources a saved reply cites: each opens where it lives. */
+const sourcesOf = new WeakMap<object, readonly CitationSource[]>();
+
 function messageSources(message: SpectraThreadDetail["messages"][number]): readonly CitationSource[] {
   const rows = message.metadata?.sources;
   if (!Array.isArray(rows) || !rows.length) return NO_SOURCES;
-  return rows.filter(
+  const known = sourcesOf.get(rows);
+  if (known) return known;
+  const sources = rows.filter(
     (row): row is CitationSource =>
       Boolean(row) &&
       typeof row === "object" &&
       typeof (row as { id?: unknown }).id === "string" &&
       (typeof (row as { workId?: unknown }).workId === "string" || typeof (row as { url?: unknown }).url === "string"),
   );
+  sourcesOf.set(rows, sources);
+  return sources;
 }
 
 export type ConversationBatchSelection = {
@@ -939,19 +937,37 @@ function OperationalTrace({ trace }: { trace: SpectraThreadTrace }) {
  * because nothing the user made is at risk — and offers to continue only the
  * unfinished part.
  */
+/** A run's closing note that the reader can put away for good. */
+function CloseRunNote({ onClose }: { onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Close this note"
+      onClick={onClose}
+      className="-my-1 -mr-1.5 grid size-7 shrink-0 place-items-center rounded-full text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+    >
+      <X className="size-3.5" aria-hidden />
+    </button>
+  );
+}
+
 function RunOutcomeNote({
+  runId,
   savedCount,
   failedCount,
   retrying = false,
   retryAvailable = true,
   onRetry,
 }: {
+  runId: string;
   savedCount: number;
   failedCount: number;
   retrying?: boolean;
   retryAvailable?: boolean;
   onRetry?: () => void;
 }) {
+  const { closed, close } = useClosedNotice(`run:${runId}`, "device");
+  if (closed) return null;
   return (
     <div className="mt-3 flex items-start gap-2.5 rounded-card border border-[color-mix(in_oklab,var(--accent-gold)_24%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-gold)_4%,var(--bg-primary))] px-3 py-2.5">
       <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0 text-[var(--warning)]" />
@@ -982,6 +998,7 @@ function RunOutcomeNote({
           Retry unfinished part
         </button>
       ) : null}
+      <CloseRunNote onClose={close} />
     </div>
   );
 }
@@ -1000,6 +1017,7 @@ function LiveRunOutcomeNote({
   const counts = operationCounts(entry);
   return (
     <RunOutcomeNote
+      runId={runId}
       savedCount={counts.committed}
       failedCount={Math.max(1, counts.failed)}
       retrying={retrying}
@@ -1038,6 +1056,7 @@ function PersistedRunOutcomeNote({
   );
   return (
     <RunOutcomeNote
+      runId={trace.run._id}
       savedCount={savedCount}
       failedCount={failedCount}
       retrying={retrying}
@@ -1064,7 +1083,9 @@ function TerminalRunFailureNote({
   onRetryRun?: (runId: string) => Promise<unknown> | unknown;
 }) {
   const [retrying, setRetrying] = useState(false);
+  const { closed, close } = useClosedNotice(`run:${trace.run._id}`, "device");
   if (
+    closed ||
     trace.run.status !== "failed" ||
     trace.operations.some((operation) => operation.status === "executed")
   )
@@ -1106,6 +1127,7 @@ function TerminalRunFailureNote({
             Retry
           </button>
         ) : null}
+        <CloseRunNote onClose={close} />
       </div>
     </div>
   );
@@ -1174,18 +1196,19 @@ function ChronologicalReply({
   workedMs?: number;
   renderText: (text: string, last: boolean) => ReactNode;
 }) {
-  const blocks = replyBlocks(content, steps);
+  const blocks = replyBlocks(content, steps, answers);
   const lastIndex = blocks.length - 1;
   return (
     <>
       {blocks.map((block, index) =>
         block.kind === "text" ? (
           <Fragment key={index}>{renderText(block.text, index === lastIndex)}</Fragment>
+        ) : block.kind === "answers" ? (
+          <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} />
         ) : (
           <ProgressTrace
             key={index}
             steps={block.steps}
-            answers={index === 0 ? answers : undefined}
             active={active}
             hasOutput={hasOutput}
             persistKey={index === 0 ? persistKey : `${persistKey}:${index}`}
@@ -1200,12 +1223,6 @@ function ChronologicalReply({
       )}
     </>
   );
-}
-
-/** Questions a finished run asked, each with its answer, as they were at the time. */
-function SavedAnswers({ trace }: { trace: SpectraThreadTrace }) {
-  const answers = useMemo(() => harnessTraceFields(trace)?.answers ?? [], [trace]);
-  return <AnsweredInputs answers={answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} />;
 }
 
 function PersistedProgressTrace({ trace, workedMs }: { trace: SpectraThreadTrace; workedMs?: number }) {
@@ -1223,6 +1240,29 @@ function PersistedProgressTrace({ trace, workedMs }: { trace: SpectraThreadTrace
       />
     );
   return <LegacyProgressTrace trace={trace} />;
+}
+
+/** The question this message answers, when it was typed as an answer. */
+function answeredInputOf(metadata: unknown) {
+  const value = metadata && typeof metadata === "object" ? (metadata as { answersInput?: unknown }).answersInput : undefined;
+  return typeof value === "string" ? value : null;
+}
+
+/** What a saved reply's run asked and was told, kept with the reply. */
+function messageAnswers(metadata: unknown): AnsweredInput[] {
+  const value = metadata && typeof metadata === "object" ? (metadata as { answers?: unknown }).answers : undefined;
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: Partial<AnsweredInput> | null) =>
+    entry && typeof entry.toolCallId === "string" && typeof entry.label === "string"
+      ? [{
+          toolCallId: entry.toolCallId,
+          kind: entry.kind === "approval" ? ("approval" as const) : ("question" as const),
+          question: typeof entry.question === "string" ? entry.question : "",
+          label: entry.label,
+          ...(typeof entry.textAt === "number" ? { textAt: entry.textAt } : {}),
+        }]
+      : [],
+  );
 }
 
 /** The time a saved reply's run actually worked, when the run recorded it. */
@@ -1621,7 +1661,7 @@ function ArtifactResult({
   const workspaceCatalog = useWorkspaceCatalog(undefined, choosing);
   const workspaces = workspaceCatalog.items;
   const [busy, setBusy] = useState(false);
-  const meta = workTypeMeta[artifact.blueprintKey];
+  const meta = presentArtifact(artifact);
   const ArtifactIcon = meta?.icon ?? FileText;
   return (
     <div
@@ -1789,6 +1829,7 @@ function LiveContentReveal({
     <div className={active ? "spectra-stream-active" : undefined}>
       <SpectraRichContent
         content={visibleText}
+        streaming={streaming || active}
         sources={sources}
         className={cn(
           "text-body leading-7 text-[var(--text-primary)]",
@@ -1858,14 +1899,13 @@ export function ConversationSurface({
     liveExchange?.input && liveExchange.runId && !liveAnswerKeys.has(liveAnswerKey(liveExchange.runId, liveExchange.input.toolCallId))
       ? liveExchange.input
       : null;
-  const liveAnswers = liveExchange?.runId
-    ? [
-        // The note carries the words of the question even when the run's own event arrives first.
-        ...answeredNotes.filter((note) => note.runId === liveExchange.runId),
-        ...(liveExchange.answers ?? [])
-          .map((answer) => ({ ...answer, key: liveAnswerKey(liveExchange.runId!, answer.toolCallId) }))
-          .filter((answer) => !liveAnswerKeys.has(answer.key)),
-      ]
+  // Answers the run has not said it got yet; the others show where they were given.
+  const justAnswered = liveExchange?.runId
+    ? answeredNotes.filter(
+        (note) =>
+          note.runId === liveExchange.runId &&
+          !(liveExchange.answers ?? []).some((answer) => liveAnswerKey(liveExchange.runId!, answer.toolCallId) === note.key),
+      )
     : [];
   const actionableCards = (activeCards ?? []).filter(
     (card) =>
@@ -1883,7 +1923,11 @@ export function ConversationSurface({
         : "skip",
     ),
   );
-  const currentTitles = useMemo(() => new Map(artifacts.map((artifact) => [artifact._id, artifact.title] as const)), [artifacts]);
+  const currentTitles = useMemo(() => {
+    // The chips of works this thread touched know them by id alone.
+    for (const artifact of artifacts) rememberNativeFormat(artifact._id, artifact.nativeFormat);
+    return new Map(artifacts.map((artifact) => [artifact._id, artifact.title] as const));
+  }, [artifacts]);
   const renderedDetail = useMemo(() => {
     if (!detail || observedActiveExecution === undefined) return detail;
     return {
@@ -2038,7 +2082,6 @@ export function ConversationSurface({
   }, [renderedDetail, requestRunTrace, traceByRun, traceStates]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
-  const [following, setFollowing] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
   const olderRequestRef = useRef(0);
@@ -2061,6 +2104,13 @@ export function ConversationSurface({
     const rows = [...olderMessages, ...(renderedDetail?.messages ?? [])];
     return [...new Map(rows.map((message) => [message._id, message])).values()].filter((message) => !takenBack.has(message._id));
   }, [renderedDetail?.messages, olderMessages, takenBack]);
+  // Questions whose answers a reply on this page already shows.
+  const answersShown = new Set(
+    [
+      ...(liveExchange?.answers ?? []),
+      ...displayedMessages.flatMap((message) => (message.role === "assistant" ? messageAnswers(message.metadata) : [])),
+    ].flatMap((answer) => (answer.kind === "approval" ? [] : [answer.toolCallId])),
+  );
   const loadOlder = useCallback(async () => {
     const pageState = olderPage ?? renderedDetail?.messagePage;
     if (!renderedDetail || !pageState?.hasOlder || loadingOlder) return;
@@ -2118,44 +2168,7 @@ export function ConversationSurface({
   );
   // A lead with nothing under it yet is a page read from the top, not a conversation to follow.
   const resting = Boolean(lead) && !renderedDetail && !liveExchange && !loading;
-  useEffect(() => {
-    if (!following || resting) return;
-    let secondFrame = 0;
-    const frame = requestAnimationFrame(() => {
-      secondFrame = requestAnimationFrame(() =>
-        scrollRef.current?.scrollTo({
-          top: scrollRef.current.scrollHeight,
-          behavior: "auto",
-        }),
-      );
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      cancelAnimationFrame(secondFrame);
-    };
-  }, [
-    displayedMessages.length,
-    traceByRun.size,
-    renderedDetail?.thread._id,
-    following,
-    resting,
-    liveExchange?.content,
-  ]);
-  useEffect(() => {
-    if (!following || resting || !contentRef.current) return;
-    const observer = new ResizeObserver(() => {
-      requestAnimationFrame(() => {
-        if (following)
-          scrollRef.current?.scrollTo({
-            top: scrollRef.current.scrollHeight,
-            behavior: "auto",
-          });
-      });
-    });
-    observer.observe(contentRef.current);
-    return () => observer.disconnect();
-  }, [renderedDetail?.thread._id, following, resting]);
-  useEffect(() => setFollowing(true), [renderedDetail?.thread._id]);
+  const { following, goToEnd } = useFollowLatest(scrollRef, contentRef, { resetKey: renderedDetail?.thread._id, paused: resting });
   // Nothing is edited while a reply is still being written here.
   const answering =
     liveExchange?.status === "starting" || liveExchange?.status === "streaming" ||
@@ -2179,13 +2192,6 @@ export function ConversationSurface({
       <div
         ref={scrollRef}
         data-scroll-memory="off"
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          setFollowing(
-            element.scrollHeight - element.scrollTop - element.clientHeight <
-              72,
-          );
-        }}
         className={cn(
           "min-h-0 flex-1 overflow-y-auto",
           // Full page, it scrolls clear of the island like any page; in the Side the island is not below it.
@@ -2338,6 +2344,8 @@ export function ConversationSurface({
                   return workspace ? [workspace] : [];
                 },
               );
+              // A typed answer shows with its question, inside the reply that asked it.
+              if (message.role === "user" && answersShown.has(answeredInputOf(message.metadata) ?? "") && !filesOfMessage(message.metadata).length) return null;
               return (
                 <article
                   key={message._id}
@@ -2362,24 +2370,10 @@ export function ConversationSurface({
                       <div className="ml-auto w-fit max-w-[82%]">
                         <div className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-card rounded-br-chip border border-[color-mix(in_oklab,var(--accent-cyan)_16%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-cyan)_5%,var(--bg-elevated))] px-4 py-3 text-ui leading-6 text-[var(--text-primary)]">
                           {message.content}
-                          {messageAttachments(message).length > 0 ? (
-                            <div className="mt-3 flex flex-wrap gap-1.5">
-                              {messageAttachments(message).map((attachment) => (
-                                <span
-                                  key={`${attachment.name}:${attachment.size ?? 0}`}
-                                  className="flex max-w-[220px] items-center gap-1.5 rounded-control bg-[color-mix(in_oklab,var(--bg-primary)_72%,transparent)] px-2 py-1 text-micro text-[var(--text-secondary)]"
-                                >
-                                  <FileText className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">
-                                    {attachment.name}
-                                  </span>
-                                </span>
-                              ))}
-                            </div>
-                          ) : null}
+                          <MessageFiles files={filesOfMessage(message.metadata)} runId={message.runId} />
                         </div>
                         <div className="mt-1 flex items-center justify-end gap-1 text-micro text-[var(--text-tertiary)]">
-                          {onEditMessage && !answering && !messageAttachments(message).length ? (
+                          {onEditMessage && !answering && !filesOfMessage(message.metadata).length ? (
                             <IconButton
                               icon="edit"
                               label="Edit and ask again"
@@ -2445,7 +2439,7 @@ export function ConversationSurface({
                         <ChronologicalReply
                           content={message.content}
                           steps={replyWork.steps}
-                          answers={replyWork.answers}
+                          answers={replyWork.answers?.length ? replyWork.answers : messageAnswers(message.metadata)}
                           active={replyWork.active}
                           hasOutput
                           persistKey={message.runId!}
@@ -2464,14 +2458,21 @@ export function ConversationSurface({
                           )}
                         />
                       ) : (
-                        <SpectraRichContent
-                          content={message.content}
-                          sources={messageSources(message)}
-                          className={cn(
-                            "text-body leading-7 text-[var(--text-primary)]",
-                            !compact && "sm:text-subhead",
-                          )}
-                        />
+                        replyBlocks(message.content, [], messageAnswers(message.metadata)).map((block, index) =>
+                          block.kind === "answers" ? (
+                            <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} />
+                          ) : block.kind === "text" ? (
+                            <SpectraRichContent
+                              key={index}
+                              content={block.text}
+                              sources={messageSources(message)}
+                              className={cn(
+                                "text-body leading-7 text-[var(--text-primary)]",
+                                !compact && "sm:text-subhead",
+                              )}
+                            />
+                          ) : null,
+                        )
                       )}
                       {/* A finished reply is its own account; the trace is offered only while its run is still live. */}
                       {shouldOfferTrace && activeRun && message.runId ? (
@@ -2481,7 +2482,6 @@ export function ConversationSurface({
                           onLoad={() => void requestRunTrace(message.runId!)}
                         />
                       ) : null}
-                      {trace ? <SavedAnswers trace={trace} /> : null}
                       {message.role === "assistant" ? (
                         <HarnessWidgets widgets={messageWidgets(message.metadata)} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                       ) : null}
@@ -2652,6 +2652,7 @@ export function ConversationSurface({
                   <div className="ml-auto w-fit max-w-[82%]">
                     <div className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-card rounded-br-chip border border-[color-mix(in_oklab,var(--accent-cyan)_16%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-cyan)_5%,var(--bg-elevated))] px-4 py-3 text-ui leading-6 text-[var(--text-primary)]">
                       {liveExchange.prompt}
+                      <MessageFiles files={liveExchange.files ?? []} />
                     </div>
                     <div className="mt-1.5 text-right text-micro text-[var(--text-tertiary)]">
                       Sending now
@@ -2689,6 +2690,7 @@ export function ConversationSurface({
                         />
                       )}
                     />
+                    <ReplyVisualDrafts runId={liveExchange.runId} />
                     <HarnessWidgets widgets={liveExchange.widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                     <ReplyWork
                       threadId={observedThreadId}
@@ -2696,7 +2698,7 @@ export function ConversationSurface({
                       touches={liveExchange.artifacts ?? []}
                       onOpen={onOpenArtifact}
                     />
-                    <AnsweredInputs answers={liveAnswers} />
+                    <AnsweredInputs answers={justAnswered} />
                     {openLiveInput && liveExchange.runId && onAnswer ? (
                       <HarnessInputPanel
                         key={openLiveInput.toolCallId}
@@ -2793,13 +2795,7 @@ export function ConversationSurface({
       {!following ? (
         <button
           type="button"
-          onClick={() => {
-            setFollowing(true);
-            scrollRef.current?.scrollTo({
-              top: scrollRef.current.scrollHeight,
-              behavior: "smooth",
-            });
-          }}
+          onClick={goToEnd}
           aria-label="Go to the latest message"
           className="absolute bottom-28 right-4 z-chrome grid size-8 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-card transition-colors hover:text-[var(--text-primary)]"
         >
@@ -2861,8 +2857,16 @@ export function ThreadConversation({
   }, [refresh, threadId]);
   useEffect(() => {
     const refreshVisibleThread = () => void refresh().catch(() => undefined);
-    return spectraBus.on("threads.changed", refreshVisibleThread);
-  }, [refresh]);
+    const offChanged = spectraBus.on("threads.changed", refreshVisibleThread);
+    const offNamed = spectraBus.on("thread.named", (named) => {
+      if (named.threadId === threadId)
+        setDetail((current) => (current?.thread._id === threadId ? { ...current, thread: { ...current.thread, title: named.title } } : current));
+    });
+    return () => {
+      offChanged();
+      offNamed();
+    };
+  }, [refresh, threadId]);
   useEffect(() => {
     const active = Boolean(detail?.activeExecution) || detail?.traces.some(
       (trace) =>

@@ -246,9 +246,15 @@ function joinRunTabsBus() {
   busReaders += 1;
   if (!leaveBus) {
     const removeThreads = spectraBus.on("threads.changed", readAfterBurst);
+    const removeNamed = spectraBus.on("thread.named", ({ threadId, title }) => {
+      if (!sharedTabs.some((tab) => tab.threadId === threadId && tab.thread.title !== title)) return;
+      sharedTabs = sharedTabs.map((tab) => (tab.threadId === threadId ? { ...tab, thread: { ...tab.thread, title } } : tab));
+      listeners.forEach((listener) => listener(sharedTabs));
+    });
     const removeRun = spectraBus.on("run.changed", readAfterBurst);
     leaveBus = () => {
       removeThreads();
+      removeNamed();
       removeRun();
       if (busTimer) clearTimeout(busTimer);
       busTimer = null;

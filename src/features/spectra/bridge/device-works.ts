@@ -6,7 +6,7 @@ import {
   BRIDGE_REQUEST_TIMEOUT_MS,
   loadBridgeSession,
 } from "./client";
-import { bridgeIsAway } from "./availability";
+import { bridgeAvailability, bridgeIsAway } from "./availability";
 import { deviceBaseline, wordsOf, type DeviceSeed } from "../collaboration/device-work";
 import { requestSpectra } from "../data/request";
 import { spectraBus } from "../events";
@@ -28,9 +28,16 @@ type DeviceState = {
   storeId: string | null;
   /** What this account chose; unset means they haven't been asked. */
   storage: WorkStorage | null;
+  /** The account's choice has been read. */
+  storageKnown: boolean;
+  /** Bridge has been asked for its store, whatever it said. */
+  storeAsked: boolean;
+  /** This computer's Bridge moves works itself, with every page closed. */
+  bridgeMoves: boolean;
 };
 
-let state: DeviceState = { storeId: null, storage: null };
+const UNKNOWN: DeviceState = { storeId: null, storage: null, storageKnown: false, storeAsked: false, bridgeMoves: false };
+let state: DeviceState = UNKNOWN;
 let stateRevision: string | undefined;
 const listeners = new Set<() => void>();
 
@@ -38,7 +45,7 @@ function deviceState() {
   const revision = accountStorageRevision();
   if (stateRevision !== revision) {
     stateRevision = revision;
-    state = { storeId: null, storage: null };
+    state = UNKNOWN;
     seeded.clear(); knownOnDevice.clear();
   }
   return state;
@@ -47,7 +54,7 @@ function deviceState() {
 export function publishDeviceState(next: Partial<DeviceState>) {
   deviceState();
   const merged = { ...state, ...next };
-  if (merged.storeId === state.storeId && merged.storage === state.storage) return;
+  if ((Object.keys(merged) as Array<keyof DeviceState>).every((key) => merged[key] === state[key])) return;
   state = merged;
   for (const listener of listeners) listener();
 }
@@ -63,11 +70,132 @@ export function useDeviceState() {
   );
 }
 
-/** Where a new work goes: this computer, unless the person chose the cloud or Bridge isn't here. */
-export function newWorkStoreId(blueprintKey: string) {
-  deviceState();
-  if (!state.storeId || state.storage === "cloud" || !DEVICE_WORK_TYPES.has(blueprintKey)) return undefined;
-  return state.storeId;
+/* What to do with work that should stay on this computer while its app is away. */
+export type HomeAnswer = "retry" | "online" | "cancel";
+export type HomeQuestion = { saving: boolean; answer: (answer: HomeAnswer) => void };
+let question: HomeQuestion | null = null;
+const questionListeners = new Set<() => void>();
+
+function ask(saving: boolean): Promise<HomeAnswer> {
+  question?.answer("cancel");
+  return new Promise((resolve) => {
+    const asked: HomeQuestion = {
+      saving,
+      answer: (answer) => {
+        if (question === asked) question = null;
+        for (const listener of questionListeners) listener();
+        resolve(answer);
+      },
+    };
+    question = asked;
+    for (const listener of questionListeners) listener();
+  });
+}
+
+export function useHomeQuestion() {
+  return useSyncExternalStore(
+    (listener) => {
+      questionListeners.add(listener);
+      return () => void questionListeners.delete(listener);
+    },
+    () => question,
+    () => null,
+  );
+}
+
+/** Someone backed out of making a work that couldn't be kept on this computer. */
+export class WorkHomeCancelled extends Error {
+  constructor() {
+    super("Nothing was made. Open Spectra for desktop, then try again.");
+  }
+}
+
+const SETTLE_MS = 2_500;
+
+/** Opening Spectra and making something at once must not decide on a guess. */
+async function deviceSettled() {
+  const until = Date.now() + SETTLE_MS;
+  for (;;) {
+    const now = deviceState();
+    const bridge = bridgeAvailability();
+    if (now.storageKnown && (now.storage === "cloud" || (bridge !== "checking" && (bridge !== "ready" || now.storeAsked)))) return;
+    if (Date.now() >= until) return;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
+}
+
+/** The store, if it answers right now. */
+async function storeNow() {
+  try {
+    const summary = await deviceStoreSummary({ evenIfAway: true });
+    publishDeviceState({ storeId: summary.storeId });
+    return summary.storeId;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where a new work goes: this computer, unless the person chose online. With
+ * Spectra for desktop closed, broken or not installed, nothing is put online
+ * by itself: the person is asked to open (or install) it, or to make this one
+ * online on purpose.
+ */
+async function newWorkHome(blueprintKey: string): Promise<{ storeId?: string }> {
+  if (!DEVICE_WORK_TYPES.has(blueprintKey)) return {};
+  await deviceSettled();
+  const { storage, storeId } = deviceState();
+  if (storage === "cloud") return {};
+  if (storeId && !bridgeIsAway()) return { storeId };
+  for (;;) {
+    const answer = await ask(false);
+    if (answer === "cancel") throw new WorkHomeCancelled();
+    if (answer === "online") return {};
+    const found = await storeNow();
+    if (found) return { storeId: found };
+  }
+}
+
+/** Makes a work where this person keeps theirs. `create` is the server's create call. */
+export async function createKeptWork<T extends { artifactId: string }>(
+  input: { blueprintKey: string; title: string; summary?: string; tags?: string[]; content?: unknown },
+  create: (home: { storageStoreId?: string }) => Promise<T>,
+): Promise<T> {
+  const home = await newWorkHome(input.blueprintKey);
+  const created = await create(home.storeId ? { storageStoreId: home.storeId } : {});
+  if (home.storeId) await seedNewDeviceWork(created as T & { schemaVersion?: number }, input);
+  return created;
+}
+
+async function spectraAction(action: string, body: Record<string, unknown>) {
+  return requestSpectra("/api/spectra", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, ...body }),
+  });
+}
+
+/** Works made online while this computer was away move here; one that can't (it was shared meanwhile) stays. */
+export async function bringAwaitingWorks(artifactIds: readonly string[], storeId: string): Promise<number> {
+  const revision = accountStorageRevision();
+  let moved = 0;
+  for (const artifactId of artifactIds) {
+    assertAccountStorageRevision(revision);
+    // Open right now: moving would restart its room under the person writing in it.
+    if (document.querySelector(`.spectra-artifact-studio[data-artifact-id="${CSS.escape(artifactId)}"]`)) continue;
+    try {
+      const { getSpectraArtifact } = await import("../data/api");
+      const work = await getSpectraArtifact(artifactId);
+      assertAccountStorageRevision(revision);
+      if (work.artifact.storageHome !== "device") await moveWorkToDevice(work.artifact, storeId);
+      moved += 1;
+    } catch {
+      assertAccountStorageRevision(revision);
+      if (bridgeIsAway()) return moved;
+    }
+    await spectraAction("stopAwaiting", { artifactIds: [artifactId] }).catch(() => undefined);
+  }
+  return moved;
 }
 
 export async function callWorks<T = unknown>(
@@ -113,17 +241,19 @@ export type DeviceStoreSummary = {
   changedSinceBackup: number;
   bytes: number;
   lastBackupAt: number | null;
+  /** From a Bridge that moves works itself. */
+  moves?: boolean;
 };
 
 export function deviceStoreSummary(options: { evenIfAway?: boolean } = {}) {
   return callWorks<DeviceStoreSummary>("summary", {}, undefined, options);
 }
 
-/** A new work's words, into Bridge. If Bridge has gone, they go to the cloud rather than nowhere. */
+/** A new work's words, into Bridge. If Bridge has gone, they go online rather than nowhere, unless the person keeps work only here. */
 export async function seedNewDeviceWork(
   created: { artifactId: string; schemaVersion?: number },
   input: { blueprintKey: string; title: string; summary?: string; tags?: string[]; content?: unknown },
-) {
+): Promise<void> {
   if (created.schemaVersion === undefined || input.content === undefined) return;
   const revision = accountStorageRevision();
   assertAccountStorageRevision(revision); deviceState();
@@ -144,6 +274,12 @@ export async function seedNewDeviceWork(
     void markSeeded(created.artifactId);
   } catch {
     assertAccountStorageRevision(revision);
+    // Never online by itself: only when the person says so.
+    const answer = await ask(true);
+    assertAccountStorageRevision(revision);
+    if (answer === "retry") return seedNewDeviceWork(created, input);
+    // Left for now: the row keeps its place here and is filled when its room first opens.
+    if (answer === "cancel") return;
     await sendWorkToCloud(created.artifactId, { ...input, tags: input.tags ?? [], text: wordsOf(input.content) });
     assertAccountStorageRevision(revision);
     knownOnDevice.delete(created.artifactId);
@@ -193,7 +329,7 @@ export async function retryPendingRemovals() {
 
 async function sendWorkToCloud(
   artifactId: string,
-  work: { blueprintKey: string; title: string; summary?: string; tags: string[]; content?: unknown; text?: string },
+  work: { blueprintKey: string; title: string; summary?: string; tags: string[]; schemaVersion?: number; content?: unknown; text?: string },
 ) {
   const revision = accountStorageRevision();
   assertAccountStorageRevision(revision);
@@ -210,7 +346,8 @@ async function sendWorkToCloud(
 export async function moveWorkToDevice(
   work: { _id: string; blueprintKey: string; title: string; summary?: string; tags?: string[]; schemaVersion?: number; content?: unknown },
   storeId: string,
-) {
+  readAgain = true,
+): Promise<void> {
   const revision = accountStorageRevision();
   assertAccountStorageRevision(revision); deviceState();
   const baseline = deviceBaseline({
@@ -234,6 +371,15 @@ export async function moveWorkToDevice(
     assertAccountStorageRevision(revision);
     throw new Error("This artifact could not be moved to this computer.");
   }
+  const answer = (await response.json().catch(() => null)) as { moved?: boolean } | null;
+  if (answer?.moved === false) {
+    // Words from another page arrived after it was read; they are saved now.
+    if (!readAgain) throw new Error("This artifact is still being edited. Try again in a moment.");
+    const { getSpectraArtifact } = await import("../data/api");
+    const { artifact } = await getSpectraArtifact(work._id);
+    assertAccountStorageRevision(revision);
+    return moveWorkToDevice(artifact, storeId, false);
+  }
   knownOnDevice.add(work._id);
   seeded.add(work._id);
   spectraBus.emit("artifact.storageMoved", { artifactId: work._id });
@@ -251,6 +397,7 @@ export async function moveWorkToCloud(artifactId: string) {
     title: stored.title ?? "Untitled",
     ...(stored.summary ? { summary: stored.summary } : {}),
     tags: stored.tags ?? [],
+    ...(typeof stored.schemaVersion === "number" ? { schemaVersion: stored.schemaVersion } : {}),
     content: stored.content,
     text: wordsOf(stored.content),
   });

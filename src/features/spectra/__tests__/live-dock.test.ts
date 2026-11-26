@@ -208,7 +208,7 @@ describe("Live Dock V2", () => {
     // A message sent while a run works joins it, files included; a run that
     // is waiting or finished takes it as a new turn in its thread.
     expect(runHook).toContain('action: "steer"');
-    expect(runHook).toContain("attachments: nextAttachments");
+    expect(runHook).toContain("attachments: attachmentsToSend(nextAttachments)");
     expect(runHook).toContain("{ threadId: threadOfRun, steerRunId: runId }");
     const surface = read(
       "src/features/spectra/components/conversation-surface.tsx",
@@ -232,7 +232,7 @@ describe("Live Dock V2", () => {
     expect(shell).toContain("startNewThread: () => islandHandlers.current.startNew()");
     const island = read("src/features/spectra/island/island.tsx");
     expect(island).toContain("threadId: focus?.threadId ?? null");
-    expect(island).toContain("if (fresh) slot?.startNewThread?.();");
+    expect(island).toContain("slot?.startNewThread?.();");
     // The thread panel's width state is its intent; the row allocator turns
     // intents into actual widths (`allocateWorkbenchPanes`).
     expect(shell).toContain("width={paneWidths.thread ?? liveThreadPanelWidth}");

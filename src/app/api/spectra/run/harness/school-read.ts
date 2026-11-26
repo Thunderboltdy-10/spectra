@@ -5,6 +5,8 @@
  * Off, so the AI sees exactly what the student sees on the School page.
  */
 
+import { managebacLinkedText } from "../../../../../../shared/planner-provider-refresh";
+
 export const SCHOOL_API_PURPOSES = ["past_tasks", "grades", "cas"] as const;
 export type SchoolApiPurpose = (typeof SCHOOL_API_PURPOSES)[number];
 
@@ -110,7 +112,7 @@ async function readGrades(query: SchoolQuery, input: { classId?: string }, timeZ
     return `None of the ${read.length} most recent past task(s) has a grade in the user's school records yet.`;
   const lines = graded.map((detail) => {
     const grade = row(detail.grade);
-    const feedback = text(grade.feedback);
+    const feedback = managebacLinkedText(grade.feedback, 2_000, text(detail.portalOrigin) || null);
     return `${taskLine(detail, timeZone)}: ${gradeText(grade)}${feedback ? `\n  Feedback: ${clip(feedback.replace(/\s+/g, " "), 400)}` : ""}`;
   });
   return [
@@ -121,23 +123,33 @@ async function readGrades(query: SchoolQuery, input: { classId?: string }, timeZ
 }
 
 async function readTask(query: SchoolQuery, recordId: string, timeZone: string) {
-  const detail = row(await query("school:task", { recordId }));
+  return taskDetail(row(await query("school:task", { recordId })), timeZone);
+}
+
+/** The ManageBac side of a task in the Library. */
+export async function readSchoolTaskOfWork(query: SchoolQuery, artifactId: string, timeZone: string) {
+  return taskDetail(row(await query("school:taskOfWork", { artifactId })), timeZone);
+}
+
+function taskDetail(detail: Row, timeZone: string) {
   if (!Object.keys(detail).length) return null;
   const grade = row(detail.grade);
   const submission = row(detail.submission);
   const criteria = list(grade.criteria)
-    .map((criterion) => [text(criterion.name ?? criterion.title ?? criterion.label), criterion.score ?? criterion.level ?? ""].filter((part) => part !== "").join(": "))
-    .filter(Boolean);
+    .map((criterion) => `${text(criterion.name)}: ${String(criterion.score ?? "")}`);
   const files = list(submission.files);
+  const portal = text(detail.portalOrigin) || null;
+  const words = (html: unknown, max: number) => managebacLinkedText(html, max, portal);
   return [
     taskLine(detail, timeZone).slice(2),
-    text(detail.brief) ? `Brief:\n${clip(text(detail.brief), 4_000)}` : "",
+    text(detail.provenanceUrl) ? `In ManageBac: ${text(detail.provenanceUrl)}` : "",
+    text(detail.brief) ? `Brief:\n${clip(words(detail.brief, 12_000), 6_000)}` : "",
     Object.keys(grade).length ? `Grade: ${gradeText(grade)}` : "No grade yet.",
     criteria.length ? `Criteria: ${criteria.join("; ")}` : "",
-    text(grade.feedback) ? `Feedback:\n${clip(text(grade.feedback), 4_000)}` : "",
+    text(grade.feedback) ? `Feedback:\n${clip(words(grade.feedback, 12_000), 6_000)}` : "",
     Object.keys(submission).length
       ? `Submission: ${text(submission.status) || "submitted"}${submission.submittedAt ? ` on ${day(submission.submittedAt, timeZone)}` : ""}${files.length ? `; files: ${files.map((file) => `${text(file.filename)}${file.state === "cached" ? "" : " (not opened yet)"}`).join(", ")}` : ""}`
-      : "No submission.",
+      : `${detail.handedIn ? `Dropbox: ${text(detail.handedIn).replace(/_/g, " ")}.` : "No submission."}${detail.submissionsShared === false ? " The school doesn't share handed-in files with Spectra; the student sees them in ManageBac." : ""}`,
     list(detail.resources).length ? `Resources: ${list(detail.resources).slice(0, 12).map((resource) => text(resource.title)).join(", ")}` : "",
   ]
     .filter(Boolean)

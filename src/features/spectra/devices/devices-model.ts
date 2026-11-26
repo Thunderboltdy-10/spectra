@@ -4,6 +4,7 @@
  * plain states and sentences. Pure, so the page, the AI and tests read the same
  * truth.
  */
+import { standingUpdateNote } from "../bridge/client";
 import {
   BRIDGE_PROTOCOL_VERSION,
   protocolMajor,
@@ -43,7 +44,7 @@ export type CloudDevice = {
 
 export type CloudMount = {
   _id?: string;
-  rootKey?: string;
+  cloudKey?: string;
   linkedToMountId?: string;
   selectedFile?: string;
   grantId: string;
@@ -85,10 +86,10 @@ export type FolderView = {
   alsoOn?: string;
   /** That folder on the other computer, so the two can be linked as one. */
   alsoOnMountId?: string;
-  /** Already one folder with the other computer's: found by its path, or linked by hand. */
+  /** Already one folder with the other computer's: found by its place in the cloud drive, or linked by hand. */
   sameAs?: { computer: string; byHand: boolean };
   mountId?: string;
-  rootKey?: string;
+  cloudKey?: string;
   linkedToMountId?: string;
 };
 
@@ -98,6 +99,8 @@ export type DeviceView = {
   name: string;
   platformLabel: string;
   isThisComputer: boolean;
+  /** This computer, seen from a browser that can't reach the app on it (Safari): known from the cloud alone. */
+  sealed?: boolean;
   online: boolean;
   /** Bridge answers on this computer and this browser holds its session. */
   live: boolean;
@@ -157,6 +160,10 @@ export function problemSentence(code: string | undefined, folder?: string): stri
   return "Something on this computer needs attention. Show logs to see what happened.";
 }
 
+function countWords(count: number, noun: string) {
+  return `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 export function liveFolder(mount: BridgeMount, allPaused: boolean): FolderView {
   const path = mount.friendlyPath || mount.label;
   const base = { id: mount.id, name: mount.label, path, actionable: true, kind: mount.selectionKind ?? "folder" };
@@ -171,27 +178,37 @@ export function liveFolder(mount: BridgeMount, allPaused: boolean): FolderView {
     case "error":
       return { ...base, tone: "attention", label: "Needs attention", detail: humanizePublicFailure(mount.detail || "Retry it to try again."), paused };
     case "waiting":
-      return { ...base, tone: "busy", label: "Waiting to retry", detail: humanizePublicFailure(mount.detail || "Spectra retries it by itself."), paused, progress };
+      // Bridge says a notebook waits while OneNote is closed: nothing is moving and nothing needs retrying.
+      if (mount.selectionKind === "onenote" && /onenote is closed/i.test(mount.detail))
+        return { ...base, tone: "offline", label: "OneNote is closed", detail: mount.total ? countWords(mount.total, "page") : undefined, paused };
+      return { ...base, tone: "offline", label: "Waiting to retry", detail: humanizePublicFailure(mount.detail || "Spectra retries it by itself."), paused };
     case "scanning":
+      // A folder already in Spectra is only being checked: nothing moves until a file turns out to have changed.
+      if (mount.lastSyncAt) return { ...base, tone: "ok", label: "Checking for changes", paused };
       return { ...base, tone: "busy", label: "Looking through the files", paused };
     case "syncing":
-      return { ...base, tone: "busy", label: "Syncing", paused, progress, syncing: true };
+      // Older Bridges count every pass from zero, so one that has sent nothing yet is still checking.
+      if (mount.lastSyncAt && mount.synced === 0) return { ...base, tone: "ok", label: "Checking for changes", paused };
+      if (!progress || progress.synced < progress.total) return { ...base, tone: "busy", label: "Syncing", paused, progress, syncing: true };
+    // Everything it was sending has arrived: it reads as done.
+    // falls through
     default:
       // A finished pass: files it skipped (too large, held open, online-only) are said, not shown as syncing forever.
       // A OneNote page's content is read when someone opens it, so a page not
       // read yet is not behind: every page is already listed in Spectra.
       if (progress && mount.selectionKind === "onenote")
-        return { ...base, tone: "ok", label: "Up to date", detail: `${progress.total.toLocaleString()} page${progress.total === 1 ? "" : "s"}`, paused };
+        return { ...base, tone: "ok", label: `Synced ${countWords(progress.total, "page")}`, paused };
       if (progress && progress.synced < progress.total) {
         const left = progress.total - progress.synced;
-        return { ...base, tone: "ok", label: "Up to date", detail: `${left.toLocaleString()} file${left === 1 ? "" : "s"} not synced`, paused };
+        return { ...base, tone: "ok", label: `Synced ${countWords(progress.synced, "file")}`, detail: `${countWords(left, "file")} not synced`, paused };
       }
+      if (progress && mount.selectionKind !== "file") return { ...base, tone: "ok", label: `Synced ${countWords(progress.total, "file")}`, paused };
       return { ...base, tone: "ok", label: "Up to date", paused };
   }
 }
 
 function mountKeys(mount: CloudMount | undefined) {
-  return mount ? { mountId: mount._id, rootKey: mount.rootKey, linkedToMountId: mount.linkedToMountId } : {};
+  return mount ? { mountId: mount._id, cloudKey: mount.cloudKey, linkedToMountId: mount.linkedToMountId } : {};
 }
 
 function remoteFolder(mount: CloudMount, actionable: boolean, offlineLabel: string): FolderView {
@@ -250,7 +267,7 @@ function thisComputerView(local: LocalBridge, cloud: CloudDevice | undefined, mo
     officeFiles: live ? (status?.officeFiles ?? []) : [],
     onenote: live ? (status?.onenote ?? undefined) : undefined,
     syncLog: live ? (status?.syncLog ?? []) : [],
-    updateNote: live ? (status?.updateNote ?? undefined) : undefined,
+    updateNote: live ? standingUpdateNote(status?.updateNote, status?.version) : undefined,
     paused: allPaused,
   };
   if (updateRequired)
@@ -266,7 +283,7 @@ function thisComputerView(local: LocalBridge, cloud: CloudDevice | undefined, mo
           : local.reachability === "running"
             ? "Spectra for desktop is running. Try again to reconnect this browser to it."
             : reporting
-              ? "Spectra for desktop is connected, but this browser can't reach it. Try again. If that doesn't work, quit Spectra from its icon near the clock and open it again."
+              ? "Spectra for desktop is connected, but this browser can't reach it. Try again. If that doesn't work, quit Spectra from its icon (near the clock, or in a Mac's menu bar) and open it again."
               : "Spectra for desktop isn't running. Open it on this computer, then try again.";
     return { ...common, tone: "offline", label: "Not connected", detail };
   }
@@ -312,6 +329,20 @@ function otherDeviceView(device: CloudDevice, mounts: CloudMount[], now: number)
   return { ...base, tone: "ok", label: "Connected", detail: seen };
 }
 
+/** The same computer its own app shows, from a browser that can only read about it. */
+function sealedView(view: DeviceView): DeviceView {
+  const where = "Safari can't reach apps on this Mac, so change what syncs in Spectra's own app or in Chrome.";
+  return {
+    ...view,
+    isThisComputer: true,
+    sealed: true,
+    folders: view.folders.map((folder) => (folder.label === "On that computer" ? { ...folder, label: "On this computer" } : folder)),
+    ...(view.tone === "ok" ? { detail: where } : view.online ? {} : { detail: `Spectra's app isn't running here. ${where}` }),
+    ...(view.updateRequired ? { detail: "Update Spectra for desktop in its own app." } : {}),
+    ...(view.paused ? { detail: "Syncing is paused on this computer." } : {}),
+  };
+}
+
 /**
  * This computer is the one whose Bridge answers here, or the one this browser
  * paired before (its id is cached). A computer Spectra has forgotten, or one
@@ -321,6 +352,8 @@ export function devicesModel(input: {
   local: LocalBridge;
   cloud: CloudOverview | null | undefined;
   now: number;
+  /** This computer, where the browser can't reach its Bridge to ask (this-mac.ts). */
+  sealedId?: string | null;
 }): DevicesModel {
   const { local, cloud, now } = input;
   const devices = (cloud?.devices ?? []).filter((device) => device.state === "active");
@@ -331,23 +364,25 @@ export function devicesModel(input: {
   const live = local.reachability === "connected" && Boolean(local.status?.paired);
   // Once the cloud has loaded, a cached id it no longer knows was removed.
   const known = Boolean(localId) && (live || cloud == null || Boolean(cloudThis));
+  const sealed = known ? undefined : devices.find((device) => device._id === input.sealedId);
+  const ofDevice = (id: string) => mounts.filter((mount) => mount.deviceId === id && mount.state !== "revoked");
   const thisComputer = known
-    ? thisComputerView(local, cloudThis, mounts.filter((mount) => mount.deviceId === localId && mount.state !== "revoked"), now)
-    : null;
+    ? thisComputerView(local, cloudThis, localId ? ofDevice(localId) : [], now)
+    : sealed
+      ? sealedView(otherDeviceView(sealed, ofDevice(sealed._id), now))
+      : null;
   const others = devices
-    .filter((device) => device._id !== localId)
+    .filter((device) => device._id !== localId && device !== sealed)
     .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-    .map((device) =>
-      otherDeviceView(device, mounts.filter((mount) => mount.deviceId === device._id && mount.state !== "revoked"), now),
-    );
+    .map((device) => otherDeviceView(device, ofDevice(device._id), now));
   markTwins([...(thisComputer ? [thisComputer] : []), ...others]);
   return { thisComputer, others };
 }
 
 /**
  * The same folder synced from two computers (OneDrive, Dropbox or iCloud keep
- * it on both) comes into Spectra twice. Spectra only knows each folder's name
- * elsewhere, so a shared name is the sign it says something about.
+ * it on both) is one folder in Spectra. One whose computers can't tell comes in
+ * twice: a shared name is the sign it says something about.
  */
 function markTwins(devices: DeviceView[]) {
   const key = (folder: FolderView) => (folder.kind === "file" ? null : folder.name.trim().toLocaleLowerCase());
@@ -359,7 +394,9 @@ function markTwins(devices: DeviceView[]) {
       const others = devices.filter((other) => other !== device);
       const same = others
         .flatMap((other) => other.folders.map((theirs) => ({ other, theirs })))
-        .find(({ theirs }) => linkedByHand(folder, theirs) || Boolean(folder.rootKey && theirs.rootKey === folder.rootKey));
+        .find(({ theirs }) => linkedByHand(folder, theirs) ||
+          Boolean(folder.rootNodeId && theirs.rootNodeId === folder.rootNodeId) ||
+          Boolean(folder.cloudKey && theirs.cloudKey === folder.cloudKey));
       if (same) {
         folder.sameAs = { computer: same.other.name, byHand: linkedByHand(folder, same.theirs) };
         continue;
@@ -383,7 +420,7 @@ export type NativeWrites = "always" | "ask" | "never";
 
 export const NATIVE_WRITES_OPTIONS: ReadonlyArray<{ value: NativeWrites; label: string; description: string }> = [
   { value: "always", label: "Always", description: "Spectra saves changes to your desktop files." },
-  { value: "ask", label: "Ask first", description: "Normal edits save automatically. Spectra AI asks before destructive changes." },
+  { value: "ask", label: "Ask first", description: "Your edits save to the file. Spectra AI asks before changing one." },
   { value: "never", label: "Never", description: "Desktop files stay as they are. Changes stay in Spectra." },
 ];
 

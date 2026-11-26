@@ -45,5 +45,6 @@ describe("Claude Code's models", () => {
     expect(claudeModelAlias("claude-haiku-5-5")).toBe("haiku");
     expect(claudeModelAlias("opus")).toBe("opus");
     expect(claudeModelAlias("")).toBe("");
+    expect(claudeModelAlias("claude-fable-5-2", [{ id: "claude-fable-5-2" }])).toBe("claude-fable-5-2");
   });
 });

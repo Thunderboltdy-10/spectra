@@ -43,7 +43,7 @@ pub trait Platform: Send + Sync {
     /// Forgets a stored device credential when this computer is unpaired.
     /// A credential that was never stored is already forgotten.
     fn delete_credential(&self, account_id: &str) -> anyhow::Result<()> {
-        match keyring::Entry::new("Spectra Bridge", account_id)?.delete_credential() {
+        match keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(error.into()),
         }
@@ -142,12 +142,12 @@ mod host {
         }
 
         fn store_credential(&self, account_id: &str, credential: &str) -> anyhow::Result<()> {
-            keyring::Entry::new("Spectra Bridge", account_id)?.set_password(credential)?;
+            keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?.set_password(credential)?;
             Ok(())
         }
 
         fn read_credential(&self, account_id: &str) -> anyhow::Result<Option<String>> {
-            let entry = keyring::Entry::new("Spectra Bridge", account_id)?;
+            let entry = keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?;
             match entry.get_password() {
                 Ok(value) => Ok(Some(value)),
                 Err(keyring::Error::NoEntry) => Ok(None),
@@ -220,6 +220,14 @@ mod host {
                 file_index: meta.ino() as u128,
             })
         }
+        // iCloud Drive, OneDrive and Dropbox all leave files on a Mac this way:
+        // listed, with their bytes still in the cloud (SF_DATALESS).
+        #[cfg(target_os = "macos")]
+        fn is_online_only(&self, _path: &Path, metadata: &std::fs::Metadata) -> bool {
+            use std::os::macos::fs::MetadataExt;
+            const SF_DATALESS: u32 = 0x4000_0000;
+            metadata.st_flags() & SF_DATALESS != 0
+        }
         fn is_locked(&self, _path: &Path) -> io::Result<bool> {
             Ok(false)
         }
@@ -235,19 +243,98 @@ mod host {
             Ok(())
         }
         fn store_credential(&self, account_id: &str, credential: &str) -> anyhow::Result<()> {
-            keyring::Entry::new("Spectra Bridge", account_id)?.set_password(credential)?;
+            let kept = keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)
+                .and_then(|entry| entry.set_password(credential));
+            #[cfg(target_os = "macos")]
+            {
+                let filed = mac_key::store(account_id, credential);
+                // Either place is enough to stay connected.
+                if kept.is_ok() || filed.is_ok() {
+                    return Ok(());
+                }
+                filed?;
+            }
+            kept?;
             Ok(())
         }
         fn read_credential(&self, account_id: &str) -> anyhow::Result<Option<String>> {
-            let entry = keyring::Entry::new("Spectra Bridge", account_id)?;
-            match entry.get_password() {
+            let entry = keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?;
+            let kept = match entry.get_password() {
                 Ok(v) => Ok(Some(v)),
                 Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(e.into()),
+                Err(e) => Err(anyhow::Error::from(e)),
+            };
+            #[cfg(target_os = "macos")]
+            {
+                if !matches!(kept, Ok(Some(_)))
+                    && let Some(filed) = mac_key::read(account_id)
+                {
+                    return Ok(Some(filed));
+                }
+                // Saved only in the Keychain by an older version: kept in the file too from now on.
+                if let Ok(Some(credential)) = &kept
+                    && mac_key::read(account_id).is_none()
+                {
+                    let _ = mac_key::store(account_id, credential);
+                }
+            }
+            kept
+        }
+        fn delete_credential(&self, account_id: &str) -> anyhow::Result<()> {
+            #[cfg(target_os = "macos")]
+            mac_key::delete(account_id);
+            match keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(error) => Err(error.into()),
             }
         }
         fn enable_autostart(&self) -> anyhow::Result<()> {
             Ok(())
+        }
+    }
+
+    /// The Mac app is signed ad hoc, so each update is a different app to the
+    /// Keychain, which can then refuse it the key it saved (or ask, unseen,
+    /// at login). The key is also kept in a file only this user can read, so
+    /// an update never disconnects the computer.
+    #[cfg(target_os = "macos")]
+    mod mac_key {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        use std::path::PathBuf;
+
+        fn path(account_id: &str) -> Option<PathBuf> {
+            let safe: String = account_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+            if safe.is_empty() {
+                return None;
+            }
+            let home = PathBuf::from(std::env::var_os("HOME")?);
+            Some(home.join("Library/Application Support").join(crate::edition::IDENTIFIER).join("keys").join(safe))
+        }
+
+        pub fn store(account_id: &str, credential: &str) -> anyhow::Result<()> {
+            use std::io::Write;
+            let path = path(account_id).ok_or_else(|| anyhow::anyhow!("No place for this computer's key"))?;
+            let folder = path.parent().expect("a key has a folder");
+            std::fs::create_dir_all(folder)?;
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
+            let temporary = path.with_extension("new");
+            let mut file = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&temporary)?;
+            file.write_all(credential.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&temporary, &path)?;
+            Ok(())
+        }
+
+        pub fn read(account_id: &str) -> Option<String> {
+            let text = std::fs::read_to_string(path(account_id)?).ok()?;
+            let text = text.trim();
+            (!text.is_empty()).then(|| text.to_string())
+        }
+
+        pub fn delete(account_id: &str) {
+            if let Some(path) = path(account_id) {
+                let _ = std::fs::remove_file(path);
+            }
         }
     }
 }
@@ -282,11 +369,11 @@ mod host {
             Ok(())
         }
         fn store_credential(&self, account_id: &str, credential: &str) -> anyhow::Result<()> {
-            keyring::Entry::new("Spectra Bridge", account_id)?.set_password(credential)?;
+            keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?.set_password(credential)?;
             Ok(())
         }
         fn read_credential(&self, account_id: &str) -> anyhow::Result<Option<String>> {
-            let entry = keyring::Entry::new("Spectra Bridge", account_id)?;
+            let entry = keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?;
             match entry.get_password() {
                 Ok(v) => Ok(Some(v)),
                 Err(keyring::Error::NoEntry) => Ok(None),

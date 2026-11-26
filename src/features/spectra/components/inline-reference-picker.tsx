@@ -3,16 +3,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
-import { FileQuestion, Loader2, Search } from "@/components/icons/glyph-icons";
+import { ChevronRight, FileQuestion, Loader2, Search } from "@/components/icons/glyph-icons";
 import { describeFailure } from "@/components/ui/truthful-state";
 import { toast } from "@/components/ui/toast";
 import type { SpectraArtifact } from "../data/api";
 import type { ArtifactTypeKey } from "../artifacts/types";
 import type { CompatibilityProfile } from "../commands/types";
-import { workTypeMeta } from "./artifact-card";
+import { presentArtifact } from "../artifacts/presentation";
 import { workCardStyle } from "./work-card";
 import { rankEmbedCandidates } from "./embed-candidates";
 import { useAddReference } from "./use-add-reference";
+import { EmbedShowChooser } from "./embed-show-chooser";
+import { hasSections, type EmbedShown } from "../../../../shared/embed-sections";
 import { useRelated, useSemanticSearch } from "../semantic/use-semantic";
 import type { SemanticAnchor } from "../../../../shared/semantic-types";
 import { useSpectraMotion } from "../motion/motion-level";
@@ -22,17 +24,22 @@ const SHOWN = 8;
 const WIDTH = 380;
 const GAP = 8;
 
+function caretAtEnd(input: HTMLInputElement | null) {
+  return Boolean(input && input.selectionStart === input.value.length);
+}
+
 /** A search or related hit names its work by the anchor; other kinds never match a work id. */
 function workIdOf(result: { itemId: string; anchor: SemanticAnchor }) {
   return result.anchor.kind === "artifact" ? result.anchor.artifactId : result.itemId;
 }
 
 /**
- * "/ Reference" in a page: a small search at the caret. Typing narrows the
+ * "/ Embed" in a page: a small search at the caret. Typing narrows the
  * work (related and recent first, then what the words find); Enter or a click
- * sets the chosen work into the page right there, live and usable. How it
- * shows is changed afterwards from the embed's own menu, so choosing is one
- * step and nothing else on screen moves or dims.
+ * sets the chosen work into the page right there, live and usable. A work of
+ * parts (pages, slides, cards) can be opened first, by its arrow or the right
+ * arrow key, to choose which of them this place shows; that can be changed
+ * afterwards from the embed's own menu too.
  */
 export function InlineReferencePicker({
   at,
@@ -56,7 +63,9 @@ export function InlineReferencePicker({
   const [active, setActive] = useState(0);
   const [adding, setAdding] = useState<string | null>(null);
   const [place, setPlace] = useState<{ left: number; top: number }>({ left: at.x, top: at.y + GAP });
+  const [parts, setParts] = useState<SpectraArtifact | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const motionLevel = useSpectraMotion();
   const addReference = useAddReference({ containerId, containerWorkType, compatibilityProfile });
   const semantic = useSemanticSearch(query, { kinds: ["artifact"], limit: 20, openItemIds: [containerId] });
@@ -81,7 +90,7 @@ export function InlineReferencePicker({
     const below = at.y + GAP;
     const top = below + height > window.innerHeight - 12 ? Math.max(12, at.y - 28 - GAP - height) : below;
     setPlace({ left, top });
-  }, [at.x, at.y, candidates.length]);
+  }, [at.x, at.y, candidates.length, parts]);
 
   useEffect(() => setActive(0), [query]);
 
@@ -93,14 +102,14 @@ export function InlineReferencePicker({
     return () => document.removeEventListener("pointerdown", away, true);
   }, [onClose]);
 
-  async function choose(source: SpectraArtifact | undefined) {
+  async function choose(source: SpectraArtifact | undefined, shown?: EmbedShown) {
     if (!source || adding) return;
     setAdding(source._id);
     try {
-      await addReference(source, { stackOnto });
+      await addReference(source, { stackOnto, shown });
       onClose();
     } catch (error) {
-      toast.error(describeFailure(error, { fallback: "Could not add this reference." }).message);
+      toast.error(describeFailure(error, { fallback: "Could not embed this artifact." }).message);
       setAdding(null);
     }
   }
@@ -109,7 +118,7 @@ export function InlineReferencePicker({
     <motion.div
       ref={rootRef}
       role="dialog"
-      aria-label="Add a reference"
+      aria-label="Embed an artifact"
       className="inline-reference-picker"
       style={{ left: place.left, top: place.top, width: WIDTH }}
       initial={motionLevel.disabled ? false : { opacity: 0, y: -4, scale: 0.98 }}
@@ -118,7 +127,13 @@ export function InlineReferencePicker({
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
-          onClose();
+          if (parts) setParts(null);
+          else onClose();
+        } else if (parts) {
+          return;
+        } else if (event.key === "ArrowRight" && candidates[active] && hasSections(candidates[active].blueprintKey) && caretAtEnd(searchRef.current)) {
+          event.preventDefault();
+          setParts(candidates[active]);
         } else if (event.key === "ArrowDown") {
           event.preventDefault();
           setActive((value) => Math.min(candidates.length - 1, value + 1));
@@ -131,14 +146,24 @@ export function InlineReferencePicker({
         }
       }}
     >
+      {parts ? (
+        <EmbedShowChooser
+          work={parts}
+          busy={adding === parts._id}
+          onBack={() => setParts(null)}
+          onEmbed={(shown) => void choose(parts, shown)}
+        />
+      ) : (
+      <>
       <label className="inline-reference-search">
         <Search className="size-4" aria-hidden />
         <input
+          ref={searchRef}
           autoFocus
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Find artifacts to show here"
-          aria-label="Find artifacts to show here"
+          placeholder="Find an artifact to embed"
+          aria-label="Find an artifact to embed"
           role="combobox"
           aria-expanded="true"
           aria-controls="inline-reference-results"
@@ -147,7 +172,7 @@ export function InlineReferencePicker({
       </label>
       <ul id="inline-reference-results" role="listbox" className="inline-reference-results">
         {candidates.map((artifact, index) => {
-          const meta = workTypeMeta[artifact.blueprintKey as ArtifactTypeKey];
+          const meta = presentArtifact(artifact);
           const Icon = meta?.icon ?? FileQuestion;
           return (
             <li
@@ -165,6 +190,21 @@ export function InlineReferencePicker({
               </span>
               <span className="inline-reference-name">{artifact.title || "Untitled"}</span>
               <span className="inline-reference-kind">{meta?.label}</span>
+              {hasSections(artifact.blueprintKey) ? (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  className="inline-reference-parts"
+                  aria-label={`Choose what of ${artifact.title || "Untitled"} to show`}
+                  title="Choose what to show"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setParts(artifact);
+                  }}
+                >
+                  <ChevronRight className="size-4" />
+                </button>
+              ) : null}
             </li>
           );
         })}
@@ -172,6 +212,8 @@ export function InlineReferencePicker({
           <li className="inline-reference-none">{searching ? "Looking…" : "Nothing matches. Try other words."}</li>
         ) : null}
       </ul>
+      </>
+      )}
     </motion.div>,
     document.body,
   );

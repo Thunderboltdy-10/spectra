@@ -176,7 +176,7 @@ function ItemList({
     // The island's band at the bottom is not room: a list under it is hidden.
     const island =
       Number.parseFloat(
-        getComputedStyle(document.documentElement).getPropertyValue("--spectra-composer-safe-area"),
+        document.documentElement.style.getPropertyValue("--spectra-composer-safe-area"),
       ) || 0;
     const roomBelow = window.innerHeight - rect.bottom - island;
     const above = roomBelow < Math.min(LIST_MAX_HEIGHT, 240) && rect.top > roomBelow;

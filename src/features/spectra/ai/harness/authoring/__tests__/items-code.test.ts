@@ -153,6 +153,36 @@ describe("code authoring", () => {
   });
 });
 
+describe("reading a big project", () => {
+  const big = codeFromSpec(
+    { files: [
+      { path: "src/data.js", source: `export const rows = [];\n${"// data\n".repeat(3_000)}` },
+      { path: "index.html", source: '<script type="module" src="src/main.js"></script>' },
+      { path: "src/main.js", source: 'import { rows } from "./data.js";\nexport function draw() {\n  return rows;\n}' },
+    ], entry: "index.html" },
+    sequentialIdFactory(),
+  );
+
+  it("names every file and what it offers, with those that fit", () => {
+    const read = codeOutline(big);
+    expect(read).toMatch(/src\/data\.js \(\d+ lines\): rows/);
+    expect(read).toMatch(/src\/main\.js \(4 lines\): draw/);
+    expect(read).toContain("--- src/main.js");
+    expect(read).not.toContain("--- src/data.js");
+    expect(read.length).toBeLessThan(13_000);
+  });
+
+  it("finds text across its files, and goes on from where a long file stops", () => {
+    expect(codeOutline(big, { find: "ROWS" })).toBe("src/data.js:1  export const rows = [];\nsrc/main.js:1  import { rows } from \"./data.js\";\nsrc/main.js:3  return rows;");
+    expect(codeOutline(big, { find: "/^export function/" })).toMatch(/^src\/main\.js:2/);
+    expect(codeOutline(big, { find: "nowhere" })).toBe('Nothing has "nowhere".');
+    expect(() => codeOutline(big, { find: "/(/" })).toThrow(/not a valid/);
+    const part = codeOutline(big, { file: "src/data.js" });
+    const from = Number(/read from (\d+)/.exec(part)![1]);
+    expect(codeOutline(big, { file: "src/data.js", from, to: from })).toContain(`${from}  // data`);
+  });
+});
+
 describe("flattened code sources", () => {
   it("restores line breaks a model wrote as escapes", async () => {
     const { unescapeFlattenedSource } = await import("../../../../code/model");

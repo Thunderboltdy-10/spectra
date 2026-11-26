@@ -9,6 +9,7 @@ vi.mock("../school/school-classes", () => ({ useDueByClass: () => ({ tasks: [] }
 vi.mock("../school/use-deadline-classes", () => ({ useDeadlineClasses: () => () => null }));
 vi.mock("../school/open-school-task", () => ({ schoolTaskHref: (id: string) => `/school?task=${id}`, useOpenSchoolTask: () => ({ onTaskClick: vi.fn() }) }));
 vi.mock("../calendar/ui/calendar-plans", () => ({ usePlanGroups: () => ({ toDo: [], own: [] }), planWorkId: () => undefined }));
+vi.mock("../school/use-class-book", async (original) => ({ ...(await original<typeof import("../school/use-class-book")>()), useClassBook: () => ({ loading: false, classes: [], named: () => null, idNamed: () => null, of: () => null }) }));
 
 it("opens a class's matching workspace from Home and keeps Calendar as the fallback", () => {
   const now = new Date(2026, 9, 30, 12).getTime();

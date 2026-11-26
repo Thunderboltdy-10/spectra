@@ -15,6 +15,7 @@ export const LOCAL_YJS_BASE_STORE = "work-bases";
 const LOCAL_YJS_BASE_CHUNK_BYTES = 512 * 1024;
 export const LOCAL_PERSISTENCE_ORIGIN = Symbol("spectra-local-persistence");
 export const LOCAL_PERSISTENCE_MAX_ATTEMPTS = 8;
+const MAX_DURABLE_BASE_BYTES = 2 * 1024 * 1024;
 
 // React cleanup cannot await IndexedDB. A replacement editor must wait for
 // the previous instance's final write before restoring the same cache key.
@@ -36,7 +37,10 @@ export type LocalYjsRecord = {
   baseId?: string;
   baseUpdate?: Uint8Array;
   baseByteLength?: number;
-  recoveryConflict?: NativeRecoveryConflict;
+  /** null: the clash was settled, whatever an earlier save says. */
+  recoveryConflict?: NativeRecoveryConflict | null;
+  /** While edits wait: what the room last held for certain, to tell whose words changed. */
+  durableBase?: Uint8Array;
   recoveryAnchor?: DurableRoomAnchor;
   authoredRegionIds?: string[];
   recoveryGeneration?: number;
@@ -98,7 +102,7 @@ export type LocalYjsLimits = { perWorkBytes: number; totalBytes: number; maxWork
 
 function recordMeta(record: LocalYjsRecord): LocalYjsMeta {
   return { key: record.key, bytes: record.bytes, lastOpenedAt: record.lastOpenedAt, pendingRemoteSync: record.pendingRemoteSync,
-    generation: localRecordGeneration(record), recoveryAnchor: record.recoveryAnchor, recoveryConflict: record.recoveryConflict,
+    generation: localRecordGeneration(record), recoveryAnchor: record.recoveryAnchor, recoveryConflict: record.recoveryConflict ?? undefined,
     authoredRegionIds: record.authoredRegionIds, updatedAt: record.updatedAt };
 }
 
@@ -132,13 +136,16 @@ export function mergeLocalYjsRecord(previous: LocalYjsRecord | null, incoming: L
     ancestry.recoveryAnchor.nextSequence === previous.recoveryAnchor.nextSequence &&
     ancestry.recoveryAnchor.frontierHash === previous.recoveryAnchor.frontierHash;
   const durableFrontier = fromPrevious ? previous.durableFrontier : incoming.durableFrontier;
+  const pendingRemoteSync = incoming.pendingRemoteSync || Boolean(previous?.pendingRemoteSync && !covered);
+  const durableBase = pendingRemoteSync ? (previous?.pendingRemoteSync && fromPrevious ? previous.durableBase : undefined) ?? incoming.durableBase : undefined;
   const journalBytes = update.byteLength + (durableFrontier?.byteLength ?? 0);
   if (journalBytes > maxBytes) throw new Error("LOCAL_YJS_QUOTA_RESERVED_FOR_PENDING_CHANGES");
   Y.decodeUpdate(update);
-  return { ...incoming, generation: crypto.randomUUID(), baseId, baseByteLength: baseUpdate?.byteLength, update, bytes: journalBytes + (baseUpdate?.byteLength ?? 0),
-    ...ancestry, durableFrontier,
-    recoveryConflict: incoming.recoveryConflict ?? (covered && !incoming.pendingRemoteSync ? undefined : previous?.recoveryConflict),
-    pendingRemoteSync: incoming.pendingRemoteSync || Boolean(previous?.pendingRemoteSync && !covered) };
+  return { ...incoming, generation: crypto.randomUUID(), baseId, baseByteLength: baseUpdate?.byteLength, update,
+    bytes: journalBytes + (baseUpdate?.byteLength ?? 0) + (durableBase?.byteLength ?? 0),
+    ...ancestry, durableFrontier, durableBase, pendingRemoteSync,
+    recoveryConflict: incoming.recoveryConflict === null ? undefined
+      : incoming.recoveryConflict ?? (covered && !incoming.pendingRemoteSync ? undefined : previous?.recoveryConflict) };
 }
 export type LocalDurabilitySnapshot = {
   state: "loading" | "ready" | "persisting" | "local_only" | "quota_exceeded" | "unsupported" | "error" | "closed";
@@ -500,6 +507,9 @@ export class BoundedYjsLocalPersistence {
   private persistAttempts = 0;
   private durableFrontier: Uint8Array | null = null;
   private localBase: { id: string; update: Uint8Array } | null = null;
+  /** The last version the room held for certain; edits waiting here started from it. */
+  private durableBase: Uint8Array | null = null;
+  private conflictSettled = false;
   private recoveryAnchor: DurableRoomAnchor | undefined;
   private adoptionId: string | undefined;
   private readonly writerId = crypto.randomUUID();
@@ -576,12 +586,13 @@ export class BoundedYjsLocalPersistence {
         this.adoptionId = record.adoptionId;
         this.authoredRegionIds = recoveryRegionIds(record.authoredRegionIds ?? (record.pendingRemoteSync ? ["artifact:structure"] : []));
         this.documentPendingRemoteSync = record.pendingRemoteSync;
+        this.durableBase = record.pendingRemoteSync ? record.durableBase ?? null : this.boundedBase(record.update);
         this.snapshot = {
           state: record.pendingRemoteSync ? "local_only" : "ready",
           bytes: record.bytes,
           pendingRemoteSync: record.pendingRemoteSync,
           restored: true,
-          recoveryConflict: record.recoveryConflict,
+          recoveryConflict: record.recoveryConflict ?? undefined,
           recoveryAnchor: this.recoveryAnchor,
           authoredRegionIds: this.authoredRegionIds,
           generation: localRecordGeneration(record), branchKey: record.key, updatedAt: record.updatedAt,
@@ -743,7 +754,7 @@ export class BoundedYjsLocalPersistence {
     version: number,
     pendingRemoteSync: boolean,
     closing: boolean,
-    recovery: Pick<LocalYjsRecord, "recoveryMode" | "durableFrontier" | "baseId" | "baseUpdate" | "recoveryAnchor" | "authoredRegionIds" | "recoveryGeneration"> = {},
+    recovery: Pick<LocalYjsRecord, "recoveryMode" | "durableFrontier" | "baseId" | "baseUpdate" | "durableBase" | "recoveryAnchor" | "authoredRegionIds" | "recoveryGeneration"> = {},
   ) {
     if (!this.store) return;
     if (update.byteLength > this.perWorkBytes) {
@@ -766,13 +777,13 @@ export class BoundedYjsLocalPersistence {
         pendingRemoteSync,
         modelVersion: this.options.modelVersion,
         adoptionId: this.adoptionId, writerId: this.writerId,
-        recoveryConflict: this.snapshot.recoveryConflict,
+        recoveryConflict: this.snapshot.recoveryConflict ?? (this.conflictSettled ? null : undefined),
         ...recovery,
       }, { perWorkBytes: this.perWorkBytes, totalBytes: this.totalBytes, maxWorks: this.maxWorks });
       this.persistAttempts = 0;
       failedWrites.delete(this.options.key);
       if (committed.baseId && committed.baseUpdate) this.localBase = { id: committed.baseId, update: committed.baseUpdate };
-      if (committed.key !== this.options.key) this.snapshot = { ...this.snapshot, recoveryConflict: committed.recoveryConflict };
+      if (committed.key !== this.options.key) this.snapshot = { ...this.snapshot, recoveryConflict: committed.recoveryConflict ?? undefined };
       this.dirty = version !== this.changeVersion ||
         pendingRemoteSync !== this.documentPendingRemoteSync;
       if (!closing)
@@ -786,7 +797,7 @@ export class BoundedYjsLocalPersistence {
           bytes: committed.bytes,
           error: undefined,
           retryExhausted: false,
-          recoveryConflict: committed.recoveryConflict,
+          recoveryConflict: committed.recoveryConflict ?? undefined,
           recoveryAnchor: committed.recoveryAnchor,
           authoredRegionIds: committed.authoredRegionIds,
           generation: localRecordGeneration(committed), branchKey: committed.key, updatedAt: committed.updatedAt,
@@ -907,7 +918,7 @@ export class BoundedYjsLocalPersistence {
     return { archivedBranchId: result.archivedBranchId, adoptionId };
   }
 
-  private captureRecovery(): Pick<LocalYjsRecord, "update" | "recoveryMode" | "durableFrontier" | "baseId" | "baseUpdate" | "recoveryAnchor" | "authoredRegionIds" | "recoveryGeneration"> {
+  private captureRecovery(): Pick<LocalYjsRecord, "update" | "recoveryMode" | "durableFrontier" | "baseId" | "baseUpdate" | "durableBase" | "recoveryAnchor" | "authoredRegionIds" | "recoveryGeneration"> {
     let update = this.localBase
       ? Y.encodeStateAsUpdate(this.options.document, Y.encodeStateVectorFromUpdate(this.localBase.update))
       : Y.encodeStateAsUpdate(this.options.document);
@@ -918,7 +929,9 @@ export class BoundedYjsLocalPersistence {
       this.localBase = { id: crypto.randomUUID(), update: this.localBase ? Y.encodeStateAsUpdate(this.options.document) : update };
       update = Y.encodeStateAsUpdate(this.options.document, Y.encodeStateVectorFromUpdate(this.localBase.update));
     }
+    if (!this.documentPendingRemoteSync) this.durableBase = this.boundedBase(update);
     return { update, recoveryAnchor: this.recoveryAnchor, authoredRegionIds: [...this.authoredRegionIds],
+      ...(this.documentPendingRemoteSync && this.durableBase ? { durableBase: this.durableBase } : {}),
       recoveryGeneration: this.changeVersion, durableFrontier: this.durableFrontier?.slice(),
       ...(this.localBase ? { recoveryMode: "delta" as const, baseId: this.localBase.id, baseUpdate: this.localBase.update } : {}) };
   }
@@ -930,8 +943,38 @@ export class BoundedYjsLocalPersistence {
     await this.persistNow();
   }
 
+  /** A very large work keeps no second copy; its clashes are then told by what reads differently. */
+  private boundedBase(update: Uint8Array) {
+    return !this.localBase && update.byteLength <= MAX_DURABLE_BASE_BYTES ? update.slice() : null;
+  }
+
+  getDurableBase() { return this.durableBase; }
+
+  /** The two edits belong together after all, or someone chose: this draft syncs like any other. */
+  settleConflict() {
+    if (this.retired || !this.snapshot.recoveryConflict) return;
+    this.conflictSettled = true;
+    this.changeVersion += 1;
+    this.dirty = true;
+    this.patch({ recoveryConflict: undefined });
+    this.schedulePersist();
+  }
+
+  /** Sets a complete copy of the waiting draft aside on this device. */
+  async keepCopy() {
+    if (!this.store) return null;
+    await this.persistNow();
+    const active = await this.store.get(this.options.key);
+    if (!active?.pendingRemoteSync) return null;
+    const key = `${localRecoveryBranchPrefix(this.options.key)}${crypto.randomUUID()}`;
+    await this.store.put({ ...active, key, generation: crypto.randomUUID(),
+      recoveryConflict: active.recoveryConflict ?? { regionIds: [...(active.authoredRegionIds ?? [])], nativeOperationId: null } });
+    return key;
+  }
+
   preserveConflict(conflict: NativeRecoveryConflict) {
     if (this.snapshot.recoveryConflict === conflict || this.retired) return;
+    this.conflictSettled = false;
     this.changeVersion += 1;
     this.dirty = true;
     this.documentPendingRemoteSync = true;

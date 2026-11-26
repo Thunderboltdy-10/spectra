@@ -1104,8 +1104,8 @@ describe("ManageBac account isolation", () => {
     expect(refreshed.calendar[0]?.sourceHash).toBe("timetable-v2");
     expect(refreshed.projection?.projectionId).toBe(String(refreshed.calendar[0]?._id));
     expect(refreshed.unrelatedCalendar?.title).toBe("Bob's unrelated event");
-    expect(refreshed.unrelatedProjection?.state).toBe("conflicted");
-    expect(refreshed.missingProjection?.state).toBe("conflicted");
+    expect(refreshed.unrelatedProjection?.sourceHash).toBe("timetable-v1");
+    expect(refreshed.missingProjection?.sourceHash).toBe("timetable-v1");
 
     const repeatRun = await insertTimetableRun(t, fixture, fixture.aliceId);
     await commitTimetablePage(
@@ -1856,8 +1856,8 @@ describe("ManageBac account isolation", () => {
       return { overlay, conflicts };
     });
     expect(state.overlay?.notes).toBe("Personal study plan — keep me");
-    expect(state.conflicts.length).toBeGreaterThanOrEqual(1);
-    expect(state.conflicts.some((item) => item.status === "open")).toBe(true);
+    expect(state.conflicts).toEqual([]);
+    expect(state.overlay?.sourceHashAtEdit).toBe("deadline-hash-v2");
 
     // Partial update must not wipe notes.
     await asAlice.mutation(api.managebac.setOverlay, {

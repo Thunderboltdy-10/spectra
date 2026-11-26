@@ -1,5 +1,6 @@
 "use client";
 
+import { IslandMark } from "@/components/ui/island-marks";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { X } from "@/components/icons/glyph-icons";
@@ -46,6 +47,7 @@ export function PresentationRehearsalReport({
 
   return createPortal(
     <div className="presentation-rehearsal" role="presentation">
+      <IslandMark kind="inert" />
       <div
         ref={sheetRef}
         tabIndex={-1}

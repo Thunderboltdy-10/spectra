@@ -912,6 +912,13 @@ export async function exportDocxCopy(
         await appendParagraph(document, { type: "paragraph", content: [node] }, undefined, options.resolveAsset);
         continue;
       }
+      if (node.type === "visual") {
+        // Word has nothing that runs: the copy names it where it stood.
+        const label = `${String(record(node.attrs).title || "Visual")} (an interactive visual, in Spectra)`;
+        await appendParagraph(document, { type: "paragraph", content: [{ type: "text", text: label, marks: [{ type: "italic" }] }] }, undefined, options.resolveAsset);
+        notes.push({ scope: "visual", level: "adapted", message: "The copy names the visual where it stood; it runs in Spectra." });
+        continue;
+      }
       if (node.type === "spectraReference" || node.type === "spectraCitation") {
         const attrs = record(node.attrs);
         const label = String(

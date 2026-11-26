@@ -59,6 +59,7 @@ const eslintConfig = defineConfig([
     "workers/**",
     ".tmp-*/**",
     "bridge/target/**",
+    "bridge/bridge-app/desktop/opening.js",
     // Generated browser scripts, immutable verification evidence, and local
     // runtime state are not product source. P6 keeps their exclusion narrow;
     // all src/ design and correctness rules remain enabled.

@@ -1,3 +1,4 @@
+import { MAX_RUN_ATTACHMENTS } from "../shared/intake-limits";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { mutation, query } from "./functions";
@@ -8,6 +9,7 @@ import { getAuthenticatedActor } from "./identityShared";
 import { applicationApprovalScope } from "./spectraApplicationWriteScope";
 import { currentArtifactApprovalScope, preparedArtifactScope, type AllowedArtifactIntent } from "./spectraArtifactWriteScope";
 import { requireCurrentExecution } from "./spectraRunLifecycle";
+import { SPECTRA_RUN_LEASE_DURATION_MS } from "../src/features/spectra/ai/run-lease";
 import { mergeUiObserverInterest } from "./spectraUiObservation";
 import { vUiObserverInterest } from "./spectraUiObservationSchema";
 import {
@@ -215,7 +217,7 @@ export const queueSteer = mutation({
   handler: async (ctx, args) => {
     const { actor, run } = await ownedRun(ctx, args.runId);
     const text = args.text.trim().slice(0, 8_000);
-    const attachmentIds = [...new Set(args.attachmentIds ?? [])].slice(0, 4);
+    const attachmentIds = [...new Set(args.attachmentIds ?? [])].slice(0, MAX_RUN_ATTACHMENTS);
     if (!text && !attachmentIds.length) throw new Error("HARNESS_STEER_EMPTY: Write a message first.");
     for (const id of attachmentIds) {
       const attachment = await ctx.db.get(id);
@@ -405,7 +407,7 @@ export const answer = projectedMutation({
       const chosen = given.choiceKey ? options.find((option) => option.key === given.choiceKey) : undefined;
       if (given.choiceKey && !chosen)
         throw new Error("HARNESS_INPUT_CHANGED: That option is no longer offered. Refresh and answer again.");
-      const text = given.text?.trim().slice(0, 2_000);
+      const text = given.text?.trim().slice(0, 8_000);
       if (!chosen && !text) throw new Error("HARNESS_ANSWER_EMPTY: Choose an option or write an answer.");
       await ctx.db.patch(row._id, {
         answer: {
@@ -420,7 +422,7 @@ export const answer = projectedMutation({
         outcome: "proposed",
         phase: "applying",
         workerId: undefined,
-        leaseExpiresAt: undefined,
+        leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS,
         heartbeatAt: now,
         updatedAt: now,
       });
@@ -488,7 +490,7 @@ export const answer = projectedMutation({
         ? { uiObserverInterests: mergeUiObserverInterest(run, args.executionId, args.uiObserver) }
         : {}),
       workerId: undefined,
-      leaseExpiresAt: undefined,
+      leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS,
       heartbeatAt: now,
       updatedAt: now,
     });
@@ -595,7 +597,7 @@ export const handoff = mutation({
     await ctx.db.patch(run._id, {
       status: "queued",
       workerId: undefined,
-      leaseExpiresAt: undefined,
+      leaseExpiresAt: now + SPECTRA_RUN_LEASE_DURATION_MS,
       heartbeatAt: now,
       updatedAt: now,
     });

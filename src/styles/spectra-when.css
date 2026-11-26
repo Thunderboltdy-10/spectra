@@ -10,7 +10,7 @@
   padding: 0 10px;
   border: 1px solid var(--border-default);
   border-radius: var(--control-radius);
-  background: color-mix(in oklab, var(--card-paper) 70%, var(--bg-primary));
+  background: var(--bg-primary);
   color: var(--text-primary);
   font-size: var(--text-ui);
   font-variant-numeric: tabular-nums;

@@ -6,6 +6,8 @@ export type StorageStrategyFacts = {
   hasActiveLocal: boolean;
   localIsVerified: boolean;
   replicasAgree: boolean;
+  /** Spectra's copy holds edits the file on the computer does not have yet. */
+  localIsBehind?: boolean;
   hasProtectedPending: boolean;
 };
 
@@ -32,9 +34,14 @@ export function planStorageStrategyTransition(
     !facts.hasCloud && facts.hasActiveLocal && toPreset !== "device";
   if (requiresLocal && !facts.hasActiveLocal && !facts.hasCloud)
     throw new Error("STORAGE_STRATEGY_LOCAL_TARGET_REQUIRED");
-  if (requiresLocal && facts.hasActiveLocal && !facts.localIsVerified)
+  // Keeping both copies throws neither away: whichever is behind catches up.
+  const dropsACopy = toPreset !== "both";
+  if (dropsACopy && requiresLocal && facts.hasActiveLocal && !facts.localIsVerified)
     throw new Error("STORAGE_STRATEGY_LOCAL_NOT_VERIFIED");
   if (
+    dropsACopy &&
+    // Spectra's copy being the newer one is no reason to keep writing the file.
+    !(toPreset === "spectra" && facts.localIsBehind) &&
     facts.hasCloud &&
     facts.cloudHasPayload &&
     facts.hasActiveLocal &&

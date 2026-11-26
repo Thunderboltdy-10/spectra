@@ -1,3 +1,4 @@
+import { embedSections, embedShown, sectionNoun, shownSections } from "../../../../../../shared/embed-sections";
 import { commandCanBeReversed } from "../../../../../../shared/run-undo";
 import type { MemoryChange, MemoryChangeResult } from "../../../../../../shared/memory-files";
 import type {
@@ -31,12 +32,16 @@ import { parseModelOperation, type ModelOperation } from "@/features/spectra/ope
 import { conductParallelResearch } from "@/features/spectra/sources/research/parallel-search";
 import { applicationApprovalCategory, applicationCommandCategory, LOCAL_FILE_COMMANDS } from "../../../../../../shared/ai-application-approval";
 import { unpackOperationInput } from "../../../../../../shared/operation-content";
+import { nativeFormatForType, nativeTypeKeyFor } from "../../../../../../shared/native-formats";
 import { SEMANTIC_KINDS, type SemanticResult, type SemanticSearchResponse } from "../../../../../../shared/semantic-types";
 import { loadAgent } from "./agents";
+import { prepareStoredAttachments, type StoredAttachment } from "./attachments";
+import { attachmentParts } from "./environment";
 import { localFileCountForApplicationCommand } from "./authority";
 import { executeOperation, rows, type EffectContext } from "./effects";
 import { act, mutate, query, safeJson } from "./io";
-import { isSchoolApiPurpose, readSchoolApi } from "./school-read";
+import { openSyncedFile, readFromBackup, readStoredFile, workBehindRow } from "./stored-files";
+import { isSchoolApiPurpose, readSchoolApi, readSchoolTaskOfWork } from "./school-read";
 import { executeThreadRead } from "./thread-read";
 import { revertRun } from "./revert-run";
 import { DEFAULT_PERMISSION_PREFS, deniedResult, permissionDecision, type PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
@@ -75,7 +80,7 @@ const VERSION_SOURCES = new Set<string>(["manual", "ai", "revert", "import", "re
 const EMBED_STATES = new Set<string>(["ready", "no_access", "deleted", "archived", "version_unavailable", "removed"]);
 
 /** Commands whose result the model needs more of: an agent's answer, a compiled draft. */
-const LONG_RESULTS: Readonly<Record<string, number>> = { run_agent_bench: 6_000, compile_agent: 8_000 };
+const LONG_RESULTS: Readonly<Record<string, number>> = { run_agent_bench: 6_000, compile_agent: 8_000, read_computer_names: 9_000, bring_from_computer: 8_000 };
 
 function clip(value: string, max = 12_000) {
   return value.length > max ? `${value.slice(0, max)}\n… (cut short; ask for a narrower range)` : value;
@@ -333,35 +338,73 @@ export class ConvexHarnessBackend implements HarnessBackend {
     return { ok: true, content: [result.summary, ...(result.notes ?? [])].filter(Boolean).join("\n") };
   }
 
+  /** A work by its id, or by the id of a Library row that stands for it. */
+  private async artifactRecord(id: string): Promise<Record<string, unknown> | null> {
+    const read = (artifactId: string) =>
+      query<unknown & object, Record<string, unknown> | null>("spectraArtifacts:get", { actorClerkId: this.actorClerkId, artifactId }).catch(() => null);
+    const found = await read(id);
+    if (found && typeof found === "object") return found;
+    const behind = await workBehindRow(id);
+    return behind?.workId ? read(behind.workId) : null;
+  }
+
+  async readFile(id: string) {
+    const artifact = await this.artifactRecord(id);
+    if (!artifact) {
+      const behind = await workBehindRow(id);
+      return behind?.folder !== undefined ? { title: behind.folder || "That", problem: "is a folder: list what is in it with list_library and its folderId." } : null;
+    }
+    if (artifact.blueprintKey !== "resource") return null;
+    return readStoredFile(String(artifact._id ?? id), text(artifact.title) || "Untitled", text(artifact.nativeFormat));
+  }
+
   async getArtifact(id: string, signal: AbortSignal): Promise<ArtifactSnapshot | null> {
-    const artifact = await query<unknown & object, Record<string, unknown> | null>("spectraArtifacts:get", {
-      actorClerkId: this.actorClerkId,
-      artifactId: id,
-    }).catch(() => null);
-    if (!artifact || typeof artifact !== "object") return null;
+    let artifact = await this.artifactRecord(id);
+    if (!artifact) return null;
+    id = String(artifact._id ?? id);
+    // A synced file nobody has opened in Spectra yet: opening it is what turns
+    // it into work Spectra can read and edit.
+    if (artifact.blueprintKey === "resource") {
+      const opened = await openSyncedFile(id, text(artifact.nativeFormat), signal).catch(() => "no_lens" as const);
+      if (opened !== "opened") return null;
+      artifact = (await this.artifactRecord(id)) ?? artifact;
+    }
     const type = text(artifact.blueprintKey);
     if (!isArtifactTypeKey(type)) return null;
     const capabilities = Array.isArray(artifact.capabilities) ? artifact.capabilities : [];
     // A course syllabus stays as published; the person can copy it to annotate.
     const syllabus = Boolean(artifact.syllabus);
-    const canEdit = capabilities.includes("modify") && !syllabus;
+    let canEdit = capabilities.includes("modify") && !syllabus;
     // Viewer projections (a quiz without its answers) must not be replaced by
     // the full live document.
-    const live = canEdit
-      ? await readLiveArtifactValue({ artifactId: id, timeoutMs: 3_000, signal }).catch(() => null)
+    const onComputer = artifact.storageHome === "device";
+    let live = canEdit || onComputer
+      ? await readLiveArtifactValue({ artifactId: id, timeoutMs: onComputer ? 9_000 : 3_000, signal }).catch(() => null)
       : null;
-    if (artifact.storageHome === "device" && !live)
-      throw new Error("This artifact is kept on the person's computer, and Spectra for desktop isn't reachable right now. Tell them to open it.");
+    let readOnlyReason = syllabus ? "is a read-only course reference from IB sources. Offer a copy to annotate, or write alongside it; check its source links for the full requirements" : "";
+    if (onComputer && !live) {
+      const backup = await readFromBackup(id, type);
+      if (!backup)
+        throw new Error(`*${text(artifact.title) || "This artifact"}* is kept on the person's computer, which isn't reachable right now, and it has no backup. It opens once that computer is on with Spectra running.`);
+      live = backup.value;
+      canEdit = false;
+      readOnlyReason = `is kept on ${backup.computerName ?? "the person's computer"}, which isn't reachable. This is its backup${backup.at ? ` from ${new Date(backup.at).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""}, and it can be edited once that computer is on with Spectra running`;
+    }
     const current = overlayLiveArtifactRecord(artifact, live);
     const placement = rows(artifact.placements)[0];
+    const task = type === "planner_task" ? (current.content as { source?: { provider?: string } } | null) : null;
+    const schoolDetails = task?.source?.provider === "managebac"
+      ? await readSchoolTaskOfWork((name, args) => query(name, args), id, this.timeZone).catch(() => null)
+      : null;
     return {
+      ...(schoolDetails ? { schoolDetails } : {}),
       id: String(artifact._id ?? id),
       type,
       title: text(current.title) || "Untitled",
       content: current.content,
       ...(text(current.summary) ? { summary: text(current.summary) } : {}),
       canEdit,
-      ...(syllabus ? { readOnlyReason: "is a read-only course reference from IB sources. Offer a copy to annotate, or write alongside it; check its source links for the full requirements" } : {}),
+      ...(readOnlyReason ? { readOnlyReason } : {}),
       ...(placement && text(placement.workspaceTitle) ? { location: text(placement.workspaceTitle) } : {}),
       ...(typeof artifact.updatedAt === "number" ? { updatedAt: artifact.updatedAt } : {}),
     };
@@ -624,43 +667,71 @@ export class ConvexHarnessBackend implements HarnessBackend {
     }
   }
 
+  async checkCode(content: unknown) {
+    const { checkCode } = await import("@/features/spectra/code/check-server");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), 20_000);
+    });
+    return Promise.race([checkCode(content), late]).finally(() => clearTimeout(timer));
+  }
+
   async listLibrary(input: { query?: string; type?: string; folderId?: string; limit: number }): Promise<LibraryItem[]> {
-    const limit = Math.max(1, Math.min(40, input.limit));
+    const limit = Math.max(1, Math.min(51, input.limit));
+    const wanted = (item: LibraryItem) => ["work", "folder", "workspace"].includes(item.kind) && (!input.type || item.type === input.type || item.kind !== "work");
     if (input.query?.trim()) {
       const found = await query<unknown & object, Record<string, unknown>>("orgTree:search", {
         actorClerkId: this.actorClerkId,
         term: input.query.trim().slice(0, 240),
-        limit,
+        limit: Math.min(80, limit * 2),
         ...(input.folderId ? { scopeNodeId: input.folderId } : {}),
       }).catch(() => ({}) as Record<string, unknown>);
+      // One thing shown in two places is one thing.
+      const seen = new Set<string>();
       return rows(found.results ?? found.nodes)
-        .filter((item) => ["work", "folder", "workspace"].includes(text(item.kind)))
-        .filter((item) => !input.type || text(item.typeKey ?? item.blueprintKey) === input.type || text(item.kind) !== "work")
-        .map((item) => this.libraryItem(item));
+        .map((item) => this.libraryItem(item))
+        .filter((item) => wanted(item) && !seen.has(item.artifactId ?? item.id) && Boolean(seen.add(item.artifactId ?? item.id)))
+        .slice(0, limit);
     }
     if (input.folderId) {
-      const page = await query<unknown & object, { page?: unknown }>("orgTree:listChildren", {
-        actorClerkId: this.actorClerkId,
-        parentId: input.folderId,
-        paginationOpts: { numItems: limit, cursor: null },
-        sortKey: "updated",
-        direction: "desc",
-        ...(input.type ? { typeFilter: input.type } : {}),
-      }).catch(() => ({ page: [] }));
-      return rows(page.page)
-        .filter((item) => ["work", "folder", "workspace"].includes(text(item.kind)))
-        .map((item) => this.libraryItem(item));
+      const listed: LibraryItem[] = [];
+      let cursor: string | null = null;
+      // A type is looked for over a few pages: a synced file takes its type only from its format.
+      for (let pages = 0; pages < (input.type ? 4 : 1) && listed.length < limit; pages += 1) {
+        const page: { page?: unknown; isDone?: boolean; continueCursor?: string } = await query<unknown & object, { page?: unknown; isDone?: boolean; continueCursor?: string }>("orgTree:listChildren", {
+          actorClerkId: this.actorClerkId,
+          parentId: input.folderId,
+          paginationOpts: { numItems: input.type ? 100 : limit, cursor },
+          sortKey: "updated",
+          direction: "desc",
+          withoutThreads: true,
+        }).catch(() => ({ page: [], isDone: true }));
+        listed.push(...rows(page.page).map((item) => this.libraryItem(item)).filter(wanted));
+        if (page.isDone !== false || !page.continueCursor) break;
+        cursor = page.continueCursor;
+      }
+      return listed.slice(0, limit);
     }
-    const recent = await query<unknown & object, unknown>("spectraArtifacts:list", {
-      actorClerkId: this.actorClerkId,
-      placement: "all",
-      limit,
-      ...(input.type && isArtifactTypeKey(input.type) ? { blueprintKey: input.type } : {}),
-    }).catch(() => []);
-    return rows(recent).map((artifact) => ({
+    const type = input.type && isArtifactTypeKey(input.type) ? input.type : undefined;
+    const recents = (blueprintKey?: string) =>
+      query<unknown & object, unknown>("spectraArtifacts:list", {
+        actorClerkId: this.actorClerkId,
+        placement: "all",
+        limit: blueprintKey === "resource" ? 120 : limit,
+        ...(blueprintKey ? { blueprintKey } : {}),
+      }).then(rows, () => []);
+    const typeOf = (artifact: Record<string, unknown>) =>
+      text(artifact.blueprintKey) === "resource" ? (nativeTypeKeyFor(text(artifact.nativeFormat)) ?? "resource") : text(artifact.blueprintKey);
+    // A synced file nobody has opened is still the kind its format says.
+    const unopened = type && nativeFormatForType(type) ? (await recents("resource")).filter((artifact) => typeOf(artifact) === type) : [];
+    const recent = [...(await recents(type)), ...unopened]
+      .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0))
+      .slice(0, limit);
+    return recent.map((artifact) => ({
       id: String(artifact._id),
       kind: "work" as const,
-      type: text(artifact.blueprintKey),
+      type: typeOf(artifact),
+      ...(typeOf(artifact) === "resource" && text(artifact.nativeFormat) ? { format: text(artifact.nativeFormat) } : {}),
       title: text(artifact.title) || "Untitled",
       artifactId: String(artifact._id),
       ...(artifact.storageHome === "device" ? { onComputer: true } : {}),
@@ -670,15 +741,22 @@ export class ConvexHarnessBackend implements HarnessBackend {
   }
 
   private libraryItem(item: Record<string, unknown>): LibraryItem {
-    const kind = text(item.kind) as LibraryItem["kind"];
+    // A row that points at something kept elsewhere stands for that thing.
+    const target = text(item.kind) === "link" ? (item.target as Record<string, unknown> | undefined) : undefined;
+    const shown = target ?? item;
+    const kind = text(shown.kind) as LibraryItem["kind"];
+    const nativeFormat = text(target?.nativeFormat ?? (item.source as Record<string, unknown> | undefined)?.nativeFormat);
+    const storedType = text(shown.typeKey ?? shown.blueprintKey);
+    const type = storedType === "resource" ? (nativeTypeKeyFor(nativeFormat) ?? storedType) : storedType;
     const path = Array.isArray(item.parentPath)
       ? item.parentPath.map((entry) => (typeof entry === "string" ? entry : text((entry as Record<string, unknown>)?.name))).filter(Boolean)
       : [];
     return {
-      id: String(item.nodeId ?? item._id ?? item.id),
+      id: String(shown.nodeId ?? item._id ?? item.id),
       kind,
-      title: text(item.name ?? item.title) || "Untitled",
-      ...(kind === "work" ? { type: text(item.typeKey ?? item.blueprintKey), artifactId: text(item.sourceId) || undefined } : {}),
+      title: text(shown.name ?? item.name ?? item.title) || "Untitled",
+      ...(kind === "work" ? { type, artifactId: text(shown.sourceId) || undefined } : {}),
+      ...(kind === "work" && type === "resource" && nativeFormat ? { format: nativeFormat } : {}),
       ...(kind === "work" && (item.source as Record<string, unknown> | undefined)?.storageHome === "device" ? { onComputer: true } : {}),
       ...(path.length ? { location: path.join(" / ") } : {}),
       ...(typeof item.activityAt === "number" ? { updatedAt: item.activityAt } : {}),
@@ -774,6 +852,17 @@ export class ConvexHarnessBackend implements HarnessBackend {
       (input.after ? more : Boolean(from)) ? `newer: read_thread {${thread}after: "${last}"}` : "",
     ].filter(Boolean);
     return clip(`${lines.join("\n\n")}${pages.length ? `\n\n(Read on: ${pages.join("; ")})` : ""}`);
+  }
+
+  async readAttachment(input: { file: string }) {
+    const found = await query<unknown & object, { file: StoredAttachment | null; pages?: StoredAttachment[]; names: string[] }>("spectraRuns:threadAttachment", {
+      actorClerkId: this.actorClerkId,
+      runId: this.input.runId,
+      ...(this.input.threadId ? { threadId: this.input.threadId } : {}),
+      file: input.file.trim().slice(0, 300),
+    });
+    if (!found.file) return { missing: found.names };
+    return { name: found.file.name, parts: attachmentParts(await prepareStoredAttachments([found.file, ...(found.pages ?? [])])) };
   }
 
   /** Find a passage by meaning and words: in one conversation, or across them all. */
@@ -907,6 +996,9 @@ export class ConvexHarnessBackend implements HarnessBackend {
       if (!EMBED_STATES.has(state) || state === "removed") return [];
       const source = embed.source && typeof embed.source === "object" ? (embed.source as Record<string, unknown>) : {};
       const version = embed.version && typeof embed.version === "object" ? (embed.version as Record<string, unknown>) : {};
+      const snapshot = source.snapshot && typeof source.snapshot === "object" ? (source.snapshot as Record<string, unknown>) : {};
+      const sections = embedSections(text(source.blueprintKey), snapshot.content);
+      const shown = embedShown(embed.displayPreferences);
       return [{
         embedId: text(embed.embedId),
         regionId: text(embed.containerRegionId),
@@ -921,6 +1013,13 @@ export class ConvexHarnessBackend implements HarnessBackend {
         ...(typeof version.createdAt === "number" ? { versionAt: version.createdAt } : {}),
         state: state as EmbedState,
         ...(text(embed.placementRefreshKey) ? { recheckable: true } : {}),
+        ...(sections.length
+          ? {
+              noun: sectionNoun(text(source.blueprintKey), true),
+              sections: sections.map((section) => section.name),
+              shows: shown.show === "section" ? shownSections(sections, shown).sections.map((section) => section.name) : shown.show,
+            }
+          : {}),
       }];
     });
     return { embeds, canConfigure: list.canConfigure === true };

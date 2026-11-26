@@ -169,6 +169,9 @@
    from a wrapper element that a copy would lose.
    --------------------------------------------------------------------------- */
 
+/* Word's default tab stops: every half inch. */
+.spectra-document-studio .ProseMirror { tab-size: 12.7mm; }
+
 /* A Word list item's level: Word indents each level by half an inch. */
 /* Word's cell fills. A dark page keeps the hue but lets the words read. */
 .spectra-document-studio .ProseMirror :is(td, th)[data-background] { background-color: var(--cell-fill); }
@@ -518,7 +521,7 @@
   padding: 6px 9px;
   border: 1px solid var(--border-default);
   border-radius: var(--control-radius);
-  background: var(--card-paper);
+  background: var(--bg-primary);
   font-size: var(--text-caption);
 }
 
@@ -542,12 +545,12 @@
   color: #fff;
 }
 
-.spectra-document-inline-panel:has(> label) {
+.spectra-document-inline-panel[data-fields] {
   flex-wrap: wrap;
   align-items: end;
 }
 
-.spectra-document-inline-panel:has(> label) > span {
+.spectra-document-inline-panel[data-fields] > span {
   max-width: none;
   flex-basis: 100%;
 }

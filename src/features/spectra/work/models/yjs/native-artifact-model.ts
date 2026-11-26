@@ -522,6 +522,24 @@ export class NativeArtifactYjsModel {
   }
 }
 
+/** A block's mirror holds its words, not their formatting: a paragraph comes
+ * back as the paragraph it was. */
+function restoreDocumentNode(merged: unknown, historical: unknown, block: unknown) {
+  const nodes = (content: unknown) => {
+    const list = (content as { tiptap?: { content?: unknown } } | null)?.tiptap?.content;
+    return Array.isArray(list) ? list as Array<{ attrs?: { blockId?: unknown } }> : [];
+  };
+  const id = (block as { id?: unknown } | null)?.id;
+  const named = (list: Array<{ attrs?: { blockId?: unknown } }>) => {
+    const found = list.flatMap((node, index) => node?.attrs?.blockId === id ? [index] : []);
+    return found.length === 1 ? found[0]! : -1;
+  };
+  if (typeof id !== "string" || !id) return;
+  const target = nodes(merged), source = nodes(historical);
+  const to = named(target), from = named(source);
+  if (to >= 0 && from >= 0) target[to] = structuredClone(source[from]!);
+}
+
 /** A prepared selection has no Yjs effect until apply runs. The server uses
  * the same region identity checks when preparing an admitted history restore. */
 export function planNativeArtifactYjsRestore(
@@ -565,6 +583,7 @@ export function planNativeArtifactYjsRestore(
         if (historicalValue === undefined)
           throw new Error(`NATIVE_PARTIAL_RESTORE_VALUE_MISSING: ${regionId}`);
         merged = replaceAtPath(merged, current.path, structuredClone(historicalValue));
+        if (typeKey === "document") restoreDocumentNode(merged, value.content, historicalValue);
       }
       if (contentRegions.length) adapter.applyProjection(document, merged, workYjsOrigins(actor).localHuman);
       const meta = document.getMap<unknown>(NATIVE_WORK_LIVE_META_MAP);

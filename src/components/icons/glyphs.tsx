@@ -50,6 +50,28 @@ const PAGE = "M5.25 2.75h6.6l3.4 3.4v10.1a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V3.75a1 
 const FOLD = "M11.85 2.75v2.6a.8.8 0 0 0 .8.8h2.6";
 const CLOUD = "M6.1 15.25a3.4 3.4 0 0 1-.55-6.75 4.6 4.6 0 0 1 8.85-1.05 3.9 3.9 0 0 1 .35 7.8z";
 
+/*
+ * The Office apps (ICONS.md): a work that came from one shows the app itself,
+ * in the app's own colour wherever it stands: its letter on a solid tile over
+ * the corner of the page it holds. These are the only glyphs with colours of
+ * their own.
+ */
+const officeApp = (ink: string, letter: string, inside: string): Glyph => {
+  const OfficeApp = () => (
+    <>
+      <path d={box(6.5, 2, 12, 16, 1.9)} fill={ink} fillOpacity={0.16} stroke={ink} strokeWidth={1.35} className="sg-peek" />
+      <path d={inside} stroke={ink} strokeWidth={1.25} />
+      <path d={box(1, 4.25, 11.5, 11.5, 2.2)} fill={ink} stroke="none" />
+      <path d={letter} stroke="#fff" strokeWidth={1.8} fill="none" />
+    </>
+  );
+  return OfficeApp;
+};
+const word = officeApp("var(--office-word, #185abd)", "M3.4 7.3l1.65 5.4 1.7-5 1.7 5 1.65-5.4", "M14.6 6h1.6M14.6 8.7h1.6M14.6 11.4h1.6M14.6 14.1h1.6");
+const excel = officeApp("var(--office-excel, #107c41)", "M4.5 7.2l4.5 5.6M9 7.2l-4.5 5.6", "M13 6h5M13 10h5M13 14h5M15.4 2.5v15");
+const powerpoint = officeApp("var(--office-powerpoint, #c43e1c)", "M5 12.9V7.2h2.1a1.95 1.95 0 0 1 0 3.9H5", "M14.2 6.1a2.5 2.5 0 0 1 2.5 2.5h-2.5zM14.4 12h1.9M14.4 14.6h1.9");
+const onenote = officeApp("var(--office-onenote, #7719aa)", "M4.6 12.8V7.2l4.4 5.6V7.2", "M15.6 2.5v15M15.6 7h2.6M15.6 12.6h2.6");
+
 /* ------------------------------------------------------------ artifact types */
 
 const page: Glyph = () => (
@@ -603,6 +625,7 @@ const working: Glyph = ({ spectrum }) => (
 );
 
 const chevronLeft: Glyph = () => <path d="M12 5.75L7.75 10 12 14.25" />;
+const eyedropper: Glyph = () => <path d="M10 6l4 4m-2.75-2.75L4 14.5l-1 3 3-1 7.25-7.25m-2-2L15 3.5a1.75 1.75 0 0 1 2.5 2.5l-3.75 3.75" />;
 
 const chevronUp: Glyph = () => <path d="M5.75 12L10 7.75 14.25 12" />;
 
@@ -1219,6 +1242,7 @@ export const GLYPHS = {
   copy,
   download,
   edit,
+  eyedropper,
   grip,
   // Account
   theme,
@@ -1278,6 +1302,11 @@ export const GLYPHS = {
   atom,
   calculator,
   sprout,
+  // Office apps
+  word,
+  excel,
+  powerpoint,
+  onenote,
 } satisfies Record<string, Glyph>;
 
 export type IconName = keyof typeof GLYPHS;
@@ -1289,7 +1318,7 @@ export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   { family: "Status", names: ["saved", "saving", "offline", "syncing", "locked", "readOnly", "versions", "problem", "info", "done", "working", "clock", "shield", "help"] },
   {
     family: "Actions",
-    names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "download", "edit", "grip"],
+    names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "download", "edit", "eyedropper", "grip"],
   },
   { family: "Account", names: ["theme", "keyboard", "signOut", "analytics"] },
   {
@@ -1298,4 +1327,5 @@ export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   },
   { family: "Systems and states", names: ["activity", "gauge", "health", "log", "database", "server", "storage", "network", "identity", "billing", "live", "pending", "blocked", "dot"] },
   { family: "School and subjects", names: ["cas", "grade", "notebook", "atom", "calculator", "sprout"] },
+  { family: "Office apps", names: ["word", "excel", "powerpoint", "onenote"] },
 ];

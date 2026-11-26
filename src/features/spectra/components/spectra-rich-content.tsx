@@ -2,7 +2,7 @@
 
 import { isImageHref } from "../files/image-viewer-host";
 import dynamic from "next/dynamic";
-import { createElement, Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createElement, Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { EquationPreview } from "../editor/equation-preview";
 import { spectraBus } from "../events";
@@ -209,7 +209,7 @@ function align(value?: string): CSSProperties | undefined {
   return value ? { textAlign: value as CSSProperties["textAlign"] } : undefined;
 }
 
-function Block({ block, verified }: { block: RichBlock; verified: Verified }): ReactNode {
+const Block = memo(function Block({ block, verified }: { block: RichBlock; verified: Verified }): ReactNode {
   switch (block.type) {
     case "paragraph":
       return <p style={align(block.align)}><Inlines content={block.content} verified={verified} /></p>;
@@ -262,10 +262,11 @@ function Block({ block, verified }: { block: RichBlock; verified: Verified }): R
     case "footnote":
       return <p data-footnote=""><sup>{block.footnoteId}</sup> <Inlines content={block.content} verified={verified} /></p>;
   }
-}
+});
 
 function Blocks({ blocks, verified }: { blocks: readonly RichBlock[]; verified: Verified }) {
-  return <>{blocks.map((block) => <Fragment key={block.id}><Block block={block} verified={verified} /></Fragment>)}</>;
+  // By place: a block that grows is the same element, so what it holds stays drawn.
+  return <>{blocks.map((block, index) => <Block key={`${index}:${block.type}`} block={block} verified={verified} />)}</>;
 }
 
 const EMPTY_IDS: readonly string[] = [];
@@ -275,8 +276,10 @@ const EMPTY_SOURCES: readonly CitationSource[] = [];
  * Draws rich content: Markdown as it streams (`content`), or a model an
  * adapter has already read from a stored format (`ast`).
  */
-export function SpectraRichContent({ content, ast, className, verifiedSourceIds = EMPTY_IDS, sources = EMPTY_SOURCES }: {
+export const SpectraRichContent = memo(function SpectraRichContent({ content, ast, className, streaming = false, verifiedSourceIds = EMPTY_IDS, sources = EMPTY_SOURCES }: {
   className?: string;
+  /** True while more of `content` is coming: what is open at its end is closed or held back. */
+  streaming?: boolean;
   /** Sources verified without a place to open them. */
   verifiedSourceIds?: readonly string[];
   /** Verified sources and where each opens. */
@@ -286,8 +289,8 @@ export function SpectraRichContent({ content, ast, className, verifiedSourceIds 
   const model = useMemo(() => {
     if (ast) return ast;
     parser.current ??= new IncrementalRichContentParser();
-    return parser.current.replace(content ?? "");
-  }, [ast, content]);
+    return parser.current.replace(content ?? "", { streaming });
+  }, [ast, content, streaming]);
   const verified = useMemo<Verified>(
     () => ({ ids: new Set(verifiedSourceIds), sources: new Map(sources.map((source) => [source.id, source])) }),
     [verifiedSourceIds, sources],
@@ -295,7 +298,7 @@ export function SpectraRichContent({ content, ast, className, verifiedSourceIds 
   return <div className={cn("spectra-prose", className)} data-rich-complete={model.complete}>
     <Blocks blocks={model.blocks} verified={verified} />
   </div>;
-}
+});
 
 const NO_SOURCES: Verified = { ids: new Set(), sources: new Map() };
 

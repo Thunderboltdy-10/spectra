@@ -206,8 +206,12 @@ export function useSpectraContext(
         })
         .catch(() => undefined);
     const removeChanged = spectraBus.on("threads.changed", refresh);
+    const removeNamed = spectraBus.on("thread.named", ({ threadId, title }) =>
+      setThreads((current) => current.map((thread) => (thread._id === threadId ? { ...thread, title } : thread))),
+    );
     return () => {
       disposed = true;
+      removeNamed();
       removeChanged();
     };
   }, []);

@@ -1,5 +1,7 @@
 "use client";
 
+import { timeZoneSuggestions } from "@/components/ui/suggest-input";
+import { AdminSkeleton } from "@/components/ui/page-skeletons";
 import {
   useCallback,
   useEffect,
@@ -19,13 +21,11 @@ import {
   mutateAdministration,
   type PlatformAdministrationOverview,
 } from "@/features/spectra/administration/api";
-import { metricDefinition } from "@/features/spectra/administration/metric-registry";
 import { EmergencyStop } from "@/features/spectra/administration/emergency-stop";
 import { FeedbackInbox } from "@/features/spectra/administration/feedback-inbox";
 import { LandingInbox } from "@/features/spectra/administration/landing-inbox";
 import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
-import { LoadingRows } from "@/components/ui/page-state";
 import { PanelTabs, type PanelTab } from "@/components/ui/side-panel";
 import { describeFailure } from "@/components/ui/truthful-state";
 import {
@@ -48,7 +48,14 @@ import {
 } from "@/features/spectra/administration/shared";
 import { auditActionWords } from "@/features/spectra/administration/audit-words";
 import { formatMeter, USAGE_METERS, UsageDayChart } from "@/features/spectra/administration/usage-chart";
-import { SpendEstimate } from "@/features/spectra/administration/spend-estimate";
+import {
+  ActivityPulse,
+  HereNow,
+  PlatformActivityOverview,
+  usePlatformActivity,
+  weekPeople,
+  type PlatformActivity,
+} from "@/features/spectra/administration/platform-activity";
 import { PlatformMessagesSurface, SchoolDetailDialog, type PlatformDraft } from "@/features/spectra/administration/platform-messages";
 
 type Tab =
@@ -253,10 +260,14 @@ const PLATFORM_BAR_PLAN: readonly CollapseStep[] = [{ toMenu: "refresh" }];
 
 function PlatformOverviewSurface({
   data,
+  activity: using,
   onTab,
+  onSchool,
 }: {
   data: PlatformAdministrationOverview;
+  activity: ReturnType<typeof usePlatformActivity>;
   onTab: (tab: Tab) => void;
+  onSchool: (school: { schoolId: string; name: string }) => void;
 }) {
   const needs = platformNeeds(data, onTab);
   const aiTokens = (data.usage.totals.model_input_tokens ?? 0) + (data.usage.totals.model_output_tokens ?? 0);
@@ -298,67 +309,37 @@ function PlatformOverviewSurface({
         </section>
       ) : null}
 
-      <TallySheet>
-        <MetricCard
-          label="Schools"
-          value={formatCompact(data.metrics.activeSchools)}
-          detail="Open and in use"
-          state={data.metricStates.activeSchools}
-          source={metricDefinition("platform.active_schools").source}
-          action={<InlineLink onClick={() => onTab("schools")}>Schools</InlineLink>}
-        />
-        <MetricCard
-          label="People"
-          value={formatCompact(data.metrics.totalUsers)}
-          detail={`${formatCompact(data.metrics.activeUsers30d)} signed in this month`}
-          state={data.metricStates.totalUsers}
-          source={metricDefinition("platform.total_users").source}
-        />
-        <MetricCard
-          label="Artifacts made"
-          value={formatCompact(data.metrics.artifactsCreated)}
-          detail="Documents, decks, quizzes and the rest"
-          state={data.metricStates.artifactsCreated}
-          source={metricDefinition("platform.work_created").source}
-        />
-        <MetricCard
-          label="Messages to Spectra"
-          value={formatCompact(data.metrics.messages)}
-          detail="Counted, never read"
-          state={data.metricStates.messages}
-          source={metricDefinition("platform.messages").source}
-        />
-        <MetricCard
-          label="Came back this month"
-          value={`${data.metrics.retentionPercent}%`}
-          detail="Of everyone with an account"
-          state={data.metricStates.retentionPercent}
-          source={metricDefinition("platform.retention").source}
-        />
-      </TallySheet>
+      <PlatformActivityOverview
+        activity={using.activity}
+        error={using.error}
+        retry={using.retry}
+        answers={{ started: data.metrics.aiRuns, failed: data.metrics.aiRunsFailed }}
+        onSchool={onSchool}
+      />
 
       <EmergencyStop />
 
       <div className="admin-columns">
         <section>
-          <AdminSectionHeader
-            title="Schools using the most AI"
-            action={<InlineLink onClick={() => onTab("schools")}>All schools</InlineLink>}
-          />
-          {data.topSchools.length ? (
-            <ul className="admin-ledger">
-              {data.topSchools.slice(0, 6).map((school) => (
-                <li key={school.schoolId} className="admin-line">
-                  <span className="admin-line-main">
-                    <strong>{school.name}</strong>
-                  </span>
-                  <span className="admin-line-meta">{formatCompact(school.usage)} tokens</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="admin-ledger-empty">No school has used Spectra&apos;s AI in this range yet.</p>
-          )}
+          <AdminSectionHeader title="Made in 30 days" action={<InlineLink onClick={() => onTab("usage")}>Usage</InlineLink>} />
+          <dl className="admin-facts">
+            <div>
+              <dt>Artifacts</dt>
+              <dd>{formatCompact(data.metrics.artifactsCreated)}</dd>
+            </div>
+            <div>
+              <dt>Messages to Spectra</dt>
+              <dd>{formatCompact(data.metrics.messages)}</dd>
+            </div>
+            <div>
+              <dt>AI used</dt>
+              <dd>{formatCompact(aiTokens)} tokens</dd>
+            </div>
+            <div>
+              <dt>Most AI used by</dt>
+              <dd>{data.topSchools[0]?.name ?? "No school yet"}</dd>
+            </div>
+          </dl>
         </section>
 
         <section>
@@ -376,10 +357,6 @@ function PlatformOverviewSurface({
             <div>
               <dt>Files kept</dt>
               <dd>{formatBytes(data.storageBytes)}</dd>
-            </div>
-            <div>
-              <dt>AI used this month</dt>
-              <dd>{formatCompact(aiTokens)} tokens</dd>
             </div>
           </dl>
         </section>
@@ -437,11 +414,6 @@ function PlatformOverviewSurface({
         </section>
       </div>
 
-      <section>
-        <AdminSectionHeader title="Day by day" detail="Every school together." />
-        <UsageDayChart series={data.usage.series} through={data.usage.completeThrough} />
-      </section>
-
       <PrivacyNotice>
         The platform pages count; they never read. Nobody’s artifact, threads, prompts or memory can be opened from here.
       </PrivacyNotice>
@@ -464,6 +436,8 @@ export function SuperadminShell() {
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [draft, setDraft] = useState<PlatformDraft | null>(null);
+  const [openSchool, setOpenSchool] = useState<{ schoolId: string; name: string } | null>(null);
+  const activity = usePlatformActivity(refreshKey);
   const range = useMemo(() => dateRange(), []);
 
   const load = useCallback(async () => {
@@ -505,7 +479,7 @@ export function SuperadminShell() {
         <PageBody>
           <PageHeader title="Superadmin" />
           {loading ? (
-            <LoadingRows label="Opening superadmin" count={6} className="mt-6" />
+            <AdminSkeleton label="Opening superadmin" />
           ) : error ? (
             <div className="mt-6">
               <ErrorPanel message={error} retry={() => void load()} />
@@ -546,13 +520,24 @@ export function SuperadminShell() {
           className="mb-8 mt-4"
         />
         {tab === "overview" ? (
-          <PlatformOverviewSurface data={overview} onTab={setTab} />
+          <PlatformOverviewSurface
+            data={overview}
+            activity={activity}
+            onTab={setTab}
+            onSchool={(school) => {
+              setOpenSchool(school);
+              setTab("schools");
+            }}
+          />
         ) : (
           <PlatformTab
             tab={tab}
             overview={overview}
             refreshKey={refreshKey}
             onRefresh={() => setRefreshKey((value) => value + 1)}
+            activity={activity.activity}
+            openSchool={openSchool}
+            onOpenedSchool={() => setOpenSchool(null)}
             draft={draft}
             onDraft={(next) => {
               setDraft(next);
@@ -570,10 +555,17 @@ function PlatformTab({
   overview,
   refreshKey,
   onRefresh,
+  activity,
+  openSchool,
+  onOpenedSchool,
   draft,
   onDraft,
 }: {
   tab: Exclude<Tab, "overview">;
+  activity: PlatformActivity | null;
+  /** A school chosen elsewhere, whose details open with the tab. */
+  openSchool: { schoolId: string; name: string } | null;
+  onOpenedSchool: () => void;
   overview: PlatformAdministrationOverview;
   refreshKey: number;
   onRefresh: () => void;
@@ -584,6 +576,9 @@ function PlatformTab({
   if (tab === "schools")
     return (
       <SchoolsSurface
+        activity={activity}
+        openSchool={openSchool}
+        onOpenedSchool={onOpenedSchool}
         refreshKey={refreshKey}
         onRefresh={onRefresh}
         onMessageAdmins={(school) => onDraft({ audience: "admins", schoolIds: [school.schoolId], schoolName: school.name })}
@@ -645,15 +640,22 @@ const LIMIT_WORDS: Record<SchoolRow["limitEnforcement"], string> = {
 };
 
 function SchoolsSurface({
+  activity,
+  openSchool,
+  onOpenedSchool,
   refreshKey,
   onRefresh,
   onMessageAdmins,
 }: {
+  activity: PlatformActivity | null;
+  openSchool: { schoolId: string; name: string } | null;
+  onOpenedSchool: () => void;
   refreshKey: number;
   onRefresh: () => void;
   onMessageAdmins: (school: { schoolId: string; name: string }) => void;
 }) {
   const [detailSchool, setDetailSchool] = useState<SchoolRow | null>(null);
+  const activityOf = useMemo(() => new Map(activity?.schools.map((school) => [school.schoolId, school])), [activity]);
   const router = useRouter();
   const [schools, setSchools] = useState<SchoolRow[]>([]);
   const [onboarding, setOnboarding] = useState<OnboardingSaga[]>([]);
@@ -682,7 +684,8 @@ function SchoolsSurface({
   } | null>(null);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
-  const [timezone, setTimezone] = useState("Europe/Madrid");
+  const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Madrid");
+  const zones = useMemo(() => timeZoneSuggestions(), []);
   const [domains, setDomains] = useState("");
   const [initialAdminEmail, setInitialAdminEmail] = useState("");
   const [manualInvitationUrl, setManualInvitationUrl] = useState("");
@@ -865,6 +868,13 @@ function SchoolsSurface({
     }
   }
 
+  useEffect(() => {
+    const school = openSchool && schools.find((row) => row.schoolId === openSchool.schoolId);
+    if (!school) return;
+    setDetailSchool(school);
+    onOpenedSchool();
+  }, [onOpenedSchool, openSchool, schools]);
+
   const settingUp = onboarding.filter((saga) => ["reserved", "invited", "failed"].includes(saga.status));
   const members = schools.reduce((sum, school) => sum + school.members, 0);
   return (
@@ -929,6 +939,15 @@ function SchoolsSurface({
                       {LIMIT_WORDS[school.limitEnforcement]}
                     </span>
                   </span>
+                  {activityOf.has(school.schoolId) ? (
+                    <>
+                      <ActivityPulse
+                        values={activityOf.get(school.schoolId)!.people}
+                        label={`${formatCompact(weekPeople(activityOf.get(school.schoolId)!))} of ${formatCompact(school.members)} this week; people each day for four weeks`}
+                      />
+                      <HereNow count={activityOf.get(school.schoolId)!.now} />
+                    </>
+                  ) : null}
                   {school.status !== "active" ? (
                     <span className="admin-line-meta" data-tone="attention">
                       {school.status === "suspended" ? "Paused" : "Archived"}
@@ -998,25 +1017,31 @@ function SchoolsSurface({
         >
           <TextField label="School name" value={name} onChange={setName} />
           <TextField
-            label="Slug (optional)"
+            label="Short name in links (optional)"
             value={slug}
             onChange={setSlug}
-            placeholder="greenfield-international"
+            placeholder={name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "greenfield-international"}
           />
           <TextField
-            label="IANA timezone"
+            label="Time zone"
+            options={zones}
             value={timezone}
             onChange={setTimezone}
           />
           <TextField
             label="Initial school administrator"
             value={initialAdminEmail}
-            onChange={setInitialAdminEmail}
+            onChange={(email) => {
+              setInitialAdminEmail(email);
+              // Their school's domain is almost always the one to verify.
+              const domain = email.split("@")[1]?.trim() ?? "";
+              if (!domains || domains === initialAdminEmail.split("@")[1]?.trim()) setDomains(domain);
+            }}
             type="email"
             placeholder="admin@school.example"
           />
           <TextField
-            label="Verified domains (comma separated)"
+            label="Email domains of the school (separated by commas)"
             value={domains}
             onChange={setDomains}
           />
@@ -1619,9 +1644,9 @@ function PlatformUsageSurface({
               detail={item.detail}
             />
           ))}
+          <MetricCard label="Files kept" value={formatBytes(overview.storageBytes)} detail="Everything stored now, not only these 30 days" />
         </TallySheet>
       </section>
-      <SpendEstimate totals={totals} storedBytes={overview.storageBytes} days={30} />
       <section>
         <AdminSectionHeader title="Day by day" />
         <UsageDayChart series={series} through={completeThrough} />

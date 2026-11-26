@@ -77,7 +77,7 @@ describe("the embed frame", () => {
     render(<ArtifactEmbedList containerType="thread" containerId="thread-1" />);
     await chooseOption("Cell biology", "Show less");
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
-    expect(String(toastError.mock.calls[0]?.[0])).toBe("The reference size could not be changed.");
+    expect(String(toastError.mock.calls[0]?.[0])).toBe("The embed size could not be changed.");
   });
 });
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { TASK_TYPE, useTypeHidden } from "./hidden-types";
 import { FolderCards } from "./folder-cards";
 import { useMemo, useState } from "react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
@@ -13,7 +14,8 @@ import type { WorkPicking } from "./library-note";
 import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
 import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
-import { useTreeChildren, type TreeNode } from "./tree-client";
+import { isPlaceNode, useTreeChildren, type TreeNode } from "./tree-client";
+import { useLoadOnApproach } from "./use-load-on-approach";
 import { ShelfSection, useShelfFold } from "./shelf-fold";
 
 /*
@@ -27,7 +29,7 @@ import { ShelfSection, useShelfFold } from "./shelf-fold";
 
 /** How many tasks to do show before the rest fold away: the next few, not the term. */
 const AHEAD_SHOWN = 3;
-/** How many of the student's own works show before the rest fold away. */
+/** How many of the student's own works, and of their own tasks, show before the rest fold away. */
 const WORK_SHOWN = 4;
 /** How many months of past tasks show, and how many tasks of each, before the rest fold away. */
 const MONTHS_SHOWN = 2;
@@ -107,21 +109,26 @@ export function ClassShelf({
   onCreate?: () => void;
   picking?: WorkPicking;
 }) {
+  const tasksHidden = useTypeHidden("planner_task");
   const [allAhead, setAllAhead] = useState(false);
   const [allWork, setAllWork] = useState(false);
+  const [allOwnTasks, setAllOwnTasks] = useState(false);
   const [allMonths, setAllMonths] = useState(false);
   const { loading, ahead, behind } = useClassTasks(providerClassId, now);
-  const children = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 100, withoutThreads: true });
+  // Read apart: a class's tasks outnumber its works, and would fill the page before any of them.
+  const children = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 60, withoutThreads: true, withoutType: TASK_TYPE });
+  const taskNodes = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 100, typeFilter: TASK_TYPE, enabled: !tasksHidden });
+  const loadRest = useLoadOnApproach(children.status, children.loadMore);
   const shared = useSharedWorks(workspaceId);
   // Cards and folders here can be dragged onto a folder, a workspace or a
   // breadcrumb to file them there, as on the Library's home shelf.
   const moveInto = useShelfMoveInto();
   const gather = useShelfGather(({ nodeId, intoPlaceId }) => (intoPlaceId ? moveInto(nodeId, intoPlaceId) : undefined), !picking);
 
-  const folders = children.nodes.filter((node) => node.kind === "folder");
-  const work = children.nodes.filter((node) => node.kind !== "folder" && node.source?.blueprintKey !== "planner_task");
+  const folders = children.nodes.filter(isPlaceNode);
+  const work = children.nodes.filter((node) => !isPlaceNode(node));
   const allTasks = useMemo(() => ahead.concat(behind), [ahead, behind]);
-  const planners = useMemo(() => children.nodes.filter((node) => node.source?.blueprintKey === "planner_task"), [children.nodes]);
+  const planners = taskNodes.nodes;
   const facts = usePlannerFacts(planners);
   // Tasks the student or Spectra added belong to the class too; those made for
   // a ManageBac task show in To do, or under Past tasks once School no longer
@@ -144,6 +151,7 @@ export function ClassShelf({
   );
   const ownTaskItems = useShelfStacks(ownTasks);
   const workItems = useShelfStacks(work);
+  const shownOwnTasks = allOwnTasks ? ownTaskItems : ownTaskItems.slice(0, WORK_SHOWN);
   const shownWork = allWork ? workItems : workItems.slice(0, WORK_SHOWN);
   // Late tasks can be put out of sight, so To do shows what can still be done on time.
   const [hideLate, toggleHideLate] = useShelfFold("class:todo:hide-late");
@@ -153,7 +161,7 @@ export function ClassShelf({
   const todo = hideLate ? ahead.filter((task) => !isLate(task)) : ahead;
   const shownAhead = allAhead ? todo : todo.slice(0, AHEAD_SHOWN);
   // Each ManageBac task has a planner work Spectra made for it; a task opens as that work.
-  const plannerOf = usePlannerWorks(children.nodes);
+  const plannerOf = usePlannerWorks(planners);
   const taskPicking = useTaskPicking(picking);
   const open = (task: SchoolTask): TaskOpen => {
     if (taskPicking) return taskPicking.open(task);
@@ -166,6 +174,7 @@ export function ClassShelf({
     <div className="class-shelf" style={inkStyle(identity)}>
       <div className="class-shelf-columns">
         <div className="min-w-0">
+          {tasksHidden ? null : (
           <ShelfSection
             foldKey="class:todo"
             id="class-due"
@@ -205,10 +214,16 @@ export function ClassShelf({
               </button>
             ) : null}
           </ShelfSection>
+          )}
 
           {ownTaskItems.length ? (
             <ShelfSection foldKey="class:own-tasks" id="class-own-tasks" level={3} title="Your tasks" count={ownTasks.length}>
-              <ShelfNotes items={ownTaskItems} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onMoveInto={moveInto} />
+              <ShelfNotes items={shownOwnTasks} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onMoveInto={moveInto} />
+              {ownTaskItems.length > WORK_SHOWN ? (
+                <button type="button" className="today-link mt-3 inline-block" aria-expanded={allOwnTasks} onClick={() => setAllOwnTasks((open) => !open)}>
+                  {allOwnTasks ? "Show fewer" : `Show all ${ownTasks.length}`}
+                </button>
+              ) : null}
             </ShelfSection>
           ) : null}
           <ShelfSection foldKey="class:work" id="class-work" level={3} title="Your artifacts" count={work.length}>
@@ -223,9 +238,10 @@ export function ClassShelf({
                 <ShelfNotes items={shownWork} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} whereOf={sharedMark} onMoveInto={moveInto} />
                 {workItems.length > WORK_SHOWN ? (
                   <button type="button" className="today-link mt-3 inline-block" aria-expanded={allWork} onClick={() => setAllWork((open) => !open)}>
-                    {allWork ? "Show fewer" : `Show all ${workItems.length}`}
+                    {allWork ? "Show fewer" : children.status === "Exhausted" ? `Show all ${workItems.length}` : "Show all"}
                   </button>
                 ) : null}
+                {allWork ? <div ref={loadRest} aria-hidden /> : null}
               </>
             ) : (
               <div className="class-shelf-empty">
@@ -242,7 +258,7 @@ export function ClassShelf({
           <SharedWorkGroups groups={shared} place={name} workspaceId={workspaceId} now={now} onOpen={onOpen} picking={picking} />
         </div>
 
-        {months.length ? (
+        {months.length && !tasksHidden ? (
           <aside aria-labelledby="class-past" className="library-shelf-side">
             <ShelfSection foldKey="class:past" id="class-past" level={3} title="Past tasks" count={pastCount}>
               {shownMonths.map((month) => (

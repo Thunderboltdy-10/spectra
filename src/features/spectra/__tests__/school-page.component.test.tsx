@@ -2,7 +2,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   data: {} as Record<string, unknown>,
@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
   sync: vi.fn(),
   resolveIdentity: vi.fn(),
   overview: vi.fn(),
-  resolveConflict: vi.fn(),
   identity: vi.fn(),
 }));
 
@@ -32,7 +31,6 @@ vi.mock("../data/api", async (importOriginal) => ({
   syncSpectraManageBac: mocks.sync,
   resolveSpectraManageBacIdentity: mocks.resolveIdentity,
   getSpectraManageBacOverview: mocks.overview,
-  resolveSpectraManageBacConflict: mocks.resolveConflict,
 }));
 
 import { SchoolPage } from "../school/school-page";
@@ -142,25 +140,6 @@ describe("School page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Match my account" }));
     await waitFor(() => expect(mocks.resolveIdentity).toHaveBeenCalledOnce());
     expect(await screen.findByText(/Matched\./)).toBeTruthy();
-  });
-
-  it("keeps students' conflict review in School without opening administration", async () => {
-    mocks.data["school:syncStatus"] = connected({ problem: { code: "INTEGRATION_REVIEW_REQUIRED", message: "Review a school change.", fixBy: "student", fixHint: "Choose which version to keep." } });
-    // The review lists the conflict until it is resolved, however often it
-    // reloads: a slow run may load it more than once before the click.
-    let resolved = false;
-    mocks.overview.mockImplementation(async () => ({ data: { conflicts: resolved ? [] : [{ _id: "conflict-1", kind: "source_changed", projectionType: "timetable_event", oldSource: { title: "Old lesson" }, newSource: { title: "Updated lesson" }, suggestedActions: ["rebase"], affectedLinks: [], status: "open", createdAt: NOW }] } }));
-    mocks.resolveConflict.mockImplementation(async () => { resolved = true; return {}; });
-    onTestFinished(() => { mocks.overview.mockReset(); mocks.resolveConflict.mockReset(); });
-    render(<SchoolPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-    expect(await screen.findByRole("dialog", { name: "Review your school changes" })).toBeTruthy();
-    expect(await screen.findByText("Updated lesson", { selector: "strong" })).toBeTruthy();
-    expect(mocks.overview).toHaveBeenCalledWith("personal");
-    fireEvent.click(screen.getByRole("button", { name: "Use ManageBac's" }));
-    await waitFor(() => expect(mocks.resolveConflict).toHaveBeenCalledWith({ conflictId: "conflict-1", resolution: "rebase" }));
-    expect(await screen.findByText("There are no changes to review.")).toBeTruthy();
-    expect(window.location.pathname).toBe("/");
   });
 
   it("keeps the page while Sync now runs, then says how it went", async () => {

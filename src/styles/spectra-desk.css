@@ -253,6 +253,16 @@
   color: color-mix(in oklab, var(--work-hue) 55%, var(--bg-elevated));
 }
 
+/* An Office file or OneNote page not read yet: its app, on the card's page. */
+.work-preview-app {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
 /* A deck, fanned: three cards, the top one showing its front. */
 .work-preview-deck {
   position: relative;

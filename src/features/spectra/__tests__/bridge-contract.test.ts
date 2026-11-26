@@ -114,9 +114,9 @@ describe("N3 Bridge contract", () => {
     const replicas = fs.readFileSync(path.join(process.cwd(), "convex/replicas.ts"), "utf8");
     const completeWrite = fs.readFileSync(path.join(process.cwd(), "convex/bridgeSync.ts"), "utf8");
     expect(replicas).not.toContain("if (!createdLocal) await ctx.db.patch(cloud._id, { payloadRef: undefined");
-    expect(completeWrite).toContain(
-      'if (strategyTransition.toPreset === "device" || strategyTransition.toPreset === "linked")',
-    );
+    // Device always, and linked when the file is not one the Bridge syncs natively.
+    expect(completeWrite).toContain('if (strategyTransition.toPreset === "device" ||');
+    expect(completeWrite).toContain('(strategyTransition.toPreset === "linked" && !isSyncableNativeFormat(');
     expect(completeWrite).toContain("payloadRef: undefined");
   });
 

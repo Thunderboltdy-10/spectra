@@ -1,3 +1,5 @@
+import { carriedLooks } from "../text-changes";
+
 export type PresentationObjectType =
   "text" | "shape" | "image" | "chart" | "table" | "embed" | "video" | "group";
 
@@ -471,19 +473,6 @@ function sameFormat(left: RunFormat, right: RunFormat) {
   return [...keys].every((key) => JSON.stringify(left[key]) === JSON.stringify(right[key]));
 }
 
-/** The runs covering characters [from, to) of a paragraph, clipped. */
-function sliceRuns(runs: readonly PresentationTextRun[], from: number, to: number) {
-  const output: PresentationTextRun[] = [];
-  let offset = 0;
-  for (const run of runs) {
-    const start = Math.max(from, offset);
-    const end = Math.min(to, offset + run.text.length);
-    if (end > start) output.push({ ...run, text: run.text.slice(start - offset, end - offset) });
-    offset += run.text.length;
-  }
-  return output;
-}
-
 /** The formatting a character typed at `offset` takes: the run it follows. */
 function formatAt(runs: readonly PresentationTextRun[], offset: number): RunFormat {
   const first = runs[0];
@@ -508,26 +497,15 @@ function mergeRuns(runs: readonly PresentationTextRun[], fallback: RunFormat): P
   return output.length ? output : [{ ...fallback, text: "" }];
 }
 
-/** A paragraph given new words: unchanged characters keep their runs. */
+/** A paragraph given new words: the words that stayed keep their runs, and new ones look like what they replaced. */
 function retextParagraph(paragraph: PresentationParagraph, line: string): PresentationParagraph {
   const before = paragraph.runs.map((run) => run.text).join("");
-  let prefix = 0;
-  while (prefix < before.length && prefix < line.length && before[prefix] === line[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < before.length - prefix &&
-    suffix < line.length - prefix &&
-    before[before.length - 1 - suffix] === line[line.length - 1 - suffix]
-  ) suffix += 1;
-  const inserted = line.slice(prefix, line.length - suffix);
-  const format = formatAt(paragraph.runs, prefix);
+  const formats = paragraph.runs.flatMap((run) => Array.from({ length: run.text.length }, () => runFormat(run)));
+  const looks = carriedLooks(before, formats, line, (format) => JSON.stringify(Object.entries(format).sort()), "before");
+  const fallback = formatAt(paragraph.runs, 0);
   return {
     ...paragraph,
-    runs: mergeRuns([
-      ...sliceRuns(paragraph.runs, 0, prefix),
-      ...(inserted ? [{ ...format, text: inserted }] : []),
-      ...sliceRuns(paragraph.runs, before.length - suffix, before.length),
-    ], format),
+    runs: mergeRuns(looks.map(({ look }, at) => ({ ...(look ?? fallback), text: line[at]! })), fallback),
   };
 }
 

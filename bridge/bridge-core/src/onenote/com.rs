@@ -11,8 +11,11 @@
 //!   after `ABANDON_AFTER` is left behind and a fresh COM thread takes over.
 //! * A message filter retries calls OneNote rejects while it is busy, for a
 //!   bounded time, then gives up with `RPC_E_CALL_REJECTED`.
-//! * OneNote is never started just to look: `is_running` checks for the
-//!   process first and the provider skips the pass when it is closed.
+//! * OneNote is never started just to look: `is_running` checks for its
+//!   window first and the provider skips the pass when it is closed.
+//! * The connection is let go as soon as nothing uses it. One held on to keeps
+//!   ONENOTE.EXE alive after its window is closed, and opening OneNote then
+//!   says it is cleaning up from the last time and cannot be used.
 
 #![allow(non_snake_case, dead_code)]
 
@@ -91,7 +94,21 @@ type Job = Box<dyn FnOnce(&mut Session) + Send>;
 
 struct Session {
     app: Option<IApplication>,
+    /// This connection started OneNote: it has no window and goes with it.
+    started: bool,
+    /// When OneNote's windows were last looked at, and the last use of `app`.
+    looked: Option<Instant>,
+    used: Instant,
 }
+
+/// How long an idle connection is kept: a pass makes its calls back to back.
+const RELEASE_AFTER: Duration = Duration::from_secs(2);
+/// One OneNote was started for, so what follows (a save, then a read) finds it up.
+const RELEASE_STARTED_AFTER: Duration = Duration::from_secs(25);
+/// How often a busy connection checks that OneNote has not been closed.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// OneNote without a window for longer than this is another program's, not one closing.
+const CLOSING_FOR: Duration = Duration::from_secs(90);
 
 impl Session {
     fn app(&mut self) -> Result<&IApplication, OneNoteError> {
@@ -101,15 +118,60 @@ impl Session {
     /// `start`: a person asked for this (opening a page, saving), so OneNote
     /// may be started in the background (no window, about 0.4 s measured).
     fn connect(&mut self, start: bool) -> Result<&IApplication, OneNoteError> {
-        if self.app.is_none() {
-            if !start && !is_running() {
-                return Err(OneNoteError::Closed);
+        self.used = Instant::now();
+        if self.app.is_none() || self.looked.is_none_or(|at| at.elapsed() >= LOOK_EVERY) {
+            self.looked = Some(Instant::now());
+            match presence() {
+                Presence::Open => {
+                    self.started = false;
+                    closing_since(false);
+                }
+                // Closed by the person: let it finish closing.
+                Presence::Background if !self.started => {
+                    self.release();
+                    let closing = closing_since(true);
+                    if !start {
+                        return Err(OneNoteError::Closed);
+                    }
+                    if closing < CLOSING_FOR {
+                        return Err(OneNoteError::Busy("OneNote is closing".into()));
+                    }
+                    self.started = true;
+                }
+                Presence::Background => {}
+                Presence::Closed => {
+                    self.release();
+                    closing_since(false);
+                    if !start {
+                        return Err(OneNoteError::Closed);
+                    }
+                    self.started = true;
+                }
             }
-            let app: IApplication = unsafe { CoCreateInstance(&CLSID_ONENOTE, None::<&IUnknown>, CLSCTX_LOCAL_SERVER) }
-                .map_err(|error| OneNoteError::from_windows(error.code()))?;
+        }
+        if self.app.is_none() {
+            let app: IApplication = match unsafe { CoCreateInstance(&CLSID_ONENOTE, None::<&IUnknown>, CLSCTX_LOCAL_SERVER) } {
+                Ok(app) => app,
+                Err(error) => {
+                    self.started = false;
+                    return Err(OneNoteError::from_windows(error.code()));
+                }
+            };
             self.app = Some(app);
         }
         Ok(self.app.as_ref().expect("connected"))
+    }
+
+    /// Lets OneNote go, so it can close when its window does.
+    fn release(&mut self) {
+        self.app = None;
+        self.started = false;
+    }
+
+    fn release_when_idle(&mut self) {
+        if self.app.is_some() && self.used.elapsed() >= if self.started { RELEASE_STARTED_AFTER } else { RELEASE_AFTER } {
+            self.release();
+        }
     }
 
     /// Run one call; a broken connection (OneNote quit or restarted) is
@@ -118,11 +180,13 @@ impl Session {
         let app = self.app()?;
         let result = run(app);
         if result.is_ok() {
+            self.used = Instant::now();
             return Ok(());
         }
+        self.used = Instant::now();
         let error = OneNoteError::from_windows(result);
         if matches!(error, OneNoteError::Disconnected) {
-            self.app = None;
+            self.release();
         }
         Err(error)
     }
@@ -230,19 +294,19 @@ fn run(receiver: Receiver<Job>) {
         let filter: IMessageFilter = BusyRetry.into();
         let _ = CoRegisterMessageFilter(&filter, None);
     }
-    let mut session = Session { app: None };
+    let mut session = Session { app: None, started: false, looked: None, used: Instant::now() };
     // A single-threaded apartment must keep its message queue moving. OneNote
     // sends messages to every COM window while it works; one this thread
     // leaves unread holds OneNote, and the next call waits a minute or more.
     loop {
         match receiver.recv_timeout(PUMP_EVERY) {
             Ok(job) => job(&mut session),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => session.release_when_idle(),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         pump_messages();
     }
-    session.app = None;
+    session.release();
     unsafe {
         let _ = CoRegisterMessageFilter(None::<&IMessageFilter>, None);
         CoUninitialize();
@@ -284,22 +348,58 @@ pub fn installed() -> bool {
     unsafe { CLSIDFromProgID(w!("OneNote.Application")) }.is_ok()
 }
 
-/// Whether ONENOTE.EXE is running for this user. Never starts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Closed,
+    /// Its process is up without a window: closing, or started by a program.
+    Background,
+    /// A person has it open.
+    Open,
+}
+
+/// How long OneNote has been up without a window, across COM threads.
+fn closing_since(background: bool) -> Duration {
+    static SINCE: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut since = SINCE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !background {
+        *since = None;
+        return Duration::ZERO;
+    }
+    since.get_or_insert_with(Instant::now).elapsed()
+}
+
+/// Whether a person has OneNote open. Never starts it. A window that is
+/// minimised counts; a process left behind without one does not.
 pub fn is_running() -> bool {
+    presence() == Presence::Open
+}
+
+pub fn presence() -> Presence {
+    let processes = onenote_processes();
+    if processes.is_empty() {
+        Presence::Closed
+    } else if has_window(&processes) {
+        Presence::Open
+    } else {
+        Presence::Background
+    }
+}
+
+fn onenote_processes() -> Vec<u32> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
+    let mut found = Vec::new();
+    // SAFETY: a process snapshot read with a correctly sized entry, then closed.
     unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return found };
         let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut found = false;
         if Process32FirstW(snapshot, &mut entry).is_ok() {
             loop {
                 let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
                 if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case("ONENOTE.EXE") {
-                    found = true;
-                    break;
+                    found.push(entry.th32ProcessID);
                 }
                 if Process32NextW(snapshot, &mut entry).is_err() {
                     break;
@@ -307,8 +407,38 @@ pub fn is_running() -> bool {
             }
         }
         let _ = CloseHandle(snapshot);
-        found
     }
+    found
+}
+
+/// Whether any of these processes shows a window of its own.
+fn has_window(processes: &[u32]) -> bool {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible};
+    struct Look<'a> {
+        processes: &'a [u32],
+        found: bool,
+    }
+    unsafe extern "system" fn each(window: HWND, look: LPARAM) -> BOOL {
+        // SAFETY: `look` is the `Look` below, alive for the whole enumeration.
+        unsafe {
+            let look = &mut *(look.0 as *mut Look);
+            let mut owner = 0u32;
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            if look.processes.contains(&owner) && IsWindowVisible(window).as_bool() && GetWindowTextLengthW(window) > 0 {
+                look.found = true;
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
+    let mut look = Look { processes, found: false };
+    // SAFETY: the callback only reads window facts and `look`. Stopping early reports an error that means nothing here.
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut look as *mut Look as isize));
+    }
+    look.found
 }
 
 impl super::OneNoteApi for ComOneNote {

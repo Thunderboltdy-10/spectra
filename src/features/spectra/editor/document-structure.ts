@@ -1,3 +1,4 @@
+import { listItemAt, stepListItem } from "./list-lines";
 import { Extension, Mark, Node, mergeAttributes, type CommandProps } from "@tiptap/core";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 
@@ -419,6 +420,13 @@ export const ParagraphFrame = Extension.create<Record<string, never>, { nextStyl
         ({ state, tr, dispatch }: CommandProps) => {
           const { $from } = state.selection;
           if ($from.depth < 1) return false;
+          // In a list the line is the item, as it is in Word.
+          const item = listItemAt(state.doc, $from.pos);
+          if (item !== null) {
+            if (!stepListItem(tr, item, direction < 0 ? -1 : 1)) return false;
+            if (dispatch) dispatch(tr.scrollIntoView());
+            return true;
+          }
           const from = $from.before(1);
           const node = state.doc.nodeAt(from);
           if (!node) return false;

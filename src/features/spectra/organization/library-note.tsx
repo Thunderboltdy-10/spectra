@@ -1,17 +1,19 @@
 "use client";
 
+import { useMovingFiles } from "./moving-files";
 import { useRef, type CSSProperties } from "react";
 import { IsolatedErrorBoundary } from "@/components/global-error-boundary";
 import { Icon } from "@/components/icons";
 import type { ClassIdentity } from "../../../../shared/class-identity";
 import { aiWorking } from "../artifacts/ai-working";
-import { workTypeMeta, type PresentedWorkType } from "../artifacts/presentation";
+import { presentWork, workTypeMeta, type PresentedWorkType } from "../artifacts/presentation";
 import { authoredSummary } from "../artifacts/registry";
 import { useWorkPreview, type PreviewSource } from "../artifacts/use-work-previews";
 import { useDeviceWorkAwayNote } from "../bridge/device-work-away";
+import { warmNativeWork } from "../bridge/open-native";
 import { WorkCardBody, workCardStyle } from "../components/work-card";
 import { nodeIdentity, relativeTime } from "./node-identity";
-import type { TreeNode } from "./tree-client";
+import { isPlaceNode, type TreeNode } from "./tree-client";
 
 /*
  * A work on a shelf (LIBRARY.md, "The shelf"): the same index card Home
@@ -62,6 +64,7 @@ function LibraryNoteCard({ node, place, where, now, onOpen, onMenu, picked }: Li
   const preview = useWorkPreview(previewSource(node), card);
   const shared = sharedLabel(node);
   const away = useDeviceWorkAwayNote(node.source);
+  const moving = useMovingFiles().labelOf(node.nodeId);
   return (
     <button
       ref={card}
@@ -75,25 +78,34 @@ function LibraryNoteCard({ node, place, where, now, onOpen, onMenu, picked }: Li
       data-picking={picking || undefined}
       data-picked={picked || undefined}
       aria-pressed={picking ? picked : undefined}
+      onPointerEnter={type === "resource" && node.sourceId && node.source?.owned !== false ? () => warmNativeWork(node.sourceId!, nativeFormatOf(node), true) : undefined}
       onClick={() => onOpen(node)}
       onContextMenu={(event) => onMenu(event, node)}
-      style={workCardStyle(type, place?.ink, node.name)}
+      style={workCardStyle(type, place?.ink, node.name, nativeFormatOf(node))}
       className="work-card w-full text-left"
     >
       <WorkCardBody
         type={type}
         title={node.name}
+        nativeFormat={nativeFormatOf(node)}
         preview={preview}
         summary={authoredSummary(node.source?.blueprintKey, node.source?.summary)}
         place={where}
         when={relativeTime(node.activityAt, now)}
         live={aiWorking(node.source)}
         marks={
-          shared ? (
-            <span className="work-card-shared" title={shared} aria-label={shared}>
-              <Icon name="people" size={12} />
-            </span>
-          ) : null
+          <>
+            {shared ? (
+              <span className="work-card-shared" title={shared} aria-label={shared}>
+                <Icon name="people" size={12} />
+              </span>
+            ) : null}
+            {moving ? (
+              <span className="work-card-shared work-card-moving" title={moving} aria-label={moving}>
+                <Icon name="syncing" size={12} />
+              </span>
+            ) : null}
+          </>
         }
       />
       {picking ? <PickMark /> : null}
@@ -133,13 +145,13 @@ export function PickMark() {
   );
 }
 
-/** What a card reads its face from. */
 /** The work a card stands for, so Spectra can pick that card up and carry it into a page. */
 export function workSourceOf(node: TreeNode): string | undefined {
   if (node.kind === "work") return node.sourceId;
   return node.kind === "link" && node.target?.kind === "work" ? node.target.sourceId : undefined;
 }
 
+/** What a card reads its face from. */
 export function previewSource(node: TreeNode): PreviewSource {
   // A reference (a workspace import adds these for work filed elsewhere) reads the work it points at.
   const sourceId = node.kind === "link" && node.target?.kind === "work" ? node.target.sourceId : node.sourceId;
@@ -150,7 +162,19 @@ export function previewSource(node: TreeNode): PreviewSource {
     updatedAt: node.source?.updatedAt ?? node.updatedAt,
     // A file's name says what it is, and so whether its card can draw it.
     title: sourceId ? node.name : undefined,
+    nativeFormat: nativeFormatOf(node),
+    owned: node.source?.owned,
   };
+}
+
+/** The Office or OneNote format a row's work came from (a reference's, the work it points at). */
+export function nativeFormatOf(node: TreeNode) {
+  return node.source?.nativeFormat ?? node.target?.nativeFormat;
+}
+
+/** How a shelf row's work is shown: its type, or the app it came from. */
+export function presentNode(node: TreeNode) {
+  return presentWork(workType(node), node.name, nativeFormatOf(node));
 }
 
 /** The card kind a shelf row is: its work's type (a reference's, the work it points at), or a thread. */
@@ -180,8 +204,8 @@ export function PlaceRow({
     <button
       type="button"
       data-node-row={node.nodeId}
-      data-drop-node={node.kind === "folder" || node.kind === "workspace" ? node.nodeId : undefined}
-      data-drop-kind={node.kind === "folder" || node.kind === "workspace" ? "container" : undefined}
+      data-drop-node={isPlaceNode(node) ? (node.target?.nodeId ?? node.nodeId) : undefined}
+      data-drop-kind={isPlaceNode(node) ? "container" : undefined}
       data-life-launch
       data-picking={pick ? true : undefined}
       data-picked={pick?.has(node) || undefined}

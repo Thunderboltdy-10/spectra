@@ -1,6 +1,11 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { sealedBrowser } from "../devices/this-mac";
+
+/** Safari on a Mac never reaches the app, however it runs: what to use instead. */
+export const SAFARI_BRIDGE_REASON =
+  "Safari can't reach Spectra for desktop on a Mac. Open Spectra from Applications and use its own window, or use Chrome.";
 
 /*
  * Whether things that live on this computer can be used right now, for every
@@ -39,6 +44,10 @@ export function useBridgeAvailability() {
   );
 }
 
+export function bridgeAvailability() {
+  return current;
+}
+
 /** For code outside React that would otherwise knock on a Bridge that isn't there. */
 export function bridgeIsAway() {
   return current === "not-connected" || current === "not-running" || current === "not-installed";
@@ -46,6 +55,7 @@ export function bridgeIsAway() {
 
 /** The same sentence for the Devices page itself, where "go to Devices" means nothing. */
 export function bridgeUnavailableHere(availability: BridgeAvailability) {
+  if (availability !== "ready" && availability !== "checking" && sealedBrowser()) return SAFARI_BRIDGE_REASON;
   if (availability === "not-connected") return "Spectra for desktop isn't connected to this browser yet. Connect it on this page first.";
   if (availability === "not-running") return "Spectra for desktop isn't running on this computer. Open it and this page picks it up.";
   if (availability === "not-installed") return "This needs Spectra for desktop. Get it on this page first.";
@@ -54,6 +64,7 @@ export function bridgeUnavailableHere(availability: BridgeAvailability) {
 
 /** The sentence on anything greyed out, with where to go next. */
 export function bridgeUnavailableReason(availability: BridgeAvailability) {
+  if (availability !== "ready" && availability !== "checking" && sealedBrowser()) return SAFARI_BRIDGE_REASON;
   if (availability === "not-connected") return "Spectra for desktop isn't connected to this browser. Go to Devices to connect it.";
   if (availability === "not-running") return "Spectra for desktop isn't running on this computer. Go to Devices to start it.";
   if (availability === "not-installed") return "This needs Spectra for desktop, which isn't installed yet. Go to Devices to get it.";

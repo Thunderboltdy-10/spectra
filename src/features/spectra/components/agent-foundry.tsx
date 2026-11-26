@@ -1655,7 +1655,7 @@ export function AgentFoundry({
         variant="primary"
         size="sm"
         disabled={busy === "evidence" || !evidenceText.trim()}
-        onClick={() => void attachEvidence()}
+        onClick={() => attachEvidence()}
       >
         {busy === "evidence" ? (
           <>
@@ -1882,7 +1882,7 @@ export function AgentFoundry({
                 <button type="button" className="interview-skip" onClick={() => void requestSection()}>
                   Ask me more
                 </button>
-                <Button variant="primary" size="sm" disabled={busy === "compile"} onClick={() => void compile()}>
+                <Button variant="primary" size="sm" disabled={busy === "compile"} onClick={() => compile()}>
                   {busy === "compile" ? "Building its skills" : "Build its skills"}
                 </Button>
               </div>

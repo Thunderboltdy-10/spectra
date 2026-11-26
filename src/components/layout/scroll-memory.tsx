@@ -11,13 +11,20 @@ import { useEffect } from "react";
  * calendar's week) opts out with data-scroll-memory="off".
  */
 
-type Place = { panes: Record<string, number>; focus?: string; at: number };
+/** `marks` says which row was at the top, so a page that comes back wider or narrower shows the same rows. */
+type Place = { panes: Record<string, number>; marks?: Record<string, { row: string; offset: number }>; focus?: string; at: number };
 
 const STORE = "spectra:scroll-memory:v1";
 const MAX_PLACES = 80;
 /** How long a returning place may take to draw before its scroll is put back as far as it goes. */
 const RESTORE_FOR_MS = 2_500;
 const LOCATION_EVENT = "spectra:location";
+const SHOWN_EVENT = "spectra:page-shown";
+
+/** A page drawn again at the same address (a tab over it closed) goes back to where it was. */
+export function pageShownAgain() {
+  window.dispatchEvent(new Event(SHOWN_EVENT));
+}
 
 let places: Map<string, Place> | null = null;
 
@@ -49,6 +56,20 @@ function persist() {
 /** The place as the address names it. */
 function placeKey() {
   return `${window.location.pathname}${window.location.search}`;
+}
+
+/** The same place without the work open over or beside it: the Library keeps one scroll whatever is open. */
+function pageKey(key: string) {
+  const [pathname = "", search = ""] = key.split("?");
+  const query = new URLSearchParams(search);
+  query.delete("artifactId");
+  const rest = query.toString();
+  return `${pathname.startsWith("/library/") ? "/library" : pathname}${rest ? `?${rest}` : ""}`;
+}
+
+/** Which of the two a pane belongs to: the open work's, or the page's. */
+function keyFor(element: Element, place: string) {
+  return element.closest(".spectra-artifact-studio") ? place : pageKey(place);
 }
 
 function surface() {
@@ -98,6 +119,17 @@ function find(description: string, root: Element): HTMLElement | null {
   return node as HTMLElement | null;
 }
 
+/** The row at the top of a pane, and how far below its edge it starts. */
+function markIn(pane: HTMLElement) {
+  const box = pane.getBoundingClientRect();
+  for (const down of [24, 90, 160, 240]) {
+    if (down > box.height) return null;
+    const row = document.elementFromPoint(box.left + box.width / 3, box.top + down)?.closest<HTMLElement>("[data-node-row]");
+    if (row && pane.contains(row)) return { row: row.getAttribute("data-node-row") ?? "", offset: Math.round(row.getBoundingClientRect().top - box.top) };
+  }
+  return null;
+}
+
 /** Tells this memory when the address changes, however it was changed. */
 function watchHistory() {
   const marked = window.history as History & { __spectraScrollMemory?: boolean };
@@ -125,10 +157,15 @@ export function ScrollMemory() {
       if (restoring) return;
       const description = describe(target, root);
       if (!description) return;
-      const place = memory().get(current) ?? { panes: {}, at: Date.now() };
+      const key = keyFor(target, current);
+      const place = memory().get(key) ?? { panes: {}, at: Date.now() };
       place.panes[description] = target.scrollTop;
+      const mark = target.scrollTop ? markIn(target) : null;
+      place.marks = { ...place.marks };
+      if (mark) place.marks[description] = mark;
+      else delete place.marks[description];
       place.at = Date.now();
-      memory().set(current, place);
+      memory().set(key, place);
       persist();
     };
 
@@ -138,18 +175,21 @@ export function ScrollMemory() {
       if (!root || !(target instanceof HTMLElement) || !root.contains(target) || optedOut(target)) return;
       const description = describe(target, root);
       if (!description) return;
-      const place = memory().get(current) ?? { panes: {}, at: Date.now() };
+      const key = keyFor(target, current);
+      const place = memory().get(key) ?? { panes: {}, at: Date.now() };
       place.focus = description;
       place.at = Date.now();
-      memory().set(current, place);
+      memory().set(key, place);
       persist();
     };
 
     const restore = (key: string) => {
       restoring?.stop();
       restoring = null;
-      const place = memory().get(key);
-      if (!place) return;
+      const page = memory().get(pageKey(key));
+      const work = pageKey(key) === key ? undefined : memory().get(key);
+      if (!page && !work) return;
+      const place: Place = { panes: { ...page?.panes, ...work?.panes }, marks: { ...page?.marks, ...work?.marks }, focus: (work ?? page)?.focus, at: 0 };
       const started = performance.now();
       const pending = new Map(Object.entries(place.panes).filter(([, top]) => top > 0));
       let focusPending = place.focus;
@@ -178,6 +218,9 @@ export function ScrollMemory() {
             // Wait for the content to draw far enough, unless it never will.
             if (reach + 1 < top && !late) continue;
             pane.scrollTop = Math.min(top, reach);
+            const mark = place.marks?.[description];
+            const row = mark && pane.querySelector<HTMLElement>(`[data-node-row="${CSS.escape(mark.row)}"]`);
+            if (row) pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top - mark.offset;
             pending.delete(description);
           }
           if (focusPending && !pending.size) {
@@ -204,6 +247,8 @@ export function ScrollMemory() {
       restore(next);
     };
 
+    const shown = () => restore(current);
+    window.addEventListener(SHOWN_EVENT, shown);
     window.addEventListener("scroll", remember, { capture: true, passive: true });
     document.addEventListener("focusin", rememberFocus);
     window.addEventListener("popstate", moved);
@@ -214,6 +259,7 @@ export function ScrollMemory() {
       restoring?.stop();
       window.removeEventListener("scroll", remember, true);
       document.removeEventListener("focusin", rememberFocus);
+      window.removeEventListener(SHOWN_EVENT, shown);
       window.removeEventListener("popstate", moved);
       window.removeEventListener(LOCATION_EVENT, moved);
     };

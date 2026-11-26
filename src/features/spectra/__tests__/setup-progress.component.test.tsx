@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getFunctionName } from "convex/server";
 import { mergePreferenceValues } from "../settings/schema";
@@ -35,9 +35,11 @@ vi.mock("../data/use-kept-query", () => ({ useQuery: (ref: Parameters<typeof get
   getFunctionName(ref) === "managebac:onboardingStatus" ? { phase: remote.state.phase } : { kinds: [] },
 }));
 vi.mock("../hooks/use-spectra-router", () => ({ useSpectraRouter: () => ({ push: vi.fn() }) }));
-vi.mock("../bridge/availability", () => ({ useBridgeAvailability: () => "not-installed" }));
+vi.mock("../bridge/availability", () => ({ useBridgeAvailability: () => "not-installed", SAFARI_BRIDGE_REASON: "" }));
+vi.mock("../devices/this-mac", () => ({ sealedBrowser: () => false }));
+vi.mock("../onboarding/bridge-flow", () => ({ BridgeFlow: () => null }));
 vi.mock("../bridge/network-permission", () => ({ useNetworkPermission: () => "granted", NETWORK_PERMISSION_FIX: "" }));
-vi.mock("../bridge/client", () => ({ bridgePlatform: () => "windows", setBridgeRemovedHere: vi.fn() }));
+vi.mock("../bridge/client", () => ({ bridgePlatform: () => "windows", bridgeDownloadUrl: () => null, setBridgeRemovedHere: vi.fn() }));
 vi.mock("../devices/pairing", () => {
   const pairing = { subscribe: () => () => {}, get: () => idle, reset: vi.fn(), cancel: vi.fn() };
   const idle = { phase: "idle" };
@@ -111,6 +113,7 @@ it("still confirms a new account with the server before advancing, even if its s
   answerClasses();
   expect(screen.getByRole("heading", { name: "Choose this year's classes" })).toBeTruthy();
   expect(remote.state.mutation).not.toHaveBeenCalled();
+  await waitFor(() => expect(saved).toBeTypeOf("function"));
   await act(async () => saved());
   bridgeVisible();
   expect(remote.state.mutation).toHaveBeenCalledTimes(1);
@@ -180,9 +183,9 @@ it("moves past Bridge after Not now and stays there after acknowledgement and re
   fireEvent.click(screen.getByRole("button", { name: "Not now" }));
   const dialog = await screen.findByRole("alertdialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Not now" }));
-  const island = { name: "Everything starts at the island" };
+  const island = { name: "Put one artifact inside another" };
   await screen.findByRole("heading", island);
-  expect(remote.state.mutation.mock.calls.at(-1)![1].values).toEqual({ integrations: { setupStep: "island" } });
+  expect(remote.state.mutation.mock.calls.at(-1)![1].values).toEqual({ integrations: { setupStep: "embeds" } });
   await act(async () => resolve());
   expect(screen.getByRole("heading", island)).toBeTruthy();
   // An older answer echoing back afterwards does not send them back to Bridge.

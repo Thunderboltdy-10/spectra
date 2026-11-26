@@ -161,7 +161,7 @@ describe("Library Import resource citizens (D29)", () => {
 
   it("compensates hollow citizens when the resource payload upload fails", () => {
     const route = readFileSync(
-      resolve(__dirname, "../../../app/api/spectra/resources/route.ts"),
+      resolve(__dirname, "../../../lib/import-resource-server.ts"),
       "utf8",
     );
     expect(route).toContain("createImportedResource");

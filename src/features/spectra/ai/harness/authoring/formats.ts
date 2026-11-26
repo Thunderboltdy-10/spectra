@@ -8,7 +8,7 @@ import type { AuthoredType } from "./index";
 
 export const AUTHORING_FORMATS: Record<AuthoredType, { create: string; edit: string; read: string }> = {
   document: {
-    create: '{"markdown": "# Title\\n\\nThe document in Markdown: headings, lists, tables, **bold**, $math$ (LaTeX, saved as Word equations), > quotes, - [ ] checklists, ^[footnotes], [[page-break]], [[toc]], {style=banded} on the line after a table, {.caption} or {.center} ending a paragraph.", "look"?: "essay"|"notes"|"worksheet"}. look gives the document real Word styles: essay for work handed in, notes for study notes and guides, worksheet for printed handouts.',
+    create: '{"markdown": "# Title\\n\\nThe document in Markdown: headings, lists, tables, **bold**, $math$ (LaTeX, saved as Word equations), > quotes, - [ ] checklists, ^[footnotes], [[page-break]], [[toc]], {style=banded} on the line after a table, {.caption} or {.center} ending a paragraph. A visual drawn into the page is a fence: ```visual Title, an HTML or SVG fragment (load frontend-design), then ```. Study notes and guides on anything you could draw have one where the idea is.", "look"?: "essay"|"notes"|"worksheet"}. look gives the document real Word styles: essay for work handed in, notes for study notes and guides, worksheet for printed handouts.',
     edit:
       'replace {find, replace, all?} or {from, to, replace}: find quotes the text; for a longer passage, from and to quote only its first and last words and all of it is replaced, so never write out what is going away. Formatting marks need not match; no replace deletes | insert {markdown, after?, before?, position?: "start"|"end"}: after and before take a heading or any unique text | move_section {heading, after?|before?|position?} | delete_section {heading} | rewrite {markdown} (the whole document, only when nearly all of it changes)',
     read: "section: a heading, to read only that section",
@@ -59,9 +59,9 @@ export const AUTHORING_FORMATS: Record<AuthoredType, { create: string; edit: str
   },
   code: {
     create:
-      '{"files": [{"path": "index.html", "source": "..."}], "runtime"?: "browser"|"react"|"python"|"none", "entry"?: "index.html", "title"?, "description"?}. It sits straight on the thread or page: leave the page background transparent (no body/page fill or outer card) and use the theme colours var(--spectra-ink), var(--spectra-muted), var(--spectra-line), var(--spectra-violet), var(--spectra-cyan), var(--spectra-mint), var(--spectra-orange) so it reads in light and dark mode.',
+      '{"files": [{"path": "index.html", "source": "..."}], "runtime"?: "browser"|"react"|"python"|"none", "entry"?: "index.html", "title"?, "description"?}. As many files as it needs: HTML links its stylesheets and scripts, files import each other, and react, recharts, d3, three, katex, lucide-react and date-fns import by name (nothing loads from the web). It sits straight on the thread or page: leave the page background transparent (no body/page fill or outer card) and use the theme colours var(--spectra-ink), var(--spectra-muted), var(--spectra-line), var(--spectra-violet), var(--spectra-cyan), var(--spectra-mint), var(--spectra-orange) so it reads in light and dark mode.',
     edit: "replace {file, find, replace, all?} or {file, from, to, replace}: from and to quote only the first and last lines of a passage, and all of it is replaced | write_file {path, source} | delete_file {path} | rename_file {path, to} | set_entry {path} | set_accessibility {title, description, reducedMotion?} (required metadata before publishing a visualisation; HTML labels alone do not set it)",
-    read: "file, and from/to line numbers",
+    read: "file, and from/to line numbers; find lists the lines with a text in any file",
   },
   agent: {
     create:

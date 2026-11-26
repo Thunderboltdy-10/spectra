@@ -430,6 +430,13 @@
   border-radius: 0;
 }
 
+.landing-window-nobody {
+  width: 84px;
+  height: 9px;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--text-primary) 10%, transparent);
+}
+
 .landing-window-face {
   display: grid;
   place-items: center;

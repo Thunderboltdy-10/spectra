@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { expect, it } from "vitest";
 import { convexTest } from "convex-test";
+import { MAX_RUN_ATTACHMENTS } from "../shared/intake-limits";
 import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api } from "./_generated/api";
@@ -89,6 +90,6 @@ it("records only the names and kinds of a message's files, and only so many", as
     });
 
   await expect(begin("files-ok", { attachments: [file] })).resolves.toMatchObject({ created: true });
-  await expect(begin("files-many", { attachments: Array.from({ length: 21 }, () => file) })).rejects.toThrow("at most 20 files");
+  await expect(begin("files-many", { attachments: Array.from({ length: MAX_RUN_ATTACHMENTS + 1 }, () => file) })).rejects.toThrow(`at most ${MAX_RUN_ATTACHMENTS} files`);
   await expect(begin("files-extra", { attachments: [file], notes: "x".repeat(100_000) })).rejects.toThrow();
 });

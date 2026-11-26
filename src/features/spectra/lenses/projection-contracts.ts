@@ -383,6 +383,7 @@ export const docxOperationSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("set-table-look"),
     regionId: z.string(),
+    headerRow: z.boolean().optional(),
     borders: z.enum(DOCX_TABLE_LINES).optional(),
     borderColor: z.string().regex(/^[0-9A-F]{6}$/u).nullable().optional(),
     cellShading: z.array(z.array(z.string().regex(/^[0-9A-F]{6}$/u).nullable()).max(64)).max(4_000).optional(),

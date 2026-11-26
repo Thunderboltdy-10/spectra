@@ -4268,7 +4268,10 @@ version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
+ "futures-util",
  "hex",
+ "objc2",
  "reqwest",
  "serde",
  "serde_json",
@@ -4281,7 +4284,10 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
+ "tokio-tungstenite 0.28.0",
+ "trash",
  "uuid",
+ "windows 0.61.3",
  "winreg 0.55.0",
 ]
 
@@ -4321,6 +4327,7 @@ dependencies = [
  "windows 0.61.3",
  "windows-core 0.61.2",
  "windows-sys 0.61.2",
+ "winreg 0.55.0",
  "yrs",
 ]
 

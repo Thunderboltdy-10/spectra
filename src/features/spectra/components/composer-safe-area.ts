@@ -27,16 +27,18 @@ function publish() {
   const root = document.documentElement;
   let tallest = 0;
   for (const band of bands) {
+    // One that only comes up when reached for floats over the page.
+    if (band.hasAttribute("data-band-floating")) continue;
     const rect = band.getBoundingClientRect();
     const visible =
       rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
     if (visible) tallest = Math.max(tallest, rect.bottom - overhangTop(band, rect.top));
   }
-  if (tallest > 0) {
-    root.style.setProperty(
-      SAFE_AREA_VAR,
-      `${Math.round(tallest + SAFE_AREA_GAP_PX)}px`,
-    );
+  const next = tallest > 0 ? `${Math.round(tallest + SAFE_AREA_GAP_PX)}px` : "";
+  // Every element inherits it: setting it again to the same value would restyle them all.
+  if (root.style.getPropertyValue(SAFE_AREA_VAR) === next) return;
+  if (next) {
+    root.style.setProperty(SAFE_AREA_VAR, next);
   } else {
     root.style.removeProperty(SAFE_AREA_VAR);
   }

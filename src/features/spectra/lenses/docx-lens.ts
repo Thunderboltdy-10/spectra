@@ -1447,6 +1447,19 @@ function setTableLook(document: Document, table: NativeTable, look: Extract<Docx
     for (const cell of descendants(table.element).filter((element) => element.localName === "tcBorders" && element.namespaceUri() === WML_NAMESPACE))
       cell.parent?.removeChild(cell);
   }
+  if (look.headerRow !== undefined) {
+    const row = tableRows(table)[0];
+    if (row) {
+      let properties = row.find(WML_NAMESPACE, "trPr");
+      if (!properties) {
+        properties = new XmlElement("trPr", "w");
+        row.insertBefore(properties, row.children.find((child) => isElement(child) && child.localName === "tc") ?? null);
+      }
+      const header = properties.find(WML_NAMESPACE, "tblHeader");
+      if (header) properties.removeChild(header);
+      if (look.headerRow) properties.appendChild(new XmlElement("tblHeader", "w"));
+    }
+  }
   if (look.cellShading) {
     tableRows(table).forEach((row, rowIndex) =>
       tableCells(row).forEach((cell, columnIndex) => {
@@ -1646,18 +1659,17 @@ function ensureStableRegionIds(document: Document) {
     }
     const existing = anchor.getAttributeNs(W14_NAMESPACE, "paraId")?.toUpperCase();
     if (existing) {
-      if (!/^[0-9A-F]{8}$/.test(existing) || usedIds.has(existing))
-        throw new DocxLensError(
-          "DOCX_IDENTITY_AMBIGUOUS",
-          "This Word file contains duplicate or invalid native region identities, so Spectra will not guess which content to change.",
-        );
-      usedIds.add(existing);
-      aliases.set(region.id, region.id.replace(/[^:]+$/, existing.toLowerCase()));
-      continue;
+      if (/^[0-9A-F]{8}$/.test(existing) && !usedIds.has(existing)) {
+        usedIds.add(existing);
+        aliases.set(region.id, region.id.replace(/[^:]+$/, existing.toLowerCase()));
+        continue;
+      }
     }
     identityStable = false;
     injected = true;
-    let id = region.id.split(":").at(-1)?.toUpperCase();
+    // Copying a paragraph outside Word repeats its id; the first one keeps it.
+    const repeated = Boolean(existing) && aliases.has(region.id);
+    let id = existing ? undefined : region.id.split(":").at(-1)?.toUpperCase();
     if (!id || !/^[0-9A-F]{8}$/.test(id))
       id = stableHex(`spectra-docx-region:${region.path}`);
     let salt = 1;
@@ -1667,7 +1679,7 @@ function ensureStableRegionIds(document: Document) {
     }
     usedIds.add(id);
     anchor.setAttributeNs(W14_NAMESPACE, "paraId", id);
-    aliases.set(region.id, region.id.replace(/[^:]+$/, id.toLowerCase()));
+    if (!repeated) aliases.set(region.id, region.id.replace(/[^:]+$/, id.toLowerCase()));
   }
   if (injected) document._markMainDirty();
   return { aliases, injected, identityStable };
@@ -1764,6 +1776,22 @@ function movableCarrier(document: Document, region: NativeRegion) {
   return region.carrier;
 }
 
+/**
+ * What to take out of the body to delete or move a region: its whole wrapper
+ * when it is alone in it, else the paragraph itself, so the wrapper (a content
+ * control around several paragraphs) keeps the rest.
+ */
+function removableElement(document: Document, region: NativeRegion) {
+  const bibliography = bibliographyContainer(region.element);
+  if (bibliography) return bibliography.parent && bibliography.parent.elements().length > 1 ? bibliography : region.carrier;
+  const sharing = nativeRegions(document).filter((candidate) => candidate.carrier === region.carrier);
+  if (sharing.length === 1) return movableCarrier(document, region);
+  const parent = region.element.parent;
+  if (!parent || parent === document.body() || parent.localName !== "sdtContent") return movableCarrier(document, region);
+  // A control's content may not be left without a paragraph of its own.
+  return parent.elements().length > 1 ? region.element : movableCarrier(document, region);
+}
+
 function insertedRegionId(document: Document, regionId: string | undefined) {
   const seed = regionId ?? crypto.randomUUID();
   const native = regionId?.match(/^docx:(?:paragraph|table):([a-f0-9]{8})$/i)?.[1];
@@ -1789,7 +1817,9 @@ function placeInsertedRegion(document: Document, element: XmlElement, afterRegio
     ? nativeRegions(document).find((region) => region.element !== element)?.carrier ?? body.find(WML_NAMESPACE, "sectPr")
     : (() => {
         const after = uniqueRegionById(document, afterRegionId);
-        const sharing = nativeRegions(document).filter((candidate) => candidate.carrier === after.carrier);
+        const sharing = bibliographyContainer(after.element)
+          ? []
+          : nativeRegions(document).filter((candidate) => candidate.carrier === after.carrier);
         // Inside a shared wrapper (a content control around several
         // paragraphs) the new paragraph goes beside its neighbour, unless
         // that neighbour is the wrapper's last region: then it follows the
@@ -2422,6 +2452,43 @@ function tableCells(row: XmlElement) {
   return shallowWmlChildren(row, "tc");
 }
 
+/**
+ * The cell an edit names. A row Word keeps shorter than the table's grid has no
+ * cell there until someone writes in it; nothing written needs none.
+ */
+function writableTableCell(document: Document, table: NativeTable, rowIndex: number, columnIndex: number, written: boolean) {
+  const found = table.rows()[rowIndex]?.cells()[columnIndex];
+  if (found || !written) return found;
+  if (!tableRows(table).length || columnIndex > 62 || rowIndex > 4_000)
+    throw new DocxLensError("DOCX_UNSUPPORTED_EDIT", "The target Word table cell no longer exists.");
+  while (tableRows(table).length <= rowIndex) insertTableRow(document, table);
+  const target = tableRows(table)[rowIndex]!;
+  while (tableCells(target).length <= columnIndex) target.appendChild(emptyTableCell(tableCells(target).at(-1)));
+  document._markMainDirty();
+  return table.rows()[rowIndex]?.cells()[columnIndex];
+}
+
+const wordNumber = (element: XmlElement | undefined) => Number(element?.getAttributeNs(WML_NAMESPACE, "val")) || 0;
+
+/** Each cell of a row with the grid column it starts in. */
+function gridCells(row: XmlElement) {
+  let column = wordNumber(row.find(WML_NAMESPACE, "trPr")?.find(WML_NAMESPACE, "gridBefore"));
+  return tableCells(row).map((cell) => {
+    const properties = cell.find(WML_NAMESPACE, "tcPr");
+    const merge = properties?.find(WML_NAMESPACE, "vMerge");
+    const entry = { cell, column, merge: merge ? (merge.getAttributeNs(WML_NAMESPACE, "val") === "restart" ? "restart" as const : "continue" as const) : null };
+    column += Math.max(1, wordNumber(properties?.find(WML_NAMESPACE, "gridSpan")));
+    return entry;
+  });
+}
+
+/** A table whose rows can come and go: cells merged across or down are followed, a table inside a cell is not. */
+function rowsOfEditableTable(table: NativeTable) {
+  if (descendants(table.element).some((element) => element.namespaceUri() === WML_NAMESPACE && (element.localName === "tbl" || element.localName === "hMerge")))
+    throw new DocxLensError("DOCX_TABLE_WRITE_UNSUPPORTED", "This Word table has a merged, nested or irregular grid. Its existing structure is preserved.");
+  return tableRows(table);
+}
+
 function ordinaryTableTopology(table: NativeTable) {
   const rows = tableRows(table);
   const columns = rows[0] ? tableCells(rows[0]).length : 0;
@@ -2452,21 +2519,45 @@ function emptyTableCell(template?: XmlElement) {
 }
 
 function insertTableRow(document: Document, table: NativeTable, rowIndex?: number) {
-  const { rows } = ordinaryTableTopology(table);
+  const rows = rowsOfEditableTable(table);
   if (!rows.length) throw new DocxLensError("DOCX_TABLE_WRITE_UNSUPPORTED", "The Word table has no row template.");
   const index = rowIndex === undefined ? rows.length : Math.min(rowIndex, rows.length);
   const template = rows[Math.max(0, index - 1)] ?? rows[0]!;
+  const below = rows[index] ? gridCells(rows[index]!) : [];
   const row = new XmlElement("tr", "w");
-  for (const cell of tableCells(template)) row.appendChild(emptyTableCell(cell));
-  table.element.insertBefore(row, rows[index] ?? null);
+  for (const { cell, column, merge } of gridCells(template)) {
+    const added = emptyTableCell(cell);
+    const carried = added.elements().find((child) => child.localName === "tcPr")?.elements().find((child) => child.localName === "vMerge");
+    // Inside a merge that goes on below, the new cell belongs to it; under its end it stands alone.
+    if (carried) {
+      const goesOn = merge && below.some((entry) => entry.column === column && entry.merge === "continue");
+      if (goesOn) carried.removeAttributeNs(WML_NAMESPACE, "val");
+      else carried.parent?.removeChild(carried);
+    }
+    row.appendChild(added);
+  }
+  const before = template.find(WML_NAMESPACE, "trPr")?.find(WML_NAMESPACE, "gridBefore");
+  (rows[0]!.parent ?? table.element).insertBefore(row, rows[index] ?? null);
+  if (before) {
+    const properties = new XmlElement("trPr", "w");
+    row.insertBefore(properties, row.children[0] ?? null);
+    properties.appendChild(before.clone());
+  }
   document._markMainDirty();
 }
 
 function deleteTableRow(document: Document, table: NativeTable, rowIndex: number) {
-  const { rows } = ordinaryTableTopology(table);
+  const rows = rowsOfEditableTable(table);
   if (rows.length <= 1 || !rows[rowIndex])
     throw new DocxLensError("DOCX_TABLE_WRITE_UNSUPPORTED", "A Word table must keep at least one row.");
-  table.element.removeChild(rows[rowIndex]!);
+  // A merge that starts in this row starts in the next one instead.
+  const below = rows[rowIndex + 1] ? gridCells(rows[rowIndex + 1]!) : [];
+  for (const { column, merge } of gridCells(rows[rowIndex]!)) {
+    if (merge !== "restart") continue;
+    const next = below.find((entry) => entry.column === column && entry.merge === "continue");
+    next?.cell.find(WML_NAMESPACE, "tcPr")?.find(WML_NAMESPACE, "vMerge")?.setAttributeNs(WML_NAMESPACE, "val", "restart");
+  }
+  rows[rowIndex]!.parent?.removeChild(rows[rowIndex]!);
   document._markMainDirty();
 }
 
@@ -2984,6 +3075,17 @@ function equationRootForDisplay(value: string, display?: "inline" | "block") {
   ).root;
 }
 
+/** An equation with a command Word has no counterpart for, kept as its own letters rather than lost. */
+function literalOmml(latex: string) {
+  const letters = latex.replace(/\\([a-zA-Z]+)/g, (command) => LITERAL_COMMANDS[command] ?? command.slice(1)).replace(/[{}]/g, "");
+  const escaped = letters.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return `<m:oMath xmlns:m="${OMML_NAMESPACE}"><m:r><m:t xml:space="preserve">${escaped}</m:t></m:r></m:oMath>`;
+}
+
+const LITERAL_COMMANDS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.entries(OMML_SYMBOLS).map(([symbol, command]) => [command.replace(/[{}\s]/g, ""), symbol]),
+);
+
 function appendNativeOmml(
   paragraph: XmlElement,
   value: string,
@@ -3113,12 +3215,36 @@ function applyImagePresentation(
   }
 }
 
+/** A picture the document already holds, drawn once more: copied text brings its pictures along. */
+function repeatedImageRun(document: Document, image: Extract<DocxRichInline, { kind: "image" }>) {
+  if (image.assetId || !image.partName) return undefined;
+  const drawing = imageDrawing(document, document.body(), image.partName);
+  if (!drawing || drawing.parent?.localName !== "r") return undefined;
+  const run = new XmlElement("r", "w");
+  const copy = drawing.clone();
+  run.appendChild(copy);
+  return { run, drawing: copy };
+}
+
+/** Two drawings with one id make Word repair the file. */
+function renumberDrawing(document: Document, drawing: XmlElement) {
+  let next = Math.max(0, ...descendants(document.body()).flatMap((node) => (node.localName === "docPr" ? [Number(node.getAttribute("id")) || 0] : [])));
+  for (const node of descendants(drawing)) if (node.localName === "docPr") node.setAttribute("id", String(++next));
+}
+
 async function appendAuthoredImage(
   document: Document,
   paragraph: XmlElement,
   image: Extract<DocxRichInline, { kind: "image" }>,
   options: DocxWriteOptions | undefined,
 ) {
+  const repeated = repeatedImageRun(document, image);
+  if (repeated) {
+    paragraph.appendChild(repeated.run);
+    renumberDrawing(document, repeated.drawing);
+    applyImagePresentation(repeated.drawing, image);
+    return;
+  }
   const added = await resolveAuthoredImage(document, image, options);
   const detached = removeAddedImageParagraph(document, added.partName);
   if (!detached.drawing || !detached.run) throw new DocxLensError("DOCX_UNSUPPORTED_EDIT", "The native Word image drawing was not created.");
@@ -3147,6 +3273,53 @@ function retainedImageRuns(document: Document, paragraph: Paragraph) {
       );
     return [{ partName: image.partName, run: child }];
   });
+}
+
+/** New words for a paragraph, with its pictures, notes and comments kept around them. */
+function wordsWithAnchors(content: readonly DocxRichInline[], text: string): DocxRichInline[] {
+  if (content.some((item) => item.kind === "revision" || item.kind === "bibliography"))
+    throw new DocxLensError("DOCX_UNSUPPORTED_EDIT", "This paragraph has tracked changes or a bibliography in it. Edit it in Word.");
+  const format = content.flatMap((item) => (item.kind === "text" && item.text.trim() ? [item] : []))[0]?.format;
+  const opens = content.filter((item) => item.kind === "commentBoundary" && item.boundary === "start");
+  return [
+    ...opens,
+    ...(text ? [{ kind: "text" as const, text, ...(format ? { format } : {}) }] : []),
+    // An equation is part of what the new words replace; a note or a comment is attached to them.
+    ...content.filter((item) => item.kind !== "text" && item.kind !== "equation" && !opens.includes(item)),
+  ];
+}
+
+/**
+ * Puts the regions in the order asked for by moving as few as possible: the
+ * longest run already in order stays, and each of the rest goes after the one
+ * before it. A region the order does not name keeps its place.
+ */
+function reorderRegions(document: Document, order: readonly string[]) {
+  const position = new Map(nativeRegions(document).map((region, index) => [region.id, index]));
+  const wanted = [...new Set(order)].filter((id) => position.has(id));
+  const previous: number[] = [];
+  const tails: number[] = [];
+  wanted.forEach((id, index) => {
+    const at = position.get(id)!;
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (position.get(wanted[tails[middle]!]!)! < at) low = middle + 1;
+      else high = middle;
+    }
+    previous[index] = low ? tails[low - 1]! : -1;
+    tails[low] = index;
+  });
+  const staying = new Set<string>();
+  for (let index = tails.at(-1) ?? -1; index >= 0; index = previous[index]!) staying.add(wanted[index]!);
+  wanted.forEach((id, index) => {
+    if (staying.has(id)) return;
+    const node = removableElement(document, uniqueRegionById(document, id));
+    node.parent?.removeChild(node);
+    placeInsertedRegion(document, node, index ? wanted[index - 1]! : null);
+  });
+  document._markMainDirty();
 }
 
 async function replaceParagraphRich(
@@ -3205,14 +3378,9 @@ async function replaceParagraphRich(
       const interchange = unchangedNative
         ? undefined
         : latexToEquation(item.latex, item.display);
-      if (interchange && !interchange.supported)
-        throw new DocxLensError(
-          "DOCX_UNSUPPORTED_EDIT",
-          `Equation contains unsupported commands: ${interchange.unsupported.join(", ")}`,
-        );
       appendNativeOmml(
         paragraph.element,
-        interchange?.xml ?? item.ommlXml!,
+        interchange && !interchange.supported ? literalOmml(item.latex) : interchange?.xml ?? item.ommlXml!,
         item.display,
       );
     } else if (item.kind === "noteRef") {
@@ -3414,7 +3582,26 @@ export function applyParagraphFormat(
     properties.insertBefore(split, properties.find(WML_NAMESPACE, "pPrChange") ?? null);
   }
   if (!properties.elements().length) paragraph.element.removeChild(properties);
+  settleInheritedParagraphFormat(paragraph, format);
   document._markMainDirty();
+}
+
+/**
+ * Taking a direct property away shows the style's own value again. Where that
+ * is not the plain value asked for, the plain value is written out.
+ */
+function settleInheritedParagraphFormat(paragraph: Paragraph, format: DocxParagraphFormat) {
+  const shown = projectedParagraphFormat(paragraph);
+  if (!shown) return;
+  const write = (element: string, attributes: Record<string, string>) => {
+    const target = orderedChild(paragraphProperties(paragraph), element, PPR_ORDER);
+    for (const [name, value] of Object.entries(attributes)) target.setAttributeNs(WML_NAMESPACE, name, value);
+  };
+  if (format.alignment === "left" && shown.alignment !== "left") write("jc", { val: "left" });
+  if (format.lineSpacing === 1 && shown.lineSpacing !== 1) write("spacing", { line: "240", lineRule: "auto" });
+  if (format.spacingBeforePoints === 0 && shown.spacingBeforePoints) write("spacing", { before: "0" });
+  if (format.spacingAfterPoints === 0 && shown.spacingAfterPoints) write("spacing", { after: "0" });
+  if (format.firstLineIndentPoints === 0 && shown.firstLineIndentPoints) write("ind", { firstLine: "0" });
 }
 
 /** What every run in the paragraph agrees on. Disagreement reports nothing. */
@@ -4685,7 +4872,7 @@ export async function docxProjectionSemanticDigest(projection: Pick<DocxProjecti
  */
 function equationForm(latex: string) {
   const equation = latexToEquation(latex, "inline");
-  const form = equation.supported ? ommlToLatex(parseXml(equation.xml).root) : latex;
+  const form = ommlToLatex(parseXml(equation.supported ? equation.xml : literalOmml(latex)).root);
   return form
     .replace(/\\(?:mathrm|operatorname|text)\b/g, "")
     .replace(/\\(?=(?:lim|sin|cos|tan|log|ln|exp|min|max|sup|inf|det|gcd)\b)/g, "")
@@ -4754,6 +4941,46 @@ export async function docxReadbackDifference(readback: DocxProjection, requested
   return "the page setup, header or footer did not survive Word's readback";
 }
 
+const spaced = (value: string) => value.replace(/[\s  -​]+/gu, " ").trim();
+
+/** A block's own words and objects, whatever kind of paragraph holds them. */
+function writtenContent(block: DocxProjection["blocks"][number]) {
+  const inline = (items: readonly DocxRichInline[] | undefined, fallback: string) => {
+    if (!items?.length) return spaced(fallback);
+    return spaced(items.map((item) =>
+      item.kind === "text" ? item.text
+        : item.kind === "equation" ? `${equationForm(item.latex)}`
+          : item.kind === "image" ? ""
+            : "").join(""));
+  };
+  if (block.type === "table")
+    return (block.rows ?? []).map((row, r) => row.map((cell, c) => inline(block.richRows?.[r]?.[c], cell)).join("")).join("");
+  if (block.type === "equation") return `${equationForm(block.latex ?? block.text)}`;
+  return inline(block.inlineContent, block.text);
+}
+
+/**
+ * What of a save Word did not keep, or null when every word, equation, picture
+ * and table cell is there in order. How it looks is Word's to settle: a
+ * spacing or a run that reopens a little differently is no reason to hold a
+ * person's writing back.
+ */
+export function docxReadbackLoss(readback: DocxProjection, requested: DocxProjection, aside: ReadonlySet<string> = new Set()) {
+  const entries = (projection: DocxProjection) =>
+    projection.blocks.flatMap((block) => {
+      const content = aside.has(block.id) ? "" : writtenContent(block);
+      return content ? [{ id: block.id, content, text: block.text }] : [];
+    });
+  const want = entries(requested);
+  const got = entries(readback);
+  for (let index = 0; index < Math.max(want.length, got.length); index++) {
+    if (want[index]?.content === got[index]?.content) continue;
+    const at = want[index] ?? got[index]!;
+    return { regionId: want[index]?.id, readbackId: got[index]?.id, message: `"${spaced(at.text).slice(0, 60)}" did not reach Word as it was written`, want: want[index]?.content, got: got[index]?.content };
+  }
+  return null;
+}
+
 export async function docxProjectionReadbackDigest(
   readbackProjection: DocxProjection,
   requestedProjection: DocxProjection,
@@ -4783,8 +5010,11 @@ export async function docxProjectionReadbackDigest(
     }
     // Where Word put a new paragraph is its own business.
     if (attrs && intent.attrs?.nativePath === undefined) delete attrs.nativePath;
-    // A run format the intent omitted is resolved from the paragraph style.
+    // A run format the intent omitted is resolved from the paragraph style,
+    // and a paragraph with no words has no run to carry one.
     if (attrs && !intent.attrs?.format) delete attrs.format;
+    else if (attrs && attrs.format === undefined && !intent.text && !block.text && intent.attrs?.format !== undefined)
+      attrs.format = intent.attrs.format;
     // A new list item reopens with Word's numbering ids and list style; its
     // authored meaning is the list kind and level.
     const requestedList = intent.attrs?.list as { format?: string; level?: number; group?: string } | undefined;
@@ -4916,10 +5146,28 @@ function rememberedRead(payload: Uint8Array, profile: LensCompatibilityProfile) 
   return read && structuredClone(read);
 }
 
+/** A write that fails names the block whose operation it was, so a caller can
+ * write the rest without it. */
 async function applyDelta(
   carry: LensPreservedCarry<DocxProjection>,
   delta: DocxSemanticDelta,
   options?: DocxWriteOptions,
+) {
+  const at: { operation?: unknown } = {};
+  try {
+    return await applyTrackedDelta(carry, delta, options, at);
+  } catch (error) {
+    const regionId = (at.operation as { regionId?: string } | undefined)?.regionId;
+    if (regionId && error && typeof error === "object" && !("regionId" in error)) Object.assign(error, { regionId });
+    throw error;
+  }
+}
+
+async function applyTrackedDelta(
+  carry: LensPreservedCarry<DocxProjection>,
+  delta: DocxSemanticDelta,
+  options: DocxWriteOptions | undefined,
+  at: { operation?: unknown },
 ) {
   const source = carry.safePayload ?? carry.payload;
   const document = await Document.open(source);
@@ -4963,6 +5211,7 @@ async function applyDelta(
   let regionsUnmoved = false;
 
   for (const operation of operations) {
+    at.operation = operation;
     if (!regionsUnmoved) regions.invalidate();
     regionsUnmoved = false;
     if (operation.kind === "insert-word-citation" || operation.kind === "edit-word-citation" || operation.kind === "remove-word-citation" || operation.kind === "regenerate-word-bibliography" || operation.kind === "insert-note" || operation.kind === "edit-note" || operation.kind === "move-note" || operation.kind === "delete-note" || operation.kind === "add-word-comment" || operation.kind === "edit-word-comment" || operation.kind === "delete-word-comment" || operation.kind === "track-text" || operation.kind === "review-revision") {
@@ -5001,45 +5250,15 @@ async function applyDelta(
       continue;
     }
     if (operation.kind === "reorder-regions") {
-      const body = document.body();
-      const regions = nativeRegions(document);
-      const byId = new Map(regions.map((region) => [region.id, region]));
-      const resolvedOrder = operation.order.map(resolveRegionId);
-      const requested = resolvedOrder.map((regionId) => byId.get(regionId));
-      if (
-        requested.some((region) => !region) ||
-        requested.length !== regions.length ||
-        new Set(resolvedOrder).size !== resolvedOrder.length
-      )
-        throw new DocxLensError(
-          "DOCX_UNSUPPORTED_EDIT",
-          "The Word region order is incomplete or contains an unknown region.",
-        );
-      const carriers = regions.map((region) => [region.id, movableCarrier(document, region)] as const);
-      const carrierById = new Map(carriers);
-      const carrierNodes = carriers.map(([, carrier]) => carrier);
-      const carrierSet = new Set(carrierNodes);
-      const unmodeled = body.elements().filter(
-        (element) => element.localName !== "sectPr" && !carrierSet.has(element),
-      );
-      if (unmodeled.length)
-        throw new DocxLensError(
-          "DOCX_UNSUPPORTED_EDIT",
-          "This Word document contains unmodeled body content, so its region order cannot be changed safely.",
-        );
-      const anchor = body.elements().find((element) => element.localName === "sectPr") ?? null;
-      carrierNodes.forEach((carrier) => body.removeChild(carrier));
-      for (const region of requested as NativeRegion[])
-        body.insertBefore(carrierById.get(region.id)!, anchor);
-      document._markMainDirty();
+      reorderRegions(document, operation.order.map(resolveRegionId));
       continue;
     }
     if (operation.kind === "delete-region") {
       const regionId = resolveRegionId(operation.regionId);
       assertEditable((await projectionFor(regionId)).fidelityMap, regionId);
       const region = uniqueRegionById(document, regionId);
-      const carrier = movableCarrier(document, region);
-      carrier.parent?.removeChild(carrier);
+      const removable = removableElement(document, region);
+      removable.parent?.removeChild(removable);
       document._markMainDirty();
       continue;
     }
@@ -5064,9 +5283,9 @@ async function applyDelta(
       if (operation.inlineContent)
         await replaceParagraphRich(document, region.paragraph, operation.inlineContent, options);
       else {
-        if (block.inlineContent?.some((item) => ["noteRef", "commentBoundary", "revision", "citation", "bibliography"].includes(item.kind)) && operation.text !== block.text)
-          throw new DocxLensError("DOCX_UNSUPPORTED_EDIT", "This paragraph has anchored Word content. Edit its rich text range so the references remain attached, or reload and select a different range.");
-        replaceParagraphText(document, region.paragraph, operation.text);
+        if (operation.text !== block.text && block.inlineContent?.some((item) => item.kind !== "text"))
+          await replaceParagraphRich(document, region.paragraph, wordsWithAnchors(block.inlineContent, operation.text), options);
+        else replaceParagraphText(document, region.paragraph, operation.text);
       }
     } else if (operation.kind === "apply-style") {
       if (!region.paragraph)
@@ -5090,13 +5309,8 @@ async function applyDelta(
           "DOCX_UNSUPPORTED_EDIT",
           `The target Word region ${operation.regionId} is not a table.`,
         );
-      const row = region.table.rows()[operation.row];
-      const cell = row?.cells()[operation.column];
-      if (!cell)
-        throw new DocxLensError(
-          "DOCX_UNSUPPORTED_EDIT",
-          "The target Word table cell no longer exists.",
-        );
+      const cell = writableTableCell(document, region.table, operation.row, operation.column, Boolean(operation.text || operation.inlineContent?.length));
+      if (!cell) continue;
       if (operation.inlineContent)
         await replaceTableCellRich(document, cell, operation.inlineContent, options);
       else await replaceTableCellText(document, cell, operation.text);
@@ -5142,6 +5356,7 @@ async function applyDelta(
   }
   // A paragraph/cell replacement can delete or move note markers. Collect only
   // notes owned by the bound base; never prune unrelated imported orphan stories.
+  at.operation = undefined;
   for (const note of carry.projection.nativeBinding.wordNotes ?? []) {
     const owned = carry.projection.blocks.some((block) => [...(block.inlineContent ?? []), ...(block.richRows ?? []).flat(2)].some((item) => item.kind === "noteRef" && item.noteType === note.type && item.noteId === note.id));
     if (!owned) continue;

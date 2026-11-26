@@ -1,9 +1,15 @@
 "use client";
 
+import { runIsLiveFor } from "../collaboration/run-ledger";
+import { GhostLines } from "@/components/ui/skeleton";
+import { editorSkeleton } from "./editor-skeleton";
+import { Letter } from "../commands/shared/letter-icon";
+import { ColorField } from "@/components/ui/color-picker";
 import { OpenAnchorScope } from "../anchors/use-open-anchor";
 import { VersionStage, VersionTimeline } from "./history/version-history";
 import { textOf } from "./history/readable-version";
 import { fullViewOrigin } from "./full-view-origin";
+import { closeOnLeaving } from "./page-sides";
 import { StudioPane, StudioPaneToolProvider, useStudioPane, type StudioPaneKind } from "./studio-pane";
 import {
   editorVerb,
@@ -17,7 +23,8 @@ import { WorkOrigin } from "./work-origin";
 import { useWorkAvailability } from "./use-work-availability";
 
 import { Tooltip } from "@/components/ui/tooltip";
-import { DismissibleArtifactNotice } from "./dismissible-artifact-notice";
+import { distinctWords, SuggestionsProvider } from "@/components/ui/suggest-input";
+import { StudioNote, StudioNoteSlot, VersionPreviews } from "./studio-note";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useCalmQuery } from "../data/use-calm-query";
 import { toast } from "@/components/ui/toast";
@@ -37,7 +44,6 @@ import {
 } from "../lenses/document-projection";
 import type { LucideIcon } from "lucide-react";
 import {
-  AlertCircle,
   Bold,
   CalendarCheck2,
   Code2,
@@ -62,7 +68,6 @@ import {
   RotateCcw,
   Share2,
   Sigma,
-  Baseline,
   Highlighter as HighlighterIcon,
   Underline as UnderlineIcon,
   X,
@@ -90,6 +95,7 @@ import {
 } from "react";
 import { isArtifactTypeKey } from "../artifacts/registry";
 import { summaryWorthShowing } from "./artifact-summary";
+import { StudioExitContext } from "./studio-exit";
 import { ResourceSurface } from "../bridge/resource-surface";
 import { FileStorageControls } from "../bridge/file-storage-controls";
 import { useNow } from "@/hooks/use-now";
@@ -208,6 +214,7 @@ import {
 import { normalizeSheetsContent } from "../sheets/model";
 import { encodeDocumentRelativeSelection } from "../work/models/yjs";
 import { getWorkDefinition, workCan, type WorkType } from "../work/registry";
+import { noteActivity } from "../activity/activity-beat";
 import {
   aiRegionAttr,
   contentDerivedHighlightPaths,
@@ -229,7 +236,7 @@ import {
   decideClose,
   persistableTitle,
 } from "./artifact-persistence";
-import { workTypeMeta } from "./artifact-card";
+import { presentArtifact } from "../artifacts/presentation";
 import { SpectraRichContent, SpectraStoredText } from "./spectra-rich-content";
 import {
   identifyBlocks,
@@ -253,6 +260,7 @@ import {
   downloadDocumentBlob,
 } from "./artifact-studio-file-utils";
 import {
+  CreationCover,
   StudioContractProvider,
   StudioSplitShell,
   useStudioContractValue,
@@ -299,44 +307,46 @@ import { requestSpectra } from "../data/request";
 import { threadHref } from "../chat/home-routes";
 import { firstTipMoment } from "../onboarding/first-tips";
 
-function StudioTypePlaceholder() {
-  return <div className="min-h-0 min-w-0 flex-1" role="status" aria-busy="true" aria-label="Opening editor" />;
-}
-
 const DocumentStudio = dynamic(
   () => import("./document-studio").then((module) => module.DocumentStudio),
-  { loading: StudioTypePlaceholder },
+  { loading: editorSkeleton("document") },
 );
-const AI_MARK_LIFETIME_MS = 10 * 60_000;
+/** A computer reports in once a minute while Spectra for desktop runs. */
+const BRIDGE_SEEN_MS = 4 * 60_000;
+const AI_MARK_LIFETIME_MS = 60_000;
+/** A run this device knows is still going may think for longer between touches. */
+const AI_LIVE_MARK_LIFETIME_MS = 10 * 60_000;
+/** An edit's mark that carries no end of its own. */
+const AI_EFFECT_LIFETIME_MS = 15_000;
 
 const FlashcardStudio = dynamic(
   () => import("./flashcard-studio").then((module) => withStudioViewportReady(module.FlashcardStudio)),
-  { loading: StudioTypePlaceholder },
+  { loading: editorSkeleton("flashcard_deck") },
 );
 const QuizStudio = dynamic(
   () => import("./quiz-studio").then((module) => withStudioViewportReady(module.QuizStudio)),
-  { loading: StudioTypePlaceholder },
+  { loading: editorSkeleton("quiz") },
 );
 const TaskStudio = dynamic(
   () => import("./task-studio").then((module) => withStudioViewportReady(module.TaskStudio)),
-  { loading: StudioTypePlaceholder },
+  { loading: editorSkeleton("planner_task") },
 );
 const SheetsStudio = dynamic(
   () => import("./sheets-studio").then((module) => withStudioViewportReady(module.SheetsStudio)),
-  { loading: StudioTypePlaceholder },
+  { loading: editorSkeleton("spreadsheet") },
 );
 const CodeStudio = dynamic(
   () => import("./code-studio").then((module) => withStudioViewportReady(module.CodeStudio)),
-  { loading: StudioTypePlaceholder },
+  { loading: editorSkeleton("code") },
 );
 const PresentationStudio = dynamic(
   () =>
     import("./presentation-studio").then((module) => withStudioViewportReady(module.PresentationStudio)),
-  { loading: StudioTypePlaceholder },
+  { loading: editorSkeleton("presentation") },
 );
 const WhiteboardStudio = dynamic(
   () => import("./whiteboard-studio").then((module) => withStudioViewportReady(module.WhiteboardStudio)),
-  { loading: StudioTypePlaceholder },
+  { loading: editorSkeleton("whiteboard") },
 );
 /** Timetables moved into the Calendar, so an old link lands there. */
 function TimetableMoved() {
@@ -348,7 +358,7 @@ function TimetableMoved() {
 }
 const AgentFoundry = dynamic(
   () => import("./agent-foundry").then((module) => withStudioViewportReady(module.AgentFoundry)),
-  { loading: StudioTypePlaceholder },
+  { loading: editorSkeleton("work") },
 );
 
 
@@ -1996,20 +2006,15 @@ function TrashedWorkNotice({ artifactId, trashedNodeId }: { artifactId: string; 
   const restore = useMutation(api.orgTree.restore);
   const [restoring, setRestoring] = useState(false);
   return (
-    <div className="relative z-dropdown h-0 shrink-0">
-      <DismissibleArtifactNotice
-        artifactId={artifactId}
-        identity={`trashed:${trashedNodeId}`}
-        role="alert"
-        className="spectra-collaboration-notice absolute right-3 top-2 flex items-center gap-2"
-      >
-        <span className="min-w-0 flex-1">
-          This artifact is in Trash. What you type is kept and comes back if you restore it.
-        </span>
+    <StudioNote
+      artifactId={artifactId}
+      identity={`trashed:${trashedNodeId}`}
+      role="alert"
+      tone="warning"
+      actions={
         <button
           type="button"
           disabled={restoring}
-          className="shrink-0 rounded-chip border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1 text-micro font-medium"
           onClick={() => {
             setRestoring(true);
             void restore({ nodeIds: [trashedNodeId as never] })
@@ -2020,8 +2025,10 @@ function TrashedWorkNotice({ artifactId, trashedNodeId }: { artifactId: string; 
         >
           {restoring ? "Restoring…" : "Restore"}
         </button>
-      </DismissibleArtifactNotice>
-    </div>
+      }
+    >
+      This artifact is in Trash. What you type is kept and comes back if you restore it.
+    </StudioNote>
   );
 }
 
@@ -2077,6 +2084,7 @@ export function ArtifactStudio({
   instanceKey?: string;
   executeApplicationCommand?: ApplicationCommandDispatcher;
 }) {
+  useEffect(() => noteActivity(artifact.blueprintKey), [artifact._id, artifact.blueprintKey]);
   const deviceWorkAway = useDeviceWorkAway(artifact);
   // Its computer away, the copy in its backups opens here instead.
   const awayCopy = useAwayCopy(artifact, deviceWorkAway);
@@ -2255,10 +2263,6 @@ export function ArtifactStudio({
     ) : (
       <AwayCopyProvider copy={awayCopy}>
       <div className="flex h-full min-h-0 flex-col bg-transparent">
-        {awayCopy.state === "ready" ? <AwayCopyBanner copy={awayCopy} /> : null}
-        {replicaTruth?.trashedNodeId ? (
-          <TrashedWorkNotice artifactId={artifact._id} trashedNodeId={replicaTruth.trashedNodeId} />
-        ) : null}
         <ArtifactStudioEditor
           // Editor identity must remain stable while its clean/dirty state
           // changes. A key derived from `dirtyIds` remounted this tree on the
@@ -2269,6 +2273,14 @@ export function ArtifactStudio({
           mode={mode}
           artifact={artifact}
           artifacts={artifacts}
+          notices={
+            <>
+              {awayCopy.state === "ready" ? <AwayCopyBanner artifactId={artifact._id} copy={awayCopy} /> : null}
+              {replicaTruth?.trashedNodeId ? (
+                <TrashedWorkNotice artifactId={artifact._id} trashedNodeId={replicaTruth.trashedNodeId} />
+              ) : null}
+            </>
+          }
           busy={busy}
           sourceLabel={sourceLabel}
           onClose={handleClose}
@@ -2292,15 +2304,19 @@ export function ArtifactStudio({
       </AwayCopyProvider>
     );
 
-  const contextualBody = contextRegistration ? (
-    <ContextSourceBoundary
-      registration={contextRegistration}
-      className="h-full min-h-0"
-    >
-      {body}
-    </ContextSourceBoundary>
-  ) : (
-    body
+  const contextualBody = (
+    <StudioExitContext.Provider value={handleClose}>
+      {contextRegistration ? (
+        <ContextSourceBoundary
+          registration={contextRegistration}
+          className="h-full min-h-0"
+        >
+          {body}
+        </ContextSourceBoundary>
+      ) : (
+        body
+      )}
+    </StudioExitContext.Provider>
   );
 
   if (mode === "tab") {
@@ -2336,6 +2352,7 @@ function ArtifactStudioEditor({
   mode,
   artifact,
   artifacts,
+  notices,
   busy,
   sourceLabel: _sourceLabel,
   onClose,
@@ -2353,6 +2370,8 @@ function ArtifactStudioEditor({
   mode: "split" | "tab";
   artifact: SpectraArtifact;
   artifacts: SpectraArtifact[];
+  /** What the surface around the editor has to say, in the editor's own notes. */
+  notices?: ReactNode;
   busy: boolean;
   sourceLabel: string;
   onClose: () => void;
@@ -2369,6 +2388,7 @@ function ArtifactStudioEditor({
   executeApplicationCommand?: ApplicationCommandDispatcher;
 }) {
   const [editorReady, setEditorReady] = useState(false);
+  const [noteSlot, setNoteSlot] = useState<HTMLElement | null>(null);
   const [snapshotKey] = useState(createReconciliationSnapshotKey);
   const viewportContext = useMemo(
     () => ({ artifactId: artifact._id, onReady: setEditorReady }),
@@ -2516,7 +2536,7 @@ function ArtifactStudioEditor({
     isCollaborativeArtifact && live.state === "permission_lost";
   const historyIsMine = artifact.ownership !== "shared";
   const makeCopy = async () => {
-    const creation = beginCreation();
+    const creation = beginCreation({ type: artifact.blueprintKey });
     try {
       const copy = await copySpectraArtifact(artifact._id, { workspaceId: artifact.placements?.[0]?.workspaceId });
       creation.land();
@@ -2555,25 +2575,6 @@ function ArtifactStudioEditor({
       formatByteCount(Number(value)),
     ),
   );
-  const [summaryExpanded, setSummaryExpanded] = useState(false);
-  // Whether the collapsed summary is actually cut off. This has to be measured,
-  // not guessed from a character count: the same 60-character sentence fits on
-  // one line in a wide tab and wraps to three in a narrow split pane, so a
-  // length threshold either hides the reveal on text the reader cannot finish
-  // or offers it on text that is already whole.
-  const summaryRef = useRef<HTMLTextAreaElement | null>(null);
-  const [summaryClipped, setSummaryClipped] = useState(false);
-  useEffect(() => {
-    const element = summaryRef.current;
-    if (!element) return;
-    const measure = () => {
-      setSummaryClipped(element.scrollHeight > element.clientHeight + 1);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [summary, summaryExpanded, artifact.blueprintKey]);
   const [tagDraft, setTagDraft] = useState((artifact.tags ?? []).join(", "));
   const [content, setContent] = useState<unknown>(artifact.content);
   const contentHistoryRef = useRef(createStudioHistory<unknown>());
@@ -2637,7 +2638,7 @@ function ArtifactStudioEditor({
         setPaneKind("comments");
       });
     });
-    // "/ Reference" and Insert › Reference a work: find the work to add by name or meaning.
+    // "/ Embed" and Insert › Embed an artifact: find the work to add by name or meaning.
     const removeReference = spectraBus.handle("reference.add", (input) => {
       if (input.hostWorkId !== artifact._id) return;
       setReferencePicker({ at: input.at ?? { x: window.innerWidth / 2 - 190, y: window.innerHeight / 3 }, stackOnto: input.stackOnto });
@@ -2649,7 +2650,9 @@ function ArtifactStudioEditor({
       removeReference();
     };
   }, [artifact._id]);
-  /** "/ Reference" asks for the work in a small search at the caret. */
+  /** The tags your other works already carry, for filing this one with them. */
+  const knownTags = useMemo(() => ({ "work tag": distinctWords(artifacts.flatMap((work) => work.tags ?? [])) }), [artifacts]);
+  /** "/ Embed" asks for the work in a small search at the caret. */
   const [referencePicker, setReferencePicker] = useState<{ at: { x: number; y: number }; stackOnto?: string } | null>(null);
   const detailsEligible =
     artifact.blueprintKey !== "planner_task" &&
@@ -2751,7 +2754,6 @@ function ArtifactStudioEditor({
   const [nativeRecoveryBusy, setNativeRecoveryBusy] = useState<
     "download" | "materialize" | null
   >(null);
-  const [nativeRecoveryError, setNativeRecoveryError] = useState<string>();
   const [nativeFolderDialogOpen, setNativeFolderDialogOpen] = useState(false);
   const [nativeFolderSelection, setNativeFolderSelection] = useState("");
   const [nativeCopyName, setNativeCopyName] = useState("");
@@ -2761,7 +2763,7 @@ function ArtifactStudioEditor({
   const [quietRetry, setQuietRetry] = useState(0);
   const transientSinceRef = useRef<number | null>(null);
   const closeActionRef = useRef(false);
-  const meta = workTypeMeta[artifact.blueprintKey];
+  const meta = presentArtifact(artifact);
   const Icon = meta.icon;
   const dirtyRef = useRef(dirty);
   // A snapshot difference is not, by itself, evidence of a local edit. Rich
@@ -2866,12 +2868,14 @@ function ArtifactStudioEditor({
     reconcilingRemoteRef,
     currentSnapshotRef,
     live,
-    initialLiveValue,
     replicas: replicaTruth?.replicas,
     recentOperations: replicaTruth?.recentOperations,
     bridgeAvailable:
       !replicaTruth?.replicas.some((replica) => replica.kind === "local") ||
-      bridge.reachability === "connected",
+      bridge.reachability === "connected" ||
+      // A tablet or another computer edits too: what matters is that the
+      // computer with the file is on, not that this browser can see it.
+      Date.now() - (replicaTruth.bridgeSeenAt ?? 0) < BRIDGE_SEEN_MS,
     conflicts: replicaTruth?.conflicts,
     setContent,
     setBaseline,
@@ -2879,7 +2883,9 @@ function ArtifactStudioEditor({
   });
   const {
     nativeWriteError,
-    setNativeWriteError,
+    nativeWriteRetrying,
+    nativeUnwritten,
+    retryNativeWrite,
     nativeMaterialization,
     setNativeAttribution,
     nativeProjectionReady,
@@ -2918,9 +2924,9 @@ function ArtifactStudioEditor({
   const conflictFailed = useCallback(
     (error: unknown) => {
       setConflictChoices({ identity: "", regions: {} });
-      setNativeWriteError(error instanceof Error ? error.message : "The conflict could not be resolved safely.");
+      toast.error(humanizeNativeError(error, nativeOfficeApplication));
     },
-    [setNativeWriteError],
+    [nativeOfficeApplication],
   );
   /** Whole-document choice; paragraphs already chosen in place keep their choice. */
   const resolveConflicts = useCallback(
@@ -3029,7 +3035,6 @@ function ArtifactStudioEditor({
   const downloadNativeCopy = useCallback(async () => {
     if (!nativePortableArtifact) return;
     setNativeRecoveryBusy("download");
-    setNativeRecoveryError(undefined);
     try {
       const response = await requestSpectra(
         `/api/spectra/native?artifactId=${encodeURIComponent(artifact._id)}`,
@@ -3052,15 +3057,11 @@ function ArtifactStudioEditor({
       downloadDocumentBlob(name, blob);
       setNativeAttribution("Downloaded the original file");
     } catch (error) {
-      setNativeRecoveryError(
-        error instanceof Error
-          ? error.message
-          : "The original file isn't available anymore.",
-      );
+      toast.error(error instanceof Error ? humanizeNativeError(error, nativeOfficeApplication) : "The original file isn't available anymore.");
     } finally {
       setNativeRecoveryBusy(null);
     }
-  }, [artifact._id, artifact.title, nativePortableArtifact, setNativeAttribution]);
+  }, [artifact._id, artifact.title, nativeOfficeApplication, nativePortableArtifact, setNativeAttribution]);
   const materializeNativeCopy = useCallback(async (
     deviceId: string,
     mountId: string,
@@ -3069,7 +3070,6 @@ function ArtifactStudioEditor({
     if (!nativePortableArtifact || !deviceId || !mountId || !fileName.trim())
       return;
     setNativeRecoveryBusy("materialize");
-    setNativeRecoveryError(undefined);
     try {
       const response = await requestSpectra("/api/spectra/native", {
         method: "POST",
@@ -3092,18 +3092,13 @@ function ArtifactStudioEditor({
           : `Queued a local copy${result?.relativePath ? ` at ${result.relativePath}` : ""}`,
       );
     } catch (error) {
-      setNativeRecoveryError(
-        error instanceof Error
-          ? error.message
-          : "The original file couldn't be saved on this device.",
-      );
+      toast.error(error instanceof Error ? humanizeNativeError(error, nativeOfficeApplication) : "The original file couldn't be saved on this device.");
     } finally {
       setNativeRecoveryBusy(null);
     }
-  }, [artifact._id, nativePortableArtifact, setNativeAttribution]);
+  }, [artifact._id, nativeOfficeApplication, nativePortableArtifact, setNativeAttribution]);
   const requestNativeCopy = useCallback(() => {
     if (!nativePortableArtifact) return;
-    setNativeRecoveryError(undefined);
     if (currentDeviceMounts.length > 0) {
       const extension = inferredNativeFormat ?? "spectra-pkg";
       const stem = artifact.title.replace(/\.[^.]+$/, "");
@@ -3158,9 +3153,9 @@ function ArtifactStudioEditor({
       setNativeFolderDialogOpen(true);
       return;
     }
-    setNativeRecoveryError(
-      "Connect this computer and add a folder on Devices before keeping a local copy.",
-    );
+    toast.error("Add a folder on Devices first, to keep a copy on this computer.", {
+      action: { label: "Open Devices", onClick: () => void router.push(DEVICES_HREF) },
+    });
   }, [
     artifact.title,
     bridge.status?.deviceId,
@@ -3168,6 +3163,7 @@ function ArtifactStudioEditor({
     inferredNativeFormat,
     nativePortableArtifact,
     replicaTruth?.replicas,
+    router,
     setNativeAttribution,
   ]);
   const synchronizeDraft = useCallback(
@@ -3400,7 +3396,7 @@ function ArtifactStudioEditor({
         ? []
         : (artifact.aiEffects ?? []).filter(
             (effect) =>
-              (!effect.expiresAt || effect.expiresAt > previewClock) &&
+              (effect.expiresAt ?? (artifact.aiState === "edited" ? (effect.updatedAt ?? 0) + AI_EFFECT_LIFETIME_MS : Infinity)) > previewClock &&
               (artifact.aiState === "creating" ||
                 artifact.aiState === "updating" ||
                 artifact.aiState === "edited"),
@@ -3414,8 +3410,9 @@ function ArtifactStudioEditor({
       artifact.aiPreview?.startedAt ?? 0,
       ...(artifact.aiEffects ?? []).map((effect) => effect.updatedAt ?? 0),
     );
-    return !previewClock || previewClock - touched < AI_MARK_LIFETIME_MS;
-  }, [artifact.aiEffects, artifact.aiPreview?.startedAt, previewClock]);
+    const lifetime = artifact.aiRunId && runIsLiveFor(artifact.aiRunId) ? AI_LIVE_MARK_LIFETIME_MS : AI_MARK_LIFETIME_MS;
+    return !previewClock || previewClock - touched < lifetime;
+  }, [artifact.aiEffects, artifact.aiPreview?.startedAt, artifact.aiRunId, previewClock]);
   const liveWorkingAiEffects = useMemo(
     () =>
       aiMarkIsCurrent
@@ -4294,6 +4291,13 @@ function ArtifactStudioEditor({
   useEffect(() => {
     setPreviewClock(Date.now());
   }, []);
+  // While Spectra's marks are up, time passes for them: one left behind lets go.
+  const aiMarked = artifact.aiState === "creating" || artifact.aiState === "updating" || (artifact.aiEffects?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!aiMarked) return;
+    const timer = window.setInterval(() => setPreviewClock(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, [aiMarked]);
   useEffect(() => {
     const nextExpiry = (artifact.aiEffects ?? [])
       .flatMap((effect) => (effect.expiresAt ? [effect.expiresAt] : []))
@@ -4449,7 +4453,7 @@ function ArtifactStudioEditor({
         },
       },
       ...(!readOnly
-        ? [{ key: "reference", label: "Add a reference here", icon: Link2, onSelect: () => setReferencePicker({ at: { x, y } }) }]
+        ? [{ key: "reference", label: "Embed an artifact here", icon: Link2, onSelect: () => setReferencePicker({ at: { x, y } }) }]
         : []),
     ]);
     groups.push([
@@ -5497,6 +5501,21 @@ function ArtifactStudioEditor({
         toast.dismiss(pending);
       });
   }, [statusLocalOnenote]);
+  // A room joining for a moment is not worth a word; one still catching up is.
+  const [catchingUp, setCatchingUp] = useState(false);
+  useEffect(() => {
+    if (live.state !== "synchronizing") {
+      setCatchingUp(false);
+      return;
+    }
+    const timer = setTimeout(() => setCatchingUp(true), 1_200);
+    return () => clearTimeout(timer);
+  }, [live.state]);
+  // OneNote pages stay "ahead" between visits, so that alone says nothing there.
+  const fileComingIn = !isOneNoteFormat(artifact.nativeFormat) && bridge.reachability === "connected" &&
+    Boolean(replicaTruth?.replicas.some((replica) => replica.kind === "local" && replica.state === "ahead" && !replica.errorCode &&
+      (statusNow || Date.now()) - replica.updatedAt < 120_000));
+  const statusIncoming = fileComingIn ? ("file" as const) : catchingUp ? ("spectra" as const) : undefined;
   const artifactStatus = useMemo(
     () =>
       artifactStatusOf({
@@ -5519,6 +5538,11 @@ function ArtifactStudioEditor({
           : undefined,
         ...(isOneNoteFormat(artifact.nativeFormat) ? { syncTarget: "OneNote" } : {}),
         nativeActivity: Boolean(nativeMaterialization),
+        ...(dirty ? {} : statusIncoming ? { incoming: statusIncoming } : {}),
+        fileProblem: nativeWriteError
+          ? { message: humanizeNativeError(nativeWriteError, nativeOfficeApplication), retrying: nativeWriteRetrying }
+          : undefined,
+        unwritten: nativeUnwritten,
         nativeConflict: Boolean(nativeConflict),
         conflictParagraphs: allConflictsInPlace ? nativeConflict?.regionIds.length : undefined,
         draftReview: live.recovery.state === "review_required",
@@ -5548,8 +5572,12 @@ function ArtifactStudioEditor({
       nativeConflict,
       allConflictsInPlace,
       nativeMaterialization,
+      statusIncoming,
       nativeOfficeApplication,
       nativeOfficeDocument,
+      nativeUnwritten,
+      nativeWriteError,
+      nativeWriteRetrying,
       presentation,
       readOnly,
       replicaTruth?.replicas,
@@ -5568,7 +5596,8 @@ function ArtifactStudioEditor({
       return;
     }
     if (kind === "retry") {
-      void save();
+      if (nativeOfficeDocument && !dirty) retryNativeWrite();
+      else void save();
       return;
     }
     if (kind === "sign-in") {
@@ -5610,39 +5639,13 @@ function ArtifactStudioEditor({
     if (kind === "keep-spectra" || kind === "keep-office") {
       setStatusActionBusy(true);
       void resolveConflicts(kind === "keep-spectra" ? "spectra" : "word")
-        .catch((error: unknown) =>
-          setNativeWriteError(
-            error instanceof Error
-              ? error.message
-              : "The conflict could not be resolved safely.",
-          ),
-        )
+        .catch(conflictFailed)
         .finally(() => setStatusActionBusy(false));
     }
   };
   const statusDetails =
     statusCompareOpen && nativeConflict?.previews?.length ? (
-      <div className="grid gap-1 text-micro leading-4 text-[var(--text-tertiary)]">
-        {nativeConflict.previews.slice(0, 3).map((preview) => (
-          <div
-            key={preview.regionId}
-            className="grid gap-0.5 rounded-control border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2 py-1"
-          >
-            <span className="min-w-0 truncate">
-              <span className="font-medium text-[var(--text-secondary)]">
-                Spectra:
-              </span>{" "}
-              {preview.spectra}
-            </span>
-            <span className="min-w-0 truncate">
-              <span className="font-medium text-[var(--text-secondary)]">
-                {nativeOfficeApplication}:
-              </span>{" "}
-              {preview.external}
-            </span>
-          </div>
-        ))}
-      </div>
+      <VersionPreviews previews={nativeConflict.previews} application={nativeOfficeApplication} />
     ) : null;
   const togglePane = (kind: StudioPaneKind) => setPaneKind((shown) => (shown === kind ? null : kind));
   const paneKinds: StudioPaneKind[] = [
@@ -5760,83 +5763,36 @@ function ArtifactStudioEditor({
      the header does not say them twice. */
   const headedByTask = artifact.blueprintKey === "planner_task";
   const identityBlock = (
-    <div className="spectra-artifact-identity flex min-w-0 flex-1 items-start">
-      <div className="min-w-0 flex-1">
-        <div className="rounded-control">
-          <textarea
-            value={presencePreview?.title ?? title}
-            readOnly={readOnly}
-            onChange={(event) => changeBase({ title: event.target.value })}
-            rows={1}
-            onFocus={() => {
-              setActiveCommentRegionId("metadata:title");
-              setActivePresence("metadata:title", { mode: "typing" });
-            }}
-            data-ai-region={aiRegionAttr(
-              !aiHighlightDismissed &&
-                ((presencePreview?.paths.includes("/title") ?? false) ||
-                  (aiPreviewActive &&
-                    artifact.aiPreview?.title !== undefined) ||
-                  activeAiEffects.some((effect) =>
-                    effect.regionIds.includes("metadata:title"),
-                  )),
-            )}
-            className="spectra-artifact-title min-h-6 w-full resize-none overflow-hidden bg-transparent font-display font-semibold leading-tight text-[var(--text-primary)] outline-none [field-sizing:content]"
-            placeholder="Untitled artifact"
-          />
-        </div>
-        {summaryExpanded || summaryWorthShowing(presencePreview?.summary ?? summary, artifact.blueprintKey) ? (
-        <div className="mt-0.5 rounded-control">
-          <div className="relative">
-            <textarea
-              ref={summaryRef}
-              value={presencePreview?.summary ?? summary}
-              readOnly={readOnly}
-              rows={summaryExpanded ? 4 : 1}
-              onFocus={() => {
-                setSummaryExpanded(true);
-                setActiveCommentRegionId("metadata:summary");
-                setActivePresence("metadata:summary", { mode: "typing" });
-              }}
-              onBlur={() => {
-                if (!readOnly) setSummaryExpanded(false);
-              }}
-              onChange={(event) => changeBase({ summary: event.target.value })}
-              data-ai-region={aiRegionAttr(
-                !aiHighlightDismissed &&
-                  ((presencePreview?.paths.includes("/summary") ?? false) ||
-                    (aiPreviewActive &&
-                      artifact.aiPreview?.summary !== undefined) ||
-                    activeAiEffects.some((effect) =>
-                      effect.regionIds.includes("metadata:summary"),
-                    )),
-              )}
-              className={`spectra-artifact-summary w-full resize-none overflow-hidden bg-transparent text-[var(--text-secondary)] outline-none placeholder:text-[var(--text-tertiary)] [field-sizing:content]${summaryExpanded ? " is-expanded" : ""}`}
-              placeholder="Short useful summary"
-            />
-            {!summaryExpanded && summaryClipped ? (
-              <button
-                type="button"
-                className="absolute bottom-0 right-0 bg-[var(--bg-primary)] pl-2 text-micro font-semibold tracking-wide text-[var(--text-tertiary)] hover:text-[var(--text-primary)]"
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  setSummaryExpanded(true);
-                }}
-                aria-label="Read the full summary"
-              >
-                …
-              </button>
-            ) : null}
-          </div>
-        </div>
-        ) : null}
-        {instanceKey ? null : <WorkOrigin work={artifact} />}
-      </div>
+    <div className="spectra-artifact-identity">
+      <textarea
+        value={presencePreview?.title ?? title}
+        readOnly={readOnly}
+        onChange={(event) => changeBase({ title: event.target.value })}
+        rows={1}
+        onFocus={() => {
+          setActiveCommentRegionId("metadata:title");
+          setActivePresence("metadata:title", { mode: "typing" });
+        }}
+        data-ai-region={aiRegionAttr(
+          !aiHighlightDismissed &&
+            ((presencePreview?.paths.includes("/title") ?? false) ||
+              (aiPreviewActive &&
+                artifact.aiPreview?.title !== undefined) ||
+              activeAiEffects.some((effect) =>
+                effect.regionIds.includes("metadata:title"),
+              )),
+        )}
+        data-long={(presencePreview?.title ?? title).length > 34 || undefined}
+        className="spectra-artifact-title min-h-6 resize-none overflow-hidden bg-transparent font-display font-semibold leading-tight text-[var(--text-primary)] outline-none [field-sizing:content]"
+        placeholder="Untitled artifact"
+      />
+      {instanceKey ? null : <WorkOrigin work={artifact} />}
     </div>
   );
 
   return (
     <OpenAnchorScope enabled={!instanceKey} root={presenceSurfaceRef}>
+    <StudioNoteSlot slot={noteSlot}>
     <div
       ref={studioSurfaceRef}
       className="spectra-artifact-studio relative flex h-full min-h-0 flex-col"
@@ -5922,35 +5878,27 @@ function ArtifactStudioEditor({
         </div>
       ) : null}
       <header className="spectra-artifact-header relative z-chrome flex shrink-0 flex-col bg-transparent">
-        <div className="spectra-artifact-header-topline flex min-w-0 items-start justify-between gap-3">
-          <div className="spectra-artifact-identity-cluster flex min-w-0 flex-1 items-start gap-3">
+        <div className="spectra-artifact-header-topline flex min-w-0 items-center justify-between gap-3">
+          <div className="spectra-artifact-identity-cluster flex min-w-0 flex-1 items-center gap-2.5">
             {backTo ? (
               <IconButton
                 label="Back"
                 icon={ArrowLeft}
-                onClick={() => (backTo.href ? router.push(backTo.href) : void requestStudioClose())}
+                onClick={() => {
+                  // Back to the page it came from; its tab goes with it.
+                  if (!backTo.href) return void requestStudioClose();
+                  closeOnLeaving(artifact._id);
+                  router.push(backTo.href);
+                }}
               />
             ) : null}
-            {mode === "tab" ? (
-              <span className="flex h-8 w-6 shrink-0 items-center justify-center" style={{ color: meta.color }}>
-                <Icon className="h-[22px] w-[22px]" />
-              </span>
-            ) : (
-              <span
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-[color-mix(in_oklab,currentColor_24%,transparent)] bg-[color-mix(in_oklab,currentColor_9%,var(--bg-elevated))]"
-                style={{ color: meta.color }}
-              >
-                <Icon className="h-4 w-4" />
-              </span>
-            )}
-            <div className={`min-w-0 flex-1${headedByTask ? " self-center" : ""}`}>
-              <span className="spectra-artifact-kind block truncate text-micro font-semibold text-[var(--text-tertiary)]">
-                {/* One planner work reads as what it is now: a task, or a plan of several. */}
-                {artifact.blueprintKey === "planner_task" ? "Task" : meta.label}
-              </span>
-              {/* A task heads its own page, but still says where it lives, like every other work. */}
-              {headedByTask ? (instanceKey ? null : <WorkOrigin work={artifact} />) : identityBlock}
-            </div>
+            {/* What kind of work this is, said by its mark; one planner work reads as what it is now. */}
+            <span className="spectra-artifact-kind" style={{ color: meta.color }} title={artifact.blueprintKey === "planner_task" ? "Task" : meta.label}>
+              <Icon className="size-5" aria-hidden />
+              <span className="sr-only">{artifact.blueprintKey === "planner_task" ? "Task" : meta.label}</span>
+            </span>
+            {/* A task heads its own page, but still says where it lives, like every other work. */}
+            {headedByTask ? (instanceKey ? null : <WorkOrigin work={artifact} />) : identityBlock}
           </div>
           <ArtifactHeaderActions
             presence={
@@ -6080,7 +6028,7 @@ function ArtifactStudioEditor({
                   </>
                 )}
                 <WorkbarMenuAction onSelect={() => togglePane("references")}>
-                  <Link2 className="h-4 w-4" /> References
+                  <Link2 className="h-4 w-4" /> Embeds and links
                 </WorkbarMenuAction>
                 <WorkbarMenuAction onSelect={() => void makeCopy()}>
                   <Copy className="h-4 w-4" /> Make a copy
@@ -6099,277 +6047,157 @@ function ArtifactStudioEditor({
             close={
               <IconButton
                 label="Close"
-                onClick={() => void requestStudioClose()}
+                onClick={() => requestStudioClose()}
                 icon={X}
               />
             }
           />
         </div>
       </header>
+      {/* Notes float over the work, so one arriving never moves it. */}
+      <div ref={setNoteSlot} className="studio-notes" />
+      {notices}
       <ArtifactDraftRecovery
         artifactId={artifact._id}
         controller={live}
         open={localDraftsArtifactId === artifact._id}
         onOpenChange={(open) => setLocalDraftsArtifactId(open ? artifact._id : null)}
+        otherSide={nativeOfficeDocument ? nativeOfficeApplication : undefined}
       />
-      {/* On a canvas the notices float over it: a notice arriving mid-stroke
-          must not move the board out from under the pointer. */}
-      <div className="spectra-artifact-notices" data-float={artifact.blueprintKey === "whiteboard" || undefined}>
-      {accessBanner && !livePermissionLost ? (
-        <div className="shrink-0 border-y border-[var(--border-subtle)] bg-[var(--bg-secondary)] px-5 py-2 text-micro text-[var(--text-secondary)]">
+      {accessBanner && !livePermissionLost && !compact ? (
+        <StudioNote artifactId={artifact._id} identity={accessBanner.text} role="note" keep="device">
           {accessBanner.text}
-        </div>
+        </StudioNote>
       ) : null}
       {livePermissionLost ? (
-        <div
-          role="status"
-          className="shrink-0 border-y border-[color-mix(in_oklab,var(--accent-gold)_24%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-gold)_6%,var(--bg-primary))] px-5 py-2 text-micro text-[var(--text-secondary)]"
-        >
-          Checking your access. Keep editing; your changes sync once access is
-          confirmed.
-        </div>
+        <StudioNote artifactId={artifact._id} identity="access-check" tone="warning">
+          Checking your access. Keep editing; your changes sync once access is confirmed.
+        </StudioNote>
       ) : null}
       {presentation.action?.kind === "sign-in" ? (
-        <div
-          role="status"
-          className="shrink-0 border-y border-[color-mix(in_oklab,var(--accent-gold)_24%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-gold)_6%,var(--bg-primary))] px-5 py-2 text-micro text-[var(--text-secondary)]"
-        >
-          Your session ended. This draft stays on this device until you{" "}
-          <NextLink
-            href="/sign-in"
-            className="font-semibold text-[var(--text-primary)]"
-          >
-            sign in
-          </NextLink>{" "}
-          again.
-        </div>
+        <StudioNote artifactId={artifact._id} identity="signed-out" tone="warning" actions={<NextLink href="/sign-in">Sign in</NextLink>}>
+          Your session ended. This draft stays on this device until you sign in again.
+        </StudioNote>
       ) : null}
       {!permissionReadOnly &&
       isCollaborativeArtifact &&
       dirty &&
       (settledTransportState === "reconnecting" || settledTransportState === "unsynchronized") ? (
-        <div className="relative z-dropdown h-0 shrink-0">
-          <DismissibleArtifactNotice
-            artifactId={artifact._id}
-            identity="reconnecting"
-            className="spectra-collaboration-notice absolute right-3 top-2"
-          >
-            Connection interrupted. Reconnecting while keeping your draft.
-          </DismissibleArtifactNotice>
-        </div>
+        <StudioNote artifactId={artifact._id} identity="reconnecting" tone="warning">
+          Connection interrupted. Reconnecting while keeping your draft.
+        </StudioNote>
       ) : null}
       {isCollaborativeArtifact && liveConflict && dirty && live.recovery.state !== "review_required" ? (
-        <div className="relative z-dropdown h-0 shrink-0">
-          <DismissibleArtifactNotice
-            artifactId={artifact._id}
-            identity={liveConflict.message}
-            role="alert"
-            className="spectra-collaboration-notice absolute right-3 top-2 flex items-center gap-2"
-          >
-            <span className="min-w-0 flex-1">
-              {liveConflict.message}
-            </span>
-            <button
-              type="button"
-              className="shrink-0 rounded-chip border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2 py-1 text-micro font-medium"
-              onClick={() => void synchronizeDraft(currentSnapshotRef.current)}
-            >
-              Retry
-            </button>
-            <button
-              type="button"
-              className="shrink-0 rounded-chip px-2 py-1 text-micro font-medium text-[var(--text-tertiary)]"
-              onClick={() => setLocalDraftsArtifactId(artifact._id)}
-            >
-              Review draft
-            </button>
-          </DismissibleArtifactNotice>
-        </div>
+        <StudioNote
+          artifactId={artifact._id}
+          identity={liveConflict.message}
+          role="alert"
+          tone="warning"
+          actions={
+            <>
+              <button type="button" onClick={() => void synchronizeDraft(currentSnapshotRef.current)}>
+                Try again
+              </button>
+              <button type="button" onClick={() => setLocalDraftsArtifactId(artifact._id)}>
+                Review draft
+              </button>
+            </>
+          }
+        >
+          {liveConflict.message}
+        </StudioNote>
       ) : null}
       {nativeConflict && allConflictsInPlace ? (
-        <div
-          role="status"
-          className="flex shrink-0 flex-wrap items-center gap-2 border-y border-[color-mix(in_oklab,var(--warning)_28%,var(--border-default))] bg-[color-mix(in_oklab,var(--warning)_7%,var(--bg-primary))] px-5 py-2 text-caption text-[var(--text-secondary)]"
+        <StudioNote
+          artifactId={artifact._id}
+          identity={`in-place:${conflictIdentity}`}
+          tone="warning"
+          actions={
+            <button
+              type="button"
+              onClick={() => {
+                const open = inPlaceConflicts.find((conflict) => !conflict.chosen) ?? inPlaceConflicts[0];
+                if (!open) return;
+                const slip = Array.from(document.querySelectorAll<HTMLElement>(".spectra-word-conflict"))
+                  .find((element) => element.dataset.regionId === open.regionId);
+                slip?.scrollIntoView({ block: "center", behavior: "smooth" });
+                slip?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+              }}
+            >
+              {nativeConflict.regionIds.length === 1 ? "Show it" : "Show the next one"}
+            </button>
+          }
         >
-          <AlertCircle className="h-4 w-4 shrink-0 text-[var(--warning)]" />
-          <p className="min-w-0 flex-1 basis-60">
-            {nativeConflict.regionIds.length === 1
-              ? `${nativeOfficeApplication} and Spectra both changed one paragraph. Both versions are shown where it is: choose there.`
-              : `${nativeOfficeApplication} and Spectra both changed ${nativeConflict.regionIds.length} paragraphs. Both versions are shown where each one is: choose there.`}
-          </p>
-          <button
-            type="button"
-            className="rounded-control px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-            onClick={() => {
-              const open = inPlaceConflicts.find((conflict) => !conflict.chosen) ?? inPlaceConflicts[0];
-              if (!open) return;
-              const slip = Array.from(document.querySelectorAll<HTMLElement>(".spectra-word-conflict"))
-                .find((element) => element.dataset.regionId === open.regionId);
-              slip?.scrollIntoView({ block: "center", behavior: "smooth" });
-              slip?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-            }}
-          >
-            {nativeConflict.regionIds.length === 1 ? "Show it" : "Show the next one"}
-          </button>
-        </div>
+          {nativeConflict.regionIds.length === 1
+            ? `${nativeOfficeApplication} and Spectra both changed one paragraph.`
+            : `${nativeOfficeApplication} and Spectra both changed ${nativeConflict.regionIds.length} paragraphs.`}
+        </StudioNote>
       ) : nativeConflict ? (
-        <DismissibleArtifactNotice
+        <StudioNote
           artifactId={artifact._id}
           identity={JSON.stringify(nativeConflict)}
           role="alert"
-          className="shrink-0 border-y border-[color-mix(in_oklab,var(--warning)_28%,var(--border-default))] bg-[color-mix(in_oklab,var(--warning)_7%,var(--bg-primary))] px-5 py-2.5"
+          tone="warning"
+          wide={Boolean(nativeConflict.previews?.length)}
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  void resolveConflicts("spectra").catch(conflictFailed)
+                }
+              >
+                Keep Spectra version
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void resolveConflicts("word").catch(conflictFailed)
+                }
+              >
+                Keep {nativeOfficeApplication} version
+              </button>
+            </>
+          }
         >
-          <div className="flex flex-wrap items-start gap-2 text-caption text-[var(--text-secondary)]">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[var(--warning)]" />
-            <div className="min-w-0 flex-1 basis-60">
-              <p>{nativeConflict.message}</p>
-              {nativeConflict.previews?.length ? (
-                <div className="mt-1.5 grid gap-1 text-micro leading-4 text-[var(--text-tertiary)]">
-                  {nativeConflict.previews.slice(0, 3).map((preview) => (
-                    <div
-                      key={preview.regionId}
-                      className="grid gap-x-3 rounded-control border border-[color-mix(in_oklab,var(--warning)_18%,var(--border-default))] bg-[var(--bg-primary)] px-2 py-1 sm:grid-cols-2"
-                    >
-                      <span className="min-w-0 truncate">
-                        <span className="font-medium text-[var(--text-secondary)]">
-                          Spectra:
-                        </span>{" "}
-                        {preview.spectra}
-                      </span>
-                      <span className="min-w-0 truncate">
-                        <span className="font-medium text-[var(--text-secondary)]">
-                          {nativeOfficeApplication}:
-                        </span>{" "}
-                        {preview.external}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              className="rounded-control px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-              onClick={() =>
-                void resolveConflicts("spectra").catch(
-                  (error: unknown) =>
-                    setNativeWriteError(
-                      error instanceof Error
-                        ? error.message
-                        : "The conflict could not be resolved safely.",
-                    ),
-                )
-              }
-            >
-              Keep Spectra version
-            </button>
-            <button
-              type="button"
-              className="rounded-control bg-[var(--text-primary)] px-2.5 py-1 text-micro font-medium text-[var(--bg-primary)]"
-              onClick={() =>
-                void resolveConflicts("word").catch((error: unknown) =>
-                  setNativeWriteError(
-                    error instanceof Error
-                      ? error.message
-                      : "The conflict could not be resolved safely.",
-                  ),
-                )
-              }
-            >
-              Keep {nativeOfficeApplication} version
-            </button>
-          </div>
-        </DismissibleArtifactNotice>
-      ) : nativeWriteError ? (
-        <DismissibleArtifactNotice
-          artifactId={artifact._id}
-          identity={`native-write:${nativeWriteError}`}
-          role="alert"
-          className="flex shrink-0 items-center gap-2 border-y border-[color-mix(in_oklab,var(--danger)_24%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--danger)_5%,var(--bg-primary))] px-5 py-2 text-micro text-[var(--text-secondary)]"
-        >
-          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
-          <span className="min-w-0 flex-1">
-            {humanizeNativeError(nativeWriteError, nativeOfficeApplication)}
-          </span>
-          <button
-            type="button"
-            className="shrink-0 font-semibold text-[var(--text-primary)]"
-            disabled={syncBusy || readOnly}
-            onClick={() => void save()}
-          >
-            Try again
-          </button>
-        </DismissibleArtifactNotice>
-      ) : nativeRecoveryError ? (
-        <DismissibleArtifactNotice
-          artifactId={artifact._id}
-          identity={`native-recovery:${nativeRecoveryError}`}
-          role="alert"
-          className="flex shrink-0 items-center gap-2 border-y border-[color-mix(in_oklab,var(--danger)_24%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--danger)_5%,var(--bg-primary))] px-5 py-2 text-micro text-[var(--text-secondary)]"
-        >
-          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
-          <span>
-            {humanizeNativeError(nativeRecoveryError, nativeOfficeApplication)}
-          </span>
-          {currentDeviceMounts.length === 0 ? (
-            <NextLink
-              href={DEVICES_HREF}
-              className="shrink-0 font-semibold text-[var(--text-primary)] underline underline-offset-2"
-            >
-              Open Spectra Settings
-            </NextLink>
+          <p>{nativeConflict.message}</p>
+          {nativeConflict.previews?.length ? (
+            <VersionPreviews previews={nativeConflict.previews} application={nativeOfficeApplication} />
           ) : null}
-        </DismissibleArtifactNotice>
+        </StudioNote>
       ) : null}
       {isCollaborativeArtifact &&
       (live.initializationError ||
         live.modelSnapshot.validity === "invalid") ? (
-        // The raw reason used to be printed here, which put Zod's own words on
-        // screen ("Invalid input: expected number, received undefined"). A
-        // person cannot act on that. They get the sentence and a reference they
-        // can quote; the raw text stays in the console outside production.
-        <DismissibleArtifactNotice
+        // A sentence and a reference they can quote; the raw reason stays in
+        // the console, since nobody can act on a validator's own words.
+        <StudioNote
           artifactId={artifact._id}
           identity={`live-recovery:${liveRecovery.reference}:${liveRecovery.message}`}
-          className="flex shrink-0 items-center gap-2 border-y border-[color-mix(in_oklab,var(--accent-gold)_20%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-gold)_5%,var(--bg-primary))] px-5 py-2 text-micro text-[var(--text-secondary)]"
+          tone="warning"
         >
-          <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[var(--accent-gold)]" />
-          <span className="min-w-0 flex-1">{liveRecovery.message}</span>
-          <span className="shrink-0 font-mono text-micro text-[var(--text-tertiary)]">
-            {liveRecovery.reference}
-          </span>
-        </DismissibleArtifactNotice>
+          {liveRecovery.message} <small>{liveRecovery.reference}</small>
+        </StudioNote>
       ) : null}
       {remoteConflict ? (
-        <DismissibleArtifactNotice
+        <StudioNote
           artifactId={artifact._id}
           identity={remoteConflict}
-          className="shrink-0 border-b border-[color-mix(in_oklab,var(--accent-gold)_28%,var(--border-default))] bg-[color-mix(in_oklab,var(--accent-gold)_7%,var(--bg-primary))] px-5 py-2.5"
+          tone="warning"
+          actions={
+            <>
+              <button type="button" onClick={keepLocalEdits}>
+                Keep local edits
+              </button>
+              <button type="button" onClick={reloadRemoteVersion}>
+                Reload latest
+              </button>
+            </>
+          }
         >
-          <div className="flex flex-wrap items-center gap-2 text-caption text-[var(--text-secondary)]">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[var(--accent-gold)]" />
-            <span className="min-w-0 flex-1">
-              A newer saved version arrived while you were editing. Your local
-              changes are still untouched.
-            </span>
-            <button
-              type="button"
-              onClick={keepLocalEdits}
-              className="rounded-control px-2.5 py-1 text-micro font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-            >
-              Keep local edits
-            </button>
-            <button
-              type="button"
-              onClick={reloadRemoteVersion}
-              className="rounded-control bg-[var(--text-primary)] px-2.5 py-1 text-micro font-medium text-[var(--bg-primary)]"
-            >
-              Reload latest
-            </button>
-          </div>
-        </DismissibleArtifactNotice>
+          A newer saved version arrived while you were editing. Your local changes are still untouched.
+        </StudioNote>
       ) : null}
-      </div>
       <section
         aria-label="Artifact surface"
         ref={presenceSurfaceRef}
@@ -6688,14 +6516,18 @@ function ArtifactStudioEditor({
       ) : null}
       <StudioPane pane={pane} kinds={paneKinds} onKind={setPaneKind}>
         {paneKind === "about" ? (
+          <SuggestionsProvider value={knownTags}>
           <WorkDetails
             work={artifact}
+            summary={summaryWorthShowing(summary, artifact.blueprintKey) ? summary : ""}
+            onSummaryChange={readOnly ? undefined : (next) => changeBase({ summary: next })}
             tags={tagsFromDraft(tagDraft)}
             onTagsChange={readOnly ? undefined : (tags) => changeBase({ tagDraft: tags.join(", ") })}
             onArchive={onArchive ? () => void onArchive() : undefined}
           >
             <FileStorageControls artifactId={artifact._id} artifactTitle={artifact.title} embedded />
           </WorkDetails>
+          </SuggestionsProvider>
         ) : paneKind === "comments" ? (
           <ArtifactCommentsPanel
             open
@@ -6760,14 +6592,16 @@ function ArtifactStudioEditor({
       </StudioPaneToolProvider>
       </StudioMenuRegistry.Provider>
       {studioMenu.element}
+      {instanceKey ? null : <CreationCover />}
     </div>
+    </StudioNoteSlot>
     </OpenAnchorScope>
   );
 }
 
 export const ArtifactRichTextEditor = dynamic(
   () => import("./artifact-rich-text-editor").then((module) => module.ArtifactRichTextEditor),
-  { loading: StudioTypePlaceholder },
+  { loading: () => <GhostLines count={3} className="px-1 py-2" /> },
 );
 
 /**
@@ -6812,7 +6646,6 @@ export function RichTextFormatBar({
   unavailable?: { labels: readonly string[]; reason: string };
 }) {
   const [linkOpen, setLinkOpen] = useState(false);
-  const [paint, setPaint] = useState<"color" | "highlight" | null>(null);
   const reasonFor = (command: string) =>
     unavailable?.labels.includes(command) ? unavailable.reason : undefined;
   const [linkDraft, setLinkDraft] = useState("https://");
@@ -6890,52 +6723,32 @@ export function RichTextFormatBar({
           ) : null}
           {paints ? (
             <>
-              <ToolbarButton
-                label="Text colour"
-                icon={Baseline}
-                active={paint === "color" || Boolean(editor?.getAttributes("textStyle").color)}
-                onClick={() => setPaint((open) => (open === "color" ? null : "color"))}
-              />
-              <ToolbarButton
-                label="Highlight"
-                icon={HighlighterIcon}
-                active={paint === "highlight" || editor?.isActive("highlight")}
-                onClick={() => setPaint((open) => (open === "highlight" ? null : "highlight"))}
-              />
-              {paint ? (
-                <span className="spectra-rich-text-swatches" role="group" aria-label={paint === "color" ? "Text colours" : "Highlight colours"}>
-                  {(paint === "color" ? TEXT_PAINTS : HIGHLIGHT_PAINTS).map(([value, name]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      title={name}
-                      aria-label={name}
-                      data-paint={paint}
-                      style={{ "--swatch": value } as CSSProperties}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        const chain = editor?.chain().focus();
-                        if (paint === "color") chain?.setColor(value).run();
-                        else chain?.setHighlight({ color: value }).run();
-                        setPaint(null);
-                      }}
-                    />
-                  ))}
-                  <button
-                    type="button"
-                    className="is-clear"
-                    title={paint === "color" ? "Automatic colour" : "No highlight"}
-                    aria-label={paint === "color" ? "Automatic colour" : "No highlight"}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      const chain = editor?.chain().focus();
-                      if (paint === "color") chain?.unsetColor().run();
-                      else chain?.unsetHighlight().run();
-                      setPaint(null);
-                    }}
-                  />
-                </span>
-              ) : null}
+              {(["color", "highlight"] as const).map((paint) => {
+                const value = String(editor?.getAttributes(paint === "color" ? "textStyle" : "highlight").color ?? "");
+                const Icon = paint === "color" ? Letter : HighlighterIcon;
+                return (
+                  <ColorField
+                    key={paint}
+                    value={value || null}
+                    swatches={(paint === "color" ? TEXT_PAINTS : HIGHLIGHT_PAINTS).map(([color]) => color)}
+                    names={Object.fromEntries(paint === "color" ? TEXT_PAINTS : HIGHLIGHT_PAINTS)}
+                    label={paint === "color" ? "Text colour" : "Highlight"}
+                    clearLabel={paint === "color" ? "Automatic" : "No highlight"}
+                    className="spectra-workbar-control spectra-workbar-control-color"
+                    onPick={(color) =>
+                      paint === "color" ? editor?.chain().focus().setColor(color).run() : editor?.chain().focus().setHighlight({ color }).run()
+                    }
+                    onClear={() =>
+                      paint === "color" ? editor?.chain().focus().unsetColor().run() : editor?.chain().focus().unsetHighlight().run()
+                    }
+                  >
+                    <span className="spectra-workbar-color-face">
+                      <Icon className="size-3.5 shrink-0" />
+                      <span className="spectra-workbar-color-bar" aria-hidden="true" data-empty={value ? undefined : true} style={value ? { background: value } : undefined} />
+                    </span>
+                  </ColorField>
+                );
+              })}
             </>
           ) : null}
           <ToolbarButton

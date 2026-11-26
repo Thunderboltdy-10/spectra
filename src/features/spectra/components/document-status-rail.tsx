@@ -1,5 +1,6 @@
 "use client";
 
+import { pinchAsWheel } from "@/lib/pinch-as-wheel";
 import type { Editor } from "@tiptap/core";
 import { Minus, Plus } from "@/components/icons/glyph-icons";
 import { useCallback, useEffect, useState, type RefObject } from "react";
@@ -139,13 +140,22 @@ export function usePageCount(
   useEffect(() => {
     const host = desk.current;
     if (!enabled || !host) return;
+    // A pinch is many small turns of the wheel; a notch is one large one.
+    let turned = 0;
     const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey || !event.deltaY) return;
       event.preventDefault();
-      setZoom(stepZoom(zoom, event.deltaY < 0 ? 1 : -1));
+      turned += event.deltaY * (event.deltaMode === 1 ? 33 : 1);
+      if (Math.abs(turned) < 12) return;
+      setZoom(stepZoom(zoom, turned < 0 ? 1 : -1));
+      turned = 0;
     };
     host.addEventListener("wheel", wheel, { passive: false });
-    return () => host.removeEventListener("wheel", wheel);
+    const stopPinch = pinchAsWheel(host);
+    return () => {
+      host.removeEventListener("wheel", wheel);
+      stopPinch();
+    };
   }, [desk, enabled, setZoom, zoom]);
 
   return count;

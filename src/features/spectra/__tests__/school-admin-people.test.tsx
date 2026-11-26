@@ -82,15 +82,9 @@ async function openInvite(email: string) {
 }
 
 describe("School admin People", () => {
-  it("shows authoritative sync review and freshness instead of saying nothing needs attention", async () => {
+  it("shows sync freshness instead of saying nothing needs attention", async () => {
     navigation.tab = "overview";
-    api.getAdministration.mockResolvedValue({ ...overview, integration: { status: "connected", hasOpenConflicts: true, syncFreshness: "current" } });
-    render(<SchoolAdminShell />);
-    expect(await screen.findByText("ManageBac: needs review")).toBeTruthy();
-    expect(screen.queryByText(/Nothing needs you right now/)).toBeNull();
-    expect(screen.getByRole("link", { name: "Review changes" }).getAttribute("href")).toBe("/admin?tab=integrations&section=conflicts");
-    cleanup();
-    api.getAdministration.mockResolvedValue({ ...overview, integration: { status: "connected", hasOpenConflicts: false, syncFreshness: "stale" } });
+    api.getAdministration.mockResolvedValue({ ...overview, integration: { status: "connected", syncFreshness: "stale" } });
     render(<SchoolAdminShell />);
     expect(await screen.findByText("ManageBac: updates overdue")).toBeTruthy();
   });
@@ -114,7 +108,7 @@ describe("School admin People", () => {
 
   it("asks for reconnection after a withdrawn first key instead of suggesting a sync is progressing", async () => {
     navigation.tab = "overview";
-    api.getAdministration.mockResolvedValue({ ...overview, integration: { status: "revoked", hasOpenConflicts: false, syncFreshness: "never" } });
+    api.getAdministration.mockResolvedValue({ ...overview, integration: { status: "revoked", syncFreshness: "never" } });
     render(<SchoolAdminShell />);
     expect(await screen.findByText("Reconnect ManageBac with a valid school API key to resume updates.")).toBeTruthy();
     expect(screen.queryByText(/The connection is set up/)).toBeNull();

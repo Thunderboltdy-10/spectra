@@ -67,8 +67,21 @@ export function parseThreadTitle(raw: string): ThreadTitle | null {
   }
 }
 
+/** Spectra's own model answers in a moment, where the person's order has it. */
+function directRuntime(runtime: ThreadTitleRequest["runtime"]) {
+  return !process.env.SPECTRA_AI_RUNTIME && Boolean(process.env.OPENROUTER_API_KEY?.trim()) && Boolean(runtime?.then?.includes("spectra"));
+}
+
 /** The production writer: no reasoning, and the smallest model on a subscription. */
 export const modelThreadTitleWriter: ThreadTitleWriter = async (request, signal) => {
+  if (directRuntime(request.runtime)) {
+    const named = await writeTitle({ ...request, runtime: undefined }, AbortSignal.any([signal, AbortSignal.timeout(8_000)])).catch(() => undefined);
+    if (named !== undefined || signal.aborted) return named ?? null;
+  }
+  return writeTitle(request, signal);
+};
+
+const writeTitle: ThreadTitleWriter = async (request, signal) => {
   const turn = await callSpectraModel({
     runtime: request.runtime,
     messages: [

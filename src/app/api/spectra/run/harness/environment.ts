@@ -1,8 +1,7 @@
 import type { MemoryHead } from "../../../../../../shared/memory-files";
 import { DEFAULT_PERMISSION_PREFS, readPermissionPrefs, type PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
 import type { EnvironmentInput, EnvironmentPlace, EnvironmentPointer, EnvironmentRecentWork } from "@/features/spectra/ai/harness/prompt";
-import { notesMessage } from "@/features/spectra/ai/harness/compaction";
-import { claudeModelAlias } from "@/features/spectra/ai/model-config";
+import { attachedFileNote, notesMessage } from "@/features/spectra/ai/harness/compaction";
 import type { CarriedRead, HarnessContentPart, HarnessMessage } from "@/features/spectra/ai/harness/types";
 import type { PreparedAttachment, RunPointers } from "./contract";
 import { rows } from "./effects";
@@ -136,7 +135,7 @@ export async function readRunPreferences(actorClerkId: string): Promise<RunPrefe
   const provider = ai.runtime === "codex" || ai.runtime === "claude" ? ai.runtime : "spectra";
   const models = {
     ...(typeof ai.codexModel === "string" && ai.codexModel ? { codex: ai.codexModel } : {}),
-    ...(typeof ai.claudeModel === "string" && ai.claudeModel ? { claude: claudeModelAlias(ai.claudeModel) } : {}),
+    ...(typeof ai.claudeModel === "string" && ai.claudeModel ? { claude: ai.claudeModel } : {}),
   };
   const model = provider === "spectra" ? undefined : models[provider];
   return {
@@ -184,14 +183,39 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
   }).catch(() => null);
   const unfolded: ThreadHistory["unfolded"] = [];
   let carriedReads: CarriedRead[] = [];
+  const answersTold = new Set(rows(page?.messages).flatMap((message) => rows(message.answers).flatMap((answer) => (answer.kind === "approval" ? [] : [text(answer.toolCallId)]))));
   for (const message of rows(page?.messages)) {
     if (String(message.runId ?? "") === runId) continue;
     if (message.role === "assistant") carriedReads = carriedReadsFrom(message.carriedReads);
     const role = message.role === "assistant" ? "assistant" : message.role === "user" ? "user" : null;
     const content = text(message.content).trim();
     if (!role || !content) continue;
-    const clipped = content.length > HISTORY_MESSAGE_CHARS ? `${content.slice(0, HISTORY_MESSAGE_CHARS)}…` : content;
-    unfolded.push({ role, content: clipped, createdAt: typeof message.createdAt === "number" ? message.createdAt : 0 });
+    const createdAt = typeof message.createdAt === "number" ? message.createdAt : 0;
+    const add = (who: "user" | "assistant", words: string) => {
+      const clean = words.trim();
+      if (clean) unfolded.push({ role: who, content: clean.length > HISTORY_MESSAGE_CHARS ? `${clean.slice(0, HISTORY_MESSAGE_CHARS)}…` : clean, createdAt });
+    };
+    const files = rows(message.files).map((file) => attachedFileNote({ name: text(file.name) || "file", id: text(file.id) || undefined }));
+    // A typed answer is told with its question, where the reply asked it.
+    if (role === "user" && typeof message.answersInput === "string" && answersTold.has(message.answersInput)) {
+      add("user", files.join("\n"));
+      continue;
+    }
+    const asked = rows(message.answers).filter((answer) => answer.kind !== "approval" && text(answer.question));
+    if (role === "assistant" && asked.length) {
+      let from = 0;
+      for (const answer of asked) {
+        const at = Math.max(from, Math.min(content.length, Number(answer.textAt) || 0));
+        add("assistant", `${content.slice(from, at)}\n\n${text(answer.question)}`);
+        add("user", text(answer.label) || "(no answer)");
+        from = at;
+      }
+      add("assistant", content.slice(from));
+      continue;
+    }
+    add(role, [content, ...files].join("\n"));
+    // A run left at its question: what was asked stays part of the conversation.
+    if (role === "user" && text(message.asked)) add("assistant", text(message.asked));
   }
   const notes = text(page?.notes).trim() || undefined;
   const replay = unfolded.map(({ role, content }) => ({ role, content }) as HarnessMessage);
@@ -203,26 +227,57 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
   };
 }
 
-/** Attachments as model content parts: images and PDFs natively, the rest as text. */
+/** A PDF this small is also given whole, for an AI that reads PDFs itself. */
+const WHOLE_PDF_PAGES = 30;
+const WHOLE_PDF_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Attachments as model content parts. A PDF is its words and, when it has them,
+ * pictures of its pages; the file itself goes along marked `also`, for the AI
+ * that reads PDFs (which then needs no page pictures, marked `page`).
+ */
 export function attachmentParts(attachments: PreparedAttachment[] | undefined): HarnessContentPart[] {
   const parts: HarnessContentPart[] = [];
-  for (const attachment of attachments ?? []) {
+  const all = attachments ?? [];
+  const url = (attachment: PreparedAttachment) => {
     const data = attachment.data?.trim();
-    const dataUrl = data ? (data.startsWith("data:") ? data : `data:${attachment.mimeType};base64,${data}`) : "";
+    return data ? (data.startsWith("data:") ? data : `data:${attachment.mimeType};base64,${data}`) : "";
+  };
+  const pagesOf = (attachment: PreparedAttachment) =>
+    attachment.id
+      ? all
+          .filter((page) => page.pageOf === attachment.id && page.data)
+          .sort((one, other) => one.name.localeCompare(other.name, undefined, { numeric: true }))
+      : [];
+  for (const attachment of all) {
+    const dataUrl = url(attachment);
+    if (attachment.pageOf) {
+      // Shown with its PDF; alone only when that is not here.
+      if (all.some((other) => other.id === attachment.pageOf && !other.pageOf)) continue;
+    }
     if (attachment.handling === "image" && dataUrl) {
+      parts.push({ type: "text", text: `Attached image "${attachment.name}":` });
       parts.push({ type: "image_url", image_url: { url: dataUrl } });
       continue;
     }
     const extracted = attachment.extractedText?.trim();
-    if (extracted) {
+    const pages = attachment.handling === "pdf" ? pagesOf(attachment) : [];
+    if (extracted)
       parts.push({
         type: "text",
         text: `Attached file "${attachment.name}":\n${extracted.length > ATTACHMENT_TEXT_CHARS ? `${extracted.slice(0, ATTACHMENT_TEXT_CHARS)}\n… (cut short)` : extracted}`,
       });
-      continue;
+    const only = !extracted && !pages.length;
+    const whole =
+      attachment.handling === "pdf" && Boolean(dataUrl) &&
+      (only || ((attachment.pageCount ?? 0) <= WHOLE_PDF_PAGES && attachment.size <= WHOLE_PDF_BYTES));
+    if (whole) parts.push({ type: "file", file: { filename: attachment.name, file_data: dataUrl }, ...(only ? {} : { also: true as const }) });
+    if (pages.length) {
+      parts.push({ type: "text", text: `The pages of "${attachment.name}"${(attachment.pageCount ?? 0) > pages.length ? ` (the first ${pages.length} of ${attachment.pageCount})` : ""}, to see what its words leave out:` });
+      for (const page of pages) parts.push({ type: "image_url", image_url: { url: url(page) }, ...(whole ? { page: true as const } : {}) });
     }
-    if (attachment.handling === "pdf" && dataUrl) parts.push({ type: "file", file: { filename: attachment.name, file_data: dataUrl } });
-    else if (typeof attachment.extractedText === "string") parts.push({ type: "text", text: `Attached file "${attachment.name}" was read and has no text in it.` });
+    if (extracted || pages.length || whole) continue;
+    if (typeof attachment.extractedText === "string") parts.push({ type: "text", text: `Attached file "${attachment.name}" was read and has no text in it.` });
     else parts.push({ type: "text", text: `Attached file "${attachment.name}" could not be read.` });
   }
   return parts;
@@ -348,6 +403,6 @@ export async function buildEnvironment(request: EnvironmentRequest): Promise<Omi
     ...(places.places.length ? { places: places.places } : {}),
     ...(places.here ? { here: places.here } : {}),
     ...(memory.about || memory.preferences || memory.topics.length ? { memory } : {}),
-    ...(request.attachments?.length ? { attachments: request.attachments.map((attachment) => attachment.name) } : {}),
+    ...(request.attachments?.length ? { attachments: request.attachments.filter((attachment) => !attachment.pageOf).map((attachment) => attachment.name) } : {}),
   };
 }

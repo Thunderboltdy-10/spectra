@@ -11,6 +11,7 @@ import type { ArtifactEmbedInteraction } from "../../../../shared/artifact-embed
 import { isArtifactTypeKey } from "../artifacts/registry";
 import { getWorkReferenceContract } from "../references";
 import { getWorkDefinition } from "../work/registry";
+import { withEmbedShown, type EmbedShown } from "../../../../shared/embed-sections";
 import { embedCapabilitiesFor } from "../capabilities";
 import { spectraBus } from "../events";
 
@@ -22,6 +23,8 @@ export type AddReferenceOptions = {
   versionPolicy?: "live" | "pinned";
   pinnedVersionId?: string;
   view?: string;
+  /** Which of the work's parts this place shows; one at a time when not said. */
+  shown?: EmbedShown;
   /** Lay it on this embed's card as another tab. */
   stackOnto?: string;
 };
@@ -52,7 +55,7 @@ export function useAddReference({
 
   return async function addReference(source: SpectraArtifact, options: AddReferenceOptions = {}) {
     if (compatibilityProfile === "strict-native")
-      throw new Error("This file keeps strict native compatibility. Change it to Enhanced before adding a live reference.");
+      throw new Error("An Office file holds only what Office can, so artifacts can't be embedded in it.");
     if (!isArtifactTypeKey(source.blueprintKey)) throw new Error("This kind of artifact cannot be shown here.");
     const contract = getWorkReferenceContract(source.blueprintKey);
     const view = options.view ?? contract.targets[0]?.views[0];
@@ -60,7 +63,11 @@ export function useAddReference({
     const interaction = options.interaction ?? (referenceSupportsInteraction(source.blueprintKey) ? "interact" : "read");
     const versionPolicy = options.versionPolicy ?? "live";
     const containerRegionId = options.containerRegionId ?? "artifact:structure";
-    const displayPreferences = view ? { view } : undefined;
+    const displayPreferences = options.shown
+      ? withEmbedShown(view ? { view } : {}, options.shown)
+      : view
+        ? { view }
+        : undefined;
     const placementOperationId = containerType === "artifact" ? crypto.randomUUID() : undefined;
     const result = await createReference({
       containerType,
@@ -108,7 +115,7 @@ export function useAddReference({
           schemaVersion: getWorkDefinition(source.blueprintKey).model.schemaVersion,
         },
       });
-      if (listeners === 0) throw new Error("The page is not ready for a reference yet.");
+      if (listeners === 0) throw new Error("The page is not ready for an embed yet.");
       return result.embedId;
     } catch (error) {
       await removeReference({ embedId: result.embedId as Id<"artifactEmbeds"> }).catch(() => undefined);

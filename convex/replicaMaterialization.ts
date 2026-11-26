@@ -10,7 +10,7 @@ import { computeEffectivePolicy } from "./syncPolicy";
 import { activeReplicaWriteTarget, chooseLiveBridgeDeviceId, chooseLiveLocalReplica, latestActiveWriteForReplica } from "./bridgeIdentity";
 import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
 import { nativeSaveReceiptValidator } from "./nativeOfficeValidators";
-import { validateNativeSaveReceipt, type NativeSaveReceipt } from "../shared/native-office-contract";
+import { nativeOperationId, validateNativeSaveReceipt, type NativeSaveReceipt } from "../shared/native-office-contract";
 import { BRIDGE_WRITE_EXPIRES_MS, deriveSyncIdempotencyKey, localMaterializationTarget } from "../shared/replica-truth";
 import { patchReplica } from "./replicaProjectionBase";
 import { storedFidelityMap } from "../shared/fidelity-map-storage";
@@ -121,9 +121,29 @@ export async function queueMaterializationInTransaction(
     throw new Error("LOCAL_REPLICA_UNAVAILABLE");
   if (args.nativeObservationId !== undefined && local.nativeObservationId !== args.nativeObservationId)
     throw new Error("MATERIALIZATION_BASE_STALE");
+  // A file that is behind Spectra changed nothing of its own: what is made from
+  // Spectra's copy may replace it, once the computer finds it as it was.
+  let receiptArg: unknown = args.nativeReceipt;
+  let cloudBaseRevision: string | undefined;
+  if (local.state === "behind" && local.revision !== input.baseRevision) {
+    const cloud = await ctx.db.query("workReplicas")
+      .withIndex("by_work_kind", (q) => q.eq("workId", args.workId).eq("kind", "cloud"))
+      .first();
+    const held = local.contentHash ?? local.revision;
+    if (cloud?.revision === input.baseRevision && /^[a-f0-9]{64}$/.test(held) && nativeFormatFor(local.nativeFormat)?.writeMode !== "changeset") {
+      cloudBaseRevision = input.baseRevision;
+      if (args.nativeReceipt) receiptArg = {
+        ...args.nativeReceipt,
+        baseRevision: local.revision,
+        basePayloadHash: held,
+        operationId: nativeOperationId(String(args.workId), local.revision, input.contentHash),
+      };
+      input.baseRevision = local.revision;
+    }
+  }
   let nativeReceipt: NativeSaveReceipt | undefined;
-  if (args.nativeReceipt !== undefined) {
-    nativeReceipt = validateNativeSaveReceipt(args.nativeReceipt, {
+  if (receiptArg !== undefined) {
+    nativeReceipt = validateNativeSaveReceipt(receiptArg, {
       artifactId: String(args.workId),
       baseRevision: input.baseRevision,
       targetRevision: input.contentHash,
@@ -316,6 +336,7 @@ export async function queueMaterializationInTransaction(
     relativePath: local.relativePath,
     payloadRef: input.payloadRef,
     baseRevision: effectiveBaseRevision,
+    ...(cloudBaseRevision ? { cloudBaseRevision } : {}),
     targetRevision: input.contentHash,
     contentHash: input.contentHash,
     idempotencyKey,

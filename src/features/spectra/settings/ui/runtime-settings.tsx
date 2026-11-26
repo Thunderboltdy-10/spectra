@@ -132,7 +132,7 @@ function RuntimeThenRow({ runtime, then, onThen }: {
 
 export function RuntimeSettings() {
   const { preferences, update } = useSpectraPreferences();
-  const { recheck } = useAgentRuntime();
+  const { status, recheck } = useAgentRuntime();
   const ownAgentOff = Boolean(bridgeUnavailableReason(useBridgeAvailability()));
   const ai = preferences.ai;
   const patch = (next: Partial<Ai>) => update("ai", next);
@@ -161,8 +161,8 @@ export function RuntimeSettings() {
           <RuntimeThenRow runtime={ai.runtime} then={ai.runtimeThen} onThen={(runtimeThen) => patch({ runtimeThen })} />
         ) : null}
         <ProviderRow provider="codex" model={ai.codexModel} onModel={(codexModel) => patch({ codexModel })} />
-        <ProviderRow provider="claude" model={claudeModelAlias(ai.claudeModel)} onModel={(claudeModel) => patch({ claudeModel })} />
-        <Row label="Logged in just now?" description="Spectra checks again whenever you come back to this window." control={<Button size="sm" variant="secondary" onClick={() => void recheck()}>Check again</Button>} />
+        <ProviderRow provider="claude" model={claudeModelAlias(ai.claudeModel, status?.claude.models)} onModel={(claudeModel) => patch({ claudeModel })} />
+        <Row label="Logged in just now?" description="Spectra checks again whenever you come back to this window." control={<Button size="sm" variant="secondary" onClick={() => recheck()}>Check again</Button>} />
       </Group>
       <Group title="Thinking" description="How hard the model thinks before it answers. Low is quickest, High takes longer on hard work.">
         <Row label="Thinking" control={<SelectField ariaLabel="Thinking" value={ai.thinking} onChange={(thinking) => patch({ thinking: thinking as Ai["thinking"] })} options={[{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }]} />} />

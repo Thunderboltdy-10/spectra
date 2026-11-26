@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
-import { SpectraMark } from "@/components/spectra-mark";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 import type { InteractionState } from "@/features/spectra/collaboration/interaction-model";
 import { editorIn, findText, markText, replaceText, unmarkText, waitForEditor } from "../../kit/doc-hand";
 import { InlineStudio } from "../../kit/inline-studio";
@@ -379,7 +379,7 @@ export function Bridge({ film = false }: { film?: boolean }) {
                   {FILE}
                 </span>
                 <span key={sync} className="sp-bridge-line">
-                  {sync === "writing" ? <SpectraMark size={13} /> : <i className="sp-bridge-dot" />}
+                  {sync === "writing" ? <PrismLoader size={13} optics="working" /> : <i className="sp-bridge-dot" />}
                   {SYNC_LINE[sync]}
                 </span>
               </p>

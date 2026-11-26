@@ -35,7 +35,7 @@ export function widgetSourceDocument(title: string, html: string) {
     "<head>",
     '<meta charset="utf-8">',
     `<title>${safeTitle}</title>`,
-    `<style>${widgetThemeCss()}</style>`,
+    `<style>${widgetThemeCss()}html,body{background:transparent}</style>`, // It sits on whatever page shows it.
     "</head>",
     "<body>",
     widgetFragment(html),

@@ -19,7 +19,10 @@ import {
 import {
   createPresentationObject,
   normalizePresentationContent,
+  presentationObjectParagraphs,
   presentationObjectText,
+  retextPresentationParagraphs,
+  withPresentationObjectParagraphs,
   withPresentationObjectText,
   type PresentationContent,
   type PresentationObject,
@@ -252,6 +255,46 @@ function bodyObjects(slide: PresentationSlide, title: PresentationObject | undef
   );
 }
 
+/** A box given newly written words: its lines keep the look of the lines they stand for, and what was written bold is bold. */
+function withBodyWords(before: PresentationObject, written: PresentationObject): PresentationObject {
+  const value = presentationObjectText(written);
+  if (typeof before.content === "string") return { ...before, content: value };
+  const paragraphs = record(written.content).paragraphs;
+  if (!Array.isArray(paragraphs)) return withPresentationObjectText(before, value);
+  const lines = Array.isArray(record(before.content).paragraphs)
+    ? presentationObjectParagraphs(before)
+    : presentationObjectText(before).split("\n").map((line) => ({ runs: [{ text: line }] }));
+  const worded = retextPresentationParagraphs(lines, value);
+  return withPresentationObjectParagraphs(before, (paragraphs as PresentationParagraph[]).map((paragraph, index) => {
+    const line = worded[index];
+    if (!line) return paragraph;
+    const { bullet: _bullet, level: _level, ...rest } = line;
+    return {
+      ...rest,
+      ...(paragraph.bullet ? { bullet: paragraph.bullet } : {}),
+      ...(paragraph.level ? { level: paragraph.level } : {}),
+      runs: withBold(line.runs, paragraph.runs),
+    };
+  }));
+}
+
+/** Runs with what the Markdown made bold made bold too; the two hold the same words. */
+function withBold(runs: PresentationTextRun[], written: PresentationTextRun[]): PresentationTextRun[] {
+  if (!written.some((run) => run.bold)) return runs;
+  const bold = written.flatMap((run) => Array.from({ length: run.text.length }, () => run.bold === true));
+  const out: PresentationTextRun[] = [];
+  let at = 0;
+  for (const run of runs)
+    for (const char of run.text) {
+      const next = { ...run, ...(bold[at] ? { bold: true } : {}), text: char };
+      at += char.length;
+      const last = out[out.length - 1];
+      if (last && JSON.stringify({ ...last, text: "" }) === JSON.stringify({ ...next, text: "" })) last.text += char;
+      else out.push(next);
+    }
+  return out.length ? out : runs;
+}
+
 function fillSlide(
   slide: PresentationSlide,
   spec: SlideSpec,
@@ -270,12 +313,18 @@ function fillSlide(
     }
   }
   if (spec.body !== undefined) {
-    const keep = new Set(bodyObjects(slide, title).map((object) => object.id));
-    slide.objects = slide.objects.filter((object) => !keep.has(object.id));
+    const old = bodyObjects(slide, title);
     const entries = (Array.isArray(spec.body) ? spec.body : [spec.body]).map(text).filter((entry) => entry.trim());
-    entries.forEach((entry) =>
-      slide.objects.push(textObject(entry, slide.objects.length + 1, ids, layout === "three-ideas")),
-    );
+    const gone = new Set(old.slice(entries.length).map((object) => object.id));
+    slide.objects = slide.objects.filter((object) => !gone.has(object.id));
+    entries.forEach((entry, index) => {
+      const written = textObject(entry, slide.objects.length + 1, ids, layout === "three-ideas");
+      const before = old[index];
+      if (!before) slide.objects.push(written);
+      else if (before.type !== written.type) slide.objects[slide.objects.indexOf(before)] = written;
+      // The box stays: its place, its size, its animations and the look of its words.
+      else Object.assign(before, withBodyWords(before, written));
+    });
   }
   if (spec.visual !== undefined) {
     const visuals = new Set(
@@ -327,30 +376,8 @@ function applyTheme(deck: PresentationContent, spec: ThemeSpec, label: string) {
   };
 }
 
+/** Some of a box's words replaced: the new ones keep the look of the old, even where they ran across two. */
 function replaceInObject(object: PresentationObject, find: string, replace: string, all: boolean) {
-  const content = record(object.content);
-  if (Array.isArray(content.paragraphs)) {
-    let replaced = false;
-    const paragraphs = content.paragraphs.map((paragraph) => {
-      const value = record(paragraph);
-      return {
-        ...value,
-        runs: (Array.isArray(value.runs) ? value.runs : []).map((run) => {
-          const runValue = record(run);
-          const runText = typeof runValue.text === "string" ? runValue.text : "";
-          if ((replaced && !all) || !runText.includes(find)) return runValue;
-          replaced = true;
-          return { ...runValue, text: all ? runText.split(find).join(replace) : runText.replace(find, () => replace) };
-        }),
-      };
-    });
-    if (replaced) {
-      return {
-        ...object,
-        content: { ...content, paragraphs, text: paragraphsText(paragraphs as unknown as PresentationParagraph[]) },
-      };
-    }
-  }
   const current = presentationObjectText(object);
   if (!current.includes(find)) return object;
   return withPresentationObjectText(object, all ? current.split(find).join(replace) : current.replace(find, () => replace));
@@ -477,8 +504,12 @@ export function applyPresentationEdits(
         const layout = layoutOf(op, current, label);
         const look = currentDesign(slide);
         slide.layoutId = layout;
+        const boxes = () => slide.objects.map((object) => object.id).join();
+        const before = boxes();
         fillSlide(slide, op, layout, ids, label);
-        if (op.layout !== undefined || op.body !== undefined || op.visual !== undefined) {
+        // New words in the same boxes leave the slide as it was arranged.
+        if (op.layout === undefined && boxes() === before) settleSlideText(slide);
+        else if (op.layout !== undefined || op.body !== undefined || op.visual !== undefined) {
           layoutSlide(deck, at, layout);
           keepDesign(deck, at, look);
         }

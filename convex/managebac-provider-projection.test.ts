@@ -156,7 +156,7 @@ describe("ManageBac provider projection through canonical history", () => {
     expect(after.projection.providerReceipt).toMatchObject({ generation: 2, state: "committed" });
   });
 
-  it("records a reviewable conflict instead of guessing a moved room baseline", async () => {
+  it("applies ManageBac over a moved room baseline, keeping what the student wrote", async () => {
     const f = await calendarFixture(modules);
     await f.sync();
     // A planner whose stored provider generation is not this page's baseline.
@@ -168,11 +168,11 @@ describe("ManageBac provider projection through canonical history", () => {
     expect(await f.complete()).toMatchObject({ status: "running" });
     await drain(f);
     const after = await state(f, planId);
-    expect(after.run).toMatchObject({ status: "awaiting_review", projectionWorkRemaining: 0 });
-    expect(after.projection).toMatchObject({ state: "conflicted", sourceHash: "v1", pendingProvider: { state: "failed" } });
-    expect(after.conflicts).toEqual([expect.objectContaining({ kind: "customization_overlap", affectedLinks: [String(planId)] })]);
-    expect((await replayProjection(f, roomId)).updates).toHaveLength(1);
-    expect(after.versions.filter(version => version.source === "import")).toHaveLength(0);
+    expect(after.run).toMatchObject({ status: "completed", projectionWorkRemaining: 0 });
+    expect(after.projection).toMatchObject({ state: "active", sourceHash: "v2", change: { kind: "changed" } });
+    expect(after.plan.content).toMatchObject({ progressNote: "Personal", dueAt: Date.parse(changedSource.dueAt), source: { hash: "v2" } });
+    expect(after.conflicts).toEqual([]);
+    expect((await replayProjection(f, roomId)).updates).toHaveLength(2);
   });
 
   it("delivers no provider text after the recipient's verified identity is revoked", async () => {
@@ -250,58 +250,10 @@ describe("ManageBac provider projection through canonical history", () => {
     expect(after.plan.content).toMatchObject({ progressNote: "Personal", source: { status: "removed" } });
     expect((await replayProjection(f, roomId)).updates).toHaveLength(2);
     expect(after.projection).toMatchObject({ state: "tombstoned", providerReceipt: { state: "committed" } });
-    expect(after.run.status).toBe("awaiting_review");
-    expect(after.conflicts.map(conflict => conflict.kind)).toEqual(["source_removed"]);
+    expect(after.run.status).toBe("completed");
+    expect(after.conflicts).toEqual([]);
+    expect(after.projection.change).toMatchObject({ kind: "removed" });
   });
-  it("resolves a rebase only after its canonical room effect commits", async () => {
-    const f = await calendarFixture(modules);
-    await f.sync();
-    const before = (await f.plan())!;
-    await f.editPlan(before._id, { content: { ...(before.content as object), source: {
-      ...((before.content as { source: object }).source), hash: "an-older-generation" } } });
-    const { planId, roomId } = await openRoomWithPersonalEdit(f, content => { content.taskTitle = "My title"; });
-    await f.sync(changedSource, "v2");
-    await drain(f);
-    const conflict = (await state(f, planId)).conflicts[0]!;
-    expect(await f.user.mutation(api.managebac.resolveConflict, { conflictId: conflict._id, resolution: "rebase" }))
-      .toMatchObject({ pending: true });
-    const pending = await f.t.run(ctx => ctx.db.get(conflict._id));
-    expect(pending).toMatchObject({ status: "open", projectionResolution: "rebase", projectionWorkRemaining: 1 });
-    await expect(f.user.mutation(api.managebac.resolveConflict, { conflictId: conflict._id, resolution: "detach" }))
-      .rejects.toThrow("INTEGRATION_CONFLICT_PENDING");
-    await drain(f);
-    const after = await state(f, planId);
-    expect(await f.t.run(ctx => ctx.db.get(conflict._id))).toMatchObject({ status: "resolved", resolution: "rebase", projectionWorkRemaining: 0 });
-    // The uncertain baseline keeps personal text; official facts still advance.
-    expect(after.plan.content).toMatchObject({ taskTitle: "My title", dueAt: Date.parse(changedSource.dueAt), source: { hash: "v2" } });
-    expect(after.projection).toMatchObject({ state: "active", sourceHash: "v2", providerReceipt: { state: "committed", sequence: 2 } });
-    expect((await replayProjection(f, roomId)).updates).toHaveLength(2);
-  });
-
-  it("keeps an overlay by advancing official facts only, through the room", async () => {
-    const f = await calendarFixture(modules);
-    await f.sync();
-    const before = (await f.plan())!;
-    await f.editPlan(before._id, { content: { ...(before.content as object), source: {
-      ...((before.content as { source: object }).source), hash: "an-older-generation" } } });
-    const { planId, roomId } = await openRoomWithPersonalEdit(f, content => { content.progressNote = "Personal"; });
-    await f.sync(changedSource, "v2");
-    await drain(f);
-    const conflict = (await state(f, planId)).conflicts[0]!;
-    expect(await f.user.mutation(api.managebac.resolveConflict, { conflictId: conflict._id, resolution: "keep_overlay" }))
-      .toMatchObject({ pending: true });
-    await drain(f);
-    const after = await state(f, planId);
-    expect(await f.t.run(ctx => ctx.db.get(conflict._id))).toMatchObject({ status: "resolved", resolution: "keep_overlay" });
-    // Copied text stays the person's; the deadline and source envelope advance.
-    expect(after.plan.content).toMatchObject({ taskTitle: initialSource.title, description: initialSource.description,
-      progressNote: "Personal", dueAt: Date.parse(changedSource.dueAt), source: { hash: "v2", status: "active" } });
-    expect(after.versions.filter(version => version.source === "import")).toEqual([
-      expect.objectContaining({ provenance: expect.objectContaining({ mode: "keep_overlay", sourceHash: "v2" }) }),
-    ]);
-    expect((await replayProjection(f, roomId)).updates).toHaveLength(2);
-  });
-
   it("rejects a prepared update whose artifact head moved and retries from the new head", async () => {
     const f = await calendarFixture(modules);
     await f.sync();
@@ -349,9 +301,11 @@ describe("ManageBac provider projection through canonical history", () => {
     expect(await f.complete()).toMatchObject({ status: "running" });
     const integration = () => f.t.run(async ctx => (await ctx.db.get(f.seed.integrationId))!);
     expect((await integration()).status).toBe("connected");
-    await f.t.mutation(internal.managebacProjectionJobs.failed, {
-      projectionId: projection._id, operationId: projection.pendingProvider!.operationId, error: "MANAGEBAC_PROJECTION_TOO_LARGE",
+    for (let attempt = 0; attempt < 4; attempt += 1) await f.t.mutation(internal.managebacProjectionJobs.failed, {
+      projectionId: projection._id, operationId: projection.pendingProvider!.operationId, error: "MANAGEBAC_PROJECTION_ATTEMPT_LOST",
     });
+    // The next sync sends it again: the record no longer counts as applied.
+    expect(await f.t.run(async ctx => (await ctx.db.get(projection.recordId))!.sourceHash)).toBe("v1");
     expect((await state(f, planId)).run).toMatchObject({ status: "partial", projectionWorkRemaining: 0 });
     expect((await integration()).status).toBe("degraded");
   });

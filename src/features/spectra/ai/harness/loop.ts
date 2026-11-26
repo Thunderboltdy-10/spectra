@@ -1,3 +1,4 @@
+import { visualDrafts, type VisualDraftPart } from "./visual-draft";
 import { describeToolFailure } from "./failures";
 import { deniedResult } from "./permissions";
 import { mergeSources, type RunSource } from "./sources";
@@ -6,8 +7,10 @@ import {
   providerToolSpec,
   toolEffect,
   ToolInputError,
+  type AnsweredInputRecord,
   type AnyHarnessTool,
   type ArtifactTouch,
+  type HarnessContentPart,
   type HarnessMessage,
   type HarnessToolCall,
   type InputAnswer,
@@ -46,6 +49,28 @@ export type LoopBudgets = { wallClockMs: number; maxTurns: number };
 /** Widgets a reply keeps; older ones stay in the transcript only. */
 const MAX_WIDGETS = 4;
 
+/** Answers a reply keeps; a run asks a handful at most. */
+const MAX_ANSWERS = 12;
+/** Past this, what the user said is an answer given later. */
+const LATE_ANSWER_MS = 6 * 60 * 60 * 1000;
+
+/** The answer in the words shown afterwards. */
+export function answeredLabel(pending: PendingInput | null | undefined, answer: InputAnswer) {
+  if (answer.kind === "approval") return answer.allowed ? (answer.alwaysAllow ? "Allowed, and always allowed from now on" : "Allowed") : "Not allowed";
+  return answer.text?.trim() || answer.choiceLabel || pending?.options?.find((option) => option.key === answer.choiceKey)?.label || "Answered";
+}
+
+/** Keeps an answer tied to its question and the request behind it, however late it comes. */
+function answerContext(pending: PendingInput, now: number) {
+  const waited = pending.askedAt ? now - pending.askedAt : 0;
+  const days = Math.round(waited / 86_400_000);
+  const late =
+    waited > LATE_ANSWER_MS
+      ? ` It came ${days >= 1 ? `${days} day${days === 1 ? "" : "s"}` : `${Math.round(waited / 3_600_000)} hours`} after you asked, so anything above about dates, "today" or what exists may have changed: go by the current date and read again what matters.`
+      : "";
+  return `\n(This answers your question "${pending.question.slice(0, 600)}". Carry on with the request it came from, using everything above; it is not a new request.${late})`;
+}
+
 export type RepeatRecord = { resultHash: string; count: number };
 
 /** Everything needed to resume a run after a pause, a reload or a restart. */
@@ -65,6 +90,10 @@ export type LoopState = {
   /** Calls still waiting for the user; the first is the open question. */
   pendingCalls: HarnessToolCall[];
   pending?: PendingInput;
+  /** What the user was asked and answered so far, so the saved reply keeps it. */
+  answers?: AnsweredInputRecord[];
+  /** Files a tool opened, waiting for the turn's results to be in. */
+  opened?: HarnessContentPart[];
   repeats: Record<string, RepeatRecord>;
   budgetNoticeGiven?: boolean;
 };
@@ -112,11 +141,15 @@ export type LoopHooks = {
   onTextReset?: (text: string) => void;
   onModelTurn?: (turn: ModelTurn) => void;
   onToolStart?: (step: ToolStepInfo) => void;
+  /** The running step learned a better name for itself. */
+  onToolLabel?: (step: ToolStepInfo) => void;
   /**
    * The model is still writing a call's arguments (a whole deck, a long
    * document): the step is named early so the turn never looks frozen.
    */
   onToolDraft?: (draft: { id: string; tool: AnyHarnessTool; label: string }) => void;
+  /** A visual or program being written: its new text, or that it is withdrawn. */
+  onVisualDraft?: (draft: VisualDraftPart | { id: string; withdrawn: true }) => void;
   /** Reasoning while the model thinks, for the trace. */
   onReasoning?: (delta: string) => void;
   onToolEnd?: (
@@ -397,7 +430,14 @@ export async function runHarnessLoop(
     }
   };
 
+  const showOpened = () => {
+    if (!state.opened?.length) return;
+    state.messages.push({ role: "user", content: [{ type: "text", text: "[Spectra] The files you opened:" }, ...state.opened] });
+    state.opened = undefined;
+  };
+
   const appendSteers = (steers: Steer[]) => {
+    showOpened();
     for (const steer of steers) {
       const text = steer.text.trim();
       if (steer.parts?.length)
@@ -455,6 +495,7 @@ export async function runHarnessLoop(
       effect: prepared.effect,
     };
     state.artifacts = mergeArtifactTouches(state.artifacts, outcome.artifacts);
+    if (outcome.parts?.length) state.opened = [...(state.opened ?? []), ...outcome.parts];
     if (outcome.sources?.length) state.sources = mergeSources(state.sources, outcome.sources);
     if (outcome.todos) {
       state.todos = outcome.todos;
@@ -521,6 +562,11 @@ export async function runHarnessLoop(
             runId: deps.runId,
             toolCallId: prepared.call.id,
             approved: granted,
+            relabel: (label) => {
+              if (label === prepared.label) return;
+              prepared.label = label;
+              hooks.onToolLabel?.({ ...step, label });
+            },
             ...(granted && state.pending?.toolCallId === prepared.call.id && state.pending.approvalScope
               ? { approvalScope: state.pending.approvalScope } : {}),
           }));
@@ -603,12 +649,17 @@ export async function runHarnessLoop(
                   ok: true,
                   content: `The user answered: ${pendingAnswer.text ?? pendingAnswer.choiceLabel ?? pendingAnswer.choiceKey ?? "(no answer)"}`,
                 };
+          outcome = { ...outcome, content: `${outcome.content}${answerContext(open, now())}` };
           finishStep(prepared, outcome, startedAt);
         } else {
           outcome = { ok: false, content: "The answer did not match the question, so this step was skipped." };
           finishStep(prepared, outcome, startedAt);
         }
         state.messages.push(toolMessage(call, outcome));
+        state.answers = [
+          ...(state.answers ?? []).filter((entry) => entry.toolCallId !== call.id),
+          { toolCallId: call.id, kind: open.kind, question: open.question, label: answeredLabel(open, pendingAnswer), textAt: state.text.length },
+        ].slice(-MAX_ANSWERS);
         state.pendingCalls.shift();
         state.pending = undefined;
         pendingAnswer = undefined;
@@ -724,6 +775,7 @@ export async function runHarnessLoop(
   };
 
   const pause = async (pending: PendingInput): Promise<LoopOutcome> => {
+    pending.askedAt ??= now();
     hooks.onPause?.(pending);
     await checkpoint();
     return { status: "paused", state, pending };
@@ -775,6 +827,7 @@ export async function runHarnessLoop(
     const textBeforeTurn = state.text;
     // Each drafted call is named once, as soon as its arguments say enough to name it.
     const drafted = new Set<string>();
+    const drafts = visualDrafts();
     let separatorPending = Boolean(state.text) && !/\n\n$/.test(state.text);
     let turn: ModelTurn;
     try {
@@ -796,9 +849,11 @@ export async function runHarnessLoop(
         },
         ...(hooks.onReasoning ? { onReasoning: hooks.onReasoning } : {}),
         onToolDraft: (draft) => {
-          if (!hooks.onToolDraft || !draft.id || !draft.name) return;
+          if (!draft.id || !draft.name) return;
           const tool = tools.get(draft.name);
           if (!tool || tool.quiet) return;
+          if (hooks.onVisualDraft) for (const part of drafts.read(draft)) hooks.onVisualDraft(part);
+          if (!hooks.onToolDraft) return;
           if (drafted.has(draft.id) || draft.arguments.length > 4_000) return;
           const label = safeLabel(tool, partialArguments(draft.arguments));
           // "Creating *undefined*": the title has not streamed yet.
@@ -807,6 +862,7 @@ export async function runHarnessLoop(
           hooks.onToolDraft({ id: draft.id, tool, label });
         },
         onRetry: () => {
+          for (const id of drafts.withdraw()) hooks.onVisualDraft?.({ id, withdrawn: true });
           if (state.text !== textBeforeTurn) {
             state.text = textBeforeTurn;
             hooks.onTextReset?.(state.text);

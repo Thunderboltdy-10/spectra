@@ -94,7 +94,7 @@ describe("app router error screen", () => {
   it("gives a server-rendered failure the recovery screen and refetches on retry", () => {
     const reset = vi.fn();
     vi.spyOn(console, "error").mockImplementation(() => {});
-    render(<RouteError error={Object.assign(new Error("Server Components render failed"), { digest: "123" })} reset={reset} />);
+    render(<RouteError error={Object.assign(new Error("Server Components render failed"), { digest: "123" })} retry={reset} />);
     expect(screen.getByRole("heading", { name: "Something went wrong" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refresh).toHaveBeenCalledOnce();
@@ -161,7 +161,7 @@ describe("module loading recovery", () => {
   it("uses the same module recovery for app-router failures", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const reset = vi.fn();
-    render(<RouteError error={new Error("Failed to load chunk /route.js")} reset={reset} />);
+    render(<RouteError error={new Error("Failed to load chunk /route.js")} retry={reset} />);
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     const reload = observePageReload();
     fireEvent.click(screen.getByRole("button", { name: "Reload page" }));

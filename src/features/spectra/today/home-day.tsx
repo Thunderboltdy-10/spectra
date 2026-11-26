@@ -114,6 +114,7 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
                     workId={work._id}
                     type={work.blueprintKey}
                     title={work.title}
+                    nativeFormat={work.nativeFormat}
                     preview={previewOf(work)}
                     summary={meaningfulSummary(work.blueprintKey, work.summary)}
                     place={placeOf(work)}

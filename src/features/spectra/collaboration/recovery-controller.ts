@@ -19,6 +19,7 @@ import type {
 import { localRecordGeneration } from "../realtime/persistence";
 import { readNativeArtifactYjsDocument } from "../work/models/yjs/native-artifact-model";
 import { workYjsAdapter } from "../work/models/yjs/registry";
+import { editClashes, WHOLE_WORK_REGION } from "../../../../shared/edit-clashes.mjs";
 import { readableRegionText } from "./region-text";
 
 export type RecoveryBranch = {
@@ -37,10 +38,15 @@ export type LocalRecoveryState = {
   state: "loading" | "review_required" | "ready" | "saving" | "error";
   branches: RecoveryBranch[];
   activeBranchId?: string;
+  /** The parts with two versions, once nothing else is left to put together. */
+  clashes?: string[];
   /** Changes only after an explicit archived adoption, never on Retry. */
   adoptionId?: string;
   error?: string;
 };
+
+/** Which side of a clashing part to keep: this device's, or the one saved meanwhile. */
+export type RecoveryChoice = "mine" | "theirs";
 
 export type LocalRecoveryInspection = {
   branch: RecoveryBranch;
@@ -74,13 +80,17 @@ export type LocalRecoveryController = {
    * current-source checks. The original recovery branch remains inspectable.
    */
   reapplyLocalRecovery: (action: LocalRecoveryAction & { regionIds: string[] }) => Promise<void>;
+  /** Settles the open clash: both edits are put together, each clashing part as chosen. */
+  resolveLocalConflict: (action: { choices: Record<string, RecoveryChoice>; expectedCurrentAnchor: DurableRoomAnchor;
+    signal?: AbortSignal }) => Promise<void>;
   /** Permanently removes one retained (archived) draft from this device. The
    * active draft cannot be discarded; adopt the current version first. */
   discardLocalRecovery: (action: { branchId: string; expectedGeneration: string; signal?: AbortSignal }) => Promise<void>;
 };
 
 const EXCERPT_CHARS = 1_200;
-const STRUCTURE_REGION = "artifact:structure";
+const STRUCTURE_REGION = WHOLE_WORK_REGION;
+const JUDGE_RETRY_MS = 3_000;
 const REOPEN_TIMEOUT_MS = 15_000;
 
 function sameAnchor(left: DurableRoomAnchor | undefined, right: DurableRoomAnchor | undefined) {
@@ -113,6 +123,41 @@ type ProjectedDocument = { document: Y.Doc; value: ArtifactLiveValue | null };
 function project(document: Y.Doc, typeKey: ArtifactTypeKey): ProjectedDocument {
   try { return { document, value: readNativeArtifactYjsDocument(document, typeKey) }; }
   catch { return { document, value: null }; }
+}
+
+function withDocument<T>(updates: Uint8Array[], run: (document: Y.Doc) => T) {
+  const document = new Y.Doc();
+  try {
+    for (const update of updates) Y.applyUpdate(document, update);
+    return run(document);
+  } finally { document.destroy(); }
+}
+
+/** Both descend from one document, so putting them together repeats nothing. */
+function shareHistory(left: Uint8Array, right: Uint8Array) {
+  const clocks = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(left));
+  for (const [client, clock] of Y.decodeStateVector(Y.encodeStateVectorFromUpdate(right)))
+    if (clock > 0 && (clocks.get(client) ?? 0) > 0) return true;
+  return false;
+}
+
+/** What is left to choose between this device's draft and the room's version. */
+export function judgeLocalConflict(args: { typeKey: ArtifactTypeKey; draft: Uint8Array; current: Uint8Array; base: Uint8Array | null }) {
+  const { typeKey, draft, current, base } = args;
+  const read = (updates: Uint8Array[]) => withDocument(updates, document => project(document, typeKey).value);
+  const sameRoom = shareHistory(draft, current);
+  const ours = read([draft]);
+  const theirs = read([current]);
+  const clashes = editClashes({ base: base ? read([base]) : null, ours, theirs,
+    ...(sameRoom && base ? { merged: read([draft, current]) } : {}) });
+  if (!clashes.length || !ours || !theirs) return { clashes, sameRoom };
+  // A clash is settled part by part only where both versions still hold the part.
+  const regions = [draft, current].map(update => withDocument([update], document => {
+    const value = project(document, typeKey).value;
+    return new Set(value ? workYjsAdapter(typeKey).deriveSemanticRegions(document, value.content as never).map(region => region.regionId) : []);
+  }));
+  const separable = sameRoom && clashes.every(id => id.startsWith("metadata:") || regions.every(known => known.has(id)));
+  return { clashes: separable ? clashes : [STRUCTURE_REGION], sameRoom };
 }
 
 function regionPreview(projected: ProjectedDocument, typeKey: ArtifactTypeKey, regionId: string) {
@@ -187,8 +232,8 @@ export function useLocalRecoveryController(args: {
   const [saving, setSaving] = useState(false);
   const [adoptionId, setAdoptionId] = useState<string>();
   const [listVersion, setListVersion] = useState(0);
-  const latest = useRef({ transport, persistence, restoreRegions, sessionReady });
-  latest.current = { transport, persistence, restoreRegions, sessionReady };
+  const latest = useRef({ transport, persistence, restoreRegions, sessionReady, clashes: null as string[] | null });
+  const [judged, setJudged] = useState<{ conflict: object; clashes: string[] } | null>(null);
   const reopenWaiter = useRef<ReopenWaiter | null>(null);
   const busy = useRef(false);
 
@@ -228,20 +273,24 @@ export function useLocalRecoveryController(args: {
 
   const activePending = Boolean(persistence && durability.pendingRemoteSync && durability.generation &&
     durability.branchKey === persistence.key);
+  const conflict = activePending ? durability.recoveryConflict : undefined;
+  const clashes = conflict && judged?.conflict === conflict ? judged.clashes : null;
+  latest.current = { transport, persistence, restoreRegions, sessionReady, clashes };
   const recovery = useMemo<LocalRecoveryState>(() => {
     const branches: RecoveryBranch[] = [];
     if (persistence && activePending)
-      branches.push(branchFromMeta({ key: persistence.key, bytes: durability.bytes, lastOpenedAt: durability.updatedAt ?? 0,
+      branches.push({ ...branchFromMeta({ key: persistence.key, bytes: durability.bytes, lastOpenedAt: durability.updatedAt ?? 0,
         recoveryConflict: durability.recoveryConflict, recoveryAnchor: durability.recoveryAnchor,
-        authoredRegionIds: durability.authoredRegionIds, generation: durability.generation }, access, currentAnchor));
+        authoredRegionIds: durability.authoredRegionIds, generation: durability.generation }, access, currentAnchor),
+        ...(clashes ? { regionIds: clashes } : {}) });
     for (const record of archived ?? []) branches.push(branchFromMeta(record, access, currentAnchor));
     const state: LocalRecoveryState["state"] = saving ? "saving"
       : listError ? "error"
       : persistence && archived === null ? "loading"
-      : activePending && durability.recoveryConflict ? "review_required" : "ready";
+      : clashes ? "review_required" : "ready";
     return { state, branches, ...(activePending && persistence ? { activeBranchId: persistence.key } : {}),
-      ...(adoptionId ? { adoptionId } : {}), ...(listError ? { error: listError } : {}) };
-  }, [access, activePending, adoptionId, archived, currentAnchor, durability, listError, persistence, saving]);
+      ...(clashes ? { clashes } : {}), ...(adoptionId ? { adoptionId } : {}), ...(listError ? { error: listError } : {}) };
+  }, [access, activePending, adoptionId, archived, clashes, currentAnchor, durability, listError, persistence, saving]);
 
   const readBranch = useCallback(async (branchId: string, expectedGeneration?: string) => {
     const store = latest.current.persistence;
@@ -271,7 +320,9 @@ export function useLocalRecoveryController(args: {
       try { current = await readCurrent(options?.signal); }
       catch (error) { throwIfAborted(options?.signal); if (!/CURRENT_(UNAVAILABLE|CHANGED)/.test(String(error))) throw error; }
     }
-    const branch = branchFromMeta({ ...record, generation: localRecordGeneration(record) },
+    const active = branchId === latest.current.persistence?.key ? latest.current.clashes : null;
+    const branch = branchFromMeta({ ...record, recoveryConflict: record.recoveryConflict ?? undefined,
+      ...(active ? { authoredRegionIds: active } : {}), generation: localRecordGeneration(record) },
       { canReadCurrent: Boolean(current), canReapply: Boolean(current) && current!.level === "modify" }, current?.anchor);
     const draftDocument = recoveryRecordDocument(record);
     const currentDocument = current ? new Y.Doc() : null;
@@ -367,6 +418,67 @@ export function useLocalRecoveryController(args: {
     await latest.current.restoreRegions(value, action.regionIds);
   }), [adopt, exclusive, readBranch, readCurrent, typeKey]);
 
+  // Most clashes the room reports are two edits that belong together. Only
+  // the parts a person must choose between are ever shown as two versions.
+  const unjudged = Boolean(conflict) && !clashes;
+  useEffect(() => {
+    if (!unjudged || !conflict || !typeKey || !transport?.settleConflict || !persistence || !access.canReapply) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const judge = async () => {
+      try {
+        const current = await readCurrent();
+        if (cancelled || busy.current) return;
+        const draft = Y.encodeStateAsUpdate(transport.document);
+        const verdict = judgeLocalConflict({ typeKey, draft, current: current.update, base: persistence.getDurableBase() });
+        if (!verdict.clashes.length) {
+          if (verdict.sameRoom && transport.settleConflict!(current)) { persistence.settleConflict(); return; }
+          // Another room with the same words: use it, and keep nothing aside.
+          await persistence.persistNow();
+          const generation = persistence.getSnapshot().generation;
+          if (cancelled || !generation) return;
+          const adopted = await exclusive(() => adopt({ branchId: persistence.key, expectedGeneration: generation, expectedCurrentAnchor: current.anchor }));
+          const copy = (await persistence.listRecoveryRecords()).find(record => record.key === adopted.archivedBranchId);
+          if (copy) await persistence.discardRecoveryRecord(copy.key, localRecordGeneration(copy as never)).catch(() => undefined);
+          setListVersion(version => version + 1);
+          return;
+        }
+        setJudged({ conflict, clashes: verdict.clashes });
+      } catch {
+        if (!cancelled) timer = setTimeout(() => void judge(), JUDGE_RETRY_MS);
+      }
+    };
+    void judge();
+    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+  }, [access.canReapply, adopt, conflict, exclusive, persistence, readCurrent, transport, typeKey, unjudged]);
+
+  const resolveLocalConflict = useCallback<LocalRecoveryController["resolveLocalConflict"]>(action => exclusive(async () => {
+    const { transport: live, persistence: store } = latest.current;
+    if (!typeKey || !live?.settleConflict || !store || !latest.current.sessionReady) throw new Error("LOCAL_RECOVERY_UNAVAILABLE");
+    const current = await readCurrent(action.signal);
+    if (!sameAnchor(current.anchor, action.expectedCurrentAnchor)) throw new Error("LOCAL_RECOVERY_CURRENT_CHANGED");
+    const keep = (choice: RecoveryChoice) => Object.entries(action.choices).filter(([, side]) => side === choice).map(([id]) => id);
+    const mine = keep("mine"), theirs = keep("theirs");
+    const ours = project(live.document, typeKey).value;
+    const saved = withDocument([current.update], document => project(document, typeKey).value);
+    if (!ours || !saved) throw new Error("LOCAL_RECOVERY_DRAFT_UNREADABLE");
+    // Nothing chosen against is lost: this draft is set aside, the other side is in the work's versions.
+    if (theirs.length) await store.keepCopy();
+    throwIfAborted(action.signal);
+    if (!live.settleConflict(current)) {
+      await store.persistNow();
+      const generation = store.getSnapshot().generation;
+      if (!generation) throw new Error("LOCAL_RECOVERY_NOT_SAVED");
+      await adopt({ branchId: store.key, expectedGeneration: generation, expectedCurrentAnchor: current.anchor, signal: action.signal });
+      if (mine.length) await latest.current.restoreRegions(ours, [STRUCTURE_REGION]);
+      return;
+    }
+    store.settleConflict();
+    if (mine.length) await latest.current.restoreRegions(ours, mine);
+    if (theirs.length) await latest.current.restoreRegions(saved, theirs);
+    setListVersion(version => version + 1);
+  }), [adopt, exclusive, readCurrent, typeKey]);
+
   const discardLocalRecovery = useCallback<LocalRecoveryController["discardLocalRecovery"]>(action => exclusive(async () => {
     const store = latest.current.persistence;
     if (!store) throw new Error("LOCAL_RECOVERY_UNAVAILABLE");
@@ -376,6 +488,6 @@ export function useLocalRecoveryController(args: {
   }), [exclusive]);
 
   return useMemo(() => ({ recovery, inspectLocalRecovery, exportLocalRecovery, archiveAndAdoptCurrent,
-    reapplyLocalRecovery, discardLocalRecovery }), [archiveAndAdoptCurrent, discardLocalRecovery,
-    exportLocalRecovery, inspectLocalRecovery, reapplyLocalRecovery, recovery]);
+    reapplyLocalRecovery, resolveLocalConflict, discardLocalRecovery }), [archiveAndAdoptCurrent, discardLocalRecovery,
+    exportLocalRecovery, inspectLocalRecovery, reapplyLocalRecovery, recovery, resolveLocalConflict]);
 }

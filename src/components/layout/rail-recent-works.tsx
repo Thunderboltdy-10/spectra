@@ -1,5 +1,6 @@
 "use client";
 
+import { workClick } from "@/features/spectra/components/side-open";
 import { useConvex, useConvexAuth } from "convex/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -27,9 +28,9 @@ const REFRESH_MS = 20_000;
 const SEARCH_AFTER_MS = 260;
 const FOUND = 8;
 
-type RecentWork = { workId: string; title: string; typeKey: string | null; activityAt: number; place?: string };
+type RecentWork = { workId: string; title: string; typeKey: string | null; nativeFormat?: string; activityAt: number; place?: string };
 
-const presented = (work: RecentWork) => presentWork((work.typeKey && work.typeKey in workTypeMeta ? work.typeKey : "document") as PresentedWorkType, work.title);
+const presented = (work: RecentWork) => presentWork((work.typeKey && work.typeKey in workTypeMeta ? work.typeKey : "document") as PresentedWorkType, work.title, work.nativeFormat);
 
 export function RailRecentWorks() {
   const convex = useConvex();
@@ -194,6 +195,7 @@ export function RailRecentWorks() {
                 href={`/library/${encodeURIComponent(work.workId)}`}
                 prefetch={false}
                 data-rail-recent-work={work.workId}
+                onClick={workClick(work.workId)}
                 title={work.activityAt ? `${work.title}, ${formatRelativeTime(work.activityAt)}` : work.title}
                 className="flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
               >

@@ -11,6 +11,7 @@ import {
   type RichTextStyle,
   type SpectraRichContentAst,
 } from "./ast";
+import { drawableWhileStreaming, settledLength } from "./streaming";
 
 /*
  * Markdown into the shared model.
@@ -612,68 +613,67 @@ function parseBlockDrafts(lines: string[]): RichBlockDraft[] {
 
 /**
  * Models write display math as `\[…\]` and inline math as `\(…\)` as often
- * as with dollars. Balanced pairs become dollars before parsing.
+ * as with dollars. Each pair becomes dollars before parsing, whatever is still open after it.
  */
 export function normalizeMath(source: string) {
   // `\\[1\\]` is a citation marker with its brackets escaped, never an equation
   // that is just a number: it would sit alone, centred, between the paragraphs.
   let value = source.replace(/(?<!\\)\\\[\s*(\d{1,3})\s*(?<!\\)\\\]/g, "[$1]");
   // An escaped backslash (`\\[`) is text, never a delimiter.
-  const blockOpen = (value.match(/(?<!\\)\\\[/g) ?? []).length;
-  if (blockOpen > 0 && blockOpen === (value.match(/(?<!\\)\\\]/g) ?? []).length) {
-    value = value.replace(/(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]/g, (_match, math: string) => `\n$$\n${math.trim()}\n$$\n`);
-  }
-  const inlineOpen = (value.match(/(?<!\\)\\\(/g) ?? []).length;
-  if (inlineOpen > 0 && inlineOpen === (value.match(/(?<!\\)\\\)/g) ?? []).length) {
-    value = value.replace(/(?<!\\)\\\((.+?)(?<!\\)\\\)/g, (_match, math: string) => `$${math.trim()}$`);
-  }
+  value = value.replace(/(?<!\\)\\\[((?:(?!(?<!\\)\\\[)[\s\S])+?)(?<!\\)\\\]/g, (_match, math: string) => `\n$$\n${math.trim()}\n$$\n`);
+  value = value.replace(/(?<!\\)\\\(((?:(?!(?<!\\)\\\().)+?)(?<!\\)\\\)/g, (_match, math: string) => `$${math.trim()}$`);
   return value;
 }
 
-export function parseSpectraRichContent(source: string): SpectraRichContentAst {
+function parsePart(source: string, index = 0): RichBlock[] {
   const lines = normalizeMath(source.replaceAll("\r\n", "\n"))
     .split("\n")
     .map((line) => line.replace(/^\t+/, (tabs) => "    ".repeat(tabs.length)));
-  const blocks = identifyBlocks(parseBlockDrafts(lines));
+  return identifyBlocks(parseBlockDrafts(lines), "rich", index);
+}
+
+export function parseSpectraRichContent(source: string): SpectraRichContentAst {
+  const blocks = parsePart(source);
   return { version: SPECTRA_RICH_CONTENT_VERSION, source, blocks, complete: blocks.every((block) => block.complete) };
 }
 
 /**
- * A stream cut inside `**bold` would show its asterisks until the closer
- * comes; the opener is held back instead, so the words appear plain and turn
- * bold when it does. Only the last line, and never inside code.
- */
-function holdOpenEmphasis(source: string) {
-  const line = source.slice(source.lastIndexOf("\n") + 1);
-  const fences = source.match(/^\s*```/gm)?.length ?? 0;
-  if (fences % 2 || line.includes("`")) return source;
-  const openers = line.match(/(?<![\\*])\*\*(?!\*)/g)?.length ?? 0;
-  if (openers % 2 === 0) return source;
-  const at = source.lastIndexOf("**");
-  return source.slice(0, at) + source.slice(at + 2);
-}
-
-/**
- * Parses a stream as it grows. A block that is the same as before keeps its
- * object identity, so the renderer leaves it alone while the next one forms.
+ * Parses a stream as it grows. What is settled is read once, and a block that is
+ * the same as before keeps its object identity, so the renderer leaves it alone
+ * while the next one forms.
  */
 export class IncrementalRichContentParser {
   private source = "";
   private ast: SpectraRichContentAst = parseSpectraRichContent("");
+  private settled = "";
+  private settledBlocks: RichBlock[] = [];
 
   append(delta: string) { return this.replace(this.source + delta); }
 
-  replace(source: string) {
-    const next = parseSpectraRichContent(holdOpenEmphasis(source));
-    next.source = source;
-    const prior = this.ast.blocks;
-    next.blocks = next.blocks.map((block, index) => {
-      const previous = prior[index];
-      return previous && richBlockSemanticKey(previous) === richBlockSemanticKey(block) && previous.complete === block.complete ? previous : block;
-    });
+  replace(source: string, { streaming = false }: { streaming?: boolean } = {}) {
+    if (!source.startsWith(this.settled)) {
+      this.settled = "";
+      this.settledBlocks = [];
+    }
+    const end = settledLength(source, this.settled.length);
+    if (end > this.settled.length) {
+      this.settledBlocks = this.kept([...this.settledBlocks, ...parsePart(source.slice(this.settled.length, end), this.settledBlocks.length)]);
+      this.settled = source.slice(0, end);
+    }
+    const rest = source.slice(end);
+    const open = streaming ? drawableWhileStreaming(rest) : rest;
+    const blocks = this.kept([...this.settledBlocks, ...parsePart(open, this.settledBlocks.length)]);
     this.source = source;
-    this.ast = next;
-    return next;
+    this.ast = { version: SPECTRA_RICH_CONTENT_VERSION, source, blocks, complete: blocks.every((block) => block.complete) };
+    return this.ast;
+  }
+
+  private kept(blocks: RichBlock[]) {
+    const prior = this.ast.blocks;
+    return blocks.map((block, index) => {
+      const previous = prior[index];
+      return previous && (previous === block || (richBlockSemanticKey(previous) === richBlockSemanticKey(block) && previous.complete === block.complete)) ? previous : block;
+    });
   }
 
   snapshot() { return this.ast; }

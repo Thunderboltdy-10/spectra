@@ -1,10 +1,10 @@
 "use client";
 
+import { workClick } from "@/features/spectra/components/side-open";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/icon-button";
 import { nodeIdentity } from "../organization/node-identity";
 import { isPlaceNode, useTreeChildren, type TreeNode } from "../organization/tree-client";
 import { PlaceInMenu, type Placeable } from "./place-in-menu";
@@ -28,14 +28,12 @@ function sourceOf(node: TreeNode) {
 export function DeviceFolderBrowser({
   rootNodeId,
   name,
-  onClose,
   backlog,
   waiting,
   computer = "the computer",
 }: {
   rootNodeId: string;
   name: string;
-  onClose: () => void;
   /** What this folder still has to move, both ways. */
   backlog?: FolderBacklog;
   /** Per piece of work, the way it is still going. */
@@ -84,8 +82,10 @@ export function DeviceFolderBrowser({
     });
 
   return (
-    <li className="device-browser" aria-label={`Files in ${name}`}>
-      <div className="device-browser-head">
+    <div className="device-browser" role="group" aria-label={`Files in ${name}`}>
+      {backlog && trail.length === 1 ? <StillToSync backlog={backlog} computer={computer} /> : null}
+
+      {trail.length > 1 ? (
         <nav aria-label="Folder path" className="device-browser-trail">
           {trail.map((step, index) => {
             const last = index === trail.length - 1;
@@ -103,10 +103,7 @@ export function DeviceFolderBrowser({
             );
           })}
         </nav>
-        <IconButton icon="close" label={`Close ${name}`} size="compact" onClick={onClose} />
-      </div>
-
-      {backlog ? <StillToSync backlog={backlog} computer={computer} /> : null}
+      ) : null}
 
       {status === "LoadingFirstPage" ? (
         <p className="device-browser-quiet">Reading this folder</p>
@@ -139,6 +136,10 @@ export function DeviceFolderBrowser({
                     <button type="button" className="device-browser-name" onClick={() => setTrail([...trail, item])}>
                       {node.name}
                     </button>
+                  ) : source ? (
+                    <Link href={`/library?artifactId=${source}`} onClick={workClick(source)} className="device-browser-name" title="Open in Spectra">
+                      {node.name}
+                    </Link>
                   ) : (
                     <button type="button" className="device-browser-name" onClick={(event) => toggle(node, event.shiftKey)}>
                       {node.name}
@@ -146,11 +147,6 @@ export function DeviceFolderBrowser({
                   )}
                   {source && waiting?.get(source) ? <WaitingBadge direction={waiting.get(source)!} computer={computer} /> : null}
                   {place ? <Icon name="chevronRight" size={14} className="shrink-0 text-[var(--text-tertiary)]" /> : null}
-                  {source ? (
-                    <Link href={`/library?artifactId=${source}`} className="device-browser-open">
-                      Open
-                    </Link>
-                  ) : null}
                 </li>
               );
             })}
@@ -163,26 +159,24 @@ export function DeviceFolderBrowser({
         </>
       )}
 
-      <div className="device-browser-foot">
-        <span className="min-w-0 flex-1 truncate text-caption text-[var(--text-secondary)]">
-          {picked.size ? `${picked.size} selected` : "Select files to add them to a workspace or folder."}
-        </span>
-        {picked.size ? (
+      {picked.size ? (
+        <div className="device-browser-foot">
+          <span className="min-w-0 flex-1 truncate text-caption text-[var(--text-secondary)]">{picked.size} selected</span>
           <Button variant="ghost" size="sm" onClick={() => setPicked(new Map())}>
             Clear
           </Button>
-        ) : null}
-        <PlaceInMenu
-          items={[...picked.values()]}
-          skip={new Set(trail.map((step) => step.nodeId))}
-          onPlaced={() => setPicked(new Map())}
-        >
-          <Button variant="primary" size="sm" disabled={!picked.size}>
-            Add to…
-          </Button>
-        </PlaceInMenu>
-      </div>
-    </li>
+          <PlaceInMenu
+            items={[...picked.values()]}
+            skip={new Set(trail.map((step) => step.nodeId))}
+            onPlaced={() => setPicked(new Map())}
+          >
+            <Button variant="primary" size="sm">
+              Put in a workspace…
+            </Button>
+          </PlaceInMenu>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -226,7 +220,7 @@ function StillToSync({ backlog, computer }: { backlog: FolderBacklog; computer: 
           <ul>
             {list.slice(0, 8).map((file) => (
               <li key={file.workId} title={file.path}>
-                <Link href={`/library?artifactId=${file.workId}`}>{file.path || "This file"}</Link>
+                <Link href={`/library?artifactId=${file.workId}`} onClick={workClick(file.workId)}>{file.path || "This file"}</Link>
               </li>
             ))}
             {list.length > 8 ? <li className="device-browser-backlog-more">and {(list.length - 8).toLocaleString()} more</li> : null}

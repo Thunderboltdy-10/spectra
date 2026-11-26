@@ -17,6 +17,11 @@ import { AI_SYNC_PURPOSES, SCHOOL_SYNC_KINDS, SCHOOL_SYNC_MODES, type AiSyncPurp
  * through the collaboration room instead.
  */
 
+/** Which of an embedded work's parts show: one at a time, all in order, or the named ones. */
+const embedShow = {
+  show: z.enum(["one", "all"]).optional(),
+  sections: z.array(z.string().trim().min(1).max(200)).max(60).optional(),
+};
 const calendarTime = {
   startAt: z.number().optional(),
   endAt: z.number().optional(),
@@ -57,7 +62,12 @@ const COMMANDS: Record<string, ApplicationCommand> = {
     authority: "content",
   },
   read_devices: { input: z.object({}), authority: "navigation" },
-  read_computer_names: { input: z.object({ path: z.string().trim().max(1000).default("") }), authority: "navigation" },
+  read_computer_names: { input: z.object({ path: z.string().trim().max(1000).default(""), query: z.string().trim().min(1).max(200).optional() }), authority: "navigation" },
+  // The question is asked on the computer itself, by Bridge.
+  bring_from_computer: {
+    input: z.object({ paths: z.array(z.string().trim().min(1).max(1000)).min(1).max(20), folderId: z.string().trim().min(1).max(200).optional() }),
+    authority: "content",
+  },
   control_device: {
     input: z
       .object({
@@ -77,12 +87,14 @@ const COMMANDS: Record<string, ApplicationCommand> = {
   change_folder_sync: {
     input: z
       .object({
-        action: z.enum(["new_files", "link", "unlink"]),
-        mountId: z.string().trim().min(1).max(200),
+        action: z.enum(["new_files", "link", "unlink", "sync_now"]),
+        mountId: z.string().trim().min(1).max(200).optional(),
+        workId: z.string().trim().min(1).max(200).optional(),
         newFiles: z.enum(["on", "off", "follow"]).optional(),
         twinMountId: z.string().trim().min(1).max(200).optional(),
       })
       .superRefine((value, ctx) => {
+        if (value.action !== "sync_now" && !value.mountId) ctx.addIssue({ code: "custom", path: ["mountId"], message: "mountId is required." });
         if (value.action === "new_files" && !value.newFiles) ctx.addIssue({ code: "custom", path: ["newFiles"], message: "newFiles is required." });
         if (value.action === "link" && !value.twinMountId) ctx.addIssue({ code: "custom", path: ["twinMountId"], message: "twinMountId is required." });
       }),
@@ -141,11 +153,13 @@ const COMMANDS: Record<string, ApplicationCommand> = {
       .object({
         artifactId: z.string().trim().min(1).max(200),
         embedId: z.string().trim().min(1).max(200),
-        action: z.enum(["resize", "follow_live", "pin", "recheck", "remove"]),
+        action: z.enum(["resize", "show", "follow_live", "pin", "recheck", "remove"]),
         mode: z.enum(["compact", "expanded"]).optional(),
         versionId: z.string().trim().min(1).max(200).optional(),
+        ...embedShow,
       })
       .superRefine((value, ctx) => {
+        if (value.action === "show" && !value.show && !value.sections?.length) ctx.addIssue({ code: "custom", path: ["show"], message: "show needs show (one or all) or sections." });
         if (value.action === "resize" && !value.mode) ctx.addIssue({ code: "custom", path: ["mode"], message: "resize needs a mode." });
         if (value.action === "pin" && !value.versionId) ctx.addIssue({ code: "custom", path: ["versionId"], message: "pin needs a version id." });
       }),
@@ -153,7 +167,7 @@ const COMMANDS: Record<string, ApplicationCommand> = {
   },
   // A work shown in the reply is a live embed in this conversation; the work itself is untouched.
   show_work: {
-    input: z.object({ artifactId: z.string().trim().min(1).max(200), size: z.enum(["compact", "expanded"]).optional() }),
+    input: z.object({ artifactId: z.string().trim().min(1).max(200), size: z.enum(["compact", "expanded"]).optional(), ...embedShow }),
     authority: "content",
   },
   change_spectra_settings: { input: z.object({ patch: preferenceLayerValuesSchema }), authority: "settings" },
@@ -294,7 +308,7 @@ const COMMANDS: Record<string, ApplicationCommand> = {
     authority: "managebac_resource_import",
   },
   insert_reference: {
-    input: z.object({ hostWorkId: z.string(), targetWorkId: z.string(), label: z.string().max(160).optional(), after: z.string().max(200).optional() }),
+    input: z.object({ hostWorkId: z.string(), targetWorkId: z.string(), label: z.string().max(160).optional(), after: z.string().max(200).optional(), ...embedShow }),
     authority: "content",
   },
   // Calendar writes go through the same revision-checked gesture path as a drag.

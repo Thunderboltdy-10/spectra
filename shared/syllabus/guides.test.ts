@@ -36,6 +36,39 @@ const pieces: Array<[string, Partial<ExtractedSection> & { title: string }]> = [
   ["Bibliography\nBooks.\n", { title: "Bibliography", depth: 1, areaType: "appendices" }],
 ];
 
+/** An outline as guides have them, each heading with room of its own unless it only opens a part. */
+function outlineOf(area: "syllabus" | "assessment", titles: string[]) {
+  let at = 0;
+  return titles.map((title) => {
+    const start = at;
+    at += title.endsWith(":") ? 30 : 900;
+    return { start, end: at, title: title.replace(/:$/, ""), depth: 1, area };
+  });
+}
+const named = (outline: ReturnType<typeof outlineOf>, query: string, level?: "SL" | "HL") => findGuideSections(outline, query, level).map((index) => outline[index]!.title);
+
+describe("what students call a guide's parts", () => {
+  const course = outlineOf("assessment", ["External assessment details—HL", "External assessment criteria—SL", "External assessment criteria—HL", "Internal assessment:", "Guidance and authenticity", "Using assessment criteria for internal assessment", "Internal assessment details—SL and HL", "Internal assessment criteria—SL and HL"]);
+
+  it("gives everything about the IA, what matters first", () => {
+    for (const query of ["IA", "internal assessment", "IA requirements"])
+      expect(named(course, query)).toEqual(["Internal assessment details—SL and HL", "Internal assessment criteria—SL and HL", "Guidance and authenticity", "Using assessment criteria for internal assessment"]);
+    expect(named(outlineOf("assessment", ["The TOK exhibition", "TOK essay on a prescribed title"]), "IA")).toEqual(["The TOK exhibition"]);
+  });
+
+  it("gives the criteria asked for", () => {
+    expect(named(course, "IA rubric")).toEqual(["Internal assessment criteria—SL and HL"]);
+    expect(named(course, "criteria", "HL")).toEqual(["External assessment criteria—HL", "Internal assessment criteria—SL and HL"]);
+  });
+
+  it("gives the extended essay's guidance for a subject", () => {
+    const essay = outlineOf("syllabus", ["Subject-specific guidance", "Individuals and societies", "Choosing a topic", "Sciences", "Choosing a topic", "Considering the assessment criteria", "Mathematics", "The researching and writing process"]);
+    expect(named(essay, "Physics")).toEqual(["Sciences", "Choosing a topic", "Considering the assessment criteria"]);
+    expect(named(essay, "economics EE")).toEqual(["Individuals and societies", "Choosing a topic"]);
+    expect(named(course, "physics")).toEqual([]);
+  });
+});
+
 function guide() {
   let fullText = "";
   const sections: ExtractedSection[] = [];

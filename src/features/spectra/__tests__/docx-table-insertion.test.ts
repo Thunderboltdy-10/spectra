@@ -210,11 +210,13 @@ describe("Native DOCX table insertion", () => {
     expect(table?.text).toContain("A");
   });
 
-  it("keeps existing header transformations unavailable", async () => {
+  it("turns an existing table's header row on", async () => {
     const base = await blank();
     const bytes = await docxLens.mutate(base.preservedCarry, { kind: "insert-table", rows: [["Cell"]], headerRow: false });
     const opened = await docxLens.open(bytes);
     const desired = { ...opened.projection, blocks: opened.projection.blocks.map((block) => block.type === "table" ? { ...block, attrs: { ...block.attrs, headerRow: true } } : block) };
-    expect(() => docxOperationsBetween(opened.projection, desired)).toThrow(/header structure/);
+    const operations = docxOperationsBetween(opened.projection, desired);
+    const reopened = await docxLens.open(await docxLens.mutate(opened.preservedCarry, { kind: "ai-edit", operations }));
+    expect(reopened.projection.blocks.find((block) => block.type === "table")?.attrs?.headerRow).toBe(true);
   });
 });

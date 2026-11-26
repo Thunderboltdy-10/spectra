@@ -8,6 +8,8 @@ import { WIDGET_LIMITS } from "../widget-document";
 
 const mocks = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock("convex/react", () => ({ useMutation: () => mocks.create }));
+// Where a new work is kept is not this component's to decide.
+vi.mock("../../bridge/device-works", () => ({ createKeptWork: (_input: unknown, create: (home: object) => unknown) => create({}) }));
 
 const widget = { id: "call-1", title: "Projectile range", html: "<p>Range</p><script>1</script>" };
 
@@ -52,11 +54,11 @@ describe("ThreadWidget", () => {
     const iframe = frame();
     expect(iframe.style.height).toBe(`${WIDGET_LIMITS.defaultHeight}px`);
     act(() => {
-      window.dispatchEvent(new MessageEvent("message", { data: { type: "spectra-widget:size", height: 9_999 }, source: window }));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "spectra-widget:size", height: 99_999 }, source: window }));
     });
     expect(iframe.style.height).toBe(`${WIDGET_LIMITS.defaultHeight}px`);
     act(() => {
-      window.dispatchEvent(new MessageEvent("message", { data: { type: "spectra-widget:size", height: 9_999 }, source: iframe.contentWindow }));
+      window.dispatchEvent(new MessageEvent("message", { data: { type: "spectra-widget:size", height: 99_999 }, source: iframe.contentWindow }));
     });
     expect(iframe.style.height).toBe(`${WIDGET_LIMITS.maxHeight}px`);
     act(() => {

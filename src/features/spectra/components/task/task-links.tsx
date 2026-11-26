@@ -5,7 +5,7 @@ import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { Icon } from "@/components/icons";
 import { Plus, X } from "@/components/icons/glyph-icons";
 import { api } from "../../../../../convex/_generated/api";
-import { workTypeMeta, type PresentedWorkType } from "../../artifacts/presentation";
+import { presentWork, workTypeMeta, type PresentedWorkType } from "../../artifacts/presentation";
 import { useAuthedArgs } from "../../data/use-authed-args";
 import { spectraBus } from "../../events";
 import { useTreeQuickView, useTreeSearch, type TreeNode } from "../../organization/tree-client";
@@ -71,14 +71,14 @@ export function TaskLinks({
   );
 }
 
-function typeOf(key?: string) {
-  return workTypeMeta[(key ?? "resource") as PresentedWorkType] ?? workTypeMeta.resource;
+function typeOf(key?: string, name?: string, nativeFormat?: string) {
+  return presentWork((key ?? "resource") as PresentedWorkType, name, nativeFormat) ?? workTypeMeta.resource;
 }
 
 function LinkedWork({ workId, canEdit, onRemove }: { workId: string; canEdit: boolean; onRemove: () => void }) {
   const placement = useQuery(api.orgTree.placementForSource, useAuthedArgs({ kind: "work" as const, sourceId: workId }));
   const node = placement?.node as TreeNode | undefined;
-  const type = typeOf(node?.typeKey);
+  const type = typeOf(node?.source?.blueprintKey ?? node?.typeKey, node?.name, node?.source?.nativeFormat);
   const where = (placement?.ancestors as TreeNode[] | undefined)?.at(-1)?.name;
   return (
     <li className="task-link" style={{ ["--type-ink" as string]: type.color }}>
@@ -151,7 +151,7 @@ function WorkPicker({ exclude, onPick, onClose }: { exclude: Set<string>; onPick
       <p className="task-picker-note">{search.active ? (nodes.length ? "Found" : meaning.loading ? "Searching" : "Nothing matches that") : "Recent"}</p>
       <ul>
         {nodes.map((node) => {
-          const type = typeOf(node.typeKey);
+          const type = typeOf(node.source?.blueprintKey ?? node.typeKey, node.name, node.source?.nativeFormat);
           return (
             <li key={node.nodeId}>
               <button type="button" className="task-picker-row" style={{ ["--type-ink" as string]: type.color }} onClick={() => onPick(node.sourceId!)}>

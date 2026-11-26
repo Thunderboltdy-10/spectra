@@ -165,6 +165,8 @@ describe("S11 settings observer through the existing event feed", () => {
     transport.mockImplementationOnce(() => new Promise(resolve => { completeRead = resolve; }));
     mountedControl();
     offer();
+    // The read leaves once the offer settles; the run stops while it is out.
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1));
     stopObservingUiRun("run");
     completeRead({ ok: true, json: async () => snapshots.get("run") });
     await vi.advanceTimersByTimeAsync(0);

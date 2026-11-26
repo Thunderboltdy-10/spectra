@@ -147,9 +147,9 @@ describe("PPTX actual materialization route", () => {
       const original = object.content as Record<string, unknown>;
       object.content = { ...original, text: "Requested text that must be saved", paragraphs: [{ runs: [{ text: "Requested text that must be saved" }] }] };
     }
-    // Positive cases use the real writer. This deliberate single-call fault
+    // Positive cases use the real writer. This deliberate fault
     // returns the original package to prove the route rejects a lost effect.
-    vi.spyOn(pptxLens, "mutate").mockResolvedValueOnce(payload);
+    vi.spyOn(pptxLens, "mutate").mockResolvedValue(payload);
     await expect(materializeOfficeArtifact(workId, content, options)).rejects.toThrow("OFFICE_READBACK_MISMATCH");
     expect(io.upload).not.toHaveBeenCalled();
     expect(io.mutation).not.toHaveBeenCalled();

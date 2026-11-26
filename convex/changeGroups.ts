@@ -676,7 +676,8 @@ export const commitIdle = internalMutation({
       return { status: "not_idle" as const };
     }
     const result = await commitChangeGroup(ctx, group._id);
-    if (result.status === "pending_projection") {
+    // Two weeks on, the catching-up checkpoint below is left to commit it; nothing keeps waking for it.
+    if (result.status === "pending_projection" && Date.now() - group.lastActivityAt < 14 * 24 * 60 * 60_000) {
       // A disconnected room can leave a durable head awaiting projection for
       // days. Back off these recovery checks; a catching-up checkpoint below
       // commits idle groups immediately when their projection arrives.

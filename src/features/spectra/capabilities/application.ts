@@ -281,7 +281,7 @@ const APP_SPECS: readonly AppSpec[] = [
   },
   {
     id: "app.reference.insert",
-    description: "Insert a reference through the shared work-reference command path.",
+    description: "Show another artifact here, live, without copying it.",
     risk: "safe",
     availability: "editable",
     choreography: { target: "workbar-command", region: "reference.insert" },

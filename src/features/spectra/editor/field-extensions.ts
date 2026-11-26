@@ -1,3 +1,4 @@
+import { Autocorrect } from "./autocorrect";
 import type { AnyExtension } from "@tiptap/core";
 import { Extension, getStyleProperty, mergeAttributes } from "@tiptap/core";
 import Highlight from "@tiptap/extension-highlight";
@@ -166,6 +167,7 @@ export function fieldExtensions({ placeholder, host, box = false, resolveImageSr
     TableHeader,
     TableCell,
     Placeholder.configure({ placeholder }),
+    Autocorrect,
     // Spectra's words resolve from a slight blur while it writes this field (MOTION.md).
     AiTextResolve.configure({
       writing: () => Boolean(host()?.closest('[data-ai-region="true"]')),

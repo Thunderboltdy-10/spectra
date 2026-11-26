@@ -6,7 +6,7 @@ import { LockKeyhole } from "@/components/icons/glyph-icons";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverClose, PopoverContent } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { SpectraStoredText } from "../../components/spectra-rich-content";
 import { spectraBus } from "../../events";
@@ -147,7 +147,7 @@ function CalendarItemDetails({
             size="compact"
             label={workId === item.planArtifactId ? "Open plan" : "Open linked artifact"}
             data-life-launch
-            onClick={() => void spectraBus.command("work.open", { workId })}
+            onClick={() => spectraBus.command("work.open", { workId })}
           />
         ))}
         {item.source?.url ? (
@@ -159,6 +159,9 @@ function CalendarItemDetails({
           />
         ) : null}
         {removable ? <IconButton icon="trash" size="compact" label="Remove from Calendar" onClick={() => setConfirmRemove(true)} /> : null}
+        <PopoverClose asChild>
+          <IconButton icon="close" size="compact" label="Close" />
+        </PopoverClose>
       </div>
       <div className="calendar-card-title">
         {checkable ? (

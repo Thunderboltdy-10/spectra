@@ -230,10 +230,22 @@ export function LifeField() {
         ghost.clip = key;
       }
     };
+    const sameGhost = (rect: DOMRect) =>
+      [...document.querySelectorAll(GHOST)].find((candidate) => {
+        if (ghosts.has(candidate)) return false;
+        const r = candidate.getBoundingClientRect();
+        return Math.abs(r.left - rect.left) < 4 && Math.abs(r.top - rect.top) < 4 && Math.abs(r.width - rect.width) < 4 && Math.abs(r.height - rect.height) < 4;
+      });
     const sweep = () => {
-      for (const [element, ghost] of ghosts) {
+      for (const [element, ghost] of [...ghosts]) {
         if (element.isConnected && element.matches(GHOST)) continue;
         ghosts.delete(element);
+        // The same skeleton again (a page's, after its route's): it carries on, not starts over.
+        const next = element.isConnected ? undefined : sameGhost(ghost.rect);
+        if (next) {
+          ghosts.set(next, { ...ghost, rect: next.getBoundingClientRect(), clippers: clippersOf(next) });
+          continue;
+        }
         // The ghost hands over: its lines flow into the content that took its place.
         const content = element.isConnected ? (element as HTMLElement) : replacementOf(ghost.rect);
         if (content) handOver(ghost.formed, content);

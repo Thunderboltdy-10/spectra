@@ -107,21 +107,21 @@ export function FeedbackInbox() {
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {item.status === "new" ? (
-                    <Button size="sm" variant="ghost" onClick={() => void move(item.feedbackId, "triaged")}>
+                    <Button size="sm" variant="ghost" onClick={() => move(item.feedbackId, "triaged")}>
                       Mark seen
                     </Button>
                   ) : null}
                   {item.status !== "in_progress" && view === "open" ? (
-                    <Button size="sm" variant="ghost" onClick={() => void move(item.feedbackId, "in_progress")}>
+                    <Button size="sm" variant="ghost" onClick={() => move(item.feedbackId, "in_progress")}>
                       Fixing it
                     </Button>
                   ) : null}
                   {view === "open" ? (
-                    <Button size="sm" variant="secondary" onClick={() => void move(item.feedbackId, "resolved")}>
+                    <Button size="sm" variant="secondary" onClick={() => move(item.feedbackId, "resolved")}>
                       Resolve
                     </Button>
                   ) : (
-                    <Button size="sm" variant="ghost" onClick={() => void move(item.feedbackId, "new")}>
+                    <Button size="sm" variant="ghost" onClick={() => move(item.feedbackId, "new")}>
                       Reopen
                     </Button>
                   )}

@@ -12,7 +12,6 @@ import {
   List,
   ListOrdered,
   Outdent,
-  PaintBucket,
   Strikethrough,
   Type,
   Underline,
@@ -24,6 +23,7 @@ import {
   type OfficeWorkType,
 } from "../../capabilities";
 import type { CommandBinding, CommandControlOption, CommandParam } from "../types";
+import { Letter } from "./letter-icon";
 
 /**
  * The shared text-formatting vocabulary.
@@ -73,7 +73,7 @@ export const SHARED_FONT_SIZES: readonly number[] = [
  * depth without clutter (D34).
  */
 export const SHARED_TEXT_COLORS: readonly string[] = [
-  "#101828", "#344054", "#667085", "#98a2b3", "var(--bg-elevated)",
+  "#101828", "#344054", "#667085", "#98a2b3", "#ffffff",
   "#b42318", "#c4320a", "#b54708", "#a15c07", "#3538cd",
   "#175cd3", "#026aa2", "#027a48", "#5925dc", "#c11574",
 ];
@@ -248,7 +248,7 @@ export function textFormatBindings(type: OfficeWorkType, adapter: TextFormatAdap
     const color = adapter.color;
     bindings.push(commandBindingFromCapability(formattingCapability(type, "format.color"), {
       label: "Text colour",
-      icon: PaintBucket,
+      icon: Letter,
       tab: "Format",
       group: "Font",
       priority: "secondary",

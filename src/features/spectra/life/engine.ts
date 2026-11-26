@@ -83,6 +83,8 @@ export type LifeCommand =
 /** Frames timed before the tier is settled, and the median a device must keep under to stay full. */
 const TIER_SAMPLE = 90;
 const FRAME_BUDGET_MS = 6;
+/** Loading draws itself this much faster than a moment someone watches. */
+const GHOST_PACE = 1.5;
 
 export type LifeEvent =
   | { type: "formed"; id: number }
@@ -244,7 +246,8 @@ export class LifeEngine {
       case "form": {
         const formation = new Formation(command.id, command.figure);
         const [fx, fy] = command.from ?? centreOfFigure(command.figure);
-        formation.riseFrom(this.lattice, fx, fy, this.rgbAt(command.colour, fx, fy));
+        if (command.shimmer) formation.pace = GHOST_PACE;
+        formation.riseFrom(this.lattice, fx, fy, this.rgbAt(command.colour, fx, fy), command.shimmer ? { reach: 0.2, maxReach: 36, speed: 5200 } : undefined);
         formation.hold = command.hold;
         formation.shimmer = command.shimmer ?? false;
         this.add(formation, true);
@@ -264,6 +267,7 @@ export class LifeEngine {
         const source = this.sourceFormation(command.from);
         const target = new Formation(command.id, command.to);
         if (source) {
+          if (source.shimmer) target.pace = GHOST_PACE;
           const used = target.takeFrom(source);
           // Lines the new shape has no use for part and sink into the field.
           const rest = new Set(source.strokes.map((_, index) => index).filter((index) => !used.has(index)));

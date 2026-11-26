@@ -51,7 +51,10 @@ export function spectraConsequence(hasLocalCopy: boolean): string {
 export function consequenceFor(
   choice: StorageChoice,
   hasLocalCopy = false,
+  oneNote = false,
 ): string {
+  if (oneNote && choice === "both") return "Edits in Spectra and in OneNote reach each other.";
+  if (oneNote && choice === "spectra") return "Stored in Spectra. The page stays in OneNote; Spectra stops updating it.";
   if (choice === "spectra") return spectraConsequence(hasLocalCopy);
   const row = STORAGE_TOGGLES.find((toggle) => toggle.choice === choice);
   return row?.consequence ?? STORAGE_TOGGLES[2]!.consequence;

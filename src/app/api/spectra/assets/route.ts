@@ -1,3 +1,4 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActor } from "@/lib/auth-server";
 import { signTrustedIntakeAttestation } from "@/lib/server-secrets";
@@ -68,7 +69,7 @@ export async function GET(request: NextRequest) {
   }, request);
 }
 
-export async function PUT(request: NextRequest) {
+async function handlePut(request: NextRequest) {
   return withRouteErrorHandling(async () => {
     const actor = await requireActor({ fresh: true });
     const artifactId = required(
@@ -147,3 +148,5 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ ok: true, ...result });
   }, request);
 }
+
+export const PUT = withStagedBody(handlePut);

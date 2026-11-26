@@ -38,6 +38,19 @@ describe("pastTenseProgressTitle", () => {
     );
   });
 
+  it("knows the verbs Spectra's thinking and steps use", () => {
+    expect(pastTenseProgressTitle("Drawing *Cell cycle*", true)).toBe("Drew Cell cycle");
+    expect(pastTenseProgressTitle("Thinking it through", true)).toBe("Thought it through");
+    expect(pastTenseProgressTitle("Applying the changes", true)).toBe("Applied the changes");
+    expect(pastTenseProgressTitle("Displaying the result", true)).toBe("Displayed the result");
+    expect(pastTenseProgressTitle("Considering options", true)).toBe("Considered options");
+  });
+
+  it("leaves words alone that only look like one", () => {
+    for (const title of ["String theory notes", "Morning plan", "Something to check", "Pending tasks", "During the lab", "Meaning of entropy"])
+      expect(pastTenseProgressTitle(title, true)).toBe(title);
+  });
+
   it("leaves completed titles alone when the first word is not -ing", () => {
     expect(pastTenseProgressTitle("Ready to continue", true)).toBe(
       "Ready to continue",

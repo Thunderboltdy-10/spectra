@@ -451,6 +451,8 @@ describe("Bridge materialization receipt replay", () => {
     await t.run(async ctx => {
       const policies = await ctx.db.query("syncPolicies").withIndex("by_account_scope", q => q.eq("accountId", fixture.accountId)).collect();
       for (const policy of policies) await ctx.db.delete(policy._id);
+      await ctx.db.insert("syncPolicies", { accountId: fixture.accountId, scopeKind: "account", scopeId: String(fixture.accountId), ...POLICY_PRESETS.spectra, createdAt: Date.now(), updatedAt: Date.now() });
+      await ctx.db.insert("syncPolicyChanges", { accountId: fixture.accountId, scopeKind: "account", scopeId: String(fixture.accountId), action: "override", before: {}, after: {}, actorKind: "user", idempotencyKey: "devices:native-writes:never:1", createdAt: Date.now() });
     });
     await expect(queueNative(t.withIdentity(identity), {
       workId: fixture.workId, payloadRef: String(fixture.nextPayloadId), contentHash: nextHash,
@@ -1066,6 +1068,36 @@ describe("replica truth machine", () => {
       projectionBaseRevision: nextHash,
       projectionBaseContent: projection,
     });
+  });
+
+  it("brings a file that fell behind up to Spectra's copy", async () => {
+    const t = setupTest();
+    const fixture = await seedWork(t);
+    const asUser = t.withIdentity(identity);
+    // Spectra's copy moved on while the file stayed where it was.
+    await t.run(async (ctx) => {
+      await ctx.db.patch(fixture.cloudId, { revision: nextHash, contentHash: nextHash, payloadRef: String(fixture.nextPayloadId) });
+      await ctx.db.patch(fixture.localId, { state: "behind" });
+    });
+    expect(await t.mutation(internal.fileCatchUp.run, { deviceId: fixture.deviceId })).toBe(1);
+    expect(await t.run((ctx) => ctx.db.query("nativeOutbox").collect())).toMatchObject([{ workId: fixture.workId, materialize: true }]);
+
+    const queued = await queueNative(asUser, {
+      workId: fixture.workId,
+      payloadRef: String(fixture.nextPayloadId),
+      contentHash: nextHash,
+      baseRevision: nextHash,
+      fidelityMap: { entries: [] },
+      regionIds: ["body"],
+      partNames: ["word/document.xml"],
+    });
+    const requestId = requireWriteRequestId(queued.requestId);
+    // The computer still has to find the file as Spectra last saw it there.
+    expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({ baseRevision: baseHash, cloudBaseRevision: nextHash, contentHash: nextHash });
+    await t.mutation(api.bridgeSync.completeWrite, { credential: bridgeCredential, requestId, outcome: "verified", actualRevision: nextHash });
+    expect(await t.run((ctx) => ctx.db.get(requestId))).toMatchObject({ state: "verified" });
+    expect(await t.run((ctx) => ctx.db.get(fixture.localId))).toMatchObject({ revision: nextHash, state: "current" });
+    expect(await t.mutation(internal.fileCatchUp.run, { deviceId: fixture.deviceId })).toBe(0);
   });
 
   it("keeps an external upload and its exact replay on the same replica truth", async () => {
@@ -2206,9 +2238,19 @@ describe("replica truth machine", () => {
     });
   });
 
+  it("keeps reading an Office file that may not be changed", async () => {
+    const t = setupTest();
+    const fixture = await seedWork(t);
+    await t.withIdentity(identity).mutation(api.replicas.transitionStorageStrategy, { workId: fixture.workId, toPreset: "linked" });
+    const [cloud, local] = await t.run(async (ctx) => [await ctx.db.get(fixture.cloudId), await ctx.db.get(fixture.localId)]);
+    expect(cloud).toMatchObject({ state: "current" });
+    expect(local).toMatchObject({ protectedOriginal: true });
+  });
+
   it("makes linked storage metadata-only without losing the verified local revision", async () => {
     const t = setupTest();
     const fixture = await seedWork(t);
+    await t.run((ctx) => ctx.db.patch(fixture.workId, { nativeFormat: "pdf" }));
     const asUser = t.withIdentity(identity);
 
     const transition = await asUser.mutation(
@@ -2277,7 +2319,7 @@ describe("replica truth machine", () => {
       payloadRef: String(fixture.basePayloadId),
     });
     if (!policy) throw new Error("expected an effective sync policy");
-    expect(policy.preset).toBe("spectra");
+    expect(policy.source.kind).not.toBe("item");
   });
 
   it("parks a locked write outside the eligible claim window", async () => {

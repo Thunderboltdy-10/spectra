@@ -396,6 +396,15 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("externalRecordOverlays").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("managebacClassSelections").withIndex("by_account_integration", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("managebacResourceImports").withIndex("by_account_source", (q) => q.eq("accountId", id)).take(n)),
+  drain(
+    (ctx, id, n) => ctx.db.query("stagedUploads").withIndex("by_account", (q) => q.eq("accountId", id)).take(n),
+    undefined,
+    async (ctx, row) => {
+      if (!row.storageId || !await ctx.db.system.get(row.storageId)) return 0;
+      await ctx.storage.delete(row.storageId);
+      return 1;
+    },
+  ),
   // School: kept files (their bytes too), CAS work and sync preferences.
   drain(
     (ctx, id, n) => ctx.db.query("schoolFiles").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n),
@@ -478,6 +487,9 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("quizPracticeResponses").withIndex("by_account_mutation", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("quizPracticeAttempts").withIndex("by_account_client", (q) => q.eq("accountId", id)).take(n)),
   // Preferences, social rows, grants and invitations.
+  drain((ctx, id, n) => ctx.db.query("deviceWorkMoves").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("deviceWorksAwaiting").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("accountActivity").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("accountPreferences").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("artifactUserStates").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("agentFollows").withIndex("by_account_status", (q) => q.eq("accountId", id)).take(n)),

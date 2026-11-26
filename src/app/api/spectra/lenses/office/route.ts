@@ -1,5 +1,6 @@
+import { withStagedBody } from "@/lib/staged-body";
 import { ensureImportedNativePayload } from "@/features/spectra/lenses/native-payload-server";
-import { queueHumanNativeMaterialization, commitHumanCloudMaterialization, writableNativeReplica } from "@/lib/native-materialization-server";
+import { queueHumanNativeMaterialization, commitHumanCloudMaterialization, queueBehindFile, writableNativeReplica } from "@/lib/native-materialization-server";
 import { pptxMediaWriteOptions } from "@/features/spectra/lenses/pptx-media-server";
 import { hydrateContentForWrite } from "@/lib/convex-server";
 import { reconcileNativeRevision } from "@/lib/native-reconciliation-server";
@@ -18,6 +19,7 @@ import type { QueueMaterializationArgs, CloudMaterializationArgs } from "../../.
 import { checkpointArtifactDurableContent, convexMutation, convexQuery } from "@/lib/convex-server";
 import { sha256Payload } from "@/features/spectra/lenses/docx-lens";
 import { officeReadbackDifference } from "@/features/spectra/lenses/office-readback-difference";
+import { officeReadbackLoss, writeWithoutUnwritable, type UnwrittenChange } from "@/features/spectra/lenses/office-save";
 import {
   fetchVerifiedNativePayload,
   fetchStoredNativeBase,
@@ -89,6 +91,7 @@ type WorkTruth = {
     kind: "cloud" | "local";
     revision: string;
     state: string;
+    contentHash?: string;
     mountId?: Id<"bridgeMounts">;
   }>;
   recentOperations?: RecentNativeOperation[];
@@ -182,6 +185,81 @@ export function projectionFor(
   return isSheet
     ? xlsxProjectionFromContent(content, base as XlsxProjection)
     : pptxProjectionFromContent(content, base as PptxProjection, { objectLists: "complete" });
+}
+
+/** Writes operations into the file and proves them: every slide, word, object,
+ * sheet, cell and formula has to be there when it is read back, and nothing the
+ * edit left alone may have moved. */
+async function writeOffice({ isSheet, payload, opened, base, projection, operations, aside }: {
+  isSheet: boolean;
+  payload: Uint8Array;
+  opened: Awaited<ReturnType<typeof xlsxLens.open>> | Awaited<ReturnType<typeof pptxLens.open>>;
+  base: OfficeProjection;
+  projection: OfficeProjection;
+  operations: ReadonlyArray<XlsxOperation | PptxOperation>;
+  aside: ReadonlySet<string>;
+}) {
+  const output = operations.length
+    ? isSheet
+      ? await xlsxLens.mutate((opened as Awaited<ReturnType<typeof xlsxLens.open>>).preservedCarry,
+          { kind: "ai-edit", operations: operations as XlsxOperation[] })
+      : await pptxLens.mutate((opened as Awaited<ReturnType<typeof pptxLens.open>>).preservedCarry,
+          { kind: "ai-edit", operations: operations as PptxOperation[] }, pptxMediaWriteOptions)
+    : payload;
+  const [next, comparison] = await Promise.all([
+    isSheet ? xlsxLens.open(output) : pptxLens.open(output),
+    comparePackages(payload, output),
+  ]);
+  const read = next.projection as OfficeProjection;
+  // Input edits deliberately clear every stored formula result; Excel works them out on reopen.
+  const recalculates = operations.some((operation) =>
+    ["set-cell", "set-formula", "clear-cell", "rename-sheet", "reorder-sheets", "set-defined-names", "mutate-sheet-axis"].includes(operation.kind));
+  const requested = isSheet && recalculates
+    ? { ...(projection as XlsxProjection), sheets: (projection as XlsxProjection).sheets.map((sheet) => ({
+        ...sheet, cells: sheet.cells.map((cell) => cell.formula ? { ...cell, value: null } : cell) })) }
+    : projection;
+  const exact = async () => {
+    try {
+      return (isSheet ? await xlsxSemanticDigest(requested as XlsxProjection)
+        : await pptxProjectionSemanticDigest(requested as PptxProjection, base as PptxProjection)) === read.nativeBinding.semanticDigest;
+    } catch {
+      return false;
+    }
+  };
+  if (!await exact()) {
+    const loss = officeReadbackLoss(requested, read, isSheet, aside);
+    if (loss) throw new Error(`OFFICE_READBACK_MISMATCH: ${aside.size ? loss : await officeReadbackDifference(requested, read, isSheet)}.`);
+  }
+  /**
+   * The preservation promise, checked against the bytes before anything is
+   * queued. Every other preservation check in Spectra is a declaration — a
+   * command naming the regions it writes, a gate trusting that name. This one
+   * trusts nothing: if the lens said a part is preserved and the part came back
+   * with different content, the write is refused here, on the one path both a
+   * person's edit and the assistant's edit go through. So the two cannot diverge
+   * by caller, and neither can be preserved-safe merely by accident.
+   */
+  await assertNativePreservationKept({
+    entries: opened.fidelityMap.entries,
+    parts: comparison.parts,
+    before: opened.preservedCarry.safePayload ?? payload,
+    after: next.preservedCarry.safePayload ?? output,
+    intent: isSheet
+      ? { format: "xlsx", projection: base as XlsxProjection, operations: operations as XlsxOperation[] }
+      : { format: "pptx", projection: base as PptxProjection, operations: operations as PptxOperation[] },
+  });
+  return { output, next, comparison };
+}
+
+/** What the file now holds, with the slides and sheets it couldn't take as asked for. */
+function withUnwritten(written: OfficeProjection, requested: OfficeProjection, unwritten: readonly UnwrittenChange[]): OfficeProjection {
+  const aside = new Set(unwritten.map((change) => change.regionId));
+  if (!aside.size) return written;
+  if ("sheets" in written && "sheets" in requested) return { ...written,
+    sheets: written.sheets.map((sheet) => (aside.has(sheet.id) && requested.sheets.find((other) => other.id === sheet.id)) || sheet) };
+  if ("slides" in written && "slides" in requested) return { ...written,
+    slides: written.slides.map((slide) => (aside.has(slide.id) && requested.slides.find((other) => other.id === slide.id)) || slide) };
+  return written;
 }
 
 /** Queue one verified XLSX/PPTX payload for the Bridge. AI and human edits
@@ -318,41 +396,33 @@ async function materializeOfficeArtifactAttempt(
   }
   const projection = update.projection as OfficeProjection;
   const regionIds = changedRegions(baseProjection, projection, isSheet);
-  const output = update.operations.length
-    ? isSheet
-      ? await xlsxLens.mutate(
-          (baseOpened as Awaited<ReturnType<typeof xlsxLens.open>>)
-            .preservedCarry,
-          { kind: "ai-edit", operations: update.operations as XlsxOperation[] },
-        )
-      : await pptxLens.mutate(
-          (baseOpened as Awaited<ReturnType<typeof pptxLens.open>>)
-            .preservedCarry,
-          { kind: "ai-edit", operations: update.operations as PptxOperation[] },
-          pptxMediaWriteOptions,
-        )
-    : materializationPayload;
+  const { result: written, unwritten } = await writeWithoutUnwritable<XlsxOperation | PptxOperation, Awaited<ReturnType<typeof writeOffice>>>(
+    update.operations as Array<XlsxOperation | PptxOperation>,
+    (operations, aside) => writeOffice({
+      isSheet, payload: materializationPayload, opened: baseOpened, base: baseProjection,
+      projection, operations, aside,
+    }),
+    (operation) => {
+      const regionId = "sheetId" in operation ? operation.sheetId : "slideId" in operation ? operation.slideId : "office:file";
+      const container = isSheet
+        ? (projection as XlsxProjection).sheets.find((sheet) => sheet.id === regionId)?.name
+        : (projection as PptxProjection).slides.find((slide) => slide.id === regionId)?.title;
+      return { regionId: regionId ?? "office:file", text: container ?? "" };
+    },
+  );
+  const { output, next, comparison } = written;
   const hash = await sha256Payload(output);
-  const invalidatesFormulaCaches = update.operations.some(operation =>
-    ["set-cell", "set-formula", "clear-cell", "rename-sheet", "reorder-sheets", "set-defined-names", "mutate-sheet-axis"].includes(operation.kind));
-  const requestedDigest = isSheet
-    ? await xlsxSemanticDigest({
-        ...(projection as XlsxProjection),
-        sheets: (projection as XlsxProjection).sheets.map(sheet => ({
-          ...sheet,
-          cells: sheet.cells.map(cell => invalidatesFormulaCaches && cell.formula ? { ...cell, value: null } : cell),
-        })),
-      })
-    : await pptxProjectionSemanticDigest(projection as PptxProjection, baseProjection as PptxProjection);
+  // An assistant's edit the file can't hold at all is refused, so it can try another way.
+  if (options?.prepareOnly && unwritten.length && hash === materializationTruth.hash)
+    throw new Error(unwritten[0]!.reason);
   if (hash === materializationTruth.hash) {
     const readbackDigest = isSheet
       ? await xlsxSemanticDigest(baseProjection as XlsxProjection)
       : await pptxProjectionSemanticDigest(baseProjection as PptxProjection);
-    if (readbackDigest !== requestedDigest)
-      throw new Error(`OFFICE_READBACK_MISMATCH: ${await officeReadbackDifference(projection as OfficeProjection, baseProjection as OfficeProjection, isSheet)}.`);
     const unchanged = {
       state: "unchanged" as const,
       hash,
+      unwritten,
       projectionContent: contentForStorage(baseProjection, isSheet, {
         artifactId: String(workId),
         payloadHash: materializationTruth.hash,
@@ -367,7 +437,7 @@ async function materializeOfficeArtifactAttempt(
         baseRevision: materializationTruth.revision,
         resultRevision: hash,
         targets: { regionIds: [], partNames: [] },
-        semantic: { resultDigest: requestedDigest, readbackDigest },
+        semantic: { resultDigest: readbackDigest, readbackDigest },
         preservedPartNames: [],
         state: "unchanged" as const,
       } satisfies NativeSaveReceipt,
@@ -384,37 +454,13 @@ async function materializeOfficeArtifactAttempt(
           preservationEvidence: unchanged.receipt,
         },
       }, unchanged.projectionContent, hash);
-    return unchanged;
+    const queued = attempt === 0 ? await queueBehindFile(workId, workTruth.replicas, materializationTruth,
+      { content: unchanged.projectionContent, hash: readbackDigest, fidelityMap: convexSafeFidelityMap(baseOpened.fidelityMap) }) : null;
+    return queued?.state === "pending"
+      ? { ...unchanged, state: "pending" as const, requestId: queued.requestId, status: "Spectra is updating the file" }
+      : unchanged;
   }
-  const [next, comparison] = await Promise.all([
-    isSheet ? xlsxLens.open(output) : pptxLens.open(output),
-    comparePackages(materializationPayload, output),
-  ]);
   const readbackDigest = (next.projection as OfficeProjection).nativeBinding.semanticDigest;
-  // Editor projections retain the imported binding. Its digest is the base,
-  // never an attestation of the requested edit. Input edits deliberately clear
-  // all native formula caches; Excel will calculate them on reopen.
-  if (readbackDigest !== requestedDigest) {
-    throw new Error(`OFFICE_READBACK_MISMATCH: ${await officeReadbackDifference(projection as OfficeProjection, next.projection as OfficeProjection, isSheet)}.`);
-  }
-  /**
-   * The preservation promise, checked against the bytes before anything is
-   * queued. Every other preservation check in Spectra is a declaration — a
-   * command naming the regions it writes, a gate trusting that name. This one
-   * trusts nothing: if the lens said a part is preserved and the part came back
-   * with different content, the write is refused here, on the one path both a
-   * person's edit and the assistant's edit go through. So the two cannot diverge
-   * by caller, and neither can be preserved-safe merely by accident.
-   */
-  await assertNativePreservationKept({
-    entries: baseOpened.fidelityMap.entries,
-    parts: comparison.parts,
-    before: baseOpened.preservedCarry.safePayload ?? materializationPayload,
-    after: next.preservedCarry.safePayload ?? output,
-    intent: isSheet
-      ? { format: "xlsx", projection: baseProjection as XlsxProjection, operations: update.operations as XlsxOperation[] }
-      : { format: "pptx", projection: baseProjection as PptxProjection, operations: update.operations as PptxOperation[] },
-  });
   const local = await writableNativeReplica(workId, workTruth.replicas);
   const changedPartNames = comparison.parts.filter((part) => part.verdict !== "identical").map((part) => `/${part.name}`);
   const nativeReceipt: NativeSaveReceipt = {
@@ -427,12 +473,16 @@ async function materializeOfficeArtifactAttempt(
     baseRevision: materializationTruth.revision,
     resultRevision: hash,
     targets: { regionIds, partNames: changedPartNames },
-    semantic: { baseDigest: baseProjection.nativeBinding.semanticDigest, resultDigest: requestedDigest, readbackDigest },
+    // The edit is proven above, allowing for what only the file decides. What the
+    // receipt attests from here on is the file itself, which is what gets stored.
+    semantic: { baseDigest: baseProjection.nativeBinding.semanticDigest, resultDigest: readbackDigest, readbackDigest },
     preservedPartNames: comparison.parts.filter((part) => part.verdict === "identical").map((part) => `/${part.name}`),
     state: local ? "pending" : "cloud_saved",
   };
   const stored = await uploadNativePayload(workId, output, hash, materializationTruth.nativeFormat);
-  const projectionContent = contentForStorage(next.projection as OfficeProjection, isSheet, { artifactId: String(workId), payloadHash: hash });
+  // A prepared edit becomes the artifact's own content, which keeps what the file couldn't take.
+  const projectionContent = contentForStorage(options?.prepareOnly ? withUnwritten(next.projection as OfficeProjection, projection, unwritten) : next.projection as OfficeProjection,
+    isSheet, { artifactId: String(workId), payloadHash: hash });
   const cloudArgs: CloudMaterializationArgs = {
     workId, payloadRef: stored.payloadRef, contentHash: hash, baseRevision: materializationTruth.revision,
     projectionContent, projectionContentHash: readbackDigest,
@@ -458,6 +508,7 @@ async function materializeOfficeArtifactAttempt(
     return {
       state: "cloud_saved" as const,
       hash,
+      unwritten,
       projectionContent,
       receipt: nativeReceipt,
       status:
@@ -496,6 +547,7 @@ async function materializeOfficeArtifactAttempt(
     state: "pending" as const,
     requestId: queued.requestId,
     hash,
+    unwritten,
     projectionContent: contentForStorage(next.projection as OfficeProjection, isSheet, { artifactId: String(workId), payloadHash: hash }),
     receipt: nativeReceipt,
     status: "Waiting to save locally",
@@ -575,7 +627,7 @@ async function commitOfficeNative(
   });
 }
 
-export async function POST(request: Request) {
+async function handlePost(request: Request) {
   let application: "Excel" | "PowerPoint" | "Office" = "Office";
   try {
     const input = schema.parse(await request.json());
@@ -822,3 +874,5 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export const POST = withStagedBody(handlePost);

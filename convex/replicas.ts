@@ -1,3 +1,4 @@
+import { unedited } from "../shared/work-edit";
 import { externalReconciliationArgs, recordExternalConflict } from "./nativeReconciliation";
 import { insertWriteRequest } from "./bridgeWriteBase";
 import { enqueueNativeOutbox } from "./nativeOutbox";
@@ -124,15 +125,25 @@ export const transitionStorageStrategy = mutation({
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     const work = await ctx.db.get(args.workId);
     if (!work || work.ownerAccountId !== actor.accountId) throw new Error("WORK_NOT_FOUND");
-    const effective = await computeEffectivePolicy(ctx, actor.accountId, { account: String(actor.accountId), item: String(args.workId) });
+    const placed = await ctx.db.query("workReplicas")
+      .withIndex("by_work_kind_account", (q) => q.eq("workId", args.workId).eq("kind", "local").eq("accountId", actor.accountId))
+      .filter((q) => q.neq(q.field("state"), "unavailable"))
+      .first();
+    const effective = await computeEffectivePolicy(ctx, actor.accountId, {
+      account: String(actor.accountId),
+      item: String(args.workId),
+      ...(placed?.mountId ? { mount: String(placed.mountId) } : {}),
+    });
     const fromPreset = effective.preset as SyncPolicyPreset;
     const recentTransitions = await ctx.db.query("storageStrategyTransitions")
       .withIndex("by_work_created", (q) => q.eq("workId", args.workId))
       .order("desc")
       .take(20);
+    // Done before and still so; a "both" that no longer saves to the file is not.
+    const stillSo = fromPreset === args.toPreset && (args.toPreset !== "both" || effective.contentDirection === "bidirectional");
     const replayed = recentTransitions.find((transition) =>
       transition.toPreset === args.toPreset &&
-      (transition.state === "pending" || transition.state === "conflicted" || (transition.state === "verified" && fromPreset === args.toPreset)),
+      (transition.state === "pending" ? transition._id === recentTransitions[0]?._id : transition.state === "verified" && stillSo),
     );
     if (replayed) {
       const requestId = ctx.db.normalizeId(
@@ -158,7 +169,8 @@ export const transitionStorageStrategy = mutation({
     });
     const existingTransition = await ctx.db.query("storageStrategyTransitions")
       .withIndex("by_account_key", (q) => q.eq("accountId", actor.accountId).eq("idempotencyKey", idempotencyKey)).unique();
-    if (existingTransition && existingTransition.state !== "failed") {
+    // The same switch made again later (there, back, and there again) is a new one.
+    if (existingTransition?.state === "pending" && existingTransition._id === recentTransitions[0]?._id) {
       const requestId = ctx.db.normalizeId(
         "bridgeWriteRequests",
         String((existingTransition.after as { materializationRequestId?: string } | undefined)?.materializationRequestId ?? ""),
@@ -179,6 +191,24 @@ export const transitionStorageStrategy = mutation({
       ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", args.workId).eq("kind", "local")).take(20),
     ]);
     let activeLocal = locals.find((replica) => replica.state !== "unavailable" && replica.unavailableReason !== "removed-by-user" && replica.unavailableReason !== "unlinked-by-user");
+    // The file it stopped using is still there: keeping it on this computer
+    // again means that file, not a second one beside it.
+    if (!activeLocal && args.toPreset !== "spectra") {
+      for (const replica of locals) {
+        if (replica.unavailableReason !== "unlinked-by-user" || !replica.mountId || !replica.relativePath || (args.mountId && replica.mountId !== args.mountId)) continue;
+        const mount = await ctx.db.get(replica.mountId);
+        const device = mount ? await ctx.db.get(mount.deviceId) : null;
+        if (mount?.accountId !== actor.accountId || mount.state !== "active" || device?.state !== "active") continue;
+        await ctx.db.patch(replica._id, {
+          state: replica.contentHash && replica.contentHash === cloud?.contentHash ? "current" : "behind",
+          unavailableReason: undefined,
+          updatedAt: Date.now(),
+        });
+        activeLocal = (await ctx.db.get(replica._id)) ?? undefined;
+        locals = locals.map((local) => (local._id === replica._id ? activeLocal! : local));
+        break;
+      }
+    }
     const verifiedCloudPayload = cloud ? await verifiedReplicaPayload(ctx, cloud) : null;
     const verifiedLocalPayload = activeLocal ? await verifiedReplicaPayload(ctx, activeLocal) : null;
     const hashedPayload = !verifiedCloudPayload && !verifiedLocalPayload
@@ -190,6 +220,7 @@ export const transitionStorageStrategy = mutation({
       hasCloud: Boolean(cloud),
       cloudHasPayload: Boolean(attachablePayload),
       hasActiveLocal: Boolean(activeLocal),
+      localIsBehind: activeLocal?.state === "behind",
       localIsVerified: Boolean(activeLocal && activeLocal.state === "current" && activeLocal.contentHash && activeLocal.lastVerifiedAt),
       replicasAgree: Boolean(
         !cloud?.contentHash ||
@@ -199,6 +230,10 @@ export const transitionStorageStrategy = mutation({
       hasProtectedPending: locals.some((replica) => Boolean(replica.pendingPayloadRef)),
     });
     const now = Date.now();
+    // A choice that never finished gives way to the newer one.
+    for (const transition of recentTransitions)
+      if (transition.state === "pending" && transition._id !== existingTransition?._id)
+        await ctx.db.patch(transition._id, { state: "failed", errorCode: "superseded", updatedAt: now });
     const before = {
       preset: fromPreset,
       hadItemPolicy: effective.source.kind === "item" && effective.source.id === String(args.workId),
@@ -285,7 +320,11 @@ export const transitionStorageStrategy = mutation({
         createdLocal = true;
         locals = [...locals, activeLocal!];
       }
-      const presetValues = POLICY_PRESETS[args.toPreset];
+      // An Office file or a OneNote page still comes in when Spectra may not change it.
+      const opensHere = isSyncableNativeFormat(work.nativeFormat);
+      const presetValues = opensHere && args.toPreset === "linked"
+        ? { ...POLICY_PRESETS.linked, contentDirection: "local-to-spectra" as const, cloudContent: "full" as const, timing: "continuous" as const }
+        : POLICY_PRESETS[args.toPreset];
       const existingPolicy = await ctx.db.query("syncPolicies").withIndex("by_account_scope", (q) => q.eq("accountId", actor.accountId).eq("scopeKind", "item").eq("scopeId", String(args.workId))).unique();
       if (existingPolicy) await ctx.db.patch(existingPolicy._id, { ...presetValues, updatedAt: now });
       else await ctx.db.insert("syncPolicies", { accountId: actor.accountId, scopeKind: "item", scopeId: String(args.workId), ...presetValues, createdAt: now, updatedAt: now });
@@ -352,7 +391,7 @@ export const transitionStorageStrategy = mutation({
         await ctx.db.patch(activeLocal!._id, { protectedOriginal: true, updatedAt: now });
         await ctx.db.patch(args.workId, { protectedOriginal: true, updatedAt: now });
       }
-      if (!createdLocal && !strategyPlan.requiresCloudMaterialization && (args.toPreset === "device" || args.toPreset === "linked") && cloud && activeLocal) {
+      if (!createdLocal && !strategyPlan.requiresCloudMaterialization && (args.toPreset === "device" || (args.toPreset === "linked" && !opensHere)) && cloud && activeLocal) {
         await ctx.db.patch(cloud._id, { payloadRef: undefined, contentHash: undefined, state: "unavailable", unavailableReason: "metadata-only", lastVerifiedAt: undefined, updatedAt: now });
         await ctx.db.patch(activeLocal._id, {
           payloadRef: undefined,
@@ -467,6 +506,7 @@ export const forWork = query({
       await Promise.all(deviceIds.map((id) => ctx.db.get(id)))
     ).filter((device): device is Doc<"bridgeDevices"> => Boolean(device));
     const liveDeviceId = chooseLiveBridgeDeviceId(devices);
+    const bridgeSeenAt = Math.max(0, ...devices.map((device) => (device.state === "active" ? device.lastSeenAt ?? 0 : 0)));
     const presented = visibleReplicas.map((replica) => {
       if (
         replica.kind !== "local" ||
@@ -497,6 +537,8 @@ export const forWork = query({
       : null;
     return {
       replicas: presented, conflicts: openConflicts, openConflictCount: openConflicts.length, pendingCount, recentOperations: pending.slice(0, 20),
+      // Told at most once a minute, so a page on another device knows the computer is there.
+      ...(bridgeSeenAt ? { bridgeSeenAt: Math.floor(bridgeSeenAt / 60_000) * 60_000 } : {}),
       ...(trashedNode ? { trashedNodeId: trashedNode.trashedRootId ?? trashedNode._id } : {}),
     };
   },
@@ -914,7 +956,8 @@ export const activateLens = mutation({
       textIndex: input.textIndex ?? (Array.isArray(args.content?.blocks)
         ? args.content.blocks.map((block: { text?: unknown }) => typeof block?.text === "string" ? block.text : "").join("\n").slice(0, 200_000)
         : work.textIndex),
-      updatedAt: now,
+      // Taking its Spectra form is not an edit.
+      updatedAt: unedited(work.updatedAt),
     });
     await patchReplica(ctx.db, cloud._id, {
       fidelityMap: storedFidelityMap(args.fidelityMap),

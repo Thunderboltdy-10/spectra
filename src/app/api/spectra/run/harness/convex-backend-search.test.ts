@@ -84,6 +84,26 @@ describe("search on the semantic layer", () => {
     expect(calls.map(call => call.name)).toEqual(["orgTree:search", "spectraArtifacts:list"]);
   });
 
+  it("names unopened files by what they are, and a thing shown in two places once", async () => {
+    answer = { results: [
+      { nodeId: "node-1", kind: "work", sourceId: "file-1", name: "Report", typeKey: "resource", source: { nativeFormat: "docx" } },
+      { nodeId: "link-1", kind: "link", name: "Report", target: { nodeId: "node-1", kind: "work", sourceId: "file-1", name: "Report", typeKey: "resource", nativeFormat: "docx" } },
+      { nodeId: "node-2", kind: "work", sourceId: "file-2", name: "Paper", typeKey: "resource", source: { nativeFormat: "pdf" } },
+    ] };
+    expect((await backend().listLibrary({ query: "re", limit: 12 })).map(({ artifactId, type, format }) => ({ artifactId, type, format }))).toEqual([
+      { artifactId: "file-1", type: "document", format: undefined },
+      { artifactId: "file-2", type: "resource", format: "pdf" },
+    ]);
+    calls.length = 0;
+    answer = [
+      { _id: "file-1", title: "Report", blueprintKey: "resource", nativeFormat: "docx", updatedAt: 2 },
+      { _id: "file-2", title: "Paper", blueprintKey: "resource", nativeFormat: "pdf", updatedAt: 3 },
+    ] as unknown as Record<string, unknown>;
+    const documents = await backend().listLibrary({ type: "document", limit: 12 });
+    expect(documents.some((item) => item.artifactId === "file-1" && item.type === "document")).toBe(true);
+    expect(calls.map((call) => call.args.blueprintKey).sort()).toEqual(["document", "resource"]);
+  });
+
   it("asks semantic.search for every kind with what is open as a hint", async () => {
     answer = { results: [slide], mode: "hybrid", tookMs: 12 };
     const response = await backend({ openItemIds: ["art-1", "thread-1"] }).search({ query: "  how cells make energy ", limit: 50 });

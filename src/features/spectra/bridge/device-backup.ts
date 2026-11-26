@@ -38,7 +38,7 @@ export type BackupServer = {
 };
 
 export function backupIsDue(settings: BackupSettings, now = Date.now()) {
-  if (settings.storage === "cloud" || settings.storage === "device_only") return false;
+  if (settings.storage !== "device_backup") return false;
   if (!settings.lastBackupAt) return true;
   return now - settings.lastBackupAt >= settings.backupEveryHours * 60 * 60_000;
 }
@@ -137,7 +137,7 @@ export async function handOverEdits(
   settings: BackupSettings,
   server: BackupServer & { targets: (artifactIds: string[]) => Promise<string[]> },
 ) {
-  if (settings.storage === "device_only" || settings.storage === "cloud") return { state: "none" as const };
+  if (settings.storage !== "device_backup") return { state: "none" as const };
   const { artifactIds } = await callWorks<{ artifactIds: string[] }>("changed");
   if (!artifactIds.length) return { state: "none" as const };
   const targets = await server.targets(artifactIds.slice(0, 200));

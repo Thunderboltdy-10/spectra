@@ -39,17 +39,18 @@ export function SettingsSection({
   const hub = useHub();
   return (
     <div className="hub-settings">
-      <div className="hub-settings-column">
+      <div>
+        <WorkHomeChoice />
+      </div>
+      <div>
         <h2 className="hub-heading">Syncing</h2>
-        <NativeWritesChoice value={nativeWrites} disabled={!policyReady} onChange={onNativeWrites} />
         <NewFilesChoice on={newFilesOn} disabled={!policyReady} onChange={onNewFiles} />
+        <NativeWritesChoice value={nativeWrites} disabled={!policyReady} onChange={onNativeWrites} />
         <StructureChoice />
         <SkipChoice />
       </div>
-      <div className="hub-settings-column">
-        <h2 className="hub-heading">Your work</h2>
-        <WorkHomeChoice />
-        <h2 className="hub-heading mt-4">Computers</h2>
+      <div>
+        <h2 className="hub-heading">Computers</h2>
         <ComputersPanel devices={[...(hub.here ? [hub.here] : []), ...hub.model.others]} />
       </div>
     </div>
@@ -135,7 +136,7 @@ function SkipChoice() {
         What to leave out
       </h2>
       <p className="device-slip-about">Spectra syncs supported files up to 100 MB. Ticked types are left out of automatic sync.</p>
-      <div className="mt-4 space-y-1.5">
+      <div className="set-ticks">
         {BRIDGE_EXCLUSION_CHOICES.map((kind) => {
           const kindGlobs = bridgeExclusionGlobs(kind.extensions);
           const on = !policy || kindGlobs.every((glob) => globs.has(glob));
@@ -178,10 +179,10 @@ function ComputersPanel({ devices }: { devices: DeviceView[] }) {
         return (
           <li key={device.id ?? "this"} className="hub-computer-row" data-tone={device.tone}>
             <span aria-hidden className="device-card-light" />
-            <div className="min-w-0 flex-1">
+            <div className="hub-computer-text">
               <p className="hub-computer-name">
-                {device.name}
-                {device.isThisComputer ? <span className="device-card-here ml-2">This computer</span> : null}
+                <span className="min-w-0 truncate">{device.name}</span>
+                {device.isThisComputer ? <span className="device-card-here">This computer</span> : null}
               </p>
               <p className="hub-computer-facts">
                 {[
@@ -195,13 +196,13 @@ function ComputersPanel({ devices }: { devices: DeviceView[] }) {
               </p>
             </div>
             <div className="hub-computer-actions">
-              {device.isThisComputer && (local || device.updateRequired) ? (
-                <Button variant={device.updateRequired ? "primary" : "ghost"} size="sm" disabled={hub.busy === "update"} onClick={() => void hub.act({ action: "update" })}>
+              {device.isThisComputer && !device.sealed && (local || device.updateRequired) ? (
+                <Button variant={device.updateRequired ? "primary" : "ghost"} size="sm" disabled={hub.busy === "update"} onClick={() => hub.act({ action: "update" })}>
                   {hub.busy === "update" ? "Checking…" : device.updateRequired ? "Update" : "Check for update"}
                 </Button>
               ) : null}
               {local ? (
-                <Button variant="ghost" size="sm" disabled={hub.busy === "show_logs"} onClick={() => void hub.act({ action: "show_logs" })}>
+                <Button variant="ghost" size="sm" disabled={hub.busy === "show_logs"} onClick={() => hub.act({ action: "show_logs" })}>
                   <Icon name="log" size={15} />
                   Show logs
                 </Button>
@@ -212,7 +213,14 @@ function ComputersPanel({ devices }: { devices: DeviceView[] }) {
                 </Button>
               ) : null}
             </div>
-            {device.isThisComputer && hub.updateMessage ? <p className="hub-computer-note">{hub.updateMessage}</p> : null}
+            {device.isThisComputer && hub.updateMessage ? (
+              <p className="hub-computer-note" role="status">
+                <span>{hub.updateMessage}</span>
+                <button type="button" className="device-card-update-close" aria-label="Close this note" onClick={hub.closeUpdateMessage}>
+                  <Icon name="close" size={13} />
+                </button>
+              </p>
+            ) : null}
           </li>
         );
       })}

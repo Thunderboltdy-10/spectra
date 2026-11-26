@@ -1,3 +1,4 @@
+import { embedShowProperties, parseEmbedShow } from "./embed-show";
 import { COMMAND_CATALOG, catalogCommand, type CatalogCommand } from "../../../commands/ai-reach";
 import { foldForSearch } from "../../../../../../shared/semantic-chunks";
 import { ToolInputError, type AnyHarnessTool, type HarnessTool, type ToolEffect } from "../types";
@@ -77,20 +78,20 @@ export function runOnlyTools(session: HarnessSession): AnyHarnessTool[] {
     }),
     commandTool(session, {
       name: "insert_reference",
-      description: "Insert a live reference to one artifact (targetWorkId) inside another (hostWorkId), with an optional label. In a document it goes at the end unless after names a heading: then it goes at the end of that section, beside the words it belongs to.",
+      description: "Embed one artifact, live, (targetWorkId) inside another (hostWorkId), with an optional label. In a document it goes at the end unless after names a heading: then it goes at the end of that section, beside the words it belongs to. One artifact can be embedded in several places, each showing its own part of it (sections): one page of a notebook here, another slide there.",
       parameters: {
         type: "object",
-        properties: { hostWorkId: { type: "string" }, targetWorkId: { type: "string" }, label: { type: "string" }, after: { type: "string", description: "A document heading; the reference goes at the end of its section." } },
+        properties: { hostWorkId: { type: "string" }, targetWorkId: { type: "string" }, label: { type: "string" }, after: { type: "string", description: "A document heading; it goes at the end of its section." }, ...embedShowProperties },
         required: ["hostWorkId", "targetWorkId"],
         additionalProperties: false,
       },
       effect: "write",
-      label: () => "Inserting a reference",
-      doneLabel: () => "Inserted a reference",
+      label: () => "Embedding an artifact",
+      doneLabel: () => "Embedded an artifact",
       parse: (raw) => {
         const label = optionalString(raw, "label", 160);
         const after = optionalString(raw, "after", 200);
-        return { hostWorkId: requireString(raw, "hostWorkId", 200), targetWorkId: requireString(raw, "targetWorkId", 200), ...(label ? { label } : {}), ...(after ? { after } : {}) };
+        return { hostWorkId: requireString(raw, "hostWorkId", 200), targetWorkId: requireString(raw, "targetWorkId", 200), ...(label ? { label } : {}), ...(after ? { after } : {}), ...parseEmbedShow(raw) };
       },
       command: (args) => ({ command: "insert_reference", args }),
     }),
@@ -119,7 +120,7 @@ const CONCEPTS: readonly (readonly string[])[] = [
   ["agent", "specialist", "assistant"],
   ["publish", "release", "public", "link"],
   ["version", "history", "restore", "revert", "undo", "rollback", "earlier", "previous"],
-  ["embed", "reference", "live", "linked", "pin", "inset"],
+  ["embed", "reference", "live", "linked", "pin", "inset", "section", "part"],
   ["stop", "cancel", "halt"],
   ["permission", "allow", "control", "authority", "approve"],
 ];

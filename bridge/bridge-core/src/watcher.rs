@@ -453,19 +453,7 @@ pub fn reusable_hash(
 }
 
 fn is_double_sync_path(path: &Path) -> bool {
-    path.components().any(|component| {
-        let component = component.as_os_str().to_string_lossy().to_ascii_lowercase();
-        component == "onedrive"
-            || component.starts_with("onedrive - ")
-            || component == "dropbox"
-            || component.starts_with("dropbox - ")
-            || component == "google drive"
-            || component.starts_with("google drive - ")
-            || component == "my drive"
-            || component == "icloud drive"
-            || component == "icloud~com~apple~clouddocs"
-            || component == "com~apple~clouddocs"
-    })
+    crate::cloud_drive::in_cloud_drive(path)
 }
 
 pub fn is_office_lock_file(path: &Path) -> bool {

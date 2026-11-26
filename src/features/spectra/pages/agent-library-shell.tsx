@@ -1,5 +1,6 @@
 "use client";
 
+import { AgentCardsSkeleton } from "@/components/ui/page-skeletons";
 import { SearchField } from "@/components/ui/search-field";
 import dynamic from "next/dynamic";
 import { Loader2, ShieldCheck, Bot, CheckCircle2, Plus, Grid3X3 } from "@/components/icons/glyph-icons";
@@ -24,6 +25,7 @@ import { toast } from "@/components/ui/toast";
 import { createDefaultArtifactPayload } from "../components/artifact-blueprint-sheet";
 import { authoredSummary } from "../artifacts/registry";
 import {
+  CreationPanel,
   StudioSplitPlaceholder,
   useArtifactStudioState,
 } from "../components/artifact-studio-shell";
@@ -42,18 +44,19 @@ import {
   type SpectraWorkspace,
 } from "../data/api";
 import { useProvideIslandEngine } from "../island/engine";
+import { useSideThread } from "../island/side-thread";
 import { Button } from "@/components/ui/button";
 import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
 import { AgentStarters, type AgentStarter } from "../agents/agent-starters";
 import { AgentLibraryEntry, type LibraryCard, type LibrarySection } from "../agents/agent-library-entry";
 import type { AgentContent } from "../agents/model";
-import { EmptyState, LoadingRows, ProblemState } from "@/components/ui/page-state";
+import { EmptyState, ProblemState } from "@/components/ui/page-state";
 import { SelectField } from "@/components/ui/select";
 import { useAgentCatalog, useWorkspaceCatalog } from "../data/use-catalog-pages";
 import { CatalogProgress } from "../components/catalog-progress";
 import { createLatestStudioLoad } from "../components/latest-studio-load";
-import { beginCreation } from "../life/use-life";
+import { beginCreation, usePendingCreation } from "../life/use-life";
 import { useSpectraContextStore } from "@/stores/spectra-context-store";
 
 const ArtifactStudio = dynamic(
@@ -207,6 +210,7 @@ export function AgentLibraryShell({
     null,
   );
   const [panelWidth, setPanelWidth] = useState(780);
+  const creatingType = usePendingCreation();
   const openedQueryRef = useRef<string | null>(null);
   const studio = useArtifactStudioState(
     "spectra.agentLibrary.studio",
@@ -290,7 +294,8 @@ export function AgentLibraryShell({
   });
   // The island writes through this page's engine, so an open agent is what
   // Spectra is asked about; the run arrives as a tab, and the page stays.
-  useProvideIslandEngine(useMemo(() => ({ engine: runEngine }), [runEngine]));
+  const { thread: sideThread } = useSideThread();
+  useProvideIslandEngine(useMemo(() => ({ engine: runEngine, focus: sideThread }), [runEngine, sideThread]));
 
   /* A change made on this page rereads everything (`changed`). Coming back to
      the tab rereads the published agents, which are one request, and leaves the
@@ -437,8 +442,7 @@ export function AgentLibraryShell({
       };
     }
     setBusyKey("create");
-    // Dots gather where it was asked for; the agent's studio grows out of them.
-    const creation = beginCreation();
+    const creation = beginCreation({ type: "agent" });
     try {
       const result = await postSpectra<{ artifactId: string }>({
         action: "createArtifact",
@@ -693,7 +697,7 @@ export function AgentLibraryShell({
           ) : null}
 
           {loading ? (
-            <LoadingRows label="Loading agents" count={6} className="mt-8" />
+            <AgentCardsSkeleton />
           ) : (
             <>
               {catalogFailed ? (
@@ -703,7 +707,7 @@ export function AgentLibraryShell({
                   title="Your agents couldn't load"
                   detail="They are still there. Try again in a moment."
                   action={
-                    <Button variant="secondary" size="sm" onClick={() => void refreshCatalog(true)}>
+                    <Button variant="secondary" size="sm" onClick={() => refreshCatalog(true)}>
                       Try again
                     </Button>
                   }
@@ -719,7 +723,7 @@ export function AgentLibraryShell({
                   title="Published agents couldn't load"
                   detail="Your own and shared agents are still here."
                   action={
-                    <Button variant="secondary" size="sm" onClick={() => void reload()}>
+                    <Button variant="secondary" size="sm" onClick={() => reload()}>
                       Try again
                     </Button>
                   }
@@ -733,7 +737,7 @@ export function AgentLibraryShell({
                   title="No agents match"
                   detail="Try other words or clear the filters."
                   action={
-                    <Button variant="primary" size="sm" disabled={busyKey === "create"} onClick={() => void createAgent()}>
+                    <Button variant="primary" size="sm" disabled={busyKey === "create"} onClick={() => createAgent()}>
                       New agent
                     </Button>
                   }
@@ -788,6 +792,7 @@ export function AgentLibraryShell({
         </PageBody>
       </div>
 
+      {creatingType && !studio.isOpen ? <CreationPanel type={creatingType} width={panelWidth} /> : null}
       {studio.mode === "split" && studio.activeArtifact ? (
         <ArtifactStudio
           mode="split"
@@ -926,7 +931,7 @@ export function AgentLibraryShell({
                 variant="primary"
                 size="sm"
                 disabled={busyKey === `public:${publicPreview.agentId}`}
-                onClick={() => void installAgent(publicPreview)}
+                onClick={() => installAgent(publicPreview)}
               >
                 {busyKey === `public:${publicPreview.agentId}` ? (
                   <Loader2 className="size-4 animate-spin" />

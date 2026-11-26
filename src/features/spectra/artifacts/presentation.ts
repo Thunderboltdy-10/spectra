@@ -1,8 +1,8 @@
-import { BookOpen, CalendarCheck2, Code2, File, HelpCircle, Image, Table2, Bot, CalendarDays, FileText, MessageSquare, Presentation, Workflow, type GlyphIcon } from "@/components/icons/glyph-icons";
+import { BookOpen, ExcelApp, OneNoteApp, PowerPointApp, WordApp, CalendarCheck2, Code2, File, HelpCircle, Image, Table2, Bot, CalendarDays, FileText, MessageSquare, Presentation, Workflow, type GlyphIcon } from "@/components/icons/glyph-icons";
 import type { IconName } from "@/components/icons";
 import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "./types";
 import { requireArtifactTypeManifest } from "./registry";
-import { extensionPattern } from "../../../../shared/native-formats";
+import { extensionPattern, nativeFormatFor, type NativeOwnerApp } from "../../../../shared/native-formats";
 
 export type PresentedWorkType = ArtifactTypeKey | "thread_reference" | "resource";
 /** `glyph` is the type's Spectra glyph (ICONS.md); `icon` stays until every page draws glyphs. */
@@ -57,11 +57,67 @@ const FILE_KINDS: ReadonlyArray<{ pattern: RegExp; presentation: TypePresentatio
   { pattern: /\.(png|jpe?g|gif|webp|heic|svg)$/i, presentation: { glyph: "image", icon: Image, ...hue("file"), label: "Image" } },
 ];
 
-/** A work's type as shown, with a file named by its kind when its name says it. */
-export function presentWork(key: PresentedWorkType, name?: string): TypePresentation {
-  if (key === "resource" && name) {
-    const kind = FILE_KINDS.find(({ pattern }) => pattern.test(name.trim()));
-    if (kind) return kind.presentation;
+/** The Office app a work came from stands in for its type's glyph; its name and hue stay its type's. */
+const OFFICE_APPS: Record<NativeOwnerApp, { glyph: IconName; icon: GlyphIcon }> = {
+  Word: { glyph: "word", icon: WordApp },
+  Excel: { glyph: "excel", icon: ExcelApp },
+  PowerPoint: { glyph: "powerpoint", icon: PowerPointApp },
+  OneNote: { glyph: "onenote", icon: OneNoteApp },
+};
+/** Older Office files aren't kept in sync, but they are Office's all the same. */
+const LEGACY_OFFICE: Record<string, NativeOwnerApp> = { doc: "Word", dot: "Word", xls: "Excel", xlt: "Excel", xlsb: "Excel", ppt: "PowerPoint", pot: "PowerPoint", pps: "PowerPoint", one: "OneNote", onetoc2: "OneNote" };
+
+export function officeAppOf(format: string | null | undefined): NativeOwnerApp | null {
+  if (!format) return null;
+  const key = format.trim().toLowerCase().replace(/^\./, "");
+  return nativeFormatFor(key)?.ownerApp ?? LEGACY_OFFICE[key] ?? null;
+}
+
+// One object per type and app: what is drawn must not change identity on every render.
+const appLooks = new Map<string, TypePresentation>();
+function withApp(look: TypePresentation, app: NativeOwnerApp | null): TypePresentation {
+  if (!app) return look;
+  const key = `${look.label}|${look.color}|${app}`;
+  let made = appLooks.get(key);
+  if (!made) appLooks.set(key, (made = { ...look, ...OFFICE_APPS[app] }));
+  return made;
+}
+
+/**
+ * A work's type as shown. A file is named by its kind when its name says it,
+ * and work that came from Word, Excel, PowerPoint or OneNote (`nativeFormat`)
+ * shows that app's icon.
+ */
+export function presentWork(key: PresentedWorkType, name?: string, nativeFormat?: string | null): TypePresentation {
+  if (key === "resource") {
+    const title = name?.trim() ?? "";
+    // The name's own extension, or the kept format's when the name has none.
+    const kind =
+      FILE_KINDS.find(({ pattern }) => pattern.test(title)) ??
+      (nativeFormat ? FILE_KINDS.find(({ pattern }) => pattern.test(`file.${nativeFormat}`)) : undefined);
+    const extension = /\.([A-Za-z0-9-]+)$/.exec(title)?.[1];
+    return withApp(kind?.presentation ?? workTypeMeta.resource, officeAppOf(nativeFormat) ?? officeAppOf(extension));
   }
-  return workTypeMeta[key];
+  const look = workTypeMeta[key];
+  return look ? withApp(look, officeAppOf(nativeFormat)) : look;
+}
+
+/*
+ * What is known only by its id (a pill in the composer, a work a reply
+ * touched) shows the app of the work it names once that work has been seen.
+ */
+const seenFormats = new Map<string, string>();
+
+export function presentArtifact(artifact: { _id?: string; blueprintKey: string; title?: string; nativeFormat?: string | null }): TypePresentation {
+  if (artifact._id && artifact.nativeFormat) seenFormats.set(artifact._id, artifact.nativeFormat);
+  return presentWork(artifact.blueprintKey as PresentedWorkType, artifact.title, artifact.nativeFormat);
+}
+
+export function presentById(id: string, key: PresentedWorkType, name?: string): TypePresentation {
+  return presentWork(key, name, seenFormats.get(id)) ?? workTypeMeta.document;
+}
+
+/** Remembers the app of works seen outside a card, for `presentById`. */
+export function rememberNativeFormat(id: string, format: string | undefined) {
+  if (format) seenFormats.set(id, format);
 }

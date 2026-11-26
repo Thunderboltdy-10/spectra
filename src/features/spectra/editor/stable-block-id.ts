@@ -22,6 +22,7 @@ const REGION_NODE_TYPES = [
   "equation",
   "pageBreak",
   "horizontalRule",
+  "visual",
 ] as const;
 
 function createBlockId() {

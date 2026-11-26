@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bridge-socket-open"
+description = "Enables the bridge_socket_open command without any pre-configured scope."
+commands.allow = ["bridge_socket_open"]
+
+[[permission]]
+identifier = "deny-bridge-socket-open"
+description = "Denies the bridge_socket_open command without any pre-configured scope."
+commands.deny = ["bridge_socket_open"]

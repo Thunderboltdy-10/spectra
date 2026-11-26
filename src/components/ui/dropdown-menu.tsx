@@ -100,6 +100,20 @@ const DropdownMenuRadioItem = React.forwardRef<
 ));
 DropdownMenuRadioItem.displayName = DropdownMenuPrimitive.RadioItem.displayName;
 
+/** A choice that is on or off by itself; its tick stands where a radio's does. */
+const DropdownMenuCheckboxItem = React.forwardRef<
+  React.ElementRef<typeof DropdownMenuPrimitive.CheckboxItem>,
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem>
+>(({ className, children, ...props }, ref) => (
+  <DropdownMenuPrimitive.CheckboxItem ref={ref} className={cn(itemBase, "pr-7", className)} {...props}>
+    {children}
+    <DropdownMenuPrimitive.ItemIndicator className="absolute right-2 flex size-3.5 items-center justify-center">
+      <Icon name="check" size={14} className="text-[var(--text-primary)]" />
+    </DropdownMenuPrimitive.ItemIndicator>
+  </DropdownMenuPrimitive.CheckboxItem>
+));
+DropdownMenuCheckboxItem.displayName = "DropdownMenuCheckboxItem";
+
 const DropdownMenuLabel = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Label>,
   React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label>
@@ -283,6 +297,12 @@ export type OverflowItem<T extends string = string> = {
   disabled?: boolean;
   /** Shown right-aligned: a count, a shortcut, or a state word. */
   hint?: string;
+  /** Ticked or not: choosing it keeps the menu open, as more than one may be. */
+  checked?: boolean;
+  /** Set apart from the items above it. */
+  divided?: boolean;
+  /** Options of its own, opened beside it. */
+  items?: readonly OverflowItem<T>[];
 };
 
 /**
@@ -338,7 +358,7 @@ export function OverflowMenu<T extends string>({
 }) {
   if (!items.length) return null;
 
-  const body = items.map((item) => {
+  const row = (item: OverflowItem<T>): React.ReactNode => {
     const ItemIcon = item.icon;
     const content = (
       <>
@@ -355,14 +375,47 @@ export function OverflowMenu<T extends string>({
         ) : null}
       </>
     );
+    const divider = item.divided ? <DropdownMenuSeparator /> : null;
+    if (item.items?.length)
+      return (
+        <React.Fragment key={item.key}>
+          {divider}
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger disabled={item.disabled}>{content}</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent layer={layer}>{item.items.map(row)}</DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </React.Fragment>
+      );
+    if (item.checked !== undefined)
+      return (
+        <React.Fragment key={item.key}>
+          {divider}
+          <DropdownMenuPrimitive.CheckboxItem
+            className={cn(itemBase, "pr-7")}
+            checked={item.checked}
+            disabled={item.disabled}
+            onSelect={(event) => {
+              event.preventDefault();
+              onSelect(item.key);
+            }}
+          >
+            {item.icon ? content : <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+            <DropdownMenuPrimitive.ItemIndicator className="absolute right-2 flex size-3.5 items-center justify-center">
+              <Icon name="check" size={14} className="text-[var(--text-primary)]" />
+            </DropdownMenuPrimitive.ItemIndicator>
+          </DropdownMenuPrimitive.CheckboxItem>
+        </React.Fragment>
+      );
     return value === undefined ? (
-      <DropdownMenuItem
-        key={item.key}
-        disabled={item.disabled}
-        onSelect={() => onSelect(item.key)}
-      >
-        {content}
-      </DropdownMenuItem>
+      <React.Fragment key={item.key}>
+        {divider}
+        <DropdownMenuItem
+          disabled={item.disabled}
+          onSelect={() => onSelect(item.key)}
+        >
+          {content}
+        </DropdownMenuItem>
+      </React.Fragment>
     ) : (
       <DropdownMenuRadioItem
         key={item.key}
@@ -372,7 +425,8 @@ export function OverflowMenu<T extends string>({
         {content}
       </DropdownMenuRadioItem>
     );
-  });
+  };
+  const body = items.map(row);
 
   return (
     <DropdownMenu modal={modal}>
@@ -424,6 +478,7 @@ export {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuDisclosure,
+  DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,

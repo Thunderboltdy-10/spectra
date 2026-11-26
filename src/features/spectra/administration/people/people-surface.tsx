@@ -291,7 +291,7 @@ export function PeopleSurface({
                     variant="ghost"
                     size="sm"
                     disabled={readOnly || busy === `invite-${invite.invitationId}`}
-                    onClick={() => void mutate(`invite-${invite.invitationId}`, "revokeInvitation", { invitationId: invite.invitationId }, "Invitation withdrawn.")}
+                    onClick={() => mutate(`invite-${invite.invitationId}`, "revokeInvitation", { invitationId: invite.invitationId }, "Invitation withdrawn.")}
                   >
                     Withdraw
                   </Button>

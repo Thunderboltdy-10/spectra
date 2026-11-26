@@ -1,10 +1,10 @@
 "use client";
 
+import { useTypeHidden } from "./hidden-types";
 import { ShelfSection } from "./shelf-fold";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
-import { cn } from "@/lib/utils";
 import { api } from "../../../../convex/_generated/api";
 import {
   classIdentity,
@@ -20,6 +20,7 @@ import { schoolTaskHref, useOpenSchoolTask } from "../school/open-school-task";
 import { startOfDay } from "../school/school-model";
 import { classWorkspaceIdentity, isClassWorkspace } from "./class-shelf";
 import { DueTask, useTaskPicking } from "./due-task";
+import { LibraryShelfSkeleton } from "./library-shelf-skeleton";
 import { PlaceRow, type WorkPicking } from "./library-note";
 import { relativeTime, workspaceInk } from "./node-identity";
 import { groupByWhen } from "./shelf-model";
@@ -27,7 +28,7 @@ import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
 import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
 import { applyOrder, useDragReorder } from "@/components/ui/use-drag-reorder";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { useTreeQuickView, useWorkspaceTallies, type TreeNode } from "./tree-client";
+import { isPlaceNode, useTreeQuickView, useWorkspaceTallies, type TreeNode } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
 
 /*
@@ -73,51 +74,18 @@ function places(nodes: readonly TreeNode[], book: ClassBook) {
   return [...subjects, ...others];
 }
 
-const bar = "block animate-pulse rounded-full bg-[var(--bg-tertiary)]";
 
 /** What a workspace holds, as people count it; the threads in it aren't its artifacts. */
 function tallyLine(tally: { artifacts: number; tasks?: number; threads: number } | undefined, childCount?: number) {
   if (!tally) return childCount === 0 ? "Empty" : "\u00a0";
-  const tasks = tally.tasks ?? 0;
+  // A class's deadlines are not what it holds: they only speak for a place with nothing else in it.
+  const tasks = tally.artifacts || tally.threads ? 0 : (tally.tasks ?? 0);
   if (!tally.artifacts && !tally.threads && !tasks) return childCount ? "Folders only" : "Empty";
   return [
     tally.artifacts ? `${tally.artifacts} artifact${tally.artifacts === 1 ? "" : "s"}` : null,
     tasks ? `${tasks} task${tasks === 1 ? "" : "s"}` : null,
     tally.threads ? `${tally.threads} thread${tally.threads === 1 ? "" : "s"}` : null,
   ].filter(Boolean).join(", ");
-}
-
-/**
- * The shelf on its way, in the shelf's own grid: notes where the notes will
- * be and places down the side, so each ghost's lines flow into the card that
- * takes its place.
- */
-export function LibraryShelfSkeleton() {
-  return (
-    <div className="library-shelf" role="status" aria-label="Opening the Library">
-      <div className="min-w-0">
-        <span data-life-ghost-bar className={cn(bar, "mb-[18px] h-4 w-20")} />
-        <ul className="library-notes">
-          {[78, 64, 70, 58].map((width, index) => (
-            <li key={index} data-life-ghost className="library-note-ghost">
-              <span data-life-ghost-bar className={cn(bar, "h-4")} style={{ width: `${width - 24}%` }} />
-              <span data-life-ghost-bar className={cn(bar, "mt-3 h-2.5")} style={{ width: "94%" }} />
-              <span data-life-ghost-bar className={cn(bar, "h-2.5")} style={{ width: `${width + 12}%` }} />
-              <span data-life-ghost-bar className={cn(bar, "h-2.5")} style={{ width: `${width - 10}%` }} />
-            </li>
-          ))}
-        </ul>
-      </div>
-      <aside className="library-shelf-side">
-        <span data-life-ghost-bar className={cn(bar, "mb-[16px] h-3.5 w-28")} />
-        <div data-life-ghost className="school-tiles school-tiles--narrow">
-          {Array.from({ length: 6 }, (_, index) => (
-            <span key={index} data-life-ghost-bar className="block h-10 animate-pulse rounded-l-chip rounded-r-[var(--radius-lg)] bg-[var(--bg-secondary)]" />
-          ))}
-        </div>
-      </aside>
-    </div>
-  );
 }
 
 export function LibraryShelf({
@@ -145,6 +113,7 @@ export function LibraryShelf({
   const recent = useTreeQuickView("recent", ["work"]);
   const mark = useLoadOnApproach(recent.status, recent.loadMore);
   const comingUp = useComingUp(now);
+  const tasksHidden = useTypeHidden("planner_task");
   const taskPicking = useTaskPicking(picking);
   const [allWorkspaces, setAllWorkspaces] = useState(false);
   const [allLoose, setAllLoose] = useState(false);
@@ -170,10 +139,8 @@ export function LibraryShelf({
     !picking,
   );
   const loose = [
-    ...nodes.filter((node) => node.kind === "folder"),
-    ...nodes.filter(
-      (node) => node.kind !== "folder" && node.kind !== "workspace",
-    ),
+    ...nodes.filter((node) => node.kind !== "workspace" && isPlaceNode(node)),
+    ...nodes.filter((node) => !isPlaceNode(node)),
   ];
   const shownLoose = allLoose ? loose : loose.slice(0, LOOSE_SHOWN);
   // ManageBac's tasks are touched by every sync, not by the student; they live on each class's page.
@@ -247,7 +214,7 @@ export function LibraryShelf({
           </ShelfSection>
         ) : null}
 
-        {comingUp.length ? (
+        {comingUp.length && !tasksHidden ? (
           <ShelfSection foldKey="library:coming-up" id="shelf-coming-up" title="Coming up">
             <ol className="class-due">
               {comingUp.map((task) => {
@@ -281,7 +248,7 @@ export function LibraryShelf({
                 <li
                   key={node.nodeId}
                   data-shelf-drag={node.nodeId}
-                  data-shelf-place={node.kind === "folder" ? node.nodeId : undefined}
+                  data-shelf-place={isPlaceNode(node) ? (node.target?.nodeId ?? node.nodeId) : undefined}
                   onPointerDown={(event) => beginDrag(event, node.nodeId, false, true)}
                 >
                   <PlaceRow node={node} onOpen={onOpen} onMenu={onMenu} picking={picking} />

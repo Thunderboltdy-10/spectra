@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronUp, Loader2, Check, ChevronDown, ChevronRight } from "@/components/icons/glyph-icons";
+import { ChevronUp, Loader2, Check, ChevronDown } from "@/components/icons/glyph-icons";
 import { useMemo, useRef, useState } from "react";
 import { SelectField } from "@/components/ui/select";
 import { embedCapabilityEnabled } from "../capabilities";
@@ -13,6 +13,7 @@ import {
   type SpectraQuizPracticeQuestion,
 } from "../data/api";
 import { plainTextFromStored } from "../rich-content";
+import { Stepper } from "./artifact-embed-stepper";
 import { SpectraStoredText } from "./spectra-rich-content";
 
 function record(value: unknown): Record<string, unknown> {
@@ -67,12 +68,23 @@ function practiceQuestion(question: Record<string, unknown>, index: number): Spe
 }
 
 /*
- * An embedded quiz is its questions, one at a time, answered where they sit.
+ * An embedded quiz is its questions (one at a time, or the ones chosen for this
+ * place one after another), answered where they sit.
  * Answers are a private practice attempt (never in the quiz itself) that the full
  * quiz carries on from, and they are checked at the end. Your own quiz can be
  * practised before it's published; someone else's draft can only be read.
  */
-export function ArtifactEmbedQuiz({ embed }: { embed: SpectraArtifactEmbed }) {
+export function ArtifactEmbedQuiz({
+  embed,
+  shown,
+  step = true,
+}: {
+  embed: SpectraArtifactEmbed;
+  /** The questions this embed shows, in their order; every one when not said. */
+  shown?: readonly string[];
+  /** One at a time with a stepper, or one after another. */
+  step?: boolean;
+}) {
   const interaction = embed.effectiveInteraction ?? embed.interaction;
   const published = embeddedQuizIsPublished(embed);
   const canPractice = (published || Boolean(embed.canEditSource)) && embedCapabilityEnabled("quiz", interaction, "attempt.answer");
@@ -84,17 +96,23 @@ export function ArtifactEmbedQuiz({ embed }: { embed: SpectraArtifactEmbed }) {
   const [error, setError] = useState<string | null>(null);
   // Two quick answers share one attempt, however long the first takes to start.
   const starting = useRef<Promise<SpectraQuizPracticeAttempt> | null>(null);
-  const questions = attempt?.questions ?? previews;
+  const asked = attempt?.questions ?? previews;
+  const chosen = shown?.length ? asked.filter((question) => shown.includes(question.id)) : asked;
+  const questions = chosen.length ? chosen : asked;
 
   if (!questions.length) return <p className="work-embed-empty">No questions yet</p>;
 
-  if (attempt?.status === "submitted")
+  if (attempt?.status === "submitted") {
+    // Only the questions shown here count here; the rest were never asked.
+    const results = attempt.results?.filter((result) => questions.some((question) => question.id === result.questionId));
+    const score = results?.length ? results.reduce((sum, result) => sum + result.awardedPoints, 0) : (attempt.score ?? 0);
+    const most = results?.length ? results.reduce((sum, result) => sum + result.maxPoints, 0) : (attempt.maxScore ?? 0);
     return (
       <div className="work-embed-stage work-embed-quiz-result">
         <strong>
-          {attempt.score ?? 0} of {attempt.maxScore ?? 0}
+          {score} of {most}
         </strong>
-        <span>{typeof attempt.percentage === "number" ? `${Math.round(attempt.percentage)}% right` : "Checked"}</span>
+        <span>{most > 0 ? `${Math.round((score / most) * 100)}% right` : "Checked"}</span>
         <button
           type="button"
           className="work-embed-quiz-check"
@@ -109,6 +127,7 @@ export function ArtifactEmbedQuiz({ embed }: { embed: SpectraArtifactEmbed }) {
         </button>
       </div>
     );
+  }
 
   async function practiceAttempt() {
     if (attempt) return attempt;
@@ -162,40 +181,34 @@ export function ArtifactEmbedQuiz({ embed }: { embed: SpectraArtifactEmbed }) {
   }
 
   const at = Math.min(index, questions.length - 1);
-  const question = questions[at]!;
   const last = at === questions.length - 1;
+  const card = (question: SpectraQuizPracticeQuestion) => (
+    <div key={question.id} className="work-embed-question">
+      <span className="work-embed-turn">
+        <Stored value={question.prompt} fallback="Empty question" className="work-embed-question-prompt" />
+        <QuestionResponse
+          question={question}
+          response={responses[question.id]}
+          disabled={busy === "submit"}
+          onChange={(value) => setResponses((current) => ({ ...current, [question.id]: value }))}
+          onCommit={(value) => void answer(question.id, value)}
+        />
+      </span>
+    </div>
+  );
+  const checkable = canPractice && (!step || last || Object.keys(responses).length > 0);
   return (
     <div className="work-embed-stage">
-      <div className="work-embed-question">
-        <span key={question.id} className="work-embed-turn">
-          <Stored value={question.prompt} fallback="Empty question" className="work-embed-question-prompt" />
-          <QuestionResponse
-            question={question}
-            response={responses[question.id]}
-            disabled={busy === "submit"}
-            onChange={(value) => setResponses((current) => ({ ...current, [question.id]: value }))}
-            onCommit={(value) => void answer(question.id, value)}
-          />
-        </span>
-        {error ? <p className="work-embed-quiz-error">{error}</p> : null}
-      </div>
-      <div className="work-embed-stepper">
-        <button type="button" onClick={() => setIndex(Math.max(0, at - 1))} disabled={at === 0} aria-label="Previous question">
-          <ChevronLeft className="size-4" />
-        </button>
-        <span aria-live="polite">
-          Question {at + 1} of {questions.length}
-        </span>
-        <button type="button" onClick={() => setIndex(Math.min(questions.length - 1, at + 1))} disabled={last} aria-label="Next question">
-          <ChevronRight className="size-4" />
-        </button>
-        {canPractice && (last || Object.keys(responses).length > 0) ? (
+      {step ? card(questions[at]!) : questions.map(card)}
+      {error ? <p className="work-embed-quiz-error">{error}</p> : null}
+      <Stepper index={at} count={step ? questions.length : 1} noun="question" onStep={setIndex}>
+        {checkable ? (
           <button type="button" className="work-embed-quiz-check" onClick={() => void check()} disabled={busy !== null}>
             {busy === "submit" ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : null}
-            Check answers
+            {questions.length === 1 ? "Check answer" : "Check answers"}
           </button>
         ) : null}
-      </div>
+      </Stepper>
     </div>
   );
 }

@@ -69,11 +69,11 @@ describe("the status control's states", () => {
     expect(saved.actions.map((action) => action.kind)).toEqual(["open-in-office", "show-in-folder", "history"]);
   });
 
-  it("says Saving while a save runs, and the glyph keeps filling", () => {
+  it("says which way a sync goes while a save runs, and the glyph keeps filling", () => {
     const saving = status({ dirty: true });
     expect(saving.state).toBe("saving");
     expect(saving.glyph).toBe("saving");
-    expect(saving.words).toBe("Saving");
+    expect(saving.words).toBe("Syncing to Spectra");
     expect(saving.running).toBe(true);
   });
 
@@ -89,8 +89,12 @@ describe("the status control's states", () => {
     const syncing = status({ replicas: [{ kind: "cloud", state: "current" }, LOCAL], nativeActivity: true, nativeBridgeAvailable: true });
     expect(syncing.state).toBe("syncing");
     expect(syncing.glyph).toBe("syncing");
-    expect(syncing.words).toBe("Updating file");
+    expect(syncing.words).toBe("Syncing to your computer");
     expect(syncing.running).toBe(true);
+    const replicas = [{ kind: "cloud" as const, state: "current" as const }, LOCAL];
+    expect(status({ replicas, nativeActivity: true, nativeBridgeAvailable: true }, { officeApplication: "Word" }).words).toBe("Syncing to Word");
+    expect(status({ replicas }, { officeApplication: "Word", incoming: "file" }).words).toBe("Syncing from Word");
+    expect(status({}, { incoming: "spectra" }).words).toBe("Syncing from Spectra");
   });
 
   it("waits for Office in the needs-you hue, and says where the file is open", () => {
@@ -103,6 +107,22 @@ describe("the status control's states", () => {
     expect(waiting.hue).toBe("var(--warning)");
     expect(waiting.words).toBe("Open in Word");
     expect(waiting.facts).toContainEqual({ label: "In use", value: "Open in Word on this computer" });
+  });
+
+  it("never says the file has what it doesn't", () => {
+    const behind = status({ replicas: [{ kind: "cloud", state: "current" }, { ...LOCAL, state: "behind" }] }, { officeApplication: "Word" });
+    expect(behind.state).toBe("fileBehind");
+    expect(behind.words).toBe("Not in Word yet");
+    expect(behind.sentence).toContain("Essay.docx");
+    expect(behind.actions[0]).toEqual({ kind: "retry", label: "Update the Word file" });
+  });
+
+  it("says it is retrying a write that failed, with a way to try now", () => {
+    const failed = status({ replicas: [{ kind: "cloud", state: "current" }, LOCAL] }, { officeApplication: "Word", fileProblem: { message: "It didn't work.", retrying: true } });
+    expect(failed.state).toBe("problem");
+    expect(failed.words).toBe("Retrying");
+    expect(failed.running).toBe(true);
+    expect(failed.actions[0]?.kind).toBe("retry");
   });
 
   it("is Read only for someone who can only look", () => {
@@ -143,7 +163,7 @@ describe("the status control's states", () => {
   it("says it is retrying when Spectra will try again by itself", () => {
     const retrying = status({ replicas: [{ kind: "cloud", state: "pending", retryAt: NOW + 5_000, errorCode: "network" }] });
     expect(retrying.state).toBe("problem");
-    expect(retrying.words).toBe("Couldn't save. Retrying");
+    expect(retrying.words).toBe("Retrying");
     expect(retrying.running).toBe(true);
   });
 

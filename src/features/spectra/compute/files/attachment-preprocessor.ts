@@ -8,6 +8,8 @@ export type AttachmentInput = {
   size?: number;
   handling?: "pdf" | "text" | "docx" | "xlsx" | "pptx" | "image";
   data?: string;
+  /** A page of a PDF as a picture: the id of that PDF. */
+  pageOf?: string;
 };
 
 import { loadPdfjs } from "@/lib/pdfjs";
@@ -20,6 +22,8 @@ import {
 
 export type PreparedAttachment = {
   id?: string;
+  /** A page of a PDF as a picture: the id of that PDF. */
+  pageOf?: string;
   name: string;
   mimeType: string;
   size: number;
@@ -168,6 +172,8 @@ async function extractPptxText(buffer: Uint8Array, characterLimit: number) {
   return sections.join("\n\n").slice(0, characterLimit);
 }
 
+/** Files of one message, with the page pictures of its PDFs. */
+const MAX_FILES = 24;
 /** All attachments of one request share this much extracted text. */
 const EXTRACTED_TEXT_BUDGET = 80_000;
 const count = (value: number) => value.toLocaleString("en-US");
@@ -213,7 +219,7 @@ function truncationWarning(entry: Extraction, retained: number) {
 export async function prepareAttachments(
   input: AttachmentInput[] | undefined,
 ): Promise<PreparedAttachment[]> {
-  const rows = Array.isArray(input) ? input.slice(0, 4) : [];
+  const rows = Array.isArray(input) ? input.slice(0, MAX_FILES) : [];
   const extractions: Extraction[] = [];
   for (const row of rows) {
     const name =
@@ -234,7 +240,7 @@ export async function prepareAttachments(
       )
         throw new Error(`Invalid image attachment: ${name}`);
       extractions.push({
-        attachment: { name, mimeType, size, handling: "image", data: row.data },
+        attachment: { name, mimeType, size, handling: "image", data: row.data, ...(typeof row.pageOf === "string" ? { pageOf: row.pageOf.slice(0, 200) } : {}) },
         stoppedEarly: false,
       });
       continue;
@@ -358,6 +364,11 @@ export async function prepareAttachments(
   });
 }
 
+const HANDLINGS = new Set(["pdf", "text", "docx", "xlsx", "pptx", "image"]);
+
+/** A file of a message that could not be read, and why. */
+export type UnreadFile = { name: string; size: number; handling: PreparedAttachment["handling"]; reason: string };
+
 /**
  * The files of one message, with any that cannot be read set aside rather than
  * failing the message: the words still go, the thread still stands, and the
@@ -365,20 +376,24 @@ export async function prepareAttachments(
  */
 export async function prepareAttachmentsKeepingFailures(
   input: AttachmentInput[] | undefined,
-): Promise<{ prepared: PreparedAttachment[]; kept: AttachmentInput[]; failed: Array<{ name: string; reason: string }> }> {
-  const rows = Array.isArray(input) ? input.slice(0, 4) : [];
+): Promise<{ prepared: PreparedAttachment[]; kept: AttachmentInput[]; failed: UnreadFile[] }> {
+  const rows = Array.isArray(input) ? input.slice(0, MAX_FILES) : [];
   try {
     return { prepared: await prepareAttachments(rows), kept: rows, failed: [] };
   } catch {
     const kept: AttachmentInput[] = [];
-    const failed: Array<{ name: string; reason: string }> = [];
+    const failed: UnreadFile[] = [];
     for (const row of rows) {
       try {
         await prepareAttachments([row]);
         kept.push(row);
       } catch (error) {
+        // A page picture is an extra: its PDF still goes without it.
+        if (row.pageOf) continue;
         failed.push({
           name: typeof row.name === "string" ? row.name.slice(0, 180) : "attachment",
+          size: Number.isFinite(row.size) ? (row.size as number) : 0,
+          handling: row.handling && HANDLINGS.has(row.handling) ? row.handling : "text",
           reason: error instanceof Error ? error.message.slice(0, 200) : "It could not be read.",
         });
       }

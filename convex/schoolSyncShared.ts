@@ -175,7 +175,7 @@ export async function scheduleManageBacDispatch(ctx: MutationCtx, integrationId:
 export async function settleStudentSyncState(
   ctx: MutationCtx,
   run: Doc<"externalSyncRuns">,
-  status: "running" | "completed" | "partial" | "awaiting_review",
+  status: "running" | "completed" | "partial",
   now: number,
 ) {
   if (!run.accountId || !run.syncKind) return;
@@ -192,8 +192,8 @@ export async function settleStudentSyncState(
     ...(status === "completed" ? { lastSuccessAt: now } : {}),
     dueAt,
     dueTrigger: dueAt === undefined ? undefined : "schedule",
-    errorCode: status === "partial" ? "INTEGRATION_SYNC_PARTIAL" : status === "awaiting_review" ? "INTEGRATION_REVIEW_REQUIRED" : undefined,
-    errorSummary: status === "partial" ? "Some data could not be synced." : status === "awaiting_review" ? "Some changes need review." : undefined,
+    errorCode: status === "partial" ? "INTEGRATION_SYNC_PARTIAL" : undefined,
+    errorSummary: status === "partial" ? "Some data could not be synced." : undefined,
   });
 }
 

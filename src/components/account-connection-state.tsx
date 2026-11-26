@@ -1,7 +1,10 @@
 "use client";
 
 import { ClerkFailed, ClerkLoaded, ClerkLoading } from "@clerk/nextjs";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { reducedMotion } from "@/components/spectra-prism-optic";
+import { spectraDesktop } from "@/features/spectra/desktop/desktop";
+import { OPENING_ROOM, startOpening } from "@/features/spectra/life/opening";
 
 /** Quiet first, so a normal sign-in restore never flashes a message. */
 export const ACCOUNT_CONNECTION_NOTICE_MS = 1_500;
@@ -19,6 +22,25 @@ function useElapsedPhase() {
     };
   }, []);
   return phase;
+}
+
+/**
+ * The prism turning while Spectra opens: the same one, in the same place and at
+ * the same moment of its turn, as on the desktop app's start page. In a browser
+ * it waits a little first, so a normal sign-in restore never flashes it.
+ */
+function OpeningPrism() {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    if (spectraDesktop()) canvas.dataset.now = "";
+    return startOpening(canvas, {
+      dark: () => document.documentElement.classList.contains("dark"),
+      still: reducedMotion,
+    });
+  }, []);
+  return <canvas ref={ref} className="opening-prism" style={OPENING_ROOM} aria-hidden />;
 }
 
 function Unavailable({ message }: { message: string }) {
@@ -48,9 +70,10 @@ export function AccountConnectionState() {
   const phase = useElapsedPhase();
   return (
     <div
-      className="grid min-h-dvh place-items-center bg-[var(--bg-primary)] p-6"
+      className="opening-page"
       aria-busy="true"
     >
+      {phase === "stalled" ? null : <OpeningPrism />}
       <ClerkFailed>
         <Unavailable message={SIGN_IN_UNAVAILABLE} />
       </ClerkFailed>
@@ -58,7 +81,7 @@ export function AccountConnectionState() {
         {phase === "stalled" ? (
           <Unavailable message={SIGN_IN_UNAVAILABLE} />
         ) : phase === "waiting" ? (
-          <p className="text-sm text-[var(--text-secondary)]" role="status">Connecting to your account…</p>
+          <p className="opening-note" role="status">Connecting to your account…</p>
         ) : null}
       </ClerkLoading>
       <AccountRecordWait phase={phase} />
@@ -73,7 +96,7 @@ function AccountRecordWait({ phase }: { phase: "quiet" | "waiting" | "stalled" }
       {phase === "stalled" ? (
         <Unavailable message="Spectra can't load your account right now. Check your connection, then try again." />
       ) : phase === "waiting" ? (
-        <p className="text-sm text-[var(--text-secondary)]" role="status">Opening your workspace…</p>
+        <p className="opening-note" role="status">Opening your workspace…</p>
       ) : null}
     </ClerkLoaded>
   );

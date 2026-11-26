@@ -1,5 +1,7 @@
 "use client";
 
+import { EditorSkeleton } from "../components/editor-skeleton";
+import { StudioExit } from "../components/studio-exit";
 import Link from "next/link";
 import { bridgeUnavailableReason, useBridgeAvailability } from "./availability";
 import { useDeviceState } from "./device-works";
@@ -27,9 +29,9 @@ export function useDeviceWorkAwayNote(artifact: Placed | undefined) {
 
 export function DeviceWorkAway({ title, reason, noBackup }: { title: string; reason: string | "checking"; noBackup?: boolean }) {
   if (reason === "checking")
-    return <div className="flex h-full min-h-[240px] items-center justify-center text-[var(--text-tertiary)]">Opening {title}…</div>;
+    return <EditorSkeleton type="work" note={`Reading ${title} from this computer`} />;
   return (
-    <div className="flex h-full min-h-[240px] flex-col items-center justify-center gap-3 px-6 text-center">
+    <div className="relative flex h-full min-h-[240px] flex-col items-center justify-center gap-3 px-6 text-center">
       <p className="text-[length:var(--text-title)] font-medium text-[var(--text-primary)]">{title} is on your computer</p>
       <p className="max-w-[44ch] text-[var(--text-secondary)]">{reason}</p>
       {noBackup ? (
@@ -43,6 +45,7 @@ export function DeviceWorkAway({ title, reason, noBackup }: { title: string; rea
       >
         Go to Devices
       </Link>
+      <StudioExit />
     </div>
   );
 }

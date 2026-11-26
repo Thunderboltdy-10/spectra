@@ -1,5 +1,9 @@
 "use client";
 
+import { CODE_LIBRARIES, librariesUsed } from "../code/libraries";
+import { SheetRangeInput } from "./sheet-range-input";
+import { draftPage, useWorkVisualDraft } from "../widgets/visual-drafts";
+import { LiveVisualDraft } from "./live-visual-draft";
 import { useLatest, useStudioContextItems } from "./studio-context-menu";
 import CodeMirror from "@uiw/react-codemirror";
 import { indentWithTab } from "@codemirror/commands";
@@ -94,6 +98,8 @@ import {
   type PythonRuntimeEvent,
 } from "../code/python-runtime";
 import { pythonChartToHtml } from "../code/python-chart";
+import { codeAtPage, codePageLinked, codePages } from "../../../../shared/embed-sections";
+import { Stepper } from "./artifact-embed-stepper";
 import { loadCodeRuntimeAssets } from "../code/runtime-assets-client";
 import {
   abortArtifactImportUpload,
@@ -118,6 +124,7 @@ import {
   type SpectraSandboxAsset,
   type SpectraSandboxFrameMessage,
   isBenignRuntimeError,
+  linkFollowed,
 } from "../embed/sandbox-protocol";
 import {
   SandboxedArtifactRuntime,
@@ -194,32 +201,6 @@ const MODE_ID_BY_SURFACE: Record<CodeSurface, string> = {
 };
 
 const MAX_CONSOLE_ENTRIES = 180;
-const CURATED_CODE_DEPENDENCIES = [
-  {
-    key: "recharts",
-    label: "Recharts",
-    version: "2.15.4",
-    detail: "Accessible React charts",
-  },
-  {
-    key: "d3",
-    label: "D3",
-    version: "7.9.0",
-    detail: "Custom data visualisation",
-  },
-  {
-    key: "lucide-react",
-    label: "Lucide",
-    version: "0.563.0",
-    detail: "Consistent interface icons",
-  },
-  {
-    key: "date-fns",
-    label: "date-fns",
-    version: "4.1.0",
-    detail: "Date and time utilities",
-  },
-] as const;
 
 function uid(prefix: string) {
   return `${prefix}-${crypto.randomUUID()}`;
@@ -511,7 +492,7 @@ export function CodeStudio({
   const fileRailOpen =
     contract.surface === "full" &&
     (fileRailPreference === "auto"
-      ? contract.density !== "tight"
+      ? contract.density !== "tight" && workbook.files.length > 1
       : fileRailPreference === "open");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newFileOpen, setNewFileOpen] = useState(false);
@@ -520,6 +501,12 @@ export function CodeStudio({
   const [renameDraft, setRenameDraft] = useState("");
   const [deleteFileId, setDeleteFileId] = useState<string | null>(null);
   const [panel, setPanel] = useState<TrayPanel | null>(null);
+  // The tray opens by itself only for a run the person asked for; a run the
+  // studio starts shows what went wrong as a line over the preview.
+  const runAskedRef = useRef(false);
+  const showProblems = useCallback(() => {
+    if (runAskedRef.current) setPanel("problems");
+  }, []);
   const [runState, setRunState] = useState<RunState>("idle");
   const [runMessage, setRunMessage] = useState("");
   const [previewFiles, setPreviewFiles] = useState<CodeFile[] | null>(null);
@@ -1169,7 +1156,6 @@ export function CodeStudio({
       if (runtime === "python" || runtime === "none") {
         draft.networkPolicy = { mode: "none" };
       }
-      if (runtime !== "react") draft.dependencies = {};
       draft.entryFileId = preferredEntry(draft.files, runtime).id;
       draft.preview = {
         ...draft.preview,
@@ -1246,7 +1232,7 @@ export function CodeStudio({
           ...current,
           { id: uid("problem"), severity: "error", message: event.message },
         ]);
-        setPanel("problems");
+        showProblems();
         pythonRunRef.current = null;
       } else if (event.type === "error") {
         setRunState("error");
@@ -1261,12 +1247,18 @@ export function CodeStudio({
             file: activeFile.path,
           },
         ]);
-        setPanel("problems");
+        showProblems();
         pythonRunRef.current = null;
       }
     },
-    [activeFile.path, appendConsole],
+    [activeFile.path, appendConsole, showProblems],
   );
+
+  // The page of the project the preview runs: the one picked, else where it starts.
+  const pages = useMemo(() => codePages(workbook), [workbook]);
+  const [chosenPage, setChosenPage] = useState<string>();
+  const pageAt = Math.max(0, pages.findIndex((page) => page.id === chosenPage));
+  const pageId = pages[pageAt]?.id;
 
   const run = useCallback(
     async (includeTests = false) => {
@@ -1285,6 +1277,7 @@ export function CodeStudio({
         );
         return;
       }
+      const runnable = codeAtPage(workbook, pageId);
       const sequence = runSequenceRef.current + 1;
       runSequenceRef.current = sequence;
       pythonRunRef.current?.cancel();
@@ -1316,8 +1309,8 @@ export function CodeStudio({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               runtime: "browser",
-              entryFileId: workbook.entryFileId,
-              files: workbook.files,
+              entryFileId: runnable.entryFileId,
+              files: runnable.files,
             }),
           });
           const payload = (await response.json().catch(() => null)) as {
@@ -1361,7 +1354,7 @@ export function CodeStudio({
             ]);
             setRunState("error");
             setRunMessage(issues[0]!.message);
-            setPanel("problems");
+            showProblems();
             return;
           }
           setPreviewTests(includeTests ? enabledTests : []);
@@ -1384,7 +1377,7 @@ export function CodeStudio({
           ]);
           setRunState("error");
           setRunMessage(message);
-          setPanel("problems");
+          showProblems();
         }
         return;
       }
@@ -1421,9 +1414,8 @@ export function CodeStudio({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             runtime: "react",
-            entryFileId: workbook.entryFileId,
-            files: workbook.files,
-            dependencies: workbook.dependencies ?? {},
+            entryFileId: runnable.entryFileId,
+            files: runnable.files,
           }),
         });
         const payload = (await response.json()) as {
@@ -1474,7 +1466,7 @@ export function CodeStudio({
           ]);
           setRunState("error");
           setRunMessage(issues[0]?.message ?? "The React build failed.");
-          setPanel("problems");
+          showProblems();
           return;
         }
         const warningRows = (payload.warnings ?? []).map((issue) => ({
@@ -1530,7 +1522,7 @@ export function CodeStudio({
         ]);
         setRunState("error");
         setRunMessage(message);
-        setPanel("problems");
+        showProblems();
       }
     },
     [
@@ -1540,9 +1532,21 @@ export function CodeStudio({
       runtimeParameters,
       runtimeResources,
       runtimeAssets,
+      pageId,
+      showProblems,
       workbook,
     ],
   );
+
+  // Picking another page runs it, whether or not the preview runs by itself.
+  const ranPage = useRef(pageId);
+  useEffect(() => {
+    const picked = ranPage.current;
+    ranPage.current = pageId;
+    if (!canExecute || !pageId || picked === pageId) return;
+    void run();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of page
+  }, [pageId]);
 
   useEffect(() => {
     if (
@@ -1552,9 +1556,17 @@ export function CodeStudio({
       workbook.runtime === "none"
     )
       return;
-    const timer = window.setTimeout(() => void run(), 850);
+    const timer = window.setTimeout(() => {
+      runAskedRef.current = false;
+      void run();
+    }, 850);
     return () => window.clearTimeout(timer);
   }, [canExecute, run, workbook.preview?.autoRun, workbook.runtime]);
+
+  const askRun = () => {
+    runAskedRef.current = true;
+    void run();
+  };
 
   async function handleSandboxEvent(event: SpectraSandboxFrameMessage) {
     if (event.type === "spectra:console") {
@@ -1579,8 +1591,9 @@ export function CodeStudio({
         (file) => file.language === "javascript",
       );
       const attributed =
-        event.code === "runtime_error" && event.line && scripts.length === 1
-          ? scripts[0]
+        event.code === "runtime_error" && event.line
+          ? (workbook.files.find((file) => file.path === event.file && file.language === "javascript") ??
+            (scripts.length === 1 ? scripts[0] : null))
           : null;
       setProblems((current) => [
         ...current,
@@ -1602,8 +1615,12 @@ export function CodeStudio({
         ...current,
         { id: uid("problem"), severity: "error", message: event.message },
       ]);
-    } else if (event.type === "spectra:interaction")
-      appendConsole("info", `Interaction · ${event.name}`);
+    } else if (event.type === "spectra:interaction") {
+      const href = linkFollowed(event);
+      const linked = href === undefined ? undefined : codePageLinked(workbook, pageId, href);
+      if (linked) setChosenPage(linked);
+      else appendConsole("info", href === undefined ? `Interaction: ${event.name}` : `Link to ${href} (only the project's own pages open here)`);
+    }
     else if (event.type === "spectra:a11y") {
       setA11y(event);
       setProblems((current) => [
@@ -1704,9 +1721,7 @@ export function CodeStudio({
       setRunMessage(
         message ?? "The preview stopped safely. Source remains unchanged.",
       );
-      // A failure the reader cannot see is a failure the reader cannot fix, so
-      // the panel that holds the detail opens itself.
-      setPanel("problems");
+      showProblems();
     }
   }
 
@@ -2224,8 +2239,9 @@ export function CodeStudio({
   const running =
     runState === "building" || runState === "loading" || runState === "running";
 
+  const draft = useWorkVisualDraft(artifactId);
   const preview = (
-    <div className="code-preview-surface relative flex min-h-0 flex-1 flex-col">
+    <div className="code-preview-surface relative flex min-h-0 min-w-0 flex-1 flex-col">
       {/* A failed run is the one status worth a line: it is the way into the
           detail, so the Visualisation view never reports a failure it gives
           no route to read. */}
@@ -2259,7 +2275,7 @@ export function CodeStudio({
           ) : (
             <button
               type="button"
-              onClick={() => void run()}
+              onClick={askRun}
               className="code-icon-action"
               aria-label="Run preview again"
               title="Run preview again"
@@ -2279,8 +2295,11 @@ export function CodeStudio({
           <Maximize2 className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="relative min-h-[360px] flex-1 overflow-auto sm:min-h-[520px]">
-        {previewFiles ? (
+      <div className="code-preview-body">
+        {draft && draftPage(draft.files) !== null ? (
+          // Spectra is writing this: what it has so far, as it writes it.
+          <LiveVisualDraft draft={draft} caption={false} fill />
+        ) : previewFiles ? (
           <SandboxedArtifactRuntime
             key={previewNonce}
             title={
@@ -2318,23 +2337,23 @@ export function CodeStudio({
             }
             compact={false}
             toolbar={false}
-            viewportHeight={workbook.preview?.height}
-            className="min-h-full border-0 shadow-none"
+            fill
+            className="h-full rounded-none border-0 shadow-none"
             onEvent={handleSandboxEvent}
             onStatusChange={handleRuntimeStatus}
           />
         ) : runState === "building" ||
           runState === "loading" ||
           runState === "running" ? (
-          <div className="grid min-h-0 flex-1 place-items-center">
+          <div className="grid h-full place-items-center">
             <Loader2 className="h-4 w-4 animate-spin text-[var(--text-tertiary)] motion-reduce:animate-none" />
           </div>
         ) : (
-          <div className="grid min-h-0 flex-1 place-items-center">
+          <div className="grid h-full place-items-center">
             <button
               type="button"
               className="inline-flex h-9 items-center gap-2 rounded-control bg-[var(--text-primary)] px-3 text-caption font-medium text-[var(--bg-primary)] disabled:opacity-45"
-              onClick={() => void run()}
+              onClick={askRun}
               disabled={!canExecute || workbook.runtime === "none"}
             >
               <Play className="h-3.5 w-3.5" />
@@ -2343,6 +2362,17 @@ export function CodeStudio({
           </div>
         )}
       </div>
+      {pages.length > 1 ? (
+        <div className="code-preview-pages">
+          <Stepper
+            index={pageAt}
+            count={pages.length}
+            noun="page"
+            name={pages[pageAt]!.name}
+            onStep={(next) => setChosenPage(pages[next]?.id)}
+          />
+        </div>
+      ) : null}
       {a11yIssues ? (
         <p className="code-preview-note">
           <AlertTriangle className="h-3 w-3" />
@@ -2742,7 +2772,7 @@ export function CodeStudio({
           icon: running ? CircleStop : Play,
           requires: "execute",
           disabled: !running && workbook.runtime === "none",
-          onSelect: () => (running ? stopRun() : void run()),
+          onSelect: () => (running ? stopRun() : askRun()),
         }}
       />
       <input
@@ -2846,13 +2876,7 @@ export function CodeStudio({
           />
         ) : null}
         {surface === "preview" ? (
-          <div
-            className={`flex min-h-0 flex-1 flex-col p-3 ${
-              isFullscreen ? "min-h-[650px]" : ""
-            }`}
-          >
-            {preview}
-          </div>
+          <div className="flex min-h-0 min-w-0 flex-1">{preview}</div>
         ) : null}
         {surface === "code" || surface === "split" ? (
           <>
@@ -3068,7 +3092,7 @@ export function CodeStudio({
                   <X className="h-4 w-4" />
                 </button>
               </header>
-              <div className="min-h-0 flex-1 overflow-auto p-4">{preview}</div>
+              <div className="flex min-h-0 flex-1 p-4">{preview}</div>
             </div>,
             document.body,
           )
@@ -3479,6 +3503,7 @@ function CodeSettings({
   onChange: (recipe: (draft: CodeContent) => void) => void;
   onClose: () => void;
 }) {
+  const librariesInUse = useMemo(() => librariesUsed(content.files), [content.files]);
   const [settingsSection, setSettingsSection] = useState<
     "experience" | "access" | "connections" | "quality"
   >("experience");
@@ -3843,41 +3868,6 @@ function CodeSettings({
               }
             />
           </label>
-          <label className="code-field-label">
-            Preview height
-            <input
-              type="range"
-              min={360}
-              max={1000}
-              step={20}
-              value={content.preview?.height ?? 600}
-              disabled={readOnly}
-              onChange={(event) =>
-                onChange((draft) => {
-                  draft.preview = {
-                    ...draft.preview,
-                    height: Number(event.target.value),
-                  };
-                })
-              }
-            />
-            {content.preview?.height ? (
-              <button
-                type="button"
-                disabled={readOnly}
-                title="Let the preview grow to what the artifact draws"
-                onClick={() =>
-                  onChange((draft) => {
-                    draft.preview = { ...draft.preview, height: undefined };
-                  })
-                }
-              >
-                {content.preview.height}px, fit instead
-              </button>
-            ) : (
-              <span>Fits the artifact</span>
-            )}
-          </label>
         </section>
         <section
           hidden={settingsSection !== "experience"}
@@ -4181,60 +4171,26 @@ function CodeSettings({
         </section>
         <section
           hidden={settingsSection !== "access"}
-          className={`code-settings-card lg:col-span-2 ${content.runtime !== "react" ? "opacity-70" : ""}`}
+          className="code-settings-card lg:col-span-2"
         >
-          <h3>Allowlisted dependencies</h3>
+          <h3>Libraries</h3>
           <p>
-            {content.runtime === "react"
-              ? "React and the Spectra SDK are built into this profile. Optional packages must be declared here before source may import them."
-              : "Optional packages apply only to the React + TypeScript profile. Switch runtime to manage its pinned dependency set."}
+            {content.runtime === "browser" || content.runtime === "react"
+              ? "Import these by name in any script. Nothing needs installing."
+              : "Browser and React code can import these by name. Change what this runs as to use them."}
           </p>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            <div className="flex items-center justify-between rounded-control border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-2.5">
-              <span className="text-micro font-semibold text-[var(--text-primary)]">
-                React runtime
-                <span className="mt-0.5 block text-micro font-normal text-[var(--text-tertiary)]">
-                  React 19 · locked by Spectra
+          <ul className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2">
+            {CODE_LIBRARIES.map((library) => (
+              <li key={library.name} className="flex items-baseline justify-between gap-3 text-micro">
+                <span className="min-w-0 truncate text-[var(--text-tertiary)]">
+                  <code className="font-mono text-[var(--text-primary)]">{library.name}</code> {library.detail}
                 </span>
-              </span>
-              <span className="rounded-chip bg-[color-mix(in_oklab,var(--success)_10%,transparent)] px-2 py-1 text-micro font-semibold text-[var(--success)]">
-                Included
-              </span>
-            </div>
-            {CURATED_CODE_DEPENDENCIES.map((dependency) => {
-              const allowed = Boolean(content.dependencies?.[dependency.key]);
-              return (
-                <div
-                  key={dependency.key}
-                  data-life-object
-                  className="flex items-center justify-between gap-3 rounded-control border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 py-2.5"
-                >
-                  <span className="min-w-0 text-micro font-semibold text-[var(--text-primary)]">
-                    {dependency.label}
-                    <span className="mt-0.5 block truncate text-micro font-normal text-[var(--text-tertiary)]">
-                      {dependency.detail} · {dependency.version} · pinned
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    disabled={readOnly || content.runtime !== "react"}
-                    className={`rounded-chip px-2 py-1 text-micro font-semibold ${allowed ? "bg-[color-mix(in_oklab,var(--success)_10%,transparent)] text-[var(--success)]" : "border border-[var(--border-default)] text-[var(--text-secondary)]"}`}
-                    onClick={() =>
-                      onChange((draft) => {
-                        const dependencies = { ...(draft.dependencies ?? {}) };
-                        if (dependencies[dependency.key])
-                          delete dependencies[dependency.key];
-                        else dependencies[dependency.key] = dependency.version;
-                        draft.dependencies = dependencies;
-                      })
-                    }
-                  >
-                    {allowed ? "Allowed" : "Allow"}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+                <span className="shrink-0 text-[var(--text-tertiary)]">
+                  {librariesInUse.has(library.name) ? "In use" : library.version}
+                </span>
+              </li>
+            ))}
+          </ul>
         </section>
         <section
           hidden={settingsSection !== "quality"}
@@ -4680,17 +4636,16 @@ function CodeSettings({
                     </div>
                   </div>
                   {binding.kind === "sheets_range" ? (
-                    <input
+                    <SheetRangeInput
+                      work={artifact}
                       value={binding.range ?? ""}
                       disabled={readOnly}
                       aria-label={`Range for ${binding.label || artifact?.title || "resource"}`}
                       className="code-field-control font-mono text-micro"
                       placeholder="Sheet 1!A1:J30"
-                      onChange={(event) =>
+                      onChange={(range) =>
                         onChange((draft) => {
-                          if (draft.resourceBindings?.[index])
-                            draft.resourceBindings[index]!.range =
-                              event.target.value;
+                          if (draft.resourceBindings?.[index]) draft.resourceBindings[index]!.range = range;
                         })
                       }
                     />
@@ -4737,13 +4692,14 @@ function CodeSettings({
               onChange={setBindingArtifactId}
             />
             {selectedBindingArtifact?.blueprintKey === "sheets" ? (
-              <input
+              <SheetRangeInput
+                work={selectedBindingArtifact}
                 value={bindingRange}
                 disabled={readOnly}
                 className="code-field-control font-mono text-micro"
-                aria-label="Sheets range to bind"
+                aria-label="Cells to connect"
                 placeholder="Sheet 1!A1:J30"
-                onChange={(event) => setBindingRange(event.target.value)}
+                onChange={setBindingRange}
               />
             ) : (
               <div className="hidden sm:block" />

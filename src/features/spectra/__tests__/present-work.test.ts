@@ -3,9 +3,10 @@ import { presentWork, workTypeMeta } from "../artifacts/presentation";
 
 describe("presentWork", () => {
   it("shows a file Spectra opens as its own work as that work", () => {
-    expect(presentWork("resource", "Essay.docx")).toBe(workTypeMeta.document);
-    expect(presentWork("resource", "Budget.XLSX")).toBe(workTypeMeta.sheets);
-    expect(presentWork("resource", "Talk.pptx")).toBe(workTypeMeta.presentation);
+    // The work's own kind, drawn with the Office app the file belongs to.
+    expect(presentWork("resource", "Essay.docx")).toMatchObject({ label: workTypeMeta.document.label, glyph: "word" });
+    expect(presentWork("resource", "Budget.XLSX")).toMatchObject({ label: workTypeMeta.sheets.label, glyph: "excel" });
+    expect(presentWork("resource", "Talk.pptx")).toMatchObject({ label: workTypeMeta.presentation.label, glyph: "powerpoint" });
   });
 
   it("names a file it can't open by its kind", () => {

@@ -7,6 +7,8 @@ import { spectraBus } from "../events";
 export type OfficeRecents = {
   files: BridgeOfficeRecent[];
   state: "idle" | "loading" | "ready" | "outdated" | "failed";
+  /** Older files on the computer are still being looked for. */
+  searching: boolean;
   /** Handles being added right now. */
   adding: ReadonlySet<string>;
   add: (file: BridgeOfficeRecent) => Promise<string | null>;
@@ -14,6 +16,11 @@ export type OfficeRecents = {
 };
 
 const REFRESH_MS = 30_000;
+/** While the Bridge looks for older files. */
+const SEARCHING_MS = 2_000;
+
+/** When a file was last used, as far as anyone knows. */
+export const officeFileAt = (file: BridgeOfficeRecent) => file.openedAt ?? file.changedAt ?? 0;
 
 /**
  * The Office files opened lately on this computer, read from its Bridge and
@@ -23,6 +30,7 @@ const REFRESH_MS = 30_000;
 export function useOfficeRecents(enabled: boolean): OfficeRecents {
   const [files, setFiles] = useState<BridgeOfficeRecent[]>([]);
   const [state, setState] = useState<OfficeRecents["state"]>("idle");
+  const [searching, setSearching] = useState(false);
   const [adding, setAdding] = useState<ReadonlySet<string>>(new Set());
   const live = useRef(true);
 
@@ -32,7 +40,8 @@ export function useOfficeRecents(enabled: boolean): OfficeRecents {
     void bridgeOfficeRecents()
       .then((next) => {
         if (!live.current) return;
-        setFiles(next);
+        setFiles(next.files);
+        setSearching(next.searching);
         setState("ready");
       })
       .catch((error: unknown) => {
@@ -45,19 +54,23 @@ export function useOfficeRecents(enabled: boolean): OfficeRecents {
     live.current = true;
     if (!enabled) return;
     reload();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") reload();
-    }, REFRESH_MS);
     const onFocus = () => reload();
     window.addEventListener("focus", onFocus);
     const off = spectraBus.on("devices.changed", onFocus);
     return () => {
       live.current = false;
-      window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
       off();
     };
   }, [enabled, reload]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") reload();
+    }, searching ? SEARCHING_MS : REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [enabled, reload, searching]);
 
   const add = useCallback(async (file: BridgeOfficeRecent) => {
     setAdding((current) => new Set(current).add(file.handle));
@@ -75,5 +88,5 @@ export function useOfficeRecents(enabled: boolean): OfficeRecents {
     }
   }, []);
 
-  return { files, state, adding, add, reload };
+  return { files, state, searching, adding, add, reload };
 }

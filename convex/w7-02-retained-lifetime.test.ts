@@ -462,7 +462,7 @@ describe("W7-02 retained lifetime and deletion coordinator", () => {
     await expect(runInternal(expire, { embedId: created.embedId, placementOperationId: "w7-canonical-operation" })).resolves.toMatchObject({ expired: false });
     const racing = await action.mutation(api.artifactEmbeds.create, { containerType: "artifact", containerId: String(fixture.containerArtifactId), containerRegionId: "document:body:racing", sourceArtifactId: fixture.sourceArtifactId, mode: "compact", interaction: "read", versionPolicy: "live", contextPolicy: "summary", placementOperationId: "w7-racing-operation" });
     await t.run((ctx) => ctx.db.patch(racing.embedId, { placementExpiresAt: Date.now() - 1 }));
-    await expect(runInternal(expire, { embedId: racing.embedId, placementOperationId: "w7-racing-operation" })).resolves.toMatchObject({ expired: true });
-    expect(await t.run((ctx) => ctx.db.get(racing.embedId))).toBeNull();
+    await expect(runInternal(expire, { embedId: racing.embedId, placementOperationId: "w7-racing-operation" })).resolves.toMatchObject({ expired: false });
+    expect(await t.run((ctx) => ctx.db.get(racing.embedId))).not.toBeNull();
   });
 });

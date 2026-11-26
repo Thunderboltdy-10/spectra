@@ -1,5 +1,6 @@
 "use client";
 
+import { carryWorkBeside } from "./page-sides";
 import { Crosshair } from "@/components/icons/glyph-icons";
 import { IconButton } from "@/components/ui/icon-button";
 import { useEffect } from "react";
@@ -96,6 +97,7 @@ export function LiveThreadPanel({
             icon="openFull"
             label="Open as page"
             onClick={() => {
+              carryWorkBeside();
               onClose();
               router.push(threadHref(threadId));
             }}
@@ -108,7 +110,7 @@ export function LiveThreadPanel({
           className="min-h-0 flex-1"
           onClick={(event) => {
             if ((event.target as Element).closest("button, a, input, textarea, select, [role='menuitem']") || window.getSelection()?.toString()) return;
-            spectraBus.emit("island.compose", {});
+            spectraBus.emit("island.compose", { thread: { threadId, title } });
           }}
         >
           <ThreadConversation

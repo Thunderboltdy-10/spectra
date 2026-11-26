@@ -86,14 +86,7 @@ function touchTarget(event: SpectraAiUiEvent) {
 function rememberEvent(event: SpectraAiUiEvent): void {
   if (event.key === "public_link_created") {
     const operationId = event.payload?.operationId;
-    const targetId = event.payload?.targetId;
     if (event.runId && typeof operationId === "string" && operationId) void showAiPublicLink(event.runId, operationId);
-    noteAiSurface({
-      ...(event.runId ? { actorId: event.runId } : {}),
-      route: "settings",
-      target: "sharing",
-      note: typeof targetId === "string" && targetId ? "Made a public link" : "Updated sharing",
-    });
     return;
   }
   if (event.key === "organize_library") {
@@ -138,18 +131,6 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     });
     return;
   }
-  if (event.key === "memory_written") {
-    noteAiSurface({
-      ...(event.runId ? { actorId: event.runId } : {}),
-      route: "settings",
-      target: "memory",
-      note:
-        typeof event.payload?.note === "string"
-          ? event.payload.note
-          : "Updated memory",
-    });
-    return;
-  }
   if (event.key === "share_invitation_answered") {
     spectraBus.emit("notifications.changed", {});
     noteAiSurface({
@@ -159,23 +140,12 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     });
     return;
   }
-  if (event.key === "sharing_changed") {
-    noteAiSurface({
-      ...(event.runId ? { actorId: event.runId } : {}),
-      route: "settings",
-      target: "sharing",
-      note:
-        typeof event.payload?.note === "string"
-          ? event.payload.note
-          : "Updated sharing",
-    });
-    return;
-  }
+  // Sharing and memory change nothing the user is looking at: following stays where the work is.
+  if (event.key === "sharing_changed" || event.key === "memory_written") return;
   if (event.key === "managebac_sync_requested") {
     noteAiSurface({
       ...(event.runId ? { actorId: event.runId } : {}),
-      route: "settings",
-      target: "managebac",
+      route: "school",
       note:
         typeof event.payload?.note === "string"
           ? event.payload.note
@@ -287,7 +257,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
       ? receipt as Record<string, unknown> : undefined;
     const canonical = saved?.phase === "canonical_write" && typeof saved.versionId === "string" &&
       typeof saved.operationId === "string" && typeof saved.embedId === "string";
-    const message = canonical ? "Live reference saved" : "Waiting for the reference's saved version";
+    const message = canonical ? "Embedded" : "Waiting for the embed to be saved";
     // UI events may replay after reload. The journal already performed the
     // insertion; never invoke the mounted editor's mutation a second time.
     spectraBus.emit("ai.ui.referenceReceipt", {

@@ -61,6 +61,223 @@
     0 16px 32px -18px rgb(70 45 20 / 0.34);
 }
 
+/* The island that rests below the screen's edge rises with a little spring when
+   reached for, and sinks the way it came. */
+.island-band {
+  transform-origin: 50% 100%;
+  transition:
+    translate 460ms cubic-bezier(0.2, 1.24, 0.36, 1),
+    scale 460ms cubic-bezier(0.2, 1.24, 0.36, 1);
+}
+
+.island-band[data-lowered] {
+  scale: 0.96;
+  translate: 0 calc(100% + 40px);
+  transition:
+    translate 280ms cubic-bezier(0.5, 0, 0.75, 0.2),
+    scale 280ms cubic-bezier(0.5, 0, 0.75, 0.2);
+}
+
+/* What the pointer reaches for: the whole bottom edge, deeper in the middle.
+   Only Spectra at work, or asking, shows a line there. */
+.island-edge {
+  position: absolute;
+  inset: auto 20px 0 0;
+  display: grid;
+  height: 6px;
+  place-items: end center;
+  pointer-events: auto;
+}
+
+.island-edge::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: min(420px, 60%);
+  height: 16px;
+  translate: -50% 0;
+}
+
+.island-edge > span {
+  width: 72px;
+  height: 3px;
+  border-radius: 999px 999px 0 0;
+  background: var(--edge-ink, transparent);
+  transition: background-color 240ms var(--ease-standard);
+}
+
+.island-edge[data-state="working"] {
+  --edge-ink: color-mix(in oklab, var(--brand-primary) 70%, transparent);
+}
+
+.island-edge[data-state="needs"] {
+  --edge-ink: var(--warning);
+}
+
+.island-edge[data-state="problem"] {
+  --edge-ink: var(--danger);
+}
+
+.island-edge[data-state="done"] {
+  --edge-ink: var(--success);
+}
+
+/* Folded into Spectra's icon: the band stays where it is and only the bar goes,
+   rolled up into the mark that is left (island-seal.tsx). */
+.island-band[data-sealed][data-lowered] {
+  scale: none;
+  translate: none;
+}
+
+.island-band[data-sealed] > .island-rail {
+  transition:
+    opacity 120ms var(--ease-standard),
+    bottom 300ms var(--rail-ease),
+    max-width 300ms var(--rail-ease);
+}
+
+.island-band[data-sealed][data-lowered] > .island-rail {
+  opacity: 0;
+}
+
+.island-band[data-sealed] > [data-island-bar] {
+  opacity: 1;
+  transition: none;
+}
+
+.island-band[data-sealed][data-lowered] > [data-island-bar] {
+  opacity: 0;
+}
+
+.island-band[data-unrolled]:not([data-lowered]) > [data-island-bar] {
+  animation: island-unroll 460ms cubic-bezier(0.22, 1.12, 0.36, 1);
+}
+
+.island-band[data-unrolled][data-lowered] > [data-island-bar] {
+  animation: island-roll-up 300ms cubic-bezier(0.5, 0, 0.3, 1) both;
+}
+
+@keyframes island-unroll {
+  from {
+    clip-path: inset(calc(100% - 44px) calc(50% - 22px) 0 calc(50% - 22px) round 22px);
+  }
+  to {
+    clip-path: inset(-28px round 28px);
+  }
+}
+
+@keyframes island-roll-up {
+  from {
+    clip-path: inset(-2px round 24px);
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  to {
+    clip-path: inset(calc(100% - 44px) calc(50% - 22px) 0 calc(50% - 22px) round 22px);
+    opacity: 0;
+  }
+}
+
+.island-seal-seat {
+  position: absolute;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  z-index: 2;
+  width: 44px;
+  height: 44px;
+  margin-left: -22px;
+  pointer-events: none;
+}
+
+.island-seal {
+  position: relative;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border: 1px solid var(--card-border);
+  border-radius: 999px;
+  background: var(--card-paper);
+  box-shadow:
+    0 2px 5px -2px rgb(70 45 20 / 0.14),
+    0 12px 24px -14px rgb(70 45 20 / 0.34);
+  outline: none;
+  pointer-events: auto;
+  transition:
+    translate 420ms cubic-bezier(0.2, 1.16, 0.36, 1),
+    opacity 160ms var(--ease-standard),
+    background-color 200ms var(--ease-standard),
+    border-color 200ms var(--ease-standard),
+    box-shadow 200ms var(--ease-standard);
+}
+
+.island-seal:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+
+.island-seal[data-open] {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  opacity: 0;
+  pointer-events: none;
+  translate: var(--seal-x, 0) var(--seal-y, 0);
+  transition:
+    translate 420ms cubic-bezier(0.2, 1.16, 0.36, 1),
+    opacity 140ms var(--ease-standard) 300ms,
+    background-color 120ms var(--ease-standard),
+    border-color 120ms var(--ease-standard),
+    box-shadow 120ms var(--ease-standard);
+}
+
+/* Threads with something new to read, counted on Spectra's mark. */
+.island-unread {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  display: grid;
+  min-width: 16px;
+  height: 16px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--danger);
+  padding-inline: 4px;
+  box-shadow: 0 0 0 1.5px var(--card-paper);
+  color: white;
+  font-size: var(--text-micro);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* The bar's own mark waits for the one that rolls to it. */
+.island-band[data-unrolled]:not([data-lowered]) [data-agent-switch] {
+  animation: island-mark-waits 420ms step-end;
+}
+
+@keyframes island-mark-waits {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .island-band,
+  .island-seal,
+  .island-seal[data-open] {
+    transition: opacity 120ms linear;
+  }
+
+  .island-band > [data-island-bar],
+  .island-band [data-agent-switch] {
+    animation: none !important;
+  }
+}
+
 /* The rail (ISLAND.md, "The rail"): the threads as folder tabs standing on
    the bar's top edge. The rail's box ends a pixel inside the bar and clips
    what is below it, so a tab at rest shows only its lip, the colour of its
@@ -152,16 +369,12 @@
 
 /* The field open, the hand away (LAUNCH-REVIEW F6): a thread that wants nothing keeps its lip, or nothing if
    put away; working, asking, a problem or unread still stand. Hovering or focusing the island raises them all. */
-.island-rail[data-raised][data-settled] .island-rail-tab[data-state="seen"]:not([data-current]) {
-  translate: 0 calc(100% - 5px);
-}
-
-.island-rail[data-raised][data-settled] :is(.island-rail-tab[data-state="seen"][data-side="done"]:not([data-current]), .island-rail-threads) {
+.island-rail[data-raised][data-settled] :is(.island-rail-tab[data-state="seen"], .island-rail-tab[data-current]:is(span), .island-rail-end) {
   translate: 0 100%;
+  transition-delay: 0ms;
 }
 
-/* What went down gives up its room, and the threads still standing share it: a title reads whole. */
-.island-rail[data-raised][data-settled] .island-rail-scroller > .island-rail-tab[data-state="seen"]:not([data-current]) {
+.island-rail[data-raised][data-settled] .island-rail-scroller > .island-rail-tab[data-state="seen"] {
   min-width: 0;
   max-width: 0;
   margin-inline: -1.5px;
@@ -170,7 +383,7 @@
   opacity: 0;
 }
 
-.island-rail[data-raised][data-settled] .island-rail-scroller > .island-rail-tab:is([data-current], :not([data-state="seen"])) {
+.island-rail[data-raised][data-settled] .island-rail-scroller > .island-rail-tab:not([data-state="seen"]) {
   max-width: 640px;
   flex: 1 1 auto;
 }
@@ -229,8 +442,8 @@
 
 /* The two ends, new thread and every thread: a glyph each, so the rail keeps its room for threads. */
 .island-rail-end {
-  width: 36px;
-  min-width: 36px;
+  width: 31px;
+  min-width: 31px;
   flex: none;
   justify-content: center;
   padding: 0;
@@ -262,6 +475,11 @@
   min-width: var(--rail-tab-min, 76px);
   max-width: var(--rail-tab-min, 152px);
   scroll-snap-align: start;
+}
+
+/* All of them fit: nothing to run to, nothing to fade. */
+.island-rail-scroller[data-fits] {
+  overflow: hidden;
 }
 
 .island-rail-scroller[data-overflow-end] {
@@ -510,36 +728,7 @@
 /* A dialog stands in front of the page, so the island steps back while one is
    open: nothing of a dialog (its options, its accept button) is ever hidden
    behind the island's band. */
-body:has(.spectra-float.z-modal[data-state="open"]) [data-island-root] {
+[data-island-root][data-marks~="hidden"] {
   opacity: 0;
   visibility: hidden;
-}
-
-/* A phone's island at rest (phone-rest.ts): the faint top of it at the bottom
-   edge, wide enough for a thumb; a swipe up or a tap raises the island. */
-.spectra-island-lip {
-  display: grid;
-  width: min(200px, 56vw);
-  height: calc(26px + env(safe-area-inset-bottom, 0px));
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  place-items: center;
-  touch-action: none;
-}
-.spectra-island-lip > span {
-  width: 64px;
-  height: 5px;
-  border-radius: 999px;
-  background: color-mix(in oklab, var(--text-tertiary) 55%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--bg-primary) 60%, transparent);
-  transition:
-    width var(--motion-fast) var(--ease-standard),
-    background-color var(--motion-fast) var(--ease-standard);
-}
-.spectra-island-lip:active > span,
-.spectra-island-lip:focus-visible > span {
-  width: 84px;
-  background: var(--text-secondary);
-}
-.spectra-island-lip:focus-visible {
-  outline: none;
 }

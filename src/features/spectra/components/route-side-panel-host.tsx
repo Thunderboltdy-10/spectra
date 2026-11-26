@@ -38,6 +38,7 @@ import {
 } from "./artifact-studio-shell";
 import { workspaceHref } from "../pages/shell-location";
 import { carriedSplitWorkId } from "./carried-work";
+import { pageOf } from "./page-sides";
 
 /**
  * Routes that already own `useArtifactStudioState` + `ArtifactStudio` (Home,
@@ -45,6 +46,7 @@ import { carriedSplitWorkId } from "./carried-work";
  * on one page load two Yjs copies and stall the first paint.
  */
 const ROUTE_SIDE_PANEL_PREFIXES = [
+  "/agents",
   "/school",
   "/calendar",
   "/devices",
@@ -64,6 +66,8 @@ type ConversationTarget = string | SpectraCommands["run.openConversation"];
 
 export function RouteSidePanelHost() {
   const pathname = usePathname();
+  // Going about inside one page (its tabs, its sections) leaves its Side alone.
+  const page = pageOf(pathname);
   const router = useRouter();
   const { preferences, replace: replacePreferences } = useSpectraPreferences();
   const eligible = ROUTE_SIDE_PANEL_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
@@ -72,6 +76,10 @@ export function RouteSidePanelHost() {
   /* The Side holds one panel (SHELL.md): what opened last is in front, and
      closing it brings back what it covered. */
   const [front, setFront] = useState<"work" | "thread">("work");
+  /** Works under the one open, each opened from inside the one before it. */
+  const covered = useRef<string[]>([]);
+  /** The thread this page had is on its way back. */
+  const threadReturning = useRef(false);
   const [workWidth, setWorkWidth] = useState(620);
   const [threadWidth, setThreadWidth] = useState(480);
   const [workLoad] = useState(() => createLatestStudioLoad(
@@ -93,19 +101,21 @@ export function RouteSidePanelHost() {
   const { openSplit, closeStudio, activateTab, setDirty } = studio;
 
   const openWork = useCallback(
-    async (workId: string) => {
+    async (workId: string, restoring = false) => {
       const result = await workLoad.load(workId);
       if (!result) return;
+      // Agents brings its own agents back itself.
+      if (restoring && page === "agents" && result.artifact.blueprintKey === "agent") return;
       setWork(result.artifact);
       setFront("work");
       openSplit(result.artifact);
     },
-    [openSplit, workLoad],
+    [openSplit, page, workLoad],
   );
   const loadWork = useCallback(
-    async (workId: string, failureToastId?: string | number) => {
+    async (workId: string, failureToastId?: string | number, restoring = false) => {
       try {
-        await openWork(workId);
+        await openWork(workId, restoring);
         if (failureToastId !== undefined) toast.dismiss(failureToastId);
       } catch (error) {
         const failure = describeFailure(error, {
@@ -154,31 +164,31 @@ export function RouteSidePanelHost() {
   );
 
   useEffect(() => {
+    covered.current = [];
     setWork(null);
     setThread(null);
     if (!eligible) return;
-    const restored = readRouteSideSession(window.localStorage, pathname);
-    // A work open beside the last page stays open on this one.
+    const restored = readRouteSideSession(window.localStorage, `/${page}`);
     const carried = carriedSplitWorkId();
-    if (carried) void loadWork(carried);
-    else if (restored.workId) void loadWork(restored.workId);
-    if (restored.threadId) void loadThread(restored.threadId);
+    if (carried) void loadWork(carried, undefined, true);
+    threadReturning.current = Boolean(restored.threadId);
+    if (restored.threadId) void loadThread(restored.threadId).finally(() => { threadReturning.current = false; });
     return () => {
       workLoad.cancel();
       threadLoad.cancel();
     };
-  }, [eligible, loadThread, loadWork, pathname, threadLoad, workLoad]);
+  }, [eligible, loadThread, loadWork, page, threadLoad, workLoad]);
 
   useEffect(() => {
-    if (!eligible) return;
+    if (!eligible || (threadReturning.current && !thread)) return;
     writeRouteSideSession(window.localStorage, {
       version: 1,
-      routeKey: pathname,
+      routeKey: `/${page}`,
       workId: work?._id,
       threadId: thread?._id,
       updatedAt: Date.now(),
     });
-  }, [eligible, pathname, thread?._id, work?._id]);
+  }, [eligible, page, thread, work?._id]);
 
   const sideSession = useMemo(
     () => ({
@@ -265,6 +275,8 @@ export function RouteSidePanelHost() {
         fullscreen(command.workId);
         return;
       }
+      const shown = studio.activeArtifactId;
+      covered.current = command.from && shown && shown !== command.workId ? [...covered.current, shown] : [];
       void loadWork(command.workId);
     });
     const removeThread = spectraBus.handle(
@@ -275,7 +287,7 @@ export function RouteSidePanelHost() {
       removeWork();
       removeThread();
     };
-  }, [eligible, fullscreen, loadThread, loadWork]);
+  }, [eligible, fullscreen, loadThread, loadWork, studio.activeArtifactId]);
 
   // The island rests as the reply bar of the thread open here.
   const showsWork = Boolean(work) && (front === "work" || !thread);
@@ -311,6 +323,11 @@ export function RouteSidePanelHost() {
 
   function closeWork() {
     workLoad.cancel();
+    const back = covered.current.pop();
+    if (back) {
+      void loadWork(back);
+      return;
+    }
     closeStudio();
     setWork(null);
     setFront("thread");
@@ -329,7 +346,7 @@ export function RouteSidePanelHost() {
 
   if (!eligible || (!work && !thread)) return null;
   return (
-    <div ref={measureSide} className="spectra-wave-y relative z-panel flex h-full max-w-[calc(100vw-76px)] shrink-0">
+    <div ref={measureSide} className="spectra-wave-y relative z-chrome flex h-full max-w-[calc(100vw-76px)] shrink-0">
       {studio.mode === "split" && studio.activeArtifact ? (
         <div ref={workSlot} data-side-slot="work" hidden={!showsWork} className="flex h-full shrink-0 [&[hidden]]:hidden">
         <ArtifactStudio

@@ -90,7 +90,7 @@ describe("widget limits", () => {
 
   it("clamps the frame height", () => {
     expect(clampWidgetHeight(10)).toBe(WIDGET_LIMITS.minHeight);
-    expect(clampWidgetHeight(5_000)).toBe(WIDGET_LIMITS.maxHeight);
+    expect(clampWidgetHeight(50_000)).toBe(WIDGET_LIMITS.maxHeight);
     expect(clampWidgetHeight("tall")).toBe(WIDGET_LIMITS.defaultHeight);
     expect(clampWidgetHeight(401.2)).toBe(402);
   });

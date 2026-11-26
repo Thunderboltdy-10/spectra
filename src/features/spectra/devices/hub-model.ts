@@ -35,6 +35,8 @@ export type QueueRun =
   | { kind: "discovery"; requestIds: string[]; approve: boolean }
   | { kind: "move"; requestId: string; approve: boolean }
   | { kind: "link"; mountId: string; twinMountId: string }
+  /** One file brought in step now; its folder on this computer is looked through again as well. */
+  | { kind: "sync"; workId: string; grantId?: string }
   | { kind: "reconnect" };
 
 export type QueueAction = { label: string; primary?: boolean; run: QueueRun };
@@ -45,6 +47,8 @@ export type QueueItem = {
   track: string;
   column: QueueColumn;
   way: QueueWay;
+  /** Where a waiting row is headed, once it goes. */
+  toward?: "up" | "down";
   /** The file or folder's own name. */
   title: string;
   /** At most four words: why it waits, or what happened. */
@@ -127,6 +131,9 @@ export function readLogEntry(entry: BridgeSyncLogEntry): DoneEntry {
       if (pages) return { way: "check", title: entry.folder, words: `${pages} ${pages === "1" ? "page" : "pages"} checked` };
       const title = /^Sent to Spectra: (.+)$/.exec(detail)?.[1];
       const named = path ?? /^Sent the change to (.+) to Spectra/.exec(detail)?.[1];
+      const many = !path && /^Sent (\d[\d,]*) files to Spectra$/.exec(detail)?.[1];
+      if (many) return { way: "up", title: entry.folder, words: `${many} files sent` };
+      if (path && detail.startsWith("Moved from ")) return { way: "move", title: baseName(path), words: "Moved" };
       return { way: "up", title: title ?? (named ? baseName(named) : entry.folder), words: "Sent to Spectra" };
     }
     case "fromSpectra": {
@@ -143,12 +150,16 @@ export function readLogEntry(entry: BridgeSyncLogEntry): DoneEntry {
       return { way: "both", title: named ? baseName(named) : entry.folder, words: "Kept both versions" };
     }
     case "error": {
-      const named = path ?? /^Couldn't save (.+?):/.exec(detail)?.[1];
-      if (named) return { way: "stuck", title: baseName(named), words: "Couldn't save" };
+      const named = path ?? /^Couldn't (?:save|send) (.+?):/.exec(detail)?.[1];
+      if (named) return { way: "stuck", title: baseName(named), words: detail.startsWith("Couldn't send") ? "Couldn't send" : "Couldn't save" };
       return { way: "stuck", title: entry.folder, words: /^Sync stopped/.test(detail) ? "Stopped syncing" : "Something went wrong" };
     }
     default: {
       const pages = checkedPages(detail);
+      if (path && detail.endsWith(" waits for your answer")) return { way: "new", title: baseName(path), words: "Waits for your answer" };
+      if (path && detail.includes("deleted in Spectra")) return { way: "wait", title: baseName(path), words: "Stays on this computer" };
+      if (path && detail.includes("left out by")) return { way: "wait", title: baseName(path), words: "Left out" };
+      if (path && detail.includes("could not be added")) return { way: "stuck", title: baseName(path), words: "Couldn't be added" };
       if (pages) return { way: "check", title: entry.folder, words: `${pages} ${pages === "1" ? "page" : "pages"} checked` };
       const checked = /^Checked (\d[\d,]*) (files?)/.exec(detail);
       return { way: "check", title: entry.folder, words: checked ? `${checked[1]} ${checked[2]} checked` : "Checked" };
@@ -158,7 +169,7 @@ export function readLogEntry(entry: BridgeSyncLogEntry): DoneEntry {
 
 /** A log line found nothing new: a routine check, hidden unless asked for. */
 export function isRoutineCheck(entry: BridgeSyncLogEntry) {
-  return (entry.kind === "scan" && !/could not|couldn't|will sync once|check again|renaming|were kept/i.test(entry.detail)) ||
+  return (entry.kind === "scan" && !/could not|couldn't|will sync once|check again|renaming|were kept|waits for your answer|deleted in Spectra|left out by/i.test(entry.detail)) ||
     (entry.kind === "toSpectra" && !entry.path && checkedPages(entry.detail) !== undefined);
 }
 
@@ -181,6 +192,32 @@ export type QueueInput = {
   now: number;
 };
 
+/**
+ * A file called "moving" for longer than this has stopped, whatever was last
+ * written about it: the computer went off, or its connection did.
+ */
+const MOVING_FOR = 3 * 60_000;
+
+/** What a file waits for, as the server or the computer names it, in a few words. */
+function waitingFor(why: string | undefined, name: string): string | undefined {
+  switch (why) {
+    case "office-locked": return `Open in ${officeApp(name) ?? "another app"}`;
+    case "folder-paused": return "Paused";
+    case "prior-write-pending": return "After an earlier change";
+    case "settling": return "In a few seconds";
+    case "queued": return "In the queue";
+    case "writes-off": return "Saving is off";
+    case "parked": return "Couldn't send it";
+    default: return why ? "Trying again soon" : undefined;
+  }
+}
+
+/** "at 14:05", or "soon" when it is about to be. */
+function tryAgain(at: number | undefined, now: number) {
+  if (!at || at - now < 60_000) return "Trying again soon";
+  return `Trying again at ${new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
+
 /** Up to this many files of a folder are rows of their own; more become one row. */
 const SPLIT_AT = 3;
 
@@ -197,13 +234,13 @@ export function buildQueue(input: QueueInput): HubQueue {
   const push = (item: Omit<QueueItem, "track"> & { track?: string }) => queue[item.column].push({ track: item.id, ...item });
 
   /* Needs you. */
-  if (here?.updateRequired)
+  if (here?.updateRequired && !here.sealed)
     push({
       id: "update", column: "needs", way: "update", title: "Spectra for desktop", reason: "Update needed",
       detail: "This version of Spectra for desktop is too old to sync. Update it to carry on.",
       actions: [{ label: "Update", primary: true, run: { kind: "device", request: { action: "update" } } }],
     });
-  else if (here && !here.live && input.reachability !== "offline")
+  else if (here && !here.live && !here.sealed && input.reachability !== "offline")
     push({
       id: "reconnect", column: "needs", way: "offline", title: here.name, reason: "Can't connect", detail: here.detail,
       actions: [{ label: "Try again", primary: true, run: { kind: "reconnect" } }],
@@ -226,10 +263,10 @@ export function buildQueue(input: QueueInput): HubQueue {
       push({
         id: `problem:${file.workId}`, track: `file:${file.workId}`, column: "needs", way: "stuck", grantId, ink,
         title: baseName(file.path) || name, reason: "Couldn't sync",
-        detail: `${baseName(file.path) || name} in ${name} couldn't sync.${local ? " Try the folder again." : ""}`,
+        detail: `${baseName(file.path) || name} in ${name} couldn't sync.`,
         computer: where?.device.name,
         actions: [
-          ...(local ? [{ label: "Try again", primary: true, run: { kind: "device", request: { action: "retry_folder", grantId } } } satisfies QueueAction] : []),
+          { label: "Try again", primary: true, run: { kind: "sync", workId: file.workId, ...(local ? { grantId } : {}) } },
           { label: "Open", run: { kind: "open", href: workHref(file.workId) } },
         ],
       });
@@ -259,8 +296,8 @@ export function buildQueue(input: QueueInput): HubQueue {
           actions: [{ label: "Treat as one", primary: true, run: { kind: "link", mountId: folder.mountId, twinMountId: folder.alsoOnMountId } }],
         });
     });
-    if (!device.isThisComputer && device.problem)
-      push({ id: `device:${device.id}`, column: "needs", way: "stuck", title: device.name, reason: "Needs a look", detail: `${device.problem} Open Spectra on ${device.name} to fix it.`, computer: device.name, actions: [] });
+    if ((!device.isThisComputer || device.sealed) && device.problem)
+      push({ id: `device:${device.id}`, column: "needs", way: "stuck", title: device.name, reason: "Needs a look", detail: `${device.problem} Open Spectra${device.sealed ? "'s app" : ` on ${device.name}`} to fix it.`, computer: device.name, actions: [] });
   }
 
   for (const group of cloud?.discovery ?? [])
@@ -300,6 +337,12 @@ export function buildQueue(input: QueueInput): HubQueue {
       detail: "Syncing is paused on this computer. Nothing moves until you resume.",
       actions: [{ label: "Resume", primary: true, run: { kind: "device", request: { action: "resume_syncing" } } }],
     });
+  const jobs = new Map<string, BridgeActivity>();
+  for (const job of (live ? (status?.activity ?? []) : []) as BridgeActivity[])
+    if (job.path && job.grantId) {
+      const key = `path:${job.grantId}:${job.path}`;
+      if (jobs.get(key)?.phase !== "running") jobs.set(key, job);
+    }
   for (const [grantId, files] of backlog.byFolder) {
     const where = folders.get(grantId);
     const ink = inks.get(grantId);
@@ -308,20 +351,40 @@ export function buildQueue(input: QueueInput): HubQueue {
     const computerName = device?.isThisComputer ? "this computer" : (device?.name ?? "the computer");
     const paused = Boolean(where?.folder.paused);
     // Why a file waits to reach the computer, in the order a person would check.
+    // Which side's word counts: the computer's own list of what it is moving
+    // first, then what Spectra last wrote about the file, while that is fresh.
+    const stands = (file: BacklogFile, way: "up" | "down", movingWords: string): { column: QueueColumn; reason: string; way: QueueWay } => {
+      const job = file.path ? jobs.get(`path:${grantId}:${file.path}`) : undefined;
+      if (job?.phase === "running") return { column: "now", reason: movingWords, way };
+      if (job) return { column: "next", reason: job.reason ?? "In the queue", way: "wait" };
+      if (file.stage === "moving") {
+        if (file.at !== undefined && now - file.at < MOVING_FOR) return { column: "now", reason: movingWords, way };
+        return { column: "next", reason: tryAgain(file.retryAt, now), way: "wait" };
+      }
+      if (file.stage === "opened") return { column: "next", reason: "When you open it", way: "wait" };
+      if (!file.stage) return { column: "next", reason: "On its way", way: "wait" };
+      const words = waitingFor(file.why, baseName(file.path)) ?? "In the queue";
+      return { column: "next", reason: words === "Trying again soon" ? tryAgain(file.retryAt, now) : words, way: words === "Paused" ? "pause" : "wait" };
+    };
     const downReason = (file: BacklogFile): { column: QueueColumn; reason: string; way: QueueWay } => {
       if (!online) return { column: "next", reason: "Waiting for internet", way: "wait" };
       if (paused) return { column: "next", reason: "Paused", way: "pause" };
       if (device && !device.online) return { column: "next", reason: `${device.isThisComputer ? "This computer" : device.name} is off`, way: "wait" };
       const app = officeOpen.has(baseName(file.path).toLocaleLowerCase()) ? officeApp(baseName(file.path)) : undefined;
       if (app) return { column: "next", reason: `Open in ${app}`, way: "wait" };
-      return { column: "now", reason: `Saving to ${computerName}`, way: "down" };
+      return stands(file, "down", `Saving to ${computerName}`);
     };
-    const upReason = (): { column: QueueColumn; reason: string; way: QueueWay } => {
+    const upReason = (file: BacklogFile): { column: QueueColumn; reason: string; way: QueueWay } => {
       if (!online) return { column: "next", reason: "Waiting for internet", way: "wait" };
       if (paused) return { column: "next", reason: "Paused", way: "pause" };
       if (device && !device.online) return { column: "next", reason: `Waiting for ${device.name}`, way: "wait" };
-      return { column: "now", reason: "Sending to Spectra", way: "up" };
+      return stands(file, "up", "Sending to Spectra");
     };
+    // Anything waiting on its own can be asked to go now, from any device.
+    const retry = (reason: { column: QueueColumn; way: QueueWay }, file: BacklogFile): QueueAction[] =>
+      reason.column === "next" && reason.way === "wait" && online && (!device || device.online) && file.why !== "writes-off"
+        ? [{ label: "Try now", primary: true, run: { kind: "sync", workId: file.workId, ...(device?.isThisComputer && live ? { grantId } : {}) } }]
+        : [];
     const lane = (list: BacklogFile[], read: (file: BacklogFile) => { column: QueueColumn; reason: string; way: QueueWay }, way: "up" | "down") => {
       // Files waiting for the same reason travel as one row once there are many.
       const groups = new Map<string, { reason: ReturnType<typeof read>; files: BacklogFile[] }>();
@@ -339,14 +402,14 @@ export function buildQueue(input: QueueInput): HubQueue {
         if (group.length <= SPLIT_AT)
           for (const file of group)
             push({
-              id: `${way}:${file.workId}`, track: `file:${file.workId}`, column: reason.column, way: reason.way === "wait" || reason.way === "pause" ? reason.way : way,
+              id: `${way}:${file.workId}`, toward: way, track: file.path ? `path:${grantId}:${file.path}` : `file:${file.workId}`, column: reason.column, way: reason.way === "wait" || reason.way === "pause" ? reason.way : way,
               grantId, ink, title: baseName(file.path) || name, reason: reason.reason, computer: device?.name,
               detail: `${baseName(file.path) || name} in ${name}: ${way === "up" ? "changes made on the computer, on their way to Spectra" : `Spectra's changes, on their way to ${computerName}`}.`,
-              actions: [...resume, { label: "Open", run: { kind: "open", href: workHref(file.workId) } }],
+              actions: [...resume, ...retry(reason, file), { label: "Open", run: { kind: "open", href: workHref(file.workId) } }],
             });
         else
           push({
-            id: `${way}:${grantId}:${reason.reason}`, track: `${way}:${grantId}`, column: reason.column, way: reason.way === "wait" || reason.way === "pause" ? reason.way : way,
+            id: `${way}:${grantId}:${reason.reason}`, toward: way, track: `${way}:${grantId}`, column: reason.column, way: reason.way === "wait" || reason.way === "pause" ? reason.way : way,
             grantId, ink, title: `${plural(group.length, "file")} in ${name}`, reason: reason.reason, computer: device?.name, count: group.length,
             detail: group.slice(0, 8).map((file) => baseName(file.path)).join(", ") + (group.length > 8 ? ", and more." : "."),
             actions: resume,
@@ -374,7 +437,7 @@ export function buildQueue(input: QueueInput): HubQueue {
           id: `retry:${folder.id}`, track: `folder:${folder.id}`, column: "next", way: "wait", grantId: folder.id, ink, title: folder.name, reason: "Retrying soon", detail: folder.detail,
           actions: [{ label: "Try now", primary: true, run: { kind: "device", request: { action: "retry_folder", grantId: folder.id } } }],
         });
-      else if (mount?.state === "scanning" || mount?.state === "syncing")
+      else if (folder.tone === "busy" && mount)
         push({
           id: `pass:${folder.id}`, track: `folder:${folder.id}`, column: "now", way: mount.state === "scanning" ? "check" : "up", grantId: folder.id, ink,
           title: folder.name, reason: mount.state === "scanning" ? "Looking through" : "Syncing", progress: folder.progress,
@@ -385,6 +448,8 @@ export function buildQueue(input: QueueInput): HubQueue {
 
   // What a newer Bridge says it is doing, file by file.
   const seen = new Set([...queue.now, ...queue.next].map((item) => item.track));
+  for (const [grantId, files] of backlog.byFolder)
+    for (const file of [...files.toComputer, ...files.toSpectra]) if (file.path) seen.add(`path:${grantId}:${file.path}`);
   for (const job of (live ? (status?.activity ?? []) : []) as BridgeActivity[]) {
     const track = job.path ? `path:${job.grantId}:${job.path}` : `job:${job.id}`;
     if (seen.has(track)) continue;
@@ -392,6 +457,7 @@ export function buildQueue(input: QueueInput): HubQueue {
     push({
       id: `job:${job.id}`, track, column: job.phase === "running" ? "now" : "next",
       way: job.direction === "toSpectra" ? "up" : job.direction === "fromSpectra" ? "down" : "check",
+      toward: job.direction === "toSpectra" ? "up" : job.direction === "fromSpectra" ? "down" : undefined,
       grantId: job.grantId, ink: job.grantId ? inks.get(job.grantId) : undefined, title: name || "A file",
       reason: job.reason ?? (job.direction === "toSpectra" ? "Sending to Spectra" : job.direction === "fromSpectra" ? "Saving here" : "Looking through"),
       progress: job.total ? { synced: job.synced ?? 0, total: job.total } : undefined, at: job.startedAt, actions: [],
@@ -434,7 +500,7 @@ export function deviceFlows(model: DevicesModel, queue: HubQueue): Map<string, D
   for (const item of queue.now) {
     const flow = flowOf(item);
     if (!flow) continue;
-    flow.moving = true;
+    if (item.way === "up" || item.way === "down") flow.moving = true;
     if (item.way === "up") flow.up += itemFiles(item);
     else if (item.way === "down") flow.down += itemFiles(item);
   }
@@ -447,6 +513,22 @@ export function deviceFlows(model: DevicesModel, queue: HubQueue): Map<string, D
     if (flow && (item.way === "stuck" || item.way === "both")) flow.stuck += 1;
   }
   return flows;
+}
+
+export type DeviceItems = { needs: QueueItem[]; now: QueueItem[]; next: QueueItem[] };
+
+/** The queue's rows behind each computer's counts, to show when they are asked about. */
+export function deviceItems(model: DevicesModel, queue: HubQueue): Map<string, DeviceItems> {
+  const devices = [...(model.thisComputer ? [model.thisComputer] : []), ...model.others];
+  const owner = new Map<string, string>();
+  for (const device of devices) for (const folder of device.folders) owner.set(folder.id, deviceKey(device));
+  const items = new Map(devices.map((device) => [deviceKey(device), { needs: [], now: [], next: [] } as DeviceItems]));
+  for (const column of ["needs", "now", "next"] as const)
+    for (const item of queue[column]) {
+      const key = item.grantId ? owner.get(item.grantId) : column !== "needs" && model.thisComputer ? deviceKey(model.thisComputer) : undefined;
+      if (key) items.get(key)?.[column].push(item);
+    }
+  return items;
 }
 
 export function deviceKey(device: DeviceView) {
@@ -480,10 +562,20 @@ export function hubSummary(input: {
   if (!anyone) return { tone: "setup", sentence: "Use the files on your computer in Spectra." };
   if (queue.needs.length) return { tone: "attention", sentence: queue.needs.length === 1 ? "One thing needs you." : `${queue.needs.length} things need you.` };
   if (here?.live && here.paused) return { tone: "paused", sentence: "Paused. Nothing syncs until you resume." };
-  if (here && !here.live) return { tone: "offline", sentence: "This computer isn't connected." };
-  if (queue.now.length) {
-    const files = queue.now.reduce((sum, item) => sum + itemFiles(item), 0);
-    return { tone: "busy", sentence: queue.now.length === 1 && !queue.now[0]!.progress ? `Syncing ${queue.now[0]!.title}.` : `Syncing ${plural(files, "file")}.` };
+  if (here && !here.live && !here.sealed) return { tone: "offline", sentence: "This computer isn't connected." };
+  const moving = queue.now.filter((item) => item.way === "up" || item.way === "down");
+  if (moving.length) {
+    const files = moving.reduce((sum, item) => sum + itemFiles(item), 0);
+    return { tone: "busy", sentence: moving.length === 1 && !moving[0]!.progress ? `Syncing ${moving[0]!.title}.` : `Syncing ${plural(files, "file")}.` };
+  }
+  const looking = queue.now.find((item) => item.track.startsWith("folder:") && item.way === "check");
+  if (looking) return { tone: "busy", sentence: `Looking through ${looking.title}.` };
+  const waiting = queue.next.filter((item) => item.grantId && (item.track.startsWith("path:") || item.track.startsWith("file:") || item.count));
+  if (waiting.length) {
+    const files = waiting.reduce((sum, item) => sum + itemFiles(item), 0);
+    const only = waiting.length === 1 ? waiting[0]! : undefined;
+    const why = only && only.reason.charAt(0).toLowerCase() + only.reason.slice(1);
+    return { tone: "ok", sentence: only && files === 1 ? `${only.title} waits: ${why}.` : `${plural(files, "file")} ${files === 1 ? "waits its" : "wait their"} turn.` };
   }
   const folders = [...(here?.folders ?? []), ...model.others.flatMap((device) => device.folders)];
   if (!folders.length) return { tone: "ok", sentence: "Connected. Add a folder or files to use them in Spectra." };

@@ -36,6 +36,6 @@ describe("AI authority policy", () => {
   it("states the concrete local-file consequence", () => {
     expect(
       decideAiAuthority({ target: "local_file", fileCount: 3 }).consequence,
-    ).toBe("This will affect 3 files on this PC.");
+    ).toBe("This will affect 3 files on this computer.");
   });
 });

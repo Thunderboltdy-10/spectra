@@ -785,6 +785,7 @@ function BenchCard({
               Stop
             </Button>
           ) : (
+            // No promise back: the button turns into Stop at once, which must take the next press.
             <Button size="sm" variant="secondary" disabled={!canEdit} onClick={() => void bench.runPrompt(entry.prompt)}>
               <Icon name="play" size={14} />
               {current ? "Run again" : "Run"}

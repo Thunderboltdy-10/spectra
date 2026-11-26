@@ -1,6 +1,7 @@
 "use client";
 
 import { buttonVariants } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { forwardRef, useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
@@ -180,6 +181,7 @@ export const QuestionCard = forwardRef<
             <IconButton icon="chevronRight" label="Next question" size="compact" className="size-6" onClick={() => onStep(1)} />
           </span>
         ) : null}
+        <IconButton icon="close" label="Answer later" size="compact" className="-mr-1.5 -mt-0.5 size-7 shrink-0" onClick={onLater} />
       </div>
 
       {question.batch ? (
@@ -261,7 +263,7 @@ export const QuestionCard = forwardRef<
                 event.target.value = "";
                 if (!file) return;
                 const attachment = await readCommandAttachment(file);
-                if (attachment.error) return;
+                if (attachment.error) return void toast.error(`${file.name}: ${attachment.error}`);
                 void send("file", { kind: "text", text: `Here is ${file.name}.`, attachments: [attachment] });
               }}
             />
@@ -298,9 +300,6 @@ export const QuestionCard = forwardRef<
             Open thread
           </button>
         ) : null}
-        <button type="button" onClick={onLater} title="Spectra waits; the thread's tab keeps the question until you answer" className={footerLink}>
-          Answer later
-        </button>
         {!approval && !question.batch ? (
           <button type="button" disabled={Boolean(busy)} onClick={() => void send("skip", { kind: "skip" })} className={cn(footerLink, "ml-auto")}>
             Skip, use your judgement

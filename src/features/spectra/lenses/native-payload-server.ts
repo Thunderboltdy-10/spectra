@@ -29,6 +29,46 @@ export type NativePayloadTruth = {
   compatibilityProfile: "strict-native" | "enhanced" | "spectra-native";
 };
 
+/*
+ * Verified bytes by their hash. One document with thirty pictures asks for its
+ * whole package thirty times in a second; it is brought from storage once.
+ * Who may read it is still asked of Convex on every request (the query that
+ * hands out the address), and the hash names the bytes, so a kept copy can
+ * never be another revision. Callers get their own copy to change.
+ */
+const KEPT_PAYLOAD_BYTES = 96_000_000;
+const KEPT_PAYLOAD_MS = 5 * 60_000;
+const keptPayloads = new Map<string, { bytes: Promise<Uint8Array>; size: number; at: number }>();
+
+async function verifiedBytes(truth: { url: string | null; bytes: number; hash: string }) {
+  const now = Date.now();
+  for (const [hash, kept] of keptPayloads) if (now - kept.at > KEPT_PAYLOAD_MS) keptPayloads.delete(hash);
+  const kept = keptPayloads.get(truth.hash);
+  if (kept && kept.size === truth.bytes) {
+    keptPayloads.delete(truth.hash);
+    keptPayloads.set(truth.hash, { ...kept, at: now });
+    return (await kept.bytes).slice();
+  }
+  const bytes = (async () => {
+    const response = await fetch(truth.url!, { cache: "no-store" });
+    if (!response.ok) throw new Error("NATIVE_PAYLOAD_FETCH_FAILED");
+    const payload = new Uint8Array(await response.arrayBuffer());
+    if (payload.byteLength !== truth.bytes || (await sha256Payload(payload)) !== truth.hash)
+      throw new Error("NATIVE_PAYLOAD_VERIFICATION_FAILED");
+    return payload;
+  })();
+  keptPayloads.set(truth.hash, { bytes, size: truth.bytes, at: now });
+  bytes.catch(() => keptPayloads.delete(truth.hash));
+  let total = 0;
+  for (const entry of keptPayloads.values()) total += entry.size;
+  for (const [hash, entry] of keptPayloads) {
+    if (total <= KEPT_PAYLOAD_BYTES) break;
+    total -= entry.size;
+    keptPayloads.delete(hash);
+  }
+  return (await bytes).slice();
+}
+
 export async function fetchVerifiedNativePayload(
   workId: Id<"spectraArtifacts">,
   prefer: "cloud" | "local-latest" = "cloud",
@@ -38,15 +78,7 @@ export async function fetchVerifiedNativePayload(
     NativePayloadTruth | null
   >("replicas:payloadForWork", { workId, prefer });
   if (!truth?.url) throw new Error("NATIVE_PAYLOAD_UNAVAILABLE");
-  const response = await fetch(truth.url, { cache: "no-store" });
-  if (!response.ok) throw new Error("NATIVE_PAYLOAD_FETCH_FAILED");
-  const payload = new Uint8Array(await response.arrayBuffer());
-  if (
-    payload.byteLength !== truth.bytes ||
-    (await sha256Payload(payload)) !== truth.hash
-  )
-    throw new Error("NATIVE_PAYLOAD_VERIFICATION_FAILED");
-  return { truth, payload };
+  return { truth, payload: await verifiedBytes(truth) };
 }
 
 export async function fetchVerifiedNativePayloadByHash(
@@ -58,12 +90,7 @@ export async function fetchVerifiedNativePayloadByHash(
     { url: string | null; bytes: number; mediaType: string; hash: string } | null
   >("payloads:get", { hash, ...(workId ? { workId } : {}) });
   if (!truth?.url) throw new Error("NATIVE_PAYLOAD_UNAVAILABLE");
-  const response = await fetch(truth.url, { cache: "no-store" });
-  if (!response.ok) throw new Error("NATIVE_PAYLOAD_FETCH_FAILED");
-  const payload = new Uint8Array(await response.arrayBuffer());
-  if (payload.byteLength !== truth.bytes || (await sha256Payload(payload)) !== truth.hash)
-    throw new Error("NATIVE_PAYLOAD_VERIFICATION_FAILED");
-  return { truth, payload };
+  return { truth, payload: await verifiedBytes(truth) };
 }
 
 export async function fetchStoredNativeBase(

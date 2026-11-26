@@ -9,7 +9,8 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 const schema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("open"), artifactId: z.string().min(1) }),
+  // `quiet`: read ahead of anyone opening it, so no computer is asked for a page it has not sent.
+  z.object({ action: z.literal("open"), artifactId: z.string().min(1), quiet: z.boolean().optional() }),
   z.object({ action: z.literal("materialize"), artifactId: z.string().min(1), content: z.unknown().optional() }),
   // OneNote and Spectra never conflict (see server.ts), so a resolution is
   // accepted for the shared client but changes nothing.
@@ -28,8 +29,8 @@ export async function POST(request: Request) {
   try {
     const input = schema.parse(await request.json());
     const workId = input.artifactId as Id<"spectraArtifacts">;
-    if (input.action === "open") return NextResponse.json(await openOnenoteArtifact(workId));
-    if (input.action === "materialize") return NextResponse.json(await materializeOnenoteArtifact(workId, input.content));
+    if (input.action === "open") return NextResponse.json(await openOnenoteArtifact(workId, input.quiet === true));
+    if (input.action === "materialize") return NextResponse.json(await materializeOnenoteArtifact(workId));
     const recorded = await reconcileOnenote(workId);
     if (recorded.duplicate) return NextResponse.json({ state: "current", durableNative: true, receipt: recorded.receipt, attribution: recorded.attribution });
     return NextResponse.json({

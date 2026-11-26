@@ -1,5 +1,6 @@
 "use client";
 
+import { IslandMark } from "@/components/ui/island-marks";
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { foldUnchanged, wordDiff } from "../../collaboration/word-diff";
 import { AlertCircle, ArrowLeft, Loader2, Plus, RotateCcw } from "@/components/icons/glyph-icons";
@@ -379,6 +380,7 @@ export function VersionStage({
   const ready = Boolean(version.after);
   return (
     <section className="version-stage" data-fills={fills || undefined} style={style} aria-label={`Version from ${longDate.format(version.createdAt)}`}>
+      <IslandMark kind="inert" />
       <header className="version-stage-head">
         {fills ? <IconButton icon={<ArrowLeft className="size-4" />} label="Back to versions" onClick={onBack} size="compact" /> : null}
         <div className="min-w-0 flex-1">

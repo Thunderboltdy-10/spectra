@@ -1164,15 +1164,17 @@ export async function syncSourceNodes(
   kind: OrgNodeKind,
   sourceId: string,
   title: unknown,
+  { edited = true }: { edited?: boolean } = {},
 ) {
   const name = sanitizeNodeName(title);
   const nodes = await findNodesForSource(ctx, kind, sourceId);
   const now = Date.now();
   for (const node of nodes) {
-    const patch: Record<string, unknown> = { activityAt: now };
+    const patch: Record<string, unknown> = edited ? { activityAt: now } : {};
     if (node.name !== name) patch.name = name;
     if (node.typeKey === undefined) patch.typeKey = typeKeyFor(node.kind);
     if (patch.name !== undefined) patch.updatedAt = now;
+    if (!Object.keys(patch).length) continue;
     await ctx.db.patch(node._id, patch);
     /* References show the target's name and its activity, so they follow both. */
     for (const link of await findNodesForSource(ctx, "link", node._id))
@@ -1181,7 +1183,7 @@ export async function syncSourceNodes(
         ...(link.typeKey === undefined
           ? { typeKey: node.typeKey ?? typeKeyFor(node.kind) }
           : {}),
-        activityAt: now,
+        ...(edited ? { activityAt: now } : {}),
       });
   }
   if (kind === "work") {

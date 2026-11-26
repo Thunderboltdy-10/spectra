@@ -157,7 +157,8 @@ export function assertPrimarySpectraRouting(
 }
 
 
-/** A dated Claude id saved before the model list used the CLI's aliases becomes its alias. */
-export function claudeModelAlias(model: string) {
+/** A dated Claude id the list no longer offers becomes its family's alias. */
+export function claudeModelAlias(model: string, offered: ReadonlyArray<{ id: string }> = []) {
+  if (offered.some((item) => item.id === model)) return model;
   return model.replace(/^claude-(fable|opus|sonnet|haiku)-\d[\d-]*$/, "$1");
 }

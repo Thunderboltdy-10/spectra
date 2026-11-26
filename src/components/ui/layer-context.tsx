@@ -21,11 +21,13 @@ export function HostLayer({
   layer,
   children,
 }: {
-  layer: SpectraLayer;
+  /** Left out, the surface keeps the layer of what it sits in. */
+  layer?: SpectraLayer;
   children: React.ReactNode;
 }) {
+  const outer = React.useContext(HostLayerContext);
   return (
-    <HostLayerContext.Provider value={layer}>
+    <HostLayerContext.Provider value={layer ?? outer}>
       {children}
     </HostLayerContext.Provider>
   );
@@ -35,7 +37,8 @@ export function resolveFloatingLayer(
   explicit: SpectraLayer | undefined,
   host: SpectraLayer | null,
 ): SpectraLayer {
-  if (explicit) return explicit;
+  // A named layer below its own host would open behind it, so the host wins.
+  if (explicit) return host && LAYERS.indexOf(host) > LAYERS.indexOf(explicit) ? host : explicit;
   if (host && LAYERS.indexOf(host) > LAYERS.indexOf("dropdown")) return host;
   return "dropdown";
 }

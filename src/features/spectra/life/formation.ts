@@ -86,6 +86,8 @@ export class Formation {
   hold = false;
   /** A held formation breathes light along its strokes (loading). */
   shimmer = false;
+  /** How fast it draws itself: a loading figure must be whole lines before what it stands for arrives. */
+  pace = 1;
   /** Drawn only inside this rect: the visible part of the element it stands for. */
   clip: Rect | null = null;
   age = 0;
@@ -227,7 +229,7 @@ export class Formation {
       this.a[i] = 0;
       this.seat[i] = 0;
       this.state[i] = Bead.Waiting;
-      this.delay[i] = d / speed + Math.random() * 0.05;
+      this.delay[i] = (d / speed + Math.random() * 0.05) / this.pace;
     }
     this.phase = "forming";
   }
@@ -474,8 +476,8 @@ export class Formation {
       const s = this.seed[i];
       const nx = Math.sin(this.y[i] * 0.02 + time * 1.3 + s) + Math.sin(this.y[i] * 0.007 - time * 0.6 + s * 0.3) * 0.6;
       const ny = Math.cos(this.x[i] * 0.018 - time * 1.1 + s) + Math.cos(this.x[i] * 0.008 + time * 0.5 + s * 0.7) * 0.6;
-      const wander = Math.min(1, distance / 40) * (breaking ? 60 : 120);
-      const stiffness = breaking ? 260 : 340;
+      const wander = Math.min(1, distance / 40) * (breaking ? 60 : 120 * this.pace);
+      const stiffness = breaking ? 260 : 340 * this.pace * this.pace;
       const damping = 2 * 0.86 * Math.sqrt(stiffness);
       this.vx[i] += (dx * stiffness - this.vx[i] * damping + nx * wander) * dt;
       this.vy[i] += (dy * stiffness - this.vy[i] * damping + ny * wander) * dt;
@@ -485,10 +487,10 @@ export class Formation {
         // A dot reaches for its neighbours as it arrives, so the line grows
         // out of the dots continuously rather than appearing once they stop.
         const speed = Math.hypot(this.vx[i], this.vy[i]);
-        const near = 1 - smooth(1, 7, distance);
-        const goal = near * (1 - smooth(60, 220, speed));
+        const near = 1 - smooth(1, 7 * this.pace, distance);
+        const goal = near * (1 - smooth(60 * this.pace, 220 * this.pace, speed));
         const cap = distance < 1.5 ? 1 : goal;
-        if (cap > this.seat[i]) this.seat[i] = Math.min(cap, this.seat[i] + dt * 7);
+        if (cap > this.seat[i]) this.seat[i] = Math.min(cap, this.seat[i] + dt * 7 * this.pace);
         else this.seat[i] = Math.max(goal, this.seat[i] - dt * 10);
         if (this.seat[i] > 0.4) {
           // Seated dots lock onto their place, so fused lines are exact.
@@ -502,7 +504,7 @@ export class Formation {
       this.r[i] += (this.tr[i] - this.r[i]) * tint;
       this.g[i] += (this.tg[i] - this.g[i]) * tint;
       this.b[i] += (this.tb[i] - this.b[i]) * tint;
-      this.a[i] += (this.ta[i] - this.a[i]) * Math.min(1, 7 * dt);
+      this.a[i] += (this.ta[i] - this.a[i]) * Math.min(1, 7 * this.pace * dt);
     }
     const whole = this.wholeness();
     const fillGoal = this.fillGone ? 0 : !breaking && pending === 0 && this.scatterLeft <= 0 ? smooth(0.5, 1, whole) : breaking ? Math.min(this.fillLevel, whole) : 0;

@@ -16,7 +16,7 @@ import type { ResultCardStreamView } from "../ai/stream-events";
 import type { SpectraArtifact } from "../data/api";
 import { isArtifactTypeKey } from "../artifacts/registry";
 import { suggestedEmbedInteraction } from "../capabilities";
-import { workTypeMeta } from "./artifact-card";
+import { presentArtifact } from "../artifacts/presentation";
 import { useArtifactEmbedContainer } from "./artifact-embed-host";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 
@@ -143,7 +143,7 @@ export function ComposerArtifactDock({
       aria-label="Artifacts from this conversation"
     >
       {rows.map((artifact) => {
-        const meta = workTypeMeta[artifact.blueprintKey];
+        const meta = presentArtifact(artifact);
         const Icon = meta?.icon ?? FileText;
         const busy = pendingKeys.has(pendingKeepKey(threadId, artifact._id));
         return (

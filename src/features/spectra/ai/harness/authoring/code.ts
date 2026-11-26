@@ -165,19 +165,62 @@ function numbered(source: string, from = 1, to?: number) {
     .join("\n");
 }
 
-export function codeOutline(content: unknown, options: { file?: string; from?: number; to?: number; max?: number } = {}) {
+/** The lines with a text, as a search across a project gives them. */
+function foundLines(files: CodeFile[], find: string, max: number) {
+  const pattern = /^\/(.+)\/([a-z]*)$/.exec(find);
+  let matches: (line: string) => boolean;
+  try {
+    const test = pattern ? new RegExp(pattern[1]!, pattern[2]!.replace(/[gy]/g, "")) : null;
+    matches = (line) => (test ? test.test(line) : line.toLowerCase().includes(find.toLowerCase()));
+  } catch {
+    throw new AuthoringError(`find: ${find} is not a valid regular expression.`);
+  }
+  const lines = files.flatMap((file) => file.source.split("\n").flatMap((line, index) => (matches(line.slice(0, 2_000)) ? [`${file.path}:${index + 1}  ${line.trim().slice(0, 240)}`] : [])));
+  return lines.length ? truncate(lines.join("\n"), max) : `Nothing has "${find}".`;
+}
+
+/** The names a file offers the others, so a project can be found in without reading all of it. */
+function offers(source: string) {
+  const names = [...source.matchAll(/\bexport\s+(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|type|interface|enum)\s+([\w$]+)/g)].map((match) => match[1]!);
+  return names.length ? `: ${names.slice(0, 12).join(", ")}${names.length > 12 ? ", …" : ""}` : "";
+}
+
+export function codeOutline(content: unknown, options: { file?: string; find?: string; from?: number; to?: number; max?: number } = {}) {
   const code = normalizeCodeContent(content);
-  const header = `${code.runtime} runtime; entry ${code.files.find((file) => file.id === code.entryFileId)?.path ?? "?"}. Files: ${code.files
-    .map((file) => `${file.path} (${file.source.split("\n").length} lines)`)
-    .join(", ")}.`;
+  const max = options.max ?? 12_000;
   const files = options.file ? [findFile(code.files, options.file, "read")] : code.files;
-  const body = files.map((file) => `--- ${file.path}\n${numbered(file.source, options.from ?? 1, options.to)}`).join("\n");
-  return truncate(`${header}\n${body}`, options.max ?? 12_000);
+  if (options.find) return foundLines(files, options.find, max);
+  const entry = code.files.find((file) => file.id === code.entryFileId)?.path ?? "?";
+  const header = `${code.runtime} runtime; entry ${entry}.`;
+  const bodies = files.map((file) => `--- ${file.path}\n${numbered(file.source, options.from ?? 1, options.to)}`);
+  const total = bodies.reduce((sum, body) => sum + body.length, 0);
+  // Too much for one reading: every file is named, and the entry comes first.
+  if (files.length > 1 && total > max) {
+    const listing = files.map((file) => `${file.path} (${file.source.split("\n").length} lines)${offers(file.source)}`).join("\n");
+    const order = [...files].sort((a, b) => Number(b.path === entry) - Number(a.path === entry));
+    let room = max - listing.length;
+    const shown = order.flatMap((file) => {
+      const body = bodies[files.indexOf(file)]!;
+      if (body.length > room) return [];
+      room -= body.length;
+      return [body];
+    });
+    return `${header}\n${listing}\n${shown.length < files.length ? `Read the rest one file at a time (file), or find text across them (find).\n` : ""}${shown.join("\n")}`;
+  }
+  const names = `Files: ${code.files.map((file) => `${file.path} (${file.source.split("\n").length} lines)`).join(", ")}.`;
+  const body = bodies.join("\n");
+  if (files.length === 1 && body.length > max) {
+    const shown = body.slice(0, max).split("\n").slice(0, -1);
+    const last = (options.from ?? 1) + shown.length - 2;
+    return `${header} ${names}\n${shown.join("\n")}\n… continues: read from ${last + 1}.`;
+  }
+  return `${header} ${names}\n${body}`;
 }
 
 export function codeReadback(content: unknown, previous?: unknown) {
   const code = normalizeCodeContent(content);
-  if (!previous) return codeOutline(code, { max: 2_400 });
+  if (!previous)
+    return `${code.runtime} runtime; entry ${code.files.find((file) => file.id === code.entryFileId)?.path ?? "?"}. Files: ${code.files.map((file) => `${file.path} (${file.source.split("\n").length} lines)`).join(", ")}.`;
   const before = normalizeCodeContent(previous);
   const prior = new Map(before.files.map((file) => [file.id, file]));
   const lines = [`${code.files.length} file${code.files.length === 1 ? "" : "s"}.`];

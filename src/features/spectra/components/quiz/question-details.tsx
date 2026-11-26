@@ -6,6 +6,7 @@ import { aiRegionAttr } from "../ai-region-path";
 import type { QuizQuestion } from "../artifact-content-model";
 import { ChipInput } from "../sheet/chip-input";
 import { NumberField } from "@/components/ui/number-field";
+import { SuggestInput, useSuggestions } from "@/components/ui/suggest-input";
 
 /*
  * What most questions never need, folded under the sheet's "More options"
@@ -55,6 +56,8 @@ type DetailsProps = {
 
 export function QuestionDetails({ question, qPath, aiField, onChange }: DetailsProps) {
   const control = (suffix: string) => ({ "data-ai-region": aiRegionAttr(aiField(suffix)), ...targetAttrs(`${qPath}/${suffix}`) });
+  const sections = useSuggestions("section");
+  const pools = useSuggestions("pool");
   return (
     <div className="sheet-options">
       <label className="sheet-option">
@@ -148,20 +151,19 @@ export function QuestionDetails({ question, qPath, aiField, onChange }: DetailsP
       </label>
       <label className="sheet-option">
         <span>Section</span>
-        <input className="sheet-input" value={question.section ?? ""} placeholder="Foundations" aria-label="Section" onChange={(event) => onChange({ section: event.target.value || undefined })} />
+        <SuggestInput className="sheet-input" options={sections} value={question.section ?? ""} placeholder="Foundations" aria-label="Section" onChange={(section) => onChange({ section: section || undefined })} />
       </label>
       <label className="sheet-option">
         <span>Random pool</span>
         <span className="sheet-option-minutes">
-          <input
+          <SuggestInput
             className="sheet-input quiz-detail-pool"
+            options={pools}
             value={question.poolId ?? ""}
             placeholder="None"
             aria-label="Random pool"
             title="Questions with the same pool name share one draw count. Ungrouped questions always appear."
-            onChange={(event) =>
-              onChange({ poolId: event.target.value || undefined, poolDrawCount: event.target.value ? (question.poolDrawCount ?? 1) : undefined })
-            }
+            onChange={(pool) => onChange({ poolId: pool || undefined, poolDrawCount: pool ? (question.poolDrawCount ?? 1) : undefined })}
           />
           {question.poolId ? (
             <>

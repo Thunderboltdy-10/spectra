@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DismissibleArtifactNotice } from "../components/dismissible-artifact-notice";
+import { StudioNote } from "../components/studio-note";
 
 afterEach(cleanup);
 
@@ -9,13 +9,13 @@ describe("artifact sync notice dismissal", () => {
   it("hides repeated feedback without resolving or discarding a conflict", () => {
     const resolve = vi.fn();
     const notice = (identity = "native-revision-a") => (
-      <DismissibleArtifactNotice artifactId="paper" identity={identity} role="alert">
+      <StudioNote artifactId="paper" identity={identity} role="alert">
         <span>Both copies changed.</span>
         <button onClick={resolve}>Keep Spectra version</button>
-      </DismissibleArtifactNotice>
+      </StudioNote>
     );
     const { rerender } = render(notice());
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss sync notice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close this note" }));
     rerender(notice());
     expect(screen.queryByRole("alert")).toBeNull();
     expect(resolve).not.toHaveBeenCalled();
@@ -28,15 +28,15 @@ describe("artifact sync notice dismissal", () => {
 
   it("does not carry dismissal to another artifact or a new occurrence after recovery", () => {
     const notice = (artifactId: string) => (
-      <DismissibleArtifactNotice artifactId={artifactId} identity="offline">
+      <StudioNote artifactId={artifactId} identity="offline">
         Reconnecting while keeping your draft.
-      </DismissibleArtifactNotice>
+      </StudioNote>
     );
     const { rerender } = render(notice("paper"));
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss sync notice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close this note" }));
     rerender(notice("deck"));
     expect(screen.getByRole("status")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss sync notice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close this note" }));
     rerender(<></>);
     rerender(notice("deck"));
     expect(screen.getByRole("status")).toBeTruthy();

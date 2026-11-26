@@ -134,6 +134,8 @@ export type PlatformAdministrationOverview = {
     artifactsCreated: number | null;
     messages: number | null;
     retentionPercent: number;
+    aiRuns: number | null;
+    aiRunsFailed: number | null;
   };
   metricStates: {
     activeSchools: AdministrationMetricState;

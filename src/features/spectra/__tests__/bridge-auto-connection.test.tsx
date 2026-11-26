@@ -14,8 +14,8 @@ vi.mock("../bridge/use-bridge", () => ({ useBridgeHealth: () => ({ checked: true
 vi.mock("../devices/pairing", () => ({ rejoinBridge: h.rejoin }));
 vi.mock("../settings/preference-store", () => ({ useSpectraPreferences: () => ({ hydrated: false, preferences: { ai: { runtimeChosen: true } } }) }));
 vi.mock("../ai/use-agent-runtime", () => ({ recheckAgentRuntime: h.runtime, useAgentRuntime: () => ({}) }));
-vi.mock("../bridge/device-works", () => ({ deviceStoreSummary: vi.fn(async () => ({ storeId: "fixture" })), publishDeviceState: vi.fn(), useDeviceState: () => ({ storeId: null }) }));
-vi.mock("../bridge/availability", () => ({ publishBridgeAvailability: vi.fn() }));
+vi.mock("../bridge/device-works", () => ({ deviceStoreSummary: vi.fn(async () => ({ storeId: "fixture" })), publishDeviceState: vi.fn(), useDeviceState: () => ({ storeId: null, bridgeMoves: false }), useHomeQuestion: () => null }));
+vi.mock("../bridge/availability", async (original) => ({ ...(await original<typeof import("../bridge/availability")>()), publishBridgeAvailability: vi.fn() }));
 import { BridgeConnection } from "../bridge/bridge-discovery-mount";
 
 beforeEach(() => {

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/icons";
-import { SpectraMark } from "@/components/spectra-mark";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 import { FoundryNav, type FoundryView } from "@/features/spectra/components/agent/foundry-nav";
 import { createEmptyExtraction, type EvidenceBinding } from "@/features/spectra/agents/foundry";
 import { ContextFiles } from "@/features/spectra/agents/interview/context-files";
@@ -332,8 +332,8 @@ export function Agents() {
                   <ol className="sp-agent-said" aria-live="polite">
                     {FEEDBACK.slice(0, said).map((item, index) => (
                       <li key={item.on} data-said={index}>
-                        <span className="sp-agent-said-who">
-                          <SpectraMark size={14} />
+                        <span className="sp-agent-said-who" data-prism-host>
+                          <PrismLoader size={14} optics="dormant" interactive />
                           IA feedback coach
                         </span>
                         <p>{item.say}</p>

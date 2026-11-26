@@ -1,5 +1,6 @@
 "use client";
 
+import { SEEN_MS, SEEN_THRESHOLDS, seenEnough, UNSEEN_FALLBACK_MS, UNSEEN_LONGEST_MS } from "./ai-unseen";
 import { useEffect, type RefObject } from "react";
 import { life, type Rect } from "../life/life";
 import { markArrival, markWorking } from "../life/use-life";
@@ -59,10 +60,6 @@ export const MAX_MOMENTS = 4;
 const SETTLE_MS = 360;
 /** At most this many regions carry the band at once. */
 export const MAX_GLOWS = 3;
-/** What Spectra changed counts as seen after this long half in view (MOTION.md, "Afterwards"). */
-export const SEEN_MS = 1500;
-/** Without a way to tell what is in view, the tint simply fades after this long. */
-export const UNSEEN_FALLBACK_MS = 4000;
 /** The tint's fade, before its mark is removed (--motion-slow and a little). */
 const FADE_MS = 700;
 /** At most this many changed regions hold a tint. */
@@ -332,13 +329,15 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
             (entries) => {
               for (const entry of entries) {
                 if (!unseen.has(entry.target)) continue;
+                const inView = seenEnough(entry) && document.visibilityState === "visible";
                 const timer = unseen.get(entry.target);
+                // Already counting: scrolling a little does not start it over.
+                if (inView && timer) continue;
                 if (timer) clearTimeout(timer);
-                const inView = entry.isIntersecting && document.visibilityState === "visible";
                 unseen.set(entry.target, inView ? setTimeout(() => fade(entry.target), SEEN_MS) : null);
               }
             },
-            { threshold: 0.5 },
+            { threshold: SEEN_THRESHOLDS },
           );
     const markUnseen = (element: Element) => {
       if (unseen.has(element) || unseen.size >= MAX_UNSEEN) return;
@@ -346,6 +345,7 @@ export function useEditorFieldMoments(rootRef: RefObject<HTMLElement | null>, { 
       if (seenObserver) {
         unseen.set(element, null);
         seenObserver.observe(element);
+        setTimeout(() => { if (unseen.has(element)) fade(element); }, UNSEEN_LONGEST_MS);
       } else {
         unseen.set(element, setTimeout(() => fade(element), UNSEEN_FALLBACK_MS));
       }

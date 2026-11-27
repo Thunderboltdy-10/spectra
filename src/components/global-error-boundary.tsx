@@ -61,7 +61,7 @@ export class IsolatedErrorBoundary extends Component<IsolatedProps, IsolatedStat
     if (fallback !== undefined) return fallback;
     return failure.offline ? (
       <p className="px-4 py-6 text-caption text-[var(--text-secondary)]" role="status">
-        You're offline. This part comes back when you are.
+        You’re offline. This part comes back when you are.
       </p>
     ) : (
       <div role="alert" className="flex flex-wrap items-center gap-3 px-4 py-6">

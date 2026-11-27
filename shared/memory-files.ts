@@ -4,11 +4,21 @@
  * - about: who they are and what they are working on. Always loaded.
  * - preferences: how they like Spectra to work, each line in the context it
  *   applies to. Always loaded, so changing model never changes the behaviour.
- * - topics: longer notes on one matter (a project, an exam, a goal). Only their
- *   one-line summaries are always loaded; read_memory opens one when it matters.
+ * - topics: notes on one matter (a project, an exam, a goal). Each says when it
+ *   is read (`load`): always, beside the system prompt, for the few that shape
+ *   every answer; in a workspace, when the conversation is in one of its places;
+ *   or when it matters, when only its one-line summary is loaded and
+ *   read_memory opens it.
  *
- * Every file has a cap, so what is always loaded stays small and the agent has
- * to keep it sharp rather than let it grow. The number of topics can grow.
+ * Every file has a size limit, so what is loaded stays sharp rather than grows.
+ * The number of topics has no quota: the agent is told to keep them few, and the
+ * person sees how much Spectra reads before every message. A ceiling far above
+ * any real use only protects the head row's size.
+ *
+ * A note can come from a conversation (spectra), from the person (you), or from
+ * another AI through the passport (passport). Imported notes carry less weight:
+ * they are background, possibly dated, until the person or a conversation
+ * confirms them.
  */
 
 export const MEMORY_CAPS = {
@@ -17,10 +27,22 @@ export const MEMORY_CAPS = {
   topic: 4_000,
   topicTitle: 60,
   topicSummary: 140,
-  topics: 80,
+  /** A safety ceiling for the head row, never a quota the agent is told about. */
+  topics: 400,
 } as const;
 
+/**
+ * What Spectra reads before every message, beyond which the person is told it
+ * is getting heavy. Guidance, not a limit: nothing is refused for passing it.
+ */
+export const MEMORY_ALWAYS_GUIDE_CHARS = 9_000;
+
 export type MemoryFileName = "about" | "preferences" | "topic";
+export type MemoryLoad = "always" | "place" | "ask";
+export type MemorySource = "spectra" | "you" | "passport";
+
+export const MEMORY_LOADS: readonly MemoryLoad[] = ["always", "place", "ask"];
+export const MEMORY_SOURCES: readonly MemorySource[] = ["spectra", "you", "passport"];
 
 export type MemoryChange = {
   file: MemoryFileName;
@@ -37,18 +59,50 @@ export type MemoryChange = {
   rewrite?: string;
   /** Erase the topic. */
   remove?: boolean;
+  /** When the topic is read. */
+  load?: MemoryLoad;
+  /** The workspaces a "place" topic belongs to. */
+  placeIds?: string[];
+  /** Who wrote it; only an import says passport. */
+  source?: MemorySource;
+  /** The app a passport note came from: ChatGPT, Claude, Gemini. */
+  origin?: string;
 };
 
 export type MemoryChangeResult = { ok: true; message: string } | { ok: false; message: string };
 
-export type MemoryTopicEntry = { slug: string; title: string; summary: string; chars: number; updatedAt: number };
+export type MemoryTopicEntry = {
+  slug: string;
+  title: string;
+  summary: string;
+  chars: number;
+  updatedAt: number;
+  load?: MemoryLoad;
+  placeIds?: string[];
+  source?: MemorySource;
+  origin?: string;
+};
+
+/** A topic whose text is loaded with the head: an always one, or one for the place the run is in. */
+export type MemoryLoadedTopic = { slug: string; title: string; content: string; load: "always" | "place"; source?: MemorySource; origin?: string };
 
 export type MemoryHead = {
   enabled: boolean;
   about: string;
   preferences: string;
   topics: MemoryTopicEntry[];
+  /** Topics read before every message (always) or in this place, with their text. */
+  loaded?: MemoryLoadedTopic[];
 };
+
+export const topicLoad = (entry: Pick<MemoryTopicEntry, "load">): MemoryLoad => entry.load ?? "ask";
+
+/** How many characters Spectra reads about the person before every message, wherever they are. */
+export function alwaysLoadedChars(head: Pick<MemoryHead, "about" | "preferences" | "topics">) {
+  const index = head.topics.filter((topic) => topicLoad(topic) !== "always").reduce((sum, topic) => sum + topic.slug.length + topic.summary.length + 4, 0);
+  const always = head.topics.filter((topic) => topicLoad(topic) === "always").reduce((sum, topic) => sum + topic.chars + topic.title.length, 0);
+  return head.about.length + head.preferences.length + always + index;
+}
 
 export function memorySlug(value: string) {
   return value

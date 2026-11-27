@@ -40,7 +40,7 @@ import { HOME_PATH, threadHref } from "@/features/spectra/chat/home-routes";
 
 /*
  * The rail (SHELL.md, "The rail"): the prism and the name as the way home,
- * the six destinations, recent threads, a few pinned works, and one account
+ * the destinations, recent threads, a few pinned works, and one account
  * row. Collapsed, the prism itself opens it again. It is 232 px wide, or 56 px of icons when collapsed — by the
  * user, by a crowded page, or below 1024 px. Its width is one CSS variable,
  * `--spectra-rail-width`, so the stage and the island follow it exactly.
@@ -135,7 +135,7 @@ const PINNED_LIMIT = 6;
 const THREAD_LIMIT = 8;
 
 export type RailDestination = {
-  key: "home" | "library" | "calendar" | "school" | "agents" | "devices" | "admin" | "platform";
+  key: "home" | "library" | "calendar" | "school" | "agents" | "devices" | "profile" | "admin" | "platform";
   href: string;
   label: string;
   glyph: IconName;
@@ -152,6 +152,8 @@ export const RAIL_DESTINATIONS: RailDestination[] = [
   { key: "school", href: "/school", label: "School", glyph: "school", routes: ["/school", "/managebac"] },
   { key: "agents", href: "/agents", label: "Agents", glyph: "agents", routes: ["/agents"] },
   { key: "devices", href: "/devices", label: "Devices", glyph: "devices", routes: ["/devices"] },
+  // The passport and Spectra's notes about the person (/memory leads here too).
+  { key: "profile", href: "/profile", label: "Profile", glyph: "memory", routes: ["/profile", "/memory"] },
   // Shown only to those who hold them: a school's administrators, and the platform's operator.
   { key: "admin", href: "/admin", label: "School admin", glyph: "shield", routes: ["/admin"] },
   { key: "platform", href: "/superadmin", label: "Superadmin", glyph: "globe", routes: ["/superadmin"] },
@@ -205,8 +207,12 @@ export function Rail() {
   const [crowded, setCrowded] = useState(false);
   const [narrow, setNarrow] = useState(false);
   const [override, setOverride] = useState(false);
+  // Until the stored preference and the window are read, the page keeps the state its boot script drew:
+  // writing the first render's guess would widen the rail for a frame and animate it back.
+  const [settled, setSettled] = useState(false);
   useLayoutEffect(() => {
     setPreferred(window.localStorage.getItem(STORAGE_KEY) === "true");
+    setSettled(true);
     const query = window.matchMedia?.(NARROW);
     if (!query) return;
     const sync = () => {
@@ -231,8 +237,14 @@ export function Rail() {
     if (window.matchMedia?.(PHONE).matches) setOverride(false);
   }, [pathname]);
   useLayoutEffect(() => {
-    document.documentElement.dataset.spectraSidebarCollapsed = String(collapsed);
-  }, [collapsed]);
+    if (settled) document.documentElement.dataset.spectraSidebarCollapsed = String(collapsed);
+  }, [collapsed, settled]);
+  // The rail moves only once the page has arrived: a page that opens crowded starts railed, it does not shrink into it.
+  const [moves, setMoves] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setMoves(true), 800);
+    return () => window.clearTimeout(timer);
+  }, []);
   const toggle = useCallback(() => {
     const next = !collapsed;
     setPreferred(next);
@@ -302,6 +314,16 @@ export function Rail() {
     [],
   );
   useEffect(() => setNotificationsOpen(false), [pathname]);
+  const refreshNotifications = useRef(notifications.refresh);
+  refreshNotifications.current = notifications.refresh;
+  useEffect(
+    () =>
+      spectraBus.on("notifications.open", () => {
+        setNotificationsOpen(true);
+        void refreshNotifications.current();
+      }),
+    [],
+  );
 
   /* The marker glides to whatever the pointer is over, and home again. */
   const navRef = useRef<HTMLElement>(null);
@@ -339,7 +361,7 @@ export function Rail() {
         data-collapsed={collapsed}
         className={cn(
           "spectra-shell-sidebar fixed inset-y-0 left-0 z-chrome flex w-[var(--spectra-rail-width,232px)] flex-col overflow-hidden",
-          "transition-[width] duration-[var(--motion-base)] ease-standard",
+          moves && "transition-[width] duration-[var(--motion-base)] ease-standard",
         )}
       >
         {collapsed ? null : <RailResizeHandle />}

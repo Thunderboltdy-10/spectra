@@ -153,7 +153,9 @@ async function readMemory() {
   const parts = [
     head.about.trim() ? `About them:\n${head.about.trim()}` : "",
     head.preferences.trim() ? `Their preferences:\n${head.preferences.trim()}` : "",
-    head.topics.length ? `Topics:\n${head.topics.map((topic) => `- ${topic.title}: ${topic.summary}`).join("\n")}` : "",
+    head.topics.length
+      ? `Topics:\n${head.topics.map((topic) => `- ${topic.title}: ${topic.summary}${topic.source === "passport" ? ` (brought from ${topic.origin || "another AI"}: background, may be dated)` : ""}`).join("\n")}`
+      : "",
     ...topics.flatMap((topic) =>
       topic?.content.trim() ? [`${topic.title}:\n${topic.content.trim().slice(0, MEMORY_TOPIC_CHARS)}`] : [],
     ),
@@ -181,7 +183,7 @@ async function composeBrief(context: BriefContext, signal: AbortSignal) {
         ...written.suggestions,
         ...plain.suggestions.filter((move) => !written.suggestions.some((kept) => kept.kind === move.kind)),
       ].slice(0, Math.max(written.suggestions.length, 4));
-      return { recap: written.recap, ahead: written.ahead ?? plain.ahead, suggestions };
+      return { recap: written.recap, ahead: written.ahead ?? plain.ahead, suggestions, ...(written.settled ? { settled: written.settled } : {}) };
     } catch {
       // A failed attempt falls through to the next, then to the plain brief.
       if (signal.aborted) break;

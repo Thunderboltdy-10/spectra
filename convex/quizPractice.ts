@@ -1,5 +1,9 @@
 import { shortAnswerMatches } from "../shared/quiz-answer-match";
+import { QUIZ_MARK_FEEDBACK_CHARS, answered, quizMarkDigest, responseKey, type QuizMark } from "../shared/quiz-marking";
 import { mutation, query } from "./functions";
+import { verifyAgentBridge } from "./agents";
+import { assertSchoolModelTokenCeiling, recordModelTokenUsage } from "./metering";
+import { assertPlatformRunning } from "./platformControls";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { requireArtifactCapability } from "./spectraShared";
@@ -255,7 +259,15 @@ function normalized(value: unknown) {
     .toLocaleLowerCase();
 }
 
-function questionResult(question: QuizQuestion, response: unknown) {
+/**
+ * A written answer the Marker marks: a long response, and a short answer that
+ * does not match the expected one word for word (it may still be right).
+ */
+function writtenAnswer(question: QuizQuestion, exactlyRight: boolean | null) {
+  return question.type === "long_response" || (question.type === "short_answer" && exactlyRight !== true);
+}
+
+function questionResult(question: QuizQuestion, response: unknown, storedMark?: QuizMark) {
   const actualArray = Array.isArray(response) ? response.map(normalized) : [];
   const expectedArray = (
     question.correctAnswers?.length
@@ -298,9 +310,28 @@ function questionResult(question: QuizQuestion, response: unknown) {
                     (value, index) => value === expectedArray[index],
                   )
                 : shortAnswerMatches(response, question.correctAnswer);
+  const written = writtenAnswer(question, correct) && answered(response);
+  // A mark counts only for the answer it marked.
+  const mark = written && storedMark && storedMark.responseKey === responseKey(response) ? storedMark : undefined;
+  if (mark) {
+    const awarded = Math.max(0, Math.min(question.points, mark.awarded));
+    return {
+      questionId: question.id,
+      // Full marks is right, none is wrong; in between is part-way.
+      correct: awarded >= question.points ? true : awarded <= 0 ? false : null,
+      ...(awarded > 0 && awarded < question.points ? { partial: true } : {}),
+      awardedPoints: awarded,
+      maxPoints: question.points,
+      response,
+      expected: question.correctAnswer ?? "",
+      explanation: question.explanation,
+      marking: { awarded, max: question.points, feedback: mark.feedback, agentId: mark.agentId, agentTitle: mark.agentTitle },
+    };
+  }
   return {
     questionId: question.id,
     correct,
+    ...(written ? { needsMarking: true } : {}),
     awardedPoints: correct === true ? question.points : 0,
     maxPoints: correct === null ? 0 : question.points,
     response,
@@ -319,11 +350,9 @@ function questionResult(question: QuizQuestion, response: unknown) {
       question.feedback ||
       (question.type === "long_response"
         ? question.rubric ||
-          "Review your response against the explanation. Long responses are formative and are not auto-scored."
+          "Review your response against the explanation."
         : undefined) ||
-      (question.type === "short_answer" && !correct
-        ? "Compare your response with the formative answer and explanation. Exact matching is advisory for practice."
-        : undefined),
+      undefined,
   };
 }
 
@@ -346,6 +375,9 @@ async function attemptProjection(
   const responseByQuestion = new Map(
     responses.map((entry) => [entry.questionId, entry.response]),
   );
+  const markByQuestion = new Map(
+    responses.flatMap((entry) => (entry.mark ? [[entry.questionId, entry.mark] as const] : [])),
+  );
   const ordered = attempt.presentationManifest.flatMap((entry) => {
     const question = questions.find(
       (candidate) => candidate.id === entry.questionId,
@@ -367,7 +399,7 @@ async function attemptProjection(
   const result =
     attempt.status === "submitted" && revealed
       ? questions.map((question) =>
-          questionResult(question, responseByQuestion.get(question.id) ?? ""),
+          questionResult(question, responseByQuestion.get(question.id) ?? "", markByQuestion.get(question.id)),
         )
       : undefined;
   return {
@@ -397,6 +429,23 @@ async function attemptProjection(
         : "",
     ...(result ? { results: result } : {}),
   };
+}
+
+/**
+ * The attempt's score from its answers and the marks written answers have.
+ * A written answer counts once it is marked, so a mark that arrives after
+ * submitting raises the score it belongs to.
+ */
+function scoreOf(attempt: Doc<"quizPracticeAttempts">, responses: readonly Doc<"quizPracticeResponses">[]) {
+  const snapshot = record(attempt.quizSnapshot);
+  const questions = Array.isArray(snapshot.questions) ? (snapshot.questions as QuizQuestion[]) : [];
+  const byQuestion = new Map(responses.map((entry) => [entry.questionId, entry]));
+  const results = questions.map((question) =>
+    questionResult(question, byQuestion.get(question.id)?.response ?? "", byQuestion.get(question.id)?.mark),
+  );
+  const score = results.reduce((total, result) => total + result.awardedPoints, 0);
+  const maxScore = results.reduce((total, result) => total + result.maxPoints, 0);
+  return { score, maxScore, percentage: maxScore ? Math.round((score / maxScore) * 10_000) / 100 : 0 };
 }
 
 export const start = mutation({
@@ -554,7 +603,7 @@ export const saveResponse = mutation({
         reused: true,
         timeRemainingMs: quizTimeRemainingMs(experience, attempt, Date.now()),
         ...(question && immediateFeedback(experience)
-          ? { result: questionResult(question, duplicate.response) }
+          ? { result: questionResult(question, duplicate.response, duplicate.mark) }
           : {}),
       };
     }
@@ -570,6 +619,8 @@ export const saveResponse = mutation({
       ? (await ctx.db.patch(current._id, {
           response,
           clientMutationId,
+          // A changed answer needs marking again; the same one keeps its mark.
+          ...(current.mark && current.mark.responseKey !== responseKey(response) ? { mark: undefined } : {}),
           updatedAt: now,
         }),
         current._id)
@@ -591,7 +642,7 @@ export const saveResponse = mutation({
       // drifting further from it (§11C).
       timeRemainingMs: quizTimeRemainingMs(experience, attempt, now),
       ...(question && immediateFeedback(experience)
-        ? { result: questionResult(question, response) }
+        ? { result: questionResult(question, response, current?.mark) }
         : {}),
     };
   },
@@ -620,25 +671,9 @@ export const submit = mutation({
       .query("quizPracticeResponses")
       .withIndex("by_attempt", (q) => q.eq("attemptId", attempt._id))
       .collect();
-    const responseByQuestion = new Map(
-      responses.map((entry) => [entry.questionId, entry.response]),
-    );
     const snapshot = record(attempt.quizSnapshot);
     const experience = normalizeQuizExperience(record(snapshot.settings));
-    const questions = Array.isArray(snapshot.questions)
-      ? (snapshot.questions as QuizQuestion[])
-      : [];
-    const results = questions.map((question) =>
-      questionResult(question, responseByQuestion.get(question.id) ?? ""),
-    );
-    const score = results.reduce(
-      (total, result) => total + result.awardedPoints,
-      0,
-    );
-    const maxScore = results.reduce(
-      (total, result) => total + result.maxPoints,
-      0,
-    );
+    const { score, maxScore } = scoreOf(attempt, responses);
     const now = Date.now();
     // A submission after the clock ran out is still recorded, and the elapsed
     // time is capped at the time that was allowed rather than the wall clock —
@@ -771,7 +806,7 @@ export const aggregateForOwner = query({
         );
         if (!question) continue;
         bucket.answered += 1;
-        if (questionResult(question, entry.response).correct === true)
+        if (questionResult(question, entry.response, entry.mark).correct === true)
           bucket.correct += 1;
         const label = Array.isArray(entry.response)
           ? entry.response.map((value) => String(value)).join(", ")
@@ -811,5 +846,151 @@ export const aggregateForOwner = query({
           .map(([response, count]) => ({ response, count })),
       })),
     };
+  },
+});
+
+const signedArgs = {
+  timestamp: v.number(),
+  nonce: v.string(),
+  signature: v.string(),
+};
+
+/**
+ * The written answers in an attempt that still need the Marker, with what it
+ * marks against (the question, its answer and rubric). Only the marking route
+ * can ask: it is signed by the server, because the answers are in it. An
+ * answer is marked once it can be shown: straight away when the quiz gives
+ * feedback on each answer, otherwise once the attempt is submitted (and its
+ * marks wait for the quiz's own reveal).
+ */
+export const beginMarking = mutation({
+  args: {
+    attemptId: v.id("quizPracticeAttempts"),
+    questionIds: v.optional(v.array(v.string())),
+    ...signedArgs,
+  },
+  handler: async (ctx, args) => {
+    const attempt = await ctx.db.get(args.attemptId);
+    if (!attempt) throw new Error("QUIZ_ATTEMPT_UNAVAILABLE");
+    const { actor, artifact } = await requireArtifactCapability(ctx, attempt.artifactId, "use");
+    if (attempt.accountId !== actor.accountId) throw new Error("QUIZ_ATTEMPT_UNAVAILABLE");
+    await verifyAgentBridge(ctx, actor, "quiz-mark-begin", attempt._id, {
+      payloadDigest: (args.questionIds ?? []).join("|"),
+      timestamp: args.timestamp,
+      nonce: args.nonce,
+      signature: args.signature,
+    });
+    const snapshot = record(attempt.quizSnapshot);
+    const experience = normalizeQuizExperience(record(snapshot.settings));
+    if (attempt.status !== "submitted" && !immediateFeedback(experience)) return { questions: [], quiz: null };
+    await assertPlatformRunning(ctx, "ai");
+    if (actor.schoolId) await assertSchoolModelTokenCeiling(ctx, actor.schoolId, Date.now());
+    const questions = Array.isArray(snapshot.questions) ? (snapshot.questions as QuizQuestion[]) : [];
+    const wanted = args.questionIds?.length ? new Set(args.questionIds) : null;
+    const responses = await ctx.db
+      .query("quizPracticeResponses")
+      .withIndex("by_attempt", (q) => q.eq("attemptId", attempt._id))
+      .collect();
+    const byQuestion = new Map(responses.map((entry) => [entry.questionId, entry]));
+    const pending = questions.flatMap((question, index) => {
+      if (wanted && !wanted.has(question.id)) return [];
+      const entry = byQuestion.get(question.id);
+      if (!entry) return [];
+      const result = questionResult(question, entry.response, entry.mark);
+      if (!("needsMarking" in result) || !result.needsMarking) return [];
+      return [{
+        questionId: question.id,
+        number: index + 1,
+        type: question.type,
+        prompt: question.prompt,
+        points: question.points,
+        ...(question.correctAnswer ? { answer: question.correctAnswer } : {}),
+        ...(question.rubric ? { rubric: question.rubric } : {}),
+        ...(question.explanation ? { explanation: question.explanation } : {}),
+        response: entry.response,
+        responseKey: responseKey(entry.response),
+      }];
+    });
+    const workspaceId = artifact.createdFrom?.workspaceId;
+    return {
+      questions: pending.slice(0, 20),
+      quiz: {
+        title: typeof snapshot.title === "string" ? snapshot.title : artifact.title,
+        ...(workspaceId ? { workspaceId: String(workspaceId) } : {}),
+      },
+    };
+  },
+});
+
+/**
+ * Keep the Marker's mark for one answer, as the marking route reports it
+ * (signed, so a browser cannot award marks), and meter what it spent. A mark
+ * for an answer changed since is dropped. A submitted attempt's score is
+ * worked out again with it.
+ */
+export const recordMark = mutation({
+  args: {
+    attemptId: v.id("quizPracticeAttempts"),
+    questionId: v.string(),
+    responseKey: v.string(),
+    awarded: v.number(),
+    feedback: v.string(),
+    agentId: v.string(),
+    agentTitle: v.string(),
+    inputTokens: v.number(),
+    outputTokens: v.number(),
+    ...signedArgs,
+  },
+  handler: async (ctx, args) => {
+    const attempt = await ctx.db.get(args.attemptId);
+    if (!attempt) throw new Error("QUIZ_ATTEMPT_UNAVAILABLE");
+    const { actor } = await requireArtifactCapability(ctx, attempt.artifactId, "use");
+    if (attempt.accountId !== actor.accountId) throw new Error("QUIZ_ATTEMPT_UNAVAILABLE");
+    await verifyAgentBridge(ctx, actor, "quiz-mark", attempt._id, {
+      payloadDigest: quizMarkDigest(args),
+      timestamp: args.timestamp,
+      nonce: args.nonce,
+      signature: args.signature,
+    });
+    const now = Date.now();
+    await recordModelTokenUsage(ctx, {
+      ...(actor.schoolId ? { schoolId: actor.schoolId } : {}),
+      accountId: actor.accountId,
+      inputTokens: Math.max(0, Math.round(args.inputTokens)),
+      outputTokens: Math.max(0, Math.round(args.outputTokens)),
+      sourceType: "quiz_marking",
+      sourceId: attempt._id,
+      idempotencyPrefix: `quiz-mark:${args.nonce}`,
+      occurredAt: now,
+    });
+    const snapshot = record(attempt.quizSnapshot);
+    const experience = normalizeQuizExperience(record(snapshot.settings));
+    const questions = Array.isArray(snapshot.questions) ? (snapshot.questions as QuizQuestion[]) : [];
+    const question = questions.find((candidate) => candidate.id === args.questionId);
+    const entry = await ctx.db
+      .query("quizPracticeResponses")
+      .withIndex("by_attempt_question", (q) => q.eq("attemptId", attempt._id).eq("questionId", args.questionId))
+      .unique();
+    if (!question || !entry || responseKey(entry.response) !== args.responseKey) return { stale: true as const };
+    const mark: QuizMark = {
+      responseKey: args.responseKey,
+      awarded: Math.max(0, Math.min(question.points, Math.round(args.awarded * 2) / 2)),
+      max: question.points,
+      feedback: args.feedback.slice(0, QUIZ_MARK_FEEDBACK_CHARS),
+      agentId: args.agentId.slice(0, 200),
+      agentTitle: args.agentTitle.slice(0, 120),
+      markedAt: now,
+    };
+    await ctx.db.patch(entry._id, { mark });
+    if (attempt.status === "submitted") {
+      const responses = await ctx.db
+        .query("quizPracticeResponses")
+        .withIndex("by_attempt", (q) => q.eq("attemptId", attempt._id))
+        .collect();
+      await ctx.db.patch(attempt._id, { ...scoreOf(attempt, responses), updatedAt: now });
+      const updated = await ctx.db.get(attempt._id);
+      return { attempt: updated ? await attemptProjection(ctx, updated) : undefined };
+    }
+    return immediateFeedback(experience) ? { result: questionResult(question, entry.response, mark) } : {};
   },
 });

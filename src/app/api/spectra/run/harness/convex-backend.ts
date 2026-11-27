@@ -5,6 +5,7 @@ import type {
   ArtifactSnapshot,
   CommandRequest,
   CommandResult,
+  BringConversation,
   HarnessBackend,
   LibraryItem,
   SearchHit,
@@ -34,9 +35,10 @@ import { applicationApprovalCategory, applicationCommandCategory, LOCAL_FILE_COM
 import { unpackOperationInput } from "../../../../../../shared/operation-content";
 import { nativeFormatForType, nativeTypeKeyFor } from "../../../../../../shared/native-formats";
 import { SEMANTIC_KINDS, type SemanticResult, type SemanticSearchResponse } from "../../../../../../shared/semantic-types";
-import { loadAgent } from "./agents";
+import { loadAgent, type LoadedAgent } from "./agents";
+import { classMarkerWorkspace } from "../../../../../../shared/agents/builtin";
 import { prepareStoredAttachments, type StoredAttachment } from "./attachments";
-import { attachmentParts } from "./environment";
+import { attachmentParts, readPlaces } from "./environment";
 import { localFileCountForApplicationCommand } from "./authority";
 import { executeOperation, rows, type EffectContext } from "./effects";
 import { act, mutate, query, safeJson } from "./io";
@@ -935,6 +937,19 @@ export class ConvexHarnessBackend implements HarnessBackend {
     });
   }
 
+  async bringConversation(input: BringConversation) {
+    return mutate<unknown & object, { threadId: string; title: string; existing: boolean }>("spectraThreads:importConversation", {
+      actorClerkId: this.actorClerkId,
+      runId: this.input.runId,
+      executionId: this.input.executionId,
+      title: input.title,
+      summary: input.summary,
+      app: input.app,
+      weight: input.weight,
+      ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    });
+  }
+
   async updateMemory(change: MemoryChange) {
     const result = await mutate<unknown & object, MemoryChangeResult>("spectraMemory:update", {
       actorClerkId: this.actorClerkId,
@@ -1184,14 +1199,20 @@ export class ConvexHarnessBackend implements HarnessBackend {
     return clip(lines.filter(Boolean).join("\n\n"));
   }
 
-  async useAgent(agentId: string): Promise<{ title: string; instructions: string } | null> {
-    const agent = await loadAgent(
+  async handOff(to: string, reason: string): Promise<LoadedAgent | null> {
+    // A class's Marker is built from the class it marks for.
+    const classes = classMarkerWorkspace(to)
+      ? (await readPlaces(this.actorClerkId)).places
+          .filter((place) => place.isClass)
+          .map((place) => ({ id: place.id, title: place.title, ...(place.syllabus ? { syllabus: place.syllabus } : {}) }))
+      : [];
+    return loadAgent(
       { actorClerkId: this.actorClerkId, runId: this.input.runId, executionId: this.input.executionId },
-      agentId,
+      to,
       "automatic",
-      "Spectra handed the request to this agent",
+      reason,
+      classes,
     );
-    return agent ? { title: agent.title, instructions: agent.instructions } : null;
   }
 
   async readSyllabusGuide(input: SyllabusGuideRequest): Promise<SyllabusGuideRead | null> {

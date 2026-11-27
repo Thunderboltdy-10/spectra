@@ -183,6 +183,18 @@ const APP_COMMAND_PRESENTATION: readonly Command<unknown>[] = [
     choreography: { target: "analytics-route" },
   }),
   appCommand({
+    id: "app.page.profile",
+    title: "Open Profile",
+    icon: Brain,
+    description: "Open your profile: your passport, Spectra's notes about you and your account.",
+    presentation: { kind: "button", compact: { iconOnly: true }, medium: { label: "Profile" } },
+    defaultPlacement: { tab: "Navigation", group: "Pages", order: 8 },
+    availability: readable,
+    risk: "safe",
+    undo: "none(explain)",
+    choreography: { target: "profile-route" },
+  }),
+  appCommand({
     id: "app.thread.open",
     title: "Open conversation",
     icon: MessageSquare,

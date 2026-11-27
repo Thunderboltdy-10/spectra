@@ -94,6 +94,12 @@ export type TodoItem = {
 
 export type WidgetOutput = { title: string; html: string };
 
+/** Who a conversation is with: Spectra (id "spectra") or one of the agents. */
+export type AgentRef = { id: string; title: string };
+
+/** The conversation changed hands here: who took over, why, and where among the reply's words. */
+export type AgentHandoff = AgentRef & { callId: string; reason?: string; textAt?: number };
+
 /** A widget the run showed, kept so the saved reply can show it again. */
 export type ShownWidget = WidgetOutput & {
   id: string;
@@ -114,6 +120,8 @@ export type ToolOutcome = {
   uiEvents?: Array<{ key: string; payload?: Record<string, unknown> }>;
   todos?: TodoItem[];
   widget?: WidgetOutput;
+  /** The conversation moved to another agent (or back to Spectra) with this call. */
+  handoff?: AgentRef & { reason?: string };
   /** Images and files the model sees for itself, shown to it after the turn's results. */
   parts?: HarnessContentPart[];
   /** Shown in the trace when the step completes ("Added 3 slides"). */

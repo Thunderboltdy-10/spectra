@@ -1406,6 +1406,8 @@ export function useSpectraRun({
         executionId?: string;
         /** Setup's island: a real thread and message, answered with a practice note. */
         practice?: boolean;
+        /** A passport for the Memory agent to read, in a new thread. */
+        passport?: { kind: "everything" | "project" | "export"; app: string };
         batchSelections?: Array<{
           questionId: string;
           choiceKey: string;
@@ -1530,6 +1532,7 @@ export function useSpectraRun({
             ...(options?.steerRunId ? { steerRunId: options.steerRunId } : {}),
             ...(options?.agentId !== undefined ? { agentId: options.agentId } : {}),
             ...(options?.practice ? { practice: true } : {}),
+            ...(options?.passport ? { passport: options.passport } : {}),
             ...(open?.length ? { open } : {}),
             ...(selection?.text.trim() ? { selection } : {}),
             ...(options?.references?.length ? { references: options.references } : {}),

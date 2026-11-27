@@ -1,5 +1,5 @@
 export type AppSurface =
-  "library" | "workspace" | "settings" | "calendar" | "school" | "agents" | "analytics" | "devices" | "artifact" | "none";
+  "library" | "workspace" | "settings" | "calendar" | "school" | "agents" | "analytics" | "profile" | "devices" | "artifact" | "none";
 
 export type AppViewportSnapshot = {
   visibleSurfaces: readonly AppSurface[];
@@ -299,6 +299,7 @@ export function appSurfaceFromPathname(pathname: string): AppSurface {
   if (pathname.startsWith("/school")) return "school";
   if (pathname.startsWith("/agents")) return "agents";
   if (pathname.startsWith("/analytics")) return "analytics";
+  if (pathname.startsWith("/profile")) return "profile";
   if (pathname.startsWith("/devices")) return "devices";
   if (pathname.startsWith("/workspace")) return "workspace";
   if (pathname.startsWith("/library")) return "library";

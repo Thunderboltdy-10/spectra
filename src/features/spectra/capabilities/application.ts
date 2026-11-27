@@ -107,6 +107,13 @@ const APP_SPECS: readonly AppSpec[] = [
     choreography: { target: "analytics-route" },
   },
   {
+    id: "app.page.profile",
+    description: "Open your profile: your passport, Spectra's notes about you and your account.",
+    risk: "safe",
+    availability: "readable",
+    choreography: { target: "profile-route" },
+  },
+  {
     id: "app.thread.open",
     description: "Open one authorized conversation in the current conversation surface.",
     risk: "safe",

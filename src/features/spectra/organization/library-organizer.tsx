@@ -301,7 +301,7 @@ export function LibraryOrganizer(props: LibraryOrganizerProps) {
       fallback={({ offline }) =>
         offline ? (
           <p role="status" className="p-4 text-body text-[var(--text-secondary)]">
-            You're offline. The Library comes back when you are.
+            You’re offline. The Library comes back when you are.
           </p>
         ) : (
           <LibraryFailure onRetry={retry} attempt={attempt} />

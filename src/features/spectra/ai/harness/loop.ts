@@ -7,6 +7,8 @@ import {
   providerToolSpec,
   toolEffect,
   ToolInputError,
+  type AgentHandoff,
+  type AgentRef,
   type AnsweredInputRecord,
   type AnyHarnessTool,
   type ArtifactTouch,
@@ -87,6 +89,10 @@ export type LoopState = {
   todos?: TodoItem[];
   /** The last widgets shown, newest last; the saved reply shows them again. */
   widgets?: ShownWidget[];
+  /** The agent the run began with; unset is Spectra. A resumed run keeps it, so its prompt stays the same. */
+  agentStart?: AgentRef;
+  /** Each time the conversation changed hands in this run, in order. */
+  handoffs?: AgentHandoff[];
   /** Calls still waiting for the user; the first is the open question. */
   pendingCalls: HarnessToolCall[];
   pending?: PendingInput;
@@ -157,6 +163,7 @@ export type LoopHooks = {
   ) => void;
   onTodos?: (todos: TodoItem[]) => void;
   onWidget?: (widget: WidgetOutput, step: ToolStepInfo) => void;
+  onHandoff?: (handoff: AgentHandoff) => void;
   onUiEvents?: (
     events: NonNullable<ToolOutcome["uiEvents"]>,
     step: ToolStepInfo,
@@ -504,6 +511,11 @@ export async function runHarnessLoop(
     if (outcome.widget) {
       state.widgets = [...(state.widgets ?? []).filter((widget) => widget.id !== prepared.call.id), { id: prepared.call.id, ...outcome.widget, textAt: state.text.length }].slice(-MAX_WIDGETS);
       hooks.onWidget?.(outcome.widget, step);
+    }
+    if (outcome.handoff) {
+      const handoff: AgentHandoff = { ...outcome.handoff, callId: prepared.call.id, textAt: state.text.length };
+      state.handoffs = [...(state.handoffs ?? []).filter((entry) => entry.callId !== handoff.callId), handoff];
+      hooks.onHandoff?.(handoff);
     }
     if (outcome.uiEvents?.length) hooks.onUiEvents?.(outcome.uiEvents, step);
     hooks.onToolEnd?.({ ...step, outcome, durationMs: now() - startedAt });

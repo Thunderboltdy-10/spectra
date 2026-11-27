@@ -24,6 +24,9 @@ export type LiveStep = {
 /** A visual the run drew. `textAt` places it among the reply's words; without it, it follows them. */
 export type LiveWidget = { id: string; title: string; html: string; textAt?: number };
 
+/** Where the conversation changed hands: who took over, why, and where among the reply's words. */
+export type LiveHandoff = { id: string; title: string; callId: string; reason?: string; textAt?: number };
+
 /** At most this many visuals a reply shows. */
 export const MAX_REPLY_WIDGETS = 8;
 
@@ -43,6 +46,9 @@ export type HarnessExchangeFields = {
   steps: LiveStep[];
   artifacts?: HarnessArtifactTouchView[];
   widgets?: LiveWidget[];
+  /** The agent the run began with; unset is Spectra. */
+  agentStart?: { id: string; title: string };
+  handoffs?: LiveHandoff[];
   todos?: LiveTodo[];
   sources?: LiveSource[];
   compacted?: boolean;
@@ -60,7 +66,8 @@ export type ReplyBlock<T> =
   | { kind: "work"; steps: T[] }
   | { kind: "text"; text: string }
   | { kind: "answers"; answers: AnsweredInput[] }
-  | { kind: "widgets"; widgets: LiveWidget[] };
+  | { kind: "widgets"; widgets: LiveWidget[] }
+  | { kind: "handoff"; handoff: LiveHandoff };
 
 /**
  * A reply in the order it happened: the work before the first words, then words,
@@ -72,6 +79,7 @@ export function replyBlocks<T extends { textAt?: number; createdAt?: number }>(
   steps: readonly T[],
   answers: readonly AnsweredInput[] = [],
   widgets: readonly LiveWidget[] = [],
+  handoffs: readonly LiveHandoff[] = [],
 ): ReplyBlock<T>[] {
   const positionOf = (step: { textAt?: number }) => {
     const at = Math.min(step.textAt ?? 0, content.length);
@@ -83,7 +91,8 @@ export function replyBlocks<T extends { textAt?: number; createdAt?: number }>(
   };
   // A visual from before textAt was kept follows the words, as it always did.
   const placed = widgets.map((widget) => ({ widget, at: widget.textAt === undefined ? content.length : positionOf(widget) }));
-  const stops = [...new Set([...[...steps, ...answers].map(positionOf), ...placed.map((entry) => entry.at)])].sort((a, b) => a - b);
+  const handedAt = handoffs.map((handoff) => ({ handoff, at: handoff.textAt === undefined ? content.length : positionOf(handoff) }));
+  const stops = [...new Set([...[...steps, ...answers].map(positionOf), ...placed.map((entry) => entry.at), ...handedAt.map((entry) => entry.at)])].sort((a, b) => a - b);
   const blocks: ReplyBlock<T>[] = [{ kind: "work", steps: [] }];
   // What was done at one point of the reply, with each answer where it came.
   const addWork = (stop: number) => {
@@ -106,6 +115,8 @@ export function replyBlocks<T extends { textAt?: number; createdAt?: number }>(
     // A visual comes after the step that drew it.
     const drawn = placed.filter((entry) => entry.at === stop).map((entry) => entry.widget);
     if (drawn.length) blocks.push({ kind: "widgets", widgets: drawn });
+    // A hand-off closes what was done before it: what follows is the new agent's.
+    for (const entry of handedAt.filter((candidate) => candidate.at === stop)) blocks.push({ kind: "handoff", handoff: entry.handoff });
   };
   addWork(0);
   let from = 0;
@@ -127,7 +138,7 @@ const MAX_THINKING = 12_000;
 type HarnessEvent = Extract<
   SpectraStreamEvent,
   {
-    type: "step" | "reasoning_delta" | "caption" | "artifact_touched" | "widget" | "todos" | "sources" | "compacted" | "input_required" | "input_answered";
+    type: "step" | "reasoning_delta" | "caption" | "artifact_touched" | "widget" | "agent" | "todos" | "sources" | "compacted" | "input_required" | "input_answered";
   }
 >;
 
@@ -140,6 +151,7 @@ export function isHarnessExchangeEvent(event: SpectraStreamEvent): event is Harn
     event.type === "caption" ||
     event.type === "artifact_touched" ||
     event.type === "widget" ||
+    event.type === "agent" ||
     event.type === "todos" ||
     event.type === "sources" ||
     event.type === "compacted"
@@ -214,6 +226,12 @@ export function applyHarnessEvent<T extends HarnessExchangeFields>(exchange: T, 
     case "widget": {
       const widgets = (exchange.widgets ?? []).filter((widget) => widget.id !== event.id);
       return { ...exchange, widgets: [...widgets, { id: event.id, title: event.title, html: event.html, textAt: writtenSoFar(exchange) }].slice(-MAX_REPLY_WIDGETS) };
+    }
+    case "agent": {
+      if (event.start) return { ...exchange, agentStart: { id: event.agentId, title: event.title } };
+      const callId = event.callId ?? `${event.agentId}:${(exchange.handoffs ?? []).length}`;
+      const handoffs = (exchange.handoffs ?? []).filter((handoff) => handoff.callId !== callId);
+      return { ...exchange, handoffs: [...handoffs, { id: event.agentId, title: event.title, callId, ...(event.reason ? { reason: event.reason } : {}), textAt: writtenSoFar(exchange) }] };
     }
     case "todos":
       return { ...exchange, todos: event.todos };

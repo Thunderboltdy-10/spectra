@@ -184,6 +184,10 @@ function compactThread(thread: Doc<"spectraThreads">) {
     updatedAt: thread.updatedAt,
     lastMessageAt: thread.lastMessageAt,
     readSchemaVersion: thread.readSchemaVersion,
+    // Who the conversation is with now: one of Spectra's own agents, a custom one, or neither (Spectra).
+    ...(thread.retainedBuiltinAgent ?? thread.retainedAgentId ? { agentId: thread.retainedBuiltinAgent ?? thread.retainedAgentId } : {}),
+    ...(thread.importedFrom ? { importedFrom: thread.importedFrom } : {}),
+    ...(thread.passport ? { passport: thread.passport } : {}),
   };
 }
 
@@ -651,6 +655,90 @@ export const create = mutation({
       });
     }
     return threadId;
+  },
+});
+
+/** How many conversations one passport run may bring across. */
+const MAX_IMPORTS_PER_PASSPORT = 12;
+const vPassportApp = v.union(v.literal("ChatGPT"), v.literal("Claude"), v.literal("Gemini"), v.literal("Other"));
+
+/**
+ * The Memory agent, reading a passport, brings one conversation from another
+ * AI across as a thread of its own: titled as it was, holding where it got to,
+ * so the person carries on in Spectra. Only a passport run may, and at most
+ * MAX_IMPORTS_PER_PASSPORT each; the same title twice returns the first.
+ */
+export const importConversation = mutation({
+  args: {
+    runId: v.id("spectraAiRuns"),
+    executionId: v.string(),
+    title: v.string(),
+    summary: v.string(),
+    app: vPassportApp,
+    weight: v.union(v.literal("light"), v.literal("full")),
+    workspaceId: v.optional(v.id("spectraWorkspaces")),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireActor(ctx);
+    const run = await ctx.db.get(args.runId);
+    if (!run || run.ownerAccountId !== actor._id || run.executionId !== args.executionId || !run.threadId)
+      throw new Error("AI run not found");
+    const passportThread = await ctx.db.get(run.threadId);
+    if (!passportThread?.passport) throw new Error("Only a passport brings conversations across.");
+    const title = cleanTitle(args.title) || "Brought conversation";
+    const summary = cleanContent(args.summary).slice(0, 6000);
+    if (!summary) throw new Error("Say where the conversation got to.");
+    const recent = await ctx.db
+      .query("spectraThreads")
+      .withIndex("by_account_school_status_updated", (q) =>
+        q.eq("ownerAccountId", actor._id).eq("schoolId", actor.schoolId).eq("status", "active"),
+      )
+      .order("desc")
+      .take(200);
+    const brought = recent.filter((thread) => thread.importedFrom?.runId === args.runId);
+    const same = brought.find((thread) => thread.title === title);
+    if (same) return { threadId: same._id, title: same.title, existing: true };
+    if (brought.length >= MAX_IMPORTS_PER_PASSPORT)
+      throw new Error(`One passport brings at most ${MAX_IMPORTS_PER_PASSPORT} conversations.`);
+    let workspaceId: Id<"spectraWorkspaces"> | undefined;
+    if (args.workspaceId) {
+      const workspace = await ctx.db.get(args.workspaceId);
+      if (workspace && workspace.ownerAccountId === actor._id && workspace.status === "active") workspaceId = workspace._id;
+    }
+    const now = Date.now();
+    const threadId = await ctx.db.insert("spectraThreads", {
+      ownerAccountId: actor._id,
+      schoolId: actor.schoolId,
+      title,
+      titleGeneratedAt: now,
+      origin: workspaceId ? "workspace" : "chat",
+      workspaceId,
+      status: "active",
+      messageCount: 1,
+      previewText: previewContent(summary),
+      lastMessageAt: now,
+      importedFrom: { app: args.app, at: now, weight: args.weight, runId: args.runId },
+      readSchemaVersion: THREAD_READ_SCHEMA_VERSION,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await ctx.db.insert("spectraMessages", {
+      threadId,
+      schoolId: actor.schoolId,
+      role: "assistant",
+      content: summary,
+      metadata: { imported: { app: args.app, weight: args.weight } },
+      createdAt: now,
+      ordinal: 1,
+    });
+    await ensureThreadWorkspacePlacement(ctx, {
+      threadId,
+      ownerAccountId: actor._id,
+      workspaceId,
+      summary: `Brought from ${args.app}`,
+      pinned: false,
+    });
+    return { threadId, title, existing: false };
   },
 });
 
@@ -1228,6 +1316,9 @@ export const getSummary = query({
       thread: compactThread(thread),
       // The agent this thread keeps using until the user clears it.
       retainedAgentId: thread.retainedAgentId,
+      retainedBuiltinAgent: thread.retainedBuiltinAgent,
+      // The Memory agent reading a passport: a longer run that may bring conversations across.
+      passport: thread.passport,
       // Neither the owner nor an earlier run has named it yet.
       needsTitle: !thread.titleSetByOwner && !thread.titleGeneratedAt,
       // What the user already allowed in this thread: it is not asked again here.

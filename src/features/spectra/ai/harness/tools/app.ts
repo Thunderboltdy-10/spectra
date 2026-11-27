@@ -278,6 +278,7 @@ export const OPEN_IN_SPECTRA_DESTINATIONS = [
   "agents",
   "school",
   "analytics",
+  "profile",
 ] as const;
 
 export const DEVICES_TOOL_ACTIONS = [

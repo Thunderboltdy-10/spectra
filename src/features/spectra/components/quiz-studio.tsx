@@ -41,6 +41,7 @@ import {
   getArtifactAssets,
   getSpectraQuizPracticeAttempts,
   getSpectraQuizResponseSummary,
+  markSpectraQuizPractice,
   saveSpectraQuizPracticeResponse,
   startSpectraQuizPractice,
   submitSpectraQuizPractice,
@@ -104,6 +105,7 @@ import { QuestionSheet } from "./quiz/question-sheet";
 import { QUIZ_TYPE_LABELS, retypeQuestion } from "./quiz/question-types";
 import { QuestionThumbnail } from "./quiz/question-thumbnail";
 import { NumberField } from "@/components/ui/number-field";
+import { MarkerFeedback } from "./quiz/marker-feedback";
 
 /**
  * `work/registry` mode ids to the quiz's own mode vocabulary. The registry is
@@ -519,6 +521,9 @@ export function QuizStudio({
   const [practiceFeedback, setPracticeFeedback] = useState<
     Record<string, NonNullable<SpectraQuizPracticeAttempt["results"]>[number]>
   >({});
+  /** Written answers the Marker is marking now, and the ones it could not mark. */
+  const [practiceMarking, setPracticeMarking] = useState<ReadonlySet<string>>(new Set());
+  const [practiceMarkFailed, setPracticeMarkFailed] = useState<ReadonlySet<string>>(new Set());
   const [published, setPublished] = useState(
     record(content).published === true,
   );
@@ -1305,6 +1310,41 @@ export function QuizStudio({
     return ["select_all", "ordering", "matching"].includes(type ?? "") ? answerValueArray(value) : value;
   }
 
+  /**
+   * Has the Marker mark written answers: one as soon as it is saved when the
+   * quiz gives feedback on each answer, every one once the attempt is in.
+   */
+  async function requestPracticeMarks(attemptId: string, questionIds: string[], whole = false) {
+    const marking = (ids: readonly string[], on: boolean) =>
+      setPracticeMarking((current) => {
+        const next = new Set(current);
+        for (const id of ids) if (on) next.add(id); else next.delete(id);
+        return next;
+      });
+    marking(questionIds, true);
+    setPracticeMarkFailed((current) => new Set([...current].filter((id) => !questionIds.includes(id))));
+    try {
+      const marked = await markSpectraQuizPractice({ attemptId, ...(whole ? {} : { questionIds }) });
+      if (marked.results?.length)
+        setPracticeFeedback((current) => ({
+          ...current,
+          ...Object.fromEntries(marked.results!.map((result) => [result.questionId, result])),
+        }));
+      if (marked.attempt) {
+        const attempt = marked.attempt;
+        setPracticeAttempt((current) => (current?.attemptId === attempt.attemptId ? attempt : current));
+        setPracticeAttempts((current) => current.map((item) => (item.attemptId === attempt.attemptId ? attempt : item)));
+        setPracticeFeedback(Object.fromEntries((attempt.results ?? []).map((result) => [result.questionId, result])));
+      }
+      const missed = marked.unmarked ?? [];
+      if (missed.length) setPracticeMarkFailed((current) => new Set([...current, ...missed]));
+    } catch {
+      setPracticeMarkFailed((current) => new Set([...current, ...questionIds]));
+    } finally {
+      marking(questionIds, false);
+    }
+  }
+
   async function synchronizePracticeAnswer(questionId: string, value: string) {
     setAnswers((current) => ({ ...current, [questionId]: value }));
     if (!practiceAttempt || practiceAttempt.status !== "in_progress") return;
@@ -1333,6 +1373,8 @@ export function QuizStudio({
           ...current,
           [questionId]: synchronized.result!,
         }));
+      if (synchronized.result?.needsMarking)
+        void requestPracticeMarks(practiceAttempt.attemptId, [questionId]);
       if (synchronized.timeRemainingMs !== undefined)
         anchorPracticeClock(synchronized.timeRemainingMs);
       setPracticeAttempt((current) =>
@@ -1395,6 +1437,16 @@ export function QuizStudio({
           (item) => item.attemptId !== submittedAttempt.attemptId,
         ),
       ]);
+      // Written answers are marked now; their marks count toward the score
+      // even when this quiz shows them later.
+      const written = submittedAttempt.questions
+        .filter((question) => question.type === "long_response" || question.type === "short_answer")
+        .map((question) => question.id)
+        .filter((id) => {
+          const result = submittedAttempt.results?.find((entry) => entry.questionId === id);
+          return result ? Boolean(result.needsMarking) : true;
+        });
+      if (written.length) void requestPracticeMarks(submittedAttempt.attemptId, written, true);
     } catch (error) {
       setPracticeError(
         quizPracticeErrorMessage(
@@ -2492,7 +2544,19 @@ export function QuizStudio({
                             }
                           />
                         ) : null}
+                        {practiceAttempt ? (
+                          <MarkerFeedback
+                            marking={revealedPracticeResultByQuestion.get(question.id)?.marking}
+                            pending={practiceMarking.has(question.id)}
+                            failed={
+                              practiceMarkFailed.has(question.id) &&
+                              Boolean(revealedPracticeResultByQuestion.get(question.id)?.needsMarking)
+                            }
+                            onRetry={() => void requestPracticeMarks(practiceAttempt.attemptId, [question.id])}
+                          />
+                        ) : null}
                         {practiceAttempt &&
+                        !revealedPracticeResultByQuestion.get(question.id)?.marking &&
                         revealedPracticeResultByQuestion.get(question.id)
                           ?.advisoryFeedback ? (
                           <div className="mt-1 rounded-chip bg-[var(--bg-secondary)] px-2 py-1.5 text-[var(--text-secondary)]">

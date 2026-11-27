@@ -25,8 +25,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 /*
  * The rail's one account row (SHELL.md, "The rail"): the avatar and name,
- * opening a menu with notifications, settings, a quick theme switch, help and
- * sign out. Everything that used to crowd the rail's bottom lives here now.
+ * opening a menu with the profile, notifications, settings, a quick theme
+ * switch, help and sign out. The profile page holds all of these too, with
+ * the passport and Spectra's notes.
  */
 
 type Theme = "system" | "light" | "dark";
@@ -121,6 +122,10 @@ export function AccountMenu({
           {identity?.account.email ? <span className="block truncate text-micro font-normal text-[var(--text-tertiary)]">{identity.account.email}</span> : null}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => router.push("/profile")}>
+          <MenuGlyph name="memory" />
+          Profile and memory
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={onOpenNotifications}>
           <MenuGlyph name="bell" />
           <span className="flex-1">Notifications</span>

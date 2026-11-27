@@ -77,6 +77,8 @@ export type Body = {
   unreachable?: unknown;
   /** Sent from Setup's island: the thread and message are real, the answer is Spectra's practice note, no model runs. */
   practice?: boolean;
+  /** A passport the person brought: a new thread the Memory agent reads it in, with a longer budget. */
+  passport?: unknown;
   /**
    * The agent for this message. A string chooses that agent from the start
    * and keeps it for the thread; null switches the thread back to Auto;
@@ -198,6 +200,8 @@ export type RunState = {
   };
   selectedAgentId?: string;
   selectedAgentVersionId?: string;
+  /** One of Spectra's own agents the run is with. */
+  builtinAgent?: string;
   agentRouting?: {
     confidence: number;
     reason: string;

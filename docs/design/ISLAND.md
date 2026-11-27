@@ -185,6 +185,12 @@ The agent switch is at the left end of the field.
   - The last stop is "All agents…", which opens a searchable list.
 - **What it looks like.** The glyph morphs between agents through the field, and hovering names the current one.
 - **How long it lasts.** An agent the user chose stays for that thread until they switch back to Auto.
+- **Colour.** Each agent has a hue, and the composer's edge takes the hue of the agent the focused thread is with.
+  The ordinary edge is Spectra's and is never an agent's. When an agent hands the thread to another mid-reply, the edge
+  changes with it.
+- **By page.** On `/profile` a new thread starts with Memory, until another agent is picked.
+- **Passport.** A passport sent from the profile starts a Memory thread in the background: nothing opens, and its tab
+  works on the rail.
 
 ### Sending
 

@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { vUiObservation, vUiObserverInterests } from "./spectraUiObservationSchema";
 import { providerProjectionIntent, providerProjectionReceipt } from "./managebacProjectionContract";
 import { EMBEDDING_DIMENSIONS } from "./embeddingDimensions";
-import { briefSuggestionValidator } from "./dailyBriefSchema";
+import { briefSettledValidator, briefSuggestionValidator } from "./dailyBriefSchema";
 import { vSemanticKind as semanticIndexedKind } from "./semanticKeys";
 import { vSchoolSyncKind, vSchoolSyncMode, vSchoolSyncState, vSchoolSyncTrigger } from "./schoolSyncSchema";
 import {
@@ -13,6 +13,14 @@ import {
   artifactEmbedModeValidator,
   artifactEmbedVersionPolicyValidator,
 } from "../shared/artifact-embed";
+
+/** How a memory topic is read and where it came from (shared/memory-files.ts). */
+const memoryTopicPlacement = {
+  load: v.optional(v.union(v.literal("always"), v.literal("place"), v.literal("ask"))),
+  placeIds: v.optional(v.array(v.string())),
+  source: v.optional(v.union(v.literal("spectra"), v.literal("you"), v.literal("passport"))),
+  origin: v.optional(v.string()),
+};
 
 const externalRecordAudience = v.union(
   v.literal("mapped_user"), v.literal("class_members"),
@@ -100,8 +108,18 @@ export default defineSchema({
     /** What matters next; the part of the brief that's always there. */
     ahead: v.optional(v.string()),
     suggestions: v.optional(v.array(briefSuggestionValidator)),
+    /** What memory says is done or not theirs, from the lists the brief read. */
+    settled: v.optional(briefSettledValidator),
     /** The last day's brief, kept on the page until this day's is ready. */
-    previous: v.optional(v.object({ day: v.string(), recap: v.optional(v.string()), ahead: v.optional(v.string()), suggestions: v.optional(v.array(briefSuggestionValidator)) })),
+    previous: v.optional(
+      v.object({
+        day: v.string(),
+        recap: v.optional(v.string()),
+        ahead: v.optional(v.string()),
+        suggestions: v.optional(v.array(briefSuggestionValidator)),
+        settled: v.optional(briefSettledValidator),
+      }),
+    ),
     updatedAt: v.number(),
   }).index("by_account", ["accountId"]),
 
@@ -3213,6 +3231,7 @@ export default defineSchema({
         summary: v.string(),
         chars: v.number(),
         updatedAt: v.number(),
+        ...memoryTopicPlacement,
       }),
     ),
     updatedAt: v.number(),
@@ -3225,6 +3244,7 @@ export default defineSchema({
     summary: v.string(),
     content: v.string(),
     updatedAt: v.number(),
+    ...memoryTopicPlacement,
   }).index("by_account_slug", ["accountId", "slug"]),
 
   /** What a run changed in the memory files, so undoing the run can put it back. */
@@ -3604,6 +3624,18 @@ export default defineSchema({
     questionId: v.string(),
     response: v.any(),
     clientMutationId: v.string(),
+    /** The Marker's mark for a written answer, kept with the response it marked (shared/quiz-marking.ts). */
+    mark: v.optional(
+      v.object({
+        responseKey: v.string(),
+        awarded: v.number(),
+        max: v.number(),
+        feedback: v.string(),
+        agentId: v.string(),
+        agentTitle: v.string(),
+        markedAt: v.number(),
+      }),
+    ),
     updatedAt: v.number(),
   })
     .index("by_attempt_question", ["attemptId", "questionId"])
@@ -4915,6 +4947,26 @@ export default defineSchema({
     lastRunId: v.optional(v.id("spectraAiRuns")),
     retainedAgentId: v.optional(v.id("spectraArtifacts")),
     retainedAgentVersionId: v.optional(v.id("spectraArtifactVersions")),
+    /** One of Spectra's own agents (shared/agents/builtin.ts) this thread keeps using, such as "spectra:memory". */
+    retainedBuiltinAgent: v.optional(v.string()),
+    /** A conversation brought from another AI by the passport: where from, and how much it weighs. */
+    importedFrom: v.optional(
+      v.object({
+        app: v.string(),
+        at: v.number(),
+        weight: v.union(v.literal("light"), v.literal("full")),
+        /** The passport run that brought it, so one passport never brings the same conversation twice. */
+        runId: v.optional(v.id("spectraAiRuns")),
+      }),
+    ),
+    /** The conversation in which the Memory agent reads a passport the person brought. */
+    passport: v.optional(
+      v.object({
+        kind: v.union(v.literal("everything"), v.literal("project"), v.literal("export")),
+        app: v.string(),
+        at: v.number(),
+      }),
+    ),
     /** Permission categories the user allowed once in this thread: later steps here do not ask again. */
     allowedPermissionCategories: v.optional(v.array(v.string())),
     status: v.union(
@@ -5026,6 +5078,8 @@ export default defineSchema({
     providerUsed: v.optional(v.string()),
     selectedAgentId: v.optional(v.id("spectraArtifacts")),
     selectedAgentVersionId: v.optional(v.id("spectraArtifactVersions")),
+    /** One of Spectra's own agents the run is with (shared/agents/builtin.ts). */
+    builtinAgent: v.optional(v.string()),
     agentUsageStartedAt: v.optional(v.number()),
     agentUsageSettledAt: v.optional(v.number()),
     agentRouting: v.optional(

@@ -12,6 +12,27 @@ import type { HarnessMessage } from "../ai/harness/types";
 
 export const BRIEF_LIMITS = { items: 14, title: 140, note: 280, suggestions: 5, memory: 4_000 } as const;
 
+const WORK_NOUN: Record<string, string> = { document: "document", flashcard_deck: "flashcard deck", quiz: "quiz", presentation: "presentation" };
+
+/**
+ * A make prompt says plainly what to make. A quiz keeps its own answers, so
+ * an ask for an answer key (which reads as a document) is dropped, and a
+ * prompt that does not name its kind is told it.
+ */
+export function makePrompt(prompt: string, workType: string) {
+  let text = prompt;
+  if (workType === "quiz")
+    text = text
+      // The clause or sentence that asks for one goes ("…, then put the answers in a separate answer key").
+      .replace(/[,;]?\s*[^,.;!?]*(?:\banswer (?:key|sheet)s?\b|\bseparate(?:ly)? answers?\b|\banswers? (?:at|in) the end\b)[^,.;!?]*/gi, "")
+      .replace(/\s+([.!?])/g, "$1")
+      .replace(/([.!?])[.!?]+/g, "$1")
+      .trim() || prompt;
+  const noun = WORK_NOUN[workType];
+  const named = workType === "flashcard_deck" ? /flash ?cards?/i : new RegExp(`\\b${noun}\\b`, "i");
+  return noun && !named.test(text) ? `Make a ${noun}: ${text}` : text;
+}
+
 /** Kinds of work the brief may propose Spectra makes. */
 export const BRIEF_WORK_TYPES = ["document", "flashcard_deck", "quiz", "presentation"] as const;
 export type BriefWorkType = (typeof BRIEF_WORK_TYPES)[number];
@@ -80,7 +101,10 @@ export type BriefSuggestion = {
   doneId?: string;
 };
 
-export type DailyBrief = { recap: string; ahead?: string; suggestions: BriefSuggestion[] };
+/** A deadline from the lists the student told Spectra is done, cancelled or not theirs: Home stops counting it. */
+export type BriefSettled = { id: string; title: string };
+
+export type DailyBrief = { recap: string; ahead?: string; suggestions: BriefSuggestion[]; settled?: BriefSettled[] };
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -160,7 +184,8 @@ export function briefMessages(context: BriefContext): HarnessMessage[] {
       role: "system",
       content: [
         "You write a student's morning brief in Spectra, their school workspace. They read it when they wake up.",
-        'Reply with JSON only: {"ahead": string, "recap": string, "suggestions": [suggestion]}.',
+        'Reply with JSON only: {"ahead": string, "recap": string, "suggestions": [suggestion], "settled": [id]}.',
+        "settled: the ids from the lists that what Spectra remembers says are done, handed in, cancelled or not theirs, so Home stops showing them as due. Empty when memory says nothing of the kind.",
         "ahead: one or two plain sentences on what matters next, in the second person: the nearest deadlines and tests with their days, and what to get ahead of. This is the heart of the brief, so always write it. On a quiet week, look further ahead or say what would be worth doing now while there's room.",
         "recap: one or two plain sentences about what they did yesterday, naming the threads and artifacts. If nothing happened yesterday, leave it empty. Never write that there is nothing to report.",
         "suggestions: always four or five things to do, most useful first, whatever yesterday looked like. Do the artifact for the student where you can rather than only pointing at it. Always include at least one artifact to make or pick up (make or open) and at least one thing to ask Spectra (ask):",
@@ -171,7 +196,7 @@ export function briefMessages(context: BriefContext): HarnessMessage[] {
         "Each suggestion is one of:",
         '- {"kind":"task","targetId":"<id>"}: work on a due, late or undated task from the lists.',
         '- {"kind":"open","targetId":"<id>"}: pick up a recent artifact from the lists.',
-        `- {"kind":"make","workType":"${BRIEF_WORK_TYPES.join('"|"')}","prompt":"..."}: Spectra makes a new artifact for a deadline or class, such as a revision quiz before a test or a document to plan an essay. prompt is the request to Spectra, written as the student would and precise enough to need no follow-up: the kind of artifact, the class, the topic and its subtopics, the deadline, and the size and shape (how many questions or cards, which sections, what level).`,
+        `- {"kind":"make","workType":"${BRIEF_WORK_TYPES.join('"|"')}","prompt":"..."}: Spectra makes a new artifact for a deadline or class, such as a revision quiz before a test or a document to plan an essay. prompt is the request to Spectra, written as the student would and precise enough to need no follow-up: the kind of artifact, the class, the topic and its subtopics, the deadline, and the size and shape (how many questions or cards, which sections, what level). It opens with the kind it is ("Make a quiz…", "Make flashcards…"), matching workType. A quiz holds its own answers and explanations and marks itself, so a quiz prompt never asks for an answer key, a separate answer sheet or answers at the end.`,
         '- {"kind":"add","task":{"title":"...","notes":"...","dueDay":"YYYY-MM-DD","dueTime":"HH:MM","estimateMinutes":45,"steps":["..."]}}: add a task the lists do not have yet but should, such as preparing for a coming deadline. Fill in every detail you can; dueTime and steps are optional.',
         '- {"kind":"ask","prompt":"..."}: a question worth asking Spectra today, written as the student would.',
         "Every suggestion also has title (under eight words, starting with a verb) and why (one short sentence naming the reason: a date, a class, what is left).",
@@ -249,7 +274,7 @@ export function parseBrief(text: string, context: BriefContext): DailyBrief {
     }
     if (item.kind === "task" && tasks.has(targetId)) return [{ kind: "task", title, why, targetId, ...how }];
     if (item.kind === "make" && prompt && BRIEF_WORK_TYPES.includes(item.workType as BriefWorkType))
-      return [{ kind: "make", title, why, prompt, workType: item.workType as BriefWorkType, ...how }];
+      return [{ kind: "make", title, why, prompt: makePrompt(prompt, item.workType as BriefWorkType), workType: item.workType as BriefWorkType, ...how }];
     if (item.kind === "add") {
       const task = readTask(item.task);
       return task ? [{ kind: "add", title, why, task }] : [];
@@ -258,7 +283,13 @@ export function parseBrief(text: string, context: BriefContext): DailyBrief {
     return [];
   });
   if (!str(raw.ahead, 600) && !suggestions.length) throw new Error("The brief came back empty.");
-  return { recap, ...(ahead ? { ahead } : {}), suggestions: suggestions.slice(0, BRIEF_LIMITS.suggestions) };
+  const listed = new Map(
+    [...context.today, ...context.due, ...context.later, ...context.late, ...context.open].map((item) => [item.id, item.title]),
+  );
+  const settled = [...new Set(Array.isArray(raw.settled) ? raw.settled.filter((id): id is string => typeof id === "string") : [])]
+    .flatMap((id) => (listed.has(id) ? [{ id, title: clip(listed.get(id)!, BRIEF_LIMITS.title) }] : []))
+    .slice(0, BRIEF_LIMITS.items);
+  return { recap, ...(ahead ? { ahead } : {}), suggestions: suggestions.slice(0, BRIEF_LIMITS.suggestions), ...(settled.length ? { settled } : {}) };
 }
 
 const shortDay = (at: number, timeZone: string) =>

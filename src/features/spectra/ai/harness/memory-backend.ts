@@ -69,7 +69,7 @@ export type MemoryBackendOptions = {
 
 export class MemoryBackend implements HarnessBackend {
   memoryFiles = { about: "", preferences: "" };
-  memoryTopics = new Map<string, { title: string; summary: string; content: string }>();
+  memoryTopics = new Map<string, { title: string; summary: string; content: string; load?: MemoryChange["load"]; placeIds?: string[]; source?: MemoryChange["source"]; origin?: string }>();
   readonly timeZone: string;
   readonly artifacts = new Map<string, MemoryArtifact>();
   readonly commands: CommandRequest[] = [];
@@ -248,9 +248,18 @@ export class MemoryBackend implements HarnessBackend {
         return { ok: true, message: `Erased the topic ${slug}.` };
       }
       const existing = this.memoryTopics.get(slug);
-      const applied = applyMemoryText(existing?.content ?? "", change, MEMORY_CAPS.topic, `The topic ${slug}`);
+      const hasText = change.add !== undefined || change.find !== undefined || change.rewrite !== undefined;
+      const applied = hasText ? applyMemoryText(existing?.content ?? "", change, MEMORY_CAPS.topic, `The topic ${slug}`) : { ok: true as const, text: existing?.content ?? "" };
       if (!applied.ok) return { ok: false, message: applied.message };
-      this.memoryTopics.set(slug, { title: change.title ?? existing?.title ?? slug, summary: change.summary ?? existing?.summary ?? "", content: applied.text });
+      this.memoryTopics.set(slug, {
+        title: change.title ?? existing?.title ?? slug,
+        summary: change.summary ?? existing?.summary ?? "",
+        content: applied.text,
+        load: change.load ?? existing?.load ?? "ask",
+        placeIds: change.placeIds ?? existing?.placeIds,
+        source: change.source ?? existing?.source,
+        origin: change.origin ?? existing?.origin,
+      });
       return { ok: true, message: "Saved." };
     }
     const current = this.memoryFiles[change.file];

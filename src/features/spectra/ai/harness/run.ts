@@ -1,4 +1,5 @@
 import { jsonSize, traceEvent, traceSpan } from "./run-trace";
+import { SPECTRA_AGENT_ID } from "../../../../../shared/agents/builtin";
 import {
   RUNTIME_NAMES,
   subscriptionModelCaller,
@@ -33,6 +34,8 @@ import { buildHarnessTools, createSession } from "./tools";
 import { rememberTitle } from "./tools/shared";
 import type { RunSource } from "./sources";
 import type {
+  AgentHandoff,
+  AgentRef,
   AnyHarnessTool,
   ArtifactTouch,
   CarriedRead,
@@ -64,6 +67,8 @@ export type HarnessEvent =
   | { type: "sources"; sources: RunSource[] }
   | { type: "todos"; todos: TodoItem[] }
   | { type: "widget"; id: string; widget: WidgetOutput }
+  /** Who the conversation is with: once at the start when it is an agent, and at every hand-off. */
+  | { type: "agent"; agent: AgentRef; start?: true; handoff?: AgentHandoff }
   | { type: "visual_draft"; id: string; withdrawn?: true; kind?: "widget" | "code"; title?: string; workId?: string; path?: string; from?: number; text?: string }
   | { type: "ui_event"; key: string; payload?: Record<string, unknown> }
   | { type: "compacted"; summary: string }
@@ -196,9 +201,10 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     backend: input.backend,
     prompt: input.prompt,
     workspaceId: input.workspaceId,
-    agents: input.environment.agent ? [] : input.environment.agents,
+    agents: input.environment.agents,
     places: input.environment.places,
     learner: input.environment.user?.role === "student",
+    ...(input.environment.passport ? { passport: { app: input.environment.passport.app } } : {}),
     // The environment's clock, moved on by the run's own: an eval's fixed day stays that day.
     now: () => (input.environment.now ?? started) + (now() - started),
   });
@@ -283,6 +289,13 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     ...(await replayCarriedReads(tools, input.carriedReads, input.runId, input.signal)),
     userMessage(input.prompt, input.attachments),
   ]);
+  // The agent the run began with is kept on its state, so a resumed run builds the same prompt.
+  if (!input.resume && !input.restore && input.environment.agent?.id)
+    state.agentStart = { id: input.environment.agent.id, title: input.environment.agent.title };
+  const latest = state.handoffs?.at(-1);
+  session.agent = latest ? { id: latest.id, title: latest.title } : state.agentStart ?? { id: SPECTRA_AGENT_ID, title: "Spectra" };
+  session.handoffs = state.handoffs?.length ?? 0;
+  if (state.agentStart && !input.resume) emit({ type: "agent", agent: state.agentStart, start: true });
   latestText = state.text;
   let artifactsSeen = state.artifacts.length;
   let sourcesSeen = state.sources?.length ?? 0;
@@ -442,6 +455,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
         },
         onTodos: (todos) => emit({ type: "todos", todos }),
         onWidget: (widget, step) => emit({ type: "widget", id: step.call.id, widget }),
+        onHandoff: (handoff) => emit({ type: "agent", agent: { id: handoff.id, title: handoff.title }, handoff }),
         onUiEvents: (events) => {
           for (const event of events) emit({ type: "ui_event", key: event.key, payload: event.payload });
         },

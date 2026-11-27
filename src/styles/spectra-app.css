@@ -589,6 +589,12 @@ body {
   max-width: 880px;
 }
 
+/* The Side never runs past the screen: on a phone its slot is narrower than
+   the panel's own width, and the panel takes the slot's. */
+[data-side-slot] > .spectra-studio-split-panel {
+  max-width: min(880px, 100%);
+}
+
 /* Below the width where the library reserve and the studio's own floor both
    fit, the panel leaves the flow and overlays the content column at full
    width (the boundary is computed once in `split-presentation.ts`). The
@@ -14529,3 +14535,171 @@ button.work-origin:hover {
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
+
+/* Where a conversation changed hands (src/features/spectra/agents/agent-mark.tsx). */
+.agent-mark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+  color: var(--agent-mark-ink);
+  font-size: var(--text-micro, 12px);
+  font-weight: 600;
+}
+.agent-mark__rule {
+  flex: 1;
+  height: 1px;
+  background: color-mix(in oklab, var(--agent-mark-ink) 28%, var(--border-subtle));
+}
+.agent-mark__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.agent-mark__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--agent-mark-fill);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--agent-mark-fill) 22%, transparent);
+}
+.agent-mark__dot--spectrum {
+  background: conic-gradient(var(--hue-red), var(--hue-orange), var(--hue-yellow), var(--hue-green), var(--hue-blue), var(--hue-violet), var(--hue-red));
+  box-shadow: none;
+}
+/* An agent's reply carries its colour where Spectra's shows the prism. */
+.reply-mark-agent {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--reply-mark-fill);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--reply-mark-fill) 22%, transparent);
+}
+
+/* The Marker's mark on a written quiz answer, in the Marker's colour. */
+.quiz-marker {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control, 10px);
+  border: 1px solid color-mix(in oklab, var(--marker-ink) 26%, var(--border-subtle));
+  background: color-mix(in oklab, var(--marker-fill) 6%, transparent);
+  color: var(--text-secondary);
+}
+.quiz-marker--pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-micro, 12px);
+}
+.quiz-marker__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.quiz-marker__score {
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.quiz-marker__of {
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.quiz-marker__by {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-micro, 12px);
+  font-weight: 600;
+  color: var(--marker-ink);
+}
+.quiz-marker__dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--marker-fill);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--marker-fill) 22%, transparent);
+}
+.quiz-marker__dot--live {
+  animation: quiz-marker-pulse 1.4s ease-in-out infinite;
+}
+.quiz-marker__body {
+  font-size: var(--text-micro, 12px);
+  line-height: 1.55;
+}
+.quiz-marker__retry {
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--marker-ink);
+}
+.quiz-marker__retry:hover {
+  text-decoration: underline;
+}
+.quiz-marker__retry:focus-visible {
+  outline: 2px solid var(--marker-ink);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+@keyframes quiz-marker-pulse {
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quiz-marker__dot--live { animation: none; }
+}
+.work-embed-quiz-marks {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+}
+
+/* Spectra's own agents on the Agents page, each in its colour. */
+.builtin-agents {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+}
+.builtin-agent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control, 10px);
+  border: 1px solid color-mix(in oklab, var(--builtin-ink) 22%, var(--border-subtle));
+  background: color-mix(in oklab, var(--builtin-fill) 5%, var(--bg-elevated));
+}
+.builtin-agent__dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: var(--builtin-fill);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--builtin-fill) 22%, transparent);
+}
+.builtin-agent__title {
+  display: block;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.builtin-agent__about {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-micro, 12px);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.builtin-agent__link {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-micro, 12px);
+  font-weight: 600;
+  color: var(--builtin-ink);
+  white-space: nowrap;
+}
+.builtin-agent__link:hover { text-decoration: underline; }
+.builtin-agent__link:focus-visible { outline: 2px solid var(--builtin-ink); outline-offset: 2px; border-radius: 4px; }

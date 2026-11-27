@@ -1,3 +1,14 @@
+import { MEMORY_AGENT_ID, builtinAgent, isBuiltinAgentId } from "../../../../../shared/agents/builtin";
+import type { PassportKind } from "../../../../../shared/passport/prompts";
+
+const PASSPORT_KINDS: readonly PassportKind[] = ["everything", "project", "export"];
+/** A passport as the client sent it, or nothing. */
+function passportOf(value: unknown): { kind: PassportKind; app: string } | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { kind, app } = value as { kind?: unknown; app?: unknown };
+  if (!PASSPORT_KINDS.includes(kind as PassportKind) || typeof app !== "string") return undefined;
+  return { kind: kind as PassportKind, app: app.trim().slice(0, 40) || "Other" };
+}
 import { revertRun } from "./harness/revert-run";
 import { getSpectraModelId } from "@/features/spectra/ai/model-config";
 import { withSpectraRequestLog } from "@/features/spectra/ai/run-log";
@@ -82,7 +93,8 @@ function payloadForRun(run: RunState, mode: AttemptMode, timeZone?: string): Run
     artifactId: run.artifactId,
     ...normalizePointers(run.contextSnapshot),
     timeZone,
-    agentId: run.selectedAgentId,
+    // Only an agent the user chose is carried: one handed to or kept is in the run's own state.
+    ...(run.agentRouting?.source === "explicit" && (run.builtinAgent ?? run.selectedAgentId) ? { agentId: run.builtinAgent ?? run.selectedAgentId } : {}),
   };
 }
 
@@ -404,6 +416,7 @@ async function joinRun(input: {
 
 /** Whether the user may still use this agent (it exists, is shared with them and has a published release). */
 async function agentIsAvailable(actorClerkId: string, agentId: string) {
+  if (isBuiltinAgentId(agentId)) return Boolean(builtinAgent(agentId));
   const runtime = await query<unknown & object, { agentId?: unknown } | null>("spectraArtifacts:getAgentRuntime", {
     actorClerkId,
     agentId,
@@ -471,6 +484,9 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
     const pointers = normalizePointers(body);
     // A string chooses an agent; null switches the thread back to Auto.
     const chosenAgentId = typeof body.agentId === "string" && body.agentId.trim() ? body.agentId.trim() : undefined;
+    // A passport is read by the Memory agent, in a thread of its own.
+    const passport = passportOf(body.passport);
+    if (passport && chosenAgentId !== MEMORY_AGENT_ID) return new Response("A passport is read by the Memory agent.", { status: 400 });
     // Independent checks run together: they sit before the first token.
     const [prepared, joinable, agentAvailable] = await Promise.all([
       // A file that cannot be read is set aside, never the message: the words
@@ -512,6 +528,7 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
         modelUsed: getSpectraModelId(),
         ...(Object.keys(pointers).length ? { pointers } : {}),
         ...(body.agentId === null ? { clearRetainedAgent: true } : {}),
+        ...(passport && !threadId ? { passport } : {}),
         messageMetadata: {
           attachments: messageFiles(attachments, prepared.failed),
         },

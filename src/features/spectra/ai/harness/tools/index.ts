@@ -1,11 +1,11 @@
 import { loadSkillTool } from "../skills";
-import { readMemoryTool, updateMemoryTool } from "./memory";
+import { bringConversationTool, readMemoryTool, updateMemoryTool } from "./memory";
 import type { AnyHarnessTool } from "../types";
 import { appTools } from "./app";
 import { commandTools, runOnlyTools } from "./commands";
 import { createArtifactTool, editArtifactTool, readArtifactTool } from "./artifacts";
 import { listLibraryTool, readAttachmentTool, readCalendarTool, readCommentsTool, readSyllabusTool, readThreadTool, schoolDataTool, searchTool, webSearchTool } from "./context";
-import { askUserTool, showWidgetTool, updateTodosTool, agentHandoffTool } from "./interaction";
+import { askUserTool, showWidgetTool, updateTodosTool, handOffTool } from "./interaction";
 import { runPythonTool } from "./python";
 import { viewBoardTool } from "./board";
 import type { HarnessSession } from "./shared";
@@ -36,12 +36,13 @@ export function buildHarnessTools(session: HarnessSession): AnyHarnessTool[] {
     loadSkillTool(),
     readMemoryTool(session),
     updateMemoryTool(session),
+    ...(session.passport && session.backend.bringConversation ? [bringConversationTool(session)] : []),
     askUserTool(),
     updateTodosTool(session),
     showWidgetTool(),
     ...appTools(session),
-    // Only offered when the user has agents to hand a request to.
-    ...(session.agents.length && session.backend.useAgent ? [agentHandoffTool(session)] : []),
+    // Spectra's own agents are always there to hand to, so this is offered wherever the backend can record it.
+    ...(session.agents.length && session.backend.handOff ? [handOffTool(session)] : []),
   ] as AnyHarnessTool[];
   return [...offered, ...commandTools([...offered, ...runOnlyTools(session)], offered)];
 }

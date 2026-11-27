@@ -163,6 +163,15 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     ui: ["app.page.analytics"],
     reach: tool("open_in_spectra", { fixed: { destination: "analytics" }, appCommand: "navigate_spectra", example: {} }),
   },
+  {
+    id: "navigation.open_profile",
+    area: "navigation",
+    title: "Open Profile",
+    description: "Show the passport, Spectra's notes about the user and their account.",
+    keywords: ["memory", "passport", "account", "go to"],
+    ui: ["app.page.profile"],
+    reach: tool("open_in_spectra", { fixed: { destination: "profile" }, appCommand: "navigate_spectra", example: {} }),
+  },
 
   // Conversation
   {
@@ -983,9 +992,9 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
   {
     id: "agents.use",
     area: "agents",
-    title: "Hand a request to an agent",
-    description: "Pass the request to one of the user's specialist agents.",
-    reach: tool("use_agent"),
+    title: "Hand the conversation to an agent",
+    description: "Hand the conversation to one of Spectra's own agents (Memory, a Marker) or the user's agents, or back to Spectra.",
+    reach: tool("hand_off"),
   },
   {
     id: "agents.releases",
@@ -1239,6 +1248,10 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "spectraRuns:patchResultCard": "Spectra's own run machinery.",
   "spectraRuns:resetForRetry": "Spectra's own run machinery.",
   "spectraRuns:setAgentRouting": "Spectra's own run machinery.",
+  "spectraRuns:setBuiltinAgent": "Spectra's own run machinery.",
+  "quizPractice:beginMarking": "Spectra's own quiz marking, signed by the server.",
+  "quizPractice:recordMark": "Spectra's own quiz marking, signed by the server.",
+  "spectraThreads:importConversation": "Reached through the Memory agent's bring_conversation tool during a passport run.",
   "spectraRuns:clearRetainedAgent": "Spectra's own run machinery.",
   "spectraRuns:setContextSnapshot": "Spectra's own run machinery.",
   "spectraRuns:setResearchEvidence": "Spectra's own run machinery.",

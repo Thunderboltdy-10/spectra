@@ -145,7 +145,8 @@ at any point (End tour, or Escape), and either way it is not offered again by it
   - Conversations;
   - School (ManageBac);
   - Agents;
-  - Devices.
+  - Devices;
+  - Profile (the passport and Spectra's notes about the person).
 - **Pinned:** a few pinned artifacts.
 - **Bottom: one 40 px account row.**
   - It shows the avatar and name.

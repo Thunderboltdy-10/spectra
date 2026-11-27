@@ -186,9 +186,16 @@ description (its routing description or purpose, a few requests it takes and wha
 - **Few, by meaning.** Up to five ready agents are offered as they are. With more, the request is searched by meaning
   (`semantic:search`, agents are indexed works) and only the agents it matches, best first, are offered, at most five.
   A long list never tempts the model into using an agent for everything.
-- **Auto (the default).** The model decides. When a request is squarely what an agent is for, it calls `use_agent`,
-  which loads that agent's instructions for the rest of the run. Most requests need no agent. A thread keeps the agent
-  it last used.
+- **Auto (the default).** The model decides. When a request is squarely what an agent is for, it calls `hand_off`,
+  which loads that agent's instructions and carries on with the same request as that agent. Most requests need no
+  agent. A hand-off can happen at any turn of a thread and as often as the work moves: to another agent, or back to
+  Spectra (`to: "spectra"`). The system prompt is unchanged by a hand-off (the agent's instructions arrive as the
+  tool's result), so the prompt cache holds. Each hand-off shows in the thread and the island's edge takes the new
+  agent's hue. A thread keeps the agent it last used.
+- **Spectra's own agents** (`shared/agents/builtin.ts`) sit beside the user's, each with a fixed hue; their
+  instructions are not editable. Spectra itself has no hue: the island's ordinary edge is Spectra's. Memory (violet)
+  reads and keeps notes and is the agent a new thread on `/profile` starts with. Marker (green) marks quiz answers,
+  with a marker per class that knows the course's command terms.
 - **Chosen by the user.** The island's agent switch (see [ISLAND.md](../design/ISLAND.md#the-agent-switch)) sends an
   explicit agent id with the message. The run loads that agent from the start and does not route elsewhere. The choice
   stays with the thread until the user switches back to Auto.
@@ -201,7 +208,23 @@ waiting or working, attachments included, joins that run instead of starting a n
 ### Memory
 
 - The existing memory system (Convex memory with embeddings) stays.
+- Notes are files: about, preferences and topics. Each topic says when it is read: always, in its places, or when
+  asked for. About, preferences and always-read topics go into every run; each file has a size it should stay under,
+  and the profile shows how much is read before every message against the guide
+  (`MEMORY_ALWAYS_GUIDE_CHARS`). There is no cap on how many topics there are.
 - The model sees a short index of what it remembers about the user and reads or writes details with tools.
+- **Spectra is one workspace.** Every AI that works for the person reads these notes: runs, the morning brief and
+  quiz marking. When the person says where a piece of work stands (done, handed in, cancelled, moved, not theirs), the
+  run notes it and so does the reflection after the conversation, even for a short message. The next morning's brief
+  stops suggesting it, and Home stops counting it as due (`settled`, see [HOME.md](../product/HOME.md)).
+- **Reflection.** After a conversation, a background pass decides what is worth keeping and writes it as Spectra
+  (`source: "spectra"`). What the person writes on the profile is theirs (`source: "you"`).
+- **Passport.** On the profile, the person brings what another AI knows about them: a prompt for everything it knows,
+  a prompt for one project, or the ChatGPT or Claude export (parsed in the browser, the largest conversations
+  suggested). The answer goes to the Memory agent as a text file on a new thread marked `passport`, which gets the
+  larger budget (45 minutes, 400 turns) on every attempt. Memory reads the whole file, writes notes with
+  `source: "passport"`, and with `bring_conversation` brings up to twelve past conversations as threads of their own
+  (`importedFrom`, a summary at a light or full weight), placed in a class or project when one fits.
 - `read_memory` opens one of the notes files (about, preferences, a topic). `update_memory` adds to, edits or
   removes a note at the narrowest scope the person meant; it is a `write` and never asks. Run undo does not reach
   notes, so the step "Updated my notes" stays in the reply's trace. Clearing every memory and memory settings stay
@@ -220,7 +243,8 @@ Tools are grouped by what the model is doing. Names below are indicative, so pic
 | Operate Spectra | `find_commands`, `run_command` | These cover the shared command registry: settings, navigation, panels, calendar, reminders, Bridge, connections, sharing and ManageBac. |
 | Ask | `ask_user` | A question with optional choices. It pauses the run durably and appears in the island. |
 | Show | `show_widget` | An interactive HTML/SVG visual rendered inline in the thread, sandboxed and themed with Spectra tokens. The user can save it as an artifact. |
-| Know | `load_skill`, `read_memory`, `update_memory` | See Skills and Memory. |
+| Know | `load_skill`, `read_memory`, `update_memory`, `bring_conversation` | See Skills and Memory. `bring_conversation` exists only on a passport thread. |
+| Hand off | `hand_off` | See Agents. |
 | Track | `update_todos` | An optional visible checklist for long tasks. The model decides whether to use it. |
 
 ### Commands only `run_command` reaches

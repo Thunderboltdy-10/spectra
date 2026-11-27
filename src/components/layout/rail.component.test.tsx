@@ -45,8 +45,8 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("the rail", () => {
-  it("lists the six destinations in SHELL.md's order, then the admin pages for those who hold them", () => {
-    expect(RAIL_DESTINATIONS.map((destination) => destination.label)).toEqual(["Home", "Library", "Calendar", "School", "Agents", "Devices", "School admin", "Superadmin"]);
+  it("lists the destinations in SHELL.md's order, then the admin pages for those who hold them", () => {
+    expect(RAIL_DESTINATIONS.map((destination) => destination.label)).toEqual(["Home", "Library", "Calendar", "School", "Agents", "Devices", "Profile", "School admin", "Superadmin"]);
   });
 
   it("marks the current destination", () => {
@@ -55,6 +55,7 @@ describe("the rail", () => {
     expect(activeRailDestination("/workspace")).toBe("library");
     expect(activeRailDestination("/workspace/abc")).toBe("library");
     expect(activeRailDestination("/managebac")).toBe("school");
+    expect(activeRailDestination("/profile")).toBe("profile");
     expect(activeRailDestination("/settings")).toBeNull();
   });
 

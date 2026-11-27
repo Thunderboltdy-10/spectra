@@ -125,6 +125,7 @@ const routeForMap = {
   "app.page.agents": "/agents",
   "app.page.school": "/school",
   "app.page.analytics": "/analytics",
+  "app.page.profile": "/profile",
   "app.chat.new": HOME_PATH,
   "app.devices.open": DEVICES_HREF,
 } as const;
@@ -212,6 +213,7 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
       case "app.page.agents":
       case "app.page.school":
       case "app.page.analytics":
+      case "app.page.profile":
       case "app.chat.new":
       case "app.devices.open": {
         const href = routeFor(commandId);

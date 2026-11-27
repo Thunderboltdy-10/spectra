@@ -389,6 +389,7 @@ function PrivacySettings() {
   return (
     <>
     <SettingGroup title="What Spectra knows" description="The notes Spectra keeps about you. It writes these itself, and you can change or remove anything.">
+      <SettingRow label="Profile and passport" description="See every note drawn as your passport, bring what ChatGPT, Claude or Gemini knows, and add notes of your own." control={<Button size="sm" variant="secondary" asChild><Link href="/profile">Open Profile</Link></Button>} />
       <MemoryFilesSettings />
     </SettingGroup>
     <SettingGroup title="Personal context" description="Inspectable controls for the private context Spectra can use across conversations.">
@@ -567,7 +568,7 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
               fallback={({ offline, retry }) =>
                 offline ? (
                   <p className="py-6 text-caption text-[var(--text-secondary)]" role="status">
-                    You're offline. Settings for this computer still work; the rest come back when you are.
+                    You’re offline. Settings for this computer still work; the rest come back when you are.
                   </p>
                 ) : (
                   <div role="alert" className="flex flex-wrap items-center gap-3 py-6">

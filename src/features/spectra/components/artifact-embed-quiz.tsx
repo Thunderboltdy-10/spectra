@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from "react";
 import { SelectField } from "@/components/ui/select";
 import { embedCapabilityEnabled } from "../capabilities";
 import {
+  markSpectraQuizPractice,
   saveSpectraQuizPracticeResponse,
   startSpectraQuizPractice,
   submitSpectraQuizPractice,
@@ -15,6 +16,7 @@ import {
 import { plainTextFromStored } from "../rich-content";
 import { Stepper } from "./artifact-embed-stepper";
 import { SpectraStoredText } from "./spectra-rich-content";
+import { MarkerFeedback } from "./quiz/marker-feedback";
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -93,6 +95,8 @@ export function ArtifactEmbedQuiz({
   const [responses, setResponses] = useState<Record<string, string | string[]>>({});
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState<"save" | "submit" | null>(null);
+  /** The Marker is marking the written answers of the attempt just checked. */
+  const [marking, setMarking] = useState<"marking" | "failed" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Two quick answers share one attempt, however long the first takes to start.
   const starting = useRef<Promise<SpectraQuizPracticeAttempt> | null>(null);
@@ -113,11 +117,20 @@ export function ArtifactEmbedQuiz({
           {score} of {most}
         </strong>
         <span>{most > 0 ? `${Math.round((score / most) * 100)}% right` : "Checked"}</span>
+        {results?.some((result) => result.marking) || marking ? (
+          <div className="work-embed-quiz-marks">
+            {results?.flatMap((result) =>
+              result.marking ? [<MarkerFeedback key={result.questionId} marking={result.marking} />] : [],
+            )}
+            {marking ? <MarkerFeedback pending={marking === "marking"} failed={marking === "failed"} /> : null}
+          </div>
+        ) : null}
         <button
           type="button"
           className="work-embed-quiz-check"
           onClick={() => {
             starting.current = null;
+            setMarking(null);
             setAttempt(null);
             setResponses({});
             setIndex(0);
@@ -170,9 +183,18 @@ export function ArtifactEmbedQuiz({
     setError(null);
     try {
       const current = await practiceAttempt();
-      setAttempt(
-        await submitSpectraQuizPractice({ attemptId: current.attemptId, clientSubmissionId: crypto.randomUUID() }),
-      );
+      const submitted = await submitSpectraQuizPractice({ attemptId: current.attemptId, clientSubmissionId: crypto.randomUUID() });
+      setAttempt(submitted);
+      // Written answers go to the Marker; the score updates when it is done.
+      if (submitted.questions.some((question) => question.type === "long_response" || question.type === "short_answer")) {
+        setMarking("marking");
+        void markSpectraQuizPractice({ attemptId: submitted.attemptId })
+          .then((marked) => {
+            if (marked.attempt) setAttempt((now) => (now?.attemptId === marked.attempt!.attemptId ? marked.attempt! : now));
+            setMarking(marked.unmarked?.length ? "failed" : null);
+          })
+          .catch(() => setMarking("failed"));
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "The answers could not be checked.");
     } finally {

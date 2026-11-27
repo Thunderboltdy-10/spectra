@@ -187,7 +187,7 @@ describe("run_command", () => {
     const withExamples = COMMAND_CATALOG.flatMap((entry) => (entry.reach.kind === "tool" ? [{ entry, reach: entry.reach }] : []));
     for (const { entry, reach } of withExamples) {
       // Optional backend capabilities are offered only when supported.
-      if (!["use_agent", "undo_previous_run"].includes(reach.tool)) expect(runnable.has(reach.tool), entry.id).toBe(true);
+      if (!["hand_off", "undo_previous_run"].includes(reach.tool)) expect(runnable.has(reach.tool), entry.id).toBe(true);
     }
     for (const { entry, reach } of withExamples.filter(({ reach }) => reach.appCommand)) {
       expect(reach.example, entry.id).toBeDefined();

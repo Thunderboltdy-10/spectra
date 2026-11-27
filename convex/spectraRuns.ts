@@ -1,3 +1,4 @@
+import { builtinAgent, isBuiltinAgentId } from "../shared/agents/builtin";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import type { MutationCtx } from "./_generated/server";
@@ -700,6 +701,13 @@ export const beginRun = mutation({
     pointers: v.optional(vRunPointers),
     /** The user switched this thread back to Auto: forget its agent. */
     clearRetainedAgent: v.optional(v.boolean()),
+    /** A new thread in which the Memory agent reads a passport the person brought. */
+    passport: v.optional(
+      v.object({
+        kind: v.union(v.literal("everything"), v.literal("project"), v.literal("export")),
+        app: v.string(),
+      }),
+    ),
     sourceSurface: vSurface,
     userPrompt: v.string(),
     submissionKey: v.string(),
@@ -1032,9 +1040,9 @@ export const beginRun = mutation({
     // Never fabricate a prompt-truncation title before the model responds.
     const title = "New thread";
     const workspaceId = thread ? thread.workspaceId : requestedWorkspaceId;
-    if (thread && args.clearRetainedAgent && thread.retainedAgentId) {
-      await ctx.db.patch(thread._id, { retainedAgentId: undefined, retainedAgentVersionId: undefined, readSchemaVersion: 1 });
-      thread = { ...thread, retainedAgentId: undefined, retainedAgentVersionId: undefined };
+    if (thread && args.clearRetainedAgent && (thread.retainedAgentId || thread.retainedBuiltinAgent)) {
+      await ctx.db.patch(thread._id, { retainedAgentId: undefined, retainedAgentVersionId: undefined, retainedBuiltinAgent: undefined, readSchemaVersion: 1 });
+      thread = { ...thread, retainedAgentId: undefined, retainedAgentVersionId: undefined, retainedBuiltinAgent: undefined };
     }
     let threadId = thread?._id;
     if (!threadId) {
@@ -1048,6 +1056,7 @@ export const beginRun = mutation({
         status: "active",
         messageCount: 0,
         readSchemaVersion: 1,
+        ...(args.passport ? { passport: { kind: args.passport.kind, app: args.passport.app.trim().slice(0, 40) || "Other", at: now } } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -3692,6 +3701,7 @@ export const setAgentRouting = mutation({
       await ctx.db.patch(run.threadId, {
         retainedAgentId: artifact._id,
         retainedAgentVersionId: release.versionId,
+        retainedBuiltinAgent: undefined,
         updatedAt: now,
         readSchemaVersion: 1,
       });
@@ -3719,10 +3729,51 @@ export const clearRetainedAgent = mutation({
     await ctx.db.patch(thread._id, {
       retainedAgentId: undefined,
       retainedAgentVersionId: undefined,
+      retainedBuiltinAgent: undefined,
       updatedAt: Date.now(),
       readSchemaVersion: 1,
     });
     return { cleared: true, threadId: thread._id };
+  },
+});
+
+/**
+ * The conversation is with one of Spectra's own agents now, or back with
+ * Spectra (agentId null): chosen in the island, kept from earlier in the
+ * thread, or handed over part way through a run. The thread keeps it for its
+ * next message. Spectra's own agents have no release or usage to record.
+ */
+export const setBuiltinAgent = mutation({
+  args: {
+    runId: v.id("spectraAiRuns"),
+    executionId: v.string(),
+    agentId: v.union(v.string(), v.null()),
+    source: v.union(v.literal("automatic"), v.literal("continued"), v.literal("explicit")),
+  },
+  handler: async (ctx, args) => {
+    const { run } = await requireOwnedRun(ctx, args.runId);
+    if ((run.status !== "queued" && run.status !== "running") || run.executionId !== args.executionId)
+      throw new Error("This routing decision belongs to an older run attempt.");
+    if (args.agentId !== null && !isBuiltinAgentId(args.agentId)) throw new Error("Agent not found");
+    if (args.agentId !== null && !builtinAgent(args.agentId)) throw new Error("Agent not found");
+    const now = Date.now();
+    await ctx.db.patch(run._id, {
+      builtinAgent: args.agentId ?? undefined,
+      agentRouting: { confidence: 1, reason: args.source === "explicit" ? "Selected by you" : args.source === "continued" ? "Used earlier in this conversation" : "Handed over", source: args.source, reversible: true },
+      updatedAt: now,
+    });
+    if (run.threadId) {
+      const thread = await ctx.db.get(run.threadId);
+      if (thread && thread.ownerAccountId === run.ownerAccountId)
+        await ctx.db.patch(thread._id, {
+          retainedBuiltinAgent: args.agentId ?? undefined,
+          retainedAgentId: undefined,
+          retainedAgentVersionId: undefined,
+          updatedAt: now,
+          readSchemaVersion: 1,
+        });
+    }
+    return { agentId: args.agentId };
   },
 });
 

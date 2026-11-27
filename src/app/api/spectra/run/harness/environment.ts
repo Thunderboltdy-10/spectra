@@ -289,8 +289,8 @@ export function attachmentParts(attachments: PreparedAttachment[] | undefined, o
 }
 
 /** What is always loaded of Spectra's notes about the user. One small read. */
-export async function readMemoryHead(actorClerkId: string): Promise<MemoryHead> {
-  const head = await query<unknown & object, MemoryHead>("spectraMemory:head", { actorClerkId }).catch(() => null);
+export async function readMemoryHead(actorClerkId: string, placeId?: string): Promise<MemoryHead> {
+  const head = await query<unknown & object, MemoryHead>("spectraMemory:head", { actorClerkId, ...(placeId ? { placeId } : {}) }).catch(() => null);
   return head ?? { enabled: false, about: "", preferences: "", topics: [] };
 }
 
@@ -376,14 +376,34 @@ async function readRecentWorks(actorClerkId: string): Promise<EnvironmentRecentW
   });
 }
 
+/** Who the user is: their name, role and school, the classes they take, and the language they chose. */
+function userLine(me: { name?: string; role?: string; school?: string | null; locale?: string | null }, places: EnvironmentPlace[]) {
+  const subjects = places.filter((place) => place.isClass).map((place) => place.title).slice(0, 12);
+  let language: string | undefined;
+  if (me.locale) {
+    try {
+      language = new Intl.DisplayNames(["en"], { type: "language" }).of(me.locale) ?? me.locale;
+    } catch {
+      language = me.locale;
+    }
+  }
+  return {
+    ...(me.name ? { name: me.name } : {}),
+    ...(me.role ? { role: me.role } : {}),
+    ...(me.school ? { school: me.school } : {}),
+    ...(subjects.length ? { subjects } : {}),
+    ...(language ? { language } : {}),
+  };
+}
+
 export async function buildEnvironment(request: EnvironmentRequest): Promise<Omit<EnvironmentInput, "permissions" | "timeZone">> {
   const now = request.now ?? Date.now();
   const pointed = [...(request.open ?? []), ...(request.references ?? [])];
   const [me, memory, bridge, places, described, recent] = await Promise.all([
-    query<unknown & object, { name?: string; schoolRole?: string } | null>("identity:me", {
+    query<unknown & object, { name?: string; role?: string; school?: string | null; locale?: string | null } | null>("identity:profile", {
       actorClerkId: request.actorClerkId,
     }).catch(() => null),
-    readMemoryHead(request.actorClerkId),
+    readMemoryHead(request.actorClerkId, request.workspaceId),
     readBridgeStatus(request.actorClerkId, now),
     readPlaces(request.actorClerkId, request.workspaceId),
     describePointers(request.actorClerkId, pointed),
@@ -398,7 +418,7 @@ export async function buildEnvironment(request: EnvironmentRequest): Promise<Omi
     (first ? `Editing ${first.type} "${first.title}"` : request.surface === "workspace" ? "Workspace" : "Chat");
   return {
     now,
-    ...(me ? { user: { ...(me.name ? { name: me.name } : {}), ...(me.schoolRole ? { role: me.schoolRole } : {}) } } : {}),
+    ...(me ? { user: userLine(me, places.places) } : {}),
     page,
     ...(request.open?.length ? { open: withDescription(request.open) } : {}),
     ...(request.selection ? { selection: request.selection } : {}),

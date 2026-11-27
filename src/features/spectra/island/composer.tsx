@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
   type HTMLAttributes,
@@ -39,6 +40,8 @@ import type { SpectraRunPointer } from "../ai/use-spectra-run";
 import { presentArtifact, presentById, type PresentedWorkType } from "../artifacts/presentation";
 import { addAttachments, attachmentsToSend, MAX_ATTACHMENTS, wordsForFiles, type CommandAttachment } from "../components/command-attachments";
 import { getSpectraInstalledAgents, searchSpectra, type SpectraArtifact, type SpectraInstalledAgent } from "../data/api";
+import { BUILTIN_AGENTS } from "../../../../shared/agents/builtin";
+import { agentFill, agentInk, isSpectra } from "../agents/agent-identity";
 import { useLifeArrival, useLifeDeparture } from "../life/use-life";
 import { useDictation } from "./dictation";
 import { IslandUnread } from "./island-seal";
@@ -55,8 +58,16 @@ import { installProvider, setupActionFor, startProviderSetup } from "../ai/provi
  * Enter sends, Shift+Enter breaks the line, the field grows upward to eight
  * lines. Files come by the attach button, by dropping or by pasting. @ picks
  * an artifact to point at. The agent switch at the left is the prism (Auto)
- * until the user cycles to one of their agents.
+ * until the user picks an agent: one of Spectra's own (Memory, the Marker) or
+ * one of theirs. Whoever the next message goes to tints the composer's edge in
+ * its colour; Spectra's edge is the ordinary one.
  */
+
+/** An agent the switch offers. */
+type AgentChoice = { agentId: string; title: string; summary?: string; builtin?: boolean };
+
+/** Spectra's own agents, which everyone has, come first. */
+const OWN_AGENTS: AgentChoice[] = BUILTIN_AGENTS.map((agent) => ({ agentId: agent.id, title: agent.title, summary: agent.description, builtin: true }));
 
 export type ComposerSend = {
   text: string;
@@ -106,11 +117,15 @@ export const IslandComposer = forwardRef<
     unread?: number;
     visible: boolean;
     busy?: boolean;
+    /** The agent the thread being written in is with, when it is not Spectra. */
+    threadAgentId?: string;
+    /** The agent a new thread on this page starts with (Memory on the profile), until another is picked. */
+    pageAgentId?: string;
     onSend: (send: ComposerSend) => void;
     onStop?: () => void;
     onCancel: () => void;
   }
->(function IslandComposer({ draftKey, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, onSend, onStop, onCancel }, forwarded) {
+>(function IslandComposer({ draftKey, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, threadAgentId, pageAgentId, onSend, onStop, onCancel }, forwarded) {
   const [fieldFocused, setFieldFocused] = useState(false);
   const placeholder = fieldFocused && focusedPlaceholder ? focusedPlaceholder : restingPlaceholder;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -122,9 +137,19 @@ export const IslandComposer = forwardRef<
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const [attachments, setAttachments] = useState<CommandAttachment[]>([]);
   const [references, setReferences] = useState<SpectraRunPointer[]>([]);
-  const [agents, setAgents] = useState<SpectraInstalledAgent[]>([]);
-  /** -1 is Auto. Undefined: the thread's own choice, untouched. */
-  const [agentIndex, setAgentIndex] = useState<number | undefined>(undefined);
+  const [installed, setInstalled] = useState<SpectraInstalledAgent[]>([]);
+  const agents = useMemo<AgentChoice[]>(
+    () => [...OWN_AGENTS, ...installed.map((item) => ({ agentId: item.agentId, title: item.title, ...(item.summary ? { summary: item.summary } : {}) }))],
+    [installed],
+  );
+  /** An agent's id, or null for Auto. Undefined: the thread's own (or the page's), untouched. */
+  // A pick belongs to the thread it was made in: another thread starts from its own agent again.
+  const [agentPick, setAgentPick] = useState<{ key: string; agentId: string | null } | null>(null);
+  const picked = agentPick?.key === draftKey ? agentPick.agentId : undefined;
+  const setPicked = useCallback((agentId: string | null) => setAgentPick({ key: draftKey, agentId }), [draftKey]);
+  // A new thread on a page with its own agent starts with it; a thread keeps its own.
+  const fresh = draftKey === "new";
+  const choice = picked !== undefined ? picked : fresh ? pageAgentId : undefined;
   const [picker, setPicker] = useState<{ query: string; results: SpectraArtifact[]; active: number } | null>(null);
 
   useImperativeHandle(forwarded, () => ({
@@ -156,7 +181,7 @@ export const IslandComposer = forwardRef<
   useEffect(() => {
     if (!visible) return;
     let live = true;
-    void loadAgents().then((list) => live && setAgents(list.slice(0, 5)));
+    void loadAgents().then((list) => live && setInstalled(list.slice(0, 5)));
     return () => {
       live = false;
     };
@@ -207,8 +232,11 @@ export const IslandComposer = forwardRef<
   // Files alone are a message too; one still being read is waited for.
   const canSend = !reading && Boolean(text.trim() || ready.length);
 
-  const agent = agentIndex !== undefined && agentIndex >= 0 ? agents[agentIndex] : null;
-  const agentLabel = agentIndex === undefined || agentIndex < 0 ? "Auto agent" : agent?.title ?? "Auto agent";
+  const agent = typeof choice === "string" ? agents.find((item) => item.agentId === choice) ?? null : null;
+  const agentLabel = agent?.title ?? "Auto agent";
+  // Who the next message goes to: the one picked, else the thread's own.
+  const edgeAgent = choice === null ? null : agent?.agentId ?? (fresh ? null : threadAgentId ?? null);
+  const edgeInk = edgeAgent && !isSpectra(edgeAgent) ? agentInk(edgeAgent) : null;
 
   const sending = useRef(false);
   // Each send turns the prism once: the message has gone to Spectra.
@@ -228,7 +256,7 @@ export const IslandComposer = forwardRef<
       text: clean,
       attachments: attachmentsToSend(attachments),
       references,
-      agentId: agentIndex === undefined ? undefined : agentIndex < 0 ? null : agents[agentIndex]?.agentId ?? null,
+      agentId: choice === undefined ? undefined : choice,
       wordsRect,
       lineCount,
     });
@@ -313,7 +341,9 @@ export const IslandComposer = forwardRef<
       data-island-composer
       onDragOver={(event) => event.dataTransfer.types.includes("Files") && event.preventDefault()}
       onDrop={onDrop}
-      className="relative box-border flex w-[min(680px,calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] flex-col rounded-surface border border-[var(--card-border)] bg-[var(--card-paper)] shadow-[var(--shadow-lg)]"
+      data-agent={edgeAgent ?? undefined}
+      style={edgeInk ? ({ "--composer-edge": `color-mix(in oklab, ${edgeInk} 62%, var(--card-border))` } as CSSProperties) : undefined}
+      className="relative box-border flex w-[min(680px,calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] flex-col rounded-surface border border-[var(--composer-edge,var(--card-border))] bg-[var(--card-paper)] shadow-[var(--shadow-lg)] transition-[border-color] duration-300"
     >
       {chips.length ? (
         <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
@@ -357,7 +387,7 @@ export const IslandComposer = forwardRef<
         </div>
       ) : null}
       <div className="flex items-end gap-1.5 p-2">
-        <AgentSwitch label={agentLabel} agent={agent} agentIndex={agentIndex} agents={agents} sends={sends} working={working} unread={unread} onChoose={setAgentIndex} />
+        <AgentSwitch label={agentLabel} agent={agent} chosen={choice ?? null} agents={agents} sends={sends} working={working} unread={unread} onChoose={setPicked} />
         <div className="relative grid min-w-0 flex-1">
           {!text ? <PlaceholderLine text={placeholder} /> : null}
           <textarea
@@ -447,11 +477,14 @@ export const IslandComposer = forwardRef<
 
 const AGENTS_SHOWN = 3;
 
-function AgentOption({ item, index }: { item: SpectraInstalledAgent; index: number }) {
+function AgentOption({ item }: { item: AgentChoice }) {
   return (
-    <DropdownMenuRadioItem value={String(index)}>
+    <DropdownMenuRadioItem value={item.agentId}>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate font-medium">{item.title}</span>
+        <span className="flex min-w-0 items-center gap-1.5 font-medium">
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full" style={{ background: agentFill(item.agentId) ?? "var(--text-tertiary)" }} />
+          <span className="truncate">{item.title}</span>
+        </span>
         {item.summary ? <span className="line-clamp-1 text-micro text-[var(--text-tertiary)]">{item.summary}</span> : null}
       </span>
     </DropdownMenuRadioItem>
@@ -461,7 +494,7 @@ function AgentOption({ item, index }: { item: SpectraInstalledAgent; index: numb
 function AgentSwitch({
   label,
   agent,
-  agentIndex,
+  chosen,
   agents,
   sends,
   working,
@@ -471,30 +504,37 @@ function AgentSwitch({
   label: string;
   working?: boolean;
   unread: number;
-  agent: SpectraInstalledAgent | null;
-  /** Which agent is chosen; below zero (or none) is Auto. */
-  agentIndex: number | undefined;
-  agents: SpectraInstalledAgent[];
+  agent: AgentChoice | null;
+  /** The chosen agent's id; null is Auto. */
+  chosen: string | null;
+  agents: AgentChoice[];
   /** Messages sent so far; each one spins the mark once. */
   sends: number;
-  onChoose: (index: number) => void;
+  onChoose: (agentId: string | null) => void;
 }) {
   // Auto is Spectra itself: the live prism, which turns toward the pointer and round once for each message sent.
   const face = agent ? (
     <span key={sends} className="composer-mark grid place-items-center" data-sent={sends ? "" : undefined}>
-      <span className="grid size-6 place-items-center rounded-full bg-[color-mix(in_oklab,var(--accent-cyan)_14%,transparent)] text-[var(--accent-cyan)]">
+      <span
+        className="grid size-6 place-items-center rounded-full"
+        style={{
+          background: `color-mix(in oklab, ${agentFill(agent.agentId) ?? "var(--text-tertiary)"} 16%, transparent)`,
+          color: agentInk(agent.agentId) ?? "var(--text-secondary)",
+        }}
+      >
         <Icon name="agent" size={15} />
       </span>
     </span>
   ) : (
     <PrismLoader size={24} optics={working ? "working" : "dormant"} interactive turns={sends} />
   );
-  const chosen = agentIndex === undefined || agentIndex < 0 ? "auto" : String(agentIndex);
-  // A long list folds; the chosen agent always stays in view.
-  const indexed = agents.map((item, index) => ({ item, index }));
-  const foldable = indexed.length > AGENTS_SHOWN + 1;
-  const shownAgents = foldable ? indexed.filter(({ index }) => index < AGENTS_SHOWN || index === agentIndex) : indexed;
-  const foldedAgents = foldable ? indexed.filter((entry) => !shownAgents.includes(entry)) : [];
+  const value = chosen ?? "auto";
+  // Spectra's own always show; a long list of the user's folds, the chosen one always in view.
+  const own = agents.filter((item) => item.builtin);
+  const theirs = agents.filter((item) => !item.builtin);
+  const foldable = theirs.length > AGENTS_SHOWN + 1;
+  const shownAgents = [...own, ...(foldable ? theirs.filter((item, index) => index < AGENTS_SHOWN || item.agentId === chosen) : theirs)];
+  const foldedAgents = foldable ? theirs.filter((item) => !shownAgents.includes(item)) : [];
   // The mark is the switch: pressing it opens the agents to choose from, Auto first.
   return (
     <DropdownMenu>
@@ -510,13 +550,13 @@ function AgentSwitch({
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="start" side="top" layer="toast" className="min-w-[16rem]">
-        <DropdownMenuRadioGroup value={chosen} onValueChange={(value) => onChoose(value === "auto" ? -1 : Number(value))}>
+        <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChoose(next === "auto" ? null : next)}>
           <div className="flex items-center justify-between gap-2">
             <DropdownMenuLabel>Agent</DropdownMenuLabel>
             <DropdownMenuItem asChild className="w-auto gap-1 px-1.5 py-1 text-micro text-[var(--text-secondary)]">
               <Link href="/agents">
                 <Icon name="agents" size={12} />
-                {agents.length ? "More agents" : "Find or make an agent"}
+                {theirs.length ? "More agents" : "Find or make an agent"}
               </Link>
             </DropdownMenuItem>
           </div>
@@ -524,13 +564,13 @@ function AgentSwitch({
             <span className="min-w-0 flex-1 font-medium">Auto agent</span>
             <span className="text-micro text-[var(--text-tertiary)]">Spectra picks</span>
           </DropdownMenuRadioItem>
-          {shownAgents.map(({ item, index }) => (
-            <AgentOption key={item.agentId} item={item} index={index} />
+          {shownAgents.map((item) => (
+            <AgentOption key={item.agentId} item={item} />
           ))}
           {foldedAgents.length ? (
             <DropdownMenuDisclosure label={`${foldedAgents.length} more`}>
-              {foldedAgents.map(({ item, index }) => (
-                <AgentOption key={item.agentId} item={item} index={index} />
+              {foldedAgents.map((item) => (
+                <AgentOption key={item.agentId} item={item} />
               ))}
             </DropdownMenuDisclosure>
           ) : null}

@@ -50,6 +50,7 @@ import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
 import { AgentStarters, type AgentStarter } from "../agents/agent-starters";
 import { AgentLibraryEntry, type LibraryCard, type LibrarySection } from "../agents/agent-library-entry";
+import { BuiltinAgentsSection } from "../agents/builtin-agents-section";
 import type { AgentContent } from "../agents/model";
 import { EmptyState, ProblemState } from "@/components/ui/page-state";
 import { SelectField } from "@/components/ui/select";
@@ -695,6 +696,8 @@ export function AgentLibraryShell({
               ) : null}
             </div>
           ) : null}
+
+          {search ? null : <BuiltinAgentsSection />}
 
           {loading ? (
             <AgentCardsSkeleton />

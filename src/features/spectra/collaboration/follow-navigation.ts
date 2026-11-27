@@ -22,6 +22,7 @@ export const FOLLOW_ROUTES = [
   "agents",
   "school",
   "analytics",
+  "profile",
 ] as const;
 
 export type FollowRoute = (typeof FOLLOW_ROUTES)[number];
@@ -60,6 +61,8 @@ export function followRouteHref(route: FollowRoute, target?: string): string {
       return "/calendar";
     case "analytics":
       return "/analytics";
+    case "profile":
+      return "/profile";
   }
 }
 

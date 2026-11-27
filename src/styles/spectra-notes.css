@@ -456,7 +456,7 @@
   background: var(--bg-hover);
 }
 .issue-entry-actions :is(button, a):hover {
-  background: var(--bg-active, var(--bg-hover));
+  background: var(--bg-tertiary);
 }
 .issue-entry-actions .issue-entry-hide {
   margin-left: auto;

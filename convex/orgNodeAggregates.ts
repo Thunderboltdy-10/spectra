@@ -166,7 +166,7 @@ export const continueCountRebuild = internalMutation({
         place.nodes = null;
       }
     }
-    let done = !place.account;
+    const done = !place.account;
     if (place.account) {
       const accountId = place.account;
       const page = await ctx.db

@@ -14,6 +14,8 @@ export type ReflectionRequest = {
   reply: string;
   /** Where this happened, for scoping a preference. */
   context?: string;
+  /** The workspace the conversation is in, so a topic that belongs to it can be read there. */
+  place?: { id: string; title: string };
   head: MemoryHead;
 };
 
@@ -26,12 +28,13 @@ Reply with JSON only: {"changes": [...]}. Most of the time that is {"changes": [
 The files:
 - about (limit ${MEMORY_CAPS.about} characters): who they are, what they study or teach, their exams and goals, the projects they are in the middle of. Short lines of plain fact.
 - preferences (limit ${MEMORY_CAPS.preferences} characters): how they want Spectra to work. Every line starts with where it applies: "Everywhere: ...", "Word documents: ...", "Biology notes: ...".
-- topics: a longer note on one matter that will come up again (an application, an exam, a long project). Only its summary is always visible.
+- topics (limit ${MEMORY_CAPS.topic} characters each): a longer note on one matter that will come up again (an application, an exam, a long project). Only its summary is in view until Spectra opens it. Add to the topic a matter already has rather than starting a second one: there is no fixed number, but every topic is one more line Spectra reads before every message, so a new one has to earn it.
 
 Keep something only if it would still matter in a month, and a good assistant would be embarrassed to forget it.
 - Keep: who they are, stable facts about their life at school or work, goals and dates, standing likes and dislikes.
+- Keep where their work stands when they say so: an assignment, test or task done, handed in, cancelled, moved to another date or not theirs ("Biology IA: handed in, 27 Nov"). Spectra is their workspace: Home, reminders and every conversation read these notes, so a line like this stops Spectra suggesting that work again. Write it in the topic about that work when there is one, replacing what it said was left, so no note still calls it in progress. Change the line when it changes; remove it once it no longer matters.
 - Keep corrections of how Spectra behaved, at the narrowest scope the user meant. A complaint about one document or class is scoped to that document or class. It becomes "Everywhere" only if they said always, or the same complaint is already noted for another context.
-- Do not keep: the task itself, things that are already in their artifact, what you inferred from a single request, anything said in passing, one-off wording choices.
+- Do not keep: the task itself (only where it stands, as above), things that are already in their artifact, what you inferred from a single request, anything said in passing, one-off wording choices.
 - Never keep passwords, health, money, or anything about other people's private lives unless the user plainly asked you to remember it.
 - If what they said replaces a line, change that line. Do not add a second one that disagrees with it.
 
@@ -40,6 +43,7 @@ A change is one of:
 {"file": "about" | "preferences", "find": "exact text", "replace": "new text"}
 {"file": "about" | "preferences", "rewrite": "the whole file, shorter"} — only when a file is close to its limit
 {"file": "topic", "slug": "short-slug", "title": "Title", "summary": "One line that says when to open it", "add": "new line"}
+A new topic about the workspace this happened in (when one is named below) can add "load": "place", "placeIds": ["its id"], so it is read whenever they work there. Never set "load": "always": that is the user's or the Memory agent's call.
 
 Write in the user's language. Write notes, not sentences about the conversation.`;
 
@@ -48,9 +52,10 @@ function describe(request: ReflectionRequest) {
   return [
     `Notes now:\n<about chars="${head.about.length}">\n${head.about || "(empty)"}\n</about>\n<preferences chars="${head.preferences.length}">\n${head.preferences || "(empty)"}\n</preferences>`,
     head.topics.length
-      ? `Topics:\n${head.topics.map((topic) => `- ${topic.slug}: ${topic.summary}`).join("\n")}`
+      ? `Topics:\n${head.topics.map((topic) => `- ${topic.slug} (${topic.chars} chars${topic.load && topic.load !== "ask" ? `, read ${topic.load === "always" ? "always" : "in its workspace"}` : ""}): ${topic.summary}`).join("\n")}`
       : "",
     request.context ? `Where this happened: ${request.context}` : "",
+    request.place ? `Workspace: ${request.place.title} (id ${request.place.id})` : "",
     `The user wrote:\n${request.prompt.slice(0, 3_000)}`,
     `Spectra replied (cut short):\n${request.reply.slice(0, 1_200)}`,
   ]
@@ -69,6 +74,7 @@ export function parseReflection(raw: string): MemoryChange[] {
         const file = (change as MemoryChange | null)?.file;
         return file === "about" || file === "preferences" || file === "topic";
       })
+      .map((change) => (change.load === "always" ? { ...change, load: undefined } : change))
       .slice(0, 4);
   } catch {
     return [];
@@ -78,8 +84,11 @@ export function parseReflection(raw: string): MemoryChange[] {
 /** Small talk and bare confirmations carry nothing worth a call. */
 export function worthReflecting(prompt: string) {
   const words = prompt.trim().split(/\s+/).filter(Boolean);
-  return words.length >= 4;
+  // "IA's done", "handed it in": short, and exactly what Home must not suggest again.
+  return words.length >= 4 || (words.length >= 2 && WORK_STATE.test(prompt));
 }
+
+const WORK_STATE = /\b(done|finished|submitted|handed (it )?in|turned in|cancell?ed|postponed|moved|not mine|dropped)\b/i;
 
 export const modelMemoryReflector: MemoryReflector = async (request, signal) => {
   const turn = await callSpectraModel({

@@ -2594,7 +2594,7 @@ button.hub-file-main:hover .hub-file-name {
   margin-top: 1px;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-tertiary);
 }
 

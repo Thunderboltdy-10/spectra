@@ -107,10 +107,10 @@ function agentModelWorkDigest(input: { purpose: string; inputTokens: number; out
  * the route reports (evaluation results, token counts), so a browser calling
  * the same mutation cannot invent or alter them, and a nonce stops replay.
  */
-async function verifyAgentBridge(
+export async function verifyAgentBridge(
   ctx: MutationCtx,
   actor: Awaited<ReturnType<typeof requireSpectraActor>>,
-  operation: "agent-eval-settle" | "agent-model-work",
+  operation: "agent-eval-settle" | "agent-model-work" | "quiz-mark-begin" | "quiz-mark",
   subjectId: string,
   input: {
     payloadDigest: string;

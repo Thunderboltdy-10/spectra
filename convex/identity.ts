@@ -162,3 +162,31 @@ export const registerSelf = mutation({
     return accountId;
   },
 });
+
+/**
+ * Who this person is, as Spectra tells the model and the Profile page shows it:
+ * their name, their school and role in it, and the language they chose (unset
+ * when they never chose one).
+ */
+export const profile = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return null;
+    const school = await ctx.db.get(actor.schoolId);
+    const preferences = await ctx.db
+      .query("accountPreferences")
+      .withIndex("by_account_scope_key", (q) => q.eq("accountId", actor.accountId).eq("scope", "account").eq("scopeKey", "account"))
+      .unique();
+    const general = (preferences?.values as { general?: { locale?: unknown } } | undefined)?.general;
+    return {
+      accountId: actor.accountId,
+      name: actor.name,
+      email: actor.email,
+      avatarUrl: actor.avatarUrl,
+      role: actor.schoolRole,
+      school: school?.name ?? null,
+      locale: typeof general?.locale === "string" ? general.locale : null,
+    };
+  },
+});

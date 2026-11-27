@@ -1,3 +1,4 @@
+/* eslint-disable spectra/no-raw-hex-in-styles -- A server-side canvas picture for the model: no CSS, so the board's own colours are written out. */
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { createCanvas, GlobalFonts, loadImage, Path2D, type SKRSContext2D } from "@napi-rs/canvas";

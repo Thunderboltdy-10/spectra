@@ -356,6 +356,18 @@ export const spectraStreamEventSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z
+    // Who the conversation is with: at the start when it is an agent, then at each hand-off.
+    .object({
+      type: z.literal("agent"),
+      runId: z.string(),
+      agentId: z.string(),
+      title: z.string(),
+      start: z.literal(true).optional(),
+      callId: z.string().optional(),
+      reason: z.string().optional(),
+    })
+    .strict(),
+  z
     // A visual or program while it is written. Live only, never in the durable log.
     .object({
       type: z.literal("visual_draft"),

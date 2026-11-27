@@ -1,7 +1,7 @@
 import type { CalendarItem } from "../calendar/domain/model";
 import { addLocalDays, startOfLocalDay } from "../calendar/domain/local-days";
 import { dayPart } from "./day-sky";
-import type { BriefSuggestion } from "./daily-brief";
+import type { BriefSettled, BriefSuggestion } from "./daily-brief";
 
 /*
  * Home's words (docs/product/HOME.md): a greeting for the hour and one plain
@@ -51,6 +51,25 @@ export function splitAgenda(items: CalendarItem[], unscheduled: CalendarItem[], 
     upcoming: live.filter((item) => DUE_KINDS.has(item.kind) && item.startAt! >= tomorrow && item.startAt! < horizon),
     week: live.filter((item) => item.startAt! >= tomorrow && item.startAt! < horizon),
     open: unscheduled.filter((item) => item.status === "active"),
+  };
+}
+
+/**
+ * The agenda less what the student told Spectra is done, cancelled or not
+ * theirs (the brief's `settled`, read from memory): Home is one workspace, so
+ * what they said in a conversation holds here too. Matched by id, and by title
+ * for school tasks, which the brief knows by their school record.
+ */
+export function withoutSettled(agenda: TodayAgenda | null, settled: readonly BriefSettled[] | undefined): TodayAgenda | null {
+  if (!agenda || !settled?.length) return agenda;
+  const ids = new Set(settled.map((item) => item.id));
+  const titles = new Set(settled.map((item) => item.title.trim().toLowerCase()));
+  const keep = (item: CalendarItem) => !ids.has(item.id) && !(DUE_KINDS.has(item.kind) && titles.has(item.title.trim().toLowerCase()));
+  return {
+    today: agenda.today.filter(keep),
+    upcoming: agenda.upcoming.filter(keep),
+    ...(agenda.week ? { week: agenda.week.filter(keep) } : {}),
+    open: agenda.open.filter(keep),
   };
 }
 

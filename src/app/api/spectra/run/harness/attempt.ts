@@ -21,7 +21,8 @@ import { runUsageSnapshot, withRunUsageLedger } from "@/features/spectra/ai/run-
 import { getSpectraModelId } from "@/features/spectra/ai/model-config";
 import { plainEmphasis } from "@/features/spectra/ai/inline-emphasis";
 import type { PreparedAttachment, ResultAction, RunPointers, Surface } from "./contract";
-import { AGENT_UNAVAILABLE, AgentUnavailableError, loadAgent, readAgentIndex, readThreadSummary, type ThreadSummary } from "./agents";
+import { AGENT_UNAVAILABLE, AgentUnavailableError, loadAgent, readAgentCandidates, readAgentInstructions, readThreadSummary, routeRequest, type LoadedAgent, type ThreadSummary } from "./agents";
+import type { MarkerClass } from "../../../../../../shared/agents/builtin";
 import { loadRunAttachments } from "./attachments";
 import { ConvexHarnessBackend } from "./convex-backend";
 import {
@@ -34,6 +35,7 @@ import {
   type RunPreferences,
   type ThreadHistory,
   readMemoryHead,
+  readPlaces,
 } from "./environment";
 import { mutate, query } from "./io";
 import {
@@ -59,10 +61,18 @@ import { awaitedUiOperation, cancelUiObservation, notifyUiObservation } from "./
 
 /** A serverless route stops at 300 s; hand the run on well before that. */
 const YIELD_AFTER_MS = 230_000;
+/** Who the saved reply was with: the agent it began with and each hand-off, where among its words. */
+function agentRecord(state: LoopState) {
+  return {
+    ...(state.agentStart ? { agentStart: state.agentStart } : {}),
+    ...(state.handoffs?.length ? { handoffs: state.handoffs } : {}),
+  };
+}
+
 /** One small model call against the notes as they are now, after the reply went out. */
 async function reflectOnRun(actorClerkId: string, runId: string, request: Omit<ReflectionRequest, "head">) {
   try {
-    const head = await readMemoryHead(actorClerkId);
+    const head = await readMemoryHead(actorClerkId, request.place?.id);
     if (!head.enabled) return;
     const changes = await modelMemoryReflector({ ...request, head }, AbortSignal.timeout(45_000));
     for (const change of changes)
@@ -153,6 +163,9 @@ export type AttemptParams = RunPointers & {
   signal?: AbortSignal;
 };
 
+/** A passport run reads a long file and writes many notes: more turns, more time. */
+const PASSPORT_BUDGETS = { wallClockMs: 45 * 60_000, maxTurns: 400 };
+
 /** The scheduled payload that resumes this run in a fresh worker. */
 export function resumePayload(params: AttemptParams) {
   return {
@@ -226,25 +239,43 @@ function dedupeTouches(touches: ArtifactTouch[]) {
 }
 
 /**
- * The agent for this run: the one the user chose, or the one this thread kept
- * using. Otherwise the model sees the user's agents and may hand off itself.
+ * Who the run is with, and who it can hand the conversation to.
+ * - A continued run (an answer, a hand-off between workers, a retry) keeps the
+ *   agent it began with, read without recording, so its prompt is the same as
+ *   before and the hand-offs it made stay in its own transcript.
+ * - Otherwise the one the user chose in the island, or the one the thread was
+ *   last with (one of Spectra's own, or a custom agent still shared with them).
+ * - Otherwise Spectra, which hands off itself when a request is squarely an agent's.
+ * Every agent but the current one is listed, Spectra's own always among them.
  */
-async function readAgents(params: AttemptParams, thread: Promise<ThreadSummary | null>) {
+async function readAgents(params: AttemptParams, thread: Promise<ThreadSummary | null>, saved: Promise<SavedHarnessState | null>) {
   const routing = { actorClerkId: params.actorClerkId, runId: params.runId, executionId: params.executionId };
-  if (params.agentId) {
-    const chosen = await loadAgent(routing, params.agentId, "explicit", "Selected by you");
-    if (!chosen) throw new AgentUnavailableError();
-    return { agent: chosen, agents: [] };
+  const classes = readPlaces(params.actorClerkId).then(({ places }) =>
+    places.filter((place) => place.isClass).map((place): MarkerClass => ({ id: place.id, title: place.title, ...(place.syllabus ? { syllabus: place.syllabus } : {}) })),
+  );
+  // The router reads the request by meaning; the same request always ranks the same, so a resumed run lists them as before.
+  const route = readAgentCandidates(params.actorClerkId, classes).then((candidates) => routeRequest(candidates, params.prompt, { workspaceId: params.workspaceId }));
+  const others = async (agent: LoadedAgent | null) => (await route).agents.filter((entry) => entry.id !== agent?.id);
+  if (params.mode !== "start") {
+    const state = (await saved.catch(() => null))?.state;
+    // Without saved state (it failed before its first checkpoint) the agent the user chose still stands.
+    const startId = state ? state.agentStart?.id : params.agentId;
+    const agent = startId ? await readAgentInstructions(params.actorClerkId, startId, await classes) : null;
+    return { agent, agents: await others(agent) };
   }
-  const [index, retainedId] = await Promise.all([
-    readAgentIndex(params.actorClerkId, params.prompt),
-    thread.then((summary) => summary?.retainedAgentId),
-  ]);
-  const retained =
-    retainedId && index.some((entry) => entry.id === retainedId)
-      ? await loadAgent(routing, retainedId, "continued", "Used earlier in this conversation")
-      : null;
-  return retained ? { agent: retained, agents: [] } : { agent: null, agents: index };
+  if (params.agentId) {
+    const chosen = await loadAgent(routing, params.agentId, "explicit", "Selected by you", await classes);
+    if (!chosen) throw new AgentUnavailableError();
+    return { agent: chosen, agents: await others(chosen) };
+  }
+  const summary = await thread;
+  const retainedId = summary?.retainedBuiltinAgent ?? summary?.retainedAgentId;
+  const retained = retainedId ? await loadAgent(routing, retainedId, "continued", "Used earlier in this conversation", await classes) : null;
+  if (retained) return { agent: retained, agents: await others(retained) };
+  // A clear match by meaning takes the conversation at once; a close call is left to the model.
+  const { pick } = await route;
+  const picked = pick ? await loadAgent(routing, pick.id, "automatic", `Matched what ${pick.title} is for`, await classes) : null;
+  return { agent: picked, agents: await others(picked) };
 }
 
 /** What a thread's notes may hold (convex/spectraThreads.ts). */
@@ -340,9 +371,10 @@ async function loadSavedState(params: AttemptParams) {
 async function readBeforeFirstTurn(params: AttemptParams) {
   const { actorClerkId, runId } = params;
   const thread = readThreadSummary(actorClerkId, params.threadId);
+  const saved = loadSavedState(params);
   const [loaded, agents, preferences, environment, history, threadSummary] = await Promise.all([
-    loadSavedState(params),
-    readAgents(params, thread),
+    saved,
+    readAgents(params, thread, saved),
     readRunPreferences(actorClerkId),
     buildEnvironment({
       actorClerkId,
@@ -415,7 +447,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       });
     return eventWrite;
   };
-  const IMMEDIATE = new Set(["final", "error", "stopped", "input_required", "artifact_touched", "compacted", "thread_title"]);
+  const IMMEDIATE = new Set(["final", "error", "stopped", "input_required", "artifact_touched", "compacted", "thread_title", "agent"]);
   // A scheduled worker has no stream to the page. The relay is that stream.
   const relay = params.scheduled ? openRunRelay(runId, executionId, params.relayId) : null;
   const publish = (event: Record<string, unknown>) => {
@@ -625,6 +657,16 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         case "widget":
           publish({ type: "widget", runId, id: event.id, title: event.widget.title, html: event.widget.html });
           return;
+        case "agent":
+          publish({
+            type: "agent",
+            runId,
+            agentId: event.agent.id,
+            title: event.agent.title,
+            ...(event.start ? { start: true } : {}),
+            ...(event.handoff ? { callId: event.handoff.callId, ...(event.handoff.reason ? { reason: event.handoff.reason } : {}) } : {}),
+          });
+          return;
         case "visual_draft":
           publish({ ...event, type: "visual_draft", runId });
           return;
@@ -681,9 +723,12 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       environment: {
         ...environment,
         timeZone,
-        ...(agents.agent ? { agent: { title: agents.agent.title, instructions: agents.agent.instructions } } : {}),
+        ...(agents.agent ? { agent: { id: agents.agent.id, title: agents.agent.title, instructions: agents.agent.instructions, ...(agents.agent.builtin ? { builtin: true } : {}) } } : {}),
         ...(agents.agents.length ? { agents: agents.agents } : {}),
+        ...(threadSummary?.passport ? { passport: threadSummary.passport } : {}),
       },
+      // Reading a passport is long, careful work done in the background.
+      ...(threadSummary?.passport ? { budgets: PASSPORT_BUDGETS } : {}),
       permissions: withThreadAllows(preferences.permissions, threadSummary?.allowedPermissionCategories),
       runtime,
       workspaceId: params.workspaceId,
@@ -796,6 +841,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         affected: backend.affected,
         artifacts: touches,
         widgets: result.state.widgets,
+        ...agentRecord(result.state),
         sources: citedSources(content, result.state.sources),
         model: getSpectraModelId(),
         carriedReads: result.carriedReads,
@@ -884,6 +930,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       affected: backend.affected,
       artifacts: touches,
       widgets: result.state.widgets,
+      ...agentRecord(result.state),
       sources: citedSources(content, result.state.sources),
       model: getSpectraModelId(),
       carriedReads: result.carriedReads,
@@ -898,6 +945,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
           prompt: params.prompt,
           reply: content,
           context: [environment.page, ...touches.slice(0, 2).map((touch) => touch.title)].filter(Boolean).join(", "),
+          ...(environment.here ? { place: { id: environment.here.id, title: environment.here.title } } : {}),
         }),
       );
     const card = await latestCard(actorClerkId, runId);

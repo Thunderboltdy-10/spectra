@@ -32,7 +32,7 @@ const calendarTime = {
   alreadyHappened: z.boolean().optional(),
 };
 
-export const NAVIGATION_DESTINATIONS = ["library", "calendar", "settings", "devices", "workspace", "artifact", "agents", "school", "analytics"] as const;
+export const NAVIGATION_DESTINATIONS = ["library", "calendar", "settings", "devices", "workspace", "artifact", "agents", "school", "analytics", "profile"] as const;
 
 type ApplicationCommand = { input: z.ZodType<Record<string, unknown>>; authority?: AiTargetClass };
 

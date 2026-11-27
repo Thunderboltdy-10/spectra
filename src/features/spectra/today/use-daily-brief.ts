@@ -7,7 +7,7 @@ import { api } from "../../../../convex/_generated/api";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { useShowcaseTime } from "../showcase/showcase-time";
-import { nextDay, zonedDay, zonedInstant, type BriefSuggestion } from "./daily-brief";
+import { nextDay, zonedDay, zonedInstant, type BriefSettled, type BriefSuggestion } from "./daily-brief";
 
 /*
  * The morning brief for Home. The reader's wake-up time is kept as a schedule,
@@ -33,6 +33,8 @@ export type BriefState =
       recap: string;
       ahead?: string;
       suggestions: BriefSuggestion[];
+      /** Deadlines memory says are done or not theirs: Home stops counting them. */
+      settled?: BriefSettled[];
       /** The last day's brief, shown while today's is written. */
       earlier?: boolean;
     };
@@ -101,7 +103,15 @@ export function useDailyBrief(now: number | null): BriefState {
     if (showcase && row?.state !== "ready") return { status: "off" };
     // Written before they wake, it is there as soon as they look.
     if (row?.state === "ready")
-      return { status: "ready", day, wakeTime, recap: row.recap ?? "", ...(row.ahead ? { ahead: row.ahead } : {}), suggestions: row.suggestions as BriefSuggestion[] };
+      return {
+        status: "ready",
+        day,
+        wakeTime,
+        recap: row.recap ?? "",
+        ...(row.ahead ? { ahead: row.ahead } : {}),
+        suggestions: row.suggestions as BriefSuggestion[],
+        ...(row.settled?.length ? { settled: row.settled } : {}),
+      };
     // Until today's is ready, the last one stays.
     if (row?.previous)
       return {
@@ -111,6 +121,7 @@ export function useDailyBrief(now: number | null): BriefState {
         recap: row.previous.recap,
         ...(row.previous.ahead ? { ahead: row.previous.ahead } : {}),
         suggestions: row.previous.suggestions as BriefSuggestion[],
+        ...(row.previous.settled?.length ? { settled: row.previous.settled } : {}),
         earlier: true,
       };
     if (!due) return { status: "waiting" };

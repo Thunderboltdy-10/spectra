@@ -1,0 +1,761 @@
+/*
+ * The profile page (src/features/spectra/profile). The passport is the one
+ * loud thing on it: an open booklet whose right page is stamped with every
+ * note Spectra keeps. Ink says who wrote a note, shape says when it is read.
+ * Everything around it stays quiet.
+ */
+
+.profile-page {
+  --passport-paper: color-mix(in oklab, var(--card-paper) 94%, var(--hue-violet));
+  --passport-paper-right: color-mix(in oklab, var(--card-paper) 97%, var(--hue-blue));
+  --passport-rule: color-mix(in oklab, var(--text-primary) 10%, transparent);
+  --passport-thread-0: color-mix(in oklab, var(--hue-violet) 26%, transparent);
+  --passport-thread-1: color-mix(in oklab, var(--accent-cyan) 22%, transparent);
+  --passport-thread-2: color-mix(in oklab, var(--hue-green) 18%, transparent);
+  --ink-spectra: color-mix(in oklab, var(--hue-violet) 78%, var(--text-primary));
+  --ink-you: var(--text-primary);
+  --ink-passport: color-mix(in oklab, var(--hue-blue) 80%, var(--text-primary));
+  display: grid;
+  gap: 40px;
+  max-width: 1040px;
+}
+
+/* ---------------------------------------------------------------- booklet */
+
+.passport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.passport--loading {
+  display: block;
+  box-shadow: none;
+}
+
+.passport-page {
+  position: relative;
+  min-width: 0;
+  padding: 28px 28px 24px;
+  border: 1px solid var(--card-border);
+}
+
+.passport-page--identity {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  background: var(--passport-paper);
+  border-right: 0;
+  border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+}
+
+.passport-page--stamps {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background: var(--passport-paper-right);
+  border-radius: 0 var(--radius-xl) var(--radius-xl) 0;
+}
+
+/* The fold: a shadow either side of the spine. */
+.passport-page--stamps::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 28px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--text-primary) 9%, transparent), transparent);
+  pointer-events: none;
+}
+
+.passport-guilloche {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+}
+
+.passport-guilloche path {
+  fill: none;
+  stroke-width: 0.7;
+}
+
+.passport-identity {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+
+.passport-photo {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 84px;
+  height: 104px;
+  overflow: hidden;
+  border: 1px solid var(--passport-rule);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--bg-tertiary) 80%, transparent);
+  font-family: var(--font-display);
+  font-size: 30px;
+  color: var(--text-secondary);
+}
+
+.passport-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: saturate(0.85);
+}
+
+.passport-issuer {
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
+}
+
+.passport-name {
+  margin-top: 2px;
+  font-family: var(--font-display);
+  font-size: clamp(28px, 2.6vw, 38px);
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.012em;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.passport-about {
+  margin-top: 6px;
+  max-width: 44ch;
+  font-size: var(--text-caption);
+  line-height: 1.45;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.passport-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+}
+
+.passport-field dt {
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+
+.passport-field dd {
+  margin-top: 1px;
+  font-size: var(--text-ui);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.passport-field:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+/* The machine-readable strip: decoration, and the meter that means something. */
+.passport-mrz {
+  display: grid;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px dashed var(--passport-rule);
+}
+
+.passport-mrz-line {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: color-mix(in oklab, var(--text-primary) 38%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+
+.passport-meter {
+  display: grid;
+  gap: 6px;
+}
+
+.passport-meter-label {
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.passport-meter-bar {
+  position: relative;
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text-primary) 8%, transparent);
+}
+
+.passport-meter-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--ink-spectra);
+  transition: width 400ms ease;
+}
+
+.passport-meter-bar--heavy > span {
+  background: var(--warning);
+}
+
+.passport-meter-note {
+  font-size: var(--text-micro);
+  color: color-mix(in oklab, var(--warning) 70%, var(--text-primary));
+}
+
+/* ----------------------------------------------------------------- stamps */
+
+.passport-stamps-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.passport-stamps-head h3 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 400;
+  color: var(--text-primary);
+}
+
+.passport-stamps-head span {
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+
+.passport-stamps {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 14px 12px;
+  min-height: 180px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 6px 4px 10px;
+}
+
+.passport-stamp {
+  --ink: var(--ink-spectra);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  max-width: 172px;
+  min-height: 62px;
+  padding: 9px 14px;
+  border: 1.5px solid var(--ink);
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 5%, transparent);
+  text-align: center;
+  cursor: pointer;
+  opacity: 0.9;
+  animation: passport-stamp-land 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+  transition: opacity 160ms ease, transform 160ms ease, background-color 160ms ease;
+}
+
+.passport-stamp:hover {
+  opacity: 1;
+  transform: scale(1.04);
+  background: color-mix(in oklab, var(--ink) 10%, transparent);
+}
+
+.passport-stamp:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
+  outline-offset: 3px;
+}
+
+.passport-stamp--you { --ink: var(--ink-you); }
+.passport-stamp--passport { --ink: var(--ink-passport); }
+
+/* Every message: a round seal with a second ring. */
+.passport-stamp--always {
+  min-width: 108px;
+  min-height: 108px;
+  max-width: 132px;
+  border-radius: 50%;
+  outline: 1px solid var(--ink);
+  outline-offset: -6px;
+  padding: 16px;
+}
+
+/* In its places: a rectangular entry stamp with a heavier frame. */
+.passport-stamp--place {
+  border-width: 2px;
+  border-radius: 3px;
+}
+
+/* When it comes up: a light, dashed mark. */
+.passport-stamp--ask {
+  border-style: dashed;
+  border-radius: 12px;
+}
+
+.passport-stamp--blank {
+  --ink: var(--text-tertiary);
+  flex-direction: row;
+  gap: 6px;
+  border-style: dashed;
+  border-radius: 12px;
+  background: transparent;
+  rotate: 0deg;
+}
+
+.passport-stamp-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.passport-stamp-from {
+  font-size: var(--text-micro);
+  line-height: 1.2;
+  opacity: 0.8;
+}
+
+@keyframes passport-stamp-land {
+  from {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+  to {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+}
+
+.passport-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: auto;
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+
+.passport-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.passport-key {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--ink-spectra);
+}
+
+.passport-key--always { border-radius: 50%; }
+.passport-key--place { border-radius: 2px; border-width: 2px; }
+.passport-key--ask { border-style: dashed; border-radius: 4px; }
+.passport-key--ink-passport { border-color: var(--ink-passport); background: color-mix(in oklab, var(--ink-passport) 18%, transparent); border-radius: 4px; }
+
+/* --------------------------------------------------------------- sections */
+
+.profile-section {
+  display: grid;
+  gap: 16px;
+}
+
+.profile-section-head h2 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.profile-section-head p {
+  margin-top: 4px;
+  max-width: 68ch;
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* ------------------------------------------------------------ bring a passport */
+
+.passport-import {
+  display: grid;
+  gap: 18px;
+  max-width: 760px;
+}
+
+.passport-steps {
+  display: grid;
+  gap: 18px;
+  counter-reset: passport-step;
+}
+
+.passport-steps > li {
+  position: relative;
+  display: grid;
+  gap: 10px;
+  padding-left: 38px;
+  counter-increment: passport-step;
+}
+
+.passport-steps > li::before {
+  content: counter(passport-step);
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--card-border);
+  border-radius: 50%;
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.passport-step-text {
+  display: grid;
+  gap: 2px;
+}
+
+.passport-step-text strong {
+  font-size: var(--text-ui);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.passport-step-text span {
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.passport-prompt {
+  max-height: 260px;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: var(--text-secondary);
+  user-select: all;
+}
+
+.passport-answer {
+  min-height: 160px;
+  resize: vertical;
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+
+.passport-hint {
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+
+.passport-hint--block {
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.passport-hint--problem {
+  color: color-mix(in oklab, var(--danger) 80%, var(--text-primary));
+}
+
+.passport-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+  border: 1.5px dashed var(--card-border);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.passport-drop > span {
+  flex: 1;
+  min-width: 160px;
+}
+
+.passport-drop--over {
+  border-color: var(--ink-spectra);
+  background: color-mix(in oklab, var(--hue-violet) 6%, transparent);
+}
+
+.passport-conversations {
+  display: grid;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.passport-conversations li + li {
+  border-top: 1px solid var(--card-border-soft, var(--card-border));
+}
+
+.passport-conversations label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.passport-conversations label:hover {
+  background: var(--bg-hover);
+}
+
+.passport-conversations input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--hue-violet);
+}
+
+.passport-conversation-title {
+  overflow: hidden;
+  font-size: var(--text-ui);
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.passport-conversation-meta {
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.passport-sent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--hue-violet) 8%, transparent);
+  font-size: var(--text-caption);
+  color: var(--text-primary);
+}
+
+.passport-sent > svg {
+  color: var(--ink-spectra);
+}
+
+.passport-sent > span {
+  flex: 1;
+  min-width: 200px;
+}
+
+/* ------------------------------------------------------------------ notes */
+
+.profile-notes {
+  display: grid;
+  gap: 4px;
+  max-width: 760px;
+}
+
+.profile-note {
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+}
+
+.profile-note--open,
+.profile-note--new {
+  background: var(--bg-secondary);
+}
+
+.profile-note--passport .profile-note-title::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 8px;
+  border-radius: 50%;
+  background: var(--ink-passport);
+  vertical-align: middle;
+}
+
+.profile-note-head {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-radius: var(--radius-md);
+}
+
+.profile-note-head:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
+  outline-offset: 4px;
+}
+
+.profile-note-title {
+  display: block;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.profile-note-line {
+  display: block;
+  margin-top: 2px;
+  max-width: 68ch;
+  font-size: var(--text-micro);
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+
+.profile-note-body {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.profile-note-source {
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+
+/* ---------------------------------------------------------------- account */
+
+.profile-account {
+  display: grid;
+  gap: 8px;
+  max-width: 560px;
+}
+
+.profile-account-theme {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 4px 12px;
+  font-size: var(--text-ui);
+  color: var(--text-primary);
+}
+
+.profile-account-theme svg {
+  color: var(--text-secondary);
+}
+
+.profile-account-list {
+  display: grid;
+}
+
+.profile-account-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-ui);
+  color: var(--text-primary);
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+
+.profile-account-row:hover {
+  background: var(--bg-hover);
+}
+
+.profile-account-row:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
+  outline-offset: -2px;
+}
+
+.profile-account-row > svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.profile-account-label {
+  flex: 1;
+}
+
+.profile-account-detail {
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+
+/* ----------------------------------------------------------------- narrow */
+
+@media (max-width: 760px) {
+  .passport {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .passport-page {
+    padding: 22px 18px 18px;
+  }
+
+  .passport-page--identity {
+    border-right: 1px solid var(--card-border);
+    border-bottom: 0;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  }
+
+  .passport-page--stamps {
+    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  }
+
+  .passport-page--stamps::before {
+    inset: 0 0 auto 0;
+    width: auto;
+    height: 22px;
+    background: linear-gradient(180deg, color-mix(in oklab, var(--text-primary) 8%, transparent), transparent);
+  }
+
+  .passport-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .passport-photo {
+    width: 68px;
+    height: 84px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .passport-stamp {
+    animation: none;
+  }
+
+  .passport-stamp:hover {
+    transform: none;
+  }
+
+  .passport-meter-bar > span {
+    transition: none;
+  }
+}

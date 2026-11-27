@@ -29,6 +29,10 @@ day's few moves, each one press away. It is written once a day. It cannot be wri
     - **Open:** an unfinished work to pick up, which opens it in the Side.
     - **Ask:** a question worth asking Spectra, put into the dock ready to send.
   - A move that was made or added shows as done for the rest of the day, and an added task opens from it.
+- **Memory:** the brief reads what Spectra remembers about the student (about, preferences, topic summaries and the
+  latest topics in full), and memory wins over the lists. A task the student said is done, handed in, cancelled or
+  not theirs is never suggested; the brief names it under `settled`, and Home leaves it out of the greeting line, the
+  week and the brief's rows that day. Notes brought from another AI are read as background that may be dated.
 - **Wake-up time:** set in Settings → Your day (07:00 by default), where the brief can also be turned off. Home keeps
   it as a schedule (`briefSchedules`) in the student's time zone.
 - **When it is written:** a Convex cron (`dispatch-morning-briefs`, every ten minutes) hands each schedule that is due

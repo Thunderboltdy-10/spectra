@@ -30,7 +30,7 @@ export function agentBridgeKey() {
 }
 
 export function signAgentBridge(
-  operation: "agent-eval-settle" | "agent-model-work",
+  operation: "agent-eval-settle" | "agent-model-work" | "quiz-mark-begin" | "quiz-mark",
   userId: string,
   subjectId: string,
   payloadDigest: string,

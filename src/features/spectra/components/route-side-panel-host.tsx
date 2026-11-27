@@ -51,6 +51,7 @@ const ROUTE_SIDE_PANEL_PREFIXES = [
   "/calendar",
   "/devices",
   "/analytics",
+  "/profile",
   "/settings",
   "/managebac",
   "/admin",
@@ -348,7 +349,7 @@ export function RouteSidePanelHost() {
   return (
     <div ref={measureSide} className="spectra-wave-y relative z-chrome flex h-full max-w-[calc(100vw-76px)] shrink-0">
       {studio.mode === "split" && studio.activeArtifact ? (
-        <div ref={workSlot} data-side-slot="work" hidden={!showsWork} className="flex h-full shrink-0 [&[hidden]]:hidden">
+        <div ref={workSlot} data-side-slot="work" hidden={!showsWork} className="flex h-full min-w-0 max-w-full shrink-0 [&[hidden]]:hidden">
         <ArtifactStudio
           mode="split"
           artifact={studio.activeArtifact}
@@ -373,7 +374,7 @@ export function RouteSidePanelHost() {
         </div>
       ) : null}
       {thread ? (
-        <div ref={threadSlot} data-side-slot="thread" hidden={!showsThread} className="flex h-full shrink-0 [&[hidden]]:hidden">
+        <div ref={threadSlot} data-side-slot="thread" hidden={!showsThread} className="flex h-full min-w-0 max-w-full shrink-0 [&[hidden]]:hidden">
         <LiveThreadPanel
           threadId={thread._id}
           title={sideThreadTitle}

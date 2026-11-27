@@ -124,6 +124,8 @@ export type SpectraEvents = {
   /** Spectra compiled an agent in the Foundry: its drafted skills wait on the compiler job. */
   "agent.compiled": { agentId: string };
   "notifications.changed": Record<string, never>;
+  /** Open the account's notifications (the profile page's Notifications row). */
+  "notifications.open": Record<string, never>;
   /* Open the pending share invitations in the Library (a notification's
      Review), including when the Library already shows them. */
   "invitations.review": Record<string, never>;
@@ -146,6 +148,20 @@ export type SpectraEvents = {
   /** Open the island's composer; `fresh` lets go of the thread in focus first. */
   /** Open the composer; `text` and `references` start it written, for the student to edit and send. */
   /** `send` sends the text at once, as if the student had pressed send (the daily brief's "Make it"). */
+  /** Who an open thread is with now (an agent's id, or "spectra"): the island's edge takes its colour. */
+  "thread.agent": { threadId: string; agentId: string };
+  /**
+   * A passport to bring (the profile page): the island sends it to the Memory
+   * agent in a new thread that works in the background, its tab on the rail.
+   * `done` says whether the run started.
+   */
+  "passport.bring": {
+    kind: "everything" | "project" | "export";
+    app: string;
+    message: string;
+    file: { name: string; text: string };
+    done?: (started: boolean) => void;
+  };
   "island.compose": { fresh?: boolean; text?: string; references?: Array<{ id: string; type: string; title: string }>; send?: boolean; thread?: { threadId: string; title: string } };
   /** A thread opened from elsewhere arrives in the island: `from` is what it leaves (ISLAND.md, "Arriving threads"). */
   "island.arrive": { threadId: string; from?: Figure };

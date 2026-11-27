@@ -11,8 +11,12 @@ export type HarnessSession = {
   /** Titles seen this run, so labels never show ids. */
   titles: Map<string, { title: string; type: string }>;
   todos: TodoItem[];
-  /** The user's agents, when they have any and none is active yet. */
+  /** The agents the conversation can be handed to, Spectra's own among them. */
   agents: Array<{ id: string; title: string }>;
+  /** Who the conversation is with right now: Spectra (id "spectra") or an agent. */
+  agent: { id: string; title: string };
+  /** Hand-offs this run has made; a few at most, so two agents never pass it back and forth. */
+  handoffs: number;
   /** Web searches this run has made; each one is a paid provider call. */
   webSearches: number;
   /** The workspaces offered to the model; only these can be filed into. */
@@ -25,6 +29,8 @@ export type HarnessSession = {
   courses: Map<string, { given: Map<string, number>; reads: number }>;
   /** The agent changed its notes itself, so they need no second look after the run. */
   memoryWritten?: boolean;
+  /** A passport run: the app it came from, and the conversations brought across so far. */
+  passport?: { app: string; brought: number };
   /** The time now, as the run sees it. */
   now: () => number;
 };
@@ -37,6 +43,7 @@ export function createSession(input: {
   agents?: Array<{ id: string; title: string }>;
   places?: Array<{ id: string }>;
   learner?: boolean;
+  passport?: { app: string };
   now?: () => number;
 }): HarnessSession {
   return {
@@ -46,9 +53,12 @@ export function createSession(input: {
     titles: new Map((input.known ?? []).map((entry) => [entry.id, { title: entry.title, type: entry.type }])),
     todos: [],
     agents: input.agents ?? [],
+    agent: { id: "spectra", title: "Spectra" },
+    handoffs: 0,
     webSearches: 0,
     ...(input.places ? { places: input.places } : {}),
     ...(input.learner ? { learner: true } : {}),
+    ...(input.passport ? { passport: { app: input.passport.app, brought: 0 } } : {}),
     created: new Map(),
     courses: new Map(),
     now: input.now ?? Date.now,

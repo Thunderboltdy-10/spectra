@@ -25,3 +25,6 @@ export const briefSuggestionValidator = v.object({
   done: v.optional(v.boolean()),
   doneId: v.optional(v.string()),
 });
+
+/** Deadlines the student told Spectra are done, cancelled or not theirs (BriefSettled): Home stops counting them. */
+export const briefSettledValidator = v.array(v.object({ id: v.string(), title: v.string() }));

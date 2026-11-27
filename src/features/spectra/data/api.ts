@@ -1635,6 +1635,12 @@ export type SpectraQuizPracticeResult = {
   expected: string | string[];
   explanation?: string;
   advisoryFeedback?: string;
+  /** Some of the marks, not all and not none. */
+  partial?: boolean;
+  /** A written answer the Marker has not marked yet. */
+  needsMarking?: boolean;
+  /** The Marker's mark on a written answer. */
+  marking?: { awarded: number; max: number; feedback: string; agentId: string; agentTitle: string };
 };
 
 export type SpectraQuizPracticeAttempt = {
@@ -1762,6 +1768,26 @@ export async function submitSpectraQuizPractice(input: {
     action: "submitQuizPractice",
     ...input,
   });
+}
+
+/**
+ * Has Spectra's Marker mark the written answers in an attempt (all that need it,
+ * or the ones named). Marks shown at once come back as results; a submitted
+ * attempt comes back whole, with its score worked out again.
+ */
+export async function markSpectraQuizPractice(input: { attemptId: string; questionIds?: string[] }) {
+  return readJson<{
+    marked: string[];
+    unmarked?: string[];
+    results?: SpectraQuizPracticeResult[];
+    attempt?: SpectraQuizPracticeAttempt;
+  }>(
+    await requestSpectra("/api/spectra/quiz/mark", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  );
 }
 
 export async function searchSpectra(query: string, options?: { signal?: AbortSignal }) {
@@ -3072,4 +3098,14 @@ export function workspaceItemToArtifactCardView(
  */
 export async function copySpectraArtifact(artifactId: string, place?: { workspaceId?: string; parentNodeId?: string; keepTitle?: boolean }) {
   return postSpectra<{ artifactId: string }>({ action: "copyArtifact", artifactId, ...place });
+}
+
+export type SpectraProfile = {
+  me: { accountId: string; name: string; email: string; avatarUrl?: string; role: string; school: string | null; locale: string | null } | null;
+  places: Array<{ id: string; title: string; isClass: boolean }>;
+};
+
+/** Who the person is, as Spectra tells its AI, and the workspaces a note can belong to. */
+export async function getSpectraProfile() {
+  return readJson<SpectraProfile>(await requestSpectra("/api/spectra?action=profile", { cache: "no-store" }));
 }

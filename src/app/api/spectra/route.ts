@@ -786,6 +786,22 @@ export async function GET(request: NextRequest) {
 
     if (action === "memoryFiles") return ok(await spectraQuery("spectraMemory:head", {}));
 
+    if (action === "profile") {
+      // Who the person is, as Spectra tells its AI: the profile page shows exactly that.
+      const [me, workspaces] = await Promise.all([
+        spectraQuery("identity:profile", {}),
+        spectraQuery("spectraWorkspaces:list", { includeArchived: false, limit: 60 }).catch(() => []),
+      ]);
+      const places = (Array.isArray(workspaces) ? (workspaces as Array<Record<string, unknown>>) : [])
+        .filter((workspace) => workspace.accessLevel === undefined || workspace.accessLevel === "modify")
+        .map((workspace) => ({
+          id: String(workspace._id),
+          title: typeof workspace.title === "string" && workspace.title.trim() ? workspace.title.trim().slice(0, 120) : "Untitled",
+          isClass: typeof workspace.isClass === "boolean" ? workspace.isClass : workspace.starterKey === "managebac-class",
+        }));
+      return ok({ me, places });
+    }
+
     if (action === "memoryTopic") {
       return ok(await spectraQuery("spectraMemory:readTopic", { slug: params.get("slug") ?? "" }));
     }
@@ -969,6 +985,10 @@ async function handlePost(request: NextRequest) {
           replace: typeof body.replace === "string" ? body.replace : undefined,
           rewrite: typeof body.rewrite === "string" ? body.rewrite : undefined,
           remove: body.remove === true ? true : undefined,
+          load: body.load === "always" || body.load === "place" || body.load === "ask" ? body.load : undefined,
+          placeIds: Array.isArray(body.placeIds) ? body.placeIds.filter((id): id is string => typeof id === "string").slice(0, 12) : undefined,
+          // What the person writes in the app is theirs; changing only when a note is read keeps who wrote it.
+          source: typeof body.rewrite === "string" || typeof body.add === "string" ? "you" : undefined,
         }),
       );
     }

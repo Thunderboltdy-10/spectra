@@ -159,6 +159,17 @@ export type ThreadReadRequest = {
 export type SyllabusGuideRequest = { courseId: string; level?: "SL" | "HL"; section?: string };
 export type SyllabusGuideRead = { title: string; found: "outline" | "section" | "search" | "none"; text: string };
 
+/** One conversation a passport brings across. */
+export type BringConversation = {
+  title: string;
+  /** Where it got to, so the person can carry on. */
+  summary: string;
+  app: "ChatGPT" | "Claude" | "Gemini" | "Other";
+  /** full: the person chose it. light: the other AI picked it as important. */
+  weight: "full" | "light";
+  workspaceId?: string;
+};
+
 export interface HarnessBackend {
   /** The user's IANA time zone. */
   readonly timeZone: string;
@@ -232,6 +243,11 @@ export interface HarnessBackend {
   readMemoryTopic(slug: string, signal: AbortSignal): Promise<{ title: string; summary: string; content: string } | null>;
   /** Change the agent's notes about the user. Why it could not is in the result. */
   updateMemory(change: MemoryChange, signal: AbortSignal): Promise<MemoryChangeResult>;
+  /**
+   * A passport run brings one conversation from another AI across as a thread
+   * of its own. Optional: only the server backend can create threads.
+   */
+  bringConversation?(input: BringConversation, signal: AbortSignal): Promise<{ threadId: string; title: string; existing: boolean }>;
   runCommand(request: CommandRequest, signal: AbortSignal): Promise<CommandResult>;
   /**
    * Record a command before the run pauses to ask, so the user's approval
@@ -241,10 +257,11 @@ export interface HarnessBackend {
   /** Reverse the immediately preceding run in this thread using its saved undo state. */
   undoPreviousRun?(input: { approved: boolean; approvalScope?: string }, signal: AbortSignal): Promise<CommandResult>;
   /**
-   * Hand the rest of this run to one of the user's agents: returns its
-   * instructions, or null when it is unavailable. Optional.
+   * Hand the conversation to an agent (one of Spectra's own, or the user's),
+   * or back to Spectra with "spectra": records it on the run and its thread,
+   * and returns the agent's instructions. Null when it is unavailable. Optional.
    */
-  useAgent?(agentId: string, signal: AbortSignal): Promise<{ title: string; instructions: string } | null>;
+  handOff?(to: string, reason: string, signal: AbortSignal): Promise<{ id: string; title: string; instructions: string; builtin?: boolean } | null>;
   /** Record an edit that needs approval before asking. */
   stageArtifactUpdate?(
     input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown>; toolCallId: string; prepareFromLive?: boolean },

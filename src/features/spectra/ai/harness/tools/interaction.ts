@@ -2,6 +2,8 @@ import { ToolInputError, type HarnessTool, type InputOption, type TodoItem } fro
 import { ARTIFACT_TYPE_KEYS } from "../../../artifacts/types";
 import { WIDGET_LIMITS, WidgetLimitError, checkWidgetHtml } from "../../../widgets/widget-document";
 import { requireString, type HarnessSession } from "./shared";
+import { agentBlock } from "../prompt";
+import { SPECTRA_AGENT_ID } from "../../../../../../shared/agents/builtin";
 
 /*
  * Talking with the user during a run: a question that pauses the run until
@@ -183,34 +185,64 @@ export function showWidgetTool(): HarnessTool<WidgetArgs> {
   };
 }
 
-type AgentArgs = { agentId: string };
+type HandOffArgs = { to: string; reason: string };
 
-export function agentHandoffTool(session: HarnessSession): HarnessTool<AgentArgs> {
-  const titleOf = (id: string) => session.agents.find((agent) => agent.id === id)?.title;
+/** A run hands the conversation on this many times at most, so two agents never pass it back and forth. */
+export const MAX_HANDOFFS = 3;
+
+/**
+ * Hand the conversation to an agent, or back to Spectra, part way through. The
+ * new agent's instructions arrive as this call's result, so everything before
+ * it stays as it was (and cached), and the run simply carries on as that agent.
+ */
+export function handOffTool(session: HarnessSession): HarnessTool<HandOffArgs> {
+  const titleOf = (id: string) => (id === SPECTRA_AGENT_ID ? "Spectra" : session.agents.find((agent) => agent.id === id)?.title);
   return {
-    name: "use_agent",
+    name: "hand_off",
     description:
-      "Hand this request to one of the user's own agents (listed in the environment) when it clearly matches what the agent is for. You receive the agent's instructions and follow them for the rest of the conversation. Most requests need no agent: use one only when the request is squarely what it is for, never just because it is related.",
+      "Hand the conversation to one of the agents listed in the environment when the request is squarely what that agent is for, or back to Spectra (to: \"spectra\") when it has moved outside the current agent's remit. You receive the new agent's instructions and carry on with the same request as that agent; the user sees who took over. Most requests need no hand-off: never hand off because a request is merely related, and never to the agent you already are.",
     parameters: {
       type: "object",
-      properties: { agentId: { type: "string", description: "The agent's id from the environment." } },
-      required: ["agentId"],
+      properties: {
+        to: { type: "string", description: "The agent's id from the environment, or \"spectra\"." },
+        reason: { type: "string", description: "Why, in a few words the user can read (\"You asked what Spectra remembers\")." },
+      },
+      required: ["to", "reason"],
       additionalProperties: false,
     },
     effect: "read",
-    label: (args) => `Calling on *${titleOf(args.agentId) ?? "your agent"}*`,
+    label: (args) => (args.to === SPECTRA_AGENT_ID ? "Handing back to *Spectra*" : `Handing over to *${titleOf(args.to) ?? "an agent"}*`),
     parse: (raw) => {
-      const agentId = requireString(raw, "agentId", 200);
-      if (!titleOf(agentId)) throw new ToolInputError("agentId must be one of the user's agents listed in the environment.");
-      return { agentId };
+      const to = requireString(raw, "to", 200);
+      const reason = requireString(raw, "reason", 300);
+      if (!titleOf(to)) throw new ToolInputError('to must be "spectra" or one of the agents listed in the environment.');
+      return { to, reason };
     },
     execute: async (args, ctx) => {
-      const agent = await session.backend.useAgent?.(args.agentId, ctx.signal);
-      if (!agent) return { ok: false, content: "That agent is unavailable or no longer shared with the user. Carry on as Spectra." };
+      if (args.to === session.agent.id)
+        return { ok: true, content: `The conversation is already with ${session.agent.title}. Carry on.` };
+      if (session.handoffs >= MAX_HANDOFFS)
+        return { ok: false, content: `This conversation has changed hands ${MAX_HANDOFFS} times in this reply already. Carry on as ${session.agent.title}.` };
+      const agent = await session.backend.handOff?.(args.to, args.reason, ctx.signal);
+      if (!agent) return { ok: false, content: `That agent is unavailable. Carry on as ${session.agent.title}.` };
+      const previous = session.agent;
+      session.agent = { id: agent.id, title: agent.title };
+      session.handoffs += 1;
+      const handoff = { id: agent.id, title: agent.title, reason: args.reason };
+      if (agent.id === SPECTRA_AGENT_ID)
+        return {
+          ok: true,
+          content: `The conversation is back with Spectra. Set aside ${previous.title}'s instructions and carry on with the request as yourself.`,
+          doneLabel: "Back to *Spectra*",
+          handoff,
+        };
       return {
         ok: true,
-        content: `You now work as the user's agent "${agent.title}". Follow its instructions where they fit your rules:\n${agent.instructions.slice(0, 4_000) || "(It has no extra instructions.)"}`,
-        doneLabel: `Working as *${agent.title}*`,
+        content: `The conversation is now with ${agent.title}. ${agentBlock({ title: agent.title, instructions: agent.instructions || "(It has no instructions of its own.)", builtin: agent.builtin })}
+
+Carry on with the request as ${agent.title}. The user already sees who took over: do not announce it.`,
+        doneLabel: `*${agent.title}* took over`,
+        handoff,
       };
     },
   };

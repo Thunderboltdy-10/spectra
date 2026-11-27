@@ -11,6 +11,9 @@ import { cn } from "@/lib/utils";
 import type { SpectraRunPointer } from "../ai/use-spectra-run";
 import { postSpectra } from "../data/api";
 import { spectraBus, type ThreadScope } from "../events";
+import { usePathname } from "next/navigation";
+import { MEMORY_AGENT_ID } from "../../../../shared/agents/builtin";
+import { agentAtEnd } from "../agents/agent-identity";
 import type { LightColour } from "../life/engine";
 import { life, rectOf } from "../life/life";
 import type { PrismStatus } from "../life/prism";
@@ -237,6 +240,24 @@ export function Island() {
   // The thread last written in: the next message goes on in it until a new one is started.
   const [lastSent, setLastSent] = useState<Exclude<ReplyTo, "new">>(null);
   const focus = replyTo === "new" ? null : replyTo ?? slot?.focus ?? (bindsThread ? null : lastSent);
+
+  // Who each open thread is with, as its conversation reports it; the composer's edge takes that agent's colour.
+  const [threadAgents, setThreadAgents] = useState<Record<string, string>>({});
+  useEffect(
+    () =>
+      spectraBus.on("thread.agent", ({ threadId, agentId }) =>
+        setThreadAgents((current) => (current[threadId] === agentId ? current : { ...current, [threadId]: agentId })),
+      ),
+    [],
+  );
+  const liveAgent =
+    live && focus && live.threadId === focus.threadId && (live.agentStart || live.handoffs?.length)
+      ? agentAtEnd(live.agentStart, live.handoffs ?? [])
+      : undefined;
+  const threadAgentId = focus ? liveAgent ?? threadAgents[focus.threadId] : undefined;
+  // The profile is where memory lives: a new thread there starts with the Memory agent.
+  const pathname = usePathname();
+  const pageAgentId = pathname === "/profile" || pathname?.startsWith("/profile/") ? MEMORY_AGENT_ID : undefined;
 
   // A thread the page has open is seen, and what is typed goes on in it.
   const focusThread = slot?.focus?.threadId ?? null;
@@ -921,6 +942,22 @@ export function Island() {
     [allTabs, engine, focus, live?.id, inSetup, islandHome, preferences.ai.openConversationAfterSend, receive, slot],
   );
 
+  // A passport goes to the Memory agent in a thread of its own, which works in the background:
+  // nothing opens, its tab stands on the rail until Memory is done.
+  useEffect(
+    () =>
+      spectraBus.on("passport.bring", ({ kind, app, message, file, done }) => {
+        if (!engine || inSetup) return done?.(false);
+        const size = new Blob([file.text]).size;
+        const attachment = { id: crypto.randomUUID(), name: file.name, mimeType: "text/plain", size, handling: "text" as const, data: file.text };
+        setHidden(false);
+        void engine
+          .run(message, [attachment], { threadId: null, agentId: MEMORY_AGENT_ID, passport: { kind, app } })
+          .then((started) => done?.(started), () => done?.(false));
+      }),
+    [engine, inSetup],
+  );
+
   /* ------------------------------------------------------------ keyboard */
 
   // Ctrl J, the global shortcuts and the rest of the app open the composer here.
@@ -1404,6 +1441,8 @@ export function Island() {
             focusedPlaceholder={focusedPlaceholder}
             visible={composerVisible}
             busy={Boolean(focus && engine?.submitting)}
+            threadAgentId={threadAgentId}
+            pageAgentId={pageAgentId}
             working={Boolean(workingElsewhere)}
             unread={unread}
             onStop={engine ? () => void engine.stop() : undefined}

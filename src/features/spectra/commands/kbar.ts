@@ -75,6 +75,7 @@ const K_BAR_COMMAND_IDS = new Set([
   "app.page.agents",
   "app.page.school",
   "app.page.analytics",
+  "app.page.profile",
   "app.thread.open",
   "app.chat.new",
   "app.chat.continue",

@@ -7,15 +7,19 @@ import {
   MEMORY_CAPS,
   applyMemoryText,
   memorySlug,
+  topicLoad,
   type MemoryChangeResult,
   type MemoryHead,
+  type MemoryLoadedTopic,
   type MemoryTopicEntry,
 } from "../shared/memory-files";
 
 /*
  * The files Spectra keeps about a user (see shared/memory-files.ts). The head
- * row holds everything that is always loaded, so starting a run costs one
- * small read however many topics exist. A topic's text is only read on request.
+ * row holds the about and preferences files and the list of topics, so starting
+ * a run costs one small read however many topics exist. A topic's text is read
+ * with the head only when it is meant to be: always, or in the place the run is
+ * in. Every other topic waits for read_memory.
  */
 
 async function requireActor(ctx: QueryCtx | MutationCtx) {
@@ -50,14 +54,39 @@ async function earlierClaims(ctx: QueryCtx | MutationCtx, accountId: Id<"account
   return about;
 }
 
+/** The topics whose text is read with the head: every "always" one, and the "place" ones for this place. */
+async function loadedTopics(ctx: QueryCtx, accountId: Id<"accounts">, topics: MemoryTopicEntry[], placeId?: string) {
+  const wanted = topics.filter((topic) => {
+    const load = topicLoad(topic);
+    return load === "always" || (load === "place" && Boolean(placeId) && (topic.placeIds ?? []).includes(placeId!));
+  });
+  const rows = await Promise.all(wanted.slice(0, 24).map((topic) => topicRow(ctx, accountId, topic.slug)));
+  return rows.flatMap((row, index): MemoryLoadedTopic[] => {
+    const entry = wanted[index]!;
+    if (!row || !row.content.trim()) return [];
+    return [{
+      slug: row.slug,
+      title: row.title,
+      content: row.content,
+      load: topicLoad(entry) === "always" ? "always" : "place",
+      ...(row.source ? { source: row.source } : {}),
+      ...(row.origin ? { origin: row.origin } : {}),
+    }];
+  });
+}
+
 export const head = query({
-  args: {},
-  handler: async (ctx): Promise<MemoryHead> => {
+  args: {
+    /** The workspace the run is in: its "place" topics are read too. */
+    placeId: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<MemoryHead> => {
     const actor = await requireActor(ctx);
     const [row, enabled] = await Promise.all([headRow(ctx, actor.accountId), memoryEnabled(ctx, actor.accountId)]);
     if (!enabled) return { enabled: false, about: "", preferences: "", topics: [] };
-    if (row) return { enabled, about: row.about, preferences: row.preferences, topics: row.topics };
-    return { enabled, about: await earlierClaims(ctx, actor.accountId), preferences: "", topics: [] };
+    if (!row) return { enabled, about: await earlierClaims(ctx, actor.accountId), preferences: "", topics: [] };
+    const loaded = await loadedTopics(ctx, actor.accountId, row.topics, args.placeId);
+    return { enabled, about: row.about, preferences: row.preferences, topics: row.topics, ...(loaded.length ? { loaded } : {}) };
   },
 });
 
@@ -90,6 +119,10 @@ export const update = mutation({
     replace: v.optional(v.string()),
     rewrite: v.optional(v.string()),
     remove: v.optional(v.boolean()),
+    load: v.optional(v.union(v.literal("always"), v.literal("place"), v.literal("ask"))),
+    placeIds: v.optional(v.array(v.string())),
+    source: v.optional(v.union(v.literal("spectra"), v.literal("you"), v.literal("passport"))),
+    origin: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<MemoryChangeResult> => {
     const actor = await requireActor(ctx);
@@ -143,7 +176,7 @@ export const update = mutation({
       return { ok: true, message: `Erased the topic ${slug}.` };
     }
     if (!existing && current.topics.length >= MEMORY_CAPS.topics)
-      return { ok: false, message: `There are already ${MEMORY_CAPS.topics} topics. Merge two or erase one that no longer matters first.` };
+      return { ok: false, message: `There are already ${current.topics.length} topics, which is far more than help. Merge the ones that overlap and erase the ones that no longer matter first.` };
     const title = (args.title?.trim() || existing?.title || slug.replace(/-/g, " ")).slice(0, MEMORY_CAPS.topicTitle);
     const summary = (args.summary?.trim() || existing?.summary || "").slice(0, MEMORY_CAPS.topicSummary);
     if (!summary)
@@ -153,15 +186,50 @@ export const update = mutation({
       ? applyMemoryText(existing?.content ?? "", args, MEMORY_CAPS.topic, `The topic ${slug}`)
       : { ok: true as const, text: existing?.content ?? "" };
     if (!applied.ok) return { ok: false, message: applied.message };
-    if (existing) await ctx.db.patch(existing._id, { title, summary, content: applied.text, updatedAt: now });
+    const placeIds = (args.placeIds ?? existing?.placeIds ?? []).map((id) => id.trim()).filter(Boolean).slice(0, 12);
+    const load = args.load ?? existing?.load ?? (placeIds.length && args.placeIds ? "place" : "ask");
+    if (load === "place" && !placeIds.length)
+      return { ok: false, message: "A topic read in a workspace needs placeIds: the workspaces it belongs to, from the environment." };
+    // A passport note stays one until a conversation or the person writes it again.
+    const source = args.source ?? (hasText && existing?.source === "passport" ? "spectra" : existing?.source ?? "spectra");
+    const origin = source === "passport" ? (args.origin?.trim().slice(0, 40) || existing?.origin) : undefined;
+    const placement = {
+      load,
+      ...(load === "place" ? { placeIds } : { placeIds: undefined }),
+      source,
+      origin,
+    };
+    if (existing) await ctx.db.patch(existing._id, { title, summary, content: applied.text, updatedAt: now, ...placement });
     else
-      await ctx.db.insert("spectraMemoryTopics", { accountId: actor.accountId, slug, title, summary, content: applied.text, updatedAt: now });
-    const entry: MemoryTopicEntry = { slug, title, summary, chars: applied.text.length, updatedAt: now };
+      await ctx.db.insert("spectraMemoryTopics", {
+        accountId: actor.accountId,
+        slug,
+        title,
+        summary,
+        content: applied.text,
+        updatedAt: now,
+        load,
+        ...(load === "place" ? { placeIds } : {}),
+        source,
+        ...(origin ? { origin } : {}),
+      });
+    const entry: MemoryTopicEntry = {
+      slug,
+      title,
+      summary,
+      chars: applied.text.length,
+      updatedAt: now,
+      load,
+      ...(load === "place" ? { placeIds } : {}),
+      source,
+      ...(origin ? { origin } : {}),
+    };
     await save({ topics: [entry, ...current.topics.filter((candidate) => candidate.slug !== slug)] });
     const before = existing ? { title: existing.title, summary: existing.summary, content: existing.content } : null;
     const after = { title, summary, content: applied.text };
     if (!sameTopicText(before, after)) await journal(slug, before, after);
-    return { ok: true, message: `Saved. The topic ${slug} is ${applied.text.length} of ${MEMORY_CAPS.topic} characters.` };
+    const where = load === "always" ? "read before every message" : load === "place" ? "read in its workspaces" : "opened when it matters";
+    return { ok: true, message: `Saved. The topic ${slug} is ${applied.text.length} of ${MEMORY_CAPS.topic} characters, ${where}.` };
   },
 });
 

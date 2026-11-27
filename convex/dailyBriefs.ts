@@ -3,7 +3,7 @@ import { internalMutation, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import { briefSuggestionValidator } from "./dailyBriefSchema";
+import { briefSettledValidator, briefSuggestionValidator } from "./dailyBriefSchema";
 import { getAuthenticatedAccount } from "./identityShared";
 import { platformStopped } from "./platformControls";
 import { schoolSetupForAccount } from "./schoolSyncShared";
@@ -58,8 +58,10 @@ function endOfDay(day: string) {
 
 /** The brief a row keeps from before `day`: its own when it is an earlier day's, else the one it replaced. */
 function earlierBrief(row: Doc<"dailyBriefs">, day: string) {
-  if (row.day < day && row.state === "ready") return { day: row.day, recap: row.recap ?? "", ahead: row.ahead, suggestions: row.suggestions ?? [] };
-  if (row.previous && row.previous.day < day) return { day: row.previous.day, recap: row.previous.recap ?? "", ahead: row.previous.ahead, suggestions: row.previous.suggestions ?? [] };
+  if (row.day < day && row.state === "ready")
+    return { day: row.day, recap: row.recap ?? "", ahead: row.ahead, suggestions: row.suggestions ?? [], settled: row.settled };
+  if (row.previous && row.previous.day < day)
+    return { day: row.previous.day, recap: row.previous.recap ?? "", ahead: row.previous.ahead, suggestions: row.previous.suggestions ?? [], settled: row.previous.settled };
   return undefined;
 }
 
@@ -85,6 +87,7 @@ export const today = query({
       recap: row.recap,
       ahead: row.ahead,
       suggestions: row.suggestions ?? [],
+      settled: row.settled ?? [],
       claimedAt: row.claimedAt,
       ...(previous ? { previous } : {}),
     };
@@ -110,7 +113,7 @@ export const claim = mutation({
     }
     // The last brief stays on the page while this one is written.
     const previous = row && row.claimedAt >= completedAt ? earlierBrief(row, day) : undefined;
-    const fresh = { day, state: "writing" as const, claimedAt: now, recap: undefined, ahead: undefined, suggestions: undefined, previous, updatedAt: now };
+    const fresh = { day, state: "writing" as const, claimedAt: now, recap: undefined, ahead: undefined, suggestions: undefined, settled: undefined, previous, updatedAt: now };
     if (row) await ctx.db.patch(row._id, fresh);
     else await ctx.db.insert("dailyBriefs", { accountId: account._id, ...fresh });
     return true;
@@ -123,6 +126,7 @@ export const save = mutation({
     recap: v.optional(v.string()),
     ahead: v.optional(v.string()),
     suggestions: v.optional(v.array(briefSuggestionValidator)),
+    settled: v.optional(briefSettledValidator),
     failed: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
@@ -135,6 +139,7 @@ export const save = mutation({
       recap: args.recap?.slice(0, 600),
       ahead: args.ahead?.slice(0, 600),
       suggestions: args.suggestions?.slice(0, 5),
+      settled: args.settled?.slice(0, 14),
       // A failed brief leaves the last one showing; a written one replaces it.
       ...(args.failed ? {} : { previous: undefined }),
       updatedAt: Date.now(),

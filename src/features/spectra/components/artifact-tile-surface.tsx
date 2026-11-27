@@ -253,7 +253,7 @@ export function ArtifactTileSurface({
               type="button"
               onClick={() => setAddOpen((value) => !value)}
               className="flex h-8 items-center gap-1.5 rounded-control px-2.5 text-ui font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              aria-label="Add a work beside these"
+              aria-label="Add an artifact beside these"
               aria-expanded={addOpen}
             >
               <Plus className="h-3.5 w-3.5" />
@@ -276,7 +276,7 @@ export function ArtifactTileSurface({
             type="button"
             onClick={onFocusSet}
             className="flex h-8 items-center gap-1.5 rounded-control px-2.5 text-ui font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            title="Give these works their own tab"
+            title="Give these artifacts their own tab"
           >
             <Maximize2 className="h-3.5 w-3.5" />
             Own tab
@@ -286,7 +286,7 @@ export function ArtifactTileSurface({
           type="button"
           onClick={safeCloseAll}
           className="flex h-8 items-center gap-1.5 rounded-control px-2.5 text-ui font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          title="Close every work here"
+          title="Close every artifact here"
         >
           <X className="h-3.5 w-3.5" />
           Close all

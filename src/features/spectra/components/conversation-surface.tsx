@@ -14,7 +14,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { Code2, Loader2, ShieldCheck, AlertCircle, Bot, Check, ChevronDown, ExternalLink, FileText, FolderPlus, Star, ArrowDown, CircleDot, GitCompareArrows, Undo2, Wrench, X } from "@/components/icons/glyph-icons";
+import { Code2, Loader2, ShieldCheck, AlertCircle, Check, ChevronDown, ExternalLink, FileText, FolderPlus, Star, ArrowDown, CircleDot, GitCompareArrows, Undo2, Wrench, X } from "@/components/icons/glyph-icons";
 import { toast } from "@/components/ui/toast";
 import { SpectraMark } from "@/components/spectra-mark";
 import { PrismLoader, type PrismOptics } from "@/components/spectra-prism-optic";
@@ -64,7 +64,9 @@ import { runTabCard, useRunTabs } from "../island/run-tabs";
 import { AnsweredInputs, HarnessInputPanel, WorkTouchCards, messageTouches } from "./harness-run-parts";
 import { HarnessWidgets, messageWidgets } from "./thread-widget";
 import { answerLabel, forgetAnswered, liveAnswerKey, noteAnswered, useAnsweredNotes } from "../ai/answered-inputs";
-import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields, type LiveWidget } from "../ai/harness-exchange";
+import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields, type LiveHandoff, type LiveWidget } from "../ai/harness-exchange";
+import { AgentMark } from "../agents/agent-mark";
+import { agentAtEnd, agentFill, agentInk, isSpectra } from "../agents/agent-identity";
 import { parseSpectraStreamEvent, type HarnessArtifactTouchView } from "../ai/stream-events";
 
 function operationLabel(
@@ -219,7 +221,15 @@ const LIVE_OPTICS: Record<SpectraLiveExchange["status"], PrismOptics> = {
 };
 
 /** Spectra beside its reply: the live prism, turning while it works, leaning toward a near pointer and turning when pressed. */
-function ReplyMark({ optics = "dormant" }: { optics?: PrismOptics }) {
+function ReplyMark({ optics = "dormant", agentId }: { optics?: PrismOptics; agentId?: string }) {
+  // An agent's reply carries its colour; Spectra's is the prism, the whole spectrum.
+  const fill = isSpectra(agentId) ? null : agentFill(agentId);
+  if (fill)
+    return (
+      <span aria-hidden className="absolute left-0 top-0.5 flex size-6 items-center justify-center">
+        <span className="reply-mark-agent" style={{ "--reply-mark-fill": fill } as CSSProperties} />
+      </span>
+    );
   return (
     <span aria-hidden data-prism-host className="absolute left-0 top-0.5 flex size-6 items-center justify-center">
       <PrismLoader size={20} optics={optics} interactive />
@@ -1173,6 +1183,21 @@ function rememberWatchedRun(exchange: SpectraLiveExchange) {
  * between them sitting where it was done. Each stretch folds when the reply moves
  * past it, and the run's time shows only on the first.
  */
+/** Who a saved reply began with, and where it changed hands. */
+function messageAgentStart(metadata: unknown): { id: string; title: string } | undefined {
+  const value = metadata && typeof metadata === "object" ? (metadata as { agentStart?: { id?: unknown; title?: unknown } }).agentStart : undefined;
+  return value && typeof value.id === "string" && typeof value.title === "string" ? { id: value.id, title: value.title } : undefined;
+}
+function messageHandoffs(metadata: unknown): LiveHandoff[] {
+  const value = metadata && typeof metadata === "object" ? (metadata as { handoffs?: unknown }).handoffs : undefined;
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry: Partial<LiveHandoff> | null) =>
+    entry && typeof entry.id === "string" && typeof entry.title === "string" && typeof entry.callId === "string"
+      ? [{ id: entry.id, title: entry.title, callId: entry.callId, ...(typeof entry.reason === "string" ? { reason: entry.reason } : {}), ...(typeof entry.textAt === "number" ? { textAt: entry.textAt } : {}) }]
+      : [],
+  );
+}
+
 /** Visuals that know where in the reply they were drawn, and those from before that was kept. */
 const placedWidgets = (widgets: readonly LiveWidget[] | undefined) => (widgets ?? []).filter((widget) => widget.textAt !== undefined);
 const unplacedWidgets = (widgets: readonly LiveWidget[] | undefined) => (widgets ?? []).filter((widget) => widget.textAt === undefined);
@@ -1182,6 +1207,7 @@ function ChronologicalReply({
   steps,
   answers,
   widgets,
+  handoffs,
   renderWidgets,
   active,
   hasOutput,
@@ -1196,6 +1222,8 @@ function ChronologicalReply({
   answers?: SpectraLiveExchange["answers"];
   /** Visuals placed among the words; the rest follow the reply. */
   widgets?: readonly LiveWidget[];
+  /** Where the conversation changed hands. */
+  handoffs?: readonly LiveHandoff[];
   renderWidgets?: (widgets: readonly LiveWidget[]) => ReactNode;
   active: boolean;
   hasOutput: boolean;
@@ -1205,7 +1233,7 @@ function ChronologicalReply({
   workedMs?: number;
   renderText: (text: string, last: boolean) => ReactNode;
 }) {
-  const blocks = replyBlocks(content, steps, answers, renderWidgets ? widgets : undefined);
+  const blocks = replyBlocks(content, steps, answers, renderWidgets ? widgets : undefined, handoffs);
   const lastIndex = blocks.length - 1;
   return (
     <>
@@ -1216,6 +1244,8 @@ function ChronologicalReply({
           <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} />
         ) : block.kind === "widgets" ? (
           <Fragment key={index}>{renderWidgets?.(block.widgets)}</Fragment>
+        ) : block.kind === "handoff" ? (
+          <AgentMark key={index} agentId={block.handoff.id} title={block.handoff.title} reason={block.handoff.reason} />
         ) : (
           <ProgressTrace
             key={index}
@@ -1535,10 +1565,11 @@ function AgentRoutingControl({ trace }: { trace: SpectraThreadTrace }) {
   return (
     <div className="mt-2 max-w-[560px]">
       <div
-        className="inline-flex max-w-full items-center gap-1.5 rounded-control border border-[color-mix(in_oklab,var(--accent-cyan)_14%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-cyan)_5%,var(--bg-elevated))] px-2 py-1 text-micro text-[var(--text-secondary)]"
+        className="inline-flex max-w-full items-center gap-1.5 rounded-control border border-[color-mix(in_oklab,var(--routed-ink)_18%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--routed-ink)_5%,var(--bg-elevated))] px-2 py-1 text-micro text-[var(--text-secondary)]"
+        style={{ "--routed-ink": agentInk(agentId) ?? "var(--text-tertiary)", "--routed-fill": agentFill(agentId) ?? "var(--text-tertiary)" } as CSSProperties}
         title={reason}
       >
-        <Bot className="h-3 w-3 shrink-0 text-[var(--accent-cyan)]" />
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[var(--routed-fill)]" />
         <span className="truncate font-semibold">{title}</span>
         <span className="shrink-0 text-micro text-[var(--text-tertiary)]">
           {source === "continued"
@@ -2115,6 +2146,16 @@ export function ConversationSurface({
     const rows = [...olderMessages, ...(renderedDetail?.messages ?? [])];
     return [...new Map(rows.map((message) => [message._id, message])).values()].filter((message) => !takenBack.has(message._id));
   }, [renderedDetail?.messages, olderMessages, takenBack]);
+  // Who the thread is with now, for the island's edge: the live reply's agent, else the last saved reply's.
+  const savedAgent = useMemo(() => {
+    const last = [...displayedMessages].reverse().find((message) => message.role === "assistant");
+    return last ? agentAtEnd(messageAgentStart(last.metadata), messageHandoffs(last.metadata)) : "spectra";
+  }, [displayedMessages]);
+  const liveAgent = liveExchange && (liveExchange.agentStart || liveExchange.handoffs?.length) ? agentAtEnd(liveExchange.agentStart, liveExchange.handoffs ?? []) : null;
+  const threadAgent = liveAgent ?? savedAgent;
+  useEffect(() => {
+    if (threadId) spectraBus.emit("thread.agent", { threadId, agentId: threadAgent });
+  }, [threadAgent, threadId]);
   // Questions whose answers a reply on this page already shows.
   const answersShown = new Set(
     [
@@ -2424,7 +2465,19 @@ export function ConversationSurface({
                     </>
                   ) : (
                     <div className="relative pl-9">
-                      <ReplyMark />
+                      {(() => {
+                        // The reply's colour is the agent it ended with; a mark at its top when it began with a new one.
+                        const start = messageAgentStart(message.metadata);
+                        const handoffs = messageHandoffs(message.metadata);
+                        const before = visibleMessages.slice(0, messageIndex).reverse().find((other) => other.role === "assistant");
+                        const previous = before ? agentAtEnd(messageAgentStart(before.metadata), messageHandoffs(before.metadata)) : "spectra";
+                        return (
+                          <>
+                            <ReplyMark agentId={agentAtEnd(start, handoffs)} />
+                            {start && start.id !== previous ? <AgentMark agentId={start.id} title={start.title} start /> : null}
+                          </>
+                        );
+                      })()}
                       {replyWork ? null : trace ? (
                         <PersistedProgressTrace trace={trace} workedMs={messageWorkedMs(message.metadata)} />
                       ) : !activeRun && message.runId ? (
@@ -2452,6 +2505,7 @@ export function ConversationSurface({
                           steps={replyWork.steps}
                           answers={replyWork.answers?.length ? replyWork.answers : messageAnswers(message.metadata)}
                           widgets={placedWidgets(messageWidgets(message.metadata))}
+                          handoffs={messageHandoffs(message.metadata)}
                           renderWidgets={(widgets) => (
                             <HarnessWidgets widgets={widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                           )}
@@ -2473,8 +2527,10 @@ export function ConversationSurface({
                           )}
                         />
                       ) : (
-                        replyBlocks(message.content, [], messageAnswers(message.metadata), placedWidgets(messageWidgets(message.metadata))).map((block, index) =>
-                          block.kind === "answers" ? (
+                        replyBlocks(message.content, [], messageAnswers(message.metadata), placedWidgets(messageWidgets(message.metadata)), messageHandoffs(message.metadata)).map((block, index) =>
+                          block.kind === "handoff" ? (
+                            <AgentMark key={index} agentId={block.handoff.id} title={block.handoff.title} reason={block.handoff.reason} />
+                          ) : block.kind === "answers" ? (
                             <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} />
                           ) : block.kind === "widgets" ? (
                             <HarnessWidgets key={index} widgets={block.widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
@@ -2681,13 +2737,15 @@ export function ConversationSurface({
               !persistedAssistantRunIds.has(liveExchange.runId) ? (
                 <article className={cn("relative", compact ? "mb-7" : "mb-10")}>
                   <div className="relative pl-9">
-                    <ReplyMark optics={LIVE_OPTICS[liveExchange.status]} />
+                    <ReplyMark optics={LIVE_OPTICS[liveExchange.status]} agentId={agentAtEnd(liveExchange.agentStart, liveExchange.handoffs ?? [])} />
+                    {liveExchange.agentStart ? <AgentMark agentId={liveExchange.agentStart.id} title={liveExchange.agentStart.title} start /> : null}
                     {rememberWatchedRun(liveExchange)}
                     <ChronologicalReply
                       content={liveExchange.content}
                       steps={liveExchange.steps}
                       answers={liveExchange.answers}
                       widgets={placedWidgets(liveExchange.widgets)}
+                      handoffs={liveExchange.handoffs}
                       renderWidgets={(widgets) => (
                         <HarnessWidgets widgets={widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                       )}

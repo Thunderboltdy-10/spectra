@@ -11,7 +11,7 @@ import { formatRelativeTime } from "../components/spectra-view-model";
 import { useClassBook } from "../school/use-class-book";
 import type { SpectraArtifact } from "../data/api";
 import { isActiveRunStatus, useRunTabs } from "../island/run-tabs";
-import { daySentence, firstAhead, firstQuestions, greeting } from "./today-model";
+import { daySentence, firstAhead, firstQuestions, greeting, withoutSettled } from "./today-model";
 import { TodayBrief } from "./today-brief";
 import { useDailyBrief } from "./use-daily-brief";
 import { TodayThreads } from "./today-threads";
@@ -38,8 +38,11 @@ const placeOf = (work: SpectraArtifact) => work.placements?.[0]?.workspaceTitle 
  */
 export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => void; mockup?: boolean }) {
   const today = useToday();
-  const { now, name, threads, works, agenda, agendaFailed, needsSchool } = today;
+  const { now, name, threads, works, agendaFailed, needsSchool } = today;
   const brief = useDailyBrief(today.now);
+  // What they told Spectra is done or not theirs stops counting here as well.
+  const settled = brief.status === "ready" ? brief.settled : undefined;
+  const agenda = useMemo(() => withoutSettled(today.agenda, settled), [settled, today.agenda]);
   const tabs = useRunTabs();
   const moving = useMemo(() => new Set(tabs.filter((tab) => isActiveRunStatus(tab.run.status)).map((tab) => tab.threadId)), [tabs]);
   const edited = useSyncExternalStore(subscribeEditedWorks, editedWorks, editedWorks);

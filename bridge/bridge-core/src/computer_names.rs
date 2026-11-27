@@ -218,7 +218,7 @@ fn list_in(places: &[(String, PathBuf)], relative: &str) -> anyhow::Result<Value
         // DirEntry metadata does not follow links, so a link is seen as a link.
         let Ok(metadata) = entry.metadata() else { continue };
         let name = entry.file_name().to_string_lossy().into_owned();
-        if out_of_sight(&parts[0], parts.len() - 1, &name, &metadata) {
+        if out_of_sight(parts[0], parts.len() - 1, &name, &metadata) {
             continue;
         }
         named.push((metadata.is_dir(), name));

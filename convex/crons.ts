@@ -182,4 +182,11 @@ crons.interval(
   internal.stagedUploads.sweep,
   {},
 );
+// Who used ten times the median yesterday: computers by calls, accounts by model tokens.
+crons.daily(
+  "cost-canary",
+  { hourUTC: 5, minuteUTC: 15 },
+  internal.costCanary.run,
+  {},
+);
 export default crons;

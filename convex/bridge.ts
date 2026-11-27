@@ -1,4 +1,6 @@
 import { v } from "convex/values";
+import { bridgeHold } from "./bridgeGate";
+import { addBridgeCalls } from "./costCanary";
 import { internalMutation, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -162,7 +164,7 @@ export const resumePairing = mutation({
 });
 
 /**
- * A paired Bridge reports its health once a minute or when it changes. This
+ * A paired Bridge reports its health every 15 minutes or when it changes. This
  * keeps "last seen" honest and lets the Devices page on another device say
  * whether that computer is paused or has a problem.
  */
@@ -175,6 +177,8 @@ export const reportHealth = mutation({
     problemFolder: v.optional(v.string()),
     lastSyncAt: v.optional(v.number()),
     appVersion: v.string(),
+    /** Calls this computer made since its last report (Spectra for desktop 0.2.5 and later). */
+    calls: v.optional(v.number()),
     providers: v.optional(v.array(v.object({
       key: v.literal("onenote"),
       available: v.boolean(),
@@ -207,6 +211,7 @@ export const reportHealth = mutation({
       ...(providers ? { providers } : {}),
       ...(catchUp ? { filesCaughtUpAt: now } : {}),
     });
+    if (args.calls !== undefined) await addBridgeCalls(ctx, device, args.calls, now);
     if (catchUp) await catchUpFiles(ctx, device._id);
     // Syncing resumed: what waited while it was paused goes now.
     else if (device.health?.paused && !args.paused) await retryParked(ctx, device, 25);
@@ -218,7 +223,9 @@ export const devices = query({ args: {}, handler: async (ctx) => {
   const actor = await getAuthenticatedActor(ctx);
   if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
   const devices = await ctx.db.query("bridgeDevices").withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active")).take(50);
-  return devices.map(({ credentialHash: _credentialHash, ...device }) => device);
+  const holds = await Promise.all(devices.map((device) => bridgeHold(ctx, device)));
+  // Whether Spectra holds that computer's syncing, so Devices can say why it waits.
+  return devices.map(({ credentialHash: _credentialHash, ...device }, index) => ({ ...device, hold: holds[index] ?? null }));
 } });
 
 /** Whether the account has connected Bridge on any computer, so its browsers may look for it. */
@@ -245,7 +252,8 @@ export const overview = query({ args: {}, handler: async (ctx) => {
   if (!actor) return null;
   const devices = await ctx.db.query("bridgeDevices").withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active")).take(50);
   const mounts = await ctx.db.query("bridgeMounts").withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId)).filter((q) => q.neq(q.field("state"), "revoked")).take(200);
-  return { devices: devices.map(({ credentialHash: _credentialHash, ...device }) => device), mounts };
+  const holds = await Promise.all(devices.map((device) => bridgeHold(ctx, device)));
+  return { devices: devices.map(({ credentialHash: _credentialHash, ...device }, index) => ({ ...device, hold: holds[index] ?? null })), mounts };
 } });
 
 /** Files read per folder and state. */

@@ -22,8 +22,8 @@ const SCOPES: { scope: Scope; name: string; running: string; stopped: string }[]
   {
     scope: "background",
     name: "Background work",
-    running: "Indexing, memory, daily briefs and sync sweeps run on schedule.",
-    stopped: "Scheduled indexing, memory, briefs and sync sweeps are paused.",
+    running: "Indexing, memory, daily briefs, sync sweeps and Spectra for desktop's syncing run as usual.",
+    stopped: "Scheduled indexing, memory, briefs and sync sweeps are paused, and Spectra for desktop holds its syncing. Changes wait on each computer.",
   },
 ];
 
@@ -108,7 +108,94 @@ export function EmergencyStop() {
             </li>
           );
         })}
+        <DesktopVersions />
       </ul>
     </section>
+  );
+}
+
+/**
+ * Which Spectra for desktop versions may sync. A computer below the minimum,
+ * or on a blocked version, keeps its window and stops syncing until it updates.
+ */
+function DesktopVersions() {
+  const policy = useQuery(api.bridgeGate.releasePolicyView, useAuthedArgs({}, "account"));
+  const save = useMutation(api.bridgeGate.setReleasePolicy);
+  const [editing, setEditing] = useState(false);
+  const [minimum, setMinimum] = useState("");
+  const [blocked, setBlocked] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!policy) return null;
+  const held = Boolean(policy.minimumVersion || policy.blockedVersions.length);
+  const summary = [
+    policy.minimumVersion ? `Versions before ${policy.minimumVersion} must update.` : null,
+    policy.blockedVersions.length ? `Blocked: ${policy.blockedVersions.join(", ")}.` : null,
+  ].filter(Boolean).join(" ");
+
+  function edit() {
+    setMinimum(policy?.minimumVersion ?? "");
+    setBlocked(policy?.blockedVersions.join(", ") ?? "");
+    setEditing(true);
+  }
+
+  async function apply() {
+    setBusy(true);
+    try {
+      await save({
+        ...(minimum.trim() ? { minimumVersion: minimum.trim() } : {}),
+        blockedVersions: blocked.split(/[\s,]+/).filter(Boolean),
+      });
+      toast.success("Desktop versions saved");
+      setEditing(false);
+    } catch (error) {
+      toast.error(describeFailure(error, { fallback: "The versions did not save. Try again." }).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="emergency-stop-row" data-stopped={held || undefined}>
+      <div className="min-w-0">
+        <p className="text-ui font-medium text-[var(--text-primary)]">
+          Spectra for desktop {held ? "versions are limited" : "syncs on every version"}
+        </p>
+        <p className="text-caption text-[var(--text-secondary)]">
+          {held ? summary : "Set a minimum or block a version to stop a bad release from syncing until it updates."}
+        </p>
+        {editing ? (
+          <div className="emergency-stop-confirm">
+            <input
+              className="emergency-stop-reason"
+              aria-label="Minimum version"
+              placeholder="Minimum version, such as 0.2.3"
+              value={minimum}
+              maxLength={40}
+              onChange={(event) => setMinimum(event.target.value)}
+              autoFocus
+            />
+            <input
+              className="emergency-stop-reason"
+              aria-label="Blocked versions"
+              placeholder="Blocked versions, separated by commas"
+              value={blocked}
+              maxLength={500}
+              onChange={(event) => setBlocked(event.target.value)}
+            />
+            <Button variant="primary" size="sm" disabled={busy} onClick={apply}>
+              Save versions
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          </div>
+        ) : null}
+      </div>
+      {editing ? null : (
+        <Button variant="secondary" size="sm" onClick={edit}>
+          Change
+        </Button>
+      )}
+    </li>
   );
 }

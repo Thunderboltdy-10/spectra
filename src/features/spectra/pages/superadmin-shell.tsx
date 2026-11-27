@@ -22,6 +22,7 @@ import {
   type PlatformAdministrationOverview,
 } from "@/features/spectra/administration/api";
 import { EmergencyStop } from "@/features/spectra/administration/emergency-stop";
+import { CostCanary } from "@/features/spectra/administration/cost-canary";
 import { FeedbackInbox } from "@/features/spectra/administration/feedback-inbox";
 import { LandingInbox } from "@/features/spectra/administration/landing-inbox";
 import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
@@ -318,6 +319,8 @@ function PlatformOverviewSurface({
       />
 
       <EmergencyStop />
+
+      <CostCanary />
 
       <div className="admin-columns">
         <section>

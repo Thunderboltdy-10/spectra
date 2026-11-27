@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { bridgeHold } from "./bridgeGate";
 import { mutation } from "./functions";
 import { getAuthenticatedActor } from "./identityShared";
 import { getActorForAccountId } from "./identityShared";
@@ -254,6 +255,7 @@ export const claim = mutation({
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
     if (!args.supportsFencing) return { request: null, upgradeRequired: true };
+    if (await bridgeHold(ctx, device)) return { request: null };
     const now = Date.now();
     const pending = await ctx.db.query("bridgeFsRequests").withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending").lte("retryAt", now)).take(20);
     const abandoned = await ctx.db.query("bridgeFsRequests")

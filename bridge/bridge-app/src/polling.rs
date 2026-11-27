@@ -3,9 +3,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(250);
-pub const MAX_POLL_DELAY: Duration = Duration::from_secs(15);
-/// Remote work has no push signal in the Bridge protocol, so discovery remains
-/// bounded by this interval even while local wakes are instantaneous.
+/// Work that never runs out is more likely a loop than a queue: after this
+/// many passes in a row that each did something, passes slow down.
+const ACTIVE_STREAK_SLOW: u32 = 50;
+const ACTIVE_STREAK_SLOWER: u32 = 500;
+const ACTIVE_SLOW_INTERVAL: Duration = Duration::from_secs(1);
+const ACTIVE_SLOWER_INTERVAL: Duration = Duration::from_secs(3);
+/// The longest a pass waits while the work signal is down or passes keep
+/// failing. Short waits for the first few passes keep a blip unnoticed; after
+/// that a quiet or broken computer asks Spectra a few times an hour, never
+/// every few seconds all day.
+pub const MAX_POLL_DELAY: Duration = Duration::from_secs(5 * 60);
+/// Without the work signal, remote work is found within this long.
 pub const REMOTE_DISCOVERY_BOUND: Duration = MAX_POLL_DELAY;
 
 /// With the work signal live, nothing new arrives unannounced: this is only a safety net.
@@ -15,8 +24,9 @@ pub const SIGNALLED_BUSY_DELAY: Duration = Duration::from_secs(5 * 60);
 
 const IDLE_BASE: Duration = Duration::from_millis(500);
 const FAILURE_BASE: Duration = Duration::from_secs(1);
-const MAX_BASE_DELAY: Duration = Duration::from_secs(13);
-const MAX_JITTER: Duration = Duration::from_secs(2);
+const MAX_JITTER: Duration = Duration::from_secs(30);
+/// Enough doublings to reach `MAX_POLL_DELAY` from either base.
+const MAX_CYCLES: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollResult {
@@ -77,6 +87,7 @@ impl PollResult {
 #[derive(Debug, Clone)]
 pub struct PollScheduler {
     idle_cycles: u32,
+    active_streak: u32,
     failure_cycles: u32,
     process_seed: u64,
     jitter_seed: u64,
@@ -87,6 +98,7 @@ impl PollScheduler {
     pub fn new(process_seed: u64) -> Self {
         Self {
             idle_cycles: 0,
+            active_streak: 0,
             failure_cycles: 0,
             process_seed,
             jitter_seed: process_seed,
@@ -106,14 +118,18 @@ impl PollScheduler {
         if result == PollResult::WorkCompleted {
             self.idle_cycles = 0;
             self.failure_cycles = 0;
-        } else if result == PollResult::SuccessfulIdle {
-            self.idle_cycles = self.idle_cycles.saturating_add(1).min(8);
+            self.active_streak = self.active_streak.saturating_add(1);
+            return;
+        }
+        self.active_streak = 0;
+        if result == PollResult::SuccessfulIdle {
+            self.idle_cycles = self.idle_cycles.saturating_add(1).min(MAX_CYCLES);
             // A successful request clears request-failure backoff, but does
             // not pretend that an empty discovery produced work.
             self.failure_cycles = 0;
         } else if result.is_failure() {
-            self.failure_cycles = self.failure_cycles.saturating_add(1).min(8);
-            self.idle_cycles = self.idle_cycles.saturating_add(1).min(8);
+            self.failure_cycles = self.failure_cycles.saturating_add(1).min(MAX_CYCLES);
+            self.idle_cycles = self.idle_cycles.saturating_add(1).min(MAX_CYCLES);
         }
     }
 
@@ -146,7 +162,13 @@ impl PollScheduler {
 
     pub fn next_delay(&self) -> Duration {
         if self.state == PollState::Active {
-            return ACTIVE_POLL_INTERVAL;
+            return if self.active_streak > ACTIVE_STREAK_SLOWER {
+                ACTIVE_SLOWER_INTERVAL
+            } else if self.active_streak > ACTIVE_STREAK_SLOW {
+                ACTIVE_SLOW_INTERVAL
+            } else {
+                ACTIVE_POLL_INTERVAL
+            };
         }
         let (base, cycle) = if self.state == PollState::Idle {
             (IDLE_BASE, self.idle_cycles)
@@ -154,8 +176,8 @@ impl PollScheduler {
             (FAILURE_BASE, self.failure_cycles)
         };
         let exponential = base
-            .saturating_mul(1_u32 << cycle.saturating_sub(1).min(6))
-            .min(MAX_BASE_DELAY);
+            .saturating_mul(1_u32 << cycle.saturating_sub(1).min(MAX_CYCLES))
+            .min(MAX_POLL_DELAY);
         let jitter = jitter_for(
             self.jitter_seed,
             self.idle_cycles,
@@ -394,13 +416,52 @@ mod tests {
     }
 
     #[test]
-    fn remote_discovery_has_an_exact_fifteen_second_bound() {
+    fn remote_discovery_is_bounded_and_quiet_computers_slow_down() {
         let mut scheduler = PollScheduler::new(12);
-        for _ in 0..12 {
+        for _ in 0..40 {
             scheduler.record(PollResult::SuccessfulIdle);
             assert!(scheduler.next_delay() <= REMOTE_DISCOVERY_BOUND);
         }
-        assert_eq!(REMOTE_DISCOVERY_BOUND, Duration::from_secs(15));
+        assert!(scheduler.next_delay() >= Duration::from_secs(4 * 60));
+        assert_eq!(REMOTE_DISCOVERY_BOUND, Duration::from_secs(5 * 60));
+    }
+
+    #[test]
+    fn a_quiet_day_without_the_work_signal_asks_a_few_hundred_times() {
+        let mut transport = FakeTransport::new(std::iter::empty());
+        let mut clock = VirtualClock::default();
+        let mut scheduler = PollScheduler::new(19);
+        simulate_window(&mut scheduler, &mut transport, &mut clock, Duration::from_secs(24 * 60 * 60), &[]);
+        // It used to be one pass every 13 to 15 seconds: about 6,000 a day.
+        assert!(transport.request_times.len() < 320, "passes: {}", transport.request_times.len());
+    }
+
+    #[test]
+    fn a_pass_that_keeps_failing_backs_off_to_minutes() {
+        let mut scheduler = PollScheduler::new(20);
+        for _ in 0..20 {
+            scheduler.record(PollResult::FailedRequest);
+        }
+        assert!(scheduler.next_delay() >= Duration::from_secs(4 * 60));
+        assert!(scheduler.next_delay_signalled(false) >= Duration::from_secs(4 * 60));
+        scheduler.record(PollResult::SuccessfulIdle);
+        assert_eq!(scheduler.failure_cycles(), 0);
+    }
+
+    #[test]
+    fn work_that_never_runs_out_slows_down() {
+        let mut scheduler = PollScheduler::new(21);
+        for _ in 0..ACTIVE_STREAK_SLOW {
+            scheduler.record(PollResult::WorkCompleted);
+        }
+        assert_eq!(scheduler.next_delay(), ACTIVE_POLL_INTERVAL);
+        for _ in 0..ACTIVE_STREAK_SLOWER {
+            scheduler.record(PollResult::WorkCompleted);
+        }
+        assert_eq!(scheduler.next_delay(), ACTIVE_SLOWER_INTERVAL);
+        scheduler.record(PollResult::SuccessfulIdle);
+        scheduler.record(PollResult::WorkCompleted);
+        assert_eq!(scheduler.next_delay(), ACTIVE_POLL_INTERVAL);
     }
 
     #[test]

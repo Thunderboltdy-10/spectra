@@ -1,0 +1,183 @@
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, query } from "./functions";
+import { resolveActorContext } from "./identityShared";
+
+/**
+ * The daily cost canary. Each morning it lists the computers and accounts that
+ * used ten times the median or more the day before, so a bug that makes one
+ * computer ask Spectra all day is one line in the operator's console (and one
+ * email, when email is set up) the first morning, not a bill at the month's end.
+ *
+ * Computers count their own calls and send the count with their health report
+ * (Spectra for desktop 0.2.5 and later); accounts are measured by model tokens.
+ */
+
+const OUTLIER_TIMES = 10;
+/** Below these, ten times the median is still nothing worth a look. */
+const BRIDGE_CALLS_FLOOR = 2_000;
+const MODEL_TOKENS_FLOOR = 2_000_000;
+const LISTED = 20;
+const KEEP_DAYS = 30;
+const DAY_MS = 24 * 60 * 60_000;
+
+function utcDay(at: number) {
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+/** Adds what a computer reported to its count for the day, in a row of its own. */
+export async function addBridgeCalls(
+  ctx: MutationCtx,
+  device: { _id: Id<"bridgeDevices">; accountId: Id<"accounts"> },
+  calls: number,
+  now: number,
+) {
+  if (!Number.isFinite(calls) || calls <= 0) return;
+  const day = utcDay(now);
+  const quantity = Math.min(Math.round(calls), 1_000_000);
+  const row = await ctx.db
+    .query("bridgeDailyCalls")
+    .withIndex("by_device_day", (q) => q.eq("deviceId", device._id).eq("day", day))
+    .unique();
+  if (row) await ctx.db.patch(row._id, { calls: row.calls + quantity });
+  else await ctx.db.insert("bridgeDailyCalls", { deviceId: device._id, accountId: device.accountId, day, calls: quantity });
+}
+
+function median(values: number[]) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+}
+
+export type CanaryLine = {
+  kind: "bridge_calls" | "model_tokens";
+  accountId: Id<"accounts">;
+  deviceId?: Id<"bridgeDevices">;
+  quantity: number;
+  median: number;
+};
+
+export function outliers<T extends { quantity: number }>(rows: T[], floor: number) {
+  const typical = median(rows.map((row) => row.quantity));
+  return {
+    median: typical,
+    rows: rows
+      .filter((row) => row.quantity >= floor && row.quantity >= typical * OUTLIER_TIMES)
+      .sort((left, right) => right.quantity - left.quantity)
+      .slice(0, LISTED),
+  };
+}
+
+export const run = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now();
+    const day = utcDay(now - DAY_MS);
+    const [calls, meters] = await Promise.all([
+      ctx.db.query("bridgeDailyCalls").withIndex("by_day", (q) => q.eq("day", day)).take(5_000),
+      ctx.db.query("usageMeters").withIndex("by_day", (q) => q.eq("day", day)).take(10_000),
+    ]);
+    const bridge = outliers(calls.map((row) => ({ ...row, quantity: row.calls })), BRIDGE_CALLS_FLOOR);
+    const tokens = new Map<Id<"accounts">, number>();
+    for (const meter of meters) {
+      if (!meter.accountId || (meter.category !== "model_input_tokens" && meter.category !== "model_output_tokens")) continue;
+      tokens.set(meter.accountId, (tokens.get(meter.accountId) ?? 0) + meter.quantity);
+    }
+    const model = outliers([...tokens].map(([accountId, quantity]) => ({ accountId, quantity })), MODEL_TOKENS_FLOOR);
+    const lines: CanaryLine[] = [
+      ...bridge.rows.map((row) => ({ kind: "bridge_calls" as const, accountId: row.accountId, deviceId: row.deviceId, quantity: row.quantity, median: bridge.median })),
+      ...model.rows.map((row) => ({ kind: "model_tokens" as const, accountId: row.accountId, quantity: row.quantity, median: model.median })),
+    ];
+    const existing = await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.eq("day", day)).unique();
+    const report = { day, lines, computers: calls.length, accounts: tokens.size, createdAt: now };
+    if (existing) await ctx.db.replace(existing._id, report);
+    else await ctx.db.insert("costCanaryReports", report);
+
+    // Old counts and reports go; a month is enough to see a trend.
+    const before = utcDay(now - KEEP_DAYS * DAY_MS);
+    for (const row of await ctx.db.query("bridgeDailyCalls").withIndex("by_day", (q) => q.lt("day", before)).take(500))
+      await ctx.db.delete(row._id);
+    for (const row of await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.lt("day", before)).take(50))
+      await ctx.db.delete(row._id);
+
+    if (lines.length) await ctx.scheduler.runAfter(0, internal.costCanary.email, { day });
+    return { day, lines: lines.length };
+  },
+});
+
+export const reportFor = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await resolveActorContext(ctx).catch(() => null);
+    if (!actor?.platformOperator) return null;
+    const report = await ctx.db.query("costCanaryReports").withIndex("by_day").order("desc").first();
+    if (!report) return { day: null, lines: [], computers: 0, accounts: 0 };
+    const lines = await Promise.all(
+      report.lines.map(async (line) => {
+        const [account, device] = await Promise.all([
+          ctx.db.get(line.accountId),
+          line.deviceId ? ctx.db.get(line.deviceId) : null,
+        ]);
+        return {
+          ...line,
+          account: account?.email ?? account?.name ?? "Unknown account",
+          device: device ? `${device.name} (${device.appVersion})` : null,
+        };
+      }),
+    );
+    return { day: report.day, lines, computers: report.computers, accounts: report.accounts };
+  },
+});
+
+/** The lines of a day's report, named, for the email. */
+export const linesForEmail = internalQuery({
+  args: { day: v.string() },
+  handler: async (ctx, args) => {
+    const report = await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.eq("day", args.day)).unique();
+    if (!report) return [];
+    return Promise.all(
+      report.lines.map(async (line) => {
+        const [account, device] = await Promise.all([ctx.db.get(line.accountId), line.deviceId ? ctx.db.get(line.deviceId) : null]);
+        const who = account?.email ?? account?.name ?? "Unknown account";
+        return { kind: line.kind, quantity: line.quantity, median: line.median, who: device ? `${who}, ${device.name} (${device.appVersion})` : who };
+      }),
+    );
+  },
+});
+
+function describe(line: { kind: CanaryLine["kind"]; quantity: number; median: number }) {
+  const what = line.kind === "bridge_calls" ? "calls from one computer" : "model tokens";
+  return `${line.quantity.toLocaleString("en")} ${what} (median ${Math.round(line.median).toLocaleString("en")})`;
+}
+
+export const email = internalAction({
+  args: { day: v.string() },
+  handler: async (ctx, args) => {
+    const apiKey = process.env.RESEND_API_KEY;
+    const from = process.env.INVITE_FROM_EMAIL;
+    const to = (process.env.SUPER_ADMIN_EMAILS ?? "").split(",").map((email) => email.trim()).find(Boolean);
+    if (!apiKey || !from || !to) return null;
+    const lines = await ctx.runQuery(internal.costCanary.linesForEmail, { day: args.day });
+    if (!lines.length) return null;
+    const items = lines.map((line) => `<li>${escape(line.who)}: ${escape(describe(line))}</li>`).join("");
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from,
+        to: [to],
+        subject: `Spectra cost canary: ${lines.length} to look at on ${args.day}`,
+        html: `<p>These used ten times the median or more on ${args.day}. Superadmin lists them too.</p><ul>${items}</ul>`,
+      }),
+    });
+    if (!response.ok) console.error("[cost canary] Resend error:", await response.text());
+    return null;
+  },
+});
+
+function escape(text: string) {
+  return text.replace(/[&<>"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]!);
+}

@@ -142,6 +142,16 @@ describe("devices model", () => {
     expect(model.thisComputer).toMatchObject({ label: "Out of date", updateRequired: true });
   });
 
+  it("says when Spectra holds a computer's syncing, and asks an old version to update", () => {
+    const held = (hold: "stopped" | "update") => ({ ...cloud, devices: cloud.devices.map((device) => ({ ...device, health: undefined, hold })) });
+    const waiting = devicesModel({ local: connected(status()), cloud: held("stopped"), now: NOW });
+    expect(waiting.thisComputer).toMatchObject({ tone: "paused", label: "Waiting" });
+    expect(waiting.others[0]).toMatchObject({ tone: "paused", label: "Waiting" });
+    const update = devicesModel({ local: connected(status()), cloud: held("update"), now: NOW });
+    expect(update.thisComputer).toMatchObject({ updateRequired: true });
+    expect(update.others[0]).toMatchObject({ label: "Out of date", updateRequired: true });
+  });
+
   it("forgets this computer once Spectra no longer knows it", () => {
     const removed = { ...cloud, devices: cloud.devices.filter((device) => device._id !== "device-here") };
     const model = devicesModel({ local: { reachability: "not-running", status: status({ paired: false }) }, cloud: removed, now: NOW });
@@ -156,7 +166,7 @@ describe("devices model", () => {
     expect(old).toMatchObject({ online: false, label: "Offline", detail: "Last seen 3 days ago." });
   });
 
-  it("counts a device online for five minutes after it reports", () => {
+  it("counts a device online for a while after it reports", () => {
     const edge = { ...cloud, devices: [{ ...cloud.devices[1], lastSeenAt: NOW - DEVICE_ONLINE_MS + 1 }] };
     expect(devicesModel({ local: connected(status()), cloud: edge, now: NOW }).others[0].online).toBe(true);
     edge.devices[0].lastSeenAt = NOW - DEVICE_ONLINE_MS;

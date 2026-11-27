@@ -215,7 +215,7 @@ describe("IsolatedErrorBoundary", () => {
       return <Breaks error={error} />;
     }
     render(<IsolatedErrorBoundary><Part /></IsolatedErrorBoundary>);
-    expect(screen.getByRole("status").textContent).toContain("You're offline.");
+    expect(screen.getByRole("status").textContent).toContain("You’re offline.");
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     error = undefined;
     online.mockReturnValue(true);
@@ -229,7 +229,7 @@ describe("IsolatedErrorBoundary", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     render(<IsolatedErrorBoundary><Breaks error={new Error(SPECTRA_REQUEST_UNREACHABLE)} /></IsolatedErrorBoundary>);
-    expect(screen.getByRole("status").textContent).toContain("You're offline.");
+    expect(screen.getByRole("status").textContent).toContain("You’re offline.");
   });
 
   it("hands the caller whether it was offline, so each surface can say its own line", () => {

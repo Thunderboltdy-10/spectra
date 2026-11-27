@@ -431,6 +431,40 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_scope", ["scope"]),
 
+  /** Calls each computer made to Spectra in a day, from its health reports (convex/costCanary.ts). */
+  bridgeDailyCalls: defineTable({
+    deviceId: v.id("bridgeDevices"),
+    accountId: v.id("accounts"),
+    day: v.string(),
+    calls: v.number(),
+  })
+    .index("by_device_day", ["deviceId", "day"])
+    .index("by_day", ["day"]),
+
+  /** What the daily cost canary found: who used ten times the median or more. */
+  costCanaryReports: defineTable({
+    day: v.string(),
+    lines: v.array(v.object({
+      kind: v.union(v.literal("bridge_calls"), v.literal("model_tokens")),
+      accountId: v.id("accounts"),
+      deviceId: v.optional(v.id("bridgeDevices")),
+      quantity: v.number(),
+      median: v.number(),
+    })),
+    computers: v.number(),
+    accounts: v.number(),
+    createdAt: v.number(),
+  }).index("by_day", ["day"]),
+
+  /** Which Spectra for desktop versions may sync (convex/bridgeGate.ts). One row. */
+  bridgeReleasePolicy: defineTable({
+    key: v.literal("bridge"),
+    minimumVersion: v.optional(v.string()),
+    blockedVersions: v.array(v.string()),
+    updatedByAccountId: v.id("accounts"),
+    updatedAt: v.number(),
+  }).index("by_key", ["key"]),
+
   schoolLifecycleJobs: defineTable({
     schoolId: v.id("schools"),
     type: v.union(

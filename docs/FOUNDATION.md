@@ -722,12 +722,35 @@ Ordered by what unblocks hundreds of students, with the three committed features
 
 | Phase | What | Why here |
 | --- | --- | --- |
-| **0. Stop the bleeding** (now, beside the feedback run) | Idle Bridge passes don't write; presence apart from `bridgeDevices`; platform stop reaches every Bridge path; daily cost canary; server minimum Bridge version; ghosts after 300 ms, lines on the light tier, no body-wide observer; shell before identity | Cheap, and every later phase is measured against a sane baseline |
+| **0. Stop the bleeding** (done 2026-11-27, except the last two) | Idle Bridge passes don't write; presence apart from `bridgeDevices`; platform stop reaches every Bridge path; daily cost canary; server minimum Bridge version; ghosts after 300 ms, lines on the light tier, no body-wide observer; shell before identity | Cheap, and every later phase is measured against a sane baseline |
 | **1. Passport** | Quick and project passports, review and receipt, profile into the prompt, reverse passport; setup reshaped around it; Home "Get Spectra ready" card | Pablo's priority for getting users; independent of everything else |
 | **2. Data lifecycle** | Run compaction, version thinning, telemetry roll-ups, due-row sweeps, read budgets in tests, bandwidth metering per account, retire the claim store, bytes to R2, one socket per tab in the gateway | Must be done before hundreds of students, and takes a few weeks of careful migration |
 | **3. Notion** | Phases 1 and 2 (import, read, write back, merge), on neutral `cloudBindings` with the merge engine extracted from the docx route | Builds on the generalised plumbing; the second big acquisition feature |
 | **4. One place** | Places and right-click sync actions in the Library; page intros, "?" help and the help registry; the relay for browsers; release rings, staging, signed installers | Needed for many students who won't read docs and use many browsers |
 | **5. Further** | OneDrive through Graph; Notion toggle and columns nodes, comments and databases; full-archive passport; Spectra as a connector; AI-use record; Outlook | Each is its own project once the foundation holds |
+
+Phase 0 as built:
+
+- **Bridge asks less.** Without the work signal, a quiet computer backs off to one pass every five minutes (a few
+  hundred a day, not thousands); a pass that keeps failing backs off the same way; work that never runs out slows to
+  one pass a second after 50 passes and one every three seconds after 500 (`bridge-app/src/polling.rs`). The signal
+  wakes it at once when something changes.
+- **Presence is throttled, not moved.** Sync calls move `lastSeenAt` at most every five minutes (`touchDevice`,
+  `convex/bridgeGate.ts`), so a busy computer no longer re-runs its own work signal and every Devices page on each call.
+  A table of its own stays for phase 2 if the canary shows it is still worth it.
+- **One hold for every Bridge path.** `bridgeHold` answers "stopped" while the platform's background stop is on and
+  "update" for a version below the minimum or blocked. The work signal carries it; `claim`, `claimWrite`,
+  `claimExports` and `claimPendingPayloadUpload` hand out nothing while held; uploads and change reports are refused only
+  for "update", so an older Bridge that can't read `hold` still takes no work while stopped and loses nothing it saw. A Bridge from 0.2.5 reads `hold` and skips its passes until it lifts.
+  Superadmin sets the minimum and blocked versions next to the stop.
+- **The canary.** Each Bridge from 0.2.5 counts its calls and sends them with its health report; every morning at
+  05:15 UTC `costCanary.run` lists computers and accounts at ten times the median or more (above a floor), keeps
+  30 days, shows them in Superadmin under "Unusual use" and emails the first `SUPER_ADMIN_EMAILS` address through
+  Resend when `RESEND_API_KEY` and `INVITE_FROM_EMAIL` are set.
+- **The browser asks less too.** A hidden tab with no run checks every 15 minutes, not every minute, and catches up
+  when it returns; the conversation's recovery refresh runs only for queued or running runs and slows after five
+  minutes; OneNote's "ask again" runs only while visible and slows after ten asks.
+- Ghosts after 300 ms and shell before identity are speed, not cost, and move to the efficiency phase.
 
 Phases 1 and 2 touch different code (onboarding, memory and AI context versus Convex retention and storage) and can run
 in parallel sessions. Phase 0 is small enough to sit beside the feedback run, in files that run isn't touching.
@@ -739,8 +762,6 @@ Small drift found while researching, for the next feedback run:
 - `docs/ai/HARNESS.md` says the environment carries subjects and preferred language (production fills neither), that
   run undo doesn't reach memory notes (it does, `spectraRunUndo.ts:200`), and that memory uses embeddings (run memory
   doesn't; only the unused claim store does).
-- `convex/bridge.ts:162-166` and a comment near `main.rs:1068` say health is reported once a minute; the code says
-  15 minutes.
 - `docs/design/LIFE.md` documents `useLifeSurface` and `useWritingFront`, which nothing exports, and a 300 ms ghost
   threshold that isn't in code.
 - `docs/devices/PLAN.md` describes a `/v1/events` SSE endpoint that doesn't exist.

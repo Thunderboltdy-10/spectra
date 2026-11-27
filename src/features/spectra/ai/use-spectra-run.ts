@@ -944,14 +944,17 @@ export function useSpectraRun({
           timer = window.setTimeout(() => void poll(), 0);
         } else if (!disposed)
           // Active runs use the cursor stream aggressively; the tab index above
-          // is deliberately slower. Hidden tabs keep a slow heartbeat.
+          // is deliberately slower. A hidden tab keeps a slow heartbeat for a
+          // run it shows and almost none otherwise: coming back looks at once.
           timer = window.setTimeout(
             poll,
             document.visibilityState === "visible"
               ? observedActive
                 ? 4_000
                 : 180_000
-              : 60_000,
+              : observedActive
+                ? 60_000
+                : 15 * 60_000,
           );
       }
     };
@@ -969,6 +972,17 @@ export function useSpectraRun({
       "threads.changed",
       requestDurablePoll,
     );
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") {
+        hiddenAt = Date.now();
+        return;
+      }
+      // Back after a while: what happened meanwhile shows now, not at the next slow beat.
+      if (hiddenAt && Date.now() - hiddenAt > 30_000) requestDurablePoll();
+      hiddenAt = 0;
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     const removeLocalStreams = subscribeLocalRunStreams((runId, closed) => {
       if (!localStreamPositions.current.has(runId)) return;
       const tab = tabSnapshot.find((candidate) => candidate.runId === runId);
@@ -983,6 +997,7 @@ export function useSpectraRun({
       disposed = true;
       if (timer) window.clearTimeout(timer);
       removeThreadsChanged();
+      document.removeEventListener("visibilitychange", onVisibility);
       removeLocalStreams();
     };
   }, [
@@ -2127,7 +2142,8 @@ export function useSpectraRun({
         if (stopped) return;
         if (detail && !isActiveRunStatus(detail.run.status) && !activeRunIds.current.has(watchedRunId)) return settle();
       }
-      if (!stopped) timer = window.setTimeout(() => void check(), 5_000);
+      // A run that never settles (a lost server) is asked about less and less often.
+      if (!stopped) timer = window.setTimeout(() => void check(), checks < 60 ? 5_000 : 30_000);
     };
     timer = window.setTimeout(() => void check(), 5_000);
     return () => {

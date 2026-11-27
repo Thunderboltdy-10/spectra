@@ -161,10 +161,19 @@ export function ResourceSurface({
   // busy). Ask again while the page waits, at the pace the server accepts.
   useEffect(() => {
     if (!ONENOTE_LENS.has(format) || !awaitingExport || payloadPresent) return;
-    const timer = window.setInterval(() => {
-      void openInSpectra().catch(() => undefined);
-    }, 30_000);
-    return () => window.clearInterval(timer);
+    // Only while someone looks, and less often as it waits: a computer that is
+    // off isn't asked every half minute all day.
+    let asks = 0;
+    let timer: number | undefined;
+    const ask = () => {
+      if (document.visibilityState === "visible") {
+        asks += 1;
+        void openInSpectra().catch(() => undefined);
+      }
+      timer = window.setTimeout(ask, asks < 10 ? 30_000 : 5 * 60_000);
+    };
+    timer = window.setTimeout(ask, 30_000);
+    return () => window.clearTimeout(timer);
   }, [format, awaitingExport, payloadPresent, openInSpectra]);
   async function downloadCopy() {
     setFileAction("download");

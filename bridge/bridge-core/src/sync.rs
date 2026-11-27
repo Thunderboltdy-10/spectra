@@ -27,7 +27,7 @@ pub async fn cloud_reachable(deployment_url: &str) -> bool {
 pub async fn watch_work_signal(
     deployment_url: &str,
     credential: &str,
-    mut on_signal: impl FnMut(bool, bool, bool, Option<u64>),
+    mut on_signal: impl FnMut(bool, bool, bool, Option<u64>, Hold),
     mut on_works: impl FnMut(crate::work_keeper::WorksSignal),
 ) -> anyhow::Result<()> {
     use futures_util::StreamExt;
@@ -48,6 +48,12 @@ pub async fn watch_work_signal(
         let busy = matches!(field("busy"), convex::Value::Boolean(true));
         let has_work = ["write", "fs", "transition", "export"].iter().any(|name| field(name) != convex::Value::Null);
         let exports = field("export") != convex::Value::Null;
+        let hold = match field("hold") {
+            convex::Value::String(reason) if reason == "update" => Hold::Update,
+            convex::Value::String(_) => Hold::Stopped,
+            // A server from before this never holds.
+            _ => Hold::None,
+        };
         let changed = has_work && last.as_ref() != Some(&value);
         // A server from before this says nothing, and retries wait their usual turn.
         let retry_at = match field("retryAt") {
@@ -63,9 +69,19 @@ pub async fn watch_work_signal(
             },
         });
         last = Some(value);
-        on_signal(busy, changed, exports, retry_at);
+        on_signal(busy, changed, exports, retry_at, hold);
     }
     Ok(())
+}
+
+/// Spectra asks this computer to hold its syncing: everything stopped for a
+/// moment by the Spectra team, or this version is too old or known bad.
+/// Changes found here wait in the journal either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    None,
+    Stopped,
+    Update,
 }
 
 fn move_signal(value: &convex::Value) -> Option<crate::work_keeper::MoveSignal> {
@@ -279,6 +295,7 @@ pub(crate) async fn cloud_request_within<T: for<'de> Deserialize<'de>>(
     args: serde_json::Value,
     timeout: Duration,
 ) -> anyhow::Result<T> {
+    CLOUD_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let response = cloud_client()?
         .post(format!(
             "{}/api/{kind}",
@@ -1175,17 +1192,31 @@ pub struct ProviderAvailability {
     pub reason: Option<String>,
 }
 
+/// Calls this process made to Spectra's cloud, not yet counted in a health report.
+static CLOUD_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Sends the report with how many calls this computer made since the last
+/// one, so Spectra can see a computer that asks far more than it should.
 pub async fn report_health(
     deployment_url: &str,
     credential: &str,
     report: &DeviceHealthReport,
 ) -> anyhow::Result<String> {
-    mutation(
-        deployment_url,
-        "bridge:reportHealth",
-        health_args(credential, report),
-    )
-    .await
+    use std::sync::atomic::Ordering;
+    let calls = CLOUD_CALLS.swap(0, Ordering::Relaxed);
+    let mut args = health_args(credential, report);
+    args["calls"] = calls.into();
+    let sent = match mutation(deployment_url, "bridge:reportHealth", args).await {
+        // A Spectra from before this refuses the count: report without it.
+        Err(error) if error.to_string().contains("calls") => {
+            mutation(deployment_url, "bridge:reportHealth", health_args(credential, report)).await
+        }
+        other => other,
+    };
+    if sent.is_err() {
+        CLOUD_CALLS.fetch_add(calls, Ordering::Relaxed);
+    }
+    sent
 }
 
 /// This computer is leaving: Spectra forgets it, as if it were removed on the

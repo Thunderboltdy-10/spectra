@@ -48,6 +48,7 @@ import { storageHasOtherBinding } from "./durableStorageBindings";
 import { normalizeSha256 } from "../shared/intake-integrity";
 import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
 import { platformStopped } from "./platformControls";
+import { assertBridgeMaySend, bridgeHold, touchDevice } from "./bridgeGate";
 import { deleteReplica, patchReplica, readProjectionBase } from "./replicaProjectionBase";
 import { carriesNativePayload, isOneNoteFormat, isSyncableNativeFormat } from "../shared/native-formats";
 import { filenameFromRelativePath } from "../shared/native-filename";
@@ -112,6 +113,10 @@ export const workSignal = query({
     const credentialHash = await digest(z.string().min(32).max(256).parse(args.credential));
     const device = await ctx.db.query("bridgeDevices").withIndex("by_credential_hash", (q) => q.eq("credentialHash", credentialHash)).unique();
     if (!device || device.state !== "active") throw new Error("BRIDGE_CREDENTIAL_INVALID");
+    const hold = await bridgeHold(ctx, device);
+    // Held: nothing wakes it. A Bridge that knows `hold` stops sending too and
+    // keeps its changes; an older one finds nothing to claim.
+    if (hold) return { busy: false, write: null, fs: null, transition: null, export: null, retryAt: null, move: null, awaiting: null, hold };
     const [write, dueWrite, fs, transition, exportRequest, works] = await Promise.all([
       // The newest, so one more save behind a file Office holds still wakes it.
       ctx.db.query("bridgeWriteRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).order("desc").first(),
@@ -132,6 +137,7 @@ export const workSignal = query({
       retryAt: dueWrite?.retryAt ?? null,
       // Works to take in or send up: works the Bridge moves with no page open.
       ...works,
+      hold: null,
     };
   },
 });
@@ -847,6 +853,7 @@ export const reportMissingResources = mutation({
   },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
+    await assertBridgeMaySend(ctx, device);
     const mount = await ctx.db.get(args.mountId);
     if (!mount || mount.deviceId !== device._id || mount.accountId !== actor.accountId) throw new Error("MOUNT_NOT_ACTIVE");
     if (args.localResourceIds.length > 100) throw new Error("DISCOVERY_PAGE_SIZE_INVALID");
@@ -1453,6 +1460,7 @@ export const claimExports = mutation({
   args: { credential: v.string() },
   handler: async (ctx, args) => {
     const { device } = await requireDevice(ctx, args.credential);
+    if (await bridgeHold(ctx, device)) return { exports: [] };
     const waiting = await ctx.db.query("workReplicas")
       .withIndex("by_device_export", (q) => q.eq("deviceId", device._id).gt("exportRequestedAt", 0))
       .take(10);
@@ -1491,6 +1499,7 @@ export const discoverResourcesPage = mutation({
     ]);
     if (!mount || mount.deviceId !== device._id || mount.accountId !== actor.accountId || !mount.rootOrgNodeId || mount.state !== "active")
       throw new Error("MOUNT_NOT_ACTIVE");
+    await assertBridgeMaySend(ctx, device);
     if (!args.resources.length || args.resources.length > 100)
       throw new Error("DISCOVERY_PAGE_SIZE_INVALID");
     // An older Bridge rescans the same unchanged folder over and over; the
@@ -1684,6 +1693,7 @@ export const beginPayloadUpload = mutation({
   },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
+    await assertBridgeMaySend(ctx, device);
     const input = z.object({
       hash: z.string().regex(/^[a-f0-9]{64}$/),
       bytes: z.number().int().min(0).max(100 * 1024 * 1024),
@@ -1776,6 +1786,7 @@ export const commitPayloadUpload = mutation({
   },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
+    await assertBridgeMaySend(ctx, device);
     const input = z.object({
       hash: z.string().regex(/^[a-f0-9]{64}$/),
       bytes: z.number().int().min(0).max(100 * 1024 * 1024),
@@ -1798,7 +1809,7 @@ export const commitPayloadUpload = mutation({
       replica.revision === input.hash && replica.contentHash === input.hash;
     if (oneNote && replica.nativeObservationId && repeatsCurrentPayload) {
       const observation = await ctx.db.get(replica.nativeObservationId);
-      await ctx.db.patch(device._id, { lastSeenAt: now });
+      await touchDevice(ctx, device, now);
       return {
         payloadRef: uploadedPayloadRef,
         externalChange: !observation?.readbackOf && observation?.revisionBefore !== input.hash,
@@ -1830,7 +1841,7 @@ export const commitPayloadUpload = mutation({
       now,
     });
     if (exactReplay) {
-      await ctx.db.patch(device._id, { lastSeenAt: now });
+      await touchDevice(ctx, device, now);
       const replayResult = {
         payloadRef: uploadedPayloadRef,
         externalChange: existingExternal?.revisionBefore !== input.hash,
@@ -1912,7 +1923,7 @@ export const commitPayloadUpload = mutation({
         if (pendingOperation) await ctx.db.patch(pendingOperation._id, { state: "conflicted", errorCode: "external-save-during-write", updatedAt: now });
       }
       await ctx.db.patch(cloud._id, { state: "diverged", updatedAt: now });
-      await ctx.db.patch(device._id, { lastSeenAt: now });
+      await touchDevice(ctx, device, now);
       await enqueueNativeOutbox(ctx, replica.workId, "reconcile");
       return { payloadRef: uploadedPayloadRef, externalChange: true, conflicted: true };
     }
@@ -2059,7 +2070,7 @@ export const commitPayloadUpload = mutation({
       });
       if (oneNote) await ctx.db.patch(replica._id, { nativeObservationId: observation });
     }
-    await ctx.db.patch(device._id, { lastSeenAt: now });
+    await touchDevice(ctx, device, now);
     return { payloadRef: uploadedPayloadRef, externalChange };
   },
 });
@@ -2081,6 +2092,7 @@ export const claimPendingPayloadUpload = mutation({
   args: { credential: v.string() },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
+    if (await bridgeHold(ctx, device)) return { request: null, hasMore: false };
     let cursor: z.infer<typeof payloadUploadCursorSchema> = {
       accountId: String(actor.accountId), transitionCursor: null, transitionIds: [],
     };
@@ -2164,7 +2176,7 @@ export const claimPendingPayloadUpload = mutation({
           metadata?.size === payload.bytes && normalizeSha256(metadata.sha256) === payload.hash) continue;
       const mount = await ctx.db.get(replica.mountId);
       if (!mount || mount.accountId !== actor.accountId || mount.deviceId !== device._id || mount.state !== "active") continue;
-      await ctx.db.patch(device._id, { lastSeenAt: Date.now() });
+      await touchDevice(ctx, device);
       return {
         hasMore: await saveCursor(),
         request: {
@@ -2184,6 +2196,7 @@ export const claimWrite = mutation({
   args: { credential: v.string() },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
+    if (await bridgeHold(ctx, device)) return { request: null };
     const now = Date.now();
     const readyPending = await ctx.db.query("bridgeWriteRequests")
       .withIndex("by_device_state_retry", (q) =>
@@ -2933,6 +2946,7 @@ export const reportChanges = mutation({
   },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
+    await assertBridgeMaySend(ctx, device);
     const mount = await ctx.db.get(args.mountId);
     if (!mount || mount.deviceId !== device._id || mount.accountId !== actor.accountId || !mount.rootOrgNodeId || mount.state !== "active")
       throw new Error("MOUNT_NOT_ACTIVE");
@@ -3147,7 +3161,7 @@ export const reportChanges = mutation({
         needsPayload: registration.needsPayload,
       });
     }
-    await ctx.db.patch(device._id, { lastSeenAt: Date.now() });
+    await touchDevice(ctx, device);
     return { results };
   },
 });

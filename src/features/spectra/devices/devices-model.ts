@@ -40,6 +40,8 @@ export type CloudDevice = {
   lastSeenAt: number;
   state: string;
   health?: CloudDeviceHealth;
+  /** Spectra holds its syncing: everything stopped for a moment, or this version must update. */
+  hold?: "stopped" | "update" | null;
 };
 
 export type CloudMount = {
@@ -228,6 +230,9 @@ function remoteFolder(mount: CloudMount, actionable: boolean, offlineLabel: stri
   };
 }
 
+/** The platform's background stop is on: Spectra for desktop holds its syncing. */
+const HELD_DETAIL = "Spectra has paused syncing for a moment. Changes on the computer wait there and go when it resumes.";
+
 function isOutOfDate(protocolVersion: string | undefined) {
   return Boolean(protocolVersion) && protocolMajor(protocolVersion!) !== protocolMajor(BRIDGE_PROTOCOL_VERSION);
 }
@@ -235,7 +240,7 @@ function isOutOfDate(protocolVersion: string | undefined) {
 function thisComputerView(local: LocalBridge, cloud: CloudDevice | undefined, mounts: CloudMount[], now: number): DeviceView {
   const status = local.status;
   const live = local.reachability === "connected" && Boolean(status?.paired);
-  const updateRequired = local.reachability === "update-required";
+  const updateRequired = local.reachability === "update-required" || cloud?.hold === "update";
   const liveMounts = live ? (status?.mounts ?? []) : [];
   const liveIds = new Set(liveMounts.map((mount) => mount.id));
   const allPaused = Boolean(live && status?.paused);
@@ -288,6 +293,7 @@ function thisComputerView(local: LocalBridge, cloud: CloudDevice | undefined, mo
     return { ...common, tone: "offline", label: "Not connected", detail };
   }
   if (allPaused) return { ...common, tone: "paused", label: "Paused", detail: "Syncing is paused on this computer." };
+  if (cloud?.hold === "stopped") return { ...common, tone: "paused", label: "Waiting", detail: HELD_DETAIL };
   if (problemFolder)
     return { ...common, tone: "attention", label: "Needs attention", detail: problemFolder.detail ?? "A folder needs attention.", problem: problemFolder.detail };
   if (folders.some((folder) => folder.tone === "busy"))
@@ -305,7 +311,7 @@ function otherDeviceView(device: CloudDevice, mounts: CloudMount[], now: number)
   const health = device.health;
   const seen = `Last seen ${timeAgo(device.lastSeenAt, now)}.`;
   const problem = online ? problemSentence(health?.problem, health?.problemFolder) : undefined;
-  const updateRequired = isOutOfDate(device.protocolVersion);
+  const updateRequired = isOutOfDate(device.protocolVersion) || device.hold === "update";
   const base = {
     id: device._id,
     name: device.name,
@@ -325,6 +331,7 @@ function otherDeviceView(device: CloudDevice, mounts: CloudMount[], now: number)
   if (!online) return { ...base, tone: "offline", label: "Offline", detail: seen };
   if (updateRequired) return { ...base, tone: "attention", label: "Out of date", detail: "Update Spectra for desktop on that computer." };
   if (health?.paused) return { ...base, tone: "paused", label: "Paused", detail: "Syncing is paused on that computer." };
+  if (device.hold === "stopped") return { ...base, tone: "paused", label: "Waiting", detail: HELD_DETAIL };
   if (problem) return { ...base, tone: "attention", label: "Needs attention", detail: problem, problem };
   return { ...base, tone: "ok", label: "Connected", detail: seen };
 }

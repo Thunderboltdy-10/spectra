@@ -2947,22 +2947,24 @@ export function ThreadConversation({
     };
   }, [refresh, threadId]);
   useEffect(() => {
+    // A run waiting for the person's answer moves only when they answer, and
+    // that answer refreshes the thread itself.
     const active = Boolean(detail?.activeExecution) || detail?.traces.some(
-      (trace) =>
-        trace.run.status === "queued" ||
-        trace.run.status === "running" ||
-        trace.run.status === "awaiting_confirmation" ||
-        trace.run.status === "awaiting_resolution",
+      (trace) => trace.run.status === "queued" || trace.run.status === "running",
     );
     if (!active) return;
     // Durable run events are cursor-polled by useSpectraRun. Keep this full
     // thread projection as a slow recovery refresh rather than re-reading all
-    // messages and events every two seconds.
-    const timer = window.setInterval(
-      () => void refresh().catch(() => undefined),
-      10_000,
-    );
-    return () => window.clearInterval(timer);
+    // messages and events every two seconds: only while the page is seen, and
+    // less often once a run has gone on for minutes.
+    const started = Date.now();
+    let timer: number | undefined;
+    const tick = () => {
+      if (document.visibilityState === "visible") void refresh().catch(() => undefined);
+      timer = window.setTimeout(tick, Date.now() - started < 5 * 60_000 ? 10_000 : 60_000);
+    };
+    timer = window.setTimeout(tick, 10_000);
+    return () => window.clearTimeout(timer);
   }, [detail?.activeExecution, detail?.traces, refresh]);
   const runEngine = useSpectraRun({
     surface: "chat",

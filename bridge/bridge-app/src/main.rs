@@ -1044,7 +1044,7 @@ fn health_report(grants: &GrantRegistry, journal: &Journal, paused: bool) -> Dev
     }
 }
 
-/// Sends a report when the state changes, and once a minute otherwise so the
+/// Sends a report when the state changes, and every 15 minutes otherwise so the
 /// page knows when this computer was last seen.
 #[derive(Default)]
 struct HealthReporter {
@@ -6451,6 +6451,11 @@ async fn run_sync_iteration(
         // Changes found on disk wait in the journal until syncing resumes.
         return PollResult::SuccessfulIdle;
     }
+    if spectra_hold() != spectra_bridge_core::sync::Hold::None {
+        // Spectra asked this computer to hold: nothing is claimed or sent,
+        // and what changes here waits in the journal until the hold lifts.
+        return PollResult::SuccessfulIdle;
+    }
 
     if let Err(error) = run_replica_migration(journal, deployment, &credential).await {
         let _ = journal.set_config("replica_migration_error", &error);
@@ -6692,6 +6697,32 @@ async fn agent_hub_ticket_for(
     spectra_bridge_core::sync::agent_hub_ticket(&deployment, &credential).await
 }
 
+static SPECTRA_HOLD: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// What Spectra last said about holding this computer's syncing; returns the one before.
+fn set_spectra_hold(hold: spectra_bridge_core::sync::Hold) -> spectra_bridge_core::sync::Hold {
+    use spectra_bridge_core::sync::Hold;
+    let code = match hold {
+        Hold::None => 0,
+        Hold::Stopped => 1,
+        Hold::Update => 2,
+    };
+    hold_from(SPECTRA_HOLD.swap(code, std::sync::atomic::Ordering::Relaxed))
+}
+
+fn spectra_hold() -> spectra_bridge_core::sync::Hold {
+    hold_from(SPECTRA_HOLD.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn hold_from(code: u8) -> spectra_bridge_core::sync::Hold {
+    use spectra_bridge_core::sync::Hold;
+    match code {
+        1 => Hold::Stopped,
+        2 => Hold::Update,
+        _ => Hold::None,
+    }
+}
+
 #[derive(Default)]
 struct WorkSignal {
     live: std::sync::atomic::AtomicBool,
@@ -6733,11 +6764,20 @@ async fn run_work_signal(
             let watched = spectra_bridge_core::sync::watch_work_signal(
                 &deployment,
                 &credential,
-                |busy, changed, exports, retry_at| {
+                |busy, changed, exports, retry_at, hold| {
                     signal.retry_at.store(retry_at.unwrap_or(0), Ordering::Relaxed);
-                    signal.live.store(true, Ordering::Relaxed);
+                    let was_live = signal.live.swap(true, Ordering::Relaxed);
                     signal.busy.store(busy, Ordering::Relaxed);
-                    if changed {
+                    let held_before = set_spectra_hold(hold);
+                    if hold == spectra_bridge_core::sync::Hold::Update
+                        && held_before != spectra_bridge_core::sync::Hold::Update
+                    {
+                        nudge_update_check();
+                    }
+                    // Heard again after a gap: the worker may be in a long
+                    // wait meant for a computer with no signal, so it looks now.
+                    // A hold lifted sends what waited.
+                    if changed || !was_live || held_before != hold {
                         wake.wake();
                     }
                     if exports && let Some(one) = onenote_sync::here() {

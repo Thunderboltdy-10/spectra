@@ -82,7 +82,7 @@ describe("the status control's states", () => {
     expect(offline.state).toBe("offline");
     expect(offline.glyph).toBe("offline");
     expect(offline.words).toBe("Offline");
-    expect(offline.sentence).toMatch(/queued until this device reconnects/);
+    expect(offline.sentence).toMatch(/wait until you're back online/);
   });
 
   it("names the desktop file while it updates", () => {
@@ -214,7 +214,7 @@ describe("a file deleted outside Spectra", () => {
   it("says the file is gone, keeps the artifact, and offers one way to put it back", () => {
     const presentation = presentSync({ replicas: [{ kind: "cloud", state: "current", lastVerifiedAt: NOW }, GONE], openConflictCount: 0, replicaPendingCount: 0, online: true });
     expect(presentation).toMatchObject({ key: "file-gone", label: "File deleted", action: { label: "Put it back", kind: "put-back" } });
-    expect(presentation.detail).toBe("The file was deleted or moved out of its folder on this computer. This artifact is still here in Spectra.");
+    expect(presentation.detail).toBe("This file was deleted or moved on your computer. Spectra still has its copy here.");
     const gone = status({ replicas: [{ kind: "cloud", state: "current", lastVerifiedAt: NOW }, GONE] }, { can: { ...ALL_ACTIONS, "put-back": true } });
     expect(gone.words).toBe("File deleted");
     expect(gone.actions[0]).toEqual({ kind: "put-back", label: "Put it back" });

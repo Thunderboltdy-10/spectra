@@ -410,8 +410,14 @@ const COMPUTER_OPTIONS = [
 function StorageStep({ onDone, onBack }: { onDone: () => void; onBack?: () => void }) {
   const choose = useMutation(api.deviceWorks.choose);
   const { storeId } = useDeviceState();
-  const [computers, setComputers] = useState<Computers>("one");
-  const [pick, setPick] = useState<WorkStorage>("device_only");
+  // Setup seen again (a reinstall, another computer) starts from what was
+  // chosen, so Continue never quietly turns the backups off.
+  const settings = useQuery(api.deviceWorks.settings, storeId ? { storeId } : {});
+  const stored = (settings?.storage ?? null) as WorkStorage | null;
+  const [computers, setComputers] = useState<Computers | null>(null);
+  const [picked, setPick] = useState<WorkStorage | null>(null);
+  const shownComputers: Computers = computers ?? (settings?.severalDevices || stored === "device_backup" ? "several" : "one");
+  const pick: WorkStorage = picked ?? stored ?? (shownComputers === "one" ? "device_only" : "device_backup");
   const [saving, setSaving] = useState(false);
   return (
     <StepFrame
@@ -421,8 +427,10 @@ function StorageStep({ onDone, onBack }: { onDone: () => void; onBack?: () => vo
         <Actions onBack={onBack}>
           <Button
             variant="primary"
-            disabled={saving}
+            disabled={saving || settings === undefined}
             onClick={() => {
+              // Kept as it was: nothing to save, nothing to move.
+              if (pick === stored) return onDone();
               setSaving(true);
               // What is on the other side follows quietly while Setup goes on.
               void choose({ storage: pick, ...(storeId ? { storeId } : {}) })
@@ -440,16 +448,16 @@ function StorageStep({ onDone, onBack }: { onDone: () => void; onBack?: () => vo
         <Segmented
           size="compact"
           label="How many computers will you use Spectra on?"
-          value={computers}
+          value={shownComputers}
           options={COMPUTER_OPTIONS}
           onChange={(next) => {
             setComputers(next);
             // Follows the answer until something else is picked by hand.
-            setPick((current) => (current === "cloud" ? current : next === "one" ? "device_only" : "device_backup"));
+            setPick(pick === "cloud" ? pick : next === "one" ? "device_only" : "device_backup");
           }}
         />
       </div>
-      <WorkHomeChoice compact value={pick} onValue={setPick} computers={computers} />
+      <WorkHomeChoice compact value={pick} onValue={setPick} computers={shownComputers} />
     </StepFrame>
   );
 }

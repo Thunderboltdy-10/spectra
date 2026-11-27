@@ -288,42 +288,42 @@ export function bridgeReachabilityCopy(kind: BridgeReachability): {
     return {
       label: "Offline",
       detail:
-        "This browser is offline. Spectra cannot check for Spectra for desktop until you reconnect.",
+        "You're offline. Spectra looks for the desktop app again once you're back.",
     };
   }
   if (kind === "not-set-up") {
     return {
       label: "Not connected",
       detail:
-        "Connect this computer to use files that live on this computer. Spectra looks for Spectra for desktop only on devices you have connected.",
+        "Connect this computer to work with the files on it.",
     };
   }
   if (kind === "not-running") {
     return {
       label: "Not running",
       detail:
-        "Spectra for desktop isn't running on this computer. Open it from the Start menu (or Applications on a Mac); if it's already open, quit it from its icon (near the clock, or in a Mac's menu bar) and open it again.",
+        "Spectra for desktop isn't running. Open it from the Start menu (Applications on a Mac). Already open? Quit it from its icon near the clock and open it again.",
     };
   }
   if (kind === "port-taken") {
     return {
-      label: "Not recognised",
+      label: "Blocked",
       detail:
-        "Something else on this computer answered in place of Spectra for desktop. Quit Spectra from its icon (near the clock, or in a Mac's menu bar) and open it again; if this stays, another app may be using its connection.",
+        "Another app is using Spectra for desktop's connection. Quit Spectra from its icon near the clock and open it again.",
     };
   }
   if (kind === "update-required") {
     return {
-      label: "Update required",
+      label: "Needs an update",
       detail:
-        "This version of Spectra for desktop is too old for this Spectra. Press Update below, or download it again and open the file.",
+        "This Spectra for desktop is too old to connect. Update it, or download it again and open the file.",
     };
   }
   if (kind === "running") {
     return {
       label: "Not connected",
       detail:
-        "Spectra for desktop is running on this computer. Connect this device to use files that live here.",
+        "Spectra for desktop is open. Connect this browser to it to use the files on this computer.",
     };
   }
   return {
@@ -335,18 +335,18 @@ export function bridgeReachabilityCopy(kind: BridgeReachability): {
 
 export function rememberedFolderDetail(kind: BridgeReachability): string {
   if (kind === "offline") {
-    return "This folder is remembered. Spectra cannot check it while this browser is offline.";
+    return "Spectra remembers this folder. It checks it again once you're back online.";
   }
   if (kind === "running") {
-    return "This folder is remembered. Connect this device to use it.";
+    return "Spectra remembers this folder. Connect this browser to use it.";
   }
   if (kind === "not-set-up") {
-    return "This folder is remembered. Connect this computer to use it.";
+    return "Spectra remembers this folder. Connect this computer to use it.";
   }
   if (kind === "port-taken") {
-    return "This folder is remembered. Bridge cannot use it until the connection is free.";
+    return "Spectra remembers this folder. It waits until Spectra for desktop can connect.";
   }
-  return "This folder is remembered. The background file connection must be running to use it.";
+  return "Spectra remembers this folder. Open Spectra for desktop to use it.";
 }
 
 /** Folder chips must not contradict the Bridge header. */
@@ -358,8 +358,8 @@ export function folderChipLabel(input: {
   if (input.reachability === "offline") return "Offline";
   if (input.reachability === "running" || input.reachability === "not-set-up")
     return "Not connected";
-  if (input.reachability === "port-taken") return "Not recognised";
-  if (input.reachability === "update-required") return "Update required";
+  if (input.reachability === "port-taken") return "Blocked";
+  if (input.reachability === "update-required") return "Needs an update";
   if (input.discoveryFailed) return "Waiting for Spectra";
   if (input.state === "selected" || input.state === "active") return "Ready";
   if (input.state === "scanning") return "Reading folder";
@@ -403,13 +403,13 @@ export function pairingFailureMessage(
         ? error
         : "";
   if (/pairing offer expired|pairing expired/i.test(raw)) {
-    return "This connection attempt timed out. Try again.";
+    return "That took too long. Try connecting again.";
   }
   if (/PAIRING_ORIGIN_REFUSED/.test(raw)) {
-    return "This version of Spectra for desktop connects only to spectra.ink. Open Devices there and connect again.";
+    return "This Spectra for desktop only connects to spectra.ink. Open Devices there and connect again.";
   }
   if (/PAIRING_CHALLENGE_INVALID/.test(raw)) {
-    return "Spectra could not confirm this computer. Start connecting again from Devices.";
+    return "Spectra could not confirm this computer. Connect again from Devices.";
   }
   return humanizePublicFailure(error);
 }

@@ -67,36 +67,43 @@ struct MountSyncs {
 
 type ActiveMountSyncs = Arc<MountSyncs>;
 
-/// A timed-out page is safely replayable because resource discovery resolves
-/// by stable device/resource identity. Split it once to let each half commit
-/// independently; never recursively fan a failing backend into a retry storm.
+/// A page that timed out or was too big for one transaction is safely
+/// replayable because resource discovery resolves by stable device/resource
+/// identity. Split it in halves, at most twice (100 → 25), so each part can
+/// commit on its own; never fan a failing backend into a retry storm.
 async fn discover_resources_page_with_timeout_split(
     deployment: &str,
     credential: &str,
     mount_id: &str,
     resources: &[DiscoveredResource],
 ) -> anyhow::Result<Vec<DiscoveredRegistration>> {
-    match discover_resources_page(deployment, credential, mount_id, resources).await {
-        Ok(registrations) => Ok(registrations),
-        Err(error)
-            if resources.len() > 1
-                && error
-                    .to_string()
-                    .to_ascii_lowercase()
-                    .contains("request timed out") =>
-        {
-            let middle = resources.len() / 2;
-            let mut registrations =
-                discover_resources_page(deployment, credential, mount_id, &resources[..middle])
-                    .await?;
-            registrations.extend(
-                discover_resources_page(deployment, credential, mount_id, &resources[middle..])
-                    .await?,
-            );
-            Ok(registrations)
+    discover_split(deployment, credential, mount_id, resources, 2).await
+}
+
+fn too_big_for_one_page(error: &anyhow::Error) -> bool {
+    let words = format!("{error:#}").to_ascii_lowercase();
+    ["request timed out", "too many", "too large", "limit", "timed out"].iter().any(|said| words.contains(said))
+}
+
+fn discover_split<'a>(
+    deployment: &'a str,
+    credential: &'a str,
+    mount_id: &'a str,
+    resources: &'a [DiscoveredResource],
+    splits_left: u8,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Vec<DiscoveredRegistration>>> + Send + 'a>> {
+    Box::pin(async move {
+        match discover_resources_page(deployment, credential, mount_id, resources).await {
+            Ok(registrations) => Ok(registrations),
+            Err(error) if resources.len() > 1 && splits_left > 0 && too_big_for_one_page(&error) => {
+                let middle = resources.len() / 2;
+                let mut registrations = discover_split(deployment, credential, mount_id, &resources[..middle], splits_left - 1).await?;
+                registrations.extend(discover_split(deployment, credential, mount_id, &resources[middle..], splits_left - 1).await?);
+                Ok(registrations)
+            }
+            Err(error) => Err(error),
         }
-        Err(error) => Err(error),
-    }
+    })
 }
 
 fn record_write_progress(
@@ -5553,11 +5560,16 @@ struct PickerOwner {
 
 impl PickerOwner {
     fn new(app: &tauri::AppHandle) -> Self {
+        // Asked from the Spectra window itself: the picker sits on it. Asked
+        // from a browser, the app stays where it is and a tiny window of its
+        // own holds the picker.
         if let Some(window) = app.get_webview_window(desktop::MAIN_LABEL)
-            && window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false) {
-                let _ = window.set_focus();
-                return Self { window: Some(window), owned: false };
-            }
+            && window.is_visible().unwrap_or(false)
+            && !window.is_minimized().unwrap_or(false)
+            && window.is_focused().unwrap_or(false)
+        {
+            return Self { window: Some(window), owned: false };
+        }
         #[cfg(target_os = "macos")]
         mac::come_to_front(app);
         if !cfg!(windows) {
@@ -6042,6 +6054,36 @@ fn add_files_at(
     })
 }
 
+/// How often one folder can be looked through again on request. It syncs on
+/// its own anyway: these only stop a held-down button from keeping the
+/// computer (and OneNote) busy.
+const MANUAL_RESYNC_GAP: std::time::Duration = std::time::Duration::from_secs(30);
+const MANUAL_RESYNCS_PER_WINDOW: usize = 10;
+const MANUAL_RESYNC_WINDOW: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+enum ResyncAllowed {
+    Yes,
+    /// Asked moments ago: that one is still on its way.
+    JustAsked,
+    Wait,
+}
+
+fn manual_resync_allowed(grant_id: &str) -> ResyncAllowed {
+    static ASKED: std::sync::OnceLock<Mutex<HashMap<String, std::collections::VecDeque<std::time::Instant>>>> = std::sync::OnceLock::new();
+    let mut asked = ASKED.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = std::time::Instant::now();
+    let times = asked.entry(grant_id.to_owned()).or_default();
+    times.retain(|at| now.duration_since(*at) < MANUAL_RESYNC_WINDOW);
+    if times.back().is_some_and(|at| now.duration_since(*at) < MANUAL_RESYNC_GAP) {
+        return ResyncAllowed::JustAsked;
+    }
+    if times.len() >= MANUAL_RESYNCS_PER_WINDOW {
+        return ResyncAllowed::Wait;
+    }
+    times.push_back(now);
+    ResyncAllowed::Yes
+}
+
 async fn retry_mount_impl(
     grant_id: &str,
     grants: &Arc<GrantRegistry>,
@@ -6049,11 +6091,17 @@ async fn retry_mount_impl(
     wake: &PollWake,
     active_mount_syncs: &ActiveMountSyncs,
 ) -> Result<(), String> {
-    if onenote_sync::is_onenote_grant(journal, grant_id) {
-        if let Some(one) = onenote_sync::here() {
-            one.exports_requested();
+    match manual_resync_allowed(grant_id) {
+        ResyncAllowed::Yes => {}
+        ResyncAllowed::JustAsked => return Ok(()),
+        ResyncAllowed::Wait => {
+            return Err("This was looked through many times just now. It keeps syncing on its own; try again in a few minutes.".into());
         }
-        wake.wake();
+    }
+    // A notebook is looked through again by the OneNote worker alone: the
+    // folders' poll has nothing to do with it.
+    if onenote_sync::is_onenote_grant(journal, grant_id) {
+        onenote_sync::resync(journal, grant_id);
         return Ok(());
     }
     let lease = active_mount_syncs
@@ -6105,31 +6153,69 @@ async fn retry_mount_impl(
     Ok(())
 }
 
+const PENDING_DETACHES_KEY: &str = "pending_detaches";
+
+fn pending_detaches(journal: &Journal) -> Vec<String> {
+    journal
+        .config(PENDING_DETACHES_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default()
+}
+
+fn set_pending_detaches(journal: &Journal, pending: &[String]) {
+    let _ = if pending.is_empty() {
+        journal.delete_config(PENDING_DETACHES_KEY)
+    } else {
+        journal.set_config(PENDING_DETACHES_KEY, &serde_json::to_string(pending).expect("grant ids serialise"))
+    };
+}
+
+/// Stopping a folder or notebook takes effect here at once, whatever the
+/// cloud says: Spectra is told now, or by the next poll that reaches it.
 async fn remove_mount_impl(
     grant_id: &str,
     grants: &Arc<GrantRegistry>,
     journal: &Arc<Journal>,
     wake: &PollWake,
 ) -> Result<(), String> {
-    if let (Ok(deployment), Some(device_id)) = (
-        deployment_url(journal),
-        journal
-            .config("device_id")
-            .map_err(|error| error.to_string())?,
-    )
-        && let Some(credential) = HostPlatform
-            .read_credential(&device_id)
-            .map_err(|error| error.to_string())?
-        {
-            detach_mount(&deployment, &credential, grant_id)
-                .await
-                .map_err(|error| error.to_string())?;
-        }
     grants.remove(grant_id);
     onenote_sync::remove_grant(journal, grant_id)?;
     forget_mount_config(journal, grant_id)?;
+    let mut pending = pending_detaches(journal);
+    if !pending.iter().any(|id| id == grant_id) {
+        pending.push(grant_id.to_owned());
+        set_pending_detaches(journal, &pending);
+    }
+    if let (Ok(deployment), Ok(Some(device_id))) = (deployment_url(journal), journal.config("device_id"))
+        && let Ok(Some(credential)) = HostPlatform.read_credential(&device_id)
+    {
+        detach_pending(journal, &deployment, &credential).await;
+    }
     wake.wake();
     Ok(())
+}
+
+/// Tells Spectra about folders stopped here that it has not heard of yet.
+async fn detach_pending(journal: &Journal, deployment: &str, credential: &str) {
+    let pending = pending_detaches(journal);
+    if pending.is_empty() {
+        return;
+    }
+    let mut told = HashSet::new();
+    for grant_id in pending {
+        match detach_mount(deployment, credential, &grant_id).await {
+            Ok(_) => {
+                told.insert(grant_id);
+            }
+            Err(error) => eprintln!("[remove] detach later: {error:#}"),
+        }
+    }
+    // Read again: a folder stopped while these were on their way stays listed.
+    let mut now = pending_detaches(journal);
+    now.retain(|id| !told.contains(id));
+    set_pending_detaches(journal, &now);
 }
 
 fn office_document_for(app: &str, path: &std::path::Path) -> bool {
@@ -6358,6 +6444,8 @@ async fn run_sync_iteration(
             }
         }
     }
+    // Folders stopped here while Spectra could not be told: tell it now.
+    detach_pending(journal, deployment, &credential).await;
     forget_paused_reconciles(restored_grants_reconciled, paused, &paused_grants);
     if paused {
         // Changes found on disk wait in the journal until syncing resumes.

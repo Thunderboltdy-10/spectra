@@ -178,6 +178,9 @@
   gap: 8px;
   padding: 5px 2px 5px 12px;
 }
+.library-sync-strip[data-tone="warning"] a > svg {
+  color: var(--warning);
+}
 .library-sync-strip a:hover,
 .library-sync-strip button:hover {
   color: var(--text-primary);
@@ -311,6 +314,160 @@
     transition: none;
   }
   .studio-note {
+    animation: none;
+  }
+}
+
+/* --- A problem where it lives ---------------------------------------- */
+/* A small mark on the thing that has the problem; resting on it opens a
+   short card with what is wrong and what fixes it (issue-mark.tsx). */
+.issue-mark {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--warning);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+.issue-mark[data-size="xs"] {
+  width: 20px;
+  height: 20px;
+}
+.issue-mark svg {
+  width: 15px;
+  height: 15px;
+}
+.issue-mark[data-size="xs"] svg {
+  width: 13px;
+  height: 13px;
+}
+.issue-mark[data-tone="danger"] {
+  color: var(--danger);
+}
+.issue-mark[data-tone="info"] {
+  color: var(--text-tertiary);
+}
+.issue-mark:hover,
+.issue-mark[data-open] {
+  background: color-mix(in oklab, currentColor 14%, transparent);
+}
+.issue-mark:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--brand-primary));
+  outline-offset: 1px;
+}
+.issue-mark:active {
+  transform: scale(0.94);
+}
+/* Arriving where it settles, it says so once. */
+.studio-note-tray {
+  animation: issue-mark-arrive 520ms var(--ease-standard) both;
+}
+@keyframes issue-mark-arrive {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+/* On a rail item: at the row's end, or on the icon's corner when the rail is narrow. */
+.spectra-rail-issue {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  translate: 0 -50%;
+  animation: issue-mark-arrive 520ms var(--ease-standard) both;
+}
+.spectra-rail-arrive {
+  animation: issue-mark-arrive 520ms var(--ease-standard) both;
+}
+.spectra-rail-issue.spectra-rail-issue-corner {
+  top: 0;
+  right: 0;
+  translate: none;
+  width: 16px;
+  height: 16px;
+  background: var(--bg-desk, var(--bg-primary));
+}
+.spectra-rail-issue.spectra-rail-issue-corner svg {
+  width: 11px;
+  height: 11px;
+}
+
+.issue-card {
+  display: flex;
+  width: max-content;
+  max-width: min(340px, calc(100vw - 24px));
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+}
+.issue-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px 6px;
+  border-radius: calc(var(--control-radius) + 2px);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.issue-entry + .issue-entry {
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+}
+.issue-entry-title {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.issue-entry-detail {
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.issue-entry-detail strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.issue-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 2px -6px 0;
+}
+.issue-entry-actions :is(button, a),
+.issue-entry-actions .studio-note-actions :is(button, a) {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.issue-entry-actions :is(button, a):first-child {
+  background: var(--bg-hover);
+}
+.issue-entry-actions :is(button, a):hover {
+  background: var(--bg-active, var(--bg-hover));
+}
+.issue-entry-actions .issue-entry-hide {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+.issue-entry-actions .studio-note-actions {
+  display: contents;
+}
+@media (prefers-reduced-motion: reduce) {
+  .studio-note-tray {
     animation: none;
   }
 }

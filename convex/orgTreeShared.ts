@@ -1,6 +1,7 @@
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { queueDeletionDispatch } from "./artifactDeletionScheduling";
+import { internal } from "./_generated/api";
 import {
   FIRST_ORDER_KEY,
   between,
@@ -1439,18 +1440,33 @@ export async function moveNode(
 }
 
 /** Soft delete with the whole subtree; one restore undoes it. */
+/** Rows stamped in one transaction; a bigger folder carries on in scheduled pages. */
+export const TRASH_PAGE = 250;
+
 export async function trashNode(ctx: OrgWriteCtx, node: OrgNode) {
   await assertNodeWorkspaceWritable(ctx, node);
   await assertNotGeneralWorkspaceNode(ctx, node, "delete");
   if (node.deletedAt !== undefined) return { trashed: 0, nodeId: node._id };
-  const nodes = await subtreeNodes(ctx, node, { includeTrashed: false });
   const now = Date.now();
+  const trashed = await trashSubtreePage(ctx, node, now);
+  return { trashed, nodeId: node._id };
+}
+
+/**
+ * Stamps up to TRASH_PAGE live rows of a trashed subtree, root first, and
+ * schedules the next page while any are left. The root goes in the first
+ * page, so the folder leaves every list at once. The scheduled page stops
+ * when the root was restored (or trashed again) meanwhile.
+ */
+export async function trashSubtreePage(ctx: OrgWriteCtx, root: OrgNode, deletedAt: number) {
+  // Trashed rows are walked through (their children may still be live) but not stamped again.
+  const nodes = await subtreeNodes(ctx, root, { includeTrashed: true });
+  const live = nodes.filter((row) => row.deletedAt === undefined);
   let trashed = 0;
-  for (const row of nodes) {
-    if (row.deletedAt !== undefined) continue;
+  for (const row of live.slice(0, TRASH_PAGE)) {
     /* General survives a parent folder's deletion rather than disappearing
        with it — it is the floor everything else falls back to. */
-    if (row._id !== node._id && row.kind === "workspace") {
+    if (row._id !== root._id && row.kind === "workspace") {
       const workspaceId = row.sourceId
         ? ctx.db.normalizeId("spectraWorkspaces", row.sourceId)
         : null;
@@ -1460,22 +1476,24 @@ export async function trashNode(ctx: OrgWriteCtx, node: OrgNode) {
           parentId: null,
           orderKey: await appendOrderKey(ctx, row.accountId, null),
           workspaceContextId: workspace._id,
-          updatedAt: now,
+          updatedAt: deletedAt,
         });
         await adjustChildCount(ctx, row.parentId, -1);
         continue;
       }
     }
     await ctx.db.patch(row._id, {
-      deletedAt: now,
-      trashedRootId: node._id,
-      isTrashRoot: row._id === node._id ? true : undefined,
-      updatedAt: now,
+      deletedAt,
+      trashedRootId: root._id,
+      isTrashRoot: row._id === root._id ? true : undefined,
+      updatedAt: deletedAt,
     });
     await adjustChildCount(ctx, row.parentId, -1);
     trashed += 1;
   }
-  return { trashed, nodeId: node._id };
+  if (live.length > TRASH_PAGE)
+    await ctx.scheduler.runAfter(0, internal.orgTree.trashSubtreePage, { rootId: root._id, deletedAt });
+  return trashed;
 }
 
 export async function restoreTrashedNode(ctx: OrgWriteCtx, node: OrgNode) {

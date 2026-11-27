@@ -127,10 +127,29 @@ async function ensureVerifiedClerkAccount() {
     );
   // A token cached before the email was verified still says it is not.
   forgetConvexTokens(profile.id);
-  await convexMutation("identity:registerSelf", {
-    name: profile.fullName ?? profile.firstName ?? "Spectra user",
-    avatarUrl: profile.imageUrl || undefined,
-  });
+  const name = profile.fullName ?? profile.firstName ?? "Spectra user";
+  try {
+    await convexMutation("identity:registerSelf", {
+      name,
+      avatarUrl: profile.imageUrl || undefined,
+    });
+  } catch (error) {
+    // No invitation: the platform team sees who tried, to write to them or
+    // invite them to a school. Its own mutation, since the refusal rolled
+    // registerSelf back.
+    if (error instanceof Error && error.message.startsWith("IDENTITY_NOT_INVITED"))
+      await recordSignInWithoutSchool(profile.fullName ?? profile.firstName ?? undefined);
+    throw error;
+  }
+}
+
+/** Puts this signed-in person in the superadmin's requests; never fails the caller. */
+export async function recordSignInWithoutSchool(name?: string) {
+  try {
+    await convexMutation("landingRequests:recordSignIn", { name });
+  } catch {
+    // The request is a courtesy to the platform team; the sign-in answer stands.
+  }
 }
 
 export async function requireAccount(): Promise<AccountIdentity> {

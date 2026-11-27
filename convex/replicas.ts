@@ -125,6 +125,8 @@ export const transitionStorageStrategy = mutation({
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     const work = await ctx.db.get(args.workId);
     if (!work || work.ownerAccountId !== actor.accountId) throw new Error("WORK_NOT_FOUND");
+    // A OneNote notebook stays in OneNote on its computer: never kept in Spectra instead.
+    if (args.toPreset === "spectra" && isOneNoteFormat(work.nativeFormat)) throw new Error("ONENOTE_STAYS_ON_COMPUTER");
     const placed = await ctx.db.query("workReplicas")
       .withIndex("by_work_kind_account", (q) => q.eq("workId", args.workId).eq("kind", "local").eq("accountId", actor.accountId))
       .filter((q) => q.neq(q.field("state"), "unavailable"))

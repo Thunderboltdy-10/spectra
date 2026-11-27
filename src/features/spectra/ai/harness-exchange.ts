@@ -21,7 +21,11 @@ export type LiveStep = {
   removed?: number;
 };
 
-export type LiveWidget = { id: string; title: string; html: string };
+/** A visual the run drew. `textAt` places it among the reply's words; without it, it follows them. */
+export type LiveWidget = { id: string; title: string; html: string; textAt?: number };
+
+/** At most this many visuals a reply shows. */
+export const MAX_REPLY_WIDGETS = 8;
 
 export type LiveTodo = { content: string; status: "pending" | "in_progress" | "completed" };
 
@@ -52,14 +56,23 @@ export type HarnessExchangeFields = {
 const writtenSoFar = (exchange: HarnessExchangeFields & { content?: unknown }) =>
   typeof exchange.content === "string" ? exchange.content.length : (exchange.written ?? 0);
 
-export type ReplyBlock<T> = { kind: "work"; steps: T[] } | { kind: "text"; text: string } | { kind: "answers"; answers: AnsweredInput[] };
+export type ReplyBlock<T> =
+  | { kind: "work"; steps: T[] }
+  | { kind: "text"; text: string }
+  | { kind: "answers"; answers: AnsweredInput[] }
+  | { kind: "widgets"; widgets: LiveWidget[] };
 
 /**
  * A reply in the order it happened: the work before the first words, then words,
  * then whatever was done after them, and so on. Always starts with a work block,
  * which is where the run's time is shown, even when nothing was done before writing.
  */
-export function replyBlocks<T extends { textAt?: number; createdAt?: number }>(content: string, steps: readonly T[], answers: readonly AnsweredInput[] = []): ReplyBlock<T>[] {
+export function replyBlocks<T extends { textAt?: number; createdAt?: number }>(
+  content: string,
+  steps: readonly T[],
+  answers: readonly AnsweredInput[] = [],
+  widgets: readonly LiveWidget[] = [],
+): ReplyBlock<T>[] {
   const positionOf = (step: { textAt?: number }) => {
     const at = Math.min(step.textAt ?? 0, content.length);
     // A turn's words end where the next turn's blank line starts. Anything else
@@ -68,7 +81,9 @@ export function replyBlocks<T extends { textAt?: number; createdAt?: number }>(c
     const next = content.indexOf("\n\n", at);
     return next < 0 ? content.length : next;
   };
-  const stops = [...new Set([...steps, ...answers].map(positionOf))].sort((a, b) => a - b);
+  // A visual from before textAt was kept follows the words, as it always did.
+  const placed = widgets.map((widget) => ({ widget, at: widget.textAt === undefined ? content.length : positionOf(widget) }));
+  const stops = [...new Set([...[...steps, ...answers].map(positionOf), ...placed.map((entry) => entry.at)])].sort((a, b) => a - b);
   const blocks: ReplyBlock<T>[] = [{ kind: "work", steps: [] }];
   // What was done at one point of the reply, with each answer where it came.
   const addWork = (stop: number) => {
@@ -88,6 +103,9 @@ export function replyBlocks<T extends { textAt?: number; createdAt?: number }>(c
       else blocks.push({ kind: "answers", answers: [answer] });
     }
     push(work);
+    // A visual comes after the step that drew it.
+    const drawn = placed.filter((entry) => entry.at === stop).map((entry) => entry.widget);
+    if (drawn.length) blocks.push({ kind: "widgets", widgets: drawn });
   };
   addWork(0);
   let from = 0;
@@ -195,7 +213,7 @@ export function applyHarnessEvent<T extends HarnessExchangeFields>(exchange: T, 
       return { ...exchange, artifacts: mergeTouch(exchange.artifacts ?? [], event.artifact) };
     case "widget": {
       const widgets = (exchange.widgets ?? []).filter((widget) => widget.id !== event.id);
-      return { ...exchange, widgets: [...widgets, { id: event.id, title: event.title, html: event.html }].slice(-4) };
+      return { ...exchange, widgets: [...widgets, { id: event.id, title: event.title, html: event.html, textAt: writtenSoFar(exchange) }].slice(-MAX_REPLY_WIDGETS) };
     }
     case "todos":
       return { ...exchange, todos: event.todos };

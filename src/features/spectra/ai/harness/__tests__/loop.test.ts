@@ -765,22 +765,23 @@ describe("runHarnessLoop", () => {
     expect(executions).toBe(1);
   });
 
-  it("keeps the last four widgets in the state, so the saved reply shows them again", async () => {
+  it("keeps the last eight widgets in the state, each at its point in the reply, so the saved reply shows them again", async () => {
     const draw = tool({
       name: "show_widget",
       execute: async (args: { title: string }) => ({ ok: true, content: "shown", widget: { title: args.title, html: "<p>" + args.title + "</p>" } }),
     });
     const shown: string[] = [];
+    const titles = Array.from({ length: 9 }, (_, index) => String(index + 1));
     const model = scripted([
-      { text: "", toolCalls: ["1", "2", "3", "4", "5"].map((n) => call("w" + n, "show_widget", { title: "W" + n })) },
-      { text: "Here they are.", toolCalls: [] },
+      { text: "First, ", toolCalls: titles.map((n) => call("w" + n, "show_widget", { title: "W" + n })) },
+      { text: "here they are.", toolCalls: [] },
     ]);
     const outcome = await runHarnessLoop(
       emptyLoopState([user("draw")]),
       deps({ callModel: model.caller, tools: [draw], hooks: { onWidget: (widget) => shown.push(widget.title) } }),
     );
-    expect(shown).toEqual(["W1", "W2", "W3", "W4", "W5"]);
-    expect(outcome.state.widgets).toEqual(["2", "3", "4", "5"].map((n) => ({ id: "w" + n, title: "W" + n, html: "<p>W" + n + "</p>" })));
+    expect(shown).toEqual(titles.map((n) => "W" + n));
+    expect(outcome.state.widgets).toEqual(titles.slice(1).map((n) => ({ id: "w" + n, title: "W" + n, html: "<p>W" + n + "</p>", textAt: "First, ".length })));
   });
 });
 

@@ -123,7 +123,7 @@ describe("Office activation Convex budget", () => {
 
   it("does not show Convex body-limit JSON to a person", () => {
     const leaked = `{"code": "BadJsonBody", "message": "Failed to buffer the request body: length limit exceeded"}`;
-    expect(humanizePublicFailure(leaked, "Excel")).toContain("too large");
+    expect(humanizePublicFailure(leaked, "Excel")).toContain("too big");
     expect(humanizePublicFailure(leaked)).not.toMatch(/BadJsonBody|length limit/i);
   });
 

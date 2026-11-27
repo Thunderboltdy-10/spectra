@@ -354,7 +354,7 @@ describe("LibraryOrganizer", () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
     expect(tree.mutation).not.toHaveBeenCalled();
     const [message, failure] = toast.error.mock.calls[0]! as [string, { action: { label: string; onClick: (event: MouseEvent) => void } }];
-    expect(message).toMatch(/offline.*reconnect/i);
+    expect(message).toMatch(/offline.*back/i);
     expect(failure.action.label).toBe("Retry");
     online.mockReturnValue(true);
     tree.mutation.mockResolvedValue({});

@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { api } from "../../../../convex/_generated/api";
 import { classIdentity, type ClassIdentity } from "../../../../shared/class-identity";
+import { workspaceInk } from "./node-identity";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { startOfDay, type SchoolTask } from "../school/school-model";
 import { inkStyle, type ClassBook } from "../school/use-class-book";
@@ -351,9 +352,17 @@ function sortOwnTasks(
 export const isClassWorkspace = (node: TreeNode | null | undefined) =>
   node?.kind === "workspace" && (node.workspace?.isClass ?? node.workspace?.starterKey === "managebac-class");
 
-/** The identity a class workspace is drawn in: School's, or one from its own name when School does not list it. */
-export const classWorkspaceIdentity = (node: TreeNode, book: ClassBook) =>
-  book.named(node.name) ?? classIdentity({ providerClassId: node.workspace?.workspaceId ?? node.nodeId, title: node.name });
+/**
+ * The identity a class workspace is drawn in: School's, or one from its own
+ * name when School does not list it, in the colour chosen for it if one was.
+ */
+export const classWorkspaceIdentity = (node: TreeNode, book: ClassBook) => {
+  const listed = book.named(node.name);
+  if (listed) return listed;
+  const identity = classIdentity({ providerClassId: node.workspace?.workspaceId ?? node.nodeId, title: node.name });
+  const own = node.workspace?.color;
+  return own ? { ...identity, ink: workspaceInk(own) } : identity;
+};
 
 /** Your own work its workspace's people can see says so; private work, the default, says nothing. */
 const sharedMark = (node: TreeNode) => (node.sharedWithWorkspace ? "Shared with the class" : undefined);

@@ -1394,6 +1394,25 @@ export function SpectraShell({
       String(inspectorCollapsed),
     );
   }, [inspectorCollapsed]);
+  // Works side by side restored without a tab of their own (a session saved
+  // before sets were kept) get theirs back, so the Library tab is the Library again.
+  useEffect(() => {
+    if (!hubTabsRestored) return;
+    // The other way round: the set's tab came back in front but its works did not.
+    const front = hubTabs.find((tab) => tab.id === activeHubTabId);
+    if (front?.workSet?.length && !workSetIsolated) {
+      setTileObjects(front.workSet);
+      setWorkSetIsolated(true);
+      return;
+    }
+    if (!workSetIsolated || hubTabs.some((tab) => tab.workSet)) return;
+    const objects = useSpectraContextStore.getState().openObjects.filter((row) => row.presentation === "tile");
+    if (!objects.length) return;
+    const tab: WorkspaceHubTab = { ...workspaceHubTab(workSetLabel(objects.map((object) => object.label))), workSet: objects };
+    setHubTabs((current) => [...current, tab]);
+    setActiveHubTabId(tab.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once the tabs are back.
+  }, [hubTabsRestored]);
   useEffect(() => {
     if (hubTabsRestored)
       window.localStorage.setItem(
@@ -2732,7 +2751,12 @@ export function SpectraShell({
     };
     const navigateWorkspaceHome = () => goToHomeHub();
     const showLibraryTab = () => {
-      if (studio.mode === "tab") returnToHub();
+      if (workSetIsolated) {
+        // Over works side by side, it is the Library's own page that comes back.
+        const page = [...hubTabs].reverse().find((tab) => !tab.workSet);
+        if (page) activateHubTab(page.id);
+        else addHomeHubTab();
+      } else if (studio.mode === "tab") returnToHub();
     };
     const shareFromShell = () => {
       if (studio.activeArtifact) return;
@@ -3822,12 +3846,20 @@ export function SpectraShell({
         title,
         parentNodeId: workspaceCreateParentNodeId ?? undefined,
       });
-      toast.success("Workspace created.");
       setWorkspaceCreateOpen(false);
       setWorkspaceCreateParentNodeId(null);
-      setSelection(null);
-      setActiveHubDestination(title, result.workspaceId);
-      await loadOverview(result.workspaceId);
+      // You stay where you are: the new workspace is one click away.
+      toast.success(`${title} created.`, {
+        action: {
+          label: "Open",
+          onClick: () => {
+            setSelection(null);
+            setActiveHubDestination(title, result.workspaceId);
+            void loadOverview(result.workspaceId);
+          },
+        },
+      });
+      await loadOverview(selectedWorkspaceId, true);
     } catch (error) {
       toast.error(
         describeFailure(error, { fallback: "Could not create workspace." })
@@ -4202,7 +4234,7 @@ export function SpectraShell({
             className="relative flex min-h-0 min-w-0 flex-1"
           >
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-              {workSetIsolated && tiledArtifacts.length > 0 ? (
+              {workSetIsolated && tiledArtifacts.length > 0 && studio.mode !== "tab" ? (
                 <ArtifactTileSurface
                   isolated
                   artifacts={tiledArtifacts}

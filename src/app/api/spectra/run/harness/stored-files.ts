@@ -110,7 +110,7 @@ export async function readStoredFile(artifactId: string, title: string, nativeFo
   const readable = asReadable(name, nativeFormat, mediaType, bytes);
   if (!readable) return { title, problem: `is a ${nativeFormat.toUpperCase()} file, a kind Spectra keeps but can't read.` };
   try {
-    const parts = attachmentParts(await prepareAttachments([readable]));
+    const parts = attachmentParts(await prepareAttachments([readable], { whole: true }), { whole: true });
     return { title, parts: parts.map((part) => (part.type === "text" ? { ...part, text: part.text.replace(/^Attached (file|image)/, (_, kind: string) => (kind === "file" ? "File" : "Picture")) } : part)) };
   } catch {
     return { title, problem: `couldn't be read: ${bytes.byteLength > 8 * 1024 * 1024 ? "it is too large." : "the file may be damaged or protected."}` };

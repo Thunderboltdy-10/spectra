@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { HostLayer } from "@/components/ui/layer-context";
-import { GripVertical, Maximize2, Plus, X } from "@/components/icons/glyph-icons";
+import { GitCompareArrows as SideBySide, GripVertical, Maximize2, Plus, X } from "@/components/icons/glyph-icons";
 import {
   useEffect,
   useMemo,
@@ -237,18 +237,27 @@ export function ArtifactTileSurface({
         }
       }}
     >
-      <div className="flex h-10 shrink-0 items-center justify-end gap-1 border-b border-[var(--border-default)] bg-[var(--bg-elevated)] px-2">
+      {/* The set's own bar, on the same ground as the works: what this is on
+          the left, what can be done with all of it on the right. */}
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-primary)] pl-4 pr-2">
+        <span className="flex min-w-0 flex-1 items-center gap-2 text-ui text-[var(--text-secondary)]">
+          <SideBySide aria-hidden className="h-3.5 w-3.5 shrink-0 text-[var(--text-tertiary)]" />
+          <span className="truncate">
+            {visibleArtifacts.length === 1 ? "1 work" : `${visibleArtifacts.length} works side by side`}
+          </span>
+        </span>
         {actionSlot}
         {onAddArtifact ? (
           <div className="relative">
             <button
               type="button"
               onClick={() => setAddOpen((value) => !value)}
-              className="flex h-9 w-9 items-center justify-center rounded-control text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              aria-label="Add artifacts to tiled set"
+              className="flex h-8 items-center gap-1.5 rounded-control px-2.5 text-ui font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              aria-label="Add a work beside these"
               aria-expanded={addOpen}
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
+              Add
             </button>
             {addOpen ? (
               <AddWorkPicker
@@ -266,21 +275,21 @@ export function ArtifactTileSurface({
           <button
             type="button"
             onClick={onFocusSet}
-            className="flex h-9 items-center gap-1.5 rounded-control px-2.5 text-ui font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-            title="Give these artifacts their own tab"
+            className="flex h-8 items-center gap-1.5 rounded-control px-2.5 text-ui font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            title="Give these works their own tab"
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            Expand tiles
+            Own tab
           </button>
         )}
         <button
           type="button"
           onClick={safeCloseAll}
-          className="flex h-9 w-9 items-center justify-center rounded-control text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-          aria-label="Close tiled set"
-          title="Close tiled set"
+          className="flex h-8 items-center gap-1.5 rounded-control px-2.5 text-ui font-medium text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          title="Close every work here"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" />
+          Close all
         </button>
       </div>
       <div

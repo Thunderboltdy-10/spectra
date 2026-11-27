@@ -36,7 +36,7 @@ use spectra_bridge_core::onenote::provider::{
 use spectra_bridge_core::onenote::{OneNoteApi, OneNoteError};
 use spectra_bridge_core::protocol::{LocalMountStatus, LocalOneNoteStatus};
 use spectra_bridge_core::sync::{
-    claim_exports, discover_resources_page, register_provider_mount, report_left_out_resources, report_missing_resources,
+    claim_exports, register_provider_mount, report_left_out_resources, report_missing_resources,
     stage_payload, upload_resource_payload, ClaimedFsRequest, ClaimedPayloadUpload, ClaimedWrite,
     DiscoveredResource, ProviderAvailability, StagedPayload, WriteCompletion,
 };
@@ -342,7 +342,7 @@ pub async fn notebooks(journal: &Journal, start: bool) -> Result<serde_json::Val
         }
         one.start().map_err(|error| person_message(&error))?;
     }
-    let _work = one.state.lock().await;
+    let _work = one.lock_for_person().await;
     let open = one
         .blocking(|api| provider::open_notebooks(api))
         .await
@@ -402,7 +402,7 @@ pub async fn select(journal: &Journal, notebook_id: &str, choice: Option<OneNote
         one.start().map_err(|error| person_message(&error))?;
     }
     let open = {
-        let _work = one.state.lock().await;
+        let _work = one.lock_for_person().await;
         one.blocking(|api| provider::open_notebooks(api))
             .await
             .map_err(|error| person_message(&error))?
@@ -416,7 +416,7 @@ pub async fn select(journal: &Journal, notebook_id: &str, choice: Option<OneNote
         if existing.choice != choice {
             existing.choice = choice;
             save_grants(journal, &all)?;
-            one.state.lock().await.settled.remove(&id);
+            one.lock_for_person().await.settled.remove(&id);
             one.wake.notify_one();
         }
         return Ok(id);
@@ -434,6 +434,28 @@ pub async fn select(journal: &Journal, notebook_id: &str, choice: Option<OneNote
     crate::set_mount_status(journal, &grant.id, "selected", "Waiting for OneNote…", 0, 0)?;
     one.wake.notify_one();
     Ok(grant.id)
+}
+
+/// "Sync now" for one notebook: it is looked through again at once (its pages
+/// listed again, Spectra asked what it wants read), without waking the
+/// folders' poll. Returns at once; the pass yields to it.
+pub fn resync(journal: &Arc<Journal>, grant_id: &str) {
+    let Some(one) = here() else { return };
+    let grant_id = grant_id.to_owned();
+    let journal = journal.clone();
+    tauri::async_runtime::spawn(async move {
+        {
+            let mut state = one.lock_for_person().await;
+            state.settled.remove(&grant_id);
+            // Registered again too, so a notebook Spectra lost track of comes back.
+            state.mounts.remove(&grant_id);
+            state.last_export_poll = None;
+        }
+        if one.running() {
+            let _ = crate::set_mount_status(&journal, &grant_id, "scanning", "Looking through the notebook", current_count(&journal, &grant_id), current_total(&journal, &grant_id));
+        }
+        one.exports_requested();
+    });
 }
 
 /// Brings a notebook from the live list to the front in OneNote.
@@ -715,6 +737,16 @@ async fn pass(one: &Arc<OneNoteHere>, journal: &Arc<Journal>, signal_live: bool)
         }
         match notebook_pass(one, journal, &cloud, &grant, &mut state, &recovering).await {
             Ok(sent) => worked |= sent,
+            Err(error) if error.to_string().contains("MOUNT_REMOVED_IN_SPECTRA") => {
+                // Its folder was deleted in the Library: the notebook stops syncing here.
+                state.settled.remove(&grant.id);
+                state.mounts.remove(&grant.id);
+                state.requested_exports.remove(&grant.id);
+                if remove_grant(journal, &grant.id).unwrap_or(false) {
+                    let _ = crate::forget_mount_config(journal, &grant.id);
+                    crate::log_sync_in(journal, Some(&grant.id), None, &grant.label, "scan", "Deleted in Spectra, so it stopped syncing here. OneNote keeps it.");
+                }
+            }
             Err(error) => {
                 state.settled.remove(&grant.id);
                 // Keep the error code for diagnostics. The mount shows a plain sentence.
@@ -957,9 +989,19 @@ async fn notebook_pass(
     resources.sort_by_key(|(resource, _)| !requested.contains(&resource.local_resource_id));
     let mut sent = false;
     let mut uploaded = false;
-    for page in resources.chunks(100) {
+    // A new page becomes a work, a folder chain and a copy in Spectra: fifty
+    // at a time stay well inside one transaction, and a page the cloud still
+    // finds too big is split.
+    for page in resources.chunks(50) {
         let listed: Vec<DiscoveredResource> = page.iter().map(|(resource, _)| resource.clone()).collect();
-        let registrations = discover_resources_page(&cloud.deployment, &cloud.credential, &mount_id, &listed).await?;
+        let registrations = match crate::discover_resources_page_with_timeout_split(&cloud.deployment, &cloud.credential, &mount_id, &listed).await {
+            Ok(registrations) => registrations,
+            Err(error) => {
+                // What was taken stays taken: the next pass carries on from here.
+                keep_progress(journal, grant, state, &scan, &reported, &loaded);
+                return Err(error);
+            }
+        };
         sent = true;
         for ((resource, bytes), registration) in page.iter().zip(registrations) {
             if registration.skipped {

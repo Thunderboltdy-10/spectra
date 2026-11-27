@@ -36,7 +36,7 @@ import {
 } from "./managebacProjectionJobs";
 import { vSchoolSyncKind } from "./schoolSyncSchema";
 import {
-  CLASS_IDENTITY_TYPES, hiddenByPreferences, isArchived, loadSyncPreferences, queueSyncJob, syncStateFor,
+  CLASS_IDENTITY_TYPES, hiddenByPreferences, isArchived, loadSyncPreferences, queueSyncJob, syncStateFor, SCHOOL_REFUSAL_CODES,
   syncTargets, writeSyncState, settleStudentSyncState, schoolSetupForAccount, LOGIN_SYNC_SETUP_VERSION, scheduleManageBacDispatch,
   type SyncPreferences, type SyncTargets, type SyncTrigger, type PastTaskWindow,
 } from "./schoolSyncShared";
@@ -1912,16 +1912,20 @@ async function startStudentJob(
     throw new Error("INTEGRATION_CLASS_UNKNOWN: That class isn't one of the student's ManageBac classes.");
   const identity = await passIdentity(ctx, integration, actor.accountId, syncKind, targets);
   const scope = { accountId: actor.accountId, schoolId: integration.schoolId, integrationId: integration._id, kind: syncKind };
-  const running = (syncRunId: Id<"externalSyncRuns">) => writeSyncState(ctx, scope, {
-    state: "running",
-    dueAt: now + JOB_WATCHDOG_MS,
-    dueTrigger: trigger,
-    dueWindow: undefined,
-    lastRunAt: now,
-    lastSyncRunId: syncRunId,
-    errorCode: undefined,
-    errorSummary: undefined,
-  });
+  const running = async (syncRunId: Id<"externalSyncRuns">) => {
+    // ManageBac refusing the kind stays known while it runs: only a pass that succeeds clears it.
+    const prior = await syncStateFor(ctx, actor.accountId, integration._id, syncKind);
+    const refused = Boolean(prior?.errorCode && SCHOOL_REFUSAL_CODES.has(prior.errorCode));
+    return writeSyncState(ctx, scope, {
+      state: "running",
+      dueAt: now + JOB_WATCHDOG_MS,
+      dueTrigger: trigger,
+      dueWindow: undefined,
+      lastRunAt: now,
+      lastSyncRunId: syncRunId,
+      ...(refused ? {} : { errorCode: undefined, errorSummary: undefined }),
+    });
+  };
   // A newer request continues a pass that stopped part-way, unless what
   // the pass depends on changed; then that pass is dropped unreconciled.
   const suspended = await suspendedPass(ctx, integration._id, actor.accountId, syncKind);

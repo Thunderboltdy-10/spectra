@@ -94,6 +94,34 @@ export type SearchResponse = {
 
 export type WebResult = { title: string; url: string; snippet: string; publishedAt?: string };
 
+/** What a piece of Python printed and drew. */
+export type BoardRegionInput = { x: number; y: number; width: number; height: number };
+export type BoardPicture = {
+  base64: string;
+  mime: string;
+  /** The part of the board drawn, in board units. */
+  frame: BoardRegionInput;
+  /** The whole page's extent, in board units; null when it is empty. */
+  whole: BoardRegionInput | null;
+  /** Picture pixels per board unit. */
+  scale: number;
+  width: number;
+  height: number;
+  shown: number;
+  ink: number;
+};
+
+export type PythonRun = {
+  stdout: string;
+  stderr: string;
+  result?: string;
+  /** PNG figures, base64. */
+  figures: Array<{ mime: "image/png"; base64: string }>;
+  error?: string;
+  timedOut?: boolean;
+  durationMs: number;
+};
+
 export type CommandRequest = {
   /** A registered application command, e.g. change_spectra_settings. */
   command: string;
@@ -172,6 +200,13 @@ export interface HarnessBackend {
   /** A file the user attached earlier in this conversation, opened again; null when there is no such file. */
   readAttachment?(input: { file: string }, signal: AbortSignal): Promise<{ name: string; parts: HarnessContentPart[] } | { missing: string[] }>;
   webSearch(input: { query: string; deep?: boolean }, signal: AbortSignal): Promise<WebResult[]>;
+  /** Runs Python in a sandbox with numpy, pandas, matplotlib, scipy, sympy and scikit-learn. */
+  runPython?(input: { code: string }, signal: AbortSignal): Promise<PythonRun>;
+  /**
+   * A board page, or a region of it in board units, drawn as a picture with
+   * board coordinates along its edges.
+   */
+  viewBoard?(input: { artifactId: string; content: unknown; pageId: string; region?: BoardRegionInput }, signal: AbortSignal): Promise<BoardPicture>;
   readCalendar(input: { from: number; to: number; title?: string }, signal: AbortSignal): Promise<string>;
   /** A work's comments, resolved ones too when asked; null when the user cannot open the work. */
   readComments(input: { artifactId: string; includeResolved?: boolean }, signal: AbortSignal): Promise<CommentRow[] | null>;

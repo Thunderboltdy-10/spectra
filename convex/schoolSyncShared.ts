@@ -140,6 +140,14 @@ type StateScope = {
 };
 type StatePatch = Partial<Omit<Doc<"schoolSyncStates">, "_id" | "_creationTime" | "accountId" | "schoolId" | "integrationId" | "kind">>;
 
+/**
+ * Problems that say the school's ManageBac does not give a kind at all (the key
+ * was never granted the route, or the API has none). They stand until a sync
+ * of that kind succeeds, not merely starts, so the kind never flashes back
+ * into School's choices while a sync runs.
+ */
+export const SCHOOL_REFUSAL_CODES: ReadonlySet<string> = new Set(["INTEGRATION_PERMISSION_DENIED", "INTEGRATION_ENDPOINT_UNAVAILABLE"]);
+
 /** Writes one job's state, creating its row on first use. Schedules the worker for a new due time. */
 export async function writeSyncState(ctx: MutationCtx, scope: StateScope, patch: StatePatch) {
   const now = Date.now();

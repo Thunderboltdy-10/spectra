@@ -321,8 +321,9 @@ export default defineSchema({
     .index("by_status_created", ["status", "createdAt"])
     .index("by_created", ["createdAt"]),
 
-  // Walkthrough requests from the landing page's close, one per email
-  // address, read by the platform team in the superadmin's Requests.
+  // Walkthrough requests from the landing page's close, and people who signed
+  // in with no school, one per email address, read by the platform team in
+  // the superadmin's Requests.
   landingRequests: defineTable({
     email: v.string(),
     name: v.string(),
@@ -330,6 +331,11 @@ export default defineSchema({
     role: v.string(),
     message: v.string(),
     usesManageBac: v.boolean(),
+    // "sign_in": someone signed in to Spectra with no school to join. Absent
+    // on requests from the landing form.
+    source: v.optional(v.literal("sign_in")),
+    // When this address last signed in without a school, landing or not.
+    signedInAt: v.optional(v.number()),
     status: v.union(v.literal("new"), v.literal("answered"), v.literal("closed")),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -2484,6 +2490,8 @@ export default defineSchema({
     appVersion: v.string(),
     pairedAt: v.number(),
     lastSeenAt: v.number(),
+    // Last "Sync now" for everything on this account, so repeated presses wait.
+    syncNowAt: v.optional(v.number()),
     state: v.union(
       v.literal("active"),
       v.literal("revoked"),
@@ -2550,6 +2558,8 @@ export default defineSchema({
     provider: v.optional(v.literal("onenote")),
     grantId: v.string(),
     rootKey: v.optional(v.string()),
+    /** A notebook whose folder was deleted in the Library: this grant stops syncing. */
+    removedInSpectraAt: v.optional(v.number()),
     rootOrgNodeId: v.optional(v.id("orgNodes")),
     policyId: v.optional(v.id("syncPolicies")),
     state: v.union(
@@ -4738,6 +4748,8 @@ export default defineSchema({
     // they share it (or the workspace shares new work by default).
     accessProjection: v.optional(v.boolean()),
     pinned: v.optional(v.boolean()),
+    // A folder's own colour (a palette token or #rrggbb); absent, it is drawn plain.
+    color: v.optional(v.string()),
     // Direct live children only. Writes maintain this transactionally; old
     // rows are filled by orgTree.backfillChildCounts before rollout.
     childCount: v.optional(v.number()),
@@ -5210,8 +5222,11 @@ export default defineSchema({
         v.literal("uploading"),
         v.literal("active"),
         v.literal("quarantined"),
+        // Kept past its time: the bytes and words are gone, the name stays.
+        v.literal("expired"),
       ),
     ),
+    expiredAt: v.optional(v.number()),
     uploadReceipt: v.optional(v.string()),
     quarantineReason: v.optional(v.string()),
     name: v.string(),
@@ -5234,7 +5249,8 @@ export default defineSchema({
   })
     .index("by_storage", ["storageId"])
       .index("by_run_execution", ["runId", "executionId"])
-    .index("by_owner_created", ["ownerAccountId", "createdAt"]),
+    .index("by_owner_created", ["ownerAccountId", "createdAt"])
+    .index("by_status_created", ["status", "createdAt"]),
 
   spectraOperations: defineTable({
     runId: v.optional(v.id("spectraAiRuns")),

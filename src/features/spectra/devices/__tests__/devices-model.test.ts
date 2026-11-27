@@ -130,11 +130,11 @@ describe("devices model", () => {
 
   it("tells apart a Bridge that still reports to Spectra but this browser can't reach, from one that stopped", () => {
     const unreachable = devicesModel({ local: { reachability: "not-running", status: status({ paired: false }) }, cloud, now: NOW });
-    expect(unreachable.thisComputer?.detail).toMatch(/is connected, but this browser can't reach it/);
+    expect(unreachable.thisComputer?.detail).toMatch(/is on, but this browser can't reach it/);
     const quiet = devicesModel({ local: { reachability: "not-running", status: status({ paired: false }) }, cloud, now: NOW + DEVICE_ONLINE_MS });
-    expect(quiet.thisComputer?.detail).toBe("Spectra for desktop isn't running. Open it on this computer, then try again.");
+    expect(quiet.thisComputer?.detail).toBe("Spectra for desktop isn't running. Open it, then try again.");
     const running = devicesModel({ local: { reachability: "running", status: status({ paired: false }) }, cloud, now: NOW });
-    expect(running.thisComputer?.detail).toBe("Spectra for desktop is running. Try again to reconnect this browser to it.");
+    expect(running.thisComputer?.detail).toBe("Spectra for desktop is open. Try again to connect this browser.");
   });
 
   it("says out of date when this Bridge is too old", () => {
@@ -164,7 +164,7 @@ describe("devices model", () => {
   });
 
   it("writes problems and times as people say them", () => {
-    expect(problemSentence("folder-error", "Biology")).toBe("Biology stopped syncing. Retry it to try again.");
+    expect(problemSentence("folder-error", "Biology")).toBe("Biology stopped syncing. Try again.");
     expect(problemSentence(undefined)).toBeUndefined();
     expect(timeAgo(NOW - 20_000, NOW)).toBe("just now");
     expect(timeAgo(NOW - 60_000, NOW)).toBe("1 minute ago");

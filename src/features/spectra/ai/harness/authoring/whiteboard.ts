@@ -875,10 +875,46 @@ function printoutWords(node: WhiteboardNode, text: string, label: string) {
   throw new AuthoringError(`${label}: "${truncate(text, 60)}" is not among the words read in ${node.id}; quote them as the readback shows them.`);
 }
 
+const NAMED_INKS: Array<[string, [number, number, number]]> = [
+  ["black", [31, 31, 31]], ["grey", [128, 128, 128]], ["blue", [47, 95, 179]], ["light blue", [127, 211, 247]], ["red", [194, 59, 59]],
+  ["green", [46, 125, 79]], ["light green", [139, 224, 139]], ["purple", [122, 79, 181]], ["yellow", [224, 180, 0]], ["pink", [208, 69, 142]], ["orange", [232, 112, 60]],
+];
+
+/** A stroke colour by its nearest plain name. */
+function inkName(hex: string) {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!match) return "black";
+  const rgb = [0, 2, 4].map((at) => parseInt(match[1]!.slice(at, at + 2), 16));
+  let best = NAMED_INKS[0]!;
+  let distance = Infinity;
+  for (const named of NAMED_INKS) {
+    const d = named[1].reduce((sum, channel, index) => sum + (channel - rgb[index]!) ** 2, 0);
+    if (d < distance) [best, distance] = [named, d];
+  }
+  return best[0];
+}
+
+/** Where ink is, in what colours, and the words it sits on or beside, so the model knows where to look. */
+function inkPlace(board: WhiteboardContent, node: WhiteboardNode) {
+  const content = node.content && typeof node.content === "object" ? (node.content as { strokes?: Array<{ color?: unknown }> }) : {};
+  const colours = [...new Set((Array.isArray(content.strokes) ? content.strokes : []).map((stroke) => inkName(typeof stroke.color === "string" ? stroke.color : "")))];
+  const area = `at x ${Math.round(node.x)}–${Math.round(node.x + node.width)}, y ${Math.round(node.y)}–${Math.round(node.y + node.height)}`;
+  const worded = board.nodes.filter((other) => other.pageId === node.pageId && other.id !== node.id && other.type !== "drawing" && !other.hidden);
+  const gap = (other: WhiteboardNode) =>
+    Math.hypot(
+      Math.max(0, other.x - (node.x + node.width), node.x - (other.x + other.width)),
+      Math.max(0, other.y - (node.y + node.height), node.y - (other.y + other.height)),
+    );
+  const nearest = worded.map((other) => ({ other, gap: gap(other) })).sort((left, right) => left.gap - right.gap)[0];
+  const words = nearest ? truncate((whiteboardNodeText(nearest.other) || printedLines(nearest.other).map((line) => line.text).join(" ")).replace(/\s+/g, " ").trim(), 50) : "";
+  const near = nearest && nearest.gap <= 120 ? `, ${nearest.gap === 0 ? "over" : "beside"} ${nearest.other.id}${words ? ` "${words}"` : nearest.other.type === "image" ? " (a picture)" : ""}` : "";
+  return `${colours.length ? `${colours.join(" and ")}, ` : ""}${area}${near}`;
+}
+
 function nodeLine(board: WhiteboardContent, node: WhiteboardNode) {
   const flags = isReadOnly(board, node) ? " read-only" : "";
   if (node.type === "drawing")
-    return `- ${node.id} (ink${flags}): ${drawingSummary(node)}${node.semanticLabel && node.semanticLabel !== "Ink" ? `, ${truncate(node.semanticLabel, 80)}` : ""}`;
+    return `- ${node.id} (ink${flags}): ${drawingSummary(node)}, ${inkPlace(board, node)}${node.semanticLabel && node.semanticLabel !== "Ink" ? `, ${truncate(node.semanticLabel, 80)}` : ""}`;
   if (node.type === "image") {
     const content = record(node.content);
     const name = typeof content.name === "string" ? content.name : node.semanticLabel ?? "picture";
@@ -892,8 +928,20 @@ function nodeLine(board: WhiteboardContent, node: WhiteboardNode) {
   return `- ${node.id} (${node.type}${flags}): ${truncate(value, 160)}${printed ? `; printed in it${record(node.content).printoutFrame ? " (words can be marked with mark text)" : ""}: ${truncate(printed, 2_400)}` : ""}`;
 }
 
+/** Ink is read here only by where it is: what it says or draws is seen with view_board. */
+function inkNote(board: WhiteboardContent) {
+  const ink = board.nodes.filter((node) => node.type === "drawing" && !node.hidden).length;
+  return ink ? `
+${ink} ink drawing${ink === 1 ? "" : "s"} (handwriting, marks, sketches) listed by place only: look at them with view_board (node or region for a close look).` : "";
+}
+
 export function whiteboardOutline(content: unknown, max = 4_000) {
   const board = normalizeWhiteboardContent(content);
+  const note = inkNote(board);
+  return truncate(outlineBody(board, Math.max(400, max - note.length)) + note, max);
+}
+
+function outlineBody(board: WhiteboardContent, max: number) {
   const edges = (pageId?: string) =>
     board.edges.filter((edge) => !pageId || edge.pageId === pageId).map((edge) => `- ${edge.from} → ${edge.to}${edge.label ? ` "${edge.label}"` : ""}`);
   if (board.pages.length <= 1 && !isNotebook(board)) {

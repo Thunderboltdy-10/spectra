@@ -34,7 +34,7 @@ vi.mock("@/features/spectra/components/viewport-readiness-mount", () => ({ Viewp
 vi.mock("@/features/spectra/components/route-side-panel-host", () => ({ RouteSidePanelHost: () => null }));
 vi.mock("@/features/spectra/components/viewport-reference-picker", () => ({ ViewportReferencePicker: () => null }));
 vi.mock("@/features/spectra/island/island-host", () => ({ IslandHost: () => null }));
-vi.mock("@/features/spectra/bridge/product-offline-banner", () => ({ ProductOfflineBanner: () => null }));
+vi.mock("@/features/spectra/bridge/product-offline-banner", () => ({ ProductOfflineBanner: () => null, OfflineMark: () => null }));
 vi.mock("@/features/spectra/collaboration/app-choreography-host", () => ({ AppChoreographyMount: () => null }));
 vi.mock("@/components/ui/dropdown-menu", () => { const Pass = ({ children }: { children?: ReactNode }) => <>{children}</>; const Nothing = () => null; return { DropdownMenu: Pass, DropdownMenuTrigger: Pass, DropdownMenuContent: Nothing, DropdownMenuItem: Nothing, DropdownMenuLabel: Nothing, DropdownMenuSeparator: Nothing, DropdownMenuRadioGroup: Nothing, DropdownMenuRadioItem: Nothing, OverflowMenu: Nothing }; });
 vi.mock("./account-menu", () => ({ AccountMenu: () => null }));

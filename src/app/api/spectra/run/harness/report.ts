@@ -160,7 +160,7 @@ export async function saveAssistantMessage(params: {
   /** The work this run created, edited or referenced: one card each. */
   artifacts?: Array<{ id: string; type: string; title: string; action: string; change?: string; region?: string }>;
   /** Widgets the run showed, so the saved reply shows them again. */
-  widgets?: Array<{ id: string; title: string; html: string }>;
+  widgets?: Array<{ id: string; title: string; html: string; textAt?: number }>;
   /** The sources the reply cites, so its citations open them. */
   sources?: RunSource[];
   /** Active time: the working stretches, without waits for the person. */

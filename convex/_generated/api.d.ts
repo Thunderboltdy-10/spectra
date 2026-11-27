@@ -127,6 +127,7 @@ import type * as replicaProjectionBase from "../replicaProjectionBase.js";
 import type * as replicas from "../replicas.js";
 import type * as retainedContentAccess from "../retainedContentAccess.js";
 import type * as retainedPinAccess from "../retainedPinAccess.js";
+import type * as runAttachmentSweep from "../runAttachmentSweep.js";
 import type * as school from "../school.js";
 import type * as schoolRecordSummaries from "../schoolRecordSummaries.js";
 import type * as schoolSyncSchema from "../schoolSyncSchema.js";
@@ -299,6 +300,7 @@ declare const fullApi: ApiFromModules<{
   replicas: typeof replicas;
   retainedContentAccess: typeof retainedContentAccess;
   retainedPinAccess: typeof retainedPinAccess;
+  runAttachmentSweep: typeof runAttachmentSweep;
   school: typeof school;
   schoolRecordSummaries: typeof schoolRecordSummaries;
   schoolSyncSchema: typeof schoolSyncSchema;

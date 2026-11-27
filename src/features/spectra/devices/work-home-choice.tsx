@@ -38,7 +38,7 @@ const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; note: string; 
     impacts: [
       { good: true, text: "Your writing never leaves this computer on its own" },
       { good: true, text: "Opens and saves instantly, even offline" },
-      { good: false, text: "If this computer is lost, so is the artifact" },
+      { good: false, text: "If this computer is lost, so is your work" },
     ],
   },
   {
@@ -47,9 +47,9 @@ const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; note: string; 
     note: "Best with several computers, or if this one could be lost",
     impacts: [
       { good: true, text: "Opens and saves instantly, even offline" },
-      { good: true, text: "A copy is saved online with Spectra once a day, so a lost computer costs a day at most" },
-      { good: true, text: "Your other computers open it from the backup, and edits on each meet at the next backup" },
-      { good: false, text: "Not on every edit: the other computer sees changes once a backup is made" },
+      { good: true, text: "A copy is saved online once a day, so losing this computer costs a day at most" },
+      { good: true, text: "Your other computers open it from the backup" },
+      { good: false, text: "Other computers see changes after the next backup, not on every edit" },
     ],
   },
   {

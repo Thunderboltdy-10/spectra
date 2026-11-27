@@ -52,7 +52,7 @@ it.each([["/calendar", "Library"], ["/chat", "Calendar"]])("keeps the shell when
   expect(route.router.push).not.toHaveBeenCalled();
   expect(route.error).toHaveBeenCalledExactlyOnceWith(SPECTRA_REQUEST_UNREACHABLE);
   expect(screen.getByText("Open artifact stays here")).toBeTruthy();
-  expect(screen.getByRole("status").textContent).toContain("This device is offline");
+  expect(screen.getByRole("status").textContent).toContain("You're offline");
 });
 
 it("keeps normal online navigation available", async () => {

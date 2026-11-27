@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import { toast } from "@/components/ui/toast";
 import { treeFailureMessage, useTreeActions } from "./tree-client";
+import { undoMove } from "./workspace-transfer";
 
 /*
  * Laying one card on another (LIBRARY.md, "Stacks"). The card itself follows
@@ -156,7 +157,7 @@ export function useShelfMoveInto(nameOf: (placeId: string) => string | undefined
     const name = nameOf(placeId) ?? document.querySelector<HTMLElement>(`[data-shelf-place="${CSS.escape(placeId)}"]`)?.dataset.shelfName;
     actions
       .move([nodeId], placeId)
-      .then(() => toast.success(name ? `Moved to ${name}.` : "Moved."))
+      .then((result) => toast.success(name ? `Moved to ${name}.` : "Moved.", { action: undoMove(actions, result.previous) }))
       .catch((error) => toast.error(treeFailureMessage(error, "That move did not go through.")));
   };
 }

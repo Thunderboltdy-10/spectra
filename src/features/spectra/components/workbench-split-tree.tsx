@@ -125,7 +125,7 @@ export function WorkbenchSplitTree({
           className={`${horizontal ? "w-2 cursor-col-resize" : "h-2 cursor-row-resize"} group relative shrink-0 bg-transparent outline-none focus-visible:bg-[color-mix(in_oklab,var(--accent-cyan)_18%,transparent)]`}
           aria-label={`Resize ${horizontal ? "columns" : "rows"}`}
         >
-          <span className={`absolute bg-[var(--border-default)] group-hover:bg-[var(--accent-cyan)] ${horizontal ? "inset-y-0 left-1/2 w-px" : "inset-x-0 top-1/2 h-px"}`} />
+          <span className={`absolute bg-transparent transition-colors group-hover:bg-[var(--accent-cyan)] group-focus-visible:bg-[var(--accent-cyan)] ${horizontal ? "inset-y-0 left-1/2 w-px" : "inset-x-0 top-1/2 h-px"}`} />
         </button>
         <div className="flex h-full min-h-0 min-w-0 flex-1">{render(current.second)}</div>
       </div>

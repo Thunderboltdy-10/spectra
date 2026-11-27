@@ -627,6 +627,35 @@ describe("DOCX preservation lens", () => {
       ).not.toThrow();
   });
 
+  it("renders Word's CJK angle brackets and unsizable delimiters as valid KaTeX", async () => {
+    // EE6.docx: Word wrote 〈 〉 (U+3008/9, or U+2329/A) after \left, which KaTeX refuses.
+    const source = await fixture("equation-omml.docx");
+    const { unzipSync, zipSync, strFromU8, strToU8 } = await import("fflate");
+    const files = unzipSync(source);
+    const documentName = Object.keys(files).find((name) => name.endsWith("word/document.xml"))!;
+    const xml = strFromU8(files[documentName]!);
+    const delimited = (begin: string, end: string) =>
+      `<m:oMath><m:d><m:dPr><m:begChr m:val="${begin}"/><m:endChr m:val="${end}"/></m:dPr>` +
+      `<m:e><m:r><m:t>x</m:t></m:r></m:e></m:d></m:oMath>`;
+    const paragraphs = [
+      ["\u3008", "\u3009"],
+      ["\u2329", "\u232A"],
+      ["\u00AB", "\u00BB"],
+    ].map(([begin, end]) => `<w:p>${delimited(begin!, end!)}</w:p>`).join("");
+    files[documentName] = strToU8(
+      xml.replace(/<w:body>[\s\S]*?(<w:sectPr[\s\S]*?<\/w:sectPr>)<\/w:body>/, `<w:body>${paragraphs}$1</w:body>`),
+    );
+    const opened = await docxLens.open(zipSync(files));
+    const equations = opened.projection.blocks.flatMap((block) => block.inlineContent ?? []).filter((item) => item.kind === "equation");
+    expect(equations).toHaveLength(3);
+    expect(equations[0]!.latex).toContain(String.raw`\left\langle`);
+    expect(equations[1]!.latex).toContain(String.raw`\left\langle`);
+    // « » cannot follow \left: written beside the group instead.
+    expect(equations[2]!.latex).not.toContain(String.raw`\left`);
+    for (const equation of equations)
+      expect(() => katex.renderToString(equation.latex, { throwOnError: true, strict: "ignore" })).not.toThrow();
+  });
+
   it("promotes a paragraph containing only oMathPara to an editable display equation", async () => {
     const source = await fixture("equation-omml.docx");
     const { unzipSync, zipSync, strFromU8, strToU8 } = await import("fflate");

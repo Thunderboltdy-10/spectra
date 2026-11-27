@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronLeft, Pipette, Plus } from "@/components/icons/glyph-icons";
+import { Check, ChevronLeft, Pipette, Plus, X } from "@/components/icons/glyph-icons";
 import {
   useId,
   useRef,
@@ -46,6 +46,11 @@ function keepOwn(next: readonly string[]) {
     // A browser that keeps nothing still has them until the page closes.
   }
   for (const watcher of watchers) watcher();
+}
+
+/** A colour mixed once and no longer wanted leaves the person's own. */
+function forgetOwn(color: string) {
+  keepOwn(readOwn().filter((entry) => entry !== color));
 }
 
 function useOwnColors() {
@@ -294,7 +299,37 @@ export function ColorPalette({
           <button type="button" className="color-dot color-dot-new" aria-label="Mix a colour" title="Mix a colour" onClick={() => setMixing(true)}>
             <Plus className="size-3.5" strokeWidth={2.5} />
           </button>
-          {others.slice(0, MOST_OWN).map(dot)}
+          {others.slice(0, MOST_OWN).map((swatch) =>
+            // The colour in use stays; any other of the person's own can go.
+            swatch === current || !mine.includes(swatch) ? (
+              dot(swatch)
+            ) : (
+              <span
+                key={swatch}
+                className="color-own"
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  forgetOwn(swatch);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== "Delete" && event.key !== "Backspace") return;
+                  event.preventDefault();
+                  forgetOwn(swatch);
+                }}
+              >
+                {dot(swatch)}
+                <button
+                  type="button"
+                  className="color-own-remove"
+                  aria-label={`Remove ${swatch} from your colours`}
+                  title="Remove from your colours"
+                  onClick={() => forgetOwn(swatch)}
+                >
+                  <X className="size-2.5" strokeWidth={3} />
+                </button>
+              </span>
+            ),
+          )}
         </div>
       </div>
     </div>

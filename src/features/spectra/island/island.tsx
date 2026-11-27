@@ -178,6 +178,9 @@ export function Island() {
   const peekTimer = useRef(0);
   const quietUntil = useRef(0);
   const pointerInside = useRef(false);
+  // A rest picked on the island itself applies at once; folded under the pointer, it waits for that pointer to go.
+  const restChosen = useRef(false);
+  const heldAtRest = useRef(false);
   const focusOnShow = useRef(false);
 
   // The island as the field sees it: its outline for light to leave from, Spectra's mark to take things in.
@@ -305,9 +308,20 @@ export function Island() {
 
   // The resting shape follows the page and the settings.
   useEffect(() => {
-    // Told to fold or hide while it is in use, it waits for the hand to leave.
-    const inUse = pointerInside.current || composerRef.current?.hasContent() || composerRef.current?.element()?.contains(document.activeElement);
+    // A rest chosen just now takes effect at once, under the hand that chose it; words being written still hold it.
+    const chosen = restChosen.current;
+    restChosen.current = false;
+    // Told to fold or hide while it is in use otherwise, it waits for the hand to leave.
+    const inUse = chosen
+      ? composerRef.current?.hasContent()
+      : pointerInside.current || composerRef.current?.hasContent() || composerRef.current?.element()?.contains(document.activeElement);
     if (targetRef.current === "composer" && restShape !== "composer" && inUse) return;
+    if (chosen && restShape !== "composer") {
+      setView(null);
+      setReaching(false);
+      const held = document.activeElement;
+      if (held instanceof HTMLElement && held.closest("[data-island]")) held.blur();
+    }
     void go(restShape);
   }, [go, restShape]);
 
@@ -1340,6 +1354,8 @@ export function Island() {
             onReadAll={readable.length > 1 ? readAll : null}
             onRest={(where) => {
               if (where === wake) return;
+              restChosen.current = true;
+              heldAtRest.current = pointerInside.current;
               update("ai", { islandWake: where });
               if (where === "prism") return;
               closeView();
@@ -1361,6 +1377,7 @@ export function Island() {
             unread={unread}
             busy={sealWaits}
             barOf={() => composerRef.current?.element()}
+            heldAtStart={heldAtRest.current}
             onOpen={(how) => void go("composer", { focus: how === "press" })}
             onAway={() => {
               if (!pointerInside.current) scheduleClose();

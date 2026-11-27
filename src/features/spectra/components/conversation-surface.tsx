@@ -64,7 +64,7 @@ import { runTabCard, useRunTabs } from "../island/run-tabs";
 import { AnsweredInputs, HarnessInputPanel, WorkTouchCards, messageTouches } from "./harness-run-parts";
 import { HarnessWidgets, messageWidgets } from "./thread-widget";
 import { answerLabel, forgetAnswered, liveAnswerKey, noteAnswered, useAnsweredNotes } from "../ai/answered-inputs";
-import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields } from "../ai/harness-exchange";
+import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields, type LiveWidget } from "../ai/harness-exchange";
 import { parseSpectraStreamEvent, type HarnessArtifactTouchView } from "../ai/stream-events";
 
 function operationLabel(
@@ -1173,10 +1173,16 @@ function rememberWatchedRun(exchange: SpectraLiveExchange) {
  * between them sitting where it was done. Each stretch folds when the reply moves
  * past it, and the run's time shows only on the first.
  */
+/** Visuals that know where in the reply they were drawn, and those from before that was kept. */
+const placedWidgets = (widgets: readonly LiveWidget[] | undefined) => (widgets ?? []).filter((widget) => widget.textAt !== undefined);
+const unplacedWidgets = (widgets: readonly LiveWidget[] | undefined) => (widgets ?? []).filter((widget) => widget.textAt === undefined);
+
 function ChronologicalReply({
   content,
   steps,
   answers,
+  widgets,
+  renderWidgets,
   active,
   hasOutput,
   persistKey,
@@ -1188,6 +1194,9 @@ function ChronologicalReply({
   content: string;
   steps: SpectraLiveExchange["steps"];
   answers?: SpectraLiveExchange["answers"];
+  /** Visuals placed among the words; the rest follow the reply. */
+  widgets?: readonly LiveWidget[];
+  renderWidgets?: (widgets: readonly LiveWidget[]) => ReactNode;
   active: boolean;
   hasOutput: boolean;
   persistKey: string;
@@ -1196,7 +1205,7 @@ function ChronologicalReply({
   workedMs?: number;
   renderText: (text: string, last: boolean) => ReactNode;
 }) {
-  const blocks = replyBlocks(content, steps, answers);
+  const blocks = replyBlocks(content, steps, answers, renderWidgets ? widgets : undefined);
   const lastIndex = blocks.length - 1;
   return (
     <>
@@ -1205,6 +1214,8 @@ function ChronologicalReply({
           <Fragment key={index}>{renderText(block.text, index === lastIndex)}</Fragment>
         ) : block.kind === "answers" ? (
           <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} />
+        ) : block.kind === "widgets" ? (
+          <Fragment key={index}>{renderWidgets?.(block.widgets)}</Fragment>
         ) : (
           <ProgressTrace
             key={index}
@@ -2440,6 +2451,10 @@ export function ConversationSurface({
                           content={message.content}
                           steps={replyWork.steps}
                           answers={replyWork.answers?.length ? replyWork.answers : messageAnswers(message.metadata)}
+                          widgets={placedWidgets(messageWidgets(message.metadata))}
+                          renderWidgets={(widgets) => (
+                            <HarnessWidgets widgets={widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
+                          )}
                           active={replyWork.active}
                           hasOutput
                           persistKey={message.runId!}
@@ -2458,9 +2473,11 @@ export function ConversationSurface({
                           )}
                         />
                       ) : (
-                        replyBlocks(message.content, [], messageAnswers(message.metadata)).map((block, index) =>
+                        replyBlocks(message.content, [], messageAnswers(message.metadata), placedWidgets(messageWidgets(message.metadata))).map((block, index) =>
                           block.kind === "answers" ? (
                             <AnsweredInputs key={index} answers={block.answers.map((answer) => ({ ...answer, key: answer.toolCallId }))} />
+                          ) : block.kind === "widgets" ? (
+                            <HarnessWidgets key={index} widgets={block.widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                           ) : block.kind === "text" ? (
                             <SpectraRichContent
                               key={index}
@@ -2483,7 +2500,7 @@ export function ConversationSurface({
                         />
                       ) : null}
                       {message.role === "assistant" ? (
-                        <HarnessWidgets widgets={messageWidgets(message.metadata)} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
+                        <HarnessWidgets widgets={unplacedWidgets(messageWidgets(message.metadata))} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                       ) : null}
                       <ReplyWork
                         threadId={observedThreadId}
@@ -2670,6 +2687,10 @@ export function ConversationSurface({
                       content={liveExchange.content}
                       steps={liveExchange.steps}
                       answers={liveExchange.answers}
+                      widgets={placedWidgets(liveExchange.widgets)}
+                      renderWidgets={(widgets) => (
+                        <HarnessWidgets widgets={widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
+                      )}
                       active={liveExchange.status !== "failed" && liveExchange.status !== "waiting" && liveExchange.status !== "stopped"}
                       hasOutput={
                         Boolean(liveExchange.content) ||
@@ -2691,7 +2712,7 @@ export function ConversationSurface({
                       )}
                     />
                     <ReplyVisualDrafts runId={liveExchange.runId} />
-                    <HarnessWidgets widgets={liveExchange.widgets} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
+                    <HarnessWidgets widgets={unplacedWidgets(liveExchange.widgets)} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                     <ReplyWork
                       threadId={observedThreadId}
                       runId={liveExchange.runId}

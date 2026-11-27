@@ -176,6 +176,8 @@ async function extractPptxText(buffer: Uint8Array, characterLimit: number) {
 const MAX_FILES = 24;
 /** All attachments of one request share this much extracted text. */
 const EXTRACTED_TEXT_BUDGET = 80_000;
+/** How much of one file read_attachment can page through. */
+const WHOLE_FILE_CHARS = 1_000_000;
 const count = (value: number) => value.toLocaleString("en-US");
 
 type Extraction = {
@@ -190,10 +192,10 @@ type Extraction = {
  * keep all their text and the rest is split among the longer ones. A long
  * first file can no longer leave a later file with nothing.
  */
-function allocateExtractedText(extractions: Extraction[]) {
+function allocateExtractedText(extractions: Extraction[], budget: number) {
   const texts = extractions.filter((entry) => entry.attachment.extractedText);
   const allowance = new Map<Extraction, number>();
-  let remaining = EXTRACTED_TEXT_BUDGET;
+  let remaining = budget;
   const bySize = [...texts].sort(
     (left, right) =>
       left.attachment.extractedText!.length - right.attachment.extractedText!.length,
@@ -216,9 +218,16 @@ function truncationWarning(entry: Extraction, retained: number) {
     : `Only the first ${count(retained)} of ${count(totalCharacters)} characters were read; the rest of the file was not.`;
 }
 
+/**
+ * `whole`: a file opened again by itself (read_attachment), which pages
+ * through its words, so far more of them are read than a message carries.
+ */
 export async function prepareAttachments(
   input: AttachmentInput[] | undefined,
+  options: { whole?: boolean } = {},
 ): Promise<PreparedAttachment[]> {
+  const textCap = options.whole ? WHOLE_FILE_CHARS : 40_000;
+  const tableCap = options.whole ? WHOLE_FILE_CHARS : 60_000;
   const rows = Array.isArray(input) ? input.slice(0, MAX_FILES) : [];
   const extractions: Extraction[] = [];
   for (const row of rows) {
@@ -248,7 +257,7 @@ export async function prepareAttachments(
     if (row.handling === "pdf") {
       if (size > 10 * 1024 * 1024 || typeof row.data !== "string" || !row.data.startsWith("data:application/pdf;base64,"))
         throw new Error(`Invalid PDF attachment: ${name}`);
-      const local = await extractPdfText(attachmentBuffer(row.data, name, 10 * 1024 * 1024), 60_000);
+      const local = await extractPdfText(attachmentBuffer(row.data, name, 10 * 1024 * 1024), tableCap);
       extractions.push({
         attachment: { name, mimeType: "application/pdf", size, handling: "pdf", data: row.data, extractedText: local.text, pageCount: local.pageCount, sourceMap: local.sourceMap },
         totalCharacters: local.truncated ? undefined : local.text.length,
@@ -260,7 +269,7 @@ export async function prepareAttachments(
       if (size > 2 * 1024 * 1024 || typeof row.data !== "string") throw new Error(`Invalid text attachment: ${name}`);
       const full = row.data.replace(/\u0000/g, "");
       extractions.push({
-        attachment: { name, mimeType, size, handling: "text", extractedText: full.slice(0, 40_000) },
+        attachment: { name, mimeType, size, handling: "text", extractedText: full.slice(0, textCap) },
         totalCharacters: full.length,
         stoppedEarly: false,
       });
@@ -277,7 +286,7 @@ export async function prepareAttachments(
       const html = await mammoth.convertToHtml(docx);
       const full = result.value.replace(/\u0000/g, "");
       extractions.push({
-        attachment: { name, mimeType, size, handling: "docx", data: row.data, extractedText: full.slice(0, 40_000), structuredRepresentation: { kind: "docx", value: { html: html.value, messages: [...result.messages, ...html.messages].map((message) => message.message) } } },
+        attachment: { name, mimeType, size, handling: "docx", data: row.data, extractedText: full.slice(0, textCap), structuredRepresentation: { kind: "docx", value: { html: html.value, messages: [...result.messages, ...html.messages].map((message) => message.message) } } },
         totalCharacters: full.length,
         stoppedEarly: false,
       });
@@ -288,17 +297,17 @@ export async function prepareAttachments(
       if (size > maximum * 1024 * 1024 || typeof row.data !== "string") throw new Error(`Invalid ${row.handling.toUpperCase()} attachment: ${name}`);
       const buffer = attachmentBuffer(row.data, name, maximum * 1024 * 1024);
       // One character past the cap tells a complete file from a cut one.
-      const probe = await (row.handling === "xlsx" ? extractXlsxText(buffer, 60_001) : extractPptxText(buffer, 60_001));
+      const probe = await (row.handling === "xlsx" ? extractXlsxText(buffer, tableCap + 1) : extractPptxText(buffer, tableCap + 1));
       extractions.push({
-        attachment: { name, mimeType, size, handling: row.handling, data: row.data, extractedText: probe.slice(0, 60_000) },
-        totalCharacters: probe.length > 60_000 ? undefined : probe.length,
-        stoppedEarly: probe.length > 60_000,
+        attachment: { name, mimeType, size, handling: row.handling, data: row.data, extractedText: probe.slice(0, tableCap) },
+        totalCharacters: probe.length > tableCap ? undefined : probe.length,
+        stoppedEarly: probe.length > tableCap,
       });
       continue;
     }
     throw new Error(`Unsupported attachment type: ${name}`);
   }
-  const allowance = allocateExtractedText(extractions);
+  const allowance = allocateExtractedText(extractions, options.whole ? WHOLE_FILE_CHARS : EXTRACTED_TEXT_BUDGET);
   const prepared = extractions.map((entry): PreparedAttachment => {
     const { attachment } = entry;
     if (!attachment.extractedText) return attachment;

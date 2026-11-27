@@ -144,7 +144,7 @@ export type StoredAttachment = {
 };
 
 /** Stored files read back and prepared for the model. */
-export async function prepareStoredAttachments(rows: StoredAttachment[]) {
+export async function prepareStoredAttachments(rows: StoredAttachment[], options: { whole?: boolean } = {}) {
   const raw = await Promise.all(
     rows.map(async (row) => {
       if (!row.url) throw new Error("ATTACHMENT_STORAGE_URL_EXPIRED");
@@ -165,7 +165,7 @@ export async function prepareStoredAttachments(rows: StoredAttachment[]) {
       };
     }),
   );
-  const prepared = await prepareAttachments(raw.map(({ input }) => input));
+  const prepared = await prepareAttachments(raw.map(({ input }) => input), options);
   return prepared.map((attachment, index) => ({
     ...attachment,
     id: raw[index]!.row.originalFileId ?? raw[index]!.row.runAttachmentId,

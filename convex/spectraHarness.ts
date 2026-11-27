@@ -267,6 +267,11 @@ export const joinableRun = query({
     }
     if (!run || run.ownerAccountId !== actor._id || run.schoolId !== actor.schoolId) return null;
     if (!ACTIVE.has(run.status) || !run.executionId) return null;
+    // A worker that stopped renewing its lease is gone: a message joining its
+    // run would wait on nobody, and its files would never be read. It starts
+    // a run of its own instead, and the dead one is settled as usual.
+    if ((run.status === "queued" || run.status === "running") && run.leaseExpiresAt !== undefined && run.leaseExpiresAt < Date.now())
+      return null;
     const row = await stateRow(ctx, run._id);
     const pending = row && row.executionId === run.executionId && !row.answer ? record(row.pending) : {};
     const waiting = run.status === "awaiting_resolution" || run.status === "awaiting_confirmation";

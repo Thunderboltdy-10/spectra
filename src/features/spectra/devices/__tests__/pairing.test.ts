@@ -105,6 +105,6 @@ describe("connecting this computer", () => {
     const result = await pairing.start(async () => {
       throw new Error("Pairing expired");
     });
-    expect(result).toEqual({ phase: "failed", message: "This connection attempt timed out. Try again." });
+    expect(result).toEqual({ phase: "failed", message: "That took too long. Try connecting again." });
   });
 });

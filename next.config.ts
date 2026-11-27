@@ -42,6 +42,10 @@ const nextConfig: NextConfig = {
       "./node_modules/@types/react-dom/package.json",
       "./node_modules/csstype/index.d.ts",
       "./node_modules/csstype/package.json",
+      // Python for the assistant loads Pyodide from its folder, by path.
+      "./node_modules/pyodide/**",
+      // Board pictures for the assistant draw their words in this font.
+      "./node_modules/pdfjs-dist/standard_fonts/LiberationSans-*.ttf",
     ],
   },
   turbopack: {

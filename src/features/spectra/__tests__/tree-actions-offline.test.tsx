@@ -63,6 +63,6 @@ it("preserves an already-submitted restore across a later disconnection", async 
 it("does not promise to replay every offline action", () => {
   vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   render(<ProductOfflineBanner />);
-  expect(screen.getByRole("status").textContent).toMatch(/actions.*connection/i);
+  expect(screen.getByRole("status").textContent).toMatch(/keep editing.*waits/i);
   expect(screen.getByRole("status").textContent).not.toContain("send changes");
 });

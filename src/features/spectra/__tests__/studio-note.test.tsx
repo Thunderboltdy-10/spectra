@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StudioNote } from "../components/studio-note";
+import { StudioNote, StudioNoteSlot, StudioNoteTray } from "../components/studio-note";
 
 afterEach(cleanup);
 
@@ -40,5 +40,34 @@ describe("artifact sync notice dismissal", () => {
     rerender(<></>);
     rerender(notice("deck"));
     expect(screen.getByRole("status")).toBeTruthy();
+  });
+});
+
+describe("a note settles beside the title", () => {
+  it("floats for a moment, then lives in the title mark with its actions", () => {
+    vi.useFakeTimers();
+    try {
+      const fix = vi.fn();
+      render(
+        <StudioNoteSlot slot={undefined}>
+          <StudioNoteTray />
+          <StudioNote artifactId="settle" identity="away" tone="warning" actions={<button onClick={fix}>Open Devices</button>}>
+            Spectra for desktop isn&apos;t running.
+          </StudioNote>
+        </StudioNoteSlot>,
+      );
+      expect(screen.getByRole("status").textContent).toContain("isn't running");
+      expect(screen.queryByRole("button", { name: "A note about this work" })).toBeNull();
+      act(() => void vi.advanceTimersByTime(6_100));
+      expect(screen.queryByRole("status")).toBeNull();
+      const mark = screen.getByRole("button", { name: "A note about this work" });
+      expect(mark.dataset.tone).toBe("warning");
+      act(() => void fireEvent.click(mark));
+      expect(document.body.textContent).toContain("isn't running");
+      fireEvent.click(screen.getByRole("button", { name: "Open Devices" }));
+      expect(fix).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

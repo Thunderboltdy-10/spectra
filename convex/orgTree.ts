@@ -1,6 +1,7 @@
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { paginationOptsValidator } from "convex/server";
+import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -36,6 +37,7 @@ import {
   restoreTrashedNode,
   subtreeNodes,
   trashNode,
+  trashSubtreePage as trashSubtreePageRows,
   workspaceContextNodes,
   ARTIFACT_SUMMARY_READ_MODEL_VERSION,
   artifactSummaryFor,
@@ -797,6 +799,40 @@ export const rename = mutation({
   },
 });
 
+/** A palette token or a six-digit hex: nothing else is drawn. */
+const NODE_COLOR = /^(#[0-9a-f]{6}|var\(--[a-z0-9-]{1,40}\))$/i;
+
+/**
+ * Colours a folder, or a workspace (its own colour, as its settings set it).
+ * `null` takes a folder's colour away.
+ */
+export const setColor = mutation({
+  args: { nodeIds: v.array(v.id("orgNodes")), color: v.union(v.string(), v.null()) },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    if (args.nodeIds.length > 200) throw new Error("Colour at most 200 folders at a time.");
+    const color = args.color?.trim().toLowerCase() || null;
+    if (color && !NODE_COLOR.test(color)) throw new Error("That colour cannot be used.");
+    const now = Date.now();
+    let changed = 0;
+    for (const nodeId of new Set(args.nodeIds)) {
+      const node = await requireOwnNode(ctx, nodeId, actor.accountId);
+      if (node.kind === "folder") {
+        if ((node.color ?? null) === color) continue;
+        await ctx.db.patch(node._id, { color: color ?? undefined, updatedAt: now });
+        changed += 1;
+      } else if (node.kind === "workspace" && node.sourceId && color) {
+        const workspaceId = ctx.db.normalizeId("spectraWorkspaces", node.sourceId);
+        if (!workspaceId) continue;
+        await requireWorkspaceCapability(ctx, workspaceId, "modify");
+        await ctx.db.patch(workspaceId, { color, updatedAt: now });
+        changed += 1;
+      }
+    }
+    return { changed };
+  },
+});
+
 export const move = mutation({
   args: {
     nodeIds: v.array(v.id("orgNodes")),
@@ -806,21 +842,34 @@ export const move = mutation({
   },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    if (args.nodeIds.length === 0) return { moved: [] };
+    if (args.nodeIds.length === 0) return { moved: [], previous: [] };
     if (args.nodeIds.length > 200)
       throw new Error("Move at most 200 items at a time.");
     const parentId = await resolveParentId(ctx, args.parentId ?? null);
+    // Work and threads with no other home live in General: the top level holds places.
+    let general: Id<"orgNodes"> | null = null;
+    const homeOf = async (node: Doc<"orgNodes">) => {
+      if (parentId !== null || !LOOSE_KINDS.has(node.kind)) return parentId;
+      general ??= (await ensureGeneralNode(ctx, actor.accountId, actor.schoolId ?? undefined)).node._id;
+      return general;
+    };
     const moved: Id<"orgNodes">[] = [];
+    // Where each one stood, for the caller's Undo.
+    const previous: Array<{ nodeId: Id<"orgNodes">; parentId: Id<"orgNodes"> | null }> = [];
     /* Multi-select keeps the order the caller listed: each node lands after the
        previous one, so a dragged block stays a block. */
     let afterSiblingId = args.afterSiblingId ?? null;
     for (const nodeId of args.nodeIds) {
       const node = await requireOwnNode(ctx, nodeId, actor.accountId);
-      const result = await moveNode(ctx, node, {
-        parentId,
-        beforeSiblingId: afterSiblingId ? null : (args.beforeSiblingId ?? null),
-        afterSiblingId,
-      });
+      previous.push({ nodeId: node._id, parentId: node.parentId ?? null });
+      const home = await homeOf(node);
+      const result = await moveNode(ctx, node, home === parentId
+        ? {
+            parentId,
+            beforeSiblingId: afterSiblingId ? null : (args.beforeSiblingId ?? null),
+            afterSiblingId,
+          }
+        : { parentId: home });
       moved.push(result._id);
       if (result.kind === "work" && result.sourceId) {
         const workId = ctx.db.normalizeId("spectraArtifacts", result.sourceId);
@@ -833,7 +882,7 @@ export const move = mutation({
       }
       afterSiblingId = result._id;
     }
-    return { moved, parentId };
+    return { moved, parentId, previous };
   },
 });
 
@@ -867,6 +916,8 @@ export const trash = mutation({
     if (args.nodeIds.length > 200)
       throw new Error("Delete at most 200 items at a time.");
     const results = [];
+    /** OneNote notebooks whose folder went to the Trash: their computer is told to stop at once. */
+    const stoppedGrants: string[] = [];
     for (const nodeId of args.nodeIds) {
       const node = await requireOwnNode(ctx, nodeId, actor.accountId);
       const sourceWorkId = node.kind === "work" && node.sourceId
@@ -877,13 +928,44 @@ export const trash = mutation({
         : null;
       const sourcePath = replica?.relativePath;
       const trashed = await trashNode(ctx, node);
+      if (node.kind === "folder" && trashed.trashed > 0) stoppedGrants.push(...await stopNotebooksRootedAt(ctx, actor.accountId, node._id));
       /* Only a work that just entered Trash asks for its file: trashing one
          already there (a stale second tab, a retried request) changes
          nothing, so it must not queue another deletion of the file. */
       if (sourceWorkId && sourcePath && trashed.trashed > 0 && !args.leaveFiles) await enqueueStructureRequest(ctx, actor.accountId, sourceWorkId, "delete", sourcePath, undefined, node._id);
       results.push(trashed);
     }
-    return { trashed: results };
+    return { trashed: results, stoppedGrants };
+  },
+});
+
+/**
+ * A OneNote notebook's folder deleted in the Library stops that notebook
+ * syncing: otherwise its computer would bring every page back. OneNote and
+ * its pages are not touched; choosing the notebook again brings it back.
+ */
+async function stopNotebooksRootedAt(ctx: MutationCtx, accountId: Id<"accounts">, nodeId: Id<"orgNodes">) {
+  const mounts = await ctx.db.query("bridgeMounts")
+    .withIndex("by_account_state", (q) => q.eq("accountId", accountId).eq("state", "active"))
+    .take(200);
+  const now = Date.now();
+  const stopped: string[] = [];
+  for (const mount of mounts)
+    if (mount.provider === "onenote" && mount.rootOrgNodeId === nodeId) {
+      await ctx.db.patch(mount._id, { state: "detached", removedInSpectraAt: now, updatedAt: now });
+      stopped.push(mount.grantId);
+    }
+  return stopped;
+}
+
+/** Rest of a big folder going to the Trash (see trashSubtreePage). */
+export const trashSubtreePage = internalMutation({
+  args: { rootId: v.id("orgNodes"), deletedAt: v.number() },
+  handler: async (ctx, args) => {
+    const root = await ctx.db.get(args.rootId);
+    // Restored, or trashed again since: that has the last word.
+    if (!root || root.deletedAt !== args.deletedAt) return 0;
+    return trashSubtreePageRows(ctx, root, args.deletedAt);
   },
 });
 
@@ -1081,6 +1163,9 @@ export const ensureAccountRoots = mutation({
       await ensureWorkspaceNode(ctx, row);
       created += 1;
     }
+    // Work left at the top level from before General held it all moves there.
+    if (await fileLooseIntoGeneral(ctx, actor.accountId, node._id))
+      await ctx.scheduler.runAfter(0, internal.orgTree.fileLooseIntoGeneralPage, { accountId: actor.accountId });
     const roots = await listChildNodes(ctx, actor.accountId, null);
     return {
       generalWorkspaceId: workspace._id,
@@ -1088,6 +1173,34 @@ export const ensureAccountRoots = mutation({
       workspaceNodesCreated: created,
       rootCount: roots.length,
     };
+  },
+});
+
+/** What lives in General rather than at the top level, beside the places. */
+const LOOSE_KINDS = new Set<Doc<"orgNodes">["kind"]>(["work", "thread"]);
+const LOOSE_PAGE = 100;
+
+/** Moves a page of top-level work and threads into General; true while more are left. */
+async function fileLooseIntoGeneral(ctx: MutationCtx, accountId: Id<"accounts">, generalNodeId: Id<"orgNodes">) {
+  const top = await ctx.db
+    .query("orgNodes")
+    .withIndex("by_account_parent_live_order", (q) =>
+      q.eq("accountId", accountId).eq("parentId", null).eq("deletedAt", undefined),
+    )
+    .take(400);
+  const loose = top.filter((node) => LOOSE_KINDS.has(node.kind));
+  for (const node of loose.slice(0, LOOSE_PAGE)) await moveNode(ctx, node, { parentId: generalNodeId });
+  return loose.length > LOOSE_PAGE || (top.length === 400 && loose.length > 0);
+}
+
+export const fileLooseIntoGeneralPage = internalMutation({
+  args: { accountId: v.id("accounts") },
+  handler: async (ctx, args) => {
+    const account = await ctx.db.get(args.accountId);
+    if (!account) return;
+    const { node } = await ensureGeneralNode(ctx, args.accountId, undefined);
+    if (await fileLooseIntoGeneral(ctx, args.accountId, node._id))
+      await ctx.scheduler.runAfter(0, internal.orgTree.fileLooseIntoGeneralPage, args);
   },
 });
 

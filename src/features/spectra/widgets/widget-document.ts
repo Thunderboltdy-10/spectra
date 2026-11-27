@@ -166,7 +166,9 @@ const escapeAttribute = (value: string) =>
 const BRIDGE = `(function(){var root=document.documentElement;var last=0;${CONTENT_HEIGHT_SCRIPT}function report(){var h=spectraContentHeight();if(h&&h!==last){last=h;parent.postMessage({type:"${WIDGET_MESSAGE.size}",height:h},"*");}}window.addEventListener("message",function(e){if(e.source!==parent)return;var d=e.data;if(d&&d.type==="${WIDGET_MESSAGE.theme}"&&(d.theme==="light"||d.theme==="dark"))root.setAttribute("data-theme",d.theme);if(d&&d.type==="${WIDGET_MESSAGE.fonts}"&&typeof d.css==="string"&&!document.getElementById("spectra-fonts")){var s=document.createElement("style");s.id="spectra-fonts";s.textContent=d.css;document.head.appendChild(s);}});if(typeof ResizeObserver==="function"){var ro=new ResizeObserver(report);ro.observe(root);if(document.body)ro.observe(document.body);}if(typeof MutationObserver==="function"){var due=0;new MutationObserver(function(){if(due)return;due=requestAnimationFrame(function(){due=0;report();});}).observe(root,{childList:true,subtree:true,attributes:true,characterData:true});}window.addEventListener("load",report,true);report();})();`;
 
 /** In the thread the visual sits on the conversation's own page, not a panel of its own. */
-const INLINE_SURFACE = "html,body{background:transparent}body{padding:8px 0}";
+// Scrollbars sit on the thread or page behind the frame: no painted track.
+const INLINE_SURFACE =
+  "html,body{background:transparent}body{padding:8px 0}*{scrollbar-width:thin;scrollbar-color:color-mix(in oklab,currentColor 28%,transparent) transparent}";
 
 /** The sandboxed document for the thread's iframe. */
 export function buildWidgetDocument(input: { title: string; html: string; theme: WidgetTheme }) {

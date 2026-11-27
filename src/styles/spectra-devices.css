@@ -575,7 +575,12 @@ a.device-browser-name:hover {
   text-align: left;
 }
 
-.place-in-choice:hover,
+.place-in-choice:disabled {
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+.place-in-choice:not(:disabled):hover,
 .place-in-more:hover {
   background: var(--bg-hover, color-mix(in oklab, var(--text-primary) 6%, transparent));
 }
@@ -2579,6 +2584,22 @@ button.hub-file-main:hover .hub-file-name {
   white-space: nowrap;
   font-size: 13px;
   color: var(--text-tertiary);
+}
+
+/* The same cloud-drive folder on another computer: what ties the two rows together. */
+.hub-file-twin {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+.hub-file-twin[data-linked] {
+  color: var(--text-secondary);
 }
 
 .hub-file-place {

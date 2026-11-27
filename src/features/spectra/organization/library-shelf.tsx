@@ -1,6 +1,7 @@
 "use client";
 
 import { useTypeHidden } from "./hidden-types";
+import { FolderIssueMark } from "../bridge/folder-issues";
 import { ShelfSection } from "./shelf-fold";
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -143,6 +144,8 @@ export function LibraryShelf({
     ...nodes.filter((node) => !isPlaceNode(node)),
   ];
   const shownLoose = allLoose ? loose : loose.slice(0, LOOSE_SHOWN);
+  // Work with no other home is General's; beside the workspaces sit the folders kept at the top.
+  const looseTitle = loose.every(isPlaceNode) ? "Folders" : "Folders and loose items";
   // ManageBac's tasks are touched by every sync, not by the student; they live on each class's page.
   const recentWork = recent.nodes.filter((node) => node.source?.blueprintKey !== "planner_task");
   const recentItems = useShelfStacks(recentWork);
@@ -241,17 +244,19 @@ export function LibraryShelf({
       </div>
 
       {loose.length ? (
-        <aside aria-label="Not in a workspace" className="library-shelf-side">
-          <ShelfSection foldKey="library:loose" id="shelf-loose" title="Not in a workspace">
+        <aside aria-label={looseTitle} className="library-shelf-side">
+          <ShelfSection foldKey="library:loose" id="shelf-loose" title={looseTitle}>
             <ul className="library-loose">
               {shownLoose.map((node) => (
                 <li
                   key={node.nodeId}
+                  className="library-loose-slot"
                   data-shelf-drag={node.nodeId}
                   data-shelf-place={isPlaceNode(node) ? (node.target?.nodeId ?? node.nodeId) : undefined}
                   onPointerDown={(event) => beginDrag(event, node.nodeId, false, true)}
                 >
                   <PlaceRow node={node} onOpen={onOpen} onMenu={onMenu} picking={picking} />
+                  <FolderIssueMark nodeId={node.target?.nodeId ?? node.nodeId} className="library-loose-issue" />
                 </li>
               ))}
             </ul>

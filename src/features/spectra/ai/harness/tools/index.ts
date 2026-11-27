@@ -6,6 +6,8 @@ import { commandTools, runOnlyTools } from "./commands";
 import { createArtifactTool, editArtifactTool, readArtifactTool } from "./artifacts";
 import { listLibraryTool, readAttachmentTool, readCalendarTool, readCommentsTool, readSyllabusTool, readThreadTool, schoolDataTool, searchTool, webSearchTool } from "./context";
 import { askUserTool, showWidgetTool, updateTodosTool, agentHandoffTool } from "./interaction";
+import { runPythonTool } from "./python";
+import { viewBoardTool } from "./board";
 import type { HarnessSession } from "./shared";
 
 export { createSession, type HarnessSession } from "./shared";
@@ -20,12 +22,14 @@ export function buildHarnessTools(session: HarnessSession): AnyHarnessTool[] {
     createArtifactTool(session),
     editArtifactTool(session),
     readArtifactTool(session),
+    ...(session.backend.viewBoard ? [viewBoardTool(session)] : []),
     listLibraryTool(session),
     searchTool(session),
     readThreadTool(session),
     ...(session.backend.readAttachment ? [readAttachmentTool(session)] : []),
     readCommentsTool(session),
     webSearchTool(session),
+    ...(session.backend.runPython ? [runPythonTool(session)] : []),
     readCalendarTool(session),
     schoolDataTool(session),
     readSyllabusTool(session),

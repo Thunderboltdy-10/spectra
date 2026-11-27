@@ -24,8 +24,10 @@ document the reader needs, not the longest one you can produce.
 
 ## Words and figures
 
-People remember what they can see. While planning, ask of every section whether a figure would
-carry it better than words, whether or not a diagram was asked for:
+People remember what they can see. While planning, ask where a figure would carry an idea
+better than words, whether or not a diagram was asked for. Add one only there: many sections
+need none, and a figure for its own sake is clutter. Place it right under the passage it
+explains, never gathered at the end:
 
 - a process, cycle, structure, graph, geometry or cause and effect → a diagram or an
   interactive visual, drawn into the page (below);

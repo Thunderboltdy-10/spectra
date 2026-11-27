@@ -25,14 +25,43 @@ const COPYABLE = new Set(["document", "flashcard_deck", "quiz", "presentation", 
 /** More than this in one duplicate is better done as a move, or in parts. */
 const MOST_COPIED = 200;
 
+export function movedWords(nodes: readonly { name: string }[], to: string) {
+  return nodes.length === 1 ? `${nodes[0]!.name} moved to ${to}.` : `${nodes.length} items moved to ${to}.`;
+}
+
+/**
+ * The toast's Undo for a move: each thing goes back to the folder it came
+ * from, in the order it was moved. `previous` is what the move answered.
+ */
+export function undoMove(
+  actions: ReturnType<typeof useTreeActions>,
+  previous: readonly { nodeId: string; parentId: string | null }[] | undefined,
+) {
+  if (!previous?.length) return undefined;
+  const back = new Map<string | null, string[]>();
+  for (const { nodeId, parentId } of previous) back.set(parentId, [...(back.get(parentId) ?? []), nodeId]);
+  return {
+    label: "Undo",
+    onClick: () =>
+      void (async () => {
+        try {
+          for (const [parentId, nodeIds] of back) await actions.move(nodeIds, parentId);
+          toast.success(previous.length === 1 ? "Moved back." : `${previous.length} items moved back.`);
+        } catch (error) {
+          toast.error(treeFailureMessage(error, "They stayed where they were moved to."));
+        }
+      })(),
+  };
+}
+
 export function useWorkspaceTransfer() {
   const convex = useConvex();
   const actions = useTreeActions();
 
   const moveTo = async (nodes: readonly TreeNode[], to: Destination) => {
     try {
-      await actions.move(nodes.map((node) => node.nodeId), to.nodeId);
-      toast.success(`Moved to ${to.name}.`);
+      const result = await actions.move(nodes.map((node) => node.nodeId), to.nodeId);
+      toast.success(movedWords(nodes, to.name), { action: undoMove(actions, result.previous) });
     } catch (error) {
       toast.error(treeFailureMessage(error, "That move did not go through."));
     }

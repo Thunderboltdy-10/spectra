@@ -1,8 +1,24 @@
+export type PersistedWorkSetItem = { type: "artifact"; id: string; label: string; presentation: "tile"; workspaceId?: string };
+
 export type PersistedWorkspaceHubTab = {
   id: string;
   label: string;
   workspaceId?: string;
+  /** Works side by side in this tab: kept, so a reload brings back the set and not a second Library. */
+  workSet?: PersistedWorkSetItem[];
 };
+
+function parseWorkSet(value: unknown): PersistedWorkSetItem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items = value.slice(0, 24).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    if (row.type !== "artifact" || typeof row.id !== "string" || typeof row.label !== "string") return [];
+    const workspaceId = typeof row.workspaceId === "string" && row.workspaceId ? row.workspaceId : undefined;
+    return [{ type: "artifact" as const, id: row.id.slice(0, 160), label: row.label.slice(0, 200), presentation: "tile" as const, ...(workspaceId ? { workspaceId } : {}) }];
+  });
+  return items.length ? items : undefined;
+}
 
 /** The tab that shows the Library itself rather than one workspace in it. */
 export const LIBRARY_TAB_LABEL = "Library";
@@ -21,7 +37,7 @@ export function parseWorkspaceHubTabs(
     typeof source.activeId === "string" ? source.activeId : null;
   const parsedTabs = (Array.isArray(source.tabs) ? source.tabs : [])
     .slice(0, 16)
-    .flatMap((item) => {
+    .flatMap((item): PersistedWorkspaceHubTab[] => {
       if (!item || typeof item !== "object") return [];
       const row = item as Record<string, unknown>;
       if (typeof row.id !== "string" || typeof row.label !== "string")
@@ -36,6 +52,8 @@ export function parseWorkspaceHubTabs(
         !validWorkspaceIds.has(workspaceId)
       )
         return [];
+      const workSet = workspaceId ? undefined : parseWorkSet(row.workSet);
+      if (workSet) return [{ id: row.id.slice(0, 160), label: row.label.slice(0, 200) || LIBRARY_TAB_LABEL, workSet }];
       return [
         {
           id: row.id.slice(0, 160),

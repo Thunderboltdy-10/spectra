@@ -156,7 +156,7 @@ describe("Inspector and navigation contracts", () => {
     const rail = readFileSync("src/components/layout/rail.tsx", "utf8");
     expect(rail.match(/<aside/g)).toHaveLength(1);
     expect(rail).toContain("data-collapsed={collapsed}");
-    expect(rail).toContain("destinationsFor(identity)");
+    expect(rail).toContain("destinationsFor(identity ?? null)");
     expect(rail).toContain("destinationOrder");
     expect(rail).toContain('spectraBus.on("shell.focusSidebarSearch", () => spectraBus.emit("threads.open", {}))');
     expect(rail).not.toContain("Search recent chats");

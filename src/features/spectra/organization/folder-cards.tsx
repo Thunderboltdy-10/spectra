@@ -1,6 +1,7 @@
 "use client";
 
 import { forwardRef, useEffect, useRef, useState, type CSSProperties } from "react";
+import { FolderIssueMark } from "../bridge/folder-issues";
 import { createPortal } from "react-dom";
 import { Icon } from "@/components/icons";
 import { PickMark, pickable, presentNode, type WorkPicking } from "./library-note";
@@ -172,6 +173,7 @@ function FolderCard({
         onClick={() => (pick ? pick.toggle(node) : onOpen(node))}
         onContextMenu={(event) => onMenu(event, node)}
         className="folder-card"
+        style={folderTint(node)}
       >
         <span aria-hidden className="folder-card-tab">
           <Icon name="folder" size={12} />
@@ -192,6 +194,11 @@ function FolderCard({
         </span>
         {pick ? <PickMark /> : null}
       </button>
+      {pick ? null : (
+        <span className="folder-card-issue" onPointerDown={(event) => event.stopPropagation()}>
+          <FolderIssueMark nodeId={node.nodeId} size="sm" />
+        </span>
+      )}
       {open && !pick && typeof document !== "undefined"
         ? createPortal(
             <FolderPeek
@@ -215,6 +222,14 @@ function FolderCard({
         : null}
     </li>
   );
+}
+
+/** A folder given a colour of its own is made of that paper rather than kraft. */
+function folderTint(node: TreeNode): CSSProperties | undefined {
+  const color = node.kind === "link" ? node.target?.color : node.color;
+  return color
+    ? ({ "--folder-kraft": color, "--folder-ink": `color-mix(in oklab, ${color} 52%, var(--text-primary))` } as CSSProperties)
+    : undefined;
 }
 
 /** One of the folder's artifacts, peeking over its edge: its kind's colour and its name. */

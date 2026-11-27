@@ -151,7 +151,7 @@ describe("sync toggles (P1.I4)", () => {
     ).toContain("isn't running");
     expect(
       pairingFailureMessage("Failed to fetch", { kind: "port-taken" }),
-    ).toContain("answered in place of Spectra for desktop");
+    ).toContain("Another app is using Spectra for desktop's connection");
     expect(pairingFailureMessage("Failed to fetch")).not.toMatch(/Failed to fetch/i);
     expect(
       pairingFailureMessage("Failed to fetch", { kind: "not-running" }, false),
@@ -230,7 +230,7 @@ describe("sync toggles (P1.I4)", () => {
       "Could not find public function for 'bridgeSync:discoverResourcesPage'. Request ID: abc-123";
     expect(isCloudDiscoveryFailure(convexMiss)).toBe(true);
     expect(humanizePublicFailure(convexMiss)).toContain(
-      "could not list files",
+      "couldn't read this folder",
     );
     expect(humanizePublicFailure(convexMiss)).not.toMatch(
       /discoverResourcesPage|Request ID|bridgeSync:/i,
@@ -239,7 +239,7 @@ describe("sync toggles (P1.I4)", () => {
       humanizePublicFailure(
         "Selected on this device. Provider-managed folder detected; conflict windows may be wider.",
       ),
-    ).toContain("managed by another program");
+    ).toContain("Another app also syncs");
     expect(humanizePublicFailure(convexMiss)).not.toContain("Needs attention");
     expect(
       folderChipLabel({
@@ -330,7 +330,7 @@ describe("sync toggles (P1.I4)", () => {
 
   it("prints the storage-change failure sentence once", () => {
     expect(humanizePublicFailure("strategy-transition-failed")).toBe(
-      "The last storage change did not finish. The file on this computer was not removed.",
+      "The last storage change didn't finish. The file on your computer is still there.",
     );
     expect(storage).toMatch(
       /humanizePublicFailure\(\s*strategyTransition\.errorCode\s*\?\?\s*"strategy-transition-failed",?\s*\)/,

@@ -30,6 +30,8 @@ export type OrgNodeView = {
   orderKey: string;
   workspaceContextId?: Id<"spectraWorkspaces">;
   pinned: boolean;
+  /** A folder's own colour. */
+  color?: string;
   isContainer: boolean;
   childCount?: number;
   createdAt: number;
@@ -52,6 +54,7 @@ export type OrgNodeView = {
     /** The work type a linked work is, so its card draws as that work. */
     typeKey?: string;
     nativeFormat?: string;
+    color?: string;
     available: boolean;
   };
   /** Workspace nodes carry their own state so a row can render without a join. */
@@ -137,6 +140,7 @@ export function baseView(node: OrgNode): OrgNodeView {
     orderKey: node.orderKey,
     workspaceContextId: node.workspaceContextId,
     pinned: node.pinned === true,
+    ...(node.color ? { color: node.color } : {}),
     isContainer: isContainerKind(node.kind),
     createdAt: node.createdAt,
     updatedAt: node.updatedAt,
@@ -197,6 +201,7 @@ export async function hydrateNodes(
             name: target.name,
             sourceId: target.sourceId,
             typeKey: target.typeKey,
+            ...(target.color ? { color: target.color } : {}),
             available: target.deletedAt === undefined,
           }
         : undefined;

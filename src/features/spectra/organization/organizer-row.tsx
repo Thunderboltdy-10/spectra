@@ -1,6 +1,7 @@
 "use client";
 
 import { useDeviceWorkAwayNote } from "../bridge/device-work-away";
+import { FolderIssueMark } from "../bridge/folder-issues";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Check, MoreHorizontal, Star, Users } from "@/components/icons/glyph-icons";
 import { sharedLabel, workSourceOf } from "./library-note";
@@ -236,6 +237,7 @@ export const OrganizerRow = memo(function OrganizerRow({
               aria-label="Spectra is working on this"
             />
           ) : null}
+          {node.isContainer ? <FolderIssueMark nodeId={node.nodeId} className="ml-1 align-middle" /> : null}
           {syncLabel ? (
             <StatusBadge
               tone={syncTone === "unknown" ? "neutral" : syncTone}

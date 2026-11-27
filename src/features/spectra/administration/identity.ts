@@ -17,3 +17,11 @@ export function readIdentity() {
   return reading;
 }
 
+
+/**
+ * Forgets who was signed in. The landing page runs the app's own parts in a
+ * made-up world, and what they read there must never be what the app shows.
+ */
+export function forgetIdentity() {
+  kept = null;
+}

@@ -24,6 +24,7 @@ import {
   nextAutoRunAt,
   queueSyncJob,
   writeSyncState,
+  SCHOOL_REFUSAL_CODES,
 } from "./schoolSyncShared";
 import {
   CAS_LEARNING_OUTCOMES,
@@ -215,7 +216,7 @@ export const preferences = query({
  * or the API has none. They leave School's choices rather than standing there
  * failing; a key that gains the route brings them back with the next sync of it.
  */
-const REFUSED_CODES = new Set(["INTEGRATION_PERMISSION_DENIED", "INTEGRATION_ENDPOINT_UNAVAILABLE"]);
+const REFUSED_CODES = SCHOOL_REFUSAL_CODES;
 const REFUSED_REASON = "Your school's ManageBac doesn't share this with Spectra.";
 
 /** Codes that speak of the whole connection, not of one kind. */

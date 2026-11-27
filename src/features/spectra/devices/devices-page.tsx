@@ -261,7 +261,7 @@ export function DevicesPage() {
   async function act(request: LocalDeviceRequest): Promise<boolean> {
     if (request.action === "remove_folder" && request.grantId) {
       const folder = here?.folders.find((entry) => entry.id === request.grantId);
-      setConfirm({ kind: "remove-folder", grantId: request.grantId, name: folder?.path ?? "this selection", selection: folder?.kind ?? "folder" });
+      setConfirm({ kind: "remove-folder", grantId: request.grantId, name: (folder?.kind === "onenote" ? folder.name : folder?.path) ?? "this selection", selection: folder?.kind ?? "folder" });
       return false;
     }
     setBusy(request.grantId ? `${request.action}:${request.grantId}` : request.action);

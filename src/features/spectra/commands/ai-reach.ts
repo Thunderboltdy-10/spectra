@@ -1128,6 +1128,8 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "deviceMoveContent:*": DEVICE_WORK_PLUMBING,
   "landingRequests:submit": "The public landing page's request form; nobody is signed in there.",
   "landingRequests:setStatus": "Operators triage landing page requests from the admin page.",
+  "landingRequests:recordSignIn": "The server records a sign-in from someone with no school so operators can reach them; nobody asks for it.",
+  "orgTree:setColor": "A folder's colour is a person's own visual choice, made from the Library's menu.",
   "memory:remember": "The older memory store, kept for settings; the AI writes its notes through update_memory.",
   "memory:correct": "The older memory store, kept for settings; the AI writes its notes through update_memory.",
   "memory:forget": "The older memory store, kept for settings; the AI writes its notes through update_memory.",

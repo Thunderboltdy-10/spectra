@@ -264,6 +264,10 @@ const OMML_PROPERTY_ELEMENTS = new Set([
 ]);
 
 const OMML_SYMBOLS: Readonly<Record<string, string>> = {
+  "〈": "\\langle{}",
+  "〉": "\\rangle{}",
+  "\u2329": "\\langle{}",
+  "\u232A": "\\rangle{}",
   "α": "\\alpha{}",
   "β": "\\beta{}",
   "γ": "\\gamma{}",
@@ -437,6 +441,15 @@ function latexDelimiter(value: string) {
     "‖": "\\Vert",
     "⟨": "\\langle",
     "⟩": "\\rangle",
+    // Word's equation editor often writes the CJK or technical angle brackets.
+    "〈": "\\langle",
+    "〉": "\\rangle",
+    "\u2329": "\\langle",
+    "\u232A": "\\rangle",
+    "❬": "\\langle",
+    "❭": "\\rangle",
+    "∣": "|",
+    "∥": "\\Vert",
     "⌈": "\\lceil",
     "⌉": "\\rceil",
     "⌊": "\\lfloor",
@@ -449,6 +462,9 @@ function latexDelimiter(value: string) {
   // still be preserved, and a future explicit edit can reject it honestly.
   return mapped[value] ?? value;
 }
+
+/** Delimiters \left and \right accept; any other is written beside the group as a character. */
+const SIZED_DELIMITER = /^(?:[()[\]|./]|\\[{}]|\\(?:Vert|vert|langle|rangle|lceil|rceil|lfloor|rfloor|uparrow|downarrow|updownarrow|Uparrow|Downarrow|Updownarrow|backslash))$/u;
 
 function naryOperator(value: string) {
   const mapped: Record<string, string> = {
@@ -570,7 +586,12 @@ function renderOmmlElement(element: XmlElement, equationArray = false): string {
       return entries[0]!;
     // A command delimiter (\langle) needs a space before the letter that follows it.
     const spaced = (delimiter: string) => (/^\\[A-Za-z]+$/u.test(delimiter) ? `${delimiter} ` : delimiter);
-    return `\\left${spaced(beginning)}${entries.join(` ${separator} `)}\\right${spaced(ending)}`;
+    const body = entries.join(` ${separator} `);
+    if (!SIZED_DELIMITER.test(beginning) || !SIZED_DELIMITER.test(ending)) {
+      const literal = (delimiter: string) => (delimiter === "." ? "" : SIZED_DELIMITER.test(delimiter) ? delimiter : ommlTextToLatex(delimiter));
+      return `${literal(beginning)}${body}${literal(ending)}`;
+    }
+    return `\\left${spaced(beginning)}${body}\\right${spaced(ending)}`;
   }
   if (element.localName === "nary") {
     const properties = ommlChild(element, "naryPr");

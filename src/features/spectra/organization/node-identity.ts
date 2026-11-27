@@ -64,9 +64,14 @@ export function workspaceInk(color: string | undefined) {
   return !color || color === "cyan" ? WORKSPACE_INKS[0][0] : color;
 }
 
+/** A folder in its own colour, when it has one. */
+function folderIdentity(color: string | undefined, open: boolean): NodeIdentity {
+  const base = open ? { ...FOLDER, icon: FolderOpen } : FOLDER;
+  return color ? { ...base, color, soft: `color-mix(in oklab, ${color} 14%, var(--bg-elevated))` } : base;
+}
+
 export function nodeIdentity(node: TreeNode, open = false): NodeIdentity {
-  if (node.kind === "folder")
-    return open ? { ...FOLDER, icon: FolderOpen } : FOLDER;
+  if (node.kind === "folder") return folderIdentity(node.color, open);
   if (node.kind === "workspace") {
     const colour = node.workspace ? workspaceInk(node.workspace.color) : undefined;
     return colour
@@ -79,7 +84,7 @@ export function nodeIdentity(node: TreeNode, open = false): NodeIdentity {
   }
   if (node.kind === "thread") return THREAD;
   if (node.kind === "link")
-    return node.target?.kind === "folder" || node.target?.kind === "workspace" ? FOLDER : REFERENCE;
+    return node.target?.kind === "folder" || node.target?.kind === "workspace" ? folderIdentity(node.target.color, open) : REFERENCE;
   const key = node.source?.blueprintKey as
     | ArtifactCardView["blueprintKey"]
     | undefined;

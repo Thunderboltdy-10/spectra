@@ -137,8 +137,8 @@ export function selectSyncTruth(input: SyncTruthInput): SyncTruth {
           : "Offline",
       detail:
         queued > 0
-          ? "Changes are queued until this device reconnects."
-          : "This device is offline. You can keep editing; Spectra will send changes when you reconnect.",
+          ? "Your changes wait until you're back online."
+          : "You're offline. Keep editing; your changes send once you're back.",
       tone: "warning",
     };
   }
@@ -334,7 +334,7 @@ function fileGone(replicas: readonly ReplicaTruth[]): SyncPresentation | null {
     key: "file-gone",
     state: "offline",
     label: "File deleted",
-    detail: "The file was deleted or moved out of its folder on this computer. This artifact is still here in Spectra.",
+    detail: "This file was deleted or moved on your computer. Spectra still has its copy here.",
     tone: "warning",
     action: { label: "Put it back", kind: "put-back" },
     ready: true,
@@ -450,7 +450,7 @@ export function presentSync(input: PresentSyncInput): SyncPresentation {
         label: queued > 0 ? "Queued" : "Not running",
         detail:
           queued > 0
-            ? "This file is on your computer, which isn't connected right now. Your changes will sync when it is."
+            ? "This file is on your computer, which isn't connected right now. Changes sync once it is."
             : "This file is on your computer. Connect it from Devices to open it here.",
         tone: "warning",
         ready: false,

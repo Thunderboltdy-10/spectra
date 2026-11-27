@@ -862,7 +862,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
       file: input.file.trim().slice(0, 300),
     });
     if (!found.file) return { missing: found.names };
-    return { name: found.file.name, parts: attachmentParts(await prepareStoredAttachments([found.file, ...(found.pages ?? [])])) };
+    return { name: found.file.name, parts: attachmentParts(await prepareStoredAttachments([found.file, ...(found.pages ?? [])], { whole: true }), { whole: true }) };
   }
 
   /** Find a passage by meaning and words: in one conversation, or across them all. */
@@ -899,6 +899,19 @@ export class ConvexHarnessBackend implements HarnessBackend {
         .filter(Boolean)
         .join("\n") + others + note,
     );
+  }
+
+  async viewBoard(input: { artifactId: string; content: unknown; pageId: string; region?: { x: number; y: number; width: number; height: number } }) {
+    const [{ renderBoardPicture }, { boardPictureBytes }] = await Promise.all([import("./board-render"), import("./board-pictures")]);
+    const drawn = await renderBoardPicture(input.content, { pageId: input.pageId, region: input.region, pictureBytes: boardPictureBytes(input.artifactId) });
+    const { bytes, ...picture } = drawn;
+    return { ...picture, base64: Buffer.from(bytes).toString("base64") };
+  }
+
+  async runPython(input: { code: string }, signal: AbortSignal) {
+    // Loaded on first use: most runs never start Python.
+    const { runPython } = await import("./python-sandbox");
+    return runPython(input.code, signal);
   }
 
   async webSearch(input: { query: string; deep?: boolean }, signal: AbortSignal): Promise<WebResult[]> {

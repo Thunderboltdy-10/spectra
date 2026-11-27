@@ -15,7 +15,8 @@ import { bringAwaitingWorks, deviceStoreSummary, publishDeviceState, retryPendin
 import { recheckAgentRuntime, useAgentRuntime } from "../ai/use-agent-runtime";
 import { rejoinBridge } from "../devices/pairing";
 import { setPickWithinFolders } from "../devices/device-actions";
-import { publishBridgeAvailability, SAFARI_BRIDGE_REASON } from "./availability";
+import { publishBridgeAvailability } from "./availability";
+import { publishBridgeEntryIssue, publishDesktopUpdate, type BridgeIssue } from "./bridge-issues";
 import { sealedBrowser } from "../devices/this-mac";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { useSetupDue } from "../onboarding/setup-state";
@@ -91,6 +92,8 @@ function askedWhereWorkLives() {
  * it says so once, with the way to fix it. Phones and tablets never hear it.
  */
 let entryPromptShown = false;
+/** The update already offered in this page, so a reconnect does not offer it again. */
+let updateOffered: string | null = null;
 
 // One attempt per account/foreground activation, never competing in background.
 let rejoinAttempted = false;
@@ -265,43 +268,48 @@ export function BridgeConnection() {
   useEffect(() => {
     if (joined || discovery.kind === "running" || inSetup) {
       toast.dismiss("bridge-entry");
+      publishBridgeEntryIssue(null);
       // Held back for Setup or the tour, it is offered once they are done.
       if (inSetup) entryPromptShown = false;
       return;
     }
-    if (entryPromptShown || !checked || hasDevice === undefined || desktop) return;
-    if (pathname.startsWith("/devices") || bridgePlatform() === "other") return;
-    entryPromptShown = true;
+    if (!checked || hasDevice === undefined || desktop) return;
+    if (bridgePlatform() === "other") return;
     const kept = workSettings?.storage !== "cloud";
-    toast.warning(
-      sealedBrowser()
-        ? hasDevice
-          ? SAFARI_BRIDGE_REASON
-          : "Install Spectra for desktop, then use its own window or Chrome: Safari can't reach it on a Mac."
-        : hasDevice
-        ? kept
-          ? "Spectra for desktop isn't running here. Your artifacts are kept on this computer: open it to work on them and keep your files in step."
-          : "Spectra for desktop isn't running here. Open it to keep your files on this computer in step."
+    const issue: BridgeIssue | null = sealedBrowser()
+      ? hasDevice
+        ? { title: "Safari can't reach Spectra for desktop", detail: "Use Spectra's own window, or Chrome.", fix: { label: "Open Devices", href: "/devices" } }
+        : { title: "Spectra for desktop isn't installed", detail: "Install it, then use its own window or Chrome: Safari can't reach it.", fix: { label: "Get the app", href: "/devices" } }
+      : hasDevice
+        ? {
+            title: "Spectra for desktop isn't running",
+            detail: kept ? "Your work on this computer waits until it's open." : "Your folders catch up once it's open.",
+            fix: { label: "Open Devices", href: "/devices" },
+          }
         : kept
-          ? "Install Spectra for desktop: your artifacts are kept on your computer, and it is what keeps them there."
-          : "Install Spectra for desktop to sync local files on this computer.",
-      {
-        id: "bridge-entry",
-        // It stays until closed, and comes back on the next visit while the app is still missing.
-        duration: Infinity,
-        closeButton: true,
-        action: { label: hasDevice ? "Open Devices" : "Get the app", onClick: () => router.push("/devices") },
-      },
-    );
+          ? { title: "Spectra for desktop isn't installed", detail: "It keeps your work on this computer.", fix: { label: "Get the app", href: "/devices" } }
+          : null;
+    // The mark on Devices keeps it; the toast says it once, when it is first seen.
+    publishBridgeEntryIssue(issue);
+    if (!issue || entryPromptShown || pathname.startsWith("/devices")) return;
+    entryPromptShown = true;
+    toast.warning(issue.detail ? `${issue.title}. ${issue.detail}` : issue.title, {
+      id: "bridge-entry",
+      duration: 8_000,
+      action: { label: issue.fix.label, onClick: () => router.push(issue.fix.href) },
+    });
   }, [checked, desktop, discovery.kind, hasDevice, inSetup, joined, pathname, router, workSettings?.storage]);
   // A downloaded update waits while a window is open; the person picks the moment.
   const updateReady = discovery.kind === "running" ? discovery.health.updateReady : undefined;
   useEffect(() => {
+    publishDesktopUpdate(updateReady ?? null);
     if (!updateReady) { toast.dismiss("desktop-update"); return; }
+    if (updateOffered === updateReady) return;
+    updateOffered = updateReady;
     toast.info(`Spectra ${updateReady} is ready.`, {
       id: "desktop-update",
-      duration: Infinity,
-      closeButton: true,
+      description: "Restart when it suits you: the mark on Devices keeps the button.",
+      duration: 8_000,
       action: { label: "Restart", onClick: () => void restartForUpdate() },
     });
   }, [updateReady]);

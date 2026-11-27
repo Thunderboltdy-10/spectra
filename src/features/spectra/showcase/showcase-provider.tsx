@@ -6,6 +6,7 @@ import { LocalOnlyCollaboration } from "../collaboration/local-only";
 import { invalidateSpectraCache, invalidateSpectraRunTabsCache } from "../data/api";
 import { clearRunTabs, refreshRunTabs } from "../island/run-tabs";
 import { ShowcaseConvexClient, type ShowcaseMutation, type ShowcaseQuery } from "./showcase-client";
+import { forgetIdentity } from "../administration/identity";
 import { installShowcaseFetch, type ShowcaseRoute } from "./showcase-transport";
 
 /*
@@ -39,12 +40,15 @@ export function ShowcaseProvider({ world, children }: { world: ShowcaseWorld; ch
   useLayoutEffect(() => {
     invalidateSpectraCache();
     invalidateSpectraRunTabsCache();
+    forgetIdentity();
     const uninstall = installShowcaseFetch(world.route);
     void refreshRunTabs(true).catch(() => undefined);
     setReady(true);
     return () => {
       uninstall();
       invalidateSpectraCache();
+      // The story's person (Henry) is nobody's account: the app asks who is signed in again.
+      forgetIdentity();
       // The story's tabs go with it; the app's island reads its own when it mounts.
       clearRunTabs();
     };

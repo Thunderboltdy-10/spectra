@@ -344,6 +344,8 @@ export const syncBacklog = query({ args: {}, handler: async (ctx) => {
  * waits for its next try goes at once, and what was given up is taken up again.
  * Files the Bridge has to look at are its own to retry, through it.
  */
+const SYNC_NOW_GAP_MS = 15_000;
+
 export const syncNow = mutation({
   args: { workId: v.optional(v.id("spectraArtifacts")) },
   handler: async (ctx, { workId }) => {
@@ -354,8 +356,13 @@ export const syncNow = mutation({
       const devices = await ctx.db.query("bridgeDevices")
         .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active"))
         .take(10);
+      // Asked again within moments: the last pass is still on its way.
+      if (devices.some((device) => now - (device.syncNowAt ?? 0) < SYNC_NOW_GAP_MS)) return { sent: 0, throttled: true };
       let sent = 0;
-      for (const device of devices) sent += await catchUpFiles(ctx, device._id);
+      for (const device of devices) {
+        await ctx.db.patch(device._id, { syncNowAt: now });
+        sent += await catchUpFiles(ctx, device._id);
+      }
       return { sent };
     }
     const work = await loadArtifactAuthority(ctx, workId);
@@ -369,7 +376,8 @@ export const syncNow = mutation({
         .withIndex("by_replica_state", (q) => q.eq("replicaId", local._id).eq("state", "pending"))
         .take(5);
       for (const request of waiting) if ((request.retryAt ?? 0) > now) await ctx.db.patch(request._id, { retryAt: now, updatedAt: now });
-      if (isOneNoteFormat(local.nativeFormat) && local.deviceId) await ctx.db.patch(local._id, { exportRequestedAt: now });
+      if (isOneNoteFormat(local.nativeFormat) && local.deviceId && now - (local.exportRequestedAt ?? 0) >= SYNC_NOW_GAP_MS)
+        await ctx.db.patch(local._id, { exportRequestedAt: now });
     }
     if (locals.length) await sendNow(ctx, workId);
     return { sent: locals.length ? 1 : 0 };

@@ -26,7 +26,8 @@ export function messageWidgets(metadata: Record<string, unknown> | undefined): L
     const value = row as Record<string, unknown>;
     if (typeof value.id !== "string" || typeof value.title !== "string" || typeof value.html !== "string") return [];
     if (value.html.length > WIDGET_LIMITS.maxHtmlChars) return [];
-    return [{ id: value.id, title: value.title, html: value.html }];
+    const textAt = typeof value.textAt === "number" && Number.isFinite(value.textAt) && value.textAt >= 0 ? value.textAt : undefined;
+    return [{ id: value.id, title: value.title, html: value.html, ...(textAt !== undefined ? { textAt } : {}) }];
   });
 }
 

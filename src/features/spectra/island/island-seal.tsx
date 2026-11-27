@@ -29,6 +29,10 @@ function within(seat: Element | null | undefined, at: { clientX: number; clientY
   return Boolean(box && at && Math.hypot(at.clientX - (box.x + box.width / 2), at.clientY - (box.y + box.height / 2)) <= NEAR);
 }
 
+/** The pointer is still over what the island was a moment ago. */
+const overIsland = (event: PointerEvent) =>
+  Boolean((document.elementFromPoint(event.clientX, event.clientY) as Element | null)?.closest("[data-island]"));
+
 /** How many threads have something new, on Spectra's mark. */
 export function IslandUnread({ count }: { count: number }) {
   return count ? (
@@ -47,6 +51,7 @@ export function IslandSeal({
   barOf,
   onOpen,
   onAway,
+  heldAtStart = false,
 }: {
   sealRef: RefObject<HTMLButtonElement | null>;
   open: boolean;
@@ -60,12 +65,15 @@ export function IslandSeal({
   onOpen: (how: "near" | "press") => void;
   /** The pointer that opened it left again without touching the bar. */
   onAway: () => void;
+  /** Folded under the pointer (the rest was just chosen there): it waits for that pointer to go first. */
+  heldAtStart?: boolean;
 }) {
   const [turns, setTurns] = useState(0);
   const before = useRef(open);
   // Closed under a pointer that is still there (Escape), it waits for that pointer to leave first.
-  const armed = useRef(true);
+  const armed = useRef(!heldAtStart);
   const pointer = useRef<{ clientX: number; clientY: number } | null>(null);
+  const heldRef = useRef(heldAtStart);
   const latest = useRef({ busy, barOf, onOpen, onAway });
   latest.current = { busy, barOf, onOpen, onAway };
 
@@ -102,8 +110,10 @@ export function IslandSeal({
         leaving = away;
         return;
       }
-      if (!within(sealRef.current?.parentElement, event)) {
+      // Waiting for a pointer to go means going past where it would open, or anywhere off the island.
+      if (!within(sealRef.current?.parentElement, event) && !(heldRef.current && overIsland(event))) {
         armed.current = true;
+        heldRef.current = false;
         stop();
       } else if (armed.current && !dwell && !event.buttons && !latest.current.busy()) {
         dwell = window.setTimeout(() => {
@@ -135,7 +145,7 @@ export function IslandSeal({
         inert={open}
         onClick={() => onOpen("press")}
       >
-        <PrismLoader size={24} optics={(status && OPTICS[status]) || "dormant"} interactive turns={turns} />
+        <PrismLoader size={30} optics={(status && OPTICS[status]) || "dormant"} interactive turns={turns} />
         <IslandUnread count={unread} />
       </button>
     </div>

@@ -236,7 +236,8 @@ const WHOLE_PDF_BYTES = 8 * 1024 * 1024;
  * pictures of its pages; the file itself goes along marked `also`, for the AI
  * that reads PDFs (which then needs no page pictures, marked `page`).
  */
-export function attachmentParts(attachments: PreparedAttachment[] | undefined): HarnessContentPart[] {
+/** `whole`: every word, for read_attachment, which pages through them itself. */
+export function attachmentParts(attachments: PreparedAttachment[] | undefined, options: { whole?: boolean } = {}): HarnessContentPart[] {
   const parts: HarnessContentPart[] = [];
   const all = attachments ?? [];
   const url = (attachment: PreparedAttachment) => {
@@ -265,7 +266,11 @@ export function attachmentParts(attachments: PreparedAttachment[] | undefined): 
     if (extracted)
       parts.push({
         type: "text",
-        text: `Attached file "${attachment.name}":\n${extracted.length > ATTACHMENT_TEXT_CHARS ? `${extracted.slice(0, ATTACHMENT_TEXT_CHARS)}\n… (cut short)` : extracted}`,
+        text: options.whole
+          ? `Attached file "${attachment.name}":\n${extracted}`
+          : `Attached file "${attachment.name}":\n${extracted.length > ATTACHMENT_TEXT_CHARS
+            ? `${extracted.slice(0, ATTACHMENT_TEXT_CHARS)}\n… (cut short at ${ATTACHMENT_TEXT_CHARS.toLocaleString("en")} of ${extracted.length.toLocaleString("en")} characters: read on with read_attachment {file: "${attachment.name}", from: ${ATTACHMENT_TEXT_CHARS}})`
+            : extracted}`,
       });
     const only = !extracted && !pages.length;
     const whole =

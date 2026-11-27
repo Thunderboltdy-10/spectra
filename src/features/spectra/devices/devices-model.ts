@@ -156,8 +156,8 @@ export function problemSentence(code: string | undefined, folder?: string): stri
       ? `Couldn't reach ${name}. Check the folder still exists.`
       : "Couldn't reach a folder. Check it still exists.";
   if (code === "folder-error")
-    return name ? `${name} stopped syncing. Retry it to try again.` : "A folder stopped syncing. Retry it to try again.";
-  return "Something on this computer needs attention. Show logs to see what happened.";
+    return name ? `${name} stopped syncing. Try again.` : "A folder stopped syncing. Try again.";
+  return "Something on this computer needs a look. Activity shows what happened.";
 }
 
 function countWords(count: number, noun: string) {
@@ -176,7 +176,7 @@ export function liveFolder(mount: BridgeMount, allPaused: boolean): FolderView {
         return { ...base, tone: "offline", label: "OneNote is closed", detail: mount.detail || "Open OneNote on this computer to sync this notebook.", paused };
       return { ...base, tone: "attention", label: "Couldn't reach it", detail: problemSentence("folder-unavailable", path), paused };
     case "error":
-      return { ...base, tone: "attention", label: "Needs attention", detail: humanizePublicFailure(mount.detail || "Retry it to try again."), paused };
+      return { ...base, tone: "attention", label: "Needs attention", detail: humanizePublicFailure(mount.detail || "Something stopped it. Try again."), paused };
     case "waiting":
       // Bridge says a notebook waits while OneNote is closed: nothing is moving and nothing needs retrying.
       if (mount.selectionKind === "onenote" && /onenote is closed/i.test(mount.detail))
@@ -279,12 +279,12 @@ function thisComputerView(local: LocalBridge, cloud: CloudDevice | undefined, mo
       local.reachability === "offline"
         ? "This browser is offline."
         : local.reachability === "port-taken"
-          ? "Another app is using Bridge's connection. Close it, then try again."
+          ? "Another app is using Spectra for desktop's connection. Close it, then try again."
           : local.reachability === "running"
-            ? "Spectra for desktop is running. Try again to reconnect this browser to it."
+            ? "Spectra for desktop is open. Try again to connect this browser."
             : reporting
-              ? "Spectra for desktop is connected, but this browser can't reach it. Try again. If that doesn't work, quit Spectra from its icon (near the clock, or in a Mac's menu bar) and open it again."
-              : "Spectra for desktop isn't running. Open it on this computer, then try again.";
+              ? "Spectra for desktop is on, but this browser can't reach it. Try again, or quit it from its icon near the clock and open it again."
+              : "Spectra for desktop isn't running. Open it, then try again.";
     return { ...common, tone: "offline", label: "Not connected", detail };
   }
   if (allPaused) return { ...common, tone: "paused", label: "Paused", detail: "Syncing is paused on this computer." };

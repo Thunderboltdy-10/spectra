@@ -567,7 +567,7 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
               fallback={({ offline, retry }) =>
                 offline ? (
                   <p className="py-6 text-caption text-[var(--text-secondary)]" role="status">
-                    This device is offline. Settings that live on this computer still work; the rest come back when you reconnect.
+                    You're offline. Settings for this computer still work; the rest come back when you are.
                   </p>
                 ) : (
                   <div role="alert" className="flex flex-wrap items-center gap-3 py-6">

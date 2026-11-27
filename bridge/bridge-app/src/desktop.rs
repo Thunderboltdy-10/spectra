@@ -13,6 +13,8 @@ use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 pub const MAIN_LABEL: &str = "main";
 const BOUNDS_KEY: &str = "desktop_window_bounds";
+/// The page zoom chosen with Ctrl +/- or Ctrl and the wheel, kept for the next window.
+const ZOOM_KEY: &str = "desktop_page_zoom";
 const DEFAULT_WIDTH: f64 = 1280.0;
 const DEFAULT_HEIGHT: f64 = 832.0;
 
@@ -270,6 +272,43 @@ fn watch_window(app: &tauri::AppHandle, window: &tauri::WebviewWindow, journal: 
     });
 }
 
+/// The page zoom (Ctrl +/-, Ctrl and the wheel) is the window's own, so it
+/// survives every page it shows, and is kept for the next time Spectra opens.
+#[cfg(windows)]
+fn keep_zoom(window: &tauri::WebviewWindow, journal: std::sync::Arc<Journal>) {
+    let saved = journal
+        .config(ZOOM_KEY)
+        .ok()
+        .flatten()
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|zoom| (0.25..=5.0).contains(zoom));
+    let _ = window.with_webview(move |webview| {
+        let controller = webview.controller();
+        // SAFETY: WebView2 calls on the window's own thread, where Tauri hands the controller over.
+        unsafe {
+            if let Some(zoom) = saved {
+                let _ = controller.SetZoomFactor(zoom);
+            }
+            let handler = webview2_com::ZoomFactorChangedEventHandler::create(Box::new(move |sender, _| {
+                let mut zoom = 1.0f64;
+                if let Some(sender) = sender
+                    && sender.ZoomFactor(&mut zoom).is_ok()
+                    && (0.25..=5.0).contains(&zoom)
+                {
+                    let _ = if (zoom - 1.0).abs() < 0.001 {
+                        journal.delete_config(ZOOM_KEY)
+                    } else {
+                        journal.set_config(ZOOM_KEY, &format!("{zoom:.4}"))
+                    };
+                }
+                Ok(())
+            }));
+            let mut token = 0i64;
+            let _ = controller.add_ZoomFactorChanged(&handler, &mut token);
+        }
+    });
+}
+
 /// Any Spectra window is open.
 pub fn any_open(app: &tauri::AppHandle) -> bool {
     app.webview_windows().keys().any(|label| is_spectra_window(label))
@@ -321,6 +360,8 @@ pub fn open(app: &tauri::AppHandle, journal: std::sync::Arc<Journal>, site: Desk
     match builder.build() {
         Ok(window) => {
             watch_window(app, &window, Some(journal.clone()));
+            #[cfg(windows)]
+            keep_zoom(&window, journal.clone());
             let _ = window.show();
             let _ = window.set_focus();
             set_dock_presence(app);

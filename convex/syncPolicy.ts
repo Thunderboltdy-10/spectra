@@ -1,4 +1,4 @@
-import { isSyncableNativeFormat } from "../shared/native-formats";
+import { isOneNoteFormat as isOneNoteNativeFormat, isSyncableNativeFormat } from "../shared/native-formats";
 import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import { mutation, query } from "./functions";
@@ -167,10 +167,12 @@ export async function assertPayloadWriteAllowed(
     mount: mountId ? String(mountId) : undefined,
     item: String(workId),
   });
+  const nativeFormat = policy.cloudContent === "metadata-only" ? (await ctx.db.get(workId))?.nativeFormat : undefined;
   // "Read, don't change" used to stop an Office file or a OneNote page from being read too.
-  if (policy.cloudContent === "metadata-only" && policy.preset === "linked" &&
-    isSyncableNativeFormat((await ctx.db.get(workId))?.nativeFormat))
-    return policy;
+  if (policy.preset === "linked" && isSyncableNativeFormat(nativeFormat)) return policy;
+  // A OneNote page is read only when someone opens it in Spectra (never by a
+  // storage choice), and that read is how the page is shown.
+  if (isOneNoteNativeFormat(nativeFormat)) return policy;
   if (policy.cloudContent !== "full")
     throw new Error(
       policy.cloudContent === "none"

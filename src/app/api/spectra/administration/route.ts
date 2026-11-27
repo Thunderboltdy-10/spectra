@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { createHash, randomBytes } from "node:crypto";
 import {
   isAuthNoSchool,
+  recordSignInWithoutSchool,
   requireAccount,
   requireAccessPrincipal,
   requireActor,
@@ -116,6 +117,7 @@ export async function GET(request: NextRequest) {
         };
       } catch (error) {
         if (!isAuthNoSchool(error)) throw error;
+        await recordSignInWithoutSchool(account.name);
       }
       return ok({ account, membership });
     }

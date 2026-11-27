@@ -243,46 +243,42 @@ mod host {
             Ok(())
         }
         fn store_credential(&self, account_id: &str, credential: &str) -> anyhow::Result<()> {
-            let kept = keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)
-                .and_then(|entry| entry.set_password(credential));
+            // On a Mac the key lives in the file alone: a Keychain item would
+            // ask for the login password after every update (`mac_key`).
             #[cfg(target_os = "macos")]
-            {
-                let filed = mac_key::store(account_id, credential);
-                // Either place is enough to stay connected.
-                if kept.is_ok() || filed.is_ok() {
-                    return Ok(());
-                }
-                filed?;
+            if mac_key::store(account_id, credential).is_ok() {
+                return Ok(());
             }
-            kept?;
+            keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?.set_password(credential)?;
+            // Kept in the Keychain only because the file failed: read it from there once more.
+            #[cfg(target_os = "macos")]
+            mac_key::forget_keychain_check(account_id);
             Ok(())
         }
         fn read_credential(&self, account_id: &str) -> anyhow::Result<Option<String>> {
-            let entry = keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?;
-            let kept = match entry.get_password() {
-                Ok(v) => Ok(Some(v)),
-                Err(keyring::Error::NoEntry) => Ok(None),
-                Err(e) => Err(anyhow::Error::from(e)),
-            };
             #[cfg(target_os = "macos")]
             {
-                if !matches!(kept, Ok(Some(_)))
-                    && let Some(filed) = mac_key::read(account_id)
-                {
-                    return Ok(Some(filed));
-                }
-                // Saved only in the Keychain by an older version: kept in the file too from now on.
-                if let Ok(Some(credential)) = &kept
-                    && mac_key::read(account_id).is_none()
-                {
-                    let _ = mac_key::store(account_id, credential);
+                Ok(mac_key::read(account_id).or_else(|| mac_key::from_old_keychain(account_id)))
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let entry = keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?;
+                match entry.get_password() {
+                    Ok(v) => Ok(Some(v)),
+                    Err(keyring::Error::NoEntry) => Ok(None),
+                    Err(e) => Err(anyhow::Error::from(e)),
                 }
             }
-            kept
         }
         fn delete_credential(&self, account_id: &str) -> anyhow::Result<()> {
+            // The Keychain is left alone on a Mac: removing its item asks for
+            // the password too, and nothing reads it again (`from_old_keychain`).
             #[cfg(target_os = "macos")]
-            mac_key::delete(account_id);
+            {
+                mac_key::delete(account_id);
+                Ok(())
+            }
+            #[cfg(not(target_os = "macos"))]
             match keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id)?.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
                 Err(error) => Err(error.into()),
@@ -293,14 +289,50 @@ mod host {
         }
     }
 
-    /// The Mac app is signed ad hoc, so each update is a different app to the
-    /// Keychain, which can then refuse it the key it saved (or ask, unseen,
-    /// at login). The key is also kept in a file only this user can read, so
-    /// an update never disconnects the computer.
+    /// The Mac app is signed ad hoc, so each update or reinstall is a different
+    /// app to the Keychain, which then asks for the login password before
+    /// handing back the key it saved, and asks again at the next read (every
+    /// sync). The key lives in a file only this user can read instead, and
+    /// the Keychain is never read for it again.
     #[cfg(target_os = "macos")]
     mod mac_key {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         use std::path::PathBuf;
+        use std::sync::Mutex;
+
+        /// One look in the Keychain at a time, so two syncs never ask together.
+        static KEYCHAIN: Mutex<()> = Mutex::new(());
+
+        /// A key an older version saved only in the Keychain. Looked for once
+        /// ever per key: if the Keychain asks and the person can't answer, the
+        /// computer pairs afresh rather than asking at every sync.
+        pub fn from_old_keychain(account_id: &str) -> Option<String> {
+            let _one = KEYCHAIN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(filed) = read(account_id) {
+                return Some(filed);
+            }
+            let marker = path(account_id)?.with_extension("keychain-checked");
+            if marker.exists() {
+                return None;
+            }
+            if let Some(folder) = marker.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            let _ = std::fs::write(&marker, b"");
+            let entry = keyring::Entry::new(crate::edition::KEYRING_SERVICE, account_id).ok()?;
+            let credential = entry.get_password().ok()?;
+            if store(account_id, &credential).is_ok() {
+                // It could be read just now, so removing it asks nothing.
+                let _ = entry.delete_credential();
+            }
+            Some(credential)
+        }
+
+        pub fn forget_keychain_check(account_id: &str) {
+            if let Some(path) = path(account_id) {
+                let _ = std::fs::remove_file(path.with_extension("keychain-checked"));
+            }
+        }
 
         fn path(account_id: &str) -> Option<PathBuf> {
             let safe: String = account_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();

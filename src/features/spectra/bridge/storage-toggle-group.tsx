@@ -51,7 +51,7 @@ export function StorageToggleGroup({
             }`}
           >
             <span className="flex items-center gap-2 text-caption font-semibold text-[var(--text-primary)]">
-              {toggle.label}
+              {oneNote && toggle.choice === "both" ? "Sync with OneNote" : toggle.label}
               {toggle.recommended ? (
                 <span className="text-micro font-medium text-[var(--text-tertiary)]">
                   Recommended

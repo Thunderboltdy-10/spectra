@@ -582,6 +582,12 @@ export const registerMount = mutation({
     const now = Date.now();
     if (existing) {
       if (existing.selectedFile !== input.selectedFile || existing.provider !== args.provider) throw new Error("BRIDGE_SELECTION_SCOPE_CHANGED");
+      // Its folder was deleted in the Library: the same grant stays stopped.
+      // Choosing the notebook again (a new grant) brings it back.
+      if (existing.removedInSpectraAt !== undefined) {
+        if (existing.grantId === input.grantId) throw new Error("MOUNT_REMOVED_IN_SPECTRA");
+        await ctx.db.patch(existing._id, { removedInSpectraAt: undefined });
+      }
       const existingRoot = existing.rootOrgNodeId ? await ctx.db.get(existing.rootOrgNodeId) : null;
       if (existingRoot?.deletedAt !== undefined) await restoreTrashedNode(ctx, existingRoot);
       if (!existingRoot) {
@@ -1129,7 +1135,9 @@ async function discoverResourceForMount(
       const staysHere = isOneNoteFormat(input.nativeFormat) && !activeWrite &&
         Date.now() - (existingReplica.contentWantedAt ?? existingReplica.exportRefreshedAt ?? 0) > CONTENT_WANTED_MS;
       if (staysHere && input.contentHash !== existingReplica.contentHash) input = { ...input, contentHash: undefined };
-      const nativePayloadAllowed = policy.cloudContent === "full";
+      // A OneNote page's content travels only around a visit (staysHere), and
+      // then whatever the storage choice: it is how an opened page is shown.
+      const nativePayloadAllowed = policy.cloudContent === "full" || (isOneNoteFormat(input.nativeFormat) && policy.cloudContent !== "none");
       // One file on this computer is one work, however it first came in. When a
       // folder takes over a file chosen alone or a smaller folder, the work comes
       // along: it joins its neighbours unless it was filed somewhere on purpose.
@@ -1328,12 +1336,12 @@ async function discoverResourceForMount(
       if (picked?.state === "approved") discoveryRequest = picked;
     }
     // A file the person chose syncs whatever the folder's rule for new files says.
-    // Choosing a notebook is choosing its pages: an account-wide "only what I
-    // pick" or "ask me" rule never holds back a page of it, one by one. A rule
-    // set on the notebook itself still does.
-    const choseNotebook = mount.provider === "onenote" && mountPolicy.source.kind !== "mount";
-    const heldBack = !mount.selectedFile && discoveryRequest?.state !== "approved" &&
-      (!policyIncludesPath(mountPolicy, input.relativePath) || ((mountPolicy.discovery === "explicit" || mountPolicy.discovery === "ask") && !choseNotebook));
+    // Choosing a notebook is choosing its pages (the sections and pages to keep
+    // are chosen on the computer): no rule for new files holds back a page of
+    // it, one by one. A page is only listed: its content stays on the computer.
+    const choseNotebook = mount.provider === "onenote";
+    const heldBack = !mount.selectedFile && !choseNotebook && discoveryRequest?.state !== "approved" &&
+      (!policyIncludesPath(mountPolicy, input.relativePath) || mountPolicy.discovery === "explicit" || mountPolicy.discovery === "ask");
     if (heldBack && !(await inChosenFolder(ctx, mount._id, input.relativePath))) {
       if (!policyIncludesPath(mountPolicy, input.relativePath)) return { skipped: true as const, reason: "filtered" as const };
       if (mountPolicy.discovery === "explicit" && !choseNotebook) return { skipped: true as const, reason: "explicit-only" as const };
@@ -2762,29 +2770,9 @@ export const detachGrant = mutation({
       if (!mount.selectedFile && rootNode && rootNode.accountId === actor.accountId && rootNode.deletedAt === undefined && !(await rootSharedWithOtherMount(ctx, mount))) {
         await trashNode(ctx, rootNode);
       }
-      const [replicas, pending, claimed] = await Promise.all([
-        ctx.db.query("workReplicas")
-          .withIndex("by_mount", (q) => q.eq("mountId", mount._id))
-          .filter((q) => q.eq(q.field("accountId"), actor.accountId))
-          .take(2_000),
-        ctx.db.query("bridgeWriteRequests")
-          .withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending"))
-          .filter((q) => q.eq(q.field("mountId"), mount._id))
-          .take(2_000),
-        ctx.db.query("bridgeWriteRequests")
-          .withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "claimed"))
-          .filter((q) => q.eq(q.field("mountId"), mount._id))
-          .take(2_000),
-      ]);
       await ctx.db.patch(mount._id, { state: "detached", updatedAt: now });
-      for (const replica of replicas)
-        await ctx.db.patch(replica._id, { state: "unavailable", unavailableReason: "mount-detached", updatedAt: now });
-      for (const request of [...pending, ...claimed]) {
-        await ctx.db.patch(request._id, { state: "failed", errorCode: "mount-detached", errorMessage: "The selected Bridge folder was removed.", claimedAt: undefined, updatedAt: now });
-        const operation = await syncOperationForBridgeWrite(ctx, request);
-        if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: "mount-detached", updatedAt: now });
-        await failStorageTransitionForRequest(ctx, request, "mount-detached", now);
-      }
+      // Big folders have thousands of files: the rest goes a page at a time.
+      await settleDetachedMount(ctx, mount._id, null);
     }
     return true;
   },
@@ -2801,6 +2789,55 @@ export const setMountAvailability = mutation({
     await markMountFiles(ctx, mount._id, args.available, null);
     return { state: args.available ? "active" as const : "detached" as const };
   },
+});
+
+const DETACH_FILES_PAGE = 200;
+const DETACH_REQUESTS_PAGE = 40;
+
+/**
+ * A removed folder's files, then the writes still waiting for it, a page at a
+ * time: big folders have thousands of files, too many for one mutation.
+ */
+async function settleDetachedMount(ctx: MutationCtx, mountId: Id<"bridgeMounts">, cursor: string | null, filesDone = false) {
+  const mount = await ctx.db.get(mountId);
+  // Added again since: that registration has the last word.
+  if (!mount || mount.state !== "detached") return;
+  const now = Date.now();
+  if (!filesDone) {
+    const page = await ctx.db.query("workReplicas")
+      .withIndex("by_mount", (q) => q.eq("mountId", mountId))
+      .paginate({ cursor, numItems: DETACH_FILES_PAGE });
+    for (const replica of page.page) {
+      if (replica.accountId !== mount.accountId || replica.unavailableReason === "mount-detached") continue;
+      await ctx.db.patch(replica._id, { state: "unavailable", unavailableReason: "mount-detached", updatedAt: now });
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.bridgeSync.settleDetachedMountPage, { mountId, cursor: page.continueCursor });
+      return;
+    }
+  }
+  // Failed writes leave these indexes, so each page starts from the top.
+  const requests: Doc<"bridgeWriteRequests">[] = [];
+  for (const state of ["pending", "claimed"] as const) {
+    if (requests.length >= DETACH_REQUESTS_PAGE) break;
+    requests.push(...await ctx.db.query("bridgeWriteRequests")
+      .withIndex("by_device_state", (q) => q.eq("deviceId", mount.deviceId).eq("state", state))
+      .filter((q) => q.eq(q.field("mountId"), mountId))
+      .take(DETACH_REQUESTS_PAGE - requests.length));
+  }
+  for (const request of requests) {
+    await ctx.db.patch(request._id, { state: "failed", errorCode: "mount-detached", errorMessage: "The selected Bridge folder was removed.", claimedAt: undefined, updatedAt: now });
+    const operation = await syncOperationForBridgeWrite(ctx, request);
+    if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: "mount-detached", updatedAt: now });
+    await failStorageTransitionForRequest(ctx, request, "mount-detached", now);
+  }
+  if (requests.length >= DETACH_REQUESTS_PAGE)
+    await ctx.scheduler.runAfter(0, internal.bridgeSync.settleDetachedMountPage, { mountId, filesDone: true });
+}
+
+export const settleDetachedMountPage = internalMutation({
+  args: { mountId: v.id("bridgeMounts"), cursor: v.optional(v.string()), filesDone: v.optional(v.boolean()) },
+  handler: async (ctx, args) => settleDetachedMount(ctx, args.mountId, args.cursor ?? null, args.filesDone ?? false),
 });
 
 const MOUNT_FILES_PAGE = 40;

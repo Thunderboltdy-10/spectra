@@ -47,7 +47,7 @@ export const DEFAULT_LOOP_BUDGETS = {
 export type LoopBudgets = { wallClockMs: number; maxTurns: number };
 
 /** Widgets a reply keeps; older ones stay in the transcript only. */
-const MAX_WIDGETS = 4;
+const MAX_WIDGETS = 8;
 
 /** Answers a reply keeps; a run asks a handful at most. */
 const MAX_ANSWERS = 12;
@@ -502,7 +502,7 @@ export async function runHarnessLoop(
       hooks.onTodos?.(outcome.todos);
     }
     if (outcome.widget) {
-      state.widgets = [...(state.widgets ?? []).filter((widget) => widget.id !== prepared.call.id), { id: prepared.call.id, ...outcome.widget }].slice(-MAX_WIDGETS);
+      state.widgets = [...(state.widgets ?? []).filter((widget) => widget.id !== prepared.call.id), { id: prepared.call.id, ...outcome.widget, textAt: state.text.length }].slice(-MAX_WIDGETS);
       hooks.onWidget?.(outcome.widget, step);
     }
     if (outcome.uiEvents?.length) hooks.onUiEvents?.(outcome.uiEvents, step);

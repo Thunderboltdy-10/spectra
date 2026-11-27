@@ -16,6 +16,13 @@ crons.interval(
   internal.spectraArtifacts.continueSummaryBackfill,
   {},
 );
+// Workspace and folder counts rebuild by themselves after their key changes.
+crons.interval(
+  "continue-org-node-count-rebuild",
+  { minutes: 30 },
+  internal.orgNodeAggregates.continueCountRebuild,
+  {},
+);
 crons.interval(
   "continue-school-record-summary-backfill",
   { minutes: 30 },
@@ -46,6 +53,13 @@ crons.interval(
   "sweep-native-outbox",
   { minutes: 15 },
   internal.nativeOutbox.sweep,
+  {},
+);
+// Unfinished uploads go after an hour, attached files' bytes after two weeks.
+crons.interval(
+  "sweep-run-attachments",
+  { hours: 1 },
+  internal.runAttachmentSweep.sweep,
   {},
 );
 crons.interval(

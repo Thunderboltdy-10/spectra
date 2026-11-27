@@ -6,6 +6,7 @@ import { useMutation, usePaginatedQuery } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import type { FunctionReference } from "convex/server";
 import { createKeptWork } from "../bridge/device-works";
+import { removeBridgeFolder } from "../bridge/client";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
@@ -30,6 +31,8 @@ export type TreeNode = {
   orderKey: string;
   workspaceContextId?: string;
   pinned: boolean;
+  /** A folder's own colour. */
+  color?: string;
   isContainer: boolean;
   childCount?: number;
   createdAt: number;
@@ -51,6 +54,7 @@ export type TreeNode = {
     /** A linked work's type, so its card draws as that work. */
     typeKey?: string;
     nativeFormat?: string;
+    color?: string;
     available: boolean;
   };
   workspace?: {
@@ -286,7 +290,7 @@ export function useLiveOrgIdentities(
   return result ? (result.identities as LiveIdentity[]) : EMPTY_LIVE_IDENTITIES;
 }
 
-const OFFLINE = "This device is offline. Reconnect, then retry this Library change.";
+const OFFLINE = "You're offline. Try this again once you're back.";
 const offline = () => typeof navigator !== "undefined" && !navigator.onLine;
 
 /** Library transactions have no durable offline queue. Reject before enqueueing. */
@@ -336,8 +340,14 @@ export function useTreeActions() {
           afterSiblingId:
             (neighbours?.afterSiblingId as Id<"orgNodes">) ?? undefined,
         }),
-      trash: (nodeIds: string[]) =>
-        trash({ nodeIds: nodeIds as Id<"orgNodes">[] }),
+      trash: async (nodeIds: string[]) => {
+        const result = await trash({ nodeIds: nodeIds as Id<"orgNodes">[] });
+        // A notebook's folder deleted here: this computer stops it now, even
+        // with OneNote closed. Another computer, or an older server, stops it
+        // on its next pass.
+        for (const grantId of (result as { stoppedGrants?: string[] } | undefined)?.stoppedGrants ?? []) void removeBridgeFolder(grantId).catch(() => undefined);
+        return result;
+      },
       restore: (nodeIds: string[]) =>
         restore({ nodeIds: nodeIds as Id<"orgNodes">[] }),
       purge: (nodeIds: string[]) =>

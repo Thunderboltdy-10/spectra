@@ -89,7 +89,7 @@ export function folderState(folder: FolderView) {
 /** Where it stands in Spectra, in words. */
 export function placeWords(place: HubPlace | undefined) {
   if (!place) return "Arriving in Spectra";
-  return place.workspace ? `In ${place.workspace.title}` : "Not in a workspace yet";
+  return place.workspace ? `In ${place.workspace.title}` : "In General";
 }
 
 /**

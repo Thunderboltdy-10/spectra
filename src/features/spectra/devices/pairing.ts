@@ -71,7 +71,7 @@ const browserDeps: PairingDeps = {
 };
 
 export const PAIRING_COPY = {
-  portTaken: "Another app is using Bridge's connection. Close it, then try again.",
+  portTaken: "Another app is using Spectra for desktop's connection. Close it, then try again.",
   outOfDate: "This version of Spectra for desktop is out of date. Update it, then connect again.",
   noBridgeHere: "Spectra for desktop runs on Windows and Mac. Open Spectra on your computer to connect it.",
   waitedTooLong: "Spectra for desktop didn't start. Open it once it's installed, then try again.",

@@ -8,15 +8,19 @@ import { treeFailureMessage, useTreeActions, useTreeContainers, type TreeNode } 
 
 export type Placeable = { nodeId: string; name: string };
 
-function ContainerRows({
+/** Workspaces and the folders in them, opened a level at a time, to choose one. */
+export function ContainerRows({
   parentId,
   depth,
   skip,
+  here,
   onChoose,
 }: {
   parentId: string | null;
   depth: number;
   skip: ReadonlySet<string>;
+  /** Where the things being placed are now: shown, not chosen. */
+  here?: ReadonlySet<string>;
   onChoose: (node: TreeNode) => void;
 }) {
   const { nodes, status } = useTreeContainers(parentId, true);
@@ -36,9 +40,10 @@ function ContainerRows({
         return (
           <div key={node.nodeId}>
             <div className="place-in-row" style={{ paddingLeft: depth * 14 }}>
-              <button type="button" className="place-in-choice" onClick={() => onChoose(node)}>
+              <button type="button" className="place-in-choice" disabled={here?.has(node.nodeId)} onClick={() => onChoose(node)}>
                 <Icon name="folder" size={14} />
                 <span className="min-w-0 truncate">{node.name}</span>
+                {here?.has(node.nodeId) ? <span className="ml-auto shrink-0 text-micro text-[var(--text-tertiary)]">Here</span> : null}
               </button>
               {nests ? (
                 <button
@@ -59,7 +64,7 @@ function ContainerRows({
                 </button>
               ) : null}
             </div>
-            {expanded ? <ContainerRows parentId={node.nodeId} depth={depth + 1} skip={skip} onChoose={onChoose} /> : null}
+            {expanded ? <ContainerRows parentId={node.nodeId} depth={depth + 1} skip={skip} here={here} onChoose={onChoose} /> : null}
           </div>
         );
       })}

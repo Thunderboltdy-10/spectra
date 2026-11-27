@@ -95,7 +95,11 @@ export type TodoItem = {
 export type WidgetOutput = { title: string; html: string };
 
 /** A widget the run showed, kept so the saved reply can show it again. */
-export type ShownWidget = WidgetOutput & { id: string };
+export type ShownWidget = WidgetOutput & {
+  id: string;
+  /** How much of the reply was written when it was drawn: where it sits among the words. */
+  textAt?: number;
+};
 
 /** What a tool returns. `content` is the only part the model sees. */
 export type ToolOutcome = {

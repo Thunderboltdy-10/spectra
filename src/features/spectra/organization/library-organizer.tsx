@@ -13,9 +13,14 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Pencil, RotateCcw, ChevronRight, Copy, FolderPlus, Link2, Lock, Share2, Star, Trash2, ArrowRight, Users } from "@/components/icons/glyph-icons";
+import { Pencil, RotateCcw, ChevronRight, Copy, FolderPlus, Link2, Lock, Palette, Share2, Star, Trash2, ArrowRight, Users } from "@/components/icons/glyph-icons";
+import { ColorPalette } from "@/components/ui/color-picker";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { WORKSPACE_INKS, workspaceInk } from "./node-identity";
 import { copyWorkHere } from "./shared-works";
-import { useWorkspaceTransfer, type Destination } from "./workspace-transfer";
+import { movedWords, undoMove, useWorkspaceTransfer, type Destination } from "./workspace-transfer";
+import { MoveToPicker } from "./move-to-picker";
+import { PlacesDock } from "./places-dock";
 import { toast } from "@/components/ui/toast";
 import { showRetryToast } from "@/components/ui/retry-toast";
 import { useConvexAuth, useMutation } from "convex/react";
@@ -29,6 +34,7 @@ import { useNow } from "@/hooks/use-now";
 import { presentSync, replicaHasNativeLock } from "../bridge/status";
 import { useProductOnline } from "../bridge/use-product-online";
 import { LibrarySyncStrip } from "../bridge/library-sync-strip";
+import { FolderIssuesProvider } from "../bridge/folder-issues";
 import { ArtifactComposer } from "./artifact-composer";
 import { useFolderSync } from "../bridge/use-folder-sync";
 import type { StatusTone } from "@/components/ui/badge";
@@ -295,7 +301,7 @@ export function LibraryOrganizer(props: LibraryOrganizerProps) {
       fallback={({ offline }) =>
         offline ? (
           <p role="status" className="p-4 text-body text-[var(--text-secondary)]">
-            This device is offline. The Library comes back when it reconnects.
+            You're offline. The Library comes back when you are.
           </p>
         ) : (
           <LibraryFailure onRetry={retry} attempt={attempt} />
@@ -304,7 +310,9 @@ export function LibraryOrganizer(props: LibraryOrganizerProps) {
     >
       <HiddenTypesProvider value={hiddenTypes}>
         <MovingFilesProvider>
-          <LibraryOrganizerContent {...props} />
+          <FolderIssuesProvider>
+            <LibraryOrganizerContent {...props} />
+          </FolderIssuesProvider>
         </MovingFilesProvider>
       </HiddenTypesProvider>
     </IsolatedErrorBoundary>
@@ -401,6 +409,11 @@ function LibraryOrganizerContent({
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(640);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  // Folders being given a colour, and where the menu that asked for it stood.
+  const [colouring, setColouring] = useState<{ x: number; y: number; nodes: TreeNode[] } | null>(null);
+  // Things being moved with Move to…, and where the menu that asked stood.
+  const [movingTo, setMovingTo] = useState<{ x: number; y: number; nodes: TreeNode[] } | null>(null);
+  const setNodeColor = useMutation(api.orgTree.setColor);
   const transfer = useWorkspaceTransfer();
   // The workspaces a menu can send things to, read only while a menu is open.
   const topPlaces = useTreeContainers(null, Boolean(menu?.nodeIds.length));
@@ -756,17 +769,18 @@ function LibraryOrganizerContent({
       parentId: string | null,
       neighbours?: { beforeSiblingId?: string; afterSiblingId?: string },
     ) => {
-      const destination = parentId ? nodesById.get(parentId)?.name : floorLabel;
+      // A place outside this list (the places dock) names itself on the page.
+      const destination = parentId
+        ? (nodesById.get(parentId)?.name ?? document.querySelector<HTMLElement>(`[data-drop-node="${CSS.escape(parentId)}"][data-shelf-name]`)?.dataset.shelfName)
+        : floorLabel;
       void run("That move did not go through.", async () => {
-        await actions.move(nodeIds, parentId, neighbours);
+        const result = await actions.move(nodeIds, parentId, neighbours);
         // "Add A to B" (LIFE.md, send): the folder that took it in pulses.
         if (!neighbours) sendInto(dropTarget(parentId));
         if (!neighbours)
-          toast.success(
-            nodeIds.length === 1
-              ? `Moved to ${destination ?? floorLabel}.`
-              : `Moved ${nodeIds.length} items to ${destination ?? floorLabel}.`,
-          );
+          toast.success(movedWords(nodeIds.map((nodeId) => ({ name: nodesById.get(nodeId)?.name ?? "That item" })), destination ?? floorLabel), {
+            action: undoMove(actions, result.previous),
+          });
       });
     },
     [actions, nodesById, run, floorLabel],
@@ -1659,9 +1673,10 @@ function LibraryOrganizerContent({
             })()
           }
           destinations={destinations}
-          onMoveTo={(nodes, to) => void transfer.moveTo(nodes, to)}
+          onMoveAsk={(nodes) => setMovingTo({ x: menu.x, y: menu.y, nodes })}
           onShowIn={(nodes, to) => void transfer.showIn(nodes, to)}
           onDuplicateTo={(nodes, to) => void transfer.duplicateTo(nodes, to)}
+          onColour={(nodes) => setColouring({ x: menu.x, y: menu.y, nodes })}
           onNewFolder={createFolderHere}
           onNewWork={createWorkHere}
           onReveal={(node) => {
@@ -1676,7 +1691,36 @@ function LibraryOrganizerContent({
         />
       ) : null}
 
+      {movingTo ? (
+        <MoveToPicker
+          at={movingTo}
+          nodes={movingTo.nodes}
+          onClose={() => setMovingTo(null)}
+          onPick={(to) => {
+            const nodes = movingTo.nodes;
+            setMovingTo(null);
+            void transfer.moveTo(nodes, to);
+          }}
+        />
+      ) : null}
+
+      {colouring ? (
+        <NodeColouring
+          at={colouring}
+          nodes={colouring.nodes}
+          onClose={() => setColouring(null)}
+          onPick={(color) => {
+            const nodes = colouring.nodes;
+            setColouring(null);
+            void run("The colour did not change.", async () => {
+              await setNodeColor({ nodeIds: nodes.map((node) => node.nodeId as Id<"orgNodes">), color });
+            });
+          }}
+        />
+      ) : null}
+
       {drag ? <DragProxy drag={drag} /> : null}
+      <PlacesDock dragging={Boolean(drag)} overId={railDropId} hereId={currentParentId} />
       {purgeConfirm ? (
         <TrashPurgeDialog
           open
@@ -1778,9 +1822,10 @@ function NodeMenu({
   onSetShared,
   onCopy,
   destinations,
-  onMoveTo,
+  onMoveAsk,
   onShowIn,
   onDuplicateTo,
+  onColour,
   onNewFolder,
   onNewWork,
   onReveal,
@@ -1801,9 +1846,11 @@ function NodeMenu({
   onCopy: (nodes: TreeNode[]) => void;
   /** The workspaces (and the Library outside them) things can be sent to. */
   destinations: readonly Destination[];
-  onMoveTo: (nodes: TreeNode[], to: Destination) => void;
+  /** Opens the picker of workspaces and folders to move these to. */
+  onMoveAsk: (nodes: TreeNode[]) => void;
   onShowIn: (nodes: TreeNode[], to: Destination) => void;
   onDuplicateTo: (nodes: TreeNode[], to: Destination) => void;
+  onColour: (nodes: TreeNode[]) => void;
   onNewFolder: () => void;
   onNewWork: (key: Parameters<typeof createDefaultArtifactPayload>[0]) => void;
   onReveal: (node: TreeNode) => void;
@@ -1824,6 +1871,8 @@ function NodeMenu({
     const kind = node.kind === "link" ? (node.target?.available ? node.target.kind : null) : node.kind;
     return kind === "folder" || (kind === "work" && node.source?.blueprintKey !== "planner_task" && Boolean(node.sourceId ?? node.target?.sourceId));
   });
+  // Folders of your own take a colour; so does one workspace, as its settings would set it.
+  const colourable = count > 0 && (nodes.every((node) => node.kind === "folder") || (single?.kind === "workspace" && Boolean(single.workspace)));
   const isHere = (to: Destination) => nodes.every((node) => (node.workspaceContextId ?? null) === (to.workspaceId ?? null));
   const sendMenu = (label: string, Glyph: typeof Copy, onPick: (to: Destination) => void) => (
     <DropdownMenuSub>
@@ -1951,13 +2000,24 @@ function NodeMenu({
                 Share…
               </DropdownMenuItem>
             ) : null}
+            {colourable ? (
+              <DropdownMenuItem onSelect={() => onColour(nodes)}>
+                <Palette className="size-3.5 text-[var(--text-tertiary)]" />
+                Colour…
+              </DropdownMenuItem>
+            ) : null}
             {copyable ? (
               <DropdownMenuItem onSelect={() => onCopy(nodes)}>
                 <Copy className="size-3.5 text-[var(--text-tertiary)]" />
                 {count === 1 ? "Make a copy" : `Make ${count} copies`}
               </DropdownMenuItem>
             ) : null}
-            {sendable ? sendMenu("Move to workspace", ArrowRight, (to) => onMoveTo(nodes, to)) : null}
+            {sendable ? (
+              <DropdownMenuItem onSelect={() => onMoveAsk(nodes)}>
+                <ArrowRight className="size-3.5 text-[var(--text-tertiary)]" />
+                Move to…
+              </DropdownMenuItem>
+            ) : null}
             {sendable ? sendMenu("Also show in", Link2, (to) => onShowIn(nodes, to)) : null}
             {duplicable ? sendMenu("Duplicate to workspace", Copy, (to) => onDuplicateTo(nodes, to)) : null}
             {sharable ? (
@@ -1984,6 +2044,51 @@ function NodeMenu({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/**
+ * The colours a folder (or a workspace) can take, where its menu stood: the
+ * palette's own, the person's own, any other from the mixer, or none.
+ */
+function NodeColouring({
+  at,
+  nodes,
+  onClose,
+  onPick,
+}: {
+  at: { x: number; y: number };
+  nodes: TreeNode[];
+  onClose: () => void;
+  onPick: (color: string | null) => void;
+}) {
+  const workspace = nodes.length === 1 && nodes[0]?.kind === "workspace" ? nodes[0] : null;
+  const shared = new Set(nodes.map((node) => (workspace ? workspaceInk(workspace.workspace?.color) : node.color) ?? ""));
+  const value = shared.size === 1 ? [...shared][0] || null : undefined;
+  return (
+    <Popover open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <PopoverAnchor asChild>
+        <span aria-hidden style={{ position: "fixed", left: at.x, top: at.y, width: 0, height: 0 }} />
+      </PopoverAnchor>
+      <PopoverContent
+        align="start"
+        side="bottom"
+        sideOffset={2}
+        className="color-popover"
+        // Opened from a menu that hands focus back as it closes: that is not leaving.
+        onFocusOutside={(event) => event.preventDefault()}
+        aria-label={workspace ? `Colour of ${workspace.name}` : nodes.length === 1 ? `Colour of ${nodes[0]?.name}` : `Colour of ${nodes.length} folders`}
+      >
+        <ColorPalette
+          value={value}
+          swatches={WORKSPACE_INKS.map(([ink]) => ink)}
+          names={Object.fromEntries(WORKSPACE_INKS)}
+          clearLabel={workspace ? undefined : "No colour"}
+          onPick={onPick}
+          onClear={() => onPick(null)}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 

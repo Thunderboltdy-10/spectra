@@ -5,6 +5,7 @@ import { ChevronRight, Home, Star, Trash2, Users, Clock } from "@/components/ico
 import { cn } from "@/lib/utils";
 import { useTreeContainers, type QuickViewKey, type TreeNode } from "./tree-client";
 import { nodeIdentity } from "./node-identity";
+import { FolderIssueMark } from "../bridge/folder-issues";
 
 /**
  * The navigation rail: containers only, one subscription per open branch, so an
@@ -233,6 +234,7 @@ function RailBranch({
                 />
               </span>
               <span className="min-w-0 flex-1 truncate">{node.name}</span>
+              <FolderIssueMark nodeId={node.nodeId} className="shrink-0" />
               {node.kind === "workspace" && node.workspace?.status === "archived" ? (
                 <span className="shrink-0 text-micro text-[var(--text-tertiary)]">
                   Archived

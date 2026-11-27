@@ -77,7 +77,7 @@ export function FilesSection() {
               />
             ))
         : byWorkspace(rows, hub.places).map((group) => (
-            <Group key={group.title ?? ""} title={group.title ?? "Not in a workspace yet"} sub={group.title ? undefined : "In your Library, under General"} rows={group.rows} showComputer={devices.length > 1} />
+            <Group key={group.title ?? ""} title={group.title ?? "General"} sub={group.title ? undefined : "Folders with no workspace of their own"} rows={group.rows} showComputer={devices.length > 1} />
           ))}
     </div>
   );
@@ -121,6 +121,12 @@ function FileRow({ device, folder, showComputer }: Row & { showComputer?: boolea
   const computer = device.isThisComputer ? "this computer" : device.name;
   const nodeId = place?.nodeId ?? folder.rootNodeId;
   const where = [folder.path && folder.path !== folder.name ? folder.path : null, showComputer ? device.name : null].filter(Boolean).join(", on ");
+  // The same OneDrive, Dropbox or iCloud folder on another computer: one folder in Spectra, or maybe one.
+  const twin = folder.sameAs
+    ? `One folder with ${folder.sameAs.computer}`
+    : folder.alsoOn
+      ? `Also on ${folder.alsoOn}`
+      : null;
   const name = (
     <>
       <FolderArt folder={folder} size={28} />
@@ -129,6 +135,12 @@ function FileRow({ device, folder, showComputer }: Row & { showComputer?: boolea
         {where ? (
           <span className="hub-file-path" title={where}>
             {where}
+          </span>
+        ) : null}
+        {twin ? (
+          <span className="hub-file-twin" data-linked={folder.sameAs ? "" : undefined}>
+            <Icon name={folder.sameAs ? "link" : "devices"} size={12} />
+            {twin}
           </span>
         ) : null}
       </span>

@@ -6,7 +6,7 @@ import { spectraBus } from "@/features/spectra/events";
 import { activeRailDestination, Rail, RAIL_DESTINATIONS } from "./rail";
 
 const route = vi.hoisted(() => ({ pathname: "/calendar", push: vi.fn() }));
-vi.mock("next/navigation", () => ({ usePathname: () => route.pathname, useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ usePathname: () => route.pathname, useRouter: () => ({ push: route.push }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("next/link", () => ({
   default: ({ children, ...props }: { children: ReactNode } & { prefetch?: boolean }) => {
     delete props.prefetch;

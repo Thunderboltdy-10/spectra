@@ -85,8 +85,9 @@ export function FileStorageControls({
   const writesOff = hasLocalCopy && currentPreset === "both" && Boolean(effectivePolicy) &&
     effectivePolicy!.contentDirection !== "bidirectional" && effectivePolicy!.contentDirection !== "spectra-to-local";
   // What Spectra opens and edits is always kept in Spectra as well.
-  const choices = STORAGE_TOGGLES.map((toggle) => toggle.choice).filter(
-    (choice) => !opensHere || choice !== "device" || currentPreset === "device",
+  // OneNote notebooks never move into Spectra: they stay in OneNote here.
+  const choices = STORAGE_TOGGLES.map((toggle) => toggle.choice).filter((choice) =>
+    oneNote ? choice !== "spectra" || currentPreset === "spectra" : !opensHere || choice !== "device" || currentPreset === "device",
   );
 
   useEffect(() => {

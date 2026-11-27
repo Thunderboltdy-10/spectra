@@ -21,6 +21,7 @@ import { spectraBus } from "@/features/spectra/events";
 import { useSpectraRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { useSpectraPreferences } from "@/features/spectra/settings/preference-store";
 import { cn } from "@/lib/utils";
+import { Skeleton } from "@/components/ui/skeleton";
 
 /*
  * The rail's one account row (SHELL.md, "The rail"): the avatar and name,
@@ -49,7 +50,8 @@ export function AccountMenu({
   unreadCount,
   onOpenNotifications,
 }: {
-  identity: AdministrationIdentity | null;
+  /** Undefined while it is still being read. */
+  identity: AdministrationIdentity | null | undefined;
   collapsed: boolean;
   unreadCount: number;
   onOpenNotifications: () => void;
@@ -58,6 +60,7 @@ export function AccountMenu({
   const { openUserProfile, signOut } = useClerk();
   const { setTheme } = useTheme();
   const { preferences, update } = useSpectraPreferences();
+  const loading = identity === undefined;
   const name = identity?.account.name ?? "Your account";
   const role = identity?.membership?.role.replace("_", " ") ?? "Signed in";
   const shortcut = typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K";
@@ -70,7 +73,7 @@ export function AccountMenu({
 
   return (
     <DropdownMenu>
-      <Tooltip label={name} side="right" disabled={!collapsed} className="flex w-full">
+      <Tooltip label={loading ? "Your account" : name} side="right" disabled={!collapsed} className="flex w-full">
         <DropdownMenuTrigger asChild>
           <button
             type="button"
@@ -84,7 +87,7 @@ export function AccountMenu({
           >
             <span className="relative shrink-0">
               <span className="grid size-7 place-items-center overflow-hidden rounded-full bg-[var(--bg-tertiary)] text-micro font-semibold text-[var(--text-primary)]">
-                {identity?.account.avatarUrl ? (
+                {loading ? null : identity?.account.avatarUrl ? (
                   // External Clerk avatar URLs; next/image would need a broad remotePatterns allowlist.
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={identity.account.avatarUrl} alt="" className="size-full object-cover" />
@@ -96,8 +99,17 @@ export function AccountMenu({
             </span>
             {collapsed ? null : (
               <span data-sidebar-expanded="" className="min-w-0 flex-1">
-                <strong className="block truncate text-caption font-semibold text-[var(--text-primary)]">{name}</strong>
-                <span className="block truncate text-micro capitalize text-[var(--text-tertiary)]">{role}</span>
+                {loading ? (
+                  <span aria-hidden className="grid gap-1.5 py-0.5">
+                    <Skeleton bar className="h-2.5 w-24" />
+                    <Skeleton bar className="h-2 w-14" />
+                  </span>
+                ) : (
+                  <>
+                    <strong className="block truncate text-caption font-semibold text-[var(--text-primary)]">{name}</strong>
+                    <span className="block truncate text-micro capitalize text-[var(--text-tertiary)]">{role}</span>
+                  </>
+                )}
               </span>
             )}
           </button>
@@ -105,7 +117,7 @@ export function AccountMenu({
       </Tooltip>
       <DropdownMenuContent side="top" align="start" sideOffset={8} className="w-64">
         <DropdownMenuLabel className="normal-case tracking-normal">
-          <span className="block truncate text-caption font-semibold text-[var(--text-primary)]">{name}</span>
+          {loading ? <Skeleton bar className="my-1 h-2.5 w-28" /> : <span className="block truncate text-caption font-semibold text-[var(--text-primary)]">{name}</span>}
           {identity?.account.email ? <span className="block truncate text-micro font-normal text-[var(--text-tertiary)]">{identity.account.email}</span> : null}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />

@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./functions";
-import { resolveActorContext } from "./identityShared";
+import { getAuthenticatedActor, getAuthenticatedIdentity, isPlatformOperatorEmail, resolveActorContext } from "./identityShared";
 import { writeAuditEvent } from "./auditShared";
 import type { QueryCtx } from "./_generated/server";
 
@@ -9,6 +9,9 @@ import type { QueryCtx } from "./_generated/server";
  * server writes them (the contact route, after its guards, with the bridge
  * key), one per email address: a second request from the same address is
  * not stored again. The platform team reads them in the superadmin.
+ *
+ * People who sign in to Spectra with no school to join land here too
+ * (`recordSignIn`), so the team can write to them or invite them to a school.
  */
 const status = v.union(v.literal("new"), v.literal("answered"), v.literal("closed"));
 
@@ -65,6 +68,53 @@ export const submit = mutation({
   },
 });
 
+const SIGN_IN_REFRESH_MS = 6 * 60 * 60_000;
+
+/**
+ * The signed-in person has no school: refused for want of an invitation, or
+ * an account whose school membership ended. Their verified address and name
+ * come from the session, never from the caller. Called on its own after the
+ * refusal, so the refusal's rollback does not take this row with it.
+ */
+export const recordSignIn = mutation({
+  args: { name: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const identity = await getAuthenticatedIdentity(ctx);
+    if (!identity.email || identity.emailVerified !== true) return { status: "skipped" as const };
+    const email = identity.email.trim().toLowerCase().slice(0, 320);
+    if (!email.includes("@") || isPlatformOperatorEmail(email)) return { status: "skipped" as const };
+    if (await getAuthenticatedActor(ctx)) return { status: "skipped" as const };
+    const now = Date.now();
+    const earlier = await ctx.db
+      .query("landingRequests")
+      .withIndex("by_email", (q) => q.eq("email", email))
+      .first();
+    if (earlier) {
+      // Asked again after it was answered or closed: it is open once more.
+      // Otherwise only the time moves, a few times a day at most.
+      const reopened = earlier.source === "sign_in" && earlier.status !== "new" && now - earlier.updatedAt > 7 * 24 * 60 * 60_000;
+      if (reopened || now - (earlier.signedInAt ?? 0) > SIGN_IN_REFRESH_MS)
+        await ctx.db.patch(earlier._id, { signedInAt: now, ...(reopened ? { status: "new" as const, updatedAt: now } : {}) });
+      return { status: "already" as const };
+    }
+    const name = (args.name ?? identity.name ?? identity.givenName ?? "").trim().replace(/\s+/g, " ").slice(0, 200);
+    await ctx.db.insert("landingRequests", {
+      email,
+      name,
+      school: "",
+      role: "",
+      message: "",
+      usesManageBac: false,
+      source: "sign_in",
+      signedInAt: now,
+      status: "new",
+      createdAt: now,
+      updatedAt: now,
+    });
+    return { status: "recorded" as const };
+  },
+});
+
 export const list = query({
   args: { open: v.boolean() },
   handler: async (ctx, args) => {
@@ -92,6 +142,8 @@ export const list = query({
       role: row.role,
       message: row.message,
       usesManageBac: row.usesManageBac,
+      source: row.source ?? ("landing" as const),
+      signedInAt: row.signedInAt,
       status: row.status,
       createdAt: row.createdAt,
     }));

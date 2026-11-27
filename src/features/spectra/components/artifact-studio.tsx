@@ -24,7 +24,7 @@ import { useWorkAvailability } from "./use-work-availability";
 
 import { Tooltip } from "@/components/ui/tooltip";
 import { distinctWords, SuggestionsProvider } from "@/components/ui/suggest-input";
-import { StudioNote, StudioNoteSlot, VersionPreviews } from "./studio-note";
+import { StudioNote, StudioNoteSlot, StudioNoteTray, VersionPreviews } from "./studio-note";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useCalmQuery } from "../data/use-calm-query";
 import { toast } from "@/components/ui/toast";
@@ -5899,6 +5899,8 @@ function ArtifactStudioEditor({
             </span>
             {/* A task heads its own page, but still says where it lives, like every other work. */}
             {headedByTask ? (instanceKey ? null : <WorkOrigin work={artifact} />) : identityBlock}
+            {/* What the editor had to say settles here once it has been seen. */}
+            <StudioNoteTray />
           </div>
           <ArtifactHeaderActions
             presence={

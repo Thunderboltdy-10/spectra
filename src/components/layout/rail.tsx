@@ -34,6 +34,8 @@ import { MessageLetter } from "./message-letter";
 import { reviewShareInvitations, type ShellNotification } from "./shell-notifications";
 import { useShellNotifications } from "./use-shell-notifications";
 import { WorkingMark } from "@/components/ui/skeleton";
+import { DevicesIssueMark } from "@/features/spectra/bridge/bridge-issues";
+import { OfflineMark } from "@/features/spectra/bridge/product-offline-banner";
 import { HOME_PATH, threadHref } from "@/features/spectra/chat/home-routes";
 
 /*
@@ -156,6 +158,8 @@ export const RAIL_DESTINATIONS: RailDestination[] = [
 ];
 
 /** The destinations this person can open: the admin pages only for those who hold them. */
+const IDENTITY_RETRY_MS = 12_000;
+
 function destinationsFor(identity: AdministrationIdentity | null) {
   return RAIL_DESTINATIONS.filter(
     (destination) =>
@@ -241,14 +245,36 @@ export function Rail() {
   useEffect(() => spectraBus.on("shell.focusSidebarSearch", () => spectraBus.emit("threads.open", {})), []);
   const active = activeRailDestination(pathname);
 
-  const [identity, setIdentity] = useState<AdministrationIdentity | null>(null);
+  // Undefined while it is on its way: the account row waits as a skeleton, never a made-up name.
+  const [identity, setIdentity] = useState<AdministrationIdentity | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
-    void readIdentity()
-      .then((value) => live && setIdentity(value))
-      .catch(() => live && setIdentity(null));
+    let known = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      clearTimeout(retry);
+      void readIdentity()
+        .then((value) => {
+          if (!live) return;
+          known = true;
+          setIdentity(value);
+        })
+        // Not reached yet: it tries again, and fills in the name once it can.
+        .catch(() => {
+          if (live) retry = setTimeout(load, IDENTITY_RETRY_MS);
+        });
+    };
+    const again = () => {
+      if (!known) load();
+    };
+    load();
+    window.addEventListener("online", again);
+    window.addEventListener("focus", again);
     return () => {
       live = false;
+      clearTimeout(retry);
+      window.removeEventListener("online", again);
+      window.removeEventListener("focus", again);
     };
   }, []);
 
@@ -280,7 +306,7 @@ export function Rail() {
   /* The marker glides to whatever the pointer is over, and home again. */
   const navRef = useRef<HTMLElement>(null);
   const [marker, setMarker] = useState({ top: 0, height: 20, visible: false });
-  const destinations = useMemo(() => destinationsFor(identity), [identity]);
+  const destinations = useMemo(() => destinationsFor(identity ?? null), [identity]);
   const destinationOrder = useDragReorder({
     ids: useMemo(
       () => applyOrder(destinations, (destination) => destination.key, preferences.appearance.railOrder).map((destination) => destination.key),
@@ -319,6 +345,7 @@ export function Rail() {
         {collapsed ? null : <RailResizeHandle />}
         <div className={cn("flex h-14 shrink-0 items-center gap-1", collapsed ? "justify-center px-2" : "pl-3 pr-2")}>
           {collapsed ? (
+            <div className="relative">
             <Tooltip label="Open the rail" side="right">
               <button
                 type="button"
@@ -333,6 +360,8 @@ export function Rail() {
                 <Icon name="sidebar" size={18} className="spectra-rail-opener-glyph" />
               </button>
             </Tooltip>
+            <OfflineMark className="spectra-rail-issue spectra-rail-issue-corner" />
+            </div>
           ) : (
             <>
               <Link
@@ -350,6 +379,7 @@ export function Rail() {
                   Spectra
                 </span>
               </Link>
+              <OfflineMark className="spectra-rail-arrive" />
               <IconButton icon="sidebar" label="Collapse the rail" size="compact" tooltipSide="bottom" onClick={toggle} />
             </>
           )}
@@ -378,7 +408,7 @@ export function Rail() {
                 {collapsed ? <span className="sr-only">{destination.label}</span> : <span data-sidebar-expanded="">{destination.label}</span>}
               </>
             );
-            return (
+            const item = (
               <Tooltip key={destination.key} label={destination.label} side="right" disabled={!collapsed} className="flex w-full">
                 <Link
                   {...destinationOrder.itemProps(destination.key)}
@@ -391,16 +421,28 @@ export function Rail() {
                   onClick={(event) => {
                     pulseFrom(event.currentTarget);
                     // Over an artifact's tab, it is the Library's own page that comes back.
-                    const { openObjects, activeOpenObjectKey } = useSpectraContextStore.getState();
+                    const { openObjects, activeOpenObjectKey, tilesIsolated } = useSpectraContextStore.getState();
                     const overTab =
                       destination.key === "library" &&
                       current &&
-                      openObjects.some((row) => row.presentation === "tab" && spectraObjectKey(row) === activeOpenObjectKey);
+                      (tilesIsolated || openObjects.some((row) => row.presentation === "tab" && spectraObjectKey(row) === activeOpenObjectKey));
                     if (overTab && !event.metaKey && !event.ctrlKey && !event.shiftKey && spectraBus.command("library.showTab", {})) {
                       event.preventDefault();
                       return;
                     }
                     // A page opens where it was left; pressed again, at its start.
+                    // The Library's start is a page of the shell, not only its address.
+                    if (
+                      destination.key === "library" &&
+                      current &&
+                      !event.metaKey &&
+                      !event.ctrlKey &&
+                      !event.shiftKey &&
+                      spectraBus.command("navigation.home", {})
+                    ) {
+                      event.preventDefault();
+                      return;
+                    }
                     const place = current ? null : pagePlace(destination.key);
                     if (place && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
                       event.preventDefault();
@@ -413,6 +455,15 @@ export function Rail() {
                 </Link>
               </Tooltip>
             );
+            // A problem with Spectra for desktop sits on Devices, where it is fixed.
+            if (destination.key === "devices")
+              return (
+                <div key={destination.key} className="relative">
+                  {item}
+                  <DevicesIssueMark className={cn("spectra-rail-issue", collapsed && "spectra-rail-issue-corner")} />
+                </div>
+              );
+            return item;
           })}
         </nav>
 

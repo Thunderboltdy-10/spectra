@@ -47,6 +47,22 @@ export function FolderDetails({ folder, computer }: { folder: FolderView; comput
           <span className="text-[var(--text-tertiary)]">, on {computer}</span>
         </span>
       </p>
+      {folder.sameAs ? (
+        <p className="folder-fact">
+          <Icon name="link" size={14} />
+          <span className="min-w-0">
+            The same folder as on {folder.sameAs.computer}
+            {folder.sameAs.byHand ? ", linked by you" : ", kept on both by its cloud drive"}. Its files are in Spectra once, and a change on either computer reaches the other.
+          </span>
+        </p>
+      ) : folder.alsoOn ? (
+        <p className="folder-fact">
+          <Icon name="devices" size={14} />
+          <span className="min-w-0">
+            {folder.alsoOn} also syncs a folder called {folder.name}. If it is the same one, choose Treat as one in Overview so its files come in once.
+          </span>
+        </p>
+      ) : null}
       {folder.tone === "attention" && folder.detail ? (
         <p className="folder-fact" data-problem>
           <Icon name="problem" size={14} />

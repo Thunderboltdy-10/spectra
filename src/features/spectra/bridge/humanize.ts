@@ -21,7 +21,7 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /NATIVE_PROMOTION_CLOUD_ONLY/i,
     message: () =>
-      "This file lives on your PC. Spectra will apply the change when its background connection returns.",
+      "This file lives on your computer. The change goes in once Spectra for desktop is back.",
   },
   {
     test: /NATIVE_PROMOTION_UNCHANGED|NATIVE_PROMOTION_REFUSED|NATIVE_PROMOTION_FAILED/i,
@@ -41,7 +41,7 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /not-on-this-computer/i,
     message: () =>
-      "This copy is not on the computer running Spectra for desktop right now.",
+      "This file isn't on the computer running Spectra for desktop.",
   },
   {
     test: /NATIVE_PAYLOAD_UNAVAILABLE/i,
@@ -51,7 +51,7 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /PPTX_NOTES_PART_MISSING|no notes page/i,
     message: () =>
-      "Speaker notes are saved in Spectra. This PowerPoint file has no notes page for that slide, so the notes were not written into the file.",
+      "Speaker notes are saved in Spectra, but this PowerPoint has no notes page for that slide, so they stay out of the file.",
   },
   {
     test: /PRESERVATION|preserved part/i,
@@ -61,17 +61,17 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /AI_ARTIFACT_CONNECTION_CLOSED|AI_ARTIFACT_CONNECT_TIMEOUT/i,
     message: () =>
-      "Spectra lost the live connection to this artifact before the change finished. Your draft is still here. Retry when you are ready.",
+      "The connection dropped before that change finished. Your draft is still here; try again.",
   },
   {
     test: /AI_ARTIFACT_REGION_QUEUED/i,
     message: () =>
-      "Someone else is editing this region. Your change is waiting so nothing is overwritten.",
+      "Someone else is editing this part. Your change waits so nothing is overwritten.",
   },
   {
     test: /BadJsonBody|length limit exceeded|too many bytes/i,
     message: () =>
-      "This file is too large to copy into Spectra in one step. It is still on this computer. Open a smaller region, or keep working from the original.",
+      "This file is too big to copy in one go. It's still on your computer: open a smaller part, or keep working in the original.",
   },
   {
     test: /too big: expected array|array must contain at most/i,
@@ -81,22 +81,22 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /AI_ARTIFACT_SCHEMA_INVALID|invalid input|expected number/i,
     message: () =>
-      "This draft contains an unfinished control that cannot synchronize yet. Your local work is preserved.",
+      "Something in this draft isn't finished, so it can't sync yet. Your work here is kept.",
   },
   {
     test: /COLLABORATION_CONNECT_TIMEOUT|COLLABORATION_SYNC_TIMEOUT|COLLABORATION_NOT_SYNCHRONIZED|COLLABORATION_NOT_AVAILABLE|ARTIFACT_LIVE_MODEL_UNAVAILABLE|ARTIFACT_LIVE_MODEL_UNINITIALIZED/i,
     message: () =>
-      "Saving is taking longer than usual. Your edits are kept on this device and save on their own once Spectra reconnects.",
+      "Saving is slow right now. Your edits are kept here and save on their own once Spectra reconnects.",
   },
   {
     test: /COLLABORATION_ACCESS_LOST|COLLABORATION_READ_ONLY/i,
     message: () =>
-      "Your editing access changed before this edit could synchronize.",
+      "Your access changed before this edit could sync.",
   },
   {
     test: /BRIDGE_CREDENTIAL_INVALID|device-revoked/i,
     message: () =>
-      "This computer is no longer connected to Spectra. Connect it again from Files and devices if you still want copies on this computer.",
+      "This computer isn't connected to Spectra any more. Connect it again in Devices to keep files here.",
   },
   {
     test: /AUTH_OPERATOR_MANAGE_REQUIRED|Re-enter this school with manage access/i,
@@ -111,27 +111,27 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /AUTH_NOT_SIGNED_IN|not authenticated/i,
     message: () =>
-      "This device is offline, or Spectra could not confirm you are signed in. You can keep working here.",
+      "You're offline, or Spectra couldn't confirm you're signed in. Keep working; it catches up later.",
   },
   {
     test: /could not find public function|discoverResourcesPage|presentationsForAccount|bridgeSync:/i,
     message: () =>
-      "Spectra could not list files in this folder right now. The files on this computer are unchanged.",
+      "Spectra couldn't read this folder just now. Nothing on your computer changed.",
   },
   {
     test: /provider-managed folder|conflict windows may be wider/i,
     message: () =>
-      "This folder is also managed by another program. Conflicts may take longer to notice.",
+      "Another app also syncs this folder, so clashes can take longer to show.",
   },
   {
     test: /failed to fetch|networkerror|load failed|econnrefused/i,
     message: () =>
-      "The background file connection for this PC is unavailable. Changes remain queued safely.",
+      "Spectra for desktop isn't reachable. Your changes wait safely until it is.",
   },
   {
     test: /port .+ unavailable|address already in use|os error 10048/i,
     message: () =>
-      "Something else is using the Bridge connection on this computer. Close the other app, then try again.",
+      "Another app is using Spectra for desktop's connection. Close it, then try again.",
   },
   {
     test: /write-expired|write-failed/i,
@@ -140,7 +140,7 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /folder-paused/i,
     message: () =>
-      "This folder is paused on this computer. Spectra saves the change when you resume it.",
+      "This folder is paused. The change saves when you resume it.",
   },
   {
     test: /office-locked/i,
@@ -150,22 +150,22 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   {
     test: /stale-revision|external-save-during-write|readback-revision-mismatch/i,
     message: () =>
-      "The file changed before Spectra could verify the save. Nothing was overwritten.",
+      "The file changed while saving. Nothing was overwritten.",
   },
   {
     test: /target-unavailable|mount-detached|mount-unavailable/i,
     message: () =>
-      "The selected folder is not available on this computer right now.",
+      "That folder isn't on this computer right now.",
   },
   {
     test: /payload-unavailable|replica-payload-missing|replica-payload-unverified/i,
     message: () =>
-      "Spectra could not read the stored file bytes, so this copy was not updated.",
+      "Spectra couldn't read the saved file, so this copy wasn't updated.",
   },
   {
     test: /STORAGE_STRATEGY_(?:LOCAL_NOT_VERIFIED|RECONCILIATION_REQUIRED|PENDING_CHANGES)/,
     message: () =>
-      "The file on this computer and the copy in Spectra are still catching up. Try again once the file is saved.",
+      "The file and Spectra's copy are still catching up. Try again once the file is saved.",
   },
   {
     test: /STORAGE_STRATEGY_LOCAL_TARGET_REQUIRED/,
@@ -173,16 +173,20 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
   },
   {
     test: /STORAGE_STRATEGY_CLOUD|MOUNT_NOT_ACTIVE/,
-    message: () => "Open this with Spectra running on the computer that has the file, then try again.",
+    message: () => "Open Spectra for desktop on the computer that has this file, then try again.",
   },
   {
     test: /ONENOTE_NOT_A_FILE/,
     message: () => "This page is kept in OneNote, so it has no file to store.",
   },
   {
+    test: /ONENOTE_STAYS_ON_COMPUTER/,
+    message: () => "OneNote notebooks stay in OneNote on your computer. Spectra opens their pages from there.",
+  },
+  {
     test: /strategy-transition-failed|strategy-transition-expired/i,
     message: () =>
-      "The last storage change did not finish. The file on this computer was not removed.",
+      "The last storage change didn't finish. The file on your computer is still there.",
   },
   {
     test: /restoring-from-cloud/i,
@@ -250,12 +254,12 @@ export function humanizeReplicaState(state: string): string {
 
 /** Words for a stored unavailable reason. Never the raw token. */
 export function humanizeUnavailableReason(reason: string | undefined): string {
-  if (!reason?.trim()) return "The device or selected folder is not available.";
+  if (!reason?.trim()) return "That computer or folder isn't available.";
   return humanizePublicFailure(reason);
 }
 
 /** A fault inside Spectra itself: nothing the student did, and nothing lost. */
-const INTERNAL_FAILURE = "Something went wrong inside Spectra. Your work on this device is safe; try again.";
+const INTERNAL_FAILURE = "Something went wrong in Spectra. Your work here is safe; try again.";
 
 /**
  * Turns any thrown value, stored error code, or dock failure string into a
@@ -271,14 +275,14 @@ export function humanizePublicFailure(
     if (entry.test.test(raw)) return entry.message(app);
   }
   if (isCloudDiscoveryFailure(raw)) {
-    return "Spectra could not list files in this folder right now. The files on this computer are unchanged.";
+    return "Spectra couldn't read this folder just now. Nothing on your computer changed.";
   }
   // "CODE: A sentence." is a refusal written for the person: keep the sentence.
   const worded = raw.match(/^[A-Z][A-Z0-9_]{3,}:\s*([A-Z].{8,})$/);
   if (worded && !/[A-Z]{3,}_[A-Z0-9_]{3,}/.test(worded[1])) return worded[1].trim();
   if (!raw || /^[A-Z][A-Z0-9_]{4,}$/.test(raw) || /[A-Z]{3,}_[A-Z0-9_]{3,}/.test(raw)) {
     return /BRIDGE|REPLICA|MOUNT|FILE|NATIVE|PAYLOAD|LOCAL|FOLDER|DEVICE/.test(raw)
-      ? "Spectra couldn't reach this file just now. Check that Spectra for desktop is running on the computer that has it, then try again."
+      ? "Spectra couldn't reach this file. Open Spectra for desktop on the computer that has it, then try again."
       : INTERNAL_FAILURE;
   }
   if (
@@ -293,7 +297,7 @@ export function humanizePublicFailure(
     .replace(/\s+/g, " ")
     .trim();
   if (/convex|public function|request id/i.test(stripped)) {
-    return "Spectra could not list files in this folder right now. The files on this computer are unchanged.";
+    return "Spectra couldn't read this folder just now. Nothing on your computer changed.";
   }
   return stripped || INTERNAL_FAILURE;
 }

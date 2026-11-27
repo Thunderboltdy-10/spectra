@@ -7,6 +7,7 @@ const authServer = vi.hoisted(() => ({
   requireAccessPrincipal: vi.fn(),
   requireAccount: vi.fn(),
   requireActor: vi.fn(),
+  recordSignInWithoutSchool: vi.fn(async () => undefined),
   isAuthNoSchool: (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     return message.startsWith("AUTH_NO_SCHOOL");

@@ -91,6 +91,51 @@ button.color-dot:focus-visible {
   font-size: var(--text-micro);
 }
 
+/* One of the person's own colours: a small cross on hover or focus removes it. */
+.color-own {
+  position: relative;
+  display: inline-grid;
+}
+
+.color-own-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  width: 15px;
+  height: 15px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: 0 0 0 1px var(--border-default), var(--shadow-sm, 0 1px 2px rgb(0 0 0 / 0.15));
+  color: var(--text-secondary);
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
+}
+
+.color-own:hover .color-own-remove,
+.color-own:focus-within .color-own-remove {
+  opacity: 1;
+  transform: none;
+}
+
+.color-own-remove:hover {
+  color: var(--danger);
+}
+
+.color-own-remove:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+}
+
+@media (hover: none) {
+  .color-own-remove {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* -- Mixing one -- */
 
 .color-mixer {

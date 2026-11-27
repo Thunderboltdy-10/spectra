@@ -59,8 +59,8 @@ describe("P9.I2 Convex efficiency contracts", () => {
     expect(crons).not.toContain("schedule-timetable-reminders");
     expect(crons).toContain("safety-sweep-planner-reminders");
     expect(crons).toContain("safety-sweep-timetable-reminders");
-    // The two reminder sweeps, the secret-nonce purge, freeing finished Bridge write bases and staged uploads.
-    expect(crons.match(/\{ hours: 1 \}/g)).toHaveLength(5);
+    // The two reminder sweeps, the secret-nonce purge, freeing finished Bridge write bases and staged uploads, and run attachments.
+    expect(crons.match(/\{ hours: 1 \}/g)).toHaveLength(6);
 
     for (const reminderSource of [planner, timetable]) {
       expect(reminderSource).toContain("reconcileArtifact");

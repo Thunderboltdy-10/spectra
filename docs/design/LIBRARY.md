@@ -13,13 +13,15 @@ came. There is no separate workspace page.
   [SHELL.md](SHELL.md), "Page anatomy").
 - The tab names the place it shows. Moving to another place retargets the tab rather than opening a new one, unless
   that place is already open in another tab, which is then brought forward.
-- Folders never change the view. A workspace opened from list view opens as a list, and from the shelf as a shelf.
+- Folders never change the view. A workspace opened from list view opens as a list, and from the overview as an
+  overview.
 
 ## Views
 
 There are two views, and the reader's choice is remembered on this device (`spectra.library.view`).
 
-- **The shelf** shows work as index cards (the same `WorkCardBody` Home uses), their faces the work itself.
+- **The overview** (`shelf` in code; "Shelf" on screen until Phase 2 renames it) shows work as index cards (the same
+  `WorkCardBody` Home uses), their faces the work itself.
 - **The list** is for scanning and arranging: rows of 42 px, 14.5 px names, a 28 px kind tile. It can be sorted,
   filtered, dragged, renamed in place and picked from.
   - Resting the pointer on a row of work lifts that work's card beside it (`row-peek.tsx`). The first card waits
@@ -29,16 +31,16 @@ There are two views, and the reader's choice is remembered on this device (`spec
     sidebar: Home, Recent, Favorites, Shared, the places tree and Trash. It hides itself below 760 px of Library
     width.
 
-The bar holds only where the reader is, the search and New. Everything else (shelf or list, the type shown, the
+The bar holds only where the reader is, the search and New. Everything else (overview or list, the type shown, the
 order, Select several, quick access, Empty Trash) is in one three-dots menu at its end, which wears the active tone
 while a type or an order narrows the view (`SurfaceMoreMenu`).
 
 Recent, Favorites, Shared, search results and Trash are ways of looking, not places: they are always lists. New work
 made from one of them starts at the top of where the reader is, and folders are only made in a place.
 
-## The shelf
+## The overview
 
-- At the top: what was touched lately, newest first, under plain headings a student would say out loud (Today,
+- At the top: what was touched lately, newest first, under plain headings a person would say out loud (Today,
   Yesterday, Earlier this week, Earlier this month, then month names). It keeps going as the reader scrolls
   (`useLoadOnApproach`), one page at a time; nothing is folded behind "show all".
 - Beside it: the workspaces (in their colours) and what is in no workspace.
@@ -47,8 +49,8 @@ made from one of them starts at the top of where the reader is, and folders are 
 
 ## Stacks
 
-Works laid on one another on a shelf become one card (`shelf-stacks.tsx`, `convex/workStacks.ts`). Gathering moves
-nothing: each work still lives where it was; `orgNodes.stackId` only groups how shelves show them.
+Works laid on one another in an overview become one card (`shelf-stacks.tsx`, `convex/workStacks.ts`). Gathering moves
+nothing: each work still lives where it was; `orgNodes.stackId` only groups how overviews show them.
 
 - **Making one:** drag a card onto another; the card under it lifts and says "Stack here". A stack holds 12 at most.
 - **Closed** (the default), it is a kraft folder: how many it holds on its tab, and every work's name inside,
@@ -57,12 +59,12 @@ nothing: each work still lives where it was; `orgNodes.stackId` only groups how 
   has a binder tab per work, spaced like the tabs above a page and scrolling sideways. A tab turns the card to that
   work; the face opens it. Which of the two a stack shows is remembered on this device.
 - **Undoing:** the open card's menu puts it back in the folder, takes the work shown out, or unstacks all. Dragging a
-  work out of a stack and letting go on the open shelf takes it out too. A stack of one is no stack.
+  work out of a stack and letting go on the open overview takes it out too. A stack of one is no stack.
 
 ## A class
 
-A School class's workspace is a shelf of its own (`class-shelf.tsx`): its To do from School first, then its work. It
-wears the class's ink.
+A ManageBac class's workspace has an overview of its own (`class-shelf.tsx`): its To do first, then its work, then
+Shared in this class (`docs/workspace/11-sharing.md`). It wears the class's ink.
 
 ## The path
 

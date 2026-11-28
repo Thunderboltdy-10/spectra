@@ -1,0 +1,315 @@
+# 06 · Data: where it lives, how long it stays, what it costs
+
+## What the person sees
+
+Almost nothing, which is the point: pages open fast, nothing they made disappears, and things whose truth is elsewhere
+(a Google Doc, an email, a school task) come back the moment they are opened. Two things are visible. **Settings ›
+Storage** shows what Spectra keeps for them ("1.2 GB of 5 GB: files 900 MB, copies of synced files 250 MB, everything
+else 50 MB"), with what frees space. **Settings › Spectra AI** shows this month's AI use as a share of the allowance
+("38% used · resets on 1 December"). Limits say what they are, how close the person is, and what to do, the moment
+they matter.
+
+## Where each thing runs
+
+Rule: **each part runs where its pricing is cheapest for the way it is used** (WORKSPACE decision 24), and **work that
+only shapes one person's view runs in the browser** (decision 25). Convex bills every function call and every byte
+read and written, so it holds only what must be durable or live.
+
+| Part | Runs on | Holds and does | How it is billed |
+| --- | --- | --- | --- |
+| **Browser** | The person's device | Sorting, grouping, filtering, counting and searching rows already loaded (in a worker thread when large); the Library index cache; repeating events and lessons (04); received mail, in memory only (05); provider calls with a short-lived token (03); Office files read and written with the desktop app's reader (03); the collaboration cache of the 24 most recent artifacts (64 MB, as today); unsent edits (02) | Free |
+| **Spectra for desktop** | The person's computer | Watching folders, hashing, reading and writing Office files on the computer, the journal, artifacts kept on the computer, the relay's far end, the person's own AI subscriptions (Codex, Claude Code) | Free |
+| **Convex (US)** | Convex Cloud | Durable rows, live queries, the scheduler (sends, syncs, renewals), the nightly sweeper, AI allowance checks | Per call, per GB read and written, per GB stored |
+| **R2** | Cloudflare | Bytes: files, attachments, snapshots of synced files, copies sent by sharing (11), old versions | Per GB stored; no fee for downloads |
+| **Workers and Durable Objects** | Cloudflare | Provider pings (verify, drop echoes, gather, one Convex call per batch, 03), the Notion proxy, telemetry intake, signed R2 addresses | Per request and CPU time; Durable Objects per request and while awake |
+| **Analytics Engine and D1** | Cloudflare | Telemetry: usage and cost per person, function, school and day (below) | Per data point written and query read |
+| **Gateway** | Fly | Live editing rooms, presence, the agent hub, the run relay, the browser relay. Bytes through it never touch Convex | Flat per machine, whatever the traffic |
+| **Vercel** | Vercel | Next.js, OAuth flows, the AI harness | Flat plan with included transfer, then per call |
+| **Providers** | Google, Microsoft, Notion, ManageBac | Their own truths: files, events, tasks, mail | Free to Spectra |
+
+### Prices compared
+
+Prices checked in November 2026 on each provider's pricing page (convex.dev/pricing, Cloudflare's Workers, Durable
+Objects, R2, D1 and Analytics Engine pricing pages, fly.io/docs/about/pricing, vercel.com/pricing,
+openrouter.ai/openai/gpt-6-luna). Recheck them before each phase that changes placement.
+
+| Price | Figure |
+| --- | --- |
+| Convex Professional | $25 a month per developer: 25 million calls, 50 GB of database I/O, 50 GB stored included; then $2 per million calls, $0.20 per GB of I/O |
+| Workers Paid | $5 a month: 10 million requests and 30 million CPU-ms included; then $0.30 per million requests, $0.02 per million CPU-ms |
+| Durable Objects | 1 million requests included, then $0.15 per million; 400,000 GB-s of time awake included, then $12.50 per million GB-s |
+| R2 | $0.015 per GB a month; $4.50 per million writes, $0.36 per million reads; downloads free |
+| Analytics Engine | 10 million data points written and 1 million queries a month included on Workers Paid; kept 3 months |
+| D1 | 50 million rows written included, then $1 per million |
+| Fly | About $6.70 a month for a shared 1 GB machine |
+| Vercel Pro | $20 a month with 1 TB of transfer; $0.60 per million calls |
+| OpenRouter, GPT-6 Luna (the default model) | $0.10 per million input tokens, $0.50 per million output, $0.01 per million cached input |
+
+| Need | Cheapest place | Why not the other |
+| --- | --- | --- |
+| Provider pings | Worker and Durable Object | Every ping as a Convex call and write costs about 7 times more, and most pings are repeats |
+| Editing rooms | Fly | Durable Objects bill while a room is awake; an hour of editing a day for 1,000 people is about $169 a month there against about $16 for two Fly machines |
+| Telemetry | Analytics Engine and D1 | A Convex row per event would cost a write each and a read for every dashboard view |
+| File bytes and snapshots | R2 | No fee for downloads; Convex charges storage and bandwidth on every file |
+| Reading mail and provider files | The browser, straight from the provider | Nothing to pay at all |
+| The Next.js app | Vercel | Moving it to Cloudflare is a large migration for a few dollars a month |
+
+## How long things stay
+
+Every table belongs to one data class (kept from FOUNDATION, now enforced):
+
+| Class | Examples | Rule |
+| --- | --- | --- |
+| **Ephemeral** | Leases, nonces, digests, staged uploads, sign-in tickets | Minutes to a day |
+| **Cache** of a truth elsewhere | Notion pages, Google and Office files, ManageBac task details, outside events and tasks, mailbox rows, the mail digest | A compact row is kept; live content leaves Convex when idle (02's 30 days) and stays as an R2 snapshot |
+| **Trace** | Run events, harness checkpoints and states, run jobs and tabs, context snapshots, operation internals | 7 days in full, then compacted to the final message, the receipts (what changed, for undo and AI changes) and usage totals |
+| **Truth** | Artifacts, messages, memory, workspaces, Spectra's events and tasks, drafts, assignments and hand-ins, links on outside items | Kept while the person keeps them; Trash for 30 days, then purged |
+| **History** | Artifact versions, collaboration snapshots, change groups | Thinned: everything for 48 hours, hourly for 14 days, daily for 3 months, weekly after; named versions forever. Old versions move to R2 |
+| **Telemetry** | Usage, costs, timings, the activity feed | In Cloudflare, not Convex: raw data 3 months (Analytics Engine), daily totals 13 months (D1). The activity feed stays in Convex for 30 days |
+
+The windows the person sees (done tasks 30 days, sent emails 30 days, Trash 30 days, activity 30 days) are Truth or
+Cache rules written in this one place.
+
+### Enforcement
+
+- A **retention registry** in code lists every table with its class, its rule, the index the sweeper uses (a "due at"
+  field) and the file that owns it. New tables don't merge without an entry: `check:retention` fails the build for a
+  table without one, or an entry whose index doesn't exist.
+- **One sweeper**, nightly, reads only due rows through those indexes, removes or compacts them with a budget per run
+  (it continues the next night if a run's budget is used up), and records how many rows each table lost.
+- Not built yet and part of the sweeper's first version: run compaction (the largest single win), version thinning,
+  the 30-day Trash purge, retiring legacy collaboration claims. Memory maintenance (`memory.maintain`) exists and is
+  never scheduled; it becomes one of the sweeper's tasks.
+- Eight migration crons that finished long ago still run every day; they are removed. There are 32 crons today; after
+  this plan, each remaining one has a "due at" index and appears in the registry.
+
+## Reads and writes: the rules
+
+Kept from FOUNDATION:
+
+1. **Sweeps read due rows, never tables.**
+2. **Hot fields live apart from big reads.** Anything written often lives in its own small row that list queries
+   don't read.
+3. **Lists read summaries, not documents.**
+4. **Every query a page uses has a read budget in a test**; the build fails when it grows.
+5. **Measure per person**: every call priced and attributed (below).
+
+Added by this plan:
+
+6. **One write per gathered batch.** Pings from providers, Bridge reports and presence are gathered before writing,
+   and a write that would change nothing is skipped (03's pipeline).
+7. **Structure now, content when needed** for cloud sources (02).
+8. **A version check before a pull** on open (02).
+9. **Fetch only what is on screen, then only what changed.** Pages read the rows on screen; everything else comes
+   from the device's cache and a changes-since query (below).
+10. **No telemetry writes in Convex.** Usage is a log line, not a row.
+
+## The hot spots to fix first
+
+| Where | Today | After |
+| --- | --- | --- |
+| Collaboration persistence | Every append from the gateway patches the artifact row with its full content, and each patch triggers summary and revision-fact updates. This is the largest write amplification measured | The artifact row holds only what changes rarely (title, kind, place, sharing). The live content's plain projection (for search, the AI and previews) is written to its own row (`artifactContent`, new) at checkpoints: at most every 30 seconds while editing, and when the room closes. Last-edited time and word count go to a tiny row (`artifactLiveState`, new) updated at most every 30 seconds. Summaries and revision facts update only on those checkpoints or when the rare fields change |
+| Gateway flush | Persists after 180 ms of quiet, at most every second | At most every 10 seconds while editing, 2 seconds after typing stops, and at once when the room closes. Safe: editors keep their changes on the device (02) and send them again when they reconnect, so a gateway restart loses nothing |
+| Sockets | One socket per open artifact per tab | One shared socket per tab for every room |
+| Opening a synced artifact | A full sync when the last one was over 60 seconds ago | A version check, then a pull only if it changed |
+| Cloud pings | Each ping can schedule work | Gathered on Cloudflare; one Convex call per batch |
+| Usage meters | `meterEvents` and `usageMeters` rows written in Convex per event | Log lines to Cloudflare; Convex keeps only `aiUsageMonth` and storage totals for limit checks |
+| Lessons | A calendar row per lesson per date | Worked out on the device (04) |
+| Calendar read models | Every calendar row write also writes two read-model rows | Unchanged for Spectra's items; outside events and tasks use a lean table with no read models (04) |
+
+## Bytes go to R2
+
+File bytes move from Convex's file storage to Cloudflare R2, behind the existing payload and storage-binding layer,
+which is already the one place that stores and releases bytes. Convex keeps metadata, hashes and references; uploads
+and downloads use short-lived signed R2 addresses, made by a Worker. New bytes go to R2 from the day it ships; a
+budgeted mover copies existing files across and deletes them from Convex.
+
+**Snapshots** of synced files (02) live in R2: one compressed snapshot per synced artifact, replaced when a new
+version is agreed with the source. It is the merge base, the first thing an idle artifact opens from, what Trash
+restores, and the copy that stays when the original disappears. A Document's snapshot is a few kilobytes; a PDF's is
+the PDF. They count toward the person's storage.
+
+## Loading fast
+
+- **The Library index on the device.** The browser keeps an index of every artifact and folder the person can see
+  (name, kind, place, source glyph, size, sharing, last edited; a few hundred bytes each, about 2 MB for 5,000
+  artifacts) in IndexedDB. Opening the Library draws from it at once, then asks one query for what changed since the
+  index's cursor (an `updatedAt` index on Library nodes, with deletions kept as markers for 30 days; an older cursor
+  reloads the index in pages of 500, the visible place first). Only the rows on screen are subscribed live. The index
+  is cleared on sign-out. Today the Library loads its lists fresh on every visit; the first measurement (Phase 0)
+  records how many rows each page loads.
+- **Work in a worker thread.** Sorting, filtering, grouping and search over the index run in a Web Worker once there
+  are more than 2,000 rows, so typing never waits. Search over content (not names) stays on the server.
+- **Weak devices.** When a device reports 2 GB of memory or less, or the index takes over 1.5 s to build, the
+  Library keeps only the open workspace's index and search uses the server. Lists over 100 rows are virtualised
+  everywhere.
+- **The lag today** is measured before it is fixed: sampled page timings (below) and a profile of the Library,
+  Calendar and an open artifact on a low-end laptop; each fix is checked against the same numbers.
+
+## What everything costs, measured
+
+Every cost is measured per person, cheaply, and reconciled with the bills. Nothing is estimated where a real number
+exists.
+
+**Raw and dollars, both.** Every measurement is kept twice: as its raw quantity (calls, database bytes read and
+written, CPU milliseconds, room minutes, bytes stored, requests; tokens split into input, cached input, output and
+reasoning) and as dollars at that day's price. Dollars are worked out from the raw numbers, never stored instead of
+them, so a price change can be re-applied to past months and every dashboard can show either.
+
+### Convex
+
+- Convex's **log streams** (included in Professional) send one `function_execution` event per call, with the function,
+  its duration, the database bytes read and written, and its request id. They are sent to a Worker.
+- Calls don't know who they are for, so every public function goes through one wrapper that writes one short log line
+  with the person and the school (scheduled and internal functions take the person from their arguments, or count as
+  "Spectra" for system work such as the sweeper). Log lines cost nothing in Convex.
+- The Worker joins both by request id, prices each call with the plan's rates (calls, database I/O), sums them per
+  person, function and minute, and writes one data point per sum to Analytics Engine. A daily job writes daily totals
+  to D1, kept 13 months.
+- Storage per person comes from the payload records (already measured), and Convex's database size per table from its
+  usage page.
+- **Monthly check**: the sum of attributed costs is compared with Convex's bill; the difference is shown as
+  "Unattributed", and above 5% it is a bug to fix.
+
+### AI
+
+- **Raw**: every model call records its model, provider and tokens by kind (input, cached input, output, reasoning).
+  Today the harness keeps tokens; it starts keeping them by kind and per model.
+- **Prices** come from Artificial Analysis. A daily Convex job fetches its model list with prices
+  (`ARTIFICIAL_ANALYSIS_API_KEY`, set in production, in `.env.local` and passed to local instances by the stack) and
+  caches it in `modelPrices`, one row per model and day, kept 13 months. A model Artificial Analysis doesn't list, or
+  a token kind it has no price for (cached input), takes OpenRouter's models list as a fallback, marked as such.
+- **Dollars** for a call are its tokens times that day's cached prices. OpenRouter's reported `usage.cost` is recorded
+  beside it as a check; a gap above 5% across a day is listed in Superadmin › Costs.
+- **Own subscriptions** (Codex, Claude Code through Spectra for desktop) cost Spectra nothing and never count toward
+  the allowance. Their raw tokens are recorded with what they would have cost at the same prices, in a separate
+  series (`source: own_subscription`), never added to Spectra's costs. They answer "what would this person cost if
+  Spectra paid", for future pricing.
+- Each run adds its Spectra cost to the person's `aiUsageMonth` row (one row per person per month, one write per run),
+  with own-subscription use in separate fields. That row is what the allowance check reads; the same numbers go to
+  Analytics Engine for the dashboards.
+
+### Everything else
+
+| Part | What is measured | How |
+| --- | --- | --- |
+| Gateway (Fly) | Bytes and room time per person | The gateway sends sums per minute to the telemetry Worker |
+| Workers | Requests per person and per provider | Counted by the Workers themselves |
+| R2 | GB stored per person | From the payload records |
+| Providers | Calls per connection and their errors | Logged by the sync worker |
+| Pages | Load time, interaction delay, slow renders | 10% of page views send timings to the Worker |
+| Vercel, Fly, Workers base fees | Monthly fixed costs | Entered once a month; divided by active people for "cost per person" |
+
+Dashboards (09) read Cloudflare's numbers with a short-lived read token from Convex, so viewing them costs no Convex
+reads. The daily cost canary (built) moves to the same data: any person above ten times the median of cost, reads,
+writes or bytes is listed; its floors and the platform stop at five times the baseline are kept from FOUNDATION.
+
+Meters with no data show "Not measured yet", never "0".
+
+## What it costs, estimated
+
+Until the measurements above run, these are the estimates (November 2026 prices).
+
+**One active person, one month, after the fixes:**
+
+| Work | Calls | Notes |
+| --- | --- | --- |
+| Editing (an hour a day) | About 11,000 | One persist every 10 seconds |
+| Live queries re-running | About 3,000 | Pages subscribe only to rows on screen |
+| Connector syncs | About 1,000 | Gathered on Cloudflare; content only when needed |
+| AI runs | About 1,200 | Runs, tool calls and receipts |
+| **Total** | **About 16,000** | About 40 MB of database I/O, about 20 MB of rows stored, about 300 MB of bytes in R2 |
+
+| Scale | Monthly bill | Per person |
+| --- | --- | --- |
+| 1,000 people | Convex $25 (inside the included quotas), Fly $14, Workers $5, Vercel $20, R2 about $5, Resend up to $20: **about $70 to $90** | About $0.08 |
+| 10,000 people | Convex about $400, Fly about $25, Workers about $10, Vercel about $40, R2 about $45, Resend $20: **about $540** | About $0.055 |
+
+**AI is the real cost.** At GPT-6 Luna's prices, with most of each conversation's context cached, an active person
+costs about $0.05 to $0.50 a month; heavy use of stronger models costs more. Side jobs (sorting mail, splitting a
+pasted flashcard set, titles, summaries, the brief) use the cheapest capable model.
+
+## Limits
+
+Hard limits exist only where money is real: **AI dollars and storage** (WORKSPACE decision 28). Everything else is an
+automation budget (02) that slows automatic work and never blocks what the person does.
+
+| Limit | Default | Kind | Who changes it |
+| --- | --- | --- | --- |
+| AI each month | $2 of AI per person (shown as a share, never as dollars to members) | Hard: at 100%, new runs wait until the 1st with "You've used this month's AI" | Superadmin |
+| Storage per person | 5 GB (artifacts, files, snapshots, sent copies) | Hard for new bytes: when full, new synced files come in listed only (02); nothing is deleted, everything stays editable | Superadmin |
+| One file | 100 MB; larger files are listed, not brought in (02) | Fixed | Nobody |
+| Synced folder | 10,000 items (02) | Fixed | Nobody |
+| Uploads from one computer | 2 GB a day (02) | Budget | The person, for today |
+| Connections | 20 (03) | Fixed | Nobody |
+| AI runs at once | 4 at once, 120 an hour (today) | Guard against runaway loops | Superadmin |
+| Automatic syncs | 02's budgets | Budget | Superadmin |
+
+- Every limit the superadmin changes can be set for everyone, a school or one person, now or until a date
+  ("+$3 of AI for Ana until 31 December"). The most specific one wins.
+- The $2 default follows the rule "about ten times the typical measured cost", and is revised from the measurements
+  above once a month of data exists.
+- The AI allowance warns once at 80% ("You've used 80% of this month's AI"). At 100% a conversation in progress
+  finishes its current answer. People with their own AI subscription keep using it.
+- Each limit appears where it matters, says how close the person is and what to do. Reaching one never deletes
+  anything.
+
+## Cloudflare, Fly and Convex
+
+- **Keep Convex, in the US**, as the database. Self-hosted Convex (same code, a flat machine cost) is the escape hatch
+  if cloud pricing is still a problem after the rules above.
+- **R2 now**, for bytes and snapshots.
+- **Workers now**, for pings, the Notion proxy, signed R2 addresses and telemetry.
+- **Rooms stay on Fly.** One shared socket per tab first. From the first school that pays, two machines, for
+  resilience rather than load: each room lives on one machine and `fly-replay` sends its editors there; if a machine
+  goes, its rooms move to the other. Around 10,000 people, three machines.
+- **The Next.js app stays on Vercel.**
+- **Any other change of place** only if the measurements show it saves at least $50 a month at the scale of the day,
+  or removes a single point of failure.
+
+## Scale steps
+
+| People | What changes |
+| --- | --- |
+| Up to 1,000 | Today's setup with the fixes above, R2, Workers, two gateway machines |
+| About 10,000 | Three gateway machines with `fly-replay`; Convex overage as measured |
+| About 50,000 | Revisit self-hosted Convex and Durable Objects for rooms with the measured numbers |
+
+## Edge cases
+
+- **A gateway restart mid-edit**: editors re-send their changes; nothing is lost (the 10-second flush relies on this,
+  and a test proves it).
+- **The sweeper falling behind**: its budget per run holds; the counters show the backlog; the superadmin sees it.
+- **A person over their storage**: new bytes wait with a card; nothing is deleted; artifacts stay editable.
+- **A table someone forgot**: the build fails at `check:retention`.
+- **The log stream drops events**: the monthly check shows the gap; the AI allowance never depends on the log stream,
+  only on `aiUsageMonth`.
+- **IndexedDB cleared by the browser**: the index reloads in pages; unsent edits are protected by persistent storage
+  (02), and the server copy of everything else is whole.
+
+## Decisions
+
+| Decision | Rule | What would change it |
+| --- | --- | --- |
+| Each part runs where its pricing is cheapest | WORKSPACE decision 24 | Prices changing; rechecked each phase |
+| Browser first for view-shaping work; the Library index on the device | WORKSPACE decision 25 | Weak devices slower than the server (the fallback) |
+| One retention registry and one sweeper; `check:retention` | WORKSPACE decision 22 | None expected |
+| Live content leaves the artifact row; checkpoints at most every 30 s | WORKSPACE decision 23 | None expected |
+| The gateway persists every 10 s while editing | Clients re-send their updates | A lost-edit report traced to the flush |
+| Bytes and snapshots in R2 | Downloads are free there | None expected |
+| Costs measured per person from Convex's log streams and AI tokens priced with Artificial Analysis; telemetry lives in Cloudflare | WORKSPACE decision 27 | Unattributed cost above 5% for two months |
+| Raw quantities kept beside dollars; prices from Artificial Analysis, cached daily | Prices change; past months can be re-priced | Artificial Analysis dropping a model Spectra uses (then OpenRouter's list) |
+| Hard limits only for AI dollars and storage; $2 of AI per person by default | WORKSPACE decision 28 | A month of measurements |
+| Rooms on Fly, not Durable Objects | About $16 against $169 a month at 1,000 people | Rooms needing several regions |
+| 5 GB per person by default | About $0.075 a month at worst in R2 | Schools asking for more |
+
+## Done when
+
+- `check:retention` passes with every table listed, and the sweeper's counters show rows removed every night.
+- An hour of editing produces at most 360 persists and no per-keystroke patches of the artifact row.
+- File bytes and snapshots live in R2, and Convex file storage holds nothing new.
+- Every Convex call in a day is attributed to a person or to "Spectra", and the monthly check is within 5% of the
+  bill.
+- Every AI run has its tokens by kind and a dollar cost from that day's cached prices, with OpenRouter's reported cost
+  beside it; own-subscription runs are in their own series.
+- The Library opens from the device's index with one changes-since query, in tests and on a low-end laptop.

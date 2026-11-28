@@ -1,5 +1,8 @@
 # Spectra at school scale: the foundation
 
+> Legacy (28 November 2026): superseded by [WORKSPACE.md](WORKSPACE.md) and [docs/workspace/](workspace/). Kept for
+> history; where they disagree, WORKSPACE wins.
+
 Written 26 November 2026, at `46556447` (Spectra 0.2.3), while a feedback run was in flight. It is a starting point to
 argue with, not a spec: every section ends in decisions taken by rule, so the work can start from it, and each decision
 says what would change it.

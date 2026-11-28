@@ -1,7 +1,8 @@
 # Motion
 
-Spectra should feel alive: calm at rest, responsive to every touch, and lit up where work is happening. The hard part
-is continuity. Effects must stay smooth for as long as they run, and every change of state must flow into the next.
+Motion shows what changed and where it went. Nothing moves at rest; a touch gets an answer at once; work that is
+happening shows where it happens. Every animation stays smooth while it runs, can be interrupted, and leads into the
+next state without a jump.
 
 The field and the prism, which carry most of Spectra's life, are defined in [LIFE.md](LIFE.md). This document covers
 how interface elements themselves move.
@@ -28,16 +29,29 @@ how interface elements themselves move.
 
 ## Tokens
 
-Tokens live in `src/features/spectra/motion/tokens.ts`.
+The same values exist in CSS (`spectra-app.css`, `:root`) and in JavaScript (`src/features/spectra/motion/tokens.ts`
+and `grammar.ts`, for framer-motion).
 
-| Tier | Use | Values |
+| Token | Value | Use |
 | --- | --- | --- |
-| Micro | Hover, press, toggles, focus | Press: 90 ms in, a spring out. Hover: 120 ms. |
-| Spatial | Panels, menus, the island, layout changes | Springs: `snappy` for menus and popovers, `smooth` for panels and the Side, `gentle` for island morphs |
-| Narrative | Choreography with several steps (a thread arriving, AI writing, a morph through particles) | Up to 900 ms, with steps overlapping |
+| `--motion-instant` | 80 ms | Press feedback |
+| `--motion-fast` | 120 ms | Hover, closing menus, small state changes |
+| `--motion-base` | 220 ms | Opening menus and popovers, things that appear |
+| `--motion-slow` | 360 ms | Sheets sliding in, morphs |
+| `deliberate` (JS) | 480 ms | Longer morphs |
+| `--motion-spring` with `--ease-spring` | 420 ms | Presses rebounding, toggles settling, with a slight overshoot |
+| `--ease-standard` | `cubic-bezier(0.22, 1, 0.36, 1)` | The default: fast start, long soft end |
+| `--ease-out-expo` | `cubic-bezier(0.16, 1, 0.3, 1)` | Pointer travel, presence settling, floating surfaces opening |
+| `--ease-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | Morphs that reverse direction |
 
-Durations are deliberately not short. A morph that reads as a real transformation takes 450–700 ms. Only feedback to
-a direct touch (press, hover) is instant.
+Named moves for framer-motion (`grammarFor`): **reveal** (220 ms, 6 px travel), **morph** (a spring, stiffness 300,
+damping 32), **presence** (350 ms, 4 px), **completion** (300 ms, 3 px), **recovery** (260 ms), **ownership** (120 ms,
+2 px) and **focus** (900 ms). Choreography with several steps (a thread arriving, a morph through particles) runs up
+to 900 ms with steps overlapping. Only feedback to a direct touch is instant.
+
+**Motion levels.** Settings › Appearance › Motion offers Full, Reduced and None; the lower of that and the system
+setting wins. Reduced: JavaScript moves run at 40% of their time with at most 1 px of travel; CSS animations land on
+their last frame and transitions become a 60 ms cross-fade. None: everything stops.
 
 **What animates.** Only `transform`, `opacity` and `filter`. Layout changes use FLIP or layout animations, never
 animated layout properties.
@@ -57,7 +71,9 @@ animated layout properties.
 - **Hover.** Hover raises tone, not size.
 - **Focus.** Focus rings draw in.
 - **Toggles.** They slide with a spring, and the knob overshoots slightly.
-- **Menus.** They open from their trigger and close back into it.
+- **Menus, popovers and select lists** (`spectra-float`) open from their trigger with a fade, a 2% scale and a 4 px
+  settle toward the side they open on (220 ms), and close faster than they open (120 ms).
+- **Sheets** travel 24 px in from their edge (360 ms). Nothing behind a dialog is dimmed.
 - **Tooltips.** Every icon-only control has a tooltip with its name and shortcut, after about 500 ms (instantly once
   one tooltip is showing). Controls are designed so the tooltip is rarely needed.
 
@@ -75,6 +91,14 @@ animated layout properties.
 - The rail's switch between full and icons is a morph: labels fade while the width springs.
 - When the Side floats over the stage, it rises with elevation.
 
+### Pages and sub-pages
+
+- Sub-pages and folders open inside the page: the rail, the page title and the tabs stay still, and only the content
+  changes, sliding in from the right when going deeper and from the left when going back (View Transitions).
+- Back restores scroll positions, open sections, selection, filters and the tab before the first paint, so nothing
+  jumps to the top. The row that was opened lights up briefly when the person comes back to it
+  (`docs/workspace/01-map.md`, "Moving around without getting lost").
+
 ### Shared elements
 
 - **Library card → artifact:** the thumbnail grows into the editor.
@@ -85,15 +109,22 @@ animated layout properties.
 
 ### Spectra writing (AI light)
 
-**Writing into an artifact.**
+**Writing into an artifact** (`docs/workspace/07-ai.md`, "Writing inside artifacts").
 
-- A soft spectral band sweeps across the region being written. The field glows in the paper around it (see
-  [LIFE.md](LIFE.md)).
-- Text resolves out of the light front, a few words at a time, from a slight blur. It never appears character by
-  character.
-- New slide elements, board nodes and cells condense out of particles.
+- What the AI writes is saved at once; only the showing is paced. Words appear at a steady pace that starts at 40
+  words a second and rises to 80 for long writes, so any write is fully shown within 6 seconds. It is faster than a
+  person and never a block at a time.
+- New words fade in over 120 ms from a slight blur. Words being replaced fade out over 120 ms before the new ones are
+  revealed. Nothing flashes, and nothing disappears and comes back.
+- Sheet cells fill at 15 a second; slides, board nodes and blocks arrive 150 ms apart and condense out of particles.
+- A soft spectral band follows the writing front. The field glows in the paper around it (see [LIFE.md](LIFE.md)).
+- When the person types in the same block, the pacing stops and the rest is shown at once.
+- Reduced motion: no word-by-word reveal; the block appears with a 120 ms fade and a highlight that fades over 2 s.
 
-**Spectra's presence in an artifact.** Spectra's cursor is a small prism caret, with a short trail of light.
+**Spectra's presence in an artifact.** Spectra's cursor is a small prism caret, with a short trail of light. Its name
+pill sits next to the caret, or next to the block being written when there is no caret. With neither, no pill is
+shown: it never sits at the artifact's top-left corner. When the writing is off screen, a small "Spectra is writing
+below ↓" chip at the bottom edge scrolls there.
 
 **Afterwards.**
 
@@ -144,11 +175,13 @@ commit.
 
 - Animate `transform`, `opacity` and `filter` only.
 - No animation loops driven by layout.
-- Long lists are virtualised.
+- Lists longer than 100 rows are virtualised.
 
 **Weak devices.**
 
 - Every effect has a cheaper tier. The tier is chosen once, from device signals and early frame times.
+- A device with 2 GB of memory or less, or one that takes over 1.5 s to build the Library index, gets the cheaper
+  tier and runs sorting and search without the extra worker (`docs/workspace/06-data.md`, "Loading fast").
 - Reduced motion is its own designed tier, not a broken one.
 
 **Targets on a mid-range laptop.**

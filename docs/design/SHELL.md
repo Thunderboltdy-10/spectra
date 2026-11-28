@@ -80,7 +80,7 @@ The available width is measured, not the viewport.
 
 - Library: 560;
 - Calendar: 640;
-- ManageBac: 600.
+- Connections: 600.
 
 **When space runs short, the shell gives way in this order:**
 
@@ -97,7 +97,7 @@ The threads view is how the user finds any conversation.
 
 **Opening it.**
 
-- From the rail (**Conversations**) or from the island.
+- From the island (**All threads**, Ctrl Shift F) or the rail's recent threads.
 - It opens as a closable panel and temporarily replaces whatever the Side holds. Back restores it.
 - In fullscreen it replaces the companion. When the artifact is in the Side, it opens as an inner sheet.
 
@@ -125,34 +125,30 @@ threads last changed and which runs are moving. It replaces polling the lists. A
 device, a run finishing in another tab, a title arriving) becomes the `threads.changed` and `run.changed` events the
 rail, the island and the threads view already refresh on, settled to one refresh per burst.
 
-**Onboarding tour.** Once a new student's school is synced and their class shelves are chosen, Spectra gives a tour
-of the app, starting on Home (`features/spectra/onboarding`). It is written as Spectra speaking, with their first
-name and school, and arrives the way a reply does, a few words at a time. Spectra's note sits beside what it
-describes and glides from step to step and page to page: who Spectra is, the composer, the rail, threads, then the
-Library, Calendar, School, Agents and Devices, and the account menu, ending back at the composer. The step's
-target stays bright while the rest of the app dims, the only place the screen is ever dimmed, and pointing at the
-target lifts the dim. Nothing is blocked. Any step can be skipped (Next, or the arrow keys), the tour can be ended
-at any point (End tour, or Escape), and either way it is not offered again by itself
-(`integrations.tourStatus`). The account menu's "Take the tour" plays it again.
+**First run.** The tour is removed. Setup is six short screens, and each page introduces itself the first time it is
+opened, with a "?" help panel beside its title (`docs/workspace/08-first-run.md`). Only setup's spotlight dims the
+screen.
 
 ## The rail
 
 - **Top:** the Spectra prism as the brand mark, beside a compact workspace or school switcher.
-- **Navigation:**
+- **Navigation** (`docs/workspace/01-map.md`, "Rail destinations"; each appears when its phase ships):
   - Home;
   - Library;
-  - Calendar;
-  - Conversations;
-  - School (ManageBac);
+  - Calendar (Calendar, Tasks);
+  - Mail;
   - Agents;
-  - Devices;
-  - Profile (the passport and Spectra's notes about the person).
-- **Pinned:** a few pinned artifacts.
-- **Bottom: one 40 px account row.**
-  - It shows the avatar and name.
-  - It opens a menu with Settings, Theme (a quick switch), Help and Sign out.
-  - Everything else currently in the bottom section is removed or moved to where it is actually used.
-  - Notifications reach the user through the island. Their history sits in the account menu with an unread count.
+  - Connections (replaces Devices);
+  - Profile (Passport, Your activity, Account);
+  - School admin and Superadmin, for the people who have those roles.
+
+  The School page is removed: classes are Library workspaces, tasks are in Calendar › Tasks, and ManageBac choices are
+  in Connections › School.
+- **Recent threads and pinned artifacts**, as today.
+- **Bottom: one 40 px account row**, a notifications bell, Settings and feedback.
+  - The account row shows the avatar and name and opens a menu with Profile, Settings, Theme (a quick switch), Help
+    and Sign out. Nothing else.
+  - Notifications reach the person through the island; their history opens from the bell with an unread count.
 - **Collapsed:** at 56 px, only the icons remain. Hovering shows the label as a tooltip. The prism stays at the top
   as the brand.
 
@@ -183,13 +179,14 @@ at any point (End tour, or Escape), and either way it is not offered again by it
 | Page | Stage | Side by default | Notes |
 | --- | --- | --- | --- |
 | Home | Hub | Nothing | |
-| Library | Shelf or list | Quick access (list only, collapsible) | See [LIBRARY.md](LIBRARY.md). Workspaces open inside it. The artifact can go fullscreen. |
+| Library | Overview or list | Quick access (list only, collapsible) | See [LIBRARY.md](LIBRARY.md). Workspaces open inside it. The artifact can go fullscreen. |
 | Workspace | A place in the Library | As the Library | `/workspace/<id>` redirects to `/library?workspaceId=<id>` |
 | Calendar | Week or month | **Plans**, collapsible | The grid opens on working hours (about 07:00), with a now line, quiet axes and type-coloured event markers |
-| School and ManageBac | Overview, Tasks (current and past, with their files), CAS, Classes, Sync | Details, collapsible | No beige. See [../product/SCHOOL.md](../product/SCHOOL.md). |
+| Calendar › Tasks | Every task from every source, assignments included | Details, collapsible | See `docs/workspace/04-calendar-tasks.md` |
+| Mail | All inboxes, each account, Drafts, Scheduled, Sent; a list and a reader | The open email | See `docs/workspace/05-mail.md` |
 | Settings | Sections | Nothing | The section list folds into a popover when the Side opens |
 | Chat | The thread | Nothing | The same component as the Side thread. The island is its composer. |
-| Devices | This computer and paired devices | Details, collapsible | Replaces the Bridge desktop window (see [../product/DEVICES.md](../product/DEVICES.md)) |
+| Connections | The map, Needs you, one page per computer and account, Activity, Settings | Details, collapsible | Replaces Devices; a computer's page keeps today's Devices content (see `docs/workspace/03-connections.md`) |
 
 **Opening an artifact or conversation on any page** opens it in the Side, closable, temporarily replacing any
 collapsible panel there.

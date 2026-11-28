@@ -1,0 +1,166 @@
+# 05 · Mail
+
+## What the person sees
+
+**Mail** shows every connected inbox in one place, with a colour stripe per account. Reading uses the mail provider
+(Outlook, Gmail); Spectra is not a mail server and keeps no copy of received mail. Writing is different: an email is
+written as an **Email**, an artifact with Spectra's editor, so the AI can help, attachments can come straight from the
+Library, and it can be scheduled ("Send tomorrow at 8:00"). Emails never appear in the Library and never count as
+artifacts. Sent ones disappear from Spectra 30 days after sending; they stay in the account's own Sent folder.
+
+## The page (`/mail`)
+
+- **Sidebar**
+  - **All inboxes**.
+  - Each account, with its stripe and nickname, expanding to its own folders and labels (Inbox, Sent, Drafts,
+    Archive, Junk, Trash, then the person's folders or labels), read live from the provider.
+  - Spectra's own: **Drafts**, **Scheduled**, **Sent from Spectra** (30 days).
+  - "Add account" (the Connect sheet with Mail ticked) and Mail settings (signature per account, the default sending
+    account).
+- **Filter chips** over the list: Unread, Has attachments, From school (the school's email domains), From people
+  (not newsletters or automated mail, by the provider's own categories and list headers), and **Needs you** when
+  "Sort my inbox with AI" is on.
+- **Search**: the provider's own search, across the accounts shown, labelled by account.
+- **List**: sender, subject, snippet, time, account stripe, attachment and unread marks. Paged from the provider.
+- **Reader**: the email in a sandboxed frame, cleaned of scripts, forms and tracking. Remote images are blocked until
+  "Show images" (for this email or always for this sender). A link whose text shows a different address from where it
+  goes is marked. Actions, from the Email menu (01): Reply, Reply all, Forward, Archive, Make a task, Add to calendar,
+  Save attachment, Save to Library, Ask Spectra, Mark unread, Delete.
+- **Compose** opens an Email artifact in the side panel, or full page: From (account), To, Cc, Bcc, Subject, the
+  body in Spectra's editor, attachments, and **Send** or **Schedule**.
+
+### What the reader's actions do
+
+| Action | Result | What Spectra keeps |
+| --- | --- | --- |
+| Reply, Reply all, Forward | A new Email draft with the quote, threaded with the original | The draft (with the quote the person chose to keep) |
+| Archive, Delete, Mark unread | Done at the provider (Delete moves it to the account's trash) | Nothing |
+| Make a task | A Spectra task: the subject as title, the sender, and a link back to the email | The task, never the email's text |
+| Add to calendar | An event in the default calendar, with the date and time found in the email (read in the browser; by the AI only when the person allows AI on mail) and a link back | The event |
+| Save attachment | The placement footer; the file comes in as a copy | The artifact |
+| Save to Library | The placement footer; a Document copy of the email (sender, date, subject, body) | The artifact |
+| Ask Spectra | The island opens with the email attached to the conversation | The conversation; the email's text stays in the run's record only as long as run traces are kept (7 days, 06) |
+
+## Rollout
+
+| Stage | Outlook (Microsoft) | Gmail |
+| --- | --- | --- |
+| First | Read, search, archive, delete; write, send, schedule; reply in threads | Write, send and schedule new emails (send-only permission); no inbox |
+| Stage B (03) | | Read, search, archive, delete, reply |
+
+Until Stage B, a Gmail account appears in Mail as "Sending only", with one line on why and what comes later.
+
+## The Email artifact
+
+- An artifact of a new kind, `email` (on screen, "Email"), made of an **envelope** (the sending account, To, Cc, Bcc,
+  subject, the email it replies to, the time to send, its state) and a **body** (a document, using the same editor,
+  collaboration and AI tools as documents) plus **attachments** (files, or artifacts sent as PDF, Word or a link).
+- It has no place in the Library: no node, not counted, not in Recent, not in search results for artifacts (Mail's
+  search finds it).
+- States: **Draft** → **Scheduled** → **Sending** → **Sent**, or **Couldn't send**.
+- Drafts stay until deleted. Drafts untouched for 30 days are offered for clean-up once a month ("4 old drafts ·
+  Review").
+- Sent emails are removed from Spectra 30 days after sending. "Save to Library" before then keeps a Document copy.
+- Drafts made in Outlook or Gmail stay there: they appear in that account's Drafts folder (live), with "Open in
+  Outlook". Spectra's drafts are not copied to the provider's Drafts folder; a draft belongs to Spectra until it is
+  sent (02).
+- "Email it" on any artifact (01) starts an Email with that artifact attached.
+
+## Sending and scheduling
+
+1. **Send** puts the email in Sending with a 10-second Undo in the toast.
+2. **Schedule** offers Tomorrow at 8:00, Monday at 8:00 and a time picker, in the person's time zone; the email moves
+   to Scheduled.
+3. At the time, Convex's scheduler runs the send: it renders the body as an HTML email with a plain-text copy (artifact
+   embeds become links), fetches the attachments, and sends through the provider (Gmail's send, Graph's send). The
+   provider's message id is kept on the envelope; the email moves to Sent from Spectra.
+4. Failures retry three times over 15 minutes (after 1, 4 and 10 minutes). Then Couldn't send, a notification and a
+   Needs you row: "Couldn't send 'Feedback on lab report' · Try again · Edit". A lost permission doesn't retry: it
+   fails at once with Reconnect.
+5. An email being edited at its send time waits for 60 seconds of quiet (10 minutes at most) and says "Waiting for you
+   to finish".
+6. **Outlook's own scheduling**: if the experiment in WORKSPACE shows Graph can hold a deferred send, Outlook emails
+   are handed to Outlook at scheduling time, so they go out even if Spectra is down; cancelling or editing replaces
+   them there. Otherwise Spectra's scheduler sends, as for Gmail.
+
+**Attachments over 20 MB in total**: Spectra offers to send links to the artifacts instead (they open for the
+recipients when shared with them, 11), or to remove some.
+
+**No email limits of Spectra's own.** The provider's own sending limits apply (Outlook and Gmail both allow far more
+than a school day needs) and their errors are shown plainly. An email to more than 50 people asks once: "Send to 214
+people?". A send asked of the AI always shows its approval card (07). So a teacher or admin emailing the whole school
+in one day works.
+
+## Reading without storing
+
+- Lists, bodies, attachments and search are fetched **by the browser, straight from Outlook or Gmail**, with a
+  short-lived access token Spectra's server hands out (03); the refresh token never leaves the server. Nothing passes
+  through Spectra's servers, so reading mail costs Spectra no bandwidth. Mail is held only in the browser's memory;
+  reloading the page fetches it again.
+- **New mail**: Gmail's watch (through Google's Pub/Sub) and Graph's subscription on the inbox ping the events Worker
+  (03). The Durable Object gathers pings for 10 s and then bumps the account's mailbox row once (a version number and
+  the unread count). An open Mail page sees the version change and fetches the list again from the provider; the rail
+  badge shows the unread count from the same row. Nothing else is written.
+- Without pushes (local development), the page refreshes the list when opened and every 2 minutes while open.
+- When the AI or a scheduled send needs mail on the server (the mail tool in a conversation with the tab closed, the
+  morning brief), the server fetches only that email or that header list, for that call only.
+
+## AI and Mail
+
+- Spectra reads an email only when asked: Ask Spectra on it, or the mail tool in a conversation.
+- **Sort my inbox with AI** is off by default and appears in Mail settings. When on, new emails' headers and the first
+  200 characters are sorted by the cheapest capable model, in batches, into a **Needs you** lane (asks for an answer or
+  an action) and everything else. Its cost counts toward the person's AI use (06).
+- The morning brief can mention emails waiting for an answer when the person switches "Include email" on in Settings ›
+  Your day.
+- Sorting and the brief keep a small digest per email (headers, the 200 characters, the lane) for 30 days. Without
+  them, no digest exists.
+- The mail tool (07): search, read, draft (makes an Email draft), schedule (approval card), send (always an approval
+  card showing the recipients and the text), archive (per the person's AI permissions).
+
+## Where the data lives
+
+| What | Where |
+| --- | --- |
+| A mailbox per account with mail switched on | `mailboxes` (new): connection, address, display name, unread count, version, the provider's cursor (Gmail history id, Graph delta), last ping, state, signature |
+| Email envelopes and sending state | `emailEnvelopes` (new): the artifact, the sending account, recipients, subject, the email it replies to, state, send time, sent time, provider message id, attempts, last error, the scheduler's job |
+| Email bodies | The artifact's document, like any document |
+| Sorting digest | `mailDigest` (new), only while sorting or the brief option is on, 30 days |
+| Push subscriptions | `providerChannels` (03) |
+| Received email | Nowhere. The browser's memory while the page is open |
+
+## Edge cases
+
+- **Permission removed before a scheduled send**: fails at its time with Reconnect; nothing is sent from another
+  account.
+- **Changing the sending account** of a scheduled email keeps the time.
+- **Replies in threads**: Gmail needs the thread and reply headers; Graph uses its reply call. A reply to an email
+  Spectra can no longer see (deleted meanwhile) is sent as a new email with the quote.
+- **Very large mailboxes**: nothing is listed in advance; the provider pages.
+- **Offline**: Mail can't read; drafts can still be written and are sent when back online, at their time or at once
+  with a toast.
+- **An account switched off for mail**: its mailbox row and digest are deleted; its drafts and scheduled emails stay
+  as drafts with "Choose another account".
+- **The provider refuses a send for its own limit**: Couldn't send with the provider's reason ("Outlook's daily limit
+  reached; try again tomorrow") and Try again later.
+
+## Decisions
+
+| Decision | Rule | What would change it |
+| --- | --- | --- |
+| Spectra is not a mail server; received mail is never stored, and the browser fetches it directly | WORKSPACE decision 14 | A school contract requiring an archive (it would be the school's archive) |
+| Emails are written as Email artifacts that live in Mail, not the Library | WORKSPACE decision 13 | None expected |
+| Spectra's drafts aren't copied to the provider's Drafts | A draft belongs to Spectra until sent; no two-way sync for a moving target | People asking to continue Spectra drafts on their phone: then drafts sync one way to the provider's Drafts |
+| Outlook first; Gmail send-only until Stage B | WORKSPACE decisions 15 and 16 | Pablo choosing to pay for Google's assessment earlier |
+| No Spectra email limits; one question above 50 recipients | Hard limits only where money is real (WORKSPACE decision 28) | Spectra's sending getting an account blocked by a provider |
+| Inbox sorting is opt-in and uses headers plus 200 characters | Cost | None expected |
+| Remote images blocked by default; mismatched links marked | Tracking pixels and fake links are common in any inbox | None expected |
+
+## Done when
+
+- An Outlook account shows its inbox with nothing stored in Convex beyond the mailbox row, and the network panel shows
+  the list and bodies coming from Microsoft, not from Spectra.
+- 30 new emails in a minute cost at most 6 mailbox writes.
+- An Email scheduled for 8:00 is sent at 8:00 with the browser closed, and shows in the account's Sent folder.
+- A failed send reaches Needs you with working Try again and Edit.
+- Sent emails older than 30 days are gone, and the sweeper's counter shows it.

@@ -2086,7 +2086,7 @@ export function ArtifactStudio({
   executeApplicationCommand?: ApplicationCommandDispatcher;
 }) {
   useEffect(() => noteActivity(artifact.blueprintKey), [artifact._id, artifact.blueprintKey]);
-  const deviceWorkAway = useDeviceWorkAway(artifact);
+  const deviceWorkAway = useDeviceWorkAway(artifact, true);
   // Its computer away, the copy in its backups opens here instead.
   const awayCopy = useAwayCopy(artifact, deviceWorkAway);
   const router = useRouter();

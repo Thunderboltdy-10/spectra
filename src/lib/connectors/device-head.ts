@@ -142,10 +142,12 @@ export async function readDeviceHead(context: SyncContext): Promise<SpectraHead>
       value,
       dispose,
       change: async (next) => {
+        if (artifactProjection(room.document, work.schemaVersion) !== json) throw new Error("CONNECTOR_HEAD_STALE");
         const actor = { kind: "human" as const, accountId, clientId: `cloud:${binding._id}` };
         const plan = planNativeArtifactYjsMutation(room.document, work.blueprintKey as never, { ...before, ...next }, actor);
         if (!plan.regions.length) return undefined;
         await checkpoint(room, work.schemaVersion, `Before the changes from ${label}`);
+        if (artifactProjection(room.document, work.schemaVersion) !== json) throw new Error("CONNECTOR_HEAD_STALE");
         room.document.transact(plan.apply, { kind: "cloud-connector", bindingId: binding._id });
         await until(() => !room.provider.hasUnsyncedChanges, room.failure, FLUSH_MS,
           () => offline("The computer didn't take the changes in time."));

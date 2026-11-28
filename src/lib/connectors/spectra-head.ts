@@ -75,7 +75,7 @@ export async function readSpectraHead(context: SyncContext): Promise<SpectraHead
       dispose: () => undefined,
       change: async (next) => {
         if (JSON.stringify(next) === JSON.stringify(value)) return undefined;
-        return { kind: "direct", title: next.title, summary: next.summary, tags: next.tags, content: next.content };
+        return { kind: "direct", expectedUpdatedAt: work.updatedAt, title: next.title, summary: next.summary, tags: next.tags, content: next.content };
       },
     };
   }

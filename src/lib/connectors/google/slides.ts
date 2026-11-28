@@ -75,9 +75,8 @@ export async function syncGoogleSlides(
   const fileId = context.binding.externalId;
   const connectionId = context.connection._id;
   const file = await liveFile(client, fileId);
-  const remoteMoved = context.binding.pull || file.version !== context.binding.remoteVersion;
-  let fresh = remoteMoved ? await getPresentation(client, fileId, connectionId) : undefined;
-  const remote = fresh?.slides ?? base.slides;
+  const fresh = await getPresentation(client, fileId, connectionId);
+  const remote = fresh.slides;
   const local = slidesFromSpectra(head.value.content, base);
   const merged = mergeSlides(base.slides, local, remote);
 
@@ -88,10 +87,9 @@ export async function syncGoogleSlides(
 
   let calls = 0;
   let after = merged.slides;
-  let nextRead: Pick<SlidesRead, "page" | "slides"> = fresh ?? { page: base.page, slides: base.slides };
+  let nextRead = fresh;
   let content = head.value.content;
   if (merged.localChanged) {
-    fresh ??= await getPresentation(client, fileId, connectionId);
     const { slides: target, ids } = prepareTarget(merged.slides, fresh);
     const written = await writeSlides(client, fileId, connectionId, fresh, target);
     content = remapSpectraIds(content, ids);

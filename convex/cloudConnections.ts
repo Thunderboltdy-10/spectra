@@ -6,7 +6,7 @@ import { query } from "./functions";
 // Linking marks the work (`cloudBound`); that write must run the artifact triggers.
 import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
-import { BINDINGS_PER_WORK, OFFLINE_ERRORS, flagBinding, removeBinding } from "./cloudSyncShared";
+import { BINDINGS_PER_WORK, OFFLINE_ERRORS, PUSH_IDLE_MS, flagBinding, removeBinding } from "./cloudSyncShared";
 import { ensureChannel } from "./cloudSync";
 
 /*
@@ -270,10 +270,14 @@ export const syncNow = mutation({
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     await ownWork(ctx, workId, actor.accountId);
     const bindings = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", workId)).take(BINDINGS_PER_WORK);
+    const at = Date.now();
     for (const binding of bindings) {
-      await flagBinding(ctx, binding, "pull", { unstick: true });
-      const fresh = await ctx.db.get(binding._id);
-      if (fresh) await flagBinding(ctx, { ...fresh, changedAt: 0 }, "push", { unstick: true });
+      const sending = binding.state === "sending";
+      await ctx.db.patch(binding._id, {
+        pull: true, push: true, generation: binding.generation + 1, changedAt: at - PUSH_IDLE_MS, updatedAt: at,
+        ...(sending ? {} : { state: "waiting", dueAt: at, attempts: 0, lastError: undefined }),
+      });
+      if (!sending) await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id });
     }
     return { sent: bindings.length };
   },
@@ -301,7 +305,8 @@ export const opened = mutation({
         checked += 1;
         continue;
       }
-      if (binding.state !== "settled") continue;
+      const restingOffline = binding.state === "parked" && OFFLINE_ERRORS.some((code) => binding.lastError?.includes(code));
+      if (binding.state !== "settled" && !restingOffline) continue;
       if (at - (binding.syncedAt ?? 0) < OPEN_CHECK_GAP_MS) continue;
       await flagBinding(ctx, binding, "pull");
       checked += 1;

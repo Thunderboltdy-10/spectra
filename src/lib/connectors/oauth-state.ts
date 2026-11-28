@@ -20,7 +20,7 @@ function key() {
 
 /** Only a path on this site: an open redirect is a phishing tool. */
 export function safeReturn(value: string | null | undefined) {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return "/";
+  if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\t\r\n]/.test(value)) return "/";
   return value.slice(0, 500);
 }
 

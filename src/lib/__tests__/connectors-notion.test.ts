@@ -32,6 +32,7 @@ const page: NotionTreeBlock[] = [
   block(14, "child_page", { title: "Lab notes" }),
   block(15, "paragraph", { rich_text: [text("See "), { type: "mention", plain_text: "@Ana", annotations: {} }] }),
   block(16, "image", { type: "file", file: { url: "https://files.notion/x.png" }, caption: [] }),
+  { ...block(17, "bulleted_list_item", { rich_text: [text("Nested notes")] }), has_children: true },
 ];
 
 const regions = page.map((entry) => blockToRegion(entry, options));
@@ -39,7 +40,7 @@ const regions = page.map((entry) => blockToRegion(entry, options));
 describe("the Notion lens", () => {
   it("reads every kind of block it supports, and keeps the rest read-only", () => {
     expect(regions.map((region) => region.type)).toEqual([
-      "heading", "paragraph", "bulleted", "bulleted", "todo", "callout", "code", "equation", "divider", "table", "preserved", "paragraph", "image",
+      "heading", "paragraph", "bulleted", "bulleted", "todo", "callout", "code", "equation", "divider", "table", "preserved", "paragraph", "image", "preserved",
     ]);
     expect(regions[1]!.spans).toEqual([{ text: "Plants make " }, { text: "sugar", bold: true, color: "red" }, { text: " from light." }]);
     expect(regions[2]!.children?.[0]).toMatchObject({ id: plain(4), type: "bulleted" });
@@ -148,7 +149,7 @@ describe("writing to Notion", () => {
     ];
     const stats: WriteStats = { calls: 0, ids: new Map() };
     await writeChildren(notion.api, "page", current, target, stats);
-    expect(notion.calls).toEqual(["remove c", "insert page after a ×1", "update b"]);
+    expect(notion.calls).toEqual(["insert page after a ×1", "update b", "remove c"]);
     expect(stats.ids.get("s")).toBe("new1");
   });
 
@@ -156,6 +157,6 @@ describe("writing to Notion", () => {
     const notion = fakeNotion();
     const target: Region[] = [{ id: "a", type: "heading", level: 2, spans: [{ text: "one" }] }, current[1]!, current[2]!, current[3]!];
     await writeChildren(notion.api, "page", current, target, { calls: 0, ids: new Map() });
-    expect(notion.calls).toEqual(["remove a", "insert page after null ×1"]);
+    expect(notion.calls).toEqual(["insert page after null ×1", "remove a"]);
   });
 });

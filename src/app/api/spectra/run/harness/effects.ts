@@ -359,8 +359,7 @@ export async function executeApplicationCommand(
     if (action === "create_workspace") {
       const name = String(parsed.name ?? "").trim();
       // A workspace of that name may already be there (a ManageBac class, one made earlier): use it.
-      const { places } = await readPlaces(actorClerkId).catch(() => ({ places: [] as Array<{ id: string; title: string; isClass?: boolean }> }));
-      const existing = sameWorkspace(places, name);
+      const existing = destinationId ? undefined : sameWorkspace((await readPlaces(actorClerkId)).places, name);
       if (existing) {
         onUiEvent?.({
           key: "organize_library",
@@ -1437,15 +1436,15 @@ function whiteboardChangedNodePaths(before: unknown, after: unknown): string[] |
 }
 
 function workspaceKey(title: string) {
-  return title.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  return title.toLowerCase().normalize("NFKD").replace(/(?<=\p{Script=Latin})\p{M}+/gu, "").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
 /** The workspace a new one would repeat: the same name, or a class whose name holds it ("Biology" and "IB Biology HL"). */
 export function sameWorkspace<T extends { id: string; title: string; isClass?: boolean }>(places: T[], name: string): T | undefined {
   const key = workspaceKey(name);
   if (!key) return undefined;
-  const exact = places.find((place) => workspaceKey(place.title) === key);
-  if (exact) return exact;
+  const exact = places.filter((place) => workspaceKey(place.title) === key);
+  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
   if (key.length < 4) return undefined;
   const padded = (text: string) => ` ${workspaceKey(text)} `;
   const classes = places.filter((place) => {

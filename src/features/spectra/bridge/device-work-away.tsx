@@ -3,22 +3,40 @@
 import { EditorSkeleton } from "../components/editor-skeleton";
 import { StudioExit } from "../components/studio-exit";
 import Link from "next/link";
+import { useEffect, useState } from "react";
+import { accountStorageRevision } from "@/lib/account-storage-scope";
 import { bridgeUnavailableReason, useBridgeAvailability } from "./availability";
+import { relayStoreCall } from "./device-relay";
 import { useDeviceState } from "./device-works";
 
 type Placed = { storageHome?: "device"; storageStoreId?: string };
 
 /** Why a work kept on a computer can't open here, or nothing when it can. */
-export function useDeviceWorkAway(artifact: Placed) {
+export function useDeviceWorkAway(artifact: Placed, checkRelay = false) {
   const availability = useBridgeAvailability();
-  const { storeId } = useDeviceState();
-  if (artifact.storageHome !== "device") return null;
-  if (availability === "checking") return "checking" as const;
+  const { storeId, storeAsked } = useDeviceState();
+  const target = artifact.storageHome === "device" ? artifact.storageStoreId : undefined;
+  const checkingLocal = availability === "checking" || (availability === "ready" && !storeId && (!checkRelay || !storeAsked));
+  const local = availability === "ready" && Boolean(storeId && target === storeId);
+  // Only the open editor probes the relay. Library rows stay passive.
+  const relayKey = checkRelay && target && !checkingLocal && !local ? `${accountStorageRevision()}:${target}` : null;
+  const [relay, setRelay] = useState<{ key: string; available: boolean } | null>(null);
+  useEffect(() => {
+    if (!relayKey || !target) return;
+    let canceled = false;
+    void relayStoreCall<{ storeId?: string }>(target, "summary").then(
+      (summary) => { if (!canceled) setRelay({ key: relayKey, available: summary?.storeId === target }); },
+      () => { if (!canceled) setRelay({ key: relayKey, available: false }); },
+    );
+    return () => { canceled = true; };
+  }, [relayKey, target]);
+
+  if (artifact.storageHome !== "device" || local) return null;
+  if (checkingLocal || (relayKey && relay?.key !== relayKey)) return "checking" as const;
+  if (relayKey && relay?.available) return null;
   if (availability !== "ready") return bridgeUnavailableReason(availability);
-  if (!storeId) return "checking" as const;
-  if (artifact.storageStoreId !== storeId)
-    return "This artifact is kept on another of your computers. Open it there, or move it to the cloud from that computer.";
-  return null;
+  if (!storeId) return "Spectra for desktop isn't answering for this artifact.";
+  return "This artifact is kept on another of your computers. Open it there, or move it to the cloud from that computer.";
 }
 
 /** For a row in a list: the reason it can't open here, once that's actually known. */

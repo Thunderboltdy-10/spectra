@@ -133,7 +133,6 @@ export const exchange = action({
     // commit / seed: the base goes to file storage first, then one mutation
     // takes it with the rest; if that mutation refuses or fails, the blob goes.
     const base = optionalString(payload.base, MAX_PAYLOAD_CHARS);
-    const baseStorageId = base ? await ctx.storage.store(new Blob([base], { type: "application/json" })) : undefined;
     const changeValue = payload.change === undefined || payload.change === null ? undefined : record(payload.change, "CHANGE");
     const change = changeValue?.kind === "room"
       ? {
@@ -156,6 +155,7 @@ export const exchange = action({
       : changeValue?.kind === "direct"
         ? {
             kind: "direct" as const,
+            expectedUpdatedAt: Number(changeValue.expectedUpdatedAt),
             title: String(changeValue.title ?? ""),
             ...(typeof changeValue.summary === "string" ? { summary: changeValue.summary } : {}),
             content: changeValue.content,
@@ -169,6 +169,7 @@ export const exchange = action({
               tags: Array.isArray(changeValue.tags) ? changeValue.tags.map(String).slice(0, 80) : [],
             }
           : undefined;
+    const baseStorageId = base ? await ctx.storage.store(new Blob([base], { type: "application/json" })) : undefined;
     try {
       const result = await ctx.runMutation(internal.cloudSync.commit, {
         bindingId: payload.bindingId as Id<"cloudBindings">,

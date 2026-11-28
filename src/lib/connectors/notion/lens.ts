@@ -123,7 +123,8 @@ export function blockToRegion(block: NotionTreeBlock, options: ReadOptions): Reg
   const children = (block.children ?? []).map((child) => blockToRegion(child, options));
   const withChildren = children.length ? { children } : {};
   const readOnly = rich.readOnly ? { readOnly: true as const } : {};
-  switch (block.type) {
+  const hasUnreadChildren = block.has_children && !block.children;
+  switch (hasUnreadChildren ? "preserved" : block.type) {
     case "paragraph":
       return { id, type: "paragraph", spans: rich.spans, ...readOnly, ...withChildren };
     case "heading_1":
@@ -165,7 +166,8 @@ export function blockToRegion(block: NotionTreeBlock, options: ReadOptions): Reg
     }
     default: {
       const title = typeof body.title === "string" ? body.title : spansText(rich.spans);
-      return { id, type: "preserved", label: LABELS[block.type] ?? "Notion block", ...(title ? { spans: [{ text: title }] } : {}) };
+      const label = LABELS[block.type] ?? (hasUnreadChildren ? "Nested Notion block" : "Notion block");
+      return { id, type: "preserved", label, ...(title ? { spans: [{ text: title }] } : {}) };
     }
   }
 }

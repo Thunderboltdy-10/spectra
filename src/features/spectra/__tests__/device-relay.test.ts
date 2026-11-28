@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { bindAccountStorageScope } from "@/lib/account-storage";
 import { persistBridgeSession } from "../bridge/client";
 import { enterDeviceRoom, isRelayedWork } from "../bridge/device-works";
-import { forgetRelay } from "../bridge/device-relay";
+import { forgetRelay, relayStoreCall } from "../bridge/device-relay";
 
 /*
  * A work kept on another of the person's computers, or on this one when the
@@ -88,6 +88,19 @@ it("stays on this computer when it answers for the work's store", async () => {
   const session = await enterDeviceRoom("w-local", { token: "", device: { storeId: "store-home", storageSeeded: true, seed } });
   expect(session.token).toBe("session-A");
   expect(session.relay).toBeUndefined();
+  expect(FakeHubSocket.opened).toHaveLength(0);
+});
+
+it("does not open a store using a ticket that arrived after an account change", async () => {
+  network({ localStore: null });
+  let respond!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { respond = resolve; });
+  vi.stubGlobal("fetch", vi.fn(() => pending));
+  const result = relayStoreCall("store-home", "summary");
+  const refused = expect(result).rejects.toThrow("DEVICE_RELAY_UNAVAILABLE");
+  bindAccountStorageScope("deployment/account-B");
+  respond(new Response(JSON.stringify({ url: "wss://hub.test/browser", ticket: "old-account", expiresInMs: 300_000 })));
+  await refused;
   expect(FakeHubSocket.opened).toHaveLength(0);
 });
 

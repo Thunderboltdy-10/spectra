@@ -116,9 +116,9 @@ export async function syncGoogleDoc(
   const fileId = context.binding.externalId;
   const mediaUrl = googleMediaUrl(context.connection._id, fileId, "doc");
   const file = await liveFile(client, fileId);
-  const remoteMoved = context.binding.pull || file.version !== context.binding.remoteVersion;
-  let fresh = remoteMoved ? await readDocRegions(client, fileId, mediaUrl, base.regions) : undefined;
-  const remote = fresh?.regions ?? base.regions;
+  // The write's indexes and revision must come from the same read as the merge.
+  const fresh = await readDocRegions(client, fileId, mediaUrl, base.regions);
+  const remote = fresh.regions;
 
   const hints = hintsFrom(base.regions, remote);
   const current = documentToRegions(editorDocument(head.value.content), docsPalette, hints);
@@ -135,7 +135,6 @@ export async function syncGoogleDoc(
   let after: Region[] = merged.regions;
   let nextRegions = remote;
   if (merged.localChanged) {
-    fresh ??= await readDocRegions(client, fileId, mediaUrl, base.regions);
     const target = providerRegions(merged.regions);
     const written = await writeDoc(client, fileId, mediaUrl, fresh, target);
     if (written) {

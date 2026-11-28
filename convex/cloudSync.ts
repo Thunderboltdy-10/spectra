@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalQuery } from "./functions";
 // Writes to works must run the artifact triggers (listing, search, other links).
 import { internalMutation } from "./orgNodeMutation";
@@ -219,21 +219,24 @@ export const finish = internalMutation({
   },
 });
 
+function liveRootRoom(ctx: Pick<QueryCtx, "db">, workId: Id<"spectraArtifacts">) {
+  return ctx.db.query("collaborationRooms")
+    .withIndex("by_artifact_partition", (q) => q.eq("artifactId", workId).eq("partitionKey", "root"))
+    .unique().then((room) => room && ["active", "compacting"].includes(room.status) ? room : null);
+}
+
 /** Everything a sync needs about one link, read once. Called by the signed gateway. */
 export const context = internalQuery({
   args: { bindingId: v.id("cloudBindings") },
   handler: async (ctx, { bindingId }) => {
     const binding = await ctx.db.get(bindingId);
     if (!binding) return null;
-    const [connection, work, room] = await Promise.all([
+    const [connection, work, live] = await Promise.all([
       ctx.db.get(binding.connectionId),
       ctx.db.get(binding.workId),
-      ctx.db.query("collaborationRooms")
-        .withIndex("by_artifact_partition", (q) => q.eq("artifactId", binding.workId).eq("partitionKey", "root"))
-        .unique(),
+      liveRootRoom(ctx, binding.workId),
     ]);
-    if (!connection || !work) return null;
-    const live = room && ["active", "compacting"].includes(room.status) ? room : null;
+    if (!connection || !work || work.ownerAccountId !== binding.accountId) return null;
     return {
       binding: {
         _id: binding._id, kind: binding.kind, provider: binding.provider, externalId: binding.externalId,
@@ -294,6 +297,7 @@ const change = v.union(
   }),
   v.object({
     kind: v.literal("direct"),
+    expectedUpdatedAt: v.number(),
     title: v.string(),
     summary: v.optional(v.string()),
     content: v.any(),
@@ -335,7 +339,8 @@ export const commit = internalMutation({
     const allowed = row && (args.seed ? !row.baseStorageId : row.state === "sending" && row.sentGeneration === args.generation);
     if (!row || !allowed) return { status: "stale" as const };
     const artifact = await ctx.db.get(row.workId);
-    if (!artifact || (artifact.status !== "active" && artifact.status !== "draft")) return { status: "stale" as const };
+    if (!artifact || artifact.ownerAccountId !== row.accountId || (artifact.status !== "active" && artifact.status !== "draft"))
+      return { status: "stale" as const };
     const label = providerLabel(row);
     const operationId = `cloud:${row._id}:${args.generation}`;
     let versionId: Id<"spectraArtifactVersions"> | undefined;
@@ -385,6 +390,8 @@ export const commit = internalMutation({
       if (history.status === "committed") versionId = history.versionId;
     } else if (args.change?.kind === "direct") {
       const next = args.change;
+      if (artifact.storageHome === "device" || artifact.updatedAt !== next.expectedUpdatedAt || await liveRootRoom(ctx, artifact._id))
+        throw new Error("CONNECTOR_HEAD_STALE");
       const before = { title: artifact.title, summary: artifact.summary, content: artifact.content, tags: artifact.tags };
       await ctx.db.patch(artifact._id, {
         title: next.title, summary: next.summary, content: next.content, tags: next.tags,

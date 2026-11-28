@@ -183,6 +183,23 @@ describe("cloud links keep a work and its Notion page or Google file together", 
     expect(await row(t, bindingId)).toMatchObject({ remoteVersion: "v1" });
   });
 
+  it("preserves a roomless artifact edited after the sync read it", async () => {
+    const t = make();
+    const { workId, bindingId } = await seed(t);
+    await edit(t, workId);
+    later(PUSH_IDLE_MS + 1);
+    await t.mutation(internal.cloudSync.claim, { bindingId });
+    const snapshot = await t.query(internal.cloudSync.context, { bindingId });
+    const content = { blocks: [{ text: "The student's newer edit" }] };
+    await t.run((ctx) => ctx.db.patch(workId, { content, updatedAt: Date.now() }));
+    await expect(t.mutation(internal.cloudSync.commit, {
+      bindingId, generation: 2, remoteVersion: "new-remote",
+      change: { kind: "direct", expectedUpdatedAt: snapshot!.work.updatedAt, title: "Remote", tags: [], content: { blocks: [] } },
+    })).rejects.toThrow(/CONNECTOR_HEAD_STALE/);
+    expect((await t.run((ctx) => ctx.db.get(workId)))?.content).toEqual(content);
+    expect((await row(t, bindingId))?.remoteVersion).toBeUndefined();
+  });
+
   it("waits for the computer a work is kept on without using up its tries, and rests after days off", async () => {
     const t = make();
     const { workId, bindingId } = await seed(t);

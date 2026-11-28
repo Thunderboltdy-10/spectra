@@ -47,6 +47,9 @@ const HOLDS_CHILDREN = new Set(["paragraph", "heading", "bulleted", "numbered", 
 const creatable = (region: Region) =>
   writable(region) && !(region.type === "image" && !/^https:\/\//.test(region.url ?? ""));
 
+const hasProtectedChildren = (region: Region): boolean =>
+  (region.children ?? []).some((child) => !creatable(child) || hasProtectedChildren(child));
+
 function matches(target: Region, current: Region | undefined) {
   if (!current) return false;
   if (!writable(target) || !writable(current)) return target.type === current.type;
@@ -61,11 +64,6 @@ async function writeRows(api: Api, table: Region, current: Region, stats: WriteS
   const columns = width(current);
   const before = new Map((current.rows ?? []).map((row) => [row.id, row]));
   const wanted = new Set((table.rows ?? []).map((row) => row.id));
-  for (const row of current.rows ?? []) {
-    if (wanted.has(row.id)) continue;
-    await api.remove(row.id);
-    stats.calls += 1;
-  }
   let anchor: string | null = null;
   for (const row of table.rows ?? []) {
     const had = before.get(row.id);
@@ -86,6 +84,11 @@ async function writeRows(api: Api, table: Region, current: Region, stats: WriteS
       anchor = id;
     }
   }
+  for (const row of current.rows ?? []) {
+    if (wanted.has(row.id)) continue;
+    await api.remove(row.id);
+    stats.calls += 1;
+  }
   if (table.header !== current.header) {
     await api.update(table.id, { table: { has_column_header: table.header === true } });
     stats.calls += 1;
@@ -99,15 +102,6 @@ export async function writeChildren(api: Api, parentId: string, current: Region[
   const candidates = target.filter((region) => region.type !== "extension" && matches(region, before.get(region.id)));
   const candidateIds = new Set(candidates.map((region) => region.id));
   const keep = new Set(commonOrder(current.map((region) => region.id).filter((id) => candidateIds.has(id)), candidates.map((region) => region.id)));
-
-  for (const region of current) {
-    if (keep.has(region.id)) continue;
-    // Notion's own blocks stay; an image that only moved stays too, since its file can't come back.
-    if (!writable(region)) continue;
-    if (region.type === "image" && targetIds.has(region.id)) continue;
-    await api.remove(region.id);
-    stats.calls += 1;
-  }
 
   let anchor: string | null = null;
   let pending: Region[] = [];
@@ -156,11 +150,16 @@ export async function writeChildren(api: Api, parentId: string, current: Region[
       anchor = region.id;
       continue;
     }
-    if (before.has(region.id) && !writable(before.get(region.id)!)) {
-      // A Notion block Spectra moved: it stays where Notion has it.
-      continue;
-    }
+    const previous = before.get(region.id);
+    if (previous && (!creatable(previous) || hasProtectedChildren(previous))) continue;
     if (creatable(region)) pending.push(region);
   }
   await flush();
+  for (const region of current) {
+    if (keep.has(region.id) || !writable(region) || hasProtectedChildren(region)) continue;
+    // A move or type change retires the original only once the replacement exists.
+    if (targetIds.has(region.id) && !stats.ids.has(region.id)) continue;
+    await api.remove(region.id);
+    stats.calls += 1;
+  }
 }

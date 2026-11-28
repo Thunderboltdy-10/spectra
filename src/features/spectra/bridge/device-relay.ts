@@ -28,7 +28,10 @@ let unavailableUntil = 0;
 
 async function askForTicket(): Promise<Ticket | null> {
   const revision = accountStorageRevision();
-  const response = await requestSpectra("/api/spectra/collaboration/relay", { method: "POST", cache: "no-store" });
+  const response = await requestSpectra("/api/spectra/collaboration/relay", {
+    method: "POST", cache: "no-store", signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+  });
+  if (revision !== accountStorageRevision()) return null;
   if (!response.ok) {
     unavailableUntil = Date.now() + UNAVAILABLE_FOR_MS;
     return null;
@@ -39,14 +42,17 @@ async function askForTicket(): Promise<Ticket | null> {
 }
 
 function renew() {
-  asking ??= askForTicket()
+  if (asking) return asking;
+  const attempt = askForTicket()
     .then((ticket) => {
-      if (ticket && ticket.revision === accountStorageRevision()) current = ticket;
-      return ticket;
+      if (!ticket || ticket.revision !== accountStorageRevision()) return null;
+      current = ticket;
+      return current;
     })
     .catch(() => null)
-    .finally(() => (asking = null));
-  return asking;
+    .finally(() => { if (asking === attempt) asking = null; });
+  asking = attempt;
+  return attempt;
 }
 
 /** A ticket for the hub, from cache while it has time left. */
@@ -90,8 +96,15 @@ function storeLine(storeId: string, ticket: Ticket): StoreLine {
     socket,
     waiting: new Map(),
     ready: new Promise<void>((resolve, reject) => {
-      socket.addEventListener("open", () => resolve(), { once: true });
-      socket.addEventListener("close", () => reject(new Error("That computer isn't on.")), { once: true });
+      const timer = setTimeout(() => {
+        socket.close();
+        reject(new Error("That computer didn't answer."));
+      }, CALL_TIMEOUT_MS);
+      socket.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
+      socket.addEventListener("close", () => {
+        clearTimeout(timer);
+        reject(new Error("That computer isn't on."));
+      }, { once: true });
     }),
   };
   line.ready.catch(() => undefined);
@@ -121,9 +134,13 @@ export async function relayStoreCall<T = unknown>(
   timeoutMs = CALL_TIMEOUT_MS,
 ): Promise<T> {
   const ticket = await relayTicket();
-  if (!ticket) throw new Error("DEVICE_RELAY_UNAVAILABLE");
+  if (!ticket || ticket.revision !== accountStorageRevision()) throw new Error("DEVICE_RELAY_UNAVAILABLE");
   const line = storeLine(storeId, ticket);
   await line.ready;
+  if (ticket.revision !== accountStorageRevision()) {
+    closeLine(storeId, line, "Closed");
+    throw new Error("DEVICE_RELAY_UNAVAILABLE");
+  }
   clearTimeout(line.idle);
   const id = nextId++;
   const result = new Promise<T>((resolve, reject) => {
@@ -144,7 +161,7 @@ export async function relayStoreCall<T = unknown>(
 /** Where a room on that computer is opened from, through the hub. */
 export async function relayRoomAddress(storeId: string) {
   const ticket = await relayTicket();
-  return ticket ? relayAddress(ticket, "rooms", storeId) : null;
+  return ticket && ticket.revision === accountStorageRevision() ? relayAddress(ticket, "rooms", storeId) : null;
 }
 
 /**
@@ -154,13 +171,16 @@ export async function relayRoomAddress(storeId: string) {
  */
 export class RelaySocket extends WebSocket {
   constructor(url: string | URL) {
-    super(url, [PROTOCOL, current?.ticket ?? "none"]);
+    const ticket = current && current.revision === accountStorageRevision() && current.expiresAt > Date.now() ? current.ticket : undefined;
+    if (!ticket) void relayTicket();
+    super(url, [PROTOCOL, ticket ?? "none"]);
   }
 }
 
 /** Forgets the hub's ticket and connections, when the account on this page changes. */
 export function forgetRelay() {
   current = null;
+  asking = null;
   unavailableUntil = 0;
   for (const [storeId, line] of lines) closeLine(storeId, line, "Closed");
 }

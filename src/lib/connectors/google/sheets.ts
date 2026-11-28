@@ -68,9 +68,8 @@ export async function syncGoogleSheet(
   const fileId = context.binding.externalId;
   const file = await liveFile(client, fileId);
   const local = localSheets(head.value.content, base);
-  const remoteMoved = context.binding.pull || file.version !== context.binding.remoteVersion;
-  let fresh = remoteMoved ? await readSheets(client, fileId, base, local) : undefined;
-  const remote = fresh?.sheets ?? base.sheets;
+  const fresh = await readSheets(client, fileId, base, local);
+  const remote = fresh.sheets;
   const merged = mergeSheets(base.sheets, local, remote);
 
   const remoteTitle = file.name;
@@ -82,7 +81,6 @@ export async function syncGoogleSheet(
   let after = merged.sheets;
   let nextSheets = remote;
   if (merged.localChanged) {
-    fresh ??= await readSheets(client, fileId, base, local);
     const { requests, pairing } = sheetsRequests(fresh.sheets, merged.sheets, gridOf(fresh.spreadsheet));
     if (requests.length) {
       await client.request("POST", `${SHEETS}/${encodeURIComponent(fileId)}:batchUpdate`, { requests }).catch((error) => {

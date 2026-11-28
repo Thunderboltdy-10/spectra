@@ -1,12 +1,6 @@
-import { AnalyticsShell } from "@/features/spectra/pages/analytics-shell";
-import { SchoolMembershipGate } from "@/features/spectra/components/school-membership-gate";
+import { redirect } from "next/navigation";
 
-export const dynamic = "force-dynamic";
-
+/* Analytics moved under the profile; old links and bookmarks land there. */
 export default function AnalyticsPage() {
-  return (
-    <SchoolMembershipGate>
-      <AnalyticsShell />
-    </SchoolMembershipGate>
-  );
+  redirect("/profile?tab=analytics");
 }

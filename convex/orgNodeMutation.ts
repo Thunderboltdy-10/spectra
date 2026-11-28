@@ -25,6 +25,7 @@ import {
 } from "./spectraRunProjection";
 import { deleteArtifactSummary, upsertArtifactSummary } from "./orgTreeShared";
 import { enqueueNativeOutbox } from "./nativeOutbox";
+import { noteCloudChange } from "./cloudSyncShared";
 import { isSyncableNativeFormat } from "../shared/native-formats";
 import { syncAnalyticsRun } from "./analyticsReadModels";
 import {
@@ -238,6 +239,19 @@ triggers.register("spectraArtifacts", async (ctx, change) => {
       change.id,
       "materialize",
     );
+  // A work linked to Notion or Google: each link owes the remote this change.
+  if (change.oldDoc?.cloudBound) {
+    if (!change.newDoc || change.newDoc.status === "deleted") {
+      if (change.oldDoc.status !== "deleted")
+        await ctx.scheduler.runAfter(0, internal.cloudSync.workDeleted, { workId: change.id });
+    } else if (
+      change.newDoc.cloudBound &&
+      (change.newDoc.contentHash !== change.oldDoc.contentHash || change.newDoc.title !== change.oldDoc.title ||
+        // A work on a computer changes there; Convex sees the edit as its stamp (a touch without an edit adds 1).
+        (change.newDoc.storageHome === "device" && change.newDoc.updatedAt > change.oldDoc.updatedAt + 1))
+    )
+      await noteCloudChange({ db: ctx.innerDb, scheduler: ctx.scheduler }, change.id);
+  }
   if (plannerReminderSourceChanged(change.oldDoc, change.newDoc)) {
     await ctx.scheduler.runAfter(
       0,

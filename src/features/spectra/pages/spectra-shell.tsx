@@ -172,6 +172,7 @@ import { beginCreation, usePendingCreation } from "../life/use-life";
 import { expectLanding, type WorkRegion } from "../anchors/open-anchor";
 import { useShareInvitations } from "./use-share-invitations";
 import { downloadDocumentBlob } from "../components/artifact-studio-file-utils";
+import { useConnectorReturn } from "../connectors/connections-section";
 
 type OverviewLoadState =
   | { status: "loading" }
@@ -882,6 +883,8 @@ export function SpectraShell({
   /* A deep link into a folder. Absent means the top of whatever is open. */
   const requestedNodeId = searchParams.get("nodeId");
   const surfaceLabel = surface === "library" ? "Library" : "Workspace";
+  // Back from Notion's or Google's sign-in: say how it went.
+  useConnectorReturn();
   useEffect(() => {
     const session = readSharedWorkbenchSession(window.localStorage);
     writeSharedWorkbenchSession(

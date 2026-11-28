@@ -368,8 +368,9 @@
 }
 
 /* The field open, the hand away (LAUNCH-REVIEW F6): a thread that wants nothing keeps its lip, or nothing if
-   put away; working, asking, a problem or unread still stand. Hovering or focusing the island raises them all. */
-.island-rail[data-raised][data-settled] :is(.island-rail-tab[data-state="seen"], .island-rail-tab[data-current]:is(span), .island-rail-end) {
+   put away; working, asking, a problem or unread still stand. Hovering or focusing the island raises them all.
+   The ends (new thread, mark all read, every thread, where the island rests) always stand: they are how in. */
+.island-rail[data-raised][data-settled] :is(.island-rail-tab[data-state="seen"], .island-rail-tab[data-current]:is(span)) {
   translate: 0 100%;
   transition-delay: 0ms;
 }

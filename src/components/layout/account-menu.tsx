@@ -123,7 +123,7 @@ export function AccountMenu({
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => router.push("/profile")}>
-          <MenuGlyph name="memory" />
+          <MenuGlyph name="person" />
           Profile and memory
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onOpenNotifications}>
@@ -167,7 +167,7 @@ export function AccountMenu({
           <MenuGlyph name="help" />
           Take the tour
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => router.push("/analytics")}>
+        <DropdownMenuItem onSelect={() => router.push("/profile?tab=analytics")}>
           <MenuGlyph name="analytics" />
           Analytics
         </DropdownMenuItem>

@@ -549,7 +549,7 @@ function AgentSwitch({
           <IslandUnread count={unread} />
         </DropdownMenuTrigger>
       </Tooltip>
-      <DropdownMenuContent align="start" side="top" layer="toast" className="min-w-[16rem]">
+      <DropdownMenuContent align="start" side="top" layer="toast" className="min-w-[16rem] max-w-[min(22rem,calc(100vw-24px))]">
         <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChoose(next === "auto" ? null : next)}>
           <div className="flex items-center justify-between gap-2">
             <DropdownMenuLabel>Agent</DropdownMenuLabel>

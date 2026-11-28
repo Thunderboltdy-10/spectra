@@ -153,7 +153,7 @@ export const RAIL_DESTINATIONS: RailDestination[] = [
   { key: "agents", href: "/agents", label: "Agents", glyph: "agents", routes: ["/agents"] },
   { key: "devices", href: "/devices", label: "Devices", glyph: "devices", routes: ["/devices"] },
   // The passport and Spectra's notes about the person (/memory leads here too).
-  { key: "profile", href: "/profile", label: "Profile", glyph: "memory", routes: ["/profile", "/memory"] },
+  { key: "profile", href: "/profile", label: "Profile", glyph: "person", routes: ["/profile", "/memory"] },
   // Shown only to those who hold them: a school's administrators, and the platform's operator.
   { key: "admin", href: "/admin", label: "School admin", glyph: "shield", routes: ["/admin"] },
   { key: "platform", href: "/superadmin", label: "Superadmin", glyph: "globe", routes: ["/superadmin"] },
@@ -397,7 +397,7 @@ export function Rail() {
                 <span className="grid size-8 shrink-0 place-items-center">
                   <PrismLoader size={22} optics="dormant" interactive />
                 </span>
-                <span data-sidebar-expanded="" className="truncate font-[family-name:var(--font-display)] text-ui font-semibold text-[var(--text-primary)]">
+                <span data-sidebar-expanded="" className="truncate font-[family-name:var(--font-display)] text-body font-semibold leading-none text-[var(--text-primary)]">
                   Spectra
                 </span>
               </Link>

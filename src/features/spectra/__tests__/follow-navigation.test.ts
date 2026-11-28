@@ -36,7 +36,7 @@ describe("follow navigation", () => {
     expect(followRouteHref("agents")).toBe("/agents");
     expect(followRouteHref("agents", "tutor 1")).toBe("/agents/tutor%201");
     expect(followRouteHref("school")).toBe("/school");
-    expect(followRouteHref("analytics")).toBe("/analytics");
+    expect(followRouteHref("analytics")).toBe("/profile?tab=analytics");
     expect(followRouteHref("settings", "ai")).toBe("/settings?section=ai");
     expect(followRouteHref("devices", "connect")).toBe("/devices?connect=1");
     expect(followRouteHref("workspace", "ws1")).toBe("/library?workspaceId=ws1");
@@ -63,7 +63,7 @@ describe("follow navigation", () => {
     spectraBus.command("navigation.show", { route: "analytics" });
     spectraBus.command("navigation.show", { route: "agents", target: "a1" });
     await settle();
-    expect(push.mock.calls.map(([href]) => href)).toEqual(["/analytics", "/agents/a1"]);
+    expect(push.mock.calls.map(([href]) => href)).toEqual(["/profile?tab=analytics", "/agents/a1"]);
   });
 
   it("connects this computer on an explicit request without following", async () => {

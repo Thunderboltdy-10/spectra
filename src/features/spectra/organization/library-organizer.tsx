@@ -114,6 +114,7 @@ import { useLibraryView, useQuickPane } from "./library-view";
 import type { WorkPicking } from "./library-note";
 import { useClassBook } from "../school/use-class-book";
 import { firstTipMoment } from "../onboarding/first-tips";
+import { CloudLinkDialog, type CloudLinkIntent } from "../connectors/cloud-link-dialog";
 
 /**
  * The Library, as a filesystem.
@@ -451,6 +452,7 @@ function LibraryOrganizerContent({
   }, [searching]);
   const inFolder = location.kind === "folder";
   const currentParentId = inFolder ? location.nodeId : null;
+  const [bringingIn, setBringingIn] = useState<CloudLinkIntent | null>(null);
   const currentParentRef = useRef(currentParentId);
   currentParentRef.current = currentParentId;
 
@@ -1211,6 +1213,7 @@ function LibraryOrganizerContent({
         <ReplicaPresentationLoader onRows={setReplicaRows} />
       </IsolatedErrorBoundary>
       <LibrarySyncStrip />
+      <CloudLinkDialog intent={bringingIn} onClose={() => setBringingIn(null)} />
       <ArtifactComposer
         open={composing !== null}
         kind={composing?.kind ?? "document"}
@@ -1321,6 +1324,7 @@ function LibraryOrganizerContent({
               run: () => void folderSync.sync(currentParentId),
             }}
             onSyncFiles={{ label: "Sync computer files", run: () => void folderSync.syncFiles(currentParentId) }}
+            onBringIn={() => setBringingIn({ mode: "import", parentNodeId: currentParentId })}
           />
           )}
           {location.kind === "trash" ? null : <SurfaceTasksToggle hidden={hidden} onChange={setHidden} />}

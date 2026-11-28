@@ -453,7 +453,7 @@ async function createCollaborationSession(
     >("authority:access", { resourceType, resourceId: artifactId });
     if (!access.allowed || (level === "modify" && access.level !== "modify"))
       throw new Error("AI_ARTIFACT_PERMISSION_REVOKED: Access was removed before the live document could be loaded.");
-    const summary = await deviceStoreCall<{ storeId?: string }>(actor.accountId, "summary", {}, 4_000).catch(() => null);
+    const summary = await deviceStoreCall<{ storeId?: string }>(actor.accountId, "summary", {}, 4_000, artifact.storageStoreId).catch(() => null);
     if (!summary)
       throw new Error("DEVICE_WORK_UNAVAILABLE: This artifact is kept on the person's computer, and Spectra for desktop isn't reachable right now.");
     if (summary.storeId !== artifact.storageStoreId)
@@ -470,8 +470,8 @@ async function createCollaborationSession(
       artifactId,
       stateBase64: baseline.stateBase64,
       projection: baseline.projection,
-    });
-    const endpoint = await deviceRoomEndpoint(actor.accountId);
+    }, undefined, artifact.storageStoreId);
+    const endpoint = await deviceRoomEndpoint(actor.accountId, artifact.storageStoreId);
     return {
       actor,
       artifact,

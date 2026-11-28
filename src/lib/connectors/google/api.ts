@@ -1,0 +1,285 @@
+import "server-only";
+
+import { randomUUID } from "node:crypto";
+import { connectorGateway } from "../gateway";
+import { openTokens, sealTokens, type ConnectorTokens, type TokenEnvelope } from "../crypto";
+
+/*
+ * Google, as one connection sees it (docs/connectors/README.md). The scope is
+ * `drive.file`: Spectra sees only the files the student picked in Google's
+ * Picker or that Spectra made, never the rest of their Drive. Access tokens
+ * last an hour and are refreshed ahead of time; the refreshed token is stored
+ * (sealed) so the next sync doesn't pay for another refresh. A 429 or a quota
+ * refusal becomes RATE_LIMITED:<seconds>, which the binding waits out.
+ */
+
+export const GOOGLE_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  "https://www.googleapis.com/auth/drive.file",
+];
+const TOKEN_URL = "https://oauth2.googleapis.com/token";
+const SPACING_MS = 120;
+const TIMEOUT_MS = 25_000;
+/** Refresh this long before Google's own expiry, so a long sync never runs on a dying token. */
+const REFRESH_AHEAD_MS = 5 * 60_000;
+
+export const GOOGLE_MIME = {
+  doc: "application/vnd.google-apps.document",
+  sheet: "application/vnd.google-apps.spreadsheet",
+  slides: "application/vnd.google-apps.presentation",
+} as const;
+
+export type GoogleKind = "google_doc" | "google_sheet" | "google_slides";
+
+export const kindOfMime = (mime: string | undefined): GoogleKind | undefined =>
+  mime === GOOGLE_MIME.doc ? "google_doc" : mime === GOOGLE_MIME.sheet ? "google_sheet" : mime === GOOGLE_MIME.slides ? "google_slides" : undefined;
+
+export type GoogleConnection = {
+  _id: string;
+  accountId: string;
+  externalId: string;
+  token: TokenEnvelope;
+};
+
+export type DriveFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+  version?: string;
+  modifiedTime?: string;
+  webViewLink?: string;
+  trashed?: boolean;
+  iconLink?: string;
+  capabilities?: { canEdit?: boolean };
+};
+
+const lastCall = new Map<string, number>();
+
+async function spaced(key: string) {
+  const now = Date.now();
+  const at = Math.max(now, (lastCall.get(key) ?? 0) + SPACING_MS);
+  lastCall.set(key, at);
+  if (lastCall.size > 2_000) lastCall.delete(lastCall.keys().next().value!);
+  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
+}
+
+export function googleCredentials() {
+  const id = process.env.GOOGLE_CLIENT_ID?.trim();
+  const secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  if (!id || !secret) throw new Error("CONNECTOR_UNCONFIGURED: Google isn't set up on this deployment.");
+  return { id, secret };
+}
+
+/** What the browser needs for Google's Picker. The developer key is a browser key, restricted to the Picker API. */
+export function googlePickerConfig() {
+  const developerKey = process.env.NEXT_PUBLIC_GOOGLE_PICKER_KEY?.trim();
+  const appId = process.env.NEXT_PUBLIC_GOOGLE_APP_ID?.trim();
+  if (!developerKey || !appId) return null;
+  return { developerKey, appId, clientId: googleCredentials().id };
+}
+
+export type GoogleGrant = {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number;
+  scope?: string;
+  id_token?: string;
+};
+
+async function tokenRequest(body: Record<string, string>): Promise<GoogleGrant> {
+  const { id, secret } = googleCredentials();
+  const response = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams({ ...body, client_id: id, client_secret: secret }).toString(),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const value = (await response.json().catch(() => ({}))) as GoogleGrant & { error?: string };
+  if (response.status === 400 || response.status === 401) {
+    if (value.error === "invalid_grant") throw new Error("CONNECTION_REVOKED: Google ended this connection.");
+    throw new Error(`GOOGLE_TOKEN_REFUSED: ${value.error ?? response.status}`);
+  }
+  if (!response.ok || !value.access_token) throw new Error(`GOOGLE_TOKEN_FAILED: ${response.status}`);
+  return value;
+}
+
+export function exchangeGoogleCode(code: string, redirectUri: string) {
+  return tokenRequest({ grant_type: "authorization_code", code, redirect_uri: redirectUri });
+}
+
+/** The account a grant belongs to. The id token came straight from Google's token endpoint over TLS, so its claims are read, not re-verified. */
+export function grantIdentity(grant: GoogleGrant) {
+  const part = grant.id_token?.split(".")[1];
+  if (!part) throw new Error("GOOGLE_TOKEN_FAILED: no identity");
+  const claims = JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as {
+    sub?: string; email?: string; name?: string; picture?: string; aud?: string;
+  };
+  if (!claims.sub || claims.aud !== googleCredentials().id) throw new Error("GOOGLE_TOKEN_FAILED: identity");
+  return { sub: claims.sub, email: claims.email, name: claims.name, picture: claims.picture };
+}
+
+export function tokensOf(grant: GoogleGrant, previous?: ConnectorTokens): ConnectorTokens {
+  return {
+    accessToken: grant.access_token,
+    // Google sends a refresh token only on consent; a refresh keeps the one we have.
+    refreshToken: grant.refresh_token ?? previous?.refreshToken,
+    expiresAt: Date.now() + Math.max(60, grant.expires_in ?? 3_600) * 1_000,
+    scope: grant.scope ?? previous?.scope,
+  };
+}
+
+export async function revokeGoogleToken(token: string) {
+  await fetch("https://oauth2.googleapis.com/revoke", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token }).toString(),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  }).catch(() => undefined);
+}
+
+export class GoogleError extends Error {
+  constructor(
+    readonly status: number,
+    readonly reason: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+
+/** One connection's client. Its access token is refreshed ahead of expiry and once more on a 401. */
+export function googleClient(connection: GoogleConnection) {
+  let tokens: ConnectorTokens = openTokens(connection.token, connection.accountId, "google");
+  let refreshedOnce = false;
+
+  async function refresh() {
+    if (!tokens.refreshToken) {
+      await connectorGateway("token", { connectionId: connection._id, revoked: "GOOGLE_NO_REFRESH" }).catch(() => undefined);
+      throw new Error("CONNECTION_REVOKED: Google no longer accepts this connection. Connect again.");
+    }
+    let grant: GoogleGrant;
+    try {
+      grant = await tokenRequest({ grant_type: "refresh_token", refresh_token: tokens.refreshToken });
+    } catch (error) {
+      if (String(error).includes("CONNECTION_REVOKED"))
+        await connectorGateway("token", { connectionId: connection._id, revoked: "GOOGLE_REFRESH_REFUSED" }).catch(() => undefined);
+      throw error;
+    }
+    tokens = tokensOf(grant, tokens);
+    // Kept so the next sync within the hour skips the refresh. Losing this write only costs a refresh.
+    await connectorGateway("token", { connectionId: connection._id, token: sealTokens(tokens, connection.accountId, "google") })
+      .catch(() => undefined);
+  }
+
+  async function accessToken() {
+    if (!tokens.expiresAt || tokens.expiresAt - REFRESH_AHEAD_MS < Date.now()) await refresh();
+    return tokens.accessToken;
+  }
+
+  async function request<T>(method: Method, url: string, body?: unknown, options: { raw?: boolean } = {}): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+      await spaced(connection._id);
+      const token = await accessToken();
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method,
+          headers: {
+            authorization: `Bearer ${token}`,
+            accept: "application/json",
+            ...(body === undefined ? {} : { "content-type": "application/json" }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+          redirect: options.raw ? "manual" : "follow",
+        });
+      } catch (error) {
+        if (method === "GET" && attempt < 2) continue;
+        throw error;
+      }
+      if (options.raw) return response as T;
+      if (response.ok) return (response.status === 204 ? {} : await response.json().catch(() => ({}))) as T;
+      const detail = (await response.json().catch(() => ({}))) as {
+        error?: { message?: string; status?: string; errors?: Array<{ reason?: string }> };
+      };
+      const reason = detail.error?.errors?.[0]?.reason ?? detail.error?.status ?? String(response.status);
+      if (response.status === 429 || (response.status === 403 && /rateLimit|RESOURCE_EXHAUSTED|quota/i.test(reason))) {
+        const wait = Math.max(1, Math.min(3_600, Number(response.headers.get("retry-after")) || 60));
+        throw new Error(`RATE_LIMITED:${wait}`);
+      }
+      if (response.status === 401 && !refreshedOnce) {
+        refreshedOnce = true;
+        await refresh();
+        continue;
+      }
+      if (response.status === 401) {
+        await connectorGateway("token", { connectionId: connection._id, revoked: "GOOGLE_UNAUTHORIZED" }).catch(() => undefined);
+        throw new Error("CONNECTION_REVOKED: Google no longer accepts this connection. Connect again.");
+      }
+      if (response.status >= 500 && method === "GET" && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+        continue;
+      }
+      throw new GoogleError(response.status, reason, `GOOGLE_${response.status}: ${detail.error?.message ?? reason}`.slice(0, 300));
+    }
+  }
+
+  const DRIVE = "https://www.googleapis.com/drive/v3";
+  const FILE_FIELDS = "id,name,mimeType,version,modifiedTime,webViewLink,trashed,iconLink,capabilities(canEdit)";
+
+  return {
+    request,
+    accessToken,
+    file: (fileId: string) => request<DriveFile>("GET", `${DRIVE}/files/${encodeURIComponent(fileId)}?fields=${FILE_FIELDS}&supportsAllDrives=true`),
+    /** A new, empty Google file of one kind; drive.file lets Spectra edit what it made. */
+    createFile: (name: string, mimeType: string, parentId?: string) =>
+      request<DriveFile>("POST", `${DRIVE}/files?fields=${FILE_FIELDS}&supportsAllDrives=true`, {
+        name, mimeType, ...(parentId ? { parents: [parentId] } : {}),
+      }),
+    trashFile: (fileId: string) =>
+      request("PATCH", `${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { trashed: true }),
+    rename: (fileId: string, name: string) =>
+      request<DriveFile>("PATCH", `${DRIVE}/files/${encodeURIComponent(fileId)}?fields=${FILE_FIELDS}&supportsAllDrives=true`, { name }),
+    startPageToken: async () =>
+      (await request<{ startPageToken: string }>("GET", `${DRIVE}/changes/startPageToken?supportsAllDrives=true`)).startPageToken,
+    changes: (pageToken: string) =>
+      request<{
+        nextPageToken?: string;
+        newStartPageToken?: string;
+        changes: Array<{ fileId?: string; removed?: boolean; file?: { version?: string; trashed?: boolean; mimeType?: string } }>;
+      }>(
+        "GET",
+        `${DRIVE}/changes?pageToken=${encodeURIComponent(pageToken)}&pageSize=1000&includeRemoved=true&supportsAllDrives=true` +
+          `&includeItemsFromAllDrives=true&fields=${encodeURIComponent("nextPageToken,newStartPageToken,changes(fileId,removed,file(version,trashed,mimeType))")}`,
+      ),
+    watch: (pageToken: string, address: string, token: string, expiration: number) =>
+      request<{ id: string; resourceId: string; expiration?: string }>(
+        "POST",
+        `${DRIVE}/changes/watch?pageToken=${encodeURIComponent(pageToken)}&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+        { id: randomUUID(), type: "web_hook", address, token, expiration },
+      ),
+    stopChannel: (id: string, resourceId: string) => request("POST", `${DRIVE}/channels/stop`, { id, resourceId }),
+  };
+}
+
+export type GoogleClient = ReturnType<typeof googleClient>;
+
+/** Gone or no longer ours, said the way the binding row understands. */
+export function googleRemoteError(error: unknown): never {
+  if (error instanceof GoogleError) {
+    if (error.status === 404) throw new Error("REMOTE_GONE: The Google file was deleted or Spectra lost access to it.");
+    if (error.status === 403) throw new Error("REMOTE_FORBIDDEN: Spectra can't edit this Google file. Pick it again in Spectra.");
+  }
+  throw error;
+}
+
+/** The file, checked: in the trash counts as gone. */
+export async function liveFile(client: GoogleClient, fileId: string) {
+  const file = await client.file(fileId).catch(googleRemoteError);
+  if (file.trashed) throw new Error("REMOTE_GONE: The Google file is in the trash.");
+  return file;
+}

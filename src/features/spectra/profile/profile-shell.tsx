@@ -2,12 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { PageBody, PageHeader } from "@/components/ui/page-header";
 import { ProblemState } from "@/components/ui/page-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import type { MemoryChange, MemoryHead } from "../../../../shared/memory-files";
-import { getSpectraMemoryFiles, getSpectraProfile, updateSpectraMemoryFile, type SpectraProfile } from "../data/api";
+import type { MemoryChange, MemoryHead, MemoryTopicEntry } from "../../../../shared/memory-files";
+import { getSpectraMemoryFiles, getSpectraMemoryTopic, getSpectraProfile, updateSpectraMemoryFile, type SpectraProfile } from "../data/api";
 import { spectraBus } from "../events";
 import { AccountSection } from "./account-section";
 import { MemoryNotes } from "./memory-notes";
@@ -15,9 +14,10 @@ import { PassportImport } from "./passport-import";
 import { PassportSpread } from "./passport-spread";
 
 /*
- * The profile: the passport (who the person is and every note Spectra keeps,
- * drawn as one), the ways to bring what another AI knows, the notes open to
- * change, and the account. The island here starts with the Memory agent.
+ * The profile's General page: the passport (who the person is and every note
+ * Spectra keeps, drawn as one), the ways to bring what another AI knows, the
+ * notes open to change, and the account beside them. The island here starts
+ * with the Memory agent.
  */
 
 export function ProfileShell() {
@@ -60,6 +60,52 @@ export function ProfileShell() {
     [loadHead],
   );
 
+  /** Forgets a note at once; the toast after it puts the note back as it was, under whoever wrote it. */
+  const forget = useCallback(
+    async (topic: MemoryTopicEntry) => {
+      const kept = await getSpectraMemoryTopic(topic.slug).catch(() => null);
+      if (!kept) {
+        toast.error("That note couldn’t be read, so it wasn’t forgotten. Try again.");
+        return;
+      }
+      setHead((current) => (current ? { ...current, topics: current.topics.filter((entry) => entry.slug !== topic.slug) } : current));
+      const result = await updateSpectraMemoryFile({ file: "topic", slug: topic.slug, remove: true }).catch(() => ({ ok: false as const, message: "" }));
+      await loadHead().catch(() => null);
+      if (!result.ok) {
+        toast.error("That note couldn’t be forgotten. Try again.");
+        return;
+      }
+      if (openSlug === topic.slug) setOpenSlug(null);
+      toast(`Forgot “${topic.title}”.`, {
+        duration: 8_000,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void updateSpectraMemoryFile({
+              file: "topic",
+              slug: topic.slug,
+              title: kept.title,
+              summary: kept.summary,
+              rewrite: kept.content,
+              load: topic.load ?? "ask",
+              ...(topic.load === "place" && topic.placeIds?.length ? { placeIds: topic.placeIds } : {}),
+              source: topic.source ?? "spectra",
+              ...(topic.origin ? { origin: topic.origin } : {}),
+              restore: true,
+            })
+              .then((restored) => {
+                if (!restored.ok) throw new Error(restored.message);
+                toast.success(`Put back “${topic.title}”.`);
+                return loadHead();
+              })
+              .catch(() => toast.error(`“${topic.title}” couldn’t be put back.`));
+          },
+        },
+      });
+    },
+    [loadHead, openSlug],
+  );
+
   const openNote = (slug: string) => {
     setOpenSlug(slug);
     window.setTimeout(() => document.getElementById(`note-${slug}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 60);
@@ -70,52 +116,61 @@ export function ProfileShell() {
   };
 
   return (
-    <main className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
-      <PageBody className="profile-page">
-        <PageHeader title="Profile" description="What Spectra knows about you, all of it in view and yours to change." />
-        {failed && !head ? (
-          <ProblemState
-            title="Your profile couldn’t be read"
-            detail="Check your connection and try again."
-            action={
-              <Button size="sm" variant="secondary" onClick={() => void load()}>
-                Try again
-              </Button>
-            }
-          />
-        ) : (
-          <>
-            {head ? (
-              <PassportSpread profile={profile} head={head} onOpenTopic={openNote} onAddNote={addNote} />
+        <div className="profile-columns">
+          <div className="profile-main">
+            {failed && !head ? (
+              <ProblemState
+                title="Your profile couldn’t be read"
+                detail="Check your connection and try again."
+                action={
+                  <Button size="sm" variant="secondary" onClick={() => void load()}>
+                    Try again
+                  </Button>
+                }
+              />
             ) : (
-              <div className="passport passport--loading" aria-busy="true">
-                <Skeleton className="h-[340px] w-full rounded-[var(--radius-xl)]" />
-              </div>
+              <>
+                {head ? (
+                  <PassportSpread
+                    profile={profile}
+                    head={head}
+                    onOpenTopic={openNote}
+                    onAddNote={addNote}
+                    onForget={(topic) => void forget(topic)}
+                    onAvatar={(avatarUrl) => setProfile((current) => (current ? { ...current, me: current.me ? { ...current.me, avatarUrl } : current.me } : current))}
+                  />
+                ) : (
+                  <div className="passport passport--loading" aria-busy="true">
+                    <Skeleton className="h-[340px] w-full rounded-[var(--radius-xl)]" />
+                  </div>
+                )}
+                {/* Side by side when the column is wide enough for both. */}
+                <div className="profile-pair">
+                  <PassportImport />
+                  <section className="profile-section" aria-labelledby="profile-notes-title">
+                    <h2 id="profile-notes-title" className="profile-section-title">Notes about you</h2>
+                    {head ? (
+                      <MemoryNotes
+                        head={head}
+                        places={profile?.places ?? []}
+                        change={change}
+                        openSlug={openSlug}
+                        onOpen={setOpenSlug}
+                        adding={adding}
+                        onAdding={setAdding}
+                        onForget={(topic) => void forget(topic)}
+                      />
+                    ) : (
+                      <Skeleton className="h-40 w-full" />
+                    )}
+                  </section>
+                </div>
+              </>
             )}
-            <PassportImport />
-            <section className="profile-section" aria-labelledby="profile-notes-title">
-              <div className="profile-section-head">
-                <h2 id="profile-notes-title">Spectra’s notes about you</h2>
-                <p>Exactly what its AI sees. The about and how-to-work files are read before every message; each note says when it’s read.</p>
-              </div>
-              {head ? (
-                <MemoryNotes
-                  head={head}
-                  places={profile?.places ?? []}
-                  change={change}
-                  openSlug={openSlug}
-                  onOpen={setOpenSlug}
-                  adding={adding}
-                  onAdding={setAdding}
-                />
-              ) : (
-                <Skeleton className="h-40 w-full" />
-              )}
-            </section>
+          </div>
+          <aside className="profile-aside">
             <AccountSection />
-          </>
-        )}
-      </PageBody>
-    </main>
+          </aside>
+        </div>
   );
 }

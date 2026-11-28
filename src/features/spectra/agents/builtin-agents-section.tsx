@@ -16,10 +16,10 @@ export function BuiltinAgentsSection() {
     <section className="mt-7" aria-labelledby="agent-section-own">
       <header className="mb-3">
         <h2 id="agent-section-own" className="font-display text-heading font-semibold text-[var(--text-primary)]">
-          Spectra&apos;s own
+          Spectra&apos;s agents
         </h2>
         <p className="mt-0.5 text-micro text-[var(--text-secondary)]">
-          Every account has these. Pick one from the island&apos;s agent switch, or Spectra hands it the conversation when it fits.
+          Every account has these. Pick one from the agent switch in the island.
         </p>
       </header>
       <ul className="builtin-agents">

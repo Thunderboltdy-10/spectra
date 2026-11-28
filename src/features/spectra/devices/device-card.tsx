@@ -188,8 +188,8 @@ export function DeviceCard({
           <span>
             {updateNote ??
               (device.isThisComputer
-                ? `Spectra for desktop ${latestVersion} is out. Press Check for update to install it.`
-                : `Spectra for desktop ${latestVersion} is out. On ${device.name}, choose Check for updates in the Spectra menu ${device.platformLabel.startsWith("Mac") ? "in the menu bar" : "near the clock"}.`)}
+                ? `Spectra for desktop ${latestVersion} is out. Spectra asks on this computer before it installs, or choose Update.`
+                : `Spectra for desktop ${latestVersion} is out. Spectra on ${device.name} asks there before it installs.`)}
           </span>
           <button type="button" className="device-card-update-close" aria-label="Close this note" onClick={closeUpdate}>
             <Icon name="close" size={13} />
@@ -204,7 +204,7 @@ export function DeviceCard({
         </span>
         {device.isThisComputer && !device.sealed && (local || device.updateRequired) ? (
           <Button variant={device.updateRequired ? "primary" : "ghost"} size="sm" disabled={busy === "update"} onClick={() => onAction({ action: "update" })}>
-            {busy === "update" ? "Checking…" : device.updateRequired ? "Update" : "Check for update"}
+            {busy === "update" ? "Checking…" : device.updateRequired || older ? "Update" : "Check for update"}
           </Button>
         ) : null}
         {choose ? (

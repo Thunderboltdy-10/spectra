@@ -365,6 +365,8 @@ export const presentationContentSchema = z
             masterId: id.optional(),
             sectionId: id.optional(),
             background: z.string().max(100).optional(),
+            /** Skipped in Present (PowerPoint's hidden slide, Google's skipped slide). */
+            hidden: z.boolean().optional(),
             transition: z
               .object({
                 kind: z.enum(["none", "fade", "push", "dissolve"]),

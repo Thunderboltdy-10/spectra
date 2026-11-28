@@ -60,6 +60,13 @@ function nativePptxImageAsset(
   };
 }
 
+/** An image a cloud link shows from its provider (a Google Slides picture), fetched fresh through Spectra each time. */
+function connectorImageAsset(source: Record<string, unknown>): SpectraArtifactAsset | undefined {
+  const url = typeof source.remoteUrl === "string" ? source.remoteUrl : "";
+  if (!url.startsWith("/api/spectra/connectors/")) return undefined;
+  return { assetId: url, status: "active", downloadUrl: url };
+}
+
 function objectStyle(
   object: PresentationObject,
   canvasHeight: number,
@@ -940,7 +947,8 @@ export function SlideCanvas({
               themeFonts={deck.theme.fonts}
               asset={
                 nativePptxImageAsset(source, deck.nativeBinding) ??
-                (typeof source.assetId === "string" ? assetById.get(source.assetId) : undefined)
+                (typeof source.assetId === "string" ? assetById.get(source.assetId) : undefined) ??
+                connectorImageAsset(source)
               }
               linkedValues={linkedChartValues(object, artifacts)}
               linkedArtifact={

@@ -1,28 +1,27 @@
 "use client";
 
-import { useMemo } from "react";
+import { useConvex } from "convex/react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { api } from "../../../../convex/_generated/api";
 import { Icon } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { MEMORY_ALWAYS_GUIDE_CHARS, alwaysLoadedChars, topicLoad, type MemoryHead, type MemoryTopicEntry } from "../../../../shared/memory-files";
+import { MEMORY_ALWAYS_GUIDE_CHARS, alwaysLoadedChars, topicLoad, type MemoryHead, type MemoryLoad, type MemoryTopicEntry } from "../../../../shared/memory-files";
 import type { SpectraProfile } from "../data/api";
+import { meaningfulTexts } from "../settings/ui/settings-meaning";
+import { ProfilePhoto } from "./profile-photo";
 
 /*
  * The passport: what Spectra knows about the person, drawn as an open
- * booklet. The left page is who they are, as Spectra tells its AI. The right
- * page holds a stamp for every note: its ink says who wrote it (Spectra, the
- * person, or a passport from another AI), its shape when it is read (every
- * message, in its places, or when it comes up). The strip along the bottom is
- * how much Spectra reads before every message.
+ * booklet in its cover. The left page is who they are, as Spectra tells its
+ * AI, with security lines that show in foil only around the pointer while
+ * it is over the page, a foil seal and a ghost of the photo the way real
+ * passports carry one. The right page lists every note as a bullet, grouped by when it
+ * is read, with a search that finds notes by meaning as well as by word. A
+ * note is forgotten from its row, and the toast that follows can undo it.
  */
 
 const ROLE: Record<string, string> = { student: "Student", teacher: "Teacher", school_admin: "School admin" };
-
-/** The same tilt for the same note, every time the page draws. */
-function tilt(slug: string) {
-  let hash = 0;
-  for (const char of slug) hash = (hash * 31 + char.charCodeAt(0)) | 0;
-  return ((Math.abs(hash) % 11) - 5) * 0.9;
-}
 
 function languageName(locale: string | null | undefined) {
   if (!locale) return null;
@@ -33,27 +32,34 @@ function languageName(locale: string | null | undefined) {
   }
 }
 
-/** The machine-readable line, from the person's name. Decoration: the meter beside it carries the meaning. */
-function machineLine(name: string) {
-  const letters = name
+function letters(value: string) {
+  return value
     .normalize("NFD")
-    .replace(/[^A-Za-z ]/g, "")
+    .replace(/[^A-Za-z0-9 ]/g, "")
     .trim()
     .toUpperCase()
     .split(/\s+/)
     .filter(Boolean);
-  const surname = letters.at(-1) ?? "SPECTRA";
-  const given = letters.slice(0, -1).join("<");
-  return `P<SPX${surname}<<${given}`.padEnd(44, "<").slice(0, 44);
 }
 
-/** A guilloche: the fine looping lines security printing uses, in the spectrum's colours. */
-function Guilloche() {
-  const paths = useMemo(() => {
+/** The two machine-readable lines, from the person's name and school. Decoration: the meter below carries the meaning. */
+function machineLines(name: string, school: string | null | undefined, notes: number) {
+  const parts = letters(name);
+  const surname = parts.at(-1) ?? "SPECTRA";
+  const given = parts.slice(0, -1).join("<");
+  const first = `P<SPX${surname}<<${given}`.padEnd(44, "<").slice(0, 44);
+  const place = letters(school ?? "").join("").slice(0, 9).padEnd(9, "<");
+  const second = `${place}<${String(notes).padStart(3, "0")}SPX<<${new Date().getFullYear()}`.padEnd(44, "<").slice(0, 44);
+  return [first, second];
+}
+
+/** Fine looping lines, as security printing uses, as a mask: seen only as foil, around the pointer. */
+function useGuilloche() {
+  return useMemo(() => {
     const rings: string[] = [];
-    for (let ring = 0; ring < 5; ring += 1) {
+    for (let ring = 0; ring < 6; ring += 1) {
       const points: string[] = [];
-      const base = 64 + ring * 15;
+      const base = 54 + ring * 14;
       for (let step = 0; step <= 360; step += 2) {
         const angle = (step * Math.PI) / 180;
         const radius = base + Math.sin(angle * (9 + ring)) * (8 + ring * 1.5) + Math.cos(angle * 4) * 4;
@@ -61,13 +67,54 @@ function Guilloche() {
       }
       rings.push(`M${points.join("L")}Z`);
     }
-    return rings;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice">${rings
+      .map((path) => `<path d="${path}" fill="none" stroke="#fff" stroke-width="0.9"/>`)
+      .join("")}</svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
   }, []);
+}
+
+/** A foil rosette: three rings of petals around a printed name, turning a little as the pointer moves. */
+function Seal() {
+  const rings = useMemo(
+    () =>
+      [
+        { radius: 30, depth: 4, petals: 18 },
+        { radius: 23, depth: 3, petals: 12 },
+        { radius: 15, depth: 2.5, petals: 8 },
+      ].map(({ radius, depth, petals }) => {
+        const points: string[] = [];
+        for (let step = 0; step <= 360; step += 3) {
+          const angle = (step * Math.PI) / 180;
+          const r = radius + Math.sin(angle * petals) * depth;
+          points.push(`${(50 + Math.cos(angle) * r).toFixed(2)},${(50 + Math.sin(angle) * r).toFixed(2)}`);
+        }
+        return `M${points.join("L")}Z`;
+      }),
+    [],
+  );
   return (
-    <svg aria-hidden className="passport-guilloche" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice">
-      {paths.map((path, index) => (
-        <path key={index} d={path} style={{ stroke: `var(--passport-thread-${index % 3})` }} />
-      ))}
+    <svg aria-hidden className="passport-seal" viewBox="0 0 100 100">
+      <defs>
+        <linearGradient id="passport-seal-foil" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" style={{ stopColor: "var(--hue-violet)" }} />
+          <stop offset="0.35" style={{ stopColor: "var(--hue-blue)" }} />
+          <stop offset="0.65" style={{ stopColor: "var(--hue-green)" }} />
+          <stop offset="1" style={{ stopColor: "var(--hue-orange)" }} />
+        </linearGradient>
+        <path id="passport-seal-ring" d="M50,50 m-41,0 a41,41 0 1,1 82,0 a41,41 0 1,1 -82,0" />
+      </defs>
+      <circle cx="50" cy="50" r="47" className="passport-seal-edge" />
+      <g className="passport-seal-rosette">
+        {rings.map((path, index) => (
+          <path key={index} d={path} />
+        ))}
+      </g>
+      <text className="passport-seal-words">
+        <textPath href="#passport-seal-ring" startOffset="0">
+          Spectra passport, kept by you. Spectra passport, kept by you.
+        </textPath>
+      </text>
     </svg>
   );
 }
@@ -82,24 +129,88 @@ function Field({ label, value }: { label: string; value: string | null | undefin
   );
 }
 
-const SHAPE_LABEL = { always: "Read before every message", place: "Read in its places", ask: "Read when it comes up" } as const;
+const GROUPS: ReadonlyArray<{ load: MemoryLoad; label: string }> = [
+  { load: "always", label: "Read before every message" },
+  { load: "place", label: "Read in its workspaces" },
+  { load: "ask", label: "Read when it comes up" },
+];
 
-function Stamp({ topic, places, index, onOpen }: { topic: MemoryTopicEntry; places: SpectraProfile["places"]; index: number; onOpen: (slug: string) => void }) {
+const fold = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+
+/**
+ * Notes that match a search: by their words at once, and by meaning a moment
+ * later (convex/semantic.ts rankTexts). `null` while nothing is asked.
+ */
+function useNoteSearch(query: string, topics: MemoryTopicEntry[]) {
+  const convex = useConvex();
+  const wanted = query.trim();
+  const [meant, setMeant] = useState<{ query: string; slugs: ReadonlySet<string> } | null>(null);
+  const words = useMemo(() => {
+    if (!wanted) return null;
+    const needles = fold(wanted).split(/\s+/).filter(Boolean);
+    return new Set(
+      topics.filter((topic) => needles.every((needle) => fold(`${topic.title} ${topic.summary} ${topic.origin ?? ""}`).includes(needle))).map((topic) => topic.slug),
+    );
+  }, [topics, wanted]);
+  useEffect(() => {
+    if (wanted.length < 3 || !convex || !topics.length) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      convex
+        .action(api.semantic.rankTexts, { query: wanted, texts: topics.map((topic) => `${topic.title}: ${topic.summary}`) })
+        .then(({ scores }) => {
+          if (live) setMeant({ query: wanted, slugs: meaningfulTexts(topics.map((topic) => topic.slug), scores) });
+        })
+        .catch(() => {
+          if (live) setMeant({ query: wanted, slugs: new Set() });
+        });
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [convex, topics, wanted]);
+  if (!words) return null;
+  const byMeaning = meant?.query === wanted ? meant.slugs : null;
+  return { words, byMeaning, waiting: wanted.length >= 3 && !byMeaning };
+}
+
+function NoteRow({
+  topic,
+  places,
+  meaning,
+  onOpen,
+  onForget,
+}: {
+  topic: MemoryTopicEntry;
+  places: SpectraProfile["places"];
+  meaning: boolean;
+  onOpen: (slug: string) => void;
+  onForget: (topic: MemoryTopicEntry) => void;
+}) {
   const load = topicLoad(topic);
   const ink = topic.source === "passport" ? "passport" : topic.source === "you" ? "you" : "spectra";
-  const where = load === "place" ? places.filter((place) => topic.placeIds?.includes(place.id)).map((place) => place.title)[0] : undefined;
-  const from = ink === "passport" ? topic.origin || "another AI" : ink === "you" ? "You" : "Spectra";
+  const where = load === "place" ? places.find((place) => topic.placeIds?.includes(place.id))?.title : undefined;
+  const from = ink === "passport" ? `From ${topic.origin || "another AI"}` : ink === "you" ? "Yours" : null;
+  const meta = [where, from].filter(Boolean).join(", ");
   return (
-    <button
-      type="button"
-      className={cn("passport-stamp", `passport-stamp--${load}`, `passport-stamp--${ink}`)}
-      style={{ rotate: `${tilt(topic.slug)}deg`, animationDelay: `${Math.min(index, 14) * 45}ms` }}
-      onClick={() => onOpen(topic.slug)}
-      aria-label={`${topic.title}. ${SHAPE_LABEL[load]}. Written by ${from}. Open the note.`}
-    >
-      <span className="passport-stamp-title">{topic.title}</span>
-      <span className="passport-stamp-from">{where ? `${from}, ${where}` : from}</span>
-    </button>
+    <li className="passport-note" data-load={load} data-ink={ink}>
+      <button type="button" className="passport-note-open" onClick={() => onOpen(topic.slug)}>
+        <span aria-hidden className="passport-bullet" />
+        <span className="passport-note-text">
+          <span className="passport-note-title">{topic.title}</span>
+          <span className="passport-note-summary">{topic.summary}</span>
+          {meta || meaning ? <span className="passport-note-meta">{meaning ? (meta ? `${meta}, close in meaning` : "Close in meaning") : meta}</span> : null}
+        </span>
+      </button>
+      <button type="button" className="passport-note-forget" aria-label={`Forget ${topic.title}`} title="Forget" onClick={() => onForget(topic)}>
+        <Icon name="close" size={14} />
+      </button>
+    </li>
   );
 }
 
@@ -108,48 +219,114 @@ export function PassportSpread({
   head,
   onOpenTopic,
   onAddNote,
+  onForget,
+  onAvatar,
 }: {
   profile: SpectraProfile | null;
   head: MemoryHead | null;
   onOpenTopic: (slug: string) => void;
   onAddNote: () => void;
+  onForget: (topic: MemoryTopicEntry) => void;
+  onAvatar: (url?: string) => void;
 }) {
   const me = profile?.me;
   const name = me?.name || "You";
-  const classes = (profile?.places ?? []).filter((place) => place.isClass).map((place) => place.title);
+  const places = profile?.places ?? [];
+  const classes = places.filter((place) => place.isClass).map((place) => place.title);
   const weight = head ? alwaysLoadedChars(head) : 0;
   const share = Math.min(1, weight / MEMORY_ALWAYS_GUIDE_CHARS);
   const heavy = weight > MEMORY_ALWAYS_GUIDE_CHARS;
-  const topics = head?.topics ?? [];
+  const topics = useMemo(() => head?.topics ?? [], [head]);
   const firstLine = head?.about.split("\n").find((line) => line.trim())?.trim();
+  const guilloche = useGuilloche();
+  const lines = machineLines(name, me?.school, topics.length);
+  const counts = {
+    always: topics.filter((topic) => topicLoad(topic) === "always").length,
+    passport: topics.filter((topic) => topic.source === "passport").length,
+  };
+
+  const [query, setQuery] = useState("");
+  const search = useNoteSearch(query, topics);
+  const shown = search
+    ? [
+        ...topics.filter((topic) => search.words.has(topic.slug)),
+        ...topics.filter((topic) => !search.words.has(topic.slug) && search.byMeaning?.has(topic.slug)),
+      ]
+    : topics;
+  const groups = GROUPS.map((group) => ({ ...group, topics: shown.filter((topic) => topicLoad(topic) === group.load) })).filter((group) => group.topics.length);
+
+  // The foil lines and the seal follow the pointer; written straight to the element, so moving draws nothing in React.
+  const book = useRef<HTMLElement>(null);
+  const light = (event: PointerEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    book.current?.style.setProperty("--light-x", ((event.clientX - box.left) / box.width).toFixed(3));
+    book.current?.style.setProperty("--light-y", ((event.clientY - box.top) / box.height).toFixed(3));
+  };
+
   return (
-    <section className="passport" aria-label="Your passport">
-      <div className="passport-page passport-page--identity">
-        <Guilloche />
+    <section ref={book} className="passport" aria-label="Your passport">
+      <div className="passport-page passport-page--identity" onPointerMove={light}>
+        <span aria-hidden className="passport-foil" style={{ ["--guilloche" as string]: guilloche }} />
         <div className="passport-identity">
-          <div className="passport-photo" aria-hidden>
-            {me?.avatarUrl ? (
-              // External Clerk avatar URLs; next/image would need a broad remotePatterns allowlist.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={me.avatarUrl} alt="" />
-            ) : (
-              <span>{name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span>
-            )}
-          </div>
-          <div className="min-w-0">
+          <ProfilePhoto name={name} avatarUrl={me?.avatarUrl} onChanged={onAvatar} />
+          <div className="passport-identity-text">
             <p className="passport-issuer">Spectra passport</p>
             <h2 className="passport-name">{name}</h2>
             {firstLine ? <p className="passport-about">{firstLine}</p> : null}
           </div>
+          <Seal />
         </div>
         <dl className="passport-fields">
           <Field label="School" value={me?.school} />
           <Field label="Role" value={me?.role ? ROLE[me.role] ?? me.role : null} />
           <Field label="Language" value={languageName(me?.locale)} />
-          <Field label="Classes" value={classes.length ? classes.join(", ") : null} />
         </dl>
+        {classes.length ? (
+          <div className="passport-visas">
+            <span className="passport-visas-label">Classes</span>
+            <ul>
+              {classes.map((title, index) => (
+                <li key={title} className="passport-visa" style={{ ["--visa" as string]: `var(--passport-visa-${index % 4})` }}>
+                  {title}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        <div className="passport-tally">
+          <dl>
+            <div>
+              <dt>Notes</dt>
+              <dd>{topics.length}</dd>
+            </div>
+            <div>
+              <dt>Every message</dt>
+              <dd>{counts.always}</dd>
+            </div>
+            <div>
+              <dt>From another AI</dt>
+              <dd>{counts.passport}</dd>
+            </div>
+          </dl>
+          <span aria-hidden className="passport-ghost">
+            {me?.avatarUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element -- the same picture as the photo, already cached
+              <img src={me.avatarUrl} alt="" />
+            ) : (
+              name
+                .split(/\s+/)
+                .map((part) => part[0])
+                .join("")
+                .slice(0, 2)
+                .toUpperCase()
+            )}
+          </span>
+        </div>
         <div className="passport-mrz">
-          <span aria-hidden className="passport-mrz-line">{machineLine(name)}</span>
+          <span aria-hidden className="passport-mrz-lines">
+            <span>{lines[0]}</span>
+            <span>{lines[1]}</span>
+          </span>
           <div className="passport-meter">
             <span className="passport-meter-label">
               Read before every message: {weight.toLocaleString()} of {MEMORY_ALWAYS_GUIDE_CHARS.toLocaleString()} characters
@@ -168,25 +345,74 @@ export function PassportSpread({
           </div>
         </div>
       </div>
-      <div className="passport-page passport-page--stamps">
-        <div className="passport-stamps-head">
+
+      <div className="passport-page passport-page--notes">
+        <div className="passport-notes-head">
           <h3>Notes</h3>
-          <span>{topics.length ? `${topics.length} ${topics.length === 1 ? "note" : "notes"}` : "No notes yet"}</span>
+          <Button size="sm" variant="ghost" onClick={onAddNote}>
+            <Icon name="add" size={14} />
+            Add a note
+          </Button>
         </div>
-        <div className="passport-stamps">
-          {topics.map((topic, index) => (
-            <Stamp key={topic.slug} topic={topic} places={profile?.places ?? []} index={index} onOpen={onOpenTopic} />
+        {topics.length ? (
+          <label className="passport-search">
+            <Icon name="search" size={15} />
+            <input
+              type="search"
+              value={query}
+              placeholder="Search your notes, by word or meaning"
+              aria-label="Search your notes"
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && query) {
+                  event.preventDefault();
+                  setQuery("");
+                }
+              }}
+            />
+            {query ? (
+              <button type="button" className="passport-search-clear" aria-label="Clear the search" onClick={() => setQuery("")}>
+                <Icon name="close" size={13} />
+              </button>
+            ) : null}
+          </label>
+        ) : null}
+        <p className="sr-only" aria-live="polite">
+          {search ? `${shown.length} ${shown.length === 1 ? "note matches" : "notes match"}` : ""}
+        </p>
+        <div className="passport-notes">
+          {groups.map((group) => (
+            <section key={group.load} className="passport-group" aria-label={group.label}>
+              <h4>
+                {group.label}
+                <span>{group.topics.length}</span>
+              </h4>
+              <ul>
+                {group.topics.map((topic) => (
+                  <NoteRow
+                    key={topic.slug}
+                    topic={topic}
+                    places={places}
+                    meaning={Boolean(search && !search.words.has(topic.slug))}
+                    onOpen={onOpenTopic}
+                    onForget={onForget}
+                  />
+                ))}
+              </ul>
+            </section>
           ))}
-          <button type="button" className="passport-stamp passport-stamp--blank" onClick={onAddNote}>
-            <Icon name="add" size={16} />
-            <span className="passport-stamp-title">Add a note</span>
-          </button>
+          {!topics.length ? (
+            <p className="passport-notes-empty">
+              No notes yet. Spectra writes them as it learns about you, or add one yourself: a goal, how a class works, something to come back to.
+            </p>
+          ) : search && !shown.length ? (
+            <p className="passport-notes-empty">{search.waiting ? "Looking for notes close in meaning" : "No note matches. Try other words."}</p>
+          ) : null}
         </div>
-        <ul className="passport-legend" aria-label="What the stamps mean">
-          <li><span className="passport-key passport-key--always" />Every message</li>
-          <li><span className="passport-key passport-key--place" />In its places</li>
-          <li><span className="passport-key passport-key--ask" />When it comes up</li>
-          <li><span className="passport-key passport-key--ink-passport" />Brought from another AI</li>
+        <ul className="passport-legend" aria-label="Who wrote each note">
+          <li data-ink="spectra">Spectra</li>
+          <li data-ink="you">You</li>
+          <li data-ink="passport">Another AI</li>
         </ul>
       </div>
     </section>

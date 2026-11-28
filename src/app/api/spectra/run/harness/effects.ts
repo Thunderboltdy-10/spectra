@@ -10,6 +10,7 @@ import { executeReferenceInsertion } from "./reference-command";
 import { executeEmbedCommand } from "./embed-command";
 import type { RestoreRequest } from "@/lib/artifact-restore-server";
 import { act, mutate, query } from "./io";
+import { readPlaces } from "./environment";
 
 const DEVICE_WORK_TYPES = new Set(["document", "flashcard_deck", "quiz", "presentation", "sheets", "code", "whiteboard"]);
 import {
@@ -357,6 +358,16 @@ export async function executeApplicationCommand(
     }
     if (action === "create_workspace") {
       const name = String(parsed.name ?? "").trim();
+      // A workspace of that name may already be there (a ManageBac class, one made earlier): use it.
+      const { places } = await readPlaces(actorClerkId).catch(() => ({ places: [] as Array<{ id: string; title: string; isClass?: boolean }> }));
+      const existing = sameWorkspace(places, name);
+      if (existing) {
+        onUiEvent?.({
+          key: "organize_library",
+          payload: { action, targetId: existing.id, destinationId: destinationId ?? null, note: `${existing.title} was already there` },
+        });
+        return { workspaceId: existing.id, name: existing.title, reused: true };
+      }
       const result = await applyMutation("spectraWorkspaces:create", {
         title: name,
         ...(destinationId ? { parentNodeId: destinationId } : {}),
@@ -1423,4 +1434,24 @@ function whiteboardChangedNodePaths(before: unknown, after: unknown): string[] |
   const paths = now.flatMap((node) =>
     typeof node.id === "string" && earlier.get(node.id) !== JSON.stringify(node) ? [`/nodes/${node.id}`] : []);
   return paths.length && paths.length <= 64 ? paths : undefined;
+}
+
+function workspaceKey(title: string) {
+  return title.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** The workspace a new one would repeat: the same name, or a class whose name holds it ("Biology" and "IB Biology HL"). */
+export function sameWorkspace<T extends { id: string; title: string; isClass?: boolean }>(places: T[], name: string): T | undefined {
+  const key = workspaceKey(name);
+  if (!key) return undefined;
+  const exact = places.find((place) => workspaceKey(place.title) === key);
+  if (exact) return exact;
+  if (key.length < 4) return undefined;
+  const padded = (text: string) => ` ${workspaceKey(text)} `;
+  const classes = places.filter((place) => {
+    if (!place.isClass) return false;
+    const title = padded(place.title);
+    return title.includes(` ${key} `) || padded(name).includes(title);
+  });
+  return classes.length === 1 ? classes[0] : undefined;
 }

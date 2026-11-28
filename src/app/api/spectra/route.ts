@@ -988,7 +988,12 @@ async function handlePost(request: NextRequest) {
           load: body.load === "always" || body.load === "place" || body.load === "ask" ? body.load : undefined,
           placeIds: Array.isArray(body.placeIds) ? body.placeIds.filter((id): id is string => typeof id === "string").slice(0, 12) : undefined,
           // What the person writes in the app is theirs; changing only when a note is read keeps who wrote it.
-          source: typeof body.rewrite === "string" || typeof body.add === "string" ? "you" : undefined,
+          // Undoing a forget puts the note back as it was, under whoever wrote it.
+          source:
+            body.restore === true && (body.source === "spectra" || body.source === "you" || body.source === "passport")
+              ? body.source
+              : typeof body.rewrite === "string" || typeof body.add === "string" ? "you" : undefined,
+          origin: body.restore === true ? text("origin") : undefined,
         }),
       );
     }

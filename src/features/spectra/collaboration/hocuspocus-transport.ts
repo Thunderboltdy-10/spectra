@@ -40,11 +40,14 @@ import {
 import { requestSpectra } from "../data/request";
 import { base64ToBytes, deviceProjectionOf, type DeviceSeed } from "./device-work";
 import { enterDeviceRoom } from "../bridge/device-works";
+import { RelaySocket } from "../bridge/device-relay";
 import { accountStorageMatches, accountStorageRevision, assertAccountStorageRevision } from "@/lib/account-storage-scope";
 
 type SessionResponse = {
   /** Kept on a computer: Bridge is the room, and this is what a new work starts from. */
   device?: { storeId: string; seed: DeviceSeed };
+  /** Opened through the hub, on the computer that holds this store. */
+  relay?: { storeId: string };
   token: string;
   documentName: string;
   provider: "self_hosted_yjs";
@@ -1027,7 +1030,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
       });
       this.playCommittedPerformances();
       const websocketProvider = new HocuspocusProviderWebsocket({
-        WebSocketPolyfill: framedWebSocket(WebSocket),
+        WebSocketPolyfill: framedWebSocket(initial.relay ? RelaySocket : WebSocket),
         url: initial.url,
         autoConnect: false,
         delay: COLLAB_RECONNECT.delay,

@@ -71,6 +71,20 @@ const word = officeApp("var(--office-word, #185abd)", "M3.4 7.3l1.65 5.4 1.7-5 1
 const excel = officeApp("var(--office-excel, #107c41)", "M4.5 7.2l4.5 5.6M9 7.2l-4.5 5.6", "M13 6h5M13 10h5M13 14h5M15.4 2.5v15");
 const powerpoint = officeApp("var(--office-powerpoint, #c43e1c)", "M5 12.9V7.2h2.1a1.95 1.95 0 0 1 0 3.9H5", "M14.2 6.1a2.5 2.5 0 0 1 2.5 2.5h-2.5zM14.4 12h1.9M14.4 14.6h1.9");
 const onenote = officeApp("var(--office-onenote, #7719aa)", "M4.6 12.8V7.2l4.4 5.6V7.2", "M15.6 2.5v15M15.6 7h2.6M15.6 12.6h2.6");
+const outlook = officeApp("var(--office-outlook, #0f6cbd)", "M6.75 7.2a2.3 2.8 0 1 0 0.01 0z", "M12.6 6.4l2.9 2.3 2.9-2.3M14.2 12h2.6M14.2 14.6h2.6");
+
+/* Notion and Google, drawn like the Office apps: the app's tile in front of a page. */
+const notion: Glyph = () => (
+  <>
+    <path d={box(6.5, 2, 12, 16, 1.9)} fill="currentColor" fillOpacity={0.08} stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.35} className="sg-peek" />
+    <path d="M14.6 6h1.6M14.6 8.7h1.6M14.6 11.4h1.6M14.6 14.1h1.6" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.25} />
+    <path d={box(1, 4.25, 11.5, 11.5, 2.2)} fill="var(--bg-elevated, #fff)" stroke="currentColor" strokeWidth={1.5} />
+    <path d="M4.3 12.9V7.1l4.9 5.8V7.1" stroke="currentColor" strokeWidth={1.8} fill="none" />
+  </>
+);
+const googleDocs = officeApp("var(--google-docs, #4285f4)", "M3.6 7.4h5.3M3.6 10h5.3M3.6 12.6h3.3", "M14.6 6h1.6M14.6 8.7h1.6M14.6 11.4h1.6M14.6 14.1h1.6");
+const googleSheets = officeApp("var(--google-sheets, #0f9d58)", "M3.5 7.2h5.5v5.6H3.5zM3.5 10h5.5M6.25 7.2v5.6", "M13 6h5M13 10h5M13 14h5M15.4 2.5v15");
+const googleSlides = officeApp("var(--google-slides, #f4b400)", "M3.4 7.4h5.7v5.2H3.4z", "M14.2 6.1h2.5v2.5h-2.5zM14.4 12h1.9M14.4 14.6h1.9");
 
 /* ------------------------------------------------------------ artifact types */
 
@@ -543,6 +557,15 @@ const people: Glyph = () => (
     <circle cx={8} cy={7} r={2.75} />
     <path d="M3 16.5a5 5 0 0 1 10 0" />
     <path d="M12.6 4.5a2.6 2.6 0 0 1 0 5M14.6 11.65a4.6 4.6 0 0 1 2.65 4.35" strokeOpacity={0.6} />
+  </>
+);
+
+/** One person, head and shoulders: you, on your profile. */
+const person: Glyph = () => (
+  <>
+    <circle cx={10} cy={6.75} r={3.25} fill="currentColor" fillOpacity={0.1} />
+    <circle cx={10} cy={6.75} r={3.25} />
+    <path d="M3.75 17a6.25 6.25 0 0 1 12.5 0" />
   </>
 );
 
@@ -1224,6 +1247,7 @@ export const GLYPHS = {
   link,
   bell,
   people,
+  person,
   image,
   star,
   sidebar,
@@ -1307,6 +1331,11 @@ export const GLYPHS = {
   excel,
   powerpoint,
   onenote,
+  outlook,
+  notion,
+  googleDocs,
+  googleSheets,
+  googleSlides,
 } satisfies Record<string, Glyph>;
 
 export type IconName = keyof typeof GLYPHS;
@@ -1318,7 +1347,7 @@ export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   { family: "Status", names: ["saved", "saving", "offline", "syncing", "locked", "readOnly", "versions", "problem", "info", "done", "working", "clock", "shield", "help"] },
   {
     family: "Actions",
-    names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "download", "edit", "eyedropper", "grip"],
+    names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "person", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "download", "edit", "eyedropper", "grip"],
   },
   { family: "Account", names: ["theme", "keyboard", "signOut", "analytics"] },
   {
@@ -1327,5 +1356,6 @@ export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   },
   { family: "Systems and states", names: ["activity", "gauge", "health", "log", "database", "server", "storage", "network", "identity", "billing", "live", "pending", "blocked", "dot"] },
   { family: "School and subjects", names: ["cas", "grade", "notebook", "atom", "calculator", "sprout"] },
-  { family: "Office apps", names: ["word", "excel", "powerpoint", "onenote"] },
+  { family: "Office apps", names: ["word", "excel", "powerpoint", "onenote", "outlook"] },
+  { family: "Notion and Google", names: ["notion", "googleDocs", "googleSheets", "googleSlides"] },
 ];

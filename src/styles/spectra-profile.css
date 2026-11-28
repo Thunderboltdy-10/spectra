@@ -1,86 +1,189 @@
 /*
  * The profile page (src/features/spectra/profile). The passport is the one
- * loud thing on it: an open booklet whose right page is stamped with every
- * note Spectra keeps. Ink says who wrote a note, shape says when it is read.
+ * loud thing on it: an open booklet in its cover, whose security lines catch
+ * the light under the pointer, and whose right page lists every note Spectra
+ * keeps. Ink says who wrote a note, the bullet's shape when it is read.
  * Everything around it stays quiet.
  */
 
 .profile-page {
-  --passport-paper: color-mix(in oklab, var(--card-paper) 94%, var(--hue-violet));
+  --passport-cover: color-mix(in oklab, var(--hue-violet) 34%, #1b1a2b);
+  --passport-paper: color-mix(in oklab, var(--card-paper) 95%, var(--hue-violet));
   --passport-paper-right: color-mix(in oklab, var(--card-paper) 97%, var(--hue-blue));
   --passport-rule: color-mix(in oklab, var(--text-primary) 10%, transparent);
-  --passport-thread-0: color-mix(in oklab, var(--hue-violet) 26%, transparent);
-  --passport-thread-1: color-mix(in oklab, var(--accent-cyan) 22%, transparent);
-  --passport-thread-2: color-mix(in oklab, var(--hue-green) 18%, transparent);
+  --passport-visa-0: var(--hue-violet);
+  --passport-visa-1: var(--hue-blue);
+  --passport-visa-2: var(--hue-green);
+  --passport-visa-3: var(--hue-orange);
   --ink-spectra: color-mix(in oklab, var(--hue-violet) 78%, var(--text-primary));
   --ink-you: var(--text-primary);
   --ink-passport: color-mix(in oklab, var(--hue-blue) 80%, var(--text-primary));
+  container: profile / inline-size;
+}
+
+/*
+ * The header and the sub-page tabs (General, Connections, Analytics) run the
+ * whole width. On General the passport and the notes take one column and the
+ * account sits beside them, so the passport shares the row. Narrow, the
+ * account follows everything else.
+ */
+.profile-tabs {
+  margin-top: 18px;
+}
+
+.profile-sub {
+  margin-top: 26px;
+  min-width: 0;
+}
+
+.profile-analytics {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+.profile-analytics-bar {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.profile-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(272px, 24cqi, 340px);
+  gap: 40px clamp(36px, 4cqi, 64px);
+  align-items: start;
+}
+
+.profile-main {
+  display: grid;
+  gap: 44px;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.profile-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 48px;
+  align-items: start;
+}
+
+@container (min-width: 1080px) {
+  .profile-pair {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 56px;
+  }
+}
+
+.profile-aside {
+  position: sticky;
+  top: 24px;
   display: grid;
   gap: 40px;
-  max-width: 1040px;
+  align-content: start;
+  padding-top: 0;
+}
+
+@container profile (max-width: 720px) {
+  .profile-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .profile-aside {
+    position: static;
+    padding-top: 0;
+  }
 }
 
 /* ---------------------------------------------------------------- booklet */
 
+/* The cover shows round the two pages, as an open passport does. */
 .passport {
+  --light-x: 0.5;
+  --light-y: 0.4;
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-lg);
+  grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr);
+  padding: 7px;
+  border-radius: calc(var(--radius-xl) + 6px);
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in oklab, white 9%, transparent), transparent 60%),
+    var(--passport-cover);
+  box-shadow: var(--shadow-lg), inset 0 0 0 1px color-mix(in oklab, white 8%, transparent);
   isolation: isolate;
-  overflow: hidden;
 }
 
 .passport--loading {
   display: block;
+  padding: 0;
+  background: none;
   box-shadow: none;
 }
 
 .passport-page {
   position: relative;
   min-width: 0;
-  padding: 28px 28px 24px;
-  border: 1px solid var(--card-border);
+  padding: 26px 26px 22px;
+  overflow: hidden;
+}
+
+.passport-page > :not(.passport-foil) {
+  position: relative;
+  z-index: 1;
 }
 
 .passport-page--identity {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
   background: var(--passport-paper);
-  border-right: 0;
-  border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+  border-radius: var(--radius-xl) 3px 3px var(--radius-xl);
 }
 
-.passport-page--stamps {
+.passport-page--notes {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   background: var(--passport-paper-right);
-  border-radius: 0 var(--radius-xl) var(--radius-xl) 0;
+  border-radius: 3px var(--radius-xl) var(--radius-xl) 3px;
 }
 
-/* The fold: a shadow either side of the spine. */
-.passport-page--stamps::before {
+/* The fold: the pages darken towards the spine. */
+.passport-page--identity::after,
+.passport-page--notes::before {
   content: "";
   position: absolute;
-  inset: 0 auto 0 0;
-  width: 28px;
-  background: linear-gradient(90deg, color-mix(in oklab, var(--text-primary) 9%, transparent), transparent);
+  inset: 0 0 0 auto;
+  z-index: 2;
+  width: 26px;
+  background: linear-gradient(270deg, color-mix(in oklab, var(--text-primary) 10%, transparent), transparent);
   pointer-events: none;
 }
 
-.passport-guilloche {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  width: 100%;
-  height: 100%;
+.passport-page--notes::before {
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--text-primary) 8%, transparent), transparent);
 }
 
-.passport-guilloche path {
-  fill: none;
-  stroke-width: 0.7;
+/* Security lines in foil, only while the pointer is over the page and only around it; at rest there are none. */
+.passport-foil {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, var(--hue-violet), var(--hue-blue), var(--accent-cyan), var(--hue-green), var(--hue-yellow), var(--hue-orange), var(--hue-violet));
+  background-size: 320% 320%;
+  background-position: calc(var(--light-x) * 100%) calc(var(--light-y) * 100%);
+  mask-image: var(--guilloche), radial-gradient(circle at calc(var(--light-x) * 100%) calc(var(--light-y) * 100%), #000, transparent 32%);
+  mask-size: cover, 100% 100%;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-composite: intersect;
+  opacity: 0;
+  transition: opacity 320ms var(--ease-standard);
+  pointer-events: none;
+}
+
+.passport-page--identity:hover .passport-foil {
+  opacity: 0.7;
 }
 
 .passport-identity {
@@ -89,19 +192,73 @@
   align-items: center;
 }
 
+.passport-identity-text {
+  flex: 1;
+  min-width: 0;
+}
+
 .passport-photo {
   display: grid;
   flex: none;
   place-items: center;
-  width: 84px;
-  height: 104px;
+  width: 88px;
+  height: 110px;
   overflow: hidden;
   border: 1px solid var(--passport-rule);
   border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--bg-tertiary) 80%, transparent);
+  box-shadow: var(--shadow-sm);
   font-family: var(--font-display);
   font-size: 30px;
   color: var(--text-secondary);
+}
+
+.passport-photo--button {
+  position: relative;
+  cursor: pointer;
+  transition: border-color 140ms ease;
+}
+
+.passport-photo--button:hover,
+.passport-photo--button[data-state="open"] {
+  border-color: color-mix(in oklab, var(--text-primary) 28%, transparent);
+}
+
+.passport-photo--button:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
+  outline-offset: 2px;
+}
+
+.passport-photo--button[aria-busy="true"] {
+  opacity: 0.6;
+}
+
+.passport-photo-edit {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--card-paper);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-secondary);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.passport-photo--button:hover .passport-photo-edit,
+.passport-photo--button:focus-visible .passport-photo-edit,
+.passport-photo--button[data-state="open"] .passport-photo-edit {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .passport-photo-edit {
+    opacity: 1;
+  }
 }
 
 .passport-photo img {
@@ -119,10 +276,10 @@
 .passport-name {
   margin-top: 2px;
   font-family: var(--font-display);
-  font-size: clamp(28px, 2.6vw, 38px);
+  font-size: clamp(28px, 4.2cqi, 40px);
   font-weight: 400;
-  line-height: 1.08;
-  letter-spacing: -0.012em;
+  line-height: 1.05;
+  letter-spacing: -0.014em;
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
@@ -139,13 +296,52 @@
   overflow: hidden;
 }
 
+/* The foil seal: it turns a little with the light. */
+.passport-seal {
+  flex: none;
+  align-self: flex-start;
+  width: 74px;
+  height: 74px;
+  margin: -6px -6px 0 0;
+  overflow: visible;
+}
+
+.passport-seal-edge {
+  fill: color-mix(in oklab, var(--passport-paper) 70%, transparent);
+  stroke: url(#passport-seal-foil);
+  stroke-width: 0.8;
+}
+
+.passport-seal-rosette {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  transform: rotate(calc(var(--light-x) * 70deg - 35deg));
+  transition: transform 700ms var(--ease-standard);
+}
+
+.passport-seal-rosette path {
+  fill: none;
+  stroke: url(#passport-seal-foil);
+  stroke-width: 0.9;
+}
+
+.passport-seal-words {
+  font-family: var(--font-display);
+  font-size: 6.6px; /* spectra-token-allow: miniature foil seal */
+  font-style: italic;
+  letter-spacing: 0.06em;
+  fill: var(--text-tertiary);
+}
+
 .passport-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
   gap: 12px 20px;
 }
 
-.passport-field dt {
+.passport-field dt,
+.passport-visas-label,
+.passport-tally dt {
   font-size: var(--text-micro);
   color: var(--text-tertiary);
 }
@@ -157,8 +353,70 @@
   overflow-wrap: anywhere;
 }
 
-.passport-field:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
+/* Classes, as the visas in a passport: each in its own ink. */
+.passport-visas {
+  display: grid;
+  gap: 6px;
+}
+
+.passport-visas ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.passport-visa {
+  padding: 3px 10px 3px 9px;
+  border: 1px solid color-mix(in oklab, var(--visa) 50%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--visa) 9%, transparent);
+  color: color-mix(in oklab, var(--visa) 62%, var(--text-primary));
+  font-size: var(--text-caption);
+  line-height: 18px;
+}
+
+/* The count of what Spectra keeps, and the faint second photo real passports carry. */
+.passport-tally {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.passport-tally dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+}
+
+.passport-tally dd {
+  margin-top: 2px;
+  font-family: var(--font-display);
+  font-size: 30px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.passport-ghost {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 50px;
+  margin-left: auto;
+  overflow: hidden;
+  border-radius: 6px;
+  opacity: 0.22;
+  filter: grayscale(1) contrast(1.2);
+  font-family: var(--font-display);
+  font-size: var(--text-title);
+  color: var(--text-primary);
+}
+
+.passport-ghost img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* The machine-readable strip: decoration, and the meter that means something. */
@@ -167,17 +425,21 @@
   gap: 10px;
   margin-top: auto;
   padding-top: 14px;
-  border-top: 1px dashed var(--passport-rule);
+  border-top: 1px solid var(--passport-rule);
 }
 
-.passport-mrz-line {
+.passport-mrz-lines {
+  display: grid;
   font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.14em;
-  color: color-mix(in oklab, var(--text-primary) 38%, transparent);
-  white-space: nowrap;
+  font-size: var(--text-micro);
+  line-height: 1.5;
+  letter-spacing: 0.13em;
+  color: color-mix(in oklab, var(--text-primary) 36%, transparent);
+}
+
+.passport-mrz-lines > span {
   overflow: hidden;
-  text-overflow: clip;
+  white-space: nowrap;
 }
 
 .passport-meter {
@@ -204,7 +466,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: inherit;
-  background: var(--ink-spectra);
+  background: linear-gradient(90deg, var(--hue-violet), var(--hue-blue));
   transition: width 400ms ease;
 }
 
@@ -217,159 +479,293 @@
   color: color-mix(in oklab, var(--warning) 70%, var(--text-primary));
 }
 
-/* ----------------------------------------------------------------- stamps */
+/* ------------------------------------------------------------------ notes */
 
-.passport-stamps-head {
+.passport-notes-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-right: -8px;
 }
 
-.passport-stamps-head h3 {
+.passport-notes-head h3 {
   font-family: var(--font-display);
   font-size: 24px;
   font-weight: 400;
+  line-height: 1.1;
   color: var(--text-primary);
 }
 
-.passport-stamps-head span {
-  font-size: var(--text-micro);
+.passport-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 6px 0 11px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--text-primary) 5%, transparent);
+  color: var(--text-tertiary);
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.passport-search:focus-within {
+  border-color: var(--border-default);
+  background: var(--bg-elevated);
+}
+
+.passport-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  outline: none;
+}
+
+.passport-search input::placeholder {
   color: var(--text-tertiary);
 }
 
-.passport-stamps {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 14px 12px;
+.passport-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.passport-search-clear {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+}
+
+.passport-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* The list fills the page beside the identity and scrolls inside it. */
+.passport-notes {
+  flex: 1 1 0;
   min-height: 180px;
-  max-height: 360px;
+  margin-inline: -8px;
   overflow-y: auto;
-  padding: 6px 4px 10px;
+  overscroll-behavior: contain;
 }
 
-.passport-stamp {
-  --ink: var(--ink-spectra);
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  max-width: 172px;
-  min-height: 62px;
-  padding: 9px 14px;
-  border: 1.5px solid var(--ink);
-  color: var(--ink);
-  background: color-mix(in oklab, var(--ink) 5%, transparent);
-  text-align: center;
-  cursor: pointer;
-  opacity: 0.9;
-  animation: passport-stamp-land 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
-  transition: opacity 160ms ease, transform 160ms ease, background-color 160ms ease;
+.passport-group + .passport-group {
+  margin-top: 10px;
 }
 
-.passport-stamp:hover {
-  opacity: 1;
-  transform: scale(1.04);
-  background: color-mix(in oklab, var(--ink) 10%, transparent);
-}
-
-.passport-stamp:focus-visible {
-  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
-  outline-offset: 3px;
-}
-
-.passport-stamp--you { --ink: var(--ink-you); }
-.passport-stamp--passport { --ink: var(--ink-passport); }
-
-/* Every message: a round seal with a second ring. */
-.passport-stamp--always {
-  min-width: 108px;
-  min-height: 108px;
-  max-width: 132px;
-  border-radius: 50%;
-  outline: 1px solid var(--ink);
-  outline-offset: -6px;
-  padding: 16px;
-}
-
-/* In its places: a rectangular entry stamp with a heavier frame. */
-.passport-stamp--place {
-  border-width: 2px;
-  border-radius: 3px;
-}
-
-/* When it comes up: a light, dashed mark. */
-.passport-stamp--ask {
-  border-style: dashed;
-  border-radius: 12px;
-}
-
-.passport-stamp--blank {
-  --ink: var(--text-tertiary);
-  flex-direction: row;
+.passport-group h4 {
+  display: flex;
   gap: 6px;
-  border-style: dashed;
-  border-radius: 12px;
-  background: transparent;
-  rotate: 0deg;
-}
-
-.passport-stamp-title {
-  font-family: var(--font-display);
-  font-size: 15px;
-  line-height: 1.15;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.passport-stamp-from {
+  padding: 4px 8px;
   font-size: var(--text-micro);
-  line-height: 1.2;
-  opacity: 0.8;
+  font-weight: 500;
+  color: var(--text-tertiary);
 }
 
-@keyframes passport-stamp-land {
-  from {
-    opacity: 0;
-    transform: scale(1.22);
+.passport-group h4 span {
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.profile-page [data-ink="spectra"] { --ink: var(--ink-spectra); }
+.profile-page [data-ink="you"] { --ink: var(--ink-you); }
+.profile-page [data-ink="passport"] { --ink: var(--ink-passport); }
+
+.passport-note {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-md);
+  transition: background-color 120ms ease;
+}
+
+.passport-note:hover,
+.passport-note:focus-within {
+  background: var(--bg-hover);
+}
+
+.passport-note-open {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 4px 6px 8px;
+  border-radius: inherit;
+  text-align: left;
+}
+
+.passport-note-open:focus-visible,
+.passport-note-forget:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
+  outline-offset: -2px;
+}
+
+/* The bullet: a dot read every message, a diamond in its workspaces, a ring when it comes up. */
+.passport-bullet {
+  justify-self: center;
+  align-self: start;
+  margin-top: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+
+[data-load="place"] > * > .passport-bullet {
+  border-radius: 1px;
+  rotate: 45deg;
+}
+
+[data-load="ask"] > * > .passport-bullet {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+.passport-note-text {
+  display: grid;
+  min-width: 0;
+}
+
+.passport-note-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-ui);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.passport-note-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}
+
+.passport-note-meta {
+  margin-top: 1px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-micro);
+  color: var(--ink);
+  opacity: 0.85;
+}
+
+.passport-note-forget {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: 3px;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.passport-note:hover .passport-note-forget,
+.passport-note:focus-within .passport-note-forget {
+  opacity: 1;
+}
+
+.passport-note-forget:hover {
+  background: color-mix(in oklab, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+@media (hover: none) {
+  .passport-note-forget {
+    opacity: 1;
   }
-  to {
-    opacity: 0.9;
-    transform: scale(1);
-  }
+}
+
+.passport-notes-empty {
+  padding: 8px;
+  max-width: 46ch;
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--text-tertiary);
 }
 
 .passport-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 16px;
-  margin-top: auto;
+  gap: 4px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--passport-rule);
   font-size: var(--text-micro);
   color: var(--text-tertiary);
 }
 
-.passport-legend li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.passport-key {
+.passport-legend li::before {
+  content: "";
   display: inline-block;
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid var(--ink-spectra);
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--ink);
 }
 
-.passport-key--always { border-radius: 50%; }
-.passport-key--place { border-radius: 2px; border-width: 2px; }
-.passport-key--ask { border-style: dashed; border-radius: 4px; }
-.passport-key--ink-passport { border-color: var(--ink-passport); background: color-mix(in oklab, var(--ink-passport) 18%, transparent); border-radius: 4px; }
+/* One page above the other when the column is narrow. */
+@container (max-width: 760px) {
+  .passport {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .passport-page {
+    padding: 22px 18px 18px;
+  }
+
+  .passport-page--identity {
+    border-radius: var(--radius-xl) var(--radius-xl) 3px 3px;
+  }
+
+  .passport-page--notes {
+    border-radius: 3px 3px var(--radius-xl) var(--radius-xl);
+  }
+
+  .passport-page--identity::after {
+    inset: auto 0 0 0;
+    width: auto;
+    height: 20px;
+    background: linear-gradient(0deg, color-mix(in oklab, var(--text-primary) 9%, transparent), transparent);
+  }
+
+  .passport-page--notes::before {
+    inset: 0 0 auto 0;
+    width: auto;
+    height: 20px;
+    background: linear-gradient(180deg, color-mix(in oklab, var(--text-primary) 7%, transparent), transparent);
+  }
+
+  .passport-notes {
+    flex: none;
+    max-height: 420px;
+  }
+
+  .passport-photo {
+    width: 68px;
+    height: 84px;
+  }
+
+  .passport-seal {
+    width: 56px;
+    height: 56px;
+  }
+}
 
 /* --------------------------------------------------------------- sections */
 
@@ -378,6 +774,7 @@
   gap: 16px;
 }
 
+.profile-section-title,
 .profile-section-head h2 {
   font-family: var(--font-display);
   font-size: 24px;
@@ -447,6 +844,23 @@
   font-size: var(--text-caption);
   line-height: 1.5;
   color: var(--text-secondary);
+}
+
+.passport-inline-link {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--text-primary) 35%, transparent);
+  text-underline-offset: 3px;
+}
+
+.passport-inline-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.passport-inline-link:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .passport-prompt {
@@ -593,22 +1007,18 @@
   background: var(--bg-secondary);
 }
 
-.profile-note--passport .profile-note-title::after {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-left: 8px;
-  border-radius: 50%;
-  background: var(--ink-passport);
-  vertical-align: middle;
-}
-
 .profile-note-head {
-  display: block;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
   width: 100%;
   text-align: left;
   border-radius: var(--radius-md);
+}
+
+.profile-note-head > .profile-note-line {
+  grid-column: 2;
 }
 
 .profile-note-head:focus-visible {
@@ -648,7 +1058,7 @@
 .profile-account {
   display: grid;
   gap: 8px;
-  max-width: 560px;
+  margin-inline: -12px;
 }
 
 .profile-account-theme {
@@ -708,54 +1118,14 @@
   color: var(--text-tertiary);
 }
 
-/* ----------------------------------------------------------------- narrow */
-
-@media (max-width: 760px) {
-  .passport {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .passport-page {
-    padding: 22px 18px 18px;
-  }
-
-  .passport-page--identity {
-    border-right: 1px solid var(--card-border);
-    border-bottom: 0;
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  }
-
-  .passport-page--stamps {
-    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-  }
-
-  .passport-page--stamps::before {
-    inset: 0 0 auto 0;
-    width: auto;
-    height: 22px;
-    background: linear-gradient(180deg, color-mix(in oklab, var(--text-primary) 8%, transparent), transparent);
-  }
-
-  .passport-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .passport-photo {
-    width: 68px;
-    height: 84px;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .passport-stamp {
-    animation: none;
-  }
-
-  .passport-stamp:hover {
-    transform: none;
-  }
-
+  .passport-foil,
+  .passport-seal-rosette,
   .passport-meter-bar > span {
     transition: none;
+  }
+
+  .passport-seal-rosette {
+    transform: none;
   }
 }

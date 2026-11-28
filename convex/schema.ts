@@ -439,7 +439,8 @@ export default defineSchema({
     calls: v.number(),
   })
     .index("by_device_day", ["deviceId", "day"])
-    .index("by_day", ["day"]),
+    .index("by_day", ["day"])
+    .index("by_account", ["accountId"]),
 
   /** What the daily cost canary found: who used ten times the median or more. */
   costCanaryReports: defineTable({
@@ -2338,6 +2339,8 @@ export default defineSchema({
         }),
       ),
     ),
+    /** Linked to a Notion page or a Google file: its edits flag those links (cloudBindings). */
+    cloudBound: v.optional(v.boolean()),
     liveStateVectorHash: v.optional(v.string()),
     lastSynchronizedAt: v.optional(v.number()),
     textIndex: v.optional(v.string()),
@@ -3132,6 +3135,89 @@ export default defineSchema({
 
   // A replica's projection base, kept off the replica row so replica reads stay small
   // (see replicaProjectionBase.ts).
+  // A student's account with a cloud provider (docs/connectors). The token
+  // is encrypted by the app server; this row holds only the envelope.
+  cloudConnections: defineTable({
+    accountId: v.id("accounts"),
+    provider: v.union(v.literal("notion"), v.literal("google")),
+    /** Notion workspace id, Google account id: one row per account and remote identity. */
+    externalId: v.string(),
+    label: v.string(),
+    iconUrl: v.optional(v.string()),
+    /** Notion's bot for this connection: its own edits come back as webhooks and are dropped. */
+    botId: v.optional(v.string()),
+    token: v.object({
+      ciphertext: v.string(),
+      nonce: v.string(),
+      authTag: v.string(),
+      keyVersion: v.number(),
+    }),
+    state: v.union(v.literal("active"), v.literal("revoked")),
+    errorCode: v.optional(v.string()),
+    // Google: one push channel per connection, renewed only while it is used.
+    channelId: v.optional(v.string()),
+    channelResourceId: v.optional(v.string()),
+    channelExpiresAt: v.optional(v.number()),
+    changesPageToken: v.optional(v.string()),
+    /** A ping arrived: the next scan lists what changed. */
+    changesDueAt: v.optional(v.number()),
+    lastUsedAt: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_account_provider_external", ["accountId", "provider", "externalId"])
+    .index("by_channel", ["channelId"])
+    .index("by_provider_channel_expiry", ["provider", "channelExpiresAt"]),
+
+  // One row per link between a work and a page or file in a cloud provider.
+  // Each is its own pair with Spectra (its own base, state and budget), so a
+  // work linked to Word, Notion and Google is three independent pairs.
+  cloudBindings: defineTable({
+    workId: v.id("spectraArtifacts"),
+    accountId: v.id("accounts"),
+    connectionId: v.id("cloudConnections"),
+    provider: v.union(v.literal("notion"), v.literal("google")),
+    kind: v.union(v.literal("notion_page"), v.literal("google_doc"), v.literal("google_sheet"), v.literal("google_slides")),
+    /** Notion page id (no dashes, lower case), Drive file id. */
+    externalId: v.string(),
+    externalUrl: v.optional(v.string()),
+    externalTitle: v.optional(v.string()),
+    /** Notion `last_edited_time`, Drive `version`, as last read. */
+    remoteVersion: v.optional(v.string()),
+    /** The remote version Spectra's own last write produced: a ping for it is our echo. */
+    pushedVersion: v.optional(v.string()),
+    /** What both sides last agreed on, as regions (file storage, replaced on every sync). */
+    baseStorageId: v.optional(v.id("_storage")),
+    baseHash: v.optional(v.string()),
+    /** The remote changed / Spectra changed. */
+    pull: v.boolean(),
+    push: v.boolean(),
+    state: v.union(v.literal("waiting"), v.literal("sending"), v.literal("parked"), v.literal("settled")),
+    generation: v.number(),
+    sentGeneration: v.optional(v.number()),
+    sentAt: v.optional(v.number()),
+    changedAt: v.number(),
+    dueAt: v.number(),
+    attempts: v.number(),
+    lastError: v.optional(v.string()),
+    hourAt: v.optional(v.number()),
+    hourSends: v.optional(v.number()),
+    dayAt: v.optional(v.number()),
+    daySends: v.optional(v.number()),
+    syncedAt: v.optional(v.number()),
+    /** What the last sync wants the student to know (a block both sides changed). */
+    note: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_work", ["workId"])
+    .index("by_account", ["accountId"])
+    .index("by_connection", ["connectionId"])
+    .index("by_connection_external", ["connectionId", "externalId"])
+    .index("by_provider_external", ["provider", "externalId"])
+    .index("by_state_due", ["state", "dueAt"]),
+
   // One row per Word, Excel, PowerPoint or OneNote work whose copy on a
   // computer is behind Spectra (or ahead of it). Overwritten, never appended:
   // the server brings the two sides together when nobody's editor is open to

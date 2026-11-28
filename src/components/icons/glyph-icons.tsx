@@ -227,6 +227,11 @@ export const WordApp = glyph("word", "WordApp");
 export const ExcelApp = glyph("excel", "ExcelApp");
 export const PowerPointApp = glyph("powerpoint", "PowerPointApp");
 export const OneNoteApp = glyph("onenote", "OneNoteApp");
+export const OutlookApp = glyph("outlook", "OutlookApp");
+export const NotionApp = glyph("notion", "NotionApp");
+export const GoogleDocsApp = glyph("googleDocs", "GoogleDocsApp");
+export const GoogleSheetsApp = glyph("googleSheets", "GoogleSheetsApp");
+export const GoogleSlidesApp = glyph("googleSlides", "GoogleSlidesApp");
 
 /** Any icon component: our glyphs here, a workbar symbol in editor workbars. */
 export type GlyphIcon = LucideIcon;

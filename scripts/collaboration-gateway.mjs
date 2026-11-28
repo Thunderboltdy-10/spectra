@@ -1749,6 +1749,10 @@ await server.listen();
 const agentHub = installAgentHub(server.httpServer, {
   serverKey: process.env.SPECTRA_COLLAB_TOKEN_SECRET,
   bridgeKey: process.env.SPECTRA_COLLAB_BRIDGE_KEY,
+  // Spectra's own pages, for work on one of the person's computers that the page can't reach itself.
+  browserOrigins: [process.env.SPECTRA_APP_ORIGIN, process.env.SPECTRA_APP_URL, ...(process.env.SPECTRA_HUB_BROWSER_ORIGINS ?? "").split(",")]
+    .filter((origin) => typeof origin === "string" && /^https?:\/\//.test(origin.trim()))
+    .map((origin) => new URL(origin.trim()).origin),
 });
 const runRelay = installRunRelay(server.httpServer, { key: process.env.SPECTRA_COLLAB_TOKEN_SECRET });
 process.stdout.write(

@@ -245,6 +245,19 @@ export function validateRequiredEnv(env) {
   return problems;
 }
 
+/**
+ * Keys the source env sets that an instance made earlier lacks, so a key added
+ * to .env.local later (an embedding model, a new bridge key) reaches every
+ * instance. What the instance already sets, even to empty, stays its own.
+ */
+export function envMissingFrom(instanceEnv, sourceEnv) {
+  return Object.fromEntries(
+    Object.entries(sourceEnv).filter(
+      ([key, value]) => !(key in instanceEnv) && String(value ?? "").trim(),
+    ),
+  );
+}
+
 export function convexEnvFrom(appEnv) {
   return Object.fromEntries(
     CONVEX_ENV_KEYS.flatMap((key) => {

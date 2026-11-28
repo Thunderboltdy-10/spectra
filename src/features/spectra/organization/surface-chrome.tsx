@@ -2,7 +2,7 @@
 
 import { SearchField } from "@/components/ui/search-field";
 import { useRef, type ReactNode } from "react";
-import { Loader2, FolderPlus, Laptop, Plus, SlidersHorizontal, X, ArrowDownUp, Columns3, Upload, MoreHorizontal, CheckSquare, CalendarCheck2, EyeOff } from "@/components/icons/glyph-icons";
+import { Loader2, FolderPlus, Laptop, Plus, SlidersHorizontal, X, ArrowDownUp, Columns3, Upload, Link2, MoreHorizontal, CheckSquare, CalendarCheck2, EyeOff } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -298,6 +298,7 @@ export function SurfaceNewMenu({
   onImport,
   onSyncFolder,
   onSyncFiles,
+  onBringIn,
   label = "New",
   align = "end",
 }: {
@@ -312,6 +313,8 @@ export function SurfaceNewMenu({
   /** Syncing a folder from this computer through Bridge, and what the row says. */
   onSyncFolder?: { label: string; run: () => void };
   onSyncFiles?: { label: string; run: () => void };
+  /** A Notion page or a Google file, brought in as a linked work. */
+  onBringIn?: () => void;
   label?: string;
   align?: "start" | "end";
 }) {
@@ -401,6 +404,12 @@ export function SurfaceNewMenu({
             Import a file
           </DropdownMenuItem>
         ) : null}
+        {onBringIn ? (
+          <DropdownMenuItem onSelect={onBringIn}>
+            <Link2 className="size-3.5 text-[var(--text-tertiary)]" />
+            Bring in from Notion or Google
+          </DropdownMenuItem>
+        ) : null}
         {onSyncFolder ? (
           <DropdownMenuItem onSelect={onSyncFolder.run}>
             <Laptop className="size-3.5 text-[var(--text-tertiary)]" />
@@ -413,10 +422,10 @@ export function SurfaceNewMenu({
             {onSyncFiles.label}
           </DropdownMenuItem>
         ) : null}
-        {onNewFolder || onNewWorkspace || onImport || onSyncFolder || onSyncFiles ? (
+        {onNewFolder || onNewWorkspace || onImport || onBringIn || onSyncFolder || onSyncFiles ? (
           <DropdownMenuSeparator />
         ) : null}
-        {onNewFolder || onNewWorkspace || onImport || onSyncFolder || onSyncFiles ? (
+        {onNewFolder || onNewWorkspace || onImport || onBringIn || onSyncFolder || onSyncFiles ? (
           <DropdownMenuLabel>Create here</DropdownMenuLabel>
         ) : null}
         {blueprintChoices.map((choice) => (

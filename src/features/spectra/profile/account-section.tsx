@@ -77,7 +77,6 @@ export function AccountSection() {
           <Item icon="search" label="Search and commands" detail={shortcut} onSelect={() => spectraBus.emit("shell.openCommandBar", {})} />
           <Item icon="keyboard" label="Keyboard shortcuts" onSelect={() => window.dispatchEvent(new Event(OPEN_SHORTCUTS_EVENT))} />
           <Item icon="help" label="Take the tour" onSelect={() => spectraBus.emit("tour.start", {})} />
-          <Item icon="analytics" label="Analytics" onSelect={() => router.push("/analytics")} />
           {identity?.membership?.role === "school_admin" ? <Item icon="school" label="School admin" onSelect={() => router.push("/admin")} /> : null}
           {identity?.account.platformOperator ? <Item icon="locked" label="Superadmin" onSelect={() => router.push("/superadmin")} /> : null}
           <Item icon="people" label="Manage account" detail="Name, email, password" onSelect={() => openUserProfile()} />

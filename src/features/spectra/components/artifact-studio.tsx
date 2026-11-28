@@ -33,6 +33,7 @@ import { AwayCopyBanner, AwayCopyProvider, useAwayCopy } from "../bridge/away-co
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { useAuthedArgs } from "../data/use-authed-args";
+import { useCloudLinks } from "../connectors/cloud-link-menu";
 import { describeFailure } from "@/components/ui/truthful-state";
 import { uniqueToken } from "@/lib/unique-token";
 import type { Editor as TiptapEditor, JSONContent } from "@tiptap/core";
@@ -2535,6 +2536,8 @@ function ArtifactStudioEditor({
   const livePermissionLost =
     isCollaborativeArtifact && live.state === "permission_lost";
   const historyIsMine = artifact.ownership !== "shared";
+  // Notion and Google links: the owner's, in the More menu.
+  const cloudLinks = useCloudLinks(artifact, historyIsMine && !compact);
   const makeCopy = async () => {
     const creation = beginCreation({ type: artifact.blueprintKey });
     try {
@@ -6032,6 +6035,7 @@ function ArtifactStudioEditor({
                 <WorkbarMenuAction onSelect={() => togglePane("references")}>
                   <Link2 className="h-4 w-4" /> Embeds and links
                 </WorkbarMenuAction>
+                {cloudLinks.items}
                 <WorkbarMenuAction onSelect={() => void makeCopy()}>
                   <Copy className="h-4 w-4" /> Make a copy
                 </WorkbarMenuAction>
@@ -6059,6 +6063,7 @@ function ArtifactStudioEditor({
       {/* Notes float over the work, so one arriving never moves it. */}
       <div ref={setNoteSlot} className="studio-notes" />
       {notices}
+      {cloudLinks.dialogs}
       <ArtifactDraftRecovery
         artifactId={artifact._id}
         controller={live}

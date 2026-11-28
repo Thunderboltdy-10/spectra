@@ -533,6 +533,27 @@ const ACCOUNT_TABLES: TableStep[] = [
     return NONE;
   }),
   drain((ctx, id, n) => ctx.db.query("semanticRelatedCache").withIndex("by_account_item", (q) => q.eq("accountId", id)).take(n)),
+  // Steps added later go last, so an erasure already under way keeps its place.
+  // Cloud connectors: links first (each holds a base blob), then the
+  // connections, whose tokens the app revokes at the provider afterwards.
+  drain(
+    (ctx, id, n) => ctx.db.query("cloudBindings").withIndex("by_account", (q) => q.eq("accountId", id)).take(n),
+    undefined,
+    async (ctx, row) => {
+      if (!row.baseStorageId) return 0;
+      await ctx.storage.delete(row.baseStorageId).catch(() => undefined);
+      return 1;
+    },
+  ),
+  drain((ctx, id, n) => ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", id)).take(n), async (ctx, row) => {
+    await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: {
+      kind: "revoke", provider: row.provider, accountId: row.accountId, token: row.token,
+      channelId: row.channelId, channelResourceId: row.channelResourceId,
+    } });
+    return NONE;
+  }),
+  drain((ctx, id, n) => ctx.db.query("nativeOutbox").withIndex("by_account_state", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("bridgeDailyCalls").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
 ];
 
 async function accountRowsPage(ctx: MutationCtx, job: Job, account: Doc<"accounts">): Promise<Advance> {

@@ -10,10 +10,10 @@ import { withWorkerConvexToken } from "@/lib/convex-worker-context";
  * scheduled runs and the morning brief.
  */
 
-export function verifyScheduledCallback(request: Request, rawBody: string) {
+export function verifyScheduledCallback(request: Request, rawBody: string, purpose = "spectra-event-callback:v1") {
   const base = process.env.SPECTRA_COLLAB_BRIDGE_KEY?.trim();
   if (!base || base.length < 32) return false;
-  const key = createHmac("sha256", base).update("spectra-event-callback:v1").digest("base64url");
+  const key = createHmac("sha256", base).update(purpose).digest("base64url");
   const timestampText = request.headers.get("x-spectra-scheduler-timestamp") ?? "";
   const signature = request.headers.get("x-spectra-scheduler-signature") ?? "";
   const timestamp = Number(timestampText);

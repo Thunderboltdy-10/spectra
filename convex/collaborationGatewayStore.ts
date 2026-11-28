@@ -891,10 +891,13 @@ export const appendRoomUpdateArgs = {
     projectionHotStub: v.optional(v.any()),
 };
 
-/** Function-only capability supplied by the signed ManageBac domain wrapper.
- * Public append arguments cannot select an import actor or bypass personal ACLs. */
+/** Function-only capability supplied by a signed provider wrapper (ManageBac,
+ * cloud connectors). Public append arguments cannot select an import actor or
+ * bypass personal ACLs. */
 export type ProviderAppendContext = {
   source: "import";
+  /** ManageBac writes planner tasks; a cloud connector writes the work types it links. */
+  kind?: "managebac" | "cloud_connector";
   operationId: string;
   authorize: (input: {
     actor: NonNullable<Awaited<ReturnType<typeof getActorForAccountId>>>;
@@ -903,6 +906,7 @@ export type ProviderAppendContext = {
   }) => Promise<void>;
   validateProjection: (projection: GatewayProjection) => Promise<void>;
 };
+const CLOUD_CONNECTOR_TYPES = ["document", "sheets", "presentation"];
 export type AppendRoomUpdateOptions = {
   provider?: ProviderAppendContext;
   /** The atomic AI wrapper commits history after admitting its native intent. */
@@ -936,7 +940,8 @@ export async function appendRoomUpdate(
     )
       throw new Error("COLLABORATION_GATEWAY_FORBIDDEN");
     if (providerContext) {
-      if (artifact.blueprintKey !== "planner_task" || args.partitionKey !== "root" ||
+      const providerTypes = providerContext.kind === "cloud_connector" ? CLOUD_CONNECTOR_TYPES : ["planner_task"];
+      if (!providerTypes.includes(artifact.blueprintKey) || args.partitionKey !== "root" ||
         providerContext.source !== "import" || providerContext.operationId !== args.idempotencyKey ||
         !providerContext.operationId || providerContext.operationId.length > 180)
         throw new Error("COLLABORATION_PROVIDER_CONTEXT_INVALID");

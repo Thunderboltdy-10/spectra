@@ -38,6 +38,16 @@ function connect(url, ticket, headers) {
 }
 
 const nextFrame = (socket) => once(socket, "message").then(([data]) => String(data));
+/** The next pipe a Bridge is asked to open, past the hub's own store question. */
+const nextOpen = (control, provider) => new Promise((resolve) => {
+  const listen = (data) => {
+    const frame = JSON.parse(String(data));
+    if (frame.provider !== provider) return;
+    control.off("message", listen);
+    resolve(frame);
+  };
+  control.on("message", listen);
+});
 const closed = (socket) => once(socket, "close").then(([code]) => code);
 const refused = (socket) =>
   new Promise((resolve) => socket.on("unexpected-response", (_request, response) => resolve(response.statusCode)));
@@ -63,10 +73,10 @@ describe("agent hub", () => {
     const control = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "acct", exp: soon() }, bridgeKey));
     await once(control, "open");
     const server = connect(`${url}/server?provider=codex`, await signAgentHubTicket({ sub: "acct", exp: soon() }, serverKey));
-    const asked = nextFrame(control);
+    const asked = nextOpen(control, "codex");
     await once(server, "open");
     server.send("early");
-    const { open, provider } = JSON.parse(await asked);
+    const { open, provider } = await asked;
     expect(provider).toBe("codex");
     const pipe = connect(`${url}/pipe?sid=${open}`);
     const first = nextFrame(pipe);
@@ -103,6 +113,67 @@ describe("agent hub", () => {
     expect(await refused(connect(`${url}/bridge`, ticket))).toBe(401);
     expect(await refused(connect(`${url}/pipe?sid=nope`))).toBe(404);
     expect(await refused(connect(`${url}/server?provider=gemini`, ticket))).toBe(400);
+  });
+
+  it("routes a browser to the computer holding its store, and lets it only open and see works", async () => {
+    const appOrigin = "https://app.spectra.test";
+    const { url, installed } = await hub({ browserOrigins: [appOrigin] });
+    const answerProbe = async (control, storeId) => {
+      const { open } = await nextOpen(control, "store");
+      const pipe = connect(`${url}/pipe?sid=${open}`);
+      const asked = JSON.parse(await nextFrame(pipe));
+      expect(asked).toMatchObject({ method: "summary" });
+      pipe.send(JSON.stringify({ id: asked.id, result: { storeId } }));
+      await closed(pipe);
+    };
+    const laptop = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "acct", exp: soon() }, bridgeKey));
+    const probedLaptop = answerProbe(laptop, "store-laptop");
+    await once(laptop, "open");
+    await probedLaptop;
+    const desktop = connect(`${url}/bridge`, await signAgentHubTicket({ sub: "acct", exp: soon() }, bridgeKey));
+    const probedDesktop = answerProbe(desktop, "store-desktop");
+    await once(desktop, "open");
+    await probedDesktop;
+    expect(installed.storeConnected("acct", "store-laptop")).toBe(true);
+
+    const ticket = await signAgentHubTicket({ sub: "acct", exp: soon(), use: "browser" }, serverKey);
+    const askedLaptop = nextOpen(laptop, "store");
+    const browser = connect(`${url}/browser?provider=store&store=store-laptop`, ticket, { Origin: appOrigin });
+    await once(browser, "open");
+    const { open } = await askedLaptop;
+    const pipe = connect(`${url}/pipe?sid=${open}`);
+    await once(pipe, "open");
+    const seen = [];
+    pipe.on("message", (data) => seen.push(JSON.parse(String(data)).method));
+    const refusedReply = nextFrame(browser);
+    browser.send(JSON.stringify({ id: 1, method: "remove", params: { artifactId: "a" } }));
+    expect(JSON.parse(await refusedReply)).toMatchObject({ id: 1, error: expect.any(String) });
+    const reached = nextFrame(pipe);
+    browser.send(JSON.stringify({ id: 2, method: "get", params: { artifactId: "a" } }));
+    await reached;
+    expect(seen).toEqual(["get"]);
+
+    const room = connect(`${url}/browser?provider=rooms&store=store-desktop`, ticket, { Origin: appOrigin });
+    const askedDesktop = nextOpen(desktop, "rooms");
+    await once(room, "open");
+    expect((await askedDesktop).provider).toBe("rooms");
+
+    const away = connect(`${url}/browser?provider=store&store=store-elsewhere`, ticket, { Origin: appOrigin });
+    expect(await closed(away)).toBe(NO_BRIDGE_CLOSE);
+  });
+
+  it("keeps browser and server tickets apart, and browsers to Spectra's own pages", async () => {
+    const appOrigin = "https://app.spectra.test";
+    const { url } = await hub({ browserOrigins: [appOrigin] });
+    const serverTicket = await signAgentHubTicket({ sub: "acct", exp: soon() }, serverKey);
+    const browserTicket = await signAgentHubTicket({ sub: "acct", exp: soon(), use: "browser" }, serverKey);
+    const path = `${url}/browser?provider=rooms&store=store-1`;
+    expect(await refused(connect(path, browserTicket, { Origin: "https://elsewhere.example" }))).toBe(403);
+    expect(await refused(connect(path, browserTicket))).toBe(403);
+    expect(await refused(connect(path, serverTicket, { Origin: appOrigin }))).toBe(401);
+    expect(await refused(connect(`${url}/browser?provider=codex&store=store-1`, browserTicket, { Origin: appOrigin }))).toBe(400);
+    expect(await refused(connect(`${url}/browser?provider=rooms`, browserTicket, { Origin: appOrigin }))).toBe(400);
+    expect(await refused(connect(`${url}/server?provider=store`, browserTicket))).toBe(401);
   });
 
   it("leaves every other upgrade to the rooms", async () => {

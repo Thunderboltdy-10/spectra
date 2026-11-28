@@ -90,7 +90,21 @@ function PlacePicker({ places, value, onChange }: { places: SpectraProfile["plac
   );
 }
 
-function TopicNote({ topic, places, open, onToggle, change }: { topic: MemoryTopicEntry; places: SpectraProfile["places"]; open: boolean; onToggle: () => void; change: Change }) {
+function TopicNote({
+  topic,
+  places,
+  open,
+  onToggle,
+  change,
+  onForget,
+}: {
+  topic: MemoryTopicEntry;
+  places: SpectraProfile["places"];
+  open: boolean;
+  onToggle: () => void;
+  change: Change;
+  onForget: (topic: MemoryTopicEntry) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [content, setContent] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -119,8 +133,15 @@ function TopicNote({ topic, places, open, onToggle, change }: { topic: MemoryTop
     void change({ file: "topic", slug: topic.slug, load: next });
   };
   return (
-    <div ref={ref} id={`note-${topic.slug}`} className={cn("profile-note", open && "profile-note--open", topic.source === "passport" && "profile-note--passport")}>
+    <div
+      ref={ref}
+      id={`note-${topic.slug}`}
+      className={cn("profile-note", open && "profile-note--open")}
+      data-load={load}
+      data-ink={topic.source === "passport" ? "passport" : topic.source === "you" ? "you" : "spectra"}
+    >
       <button type="button" className="profile-note-head" aria-expanded={open} onClick={onToggle}>
+        <span aria-hidden className="passport-bullet" />
         <span className="profile-note-title">{topic.title}</span>
         <span className="profile-note-line">{topic.summary}</span>
       </button>
@@ -148,7 +169,7 @@ function TopicNote({ topic, places, open, onToggle, change }: { topic: MemoryTop
               <div className="flex min-h-9 items-center justify-between gap-3">
                 <Counter length={draft.length} cap={MEMORY_CAPS.topic} />
                 <span className="flex gap-1">
-                  <Button size="sm" variant="destructive" onClick={() => void change({ file: "topic", slug: topic.slug, remove: true })}>
+                  <Button size="sm" variant="destructive" onClick={() => onForget(topic)}>
                     Forget
                   </Button>
                   {draft.trim() !== content.trim() ? (
@@ -228,6 +249,7 @@ export function MemoryNotes({
   onOpen,
   adding,
   onAdding,
+  onForget,
 }: {
   head: MemoryHead;
   places: SpectraProfile["places"];
@@ -236,6 +258,7 @@ export function MemoryNotes({
   onOpen: (slug: string | null) => void;
   adding: boolean;
   onAdding: (adding: boolean) => void;
+  onForget: (topic: MemoryTopicEntry) => void;
 }) {
   if (!head.enabled)
     return <p className="profile-note-line">Memory is turned off in Settings, so Spectra isn’t keeping notes about you.</p>;
@@ -243,7 +266,7 @@ export function MemoryNotes({
     <div className="profile-notes">
       <NoteFile
         label="About you"
-        description="Who you are and what you’re working on. Spectra reads this before every message."
+        description="Read before every message."
         placeholder="Spectra adds to this as it learns about you."
         value={head.about}
         cap={MEMORY_CAPS.about}
@@ -251,7 +274,7 @@ export function MemoryNotes({
       />
       <NoteFile
         label="How Spectra works with you"
-        description="Each line says where it applies, so a preference for one class stays with that class. Read before every message."
+        description="Read before every message. Start a line with where it applies, like “Biology:”."
         placeholder="Everywhere: short answers first. Word documents: keep my headings."
         value={head.preferences}
         cap={MEMORY_CAPS.preferences}
@@ -266,6 +289,7 @@ export function MemoryNotes({
           open={openSlug === topic.slug}
           onToggle={() => onOpen(openSlug === topic.slug ? null : topic.slug)}
           change={change}
+          onForget={onForget}
         />
       ))}
       {!adding ? (

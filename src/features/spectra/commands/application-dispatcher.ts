@@ -124,7 +124,7 @@ const routeForMap = {
   "app.page.settings": "/settings",
   "app.page.agents": "/agents",
   "app.page.school": "/school",
-  "app.page.analytics": "/analytics",
+  "app.page.analytics": "/profile?tab=analytics",
   "app.page.profile": "/profile",
   "app.chat.new": HOME_PATH,
   "app.devices.open": DEVICES_HREF,

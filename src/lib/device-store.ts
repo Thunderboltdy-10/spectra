@@ -20,15 +20,23 @@ function hubTicket(accountId: string) {
   return agentHubTicket(accountId, secret, TICKET_MS);
 }
 
-/** How the AI's live connection reaches a room on the person's computer. */
-export async function deviceRoomEndpoint(accountId: string) {
+/** The hub's address for one provider, on the computer holding `store` when it is named. */
+const hubAddress = (hub: string, provider: "rooms" | "store", store?: string | null) =>
+  `${hub}/_spectra/agent-hub/server?provider=${provider}${store ? `&store=${encodeURIComponent(store)}` : ""}`;
+
+/**
+ * How a server connection reaches a room on the person's computer: the one
+ * holding `store` when it is named (someone with a laptop and a desktop),
+ * otherwise the one that connected last.
+ */
+export async function deviceRoomEndpoint(accountId: string, store?: string | null) {
   const hub = hubUrl();
   if (!hub) {
     const relay = await localBridgeRelay(accountId);
     return { url: `${LOCAL_BRIDGE}/v1/rooms?${relay.query}`, token: relay.token, protocols: undefined };
   }
   return {
-    url: `${hub}/_spectra/agent-hub/server?provider=rooms`,
+    url: hubAddress(hub, "rooms", store),
     token: "hub",
     protocols: ["spectra-agent", await hubTicket(accountId)],
   };
@@ -39,13 +47,14 @@ export async function deviceStoreCall<T = unknown>(
   method: string,
   params: Record<string, unknown> = {},
   timeoutMs = CALL_TIMEOUT_MS,
+  store?: string | null,
 ): Promise<T> {
   const hub = hubUrl();
   const started = Date.now();
   const relay = hub ? null : await localBridgeRelay(accountId, Math.min(timeoutMs, 2_500));
   const ticket = hub ? await hubTicket(accountId) : null;
   const socket = hub
-    ? new WebSocket(`${hub}/_spectra/agent-hub/server?provider=store`, ["spectra-agent", ticket!])
+    ? new WebSocket(hubAddress(hub, "store", store), ["spectra-agent", ticket!])
     : new WebSocket(`${LOCAL_BRIDGE}/v1/store?${relay!.query}`, ["spectra-agent", relay!.token]);
   return new Promise<T>((resolve, reject) => {
     const finish = (settle: () => void) => {

@@ -34,6 +34,9 @@ const isPublicRoute = createRouteMatcher([
   // The native outbox is HMAC-signed by Convex and only ever acts as the
   // work's owner; it has no unsigned entry.
   "/api/spectra/native/outbox",
+  // Cloud connector jobs are HMAC-signed by Convex and reach Notion and
+  // Google only through the signed connector gateway; no unsigned entry.
+  "/api/spectra/connectors/sync",
   "/api/contact(.*)",
   "/api/health(.*)",
   "/api/webhooks(.*)",

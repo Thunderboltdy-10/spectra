@@ -62,7 +62,7 @@ function bring(kind: PassportKind, app: PassportApp, message: string, file: { na
   });
 }
 
-function PromptWay({ kind, app, onSent }: { kind: "everything" | "project"; app: PassportApp; onSent: () => void }) {
+function PromptWay({ kind, app, onSent, onProject }: { kind: "everything" | "project"; app: PassportApp; onSent: () => void; onProject: () => void }) {
   const prompt = kind === "everything" ? EVERYTHING_PROMPT : PROJECT_PROMPT;
   const [copied, setCopied] = useState(false);
   const [showPrompt, setShowPrompt] = useState(false);
@@ -146,6 +146,20 @@ function PromptWay({ kind, app, onSent }: { kind: "everything" | "project"; app:
           {pasted ? <span className="text-micro tabular-nums text-[var(--text-tertiary)]">{pasted.length.toLocaleString()} characters</span> : null}
         </div>
       </li>
+      {kind === "everything" ? (
+        <li>
+          <div className="passport-step-text">
+            <strong>Then bring your projects</strong>
+            <span>
+              This prompt only sees what {app} remembers about you. For each project you have in {app}, use{" "}
+              <button type="button" className="passport-inline-link" onClick={onProject}>
+                One project
+              </button>{" "}
+              and paste the prompt inside that project.
+            </span>
+          </div>
+        </li>
+      ) : null}
     </ol>
   );
 }
@@ -299,7 +313,7 @@ export function PassportImport() {
     <section className="profile-section" aria-labelledby="passport-import-title">
       <div className="profile-section-head">
         <h2 id="passport-import-title">Bring what another AI knows</h2>
-        <p>From ChatGPT, Claude or Gemini. Memory reads it in the background and keeps only what still matters; brought notes count for less than what you tell Spectra.</p>
+        <p>From ChatGPT, Claude or Gemini. Memory keeps only what still matters.</p>
       </div>
       <div className="passport-import">
         <div className="flex flex-wrap items-center gap-2">
@@ -317,7 +331,7 @@ export function PassportImport() {
         ) : way === "export" ? (
           <ExportWay app={app} onSent={() => setSent(true)} />
         ) : (
-          <PromptWay key={way} kind={way} app={app} onSent={() => setSent(true)} />
+          <PromptWay key={way} kind={way} app={app} onSent={() => setSent(true)} onProject={() => setWay("project")} />
         )}
       </div>
     </section>

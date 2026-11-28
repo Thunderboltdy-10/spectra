@@ -782,8 +782,29 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     title: "Connect an account",
     description: "Connect or disconnect an outside service.",
     ui: ["app.providers.connect"],
-    server: ["managebac:configure", "managebac:disconnect", "managebac:reopenBlocked", "managebac:confirmSchoolSetup"],
+    server: [
+      "managebac:configure", "managebac:disconnect", "managebac:reopenBlocked", "managebac:confirmSchoolSetup",
+      "cloudConnections:save", "cloudConnections:disconnect",
+    ],
     reach: user("Connecting a service goes through its own sign-in, which only the user completes."),
+  },
+  {
+    id: "connections.cloud_link",
+    area: "connections",
+    title: "Link an artifact to Notion or Google",
+    description: "Import a Notion page or a Google Docs, Sheets or Slides file into Spectra, send an artifact to one of those services, or remove a link.",
+    keywords: ["notion", "google docs", "google sheets", "google slides", "import from notion", "export to google", "unlink"],
+    server: ["cloudConnections:link", "cloudConnections:unlink"],
+    reach: user("The page or file is picked in Notion's or Google's own picker, which only the user opens."),
+  },
+  {
+    id: "connections.cloud_sync_now",
+    area: "connections",
+    title: "Sync with Notion or Google now",
+    description: "Sync a linked artifact with its Notion page or Google file immediately.",
+    keywords: ["sync notion", "sync google", "not updating", "resync"],
+    server: ["cloudConnections:syncNow"],
+    reach: user("It is in the work's Connections menu; the AI's own edits reach linked pages by themselves."),
   },
 
   // Sharing
@@ -1114,6 +1135,8 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
 const DEVICE_WORK_PLUMBING = "Moving and backing up work on this computer is the owner's own choice on the Devices page; the AI writes to device work through its normal artifact tools.";
 
 export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
+  "cloudConnections:opened": "Opening a linked work checks its Notion page or Google file once; it changes nothing by itself.",
+  "cloudGateway:*": "The app server's signed door for connector syncs; nothing a person or the AI calls.",
   "activity:beat": "An open page saying it is in use, for the platform's counts of who uses Spectra.",
   "semantic:rankTexts":
     "Ranks Settings rows by meaning for the Settings search field; reads no tables. The AI changes settings through its own commands.",

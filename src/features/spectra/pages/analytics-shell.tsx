@@ -4,8 +4,7 @@ import { AnalyticsSkeleton } from "@/components/ui/page-skeletons";
 import { workClick } from "@/features/spectra/components/side-open";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
-import { PageBody, PageHeader } from "@/components/ui/page-header";
+import { AdaptiveBar, type BarCommand, type CollapseStep } from "@/components/ui/adaptive-bar";
 import { Segmented } from "@/components/ui/segmented";
 import {
   AdminSectionHeader,
@@ -176,20 +175,21 @@ export function AnalyticsShell() {
   ];
 
   return (
-    <main className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
-      <PageBody>
-        <PageHeader title="Analytics" commands={commands} plan={BAR_PLAN} barLabel="Analytics commands" />
-        <div className="admin-page mt-6">
-          {error && !payload ? (
-            <ErrorPanel message={error} retry={() => void refresh()} />
-          ) : payload ? (
-            <AnalyticsBody payload={payload} days={days} />
-          ) : (
-            <AnalyticsSkeleton />
-          )}
-        </div>
-      </PageBody>
-    </main>
+    // A sub-page of the profile: the profile's header stays, the range sits over the numbers it sets.
+    <section className="profile-analytics" aria-label="Analytics">
+      <div className="profile-analytics-bar">
+        <AdaptiveBar commands={commands} plan={BAR_PLAN} label="Analytics commands" className="min-w-12" />
+      </div>
+      <div className="admin-page">
+        {error && !payload ? (
+          <ErrorPanel message={error} retry={() => void refresh()} />
+        ) : payload ? (
+          <AnalyticsBody payload={payload} days={days} />
+        ) : (
+          <AnalyticsSkeleton />
+        )}
+      </div>
+    </section>
   );
 }
 

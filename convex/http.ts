@@ -1,0 +1,90 @@
+import { httpRouter } from "convex/server";
+import { httpAction } from "./_generated/server";
+import { internal } from "./_generated/api";
+
+/*
+ * Webhooks from cloud providers (docs/connectors/README.md). Each one is
+ * checked and flips at most one flag; nothing about a page is fetched here.
+ * Every answer is quick and 200 once the request is genuine, so a provider
+ * never retries something we already took in.
+ */
+
+const http = httpRouter();
+const encoder = new TextEncoder();
+
+function hex(bytes: ArrayBuffer) {
+  return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function sameText(left: string, right: string) {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  return difference === 0;
+}
+
+async function notionSignature(secret: string, body: string) {
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return `sha256=${hex(await crypto.subtle.sign("HMAC", key, encoder.encode(body)))}`;
+}
+
+const NOTION_PAGE_EVENTS = new Set([
+  "page.content_updated", "page.properties_updated", "page.created", "page.deleted", "page.undeleted",
+]);
+
+http.route({
+  path: "/connectors/notion",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const body = await request.text();
+    if (body.length > 200_000) return new Response("Too large", { status: 413 });
+    let event: Record<string, unknown>;
+    try {
+      event = JSON.parse(body) as Record<string, unknown>;
+    } catch {
+      return new Response("Bad request", { status: 400 });
+    }
+    // The one-time handshake when the subscription is made: the token is shown
+    // once so the operator can paste it into Notion and into this deployment.
+    if (typeof event.verification_token === "string" && !event.type) {
+      console.log(`[connectors] Notion verification token: ${event.verification_token}`);
+      return new Response(null, { status: 200 });
+    }
+    const secret = process.env.NOTION_WEBHOOK_VERIFICATION_TOKEN?.trim();
+    if (!secret) return new Response("Not configured", { status: 503 });
+    const signature = request.headers.get("x-notion-signature") ?? "";
+    if (!sameText(signature, await notionSignature(secret, body))) return new Response("Forbidden", { status: 401 });
+
+    const type = typeof event.type === "string" ? event.type : "";
+    const entity = event.entity as { id?: unknown; type?: unknown } | undefined;
+    if (!NOTION_PAGE_EVENTS.has(type) || entity?.type !== "page" || typeof entity.id !== "string")
+      return new Response(null, { status: 200 });
+    const authors = (Array.isArray(event.authors) ? event.authors : [])
+      .slice(0, 20)
+      .map((author) => author as { id?: unknown; type?: unknown })
+      .filter((author) => typeof author.id === "string" && typeof author.type === "string")
+      .map((author) => ({ id: author.id as string, type: author.type as string }));
+    await ctx.runMutation(internal.cloudSync.notionEvent, {
+      type,
+      pageId: entity.id,
+      workspaceId: typeof event.workspace_id === "string" ? event.workspace_id : "",
+      authors,
+    });
+    return new Response(null, { status: 200 });
+  }),
+});
+
+http.route({
+  path: "/connectors/google",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const channelId = request.headers.get("x-goog-channel-id") ?? "";
+    const token = request.headers.get("x-goog-channel-token") ?? "";
+    const state = request.headers.get("x-goog-resource-state") ?? "";
+    if (!channelId || !token || channelId.length > 200 || token.length > 200) return new Response(null, { status: 200 });
+    await ctx.runMutation(internal.cloudSync.googlePing, { channelId, token, state });
+    return new Response(null, { status: 200 });
+  }),
+});
+
+export default http;

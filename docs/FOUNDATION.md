@@ -215,6 +215,27 @@ answer to "what does Spectra remember".
 
 ## 3. Notion, two ways
 
+### As built (November 2026)
+
+Built as `docs/connectors/README.md` describes, wider than planned and simpler in one place:
+
+- **Four lenses, one binding table:** Notion pages, Google Docs, Google Sheets and Google Slides, each a two-way link of
+  one work (documents can hold Word, Notion and Google Docs at once; sheets Excel and Google Sheets; presentations
+  PowerPoint and Google Slides). Star topology: each link merges against Spectra only.
+- **Links per work, not Notion places.** A page is brought in from the Library's New menu or a work is linked from its
+  More menu; there is no "Notion" place with granted roots yet. Phase 1 and 2 are done for pages; toggle and column
+  nodes, comments and databases (phases 3 and 4) are not.
+- **Works stay where they are kept.** A linked work on a computer (the default) is synced through its room there, over
+  the hub; linking never moves it online.
+- **Later optimisations, noted while building:**
+  - Images that live in Spectra's own storage are not sent to Google Slides yet: Slides needs a public URL, so this
+    wants a short-lived signed asset URL operation. Until then they stay Spectra-only (extension).
+  - Google Sheets writes have no revision fence (the Sheets API offers none); a concurrent edit between read and write
+    is caught by the next pull, not refused. A cell-range checksum read just before writing would narrow the window.
+  - Only the first tab of a Google Doc with tabs is synced; the rest are preserved untouched.
+  - A Bridge presence signal could wake links that wait for a computer the moment it connects, instead of the
+    15-minute probe.
+
 ### What it is for
 
 Students who live in Notion keep notes, planners and drafts there. Spectra should make a Notion page a Spectra document
@@ -568,7 +589,8 @@ essay the night before it's due. Three things close that:
 1. **Device with backup is the default for work Spectra makes.** A lost laptop never loses schoolwork, and a backup can
    always be opened read-only from anywhere. In R2, 2 GB of backups for each of 300 students costs about nine dollars a
    month.
-2. **The relay for browsers.** The narrow version of the deferred "Bridge cloud relay": same account only, opening and
+2. **The relay for browsers** (built: `scripts/agent-hub.mjs` browser role, `bridge/device-relay.ts`; no Bridge change,
+   so every installed Bridge serves it). The narrow version of the deferred "Bridge cloud relay": same account only, opening and
    saving works. The browser opens a WebSocket to the hub with an account ticket; the hub asks that account's Bridge
    for a pipe, as it already does for the server. It works in Safari, under a policy that blocks local network access,
    and from another computer while the laptop is on at home. Bytes cross the gateway (Fly egress), never Convex. Loopback

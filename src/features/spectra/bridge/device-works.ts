@@ -11,6 +11,7 @@ import { deviceBaseline, wordsOf, type DeviceSeed } from "../collaboration/devic
 import { requestSpectra } from "../data/request";
 import { spectraBus } from "../events";
 import { accountStorageRevision, assertAccountStorageRevision } from "@/lib/account-storage-scope";
+import { forgetRelay, relayRoomAddress, relayStoreCall } from "./device-relay";
 
 /*
  * Talking to the work kept on this computer. Bridge answers from its own file,
@@ -46,7 +47,8 @@ function deviceState() {
   if (stateRevision !== revision) {
     stateRevision = revision;
     state = UNKNOWN;
-    seeded.clear(); knownOnDevice.clear();
+    seeded.clear(); knownOnDevice.clear(); relayed.clear();
+    forgetRelay();
   }
   return state;
 }
@@ -385,6 +387,23 @@ export async function moveWorkToDevice(
   spectraBus.emit("artifact.storageMoved", { artifactId: work._id });
 }
 
+/**
+ * A work the server made online (one brought in from Notion or Google) moves
+ * here when this computer is where the person keeps their work. It stays
+ * online when they chose that, or when Spectra for desktop isn't answering.
+ */
+export async function keepWhereUsual(artifactId: string): Promise<boolean> {
+  await deviceSettled();
+  const { storage, storeId } = deviceState();
+  if (storage === "cloud" || !storeId || bridgeIsAway()) return false;
+  const { getSpectraArtifact } = await import("../data/api");
+  const { artifact } = await getSpectraArtifact(artifactId);
+  if (artifact.storageHome === "device") return true;
+  if (!DEVICE_WORK_TYPES.has(artifact.blueprintKey)) return false;
+  await moveWorkToDevice(artifact, storeId);
+  return true;
+}
+
 /** Brings a work up to the cloud, for sharing or another computer. */
 export async function moveWorkToCloud(artifactId: string) {
   const revision = accountStorageRevision();
@@ -423,7 +442,7 @@ export function isDeviceWork(artifactId: string) {
 export async function readDeviceWork(artifactId: string) {
   deviceState();
   knownOnDevice.add(artifactId);
-  return callWorks<DeviceWorkRow | null>("get", { artifactId }).catch(() => null);
+  return worksCall<DeviceWorkRow | null>(artifactId, "get", { artifactId }).catch(() => null);
 }
 
 const VERSION_SOURCES: Record<string, string> = {
@@ -471,13 +490,13 @@ function versionSummary(artifactId: string, version: StoredVersion) {
 
 /** History for work on this computer, shaped like the history panel's pages. */
 export async function deviceVersionPage(artifactId: string, limit: number) {
-  const versions = await callWorks<StoredVersion[]>("versions", { artifactId, limit });
+  const versions = await worksCall<StoredVersion[]>(artifactId, "versions", { artifactId, limit });
   return { versions: versions.map((version) => versionSummary(artifactId, version)), continueCursor: null, isDone: true };
 }
 
 export async function deviceVersion(artifactId: string, versionId: string) {
   const id = Number(versionId.slice("device:".length));
-  const version = await callWorks<StoredVersion | null>("version", { artifactId, id });
+  const version = await worksCall<StoredVersion | null>(artifactId, "version", { artifactId, id });
   if (!version) return null;
   return {
     ...versionSummary(artifactId, version),
@@ -485,47 +504,106 @@ export async function deviceVersion(artifactId: string, versionId: string) {
   };
 }
 
-/** Gets a browser into the room on this computer, or says why it can't. */
-export async function enterDeviceRoom<T extends { token: string; device?: { storeId: string; storageSeeded?: boolean; seed: DeviceSeed } }>(
+/** Works opened through the hub, and the store on the computer that holds each. */
+const relayed = new Map<string, string>();
+
+/** Whether this work is open through another computer rather than this one. */
+export function isRelayedWork(artifactId: string) {
+  deviceState();
+  return relayed.has(artifactId);
+}
+
+/** A store request for one work: to this computer, or through the hub to the one it was opened from. */
+function worksCall<T = unknown>(artifactId: string, method: string, params: Record<string, unknown>) {
+  const storeId = relayed.get(artifactId);
+  return storeId ? relayStoreCall<T>(storeId, method, params) : callWorks<T>(method, params);
+}
+
+type DeviceSession = { token: string; url?: string; device?: { storeId: string; storageSeeded?: boolean; seed: DeviceSeed } };
+
+/** Makes sure the store holds the work before its room opens. Seeding makes a new work; it never stands in for one that was lost. */
+async function ensureSeeded(
+  artifactId: string,
+  device: NonNullable<DeviceSession["device"]>,
+  call: <R>(method: string, params: Record<string, unknown>) => Promise<R>,
+  revision: string,
+) {
+  if (seeded.has(artifactId)) return;
+  const held = await call<DeviceWorkRow | null>("get", { artifactId });
+  assertAccountStorageRevision(revision);
+  if (!held) {
+    if (device.storageSeeded)
+      throw new Error("COLLABORATION_DEVICE_MISSING: This artifact isn't on this computer. Bring it back from your backup.");
+    const baseline = deviceBaseline(device.seed);
+    await call("seed", { artifactId, stateBase64: baseline.stateBase64, projection: baseline.projection });
+    assertAccountStorageRevision(revision);
+    void markSeeded(artifactId);
+  }
+  seeded.add(artifactId);
+}
+
+/**
+ * Opens the room through the hub on the computer that holds the work. Nothing
+ * when there is no hub, or that computer isn't on.
+ */
+async function enterThroughHub<T extends DeviceSession>(artifactId: string, session: T, revision: string): Promise<T | null> {
+  const device = session.device!;
+  if (!device.storeId) return null;
+  try {
+    const summary = await relayStoreCall<DeviceStoreSummary>(device.storeId, "summary");
+    assertAccountStorageRevision(revision);
+    if (summary.storeId !== device.storeId) return null;
+    await ensureSeeded(artifactId, device, (method, params) => relayStoreCall(device.storeId, method, params), revision);
+    const url = await relayRoomAddress(device.storeId);
+    assertAccountStorageRevision(revision);
+    if (!url) return null;
+    relayed.set(artifactId, device.storeId);
+    return { ...session, url, token: "relay", relay: { storeId: device.storeId } };
+  } catch (error) {
+    // A lost work, or an account that changed meanwhile, is not a reason to try elsewhere.
+    if ((error as { name?: string } | null)?.name === "AbortError" || (error instanceof Error && error.message.startsWith("COLLABORATION_DEVICE_MISSING"))) throw error;
+    return null;
+  }
+}
+
+/**
+ * Gets a browser into the room on the computer that holds the work: this one
+ * over loopback when it answers, otherwise through the hub when that computer
+ * is on; failing both, says exactly why.
+ */
+export async function enterDeviceRoom<T extends DeviceSession>(
   artifactId: string,
   session: T,
-): Promise<T> {
+): Promise<T & { relay?: { storeId: string } }> {
   const device = session.device;
   if (!device) return session;
   const revision = accountStorageRevision();
   assertAccountStorageRevision(revision); deviceState();
   knownOnDevice.add(artifactId);
-  if (!loadBridgeSession())
-    throw new Error(
+  let refusal: Error;
+  if (!loadBridgeSession()) {
+    refusal = new Error(
       "COLLABORATION_DEVICE_UNAVAILABLE: This artifact is kept on a computer through Spectra for desktop, which isn't connected to this browser.",
     );
-  let summary: DeviceStoreSummary;
-  try {
-    summary = await deviceStoreSummary();
-  } catch {
-    throw new Error(
-      "COLLABORATION_DEVICE_UNAVAILABLE: This artifact is kept on this computer and Spectra for desktop isn't answering. Open it and it comes straight back.",
-    );
-  }
-  assertAccountStorageRevision(revision);
-  if (summary.storeId !== device.storeId)
-    throw new Error(
-      "COLLABORATION_DEVICE_ELSEWHERE: This artifact is kept on another of your computers. Open it there, or move it to the cloud from that computer.",
-    );
-  if (!seeded.has(artifactId)) {
-    // Seeding makes a new work; it never stands in for one this computer has lost.
-    const held = await callWorks<DeviceWorkRow | null>("get", { artifactId });
-    assertAccountStorageRevision(revision);
-    if (!held) {
-      if (device.storageSeeded)
-        throw new Error("COLLABORATION_DEVICE_MISSING: This artifact isn't on this computer. Bring it back from your backup.");
-      const baseline = deviceBaseline(device.seed);
-      await callWorks("seed", { artifactId, stateBase64: baseline.stateBase64, projection: baseline.projection });
-      assertAccountStorageRevision(revision);
-      void markSeeded(artifactId);
+  } else {
+    let summary: DeviceStoreSummary | null = null;
+    try {
+      summary = await deviceStoreSummary();
+    } catch {
+      summary = null;
     }
-    seeded.add(artifactId);
+    assertAccountStorageRevision(revision);
+    if (summary && summary.storeId === device.storeId) {
+      await ensureSeeded(artifactId, device, (method, params) => callWorks(method, params), revision);
+      assertAccountStorageRevision(revision);
+      relayed.delete(artifactId);
+      return { ...session, token: loadBridgeSession() ?? "" };
+    }
+    refusal = summary
+      ? new Error("COLLABORATION_DEVICE_ELSEWHERE: This artifact is kept on another of your computers. Turn that computer on and open Spectra for desktop there, or move it to the cloud from that computer.")
+      : new Error("COLLABORATION_DEVICE_UNAVAILABLE: This artifact is kept on this computer and Spectra for desktop isn't answering. Open it and it comes straight back.");
   }
-  assertAccountStorageRevision(revision);
-  return { ...session, token: loadBridgeSession() ?? "" };
+  const throughHub = await enterThroughHub(artifactId, session, revision);
+  if (throughHub) return throughHub;
+  throw refusal;
 }

@@ -55,6 +55,20 @@ crons.interval(
   internal.nativeOutbox.sweep,
   {},
 );
+// Notion and Google links whose wake-up was lost run again.
+crons.interval(
+  "sweep-cloud-sync",
+  { minutes: 15 },
+  internal.cloudSync.sweep,
+  {},
+);
+// Google push channels used this week are renewed; pages gone for a month are unlinked.
+crons.daily(
+  "cloud-sync-daily",
+  { hourUTC: 4, minuteUTC: 20 },
+  internal.cloudSync.daily,
+  {},
+);
 // Unfinished uploads go after an hour, attached files' bytes after two weeks.
 crons.interval(
   "sweep-run-attachments",

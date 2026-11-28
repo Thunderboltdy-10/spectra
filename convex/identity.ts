@@ -190,3 +190,20 @@ export const profile = query({
     };
   },
 });
+
+/** Clerk serves profile pictures from its image CDN; nothing else is kept as one. */
+const CLERK_IMAGE = /^https:\/\/(img\.clerk\.com|images\.clerk\.dev)\/[A-Za-z0-9._~%\-/?=&]{1,2000}$/;
+
+/** The picture the person just set in Clerk (or none), so every place that shows them follows. */
+export const setAvatar = mutation({
+  args: { avatarUrl: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const account = await getAuthenticatedAccount(ctx);
+    if (!account) throw new Error("AUTH_ACCOUNT_REQUIRED: Sign in again.");
+    const avatarUrl = args.avatarUrl?.trim() || undefined;
+    if (avatarUrl && !CLERK_IMAGE.test(avatarUrl)) throw new Error("AVATAR_URL_INVALID: Profile pictures come from your Spectra account.");
+    if (account.avatarUrl === avatarUrl) return null;
+    await ctx.db.patch(account._id, { avatarUrl, updatedAt: Date.now() });
+    return null;
+  },
+});

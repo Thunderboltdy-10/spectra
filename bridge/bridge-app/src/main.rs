@@ -1052,7 +1052,7 @@ struct HealthReporter {
 }
 
 impl HealthReporter {
-    fn due(&self, report: &DeviceHealthReport) -> bool {
+    fn due(&self, report: &DeviceHealthReport, now: std::time::Instant) -> bool {
         match &self.last {
             None => true,
             Some((last, sent_at)) => {
@@ -1068,7 +1068,7 @@ impl HealthReporter {
                     &report.problem,
                     &report.problem_folder,
                     &report.providers,
-                ) || sent_at.elapsed() >= HEALTH_REPORT_INTERVAL
+                ) || now.saturating_duration_since(*sent_at) >= HEALTH_REPORT_INTERVAL
             }
         }
     }
@@ -5054,6 +5054,50 @@ const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(3
 const UPDATE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// A window coming to the front checks early, at most this often.
 const UPDATE_NUDGE_SPACING: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// After "Not now", the same version is asked about again this much later.
+const UPDATE_ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// The version last put off with "Not now", and when.
+static UPDATE_PUT_OFF: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Whether an update found on its own is asked about now: always, unless that
+/// same version was put off within the last day.
+fn ask_about_update(version: &str, put_off: Option<&(String, std::time::Instant)>, now: std::time::Instant) -> bool {
+    match put_off {
+        Some((seen, at)) if seen == version => now.saturating_duration_since(*at) >= UPDATE_ASK_AGAIN,
+        _ => true,
+    }
+}
+
+/// An update found on its own is offered in a dialog on this computer; nothing
+/// installs until the person says so. "Not now" asks again a day later, and
+/// the Devices page keeps an Update button meanwhile.
+async fn offer_update(app: &tauri::AppHandle, update: tauri_plugin_updater::Update) {
+    let version = update.version.clone();
+    let now = std::time::Instant::now();
+    let put_off = UPDATE_PUT_OFF.lock().ok().and_then(|held| held.clone());
+    if !ask_about_update(&version, put_off.as_ref(), now) {
+        return;
+    }
+    let words = format!(
+        "Spectra for desktop {version} is ready to install. You are on {}.\n\nSpectra restarts once the work in progress finishes; nothing open is lost.",
+        env!("CARGO_PKG_VERSION")
+    );
+    if agreed(app, words, "Update Spectra", "Update now").await {
+        if let Ok(mut held) = UPDATE_PUT_OFF.lock() {
+            *held = None;
+        }
+        install_when_idle(app.clone(), update).await;
+    } else {
+        if let Ok(mut held) = UPDATE_PUT_OFF.lock() {
+            *held = Some((version.clone(), now));
+        }
+        note_update(
+            app,
+            Some(format!("Spectra for desktop {version} is out. Choose Update when you're ready.")),
+        );
+    }
+}
 
 /// A run or a sync is never interrupted. Open works are waited for, then saved.
 fn update_gate(activity: BridgeActivity, waited: std::time::Duration) -> UpdateGate {
@@ -5305,7 +5349,8 @@ async fn request_bridge_update(app: &tauri::AppHandle) -> Result<String, String>
 }
 
 /// A look every half hour, sooner after waking from sleep or when a
-/// window comes to the front. Work in progress and source builds are left alone.
+/// window comes to the front; what it finds is offered, not installed
+/// unasked. Work in progress and source builds are left alone.
 fn start_update_checks(app: tauri::AppHandle) {
     if spectra_bridge_core::development_build() {
         return;
@@ -5317,7 +5362,7 @@ fn start_update_checks(app: tauri::AppHandle) {
             let reached = match app.updater() {
                 Ok(updater) => match updater.check().await {
                     Ok(Some(update)) => {
-                        install_when_idle(app.clone(), update).await;
+                        offer_update(&app, update).await;
                         true
                     }
                     Ok(None) => {
@@ -5357,8 +5402,22 @@ fn start_update_checks(app: tauri::AppHandle) {
 
 #[cfg(test)]
 mod update_tests {
-    use super::{BridgeActivity, UPDATE_OPEN_WORK_WAIT, UpdateGate, update_gate};
-    use std::time::Duration;
+    use super::{
+        BridgeActivity, UPDATE_ASK_AGAIN, UPDATE_OPEN_WORK_WAIT, UpdateGate, ask_about_update,
+        update_gate,
+    };
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_found_update_is_asked_about_and_not_now_waits_a_day() {
+        let now = Instant::now();
+        assert!(ask_about_update("0.2.4", None, now));
+        let put_off = ("0.2.4".to_owned(), now);
+        assert!(!ask_about_update("0.2.4", Some(&put_off), now + Duration::from_secs(60)));
+        assert!(ask_about_update("0.2.4", Some(&put_off), now + UPDATE_ASK_AGAIN));
+        // A newer version than the one put off is asked about at once.
+        assert!(ask_about_update("0.2.5", Some(&put_off), now + Duration::from_secs(60)));
+    }
 
     fn activity(runs: usize, syncs: usize, open_works: usize) -> BridgeActivity {
         BridgeActivity {
@@ -6391,7 +6450,7 @@ async fn run_sync_iteration(
     let paused = sync_paused(journal);
     let paused_grants = paused_mounts(grants, journal);
     let report = health_report(grants, journal, paused);
-    if health.due(&report) {
+    if health.due(&report, std::time::Instant::now()) {
         let work_identity = state.pairing_identity();
         match report_health(deployment, &credential, &report).await {
             Ok(account) => {
@@ -7864,33 +7923,29 @@ mod devices_tests {
     }
 
     #[test]
-    fn health_is_reported_on_change_and_otherwise_once_a_minute() {
+    fn health_is_reported_on_change_and_at_the_heartbeat_interval() {
         let mut reporter = HealthReporter::default();
         let report = DeviceHealthReport {
             folders: 2,
             last_sync_at: Some(1),
             ..DeviceHealthReport::default()
         };
-        assert!(reporter.due(&report));
+        assert!(reporter.due(&report, std::time::Instant::now()));
         reporter.sent(report.clone());
+        let sent_at = reporter.last.as_ref().unwrap().1;
         let later = DeviceHealthReport {
             last_sync_at: Some(2),
             ..report.clone()
         };
-        assert!(!reporter.due(&later), "a newer sync time alone waits");
+        assert!(!reporter.due(&later, sent_at), "a newer sync time alone waits");
         let problem = DeviceHealthReport {
             problem: Some("folder-unavailable".into()),
             ..report.clone()
         };
-        assert!(reporter.due(&problem));
-        reporter.sent(report.clone());
+        assert!(reporter.due(&problem, sent_at));
+        assert!(reporter.due(&report, sent_at + HEALTH_REPORT_INTERVAL));
         reporter.recheck();
-        assert!(reporter.due(&report), "a refused key is confirmed on the next pass");
-        reporter.last = Some((
-            report.clone(),
-            std::time::Instant::now() - HEALTH_REPORT_INTERVAL,
-        ));
-        assert!(reporter.due(&report));
+        assert!(reporter.due(&report, sent_at), "a refused key is confirmed on the next pass");
     }
 
     #[test]

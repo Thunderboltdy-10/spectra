@@ -38,7 +38,7 @@ vi.mock("@/features/spectra/pages/analytics-shell", () => ({
   },
 }));
 
-import AnalyticsPage from "@/app/(app)/analytics/page";
+import { ProfileAnalytics } from "@/features/spectra/profile/profile-analytics";
 import SchoolPage from "@/app/(app)/school/page";
 import ManageBacPage from "@/app/(app)/managebac/page";
 
@@ -63,7 +63,7 @@ beforeEach(() => {
 
 describe.each([
   ["/school", SchoolPage],
-  ["/analytics", AnalyticsPage],
+  ["/profile?tab=analytics", (async () => ProfileAnalytics()) as unknown as typeof SchoolPage],
 ] as const)("school membership boundary on %s", (_path, page) => {
   it("explains missing membership before mounting school readers", async () => {
     auth.requireActor.mockRejectedValue(

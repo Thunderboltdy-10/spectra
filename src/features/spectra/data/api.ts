@@ -1313,7 +1313,8 @@ export async function getSpectraMemoryTopic(slug: string) {
   );
 }
 
-export async function updateSpectraMemoryFile(change: MemoryChange) {
+/** `restore` puts a forgotten note back under whoever wrote it (the Undo after Forget). */
+export async function updateSpectraMemoryFile(change: MemoryChange & { restore?: boolean }) {
   return postSpectra<MemoryChangeResult>({ action: "updateMemoryFile", ...change });
 }
 

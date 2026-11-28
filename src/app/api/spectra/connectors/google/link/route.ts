@@ -1,0 +1,90 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { withRouteErrorHandling } from "@/lib/route-handler";
+import { convexMutation } from "@/lib/convex-server";
+import { GOOGLE_MIME, kindOfMime, liveFile, type DriveFile, type GoogleKind } from "@/lib/connectors/google/api";
+import { emptyBase, readGoogleFile, seedGoogleLink } from "@/lib/connectors/google/jobs";
+import { ownGoogleConnection } from "@/lib/connectors/google/owned";
+
+/*
+ * Making a Google link. `import`: a file the student picked becomes a new
+ * Spectra work of the same kind, linked. `export`: a new Google file is made
+ * for a Spectra work, linked, and the first sync fills it. Either way the link
+ * starts from a base both sides agree on, so nothing is doubled.
+ */
+
+export const runtime = "nodejs";
+export const maxDuration = 120;
+
+type Body = {
+  mode?: "import" | "export";
+  connectionId?: string;
+  fileId?: string;
+  workId?: string;
+  kind?: GoogleKind;
+  title?: string;
+  parentNodeId?: string;
+};
+
+const MIME: Record<GoogleKind, string> = { google_doc: GOOGLE_MIME.doc, google_sheet: GOOGLE_MIME.sheet, google_slides: GOOGLE_MIME.slides };
+const LABEL: Record<GoogleKind, string> = { google_doc: "Google Doc", google_sheet: "Google Sheet", google_slides: "Google Slides deck" };
+
+const fileIdOf = (value: unknown) => {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{8,200}$/.test(value)) throw new Error("REMOTE_INVALID: Pick a Google file.");
+  return value;
+};
+
+async function link(input: { workId: string; connectionId: string; kind: GoogleKind; file: DriveFile }) {
+  return convexMutation<Record<string, unknown>, string>("cloudConnections:link", {
+    workId: input.workId, connectionId: input.connectionId, kind: input.kind, externalId: input.file.id,
+    externalTitle: input.file.name, ...(input.file.webViewLink ? { externalUrl: input.file.webViewLink } : {}),
+  });
+}
+
+export async function POST(request: NextRequest) {
+  return withRouteErrorHandling(async () => {
+    const body = (await request.json().catch(() => ({}))) as Body;
+    const { connection, client } = await ownGoogleConnection(body.connectionId);
+
+    if (body.mode === "import") {
+      const file = await liveFile(client, fileIdOf(body.fileId));
+      const kind = kindOfMime(file.mimeType);
+      if (!kind) throw new Error("REMOTE_INVALID: Pick a Google Doc, Sheet or Slides deck.");
+      const read = await readGoogleFile(client, connection._id, kind, file);
+      const created = await convexMutation<Record<string, unknown>, { artifactId: string }>("spectraArtifacts:create", {
+        blueprintKey: read.blueprintKey,
+        title: (file.name || "Untitled").slice(0, 300),
+        content: read.content,
+        tags: ["google"],
+        source: "manual",
+        contextSummary: `Imported from a ${LABEL[kind]} the student linked.`,
+        ...(typeof body.parentNodeId === "string" && body.parentNodeId ? { parentNodeId: body.parentNodeId } : {}),
+      });
+      const bindingId = await link({ workId: created.artifactId, connectionId: connection._id, kind, file });
+      await seedGoogleLink({ bindingId, file, base: read.base, hash: read.hash });
+      return NextResponse.json({ ok: true, workId: created.artifactId, bindingId });
+    }
+
+    if (body.mode === "export") {
+      if (typeof body.workId !== "string" || !body.workId) throw new Error("WORK_NOT_FOUND");
+      const kind = body.kind;
+      if (kind !== "google_doc" && kind !== "google_sheet" && kind !== "google_slides") throw new Error("CONNECTOR_REQUEST_INVALID");
+      const title = (typeof body.title === "string" ? body.title.trim() : "").slice(0, 1_000) || "Untitled";
+      const file = await client.createFile(title, MIME[kind]);
+      let bindingId: string;
+      try {
+        bindingId = await link({ workId: body.workId, connectionId: connection._id, kind, file });
+      } catch (error) {
+        // The file was only made for this link: don't leave an empty one behind.
+        await client.trashFile(file.id).catch(() => undefined);
+        throw error;
+      }
+      const empty = emptyBase(kind, title);
+      await seedGoogleLink({ bindingId, file, base: empty.base, hash: empty.hash });
+      // The first sync writes the work into the new file.
+      await convexMutation("cloudConnections:syncNow", { workId: body.workId });
+      return NextResponse.json({ ok: true, bindingId, url: file.webViewLink });
+    }
+
+    throw new Error("CONNECTOR_REQUEST_INVALID");
+  }, request);
+}

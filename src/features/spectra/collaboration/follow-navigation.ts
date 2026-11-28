@@ -60,7 +60,7 @@ export function followRouteHref(route: FollowRoute, target?: string): string {
     case "calendar":
       return "/calendar";
     case "analytics":
-      return "/analytics";
+      return "/profile?tab=analytics";
     case "profile":
       return "/profile";
   }

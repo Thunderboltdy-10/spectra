@@ -1,0 +1,233 @@
+import "server-only";
+
+import { connectorGateway } from "../gateway";
+import { openTokens, sealTokens, type ConnectorTokens, type TokenEnvelope } from "../crypto";
+
+/*
+ * The Notion REST API, as one connection sees it. Notion allows about three
+ * requests a second per integration, so requests for one token are spaced
+ * here; a 429 becomes RATE_LIMITED:<seconds>, which the binding waits out
+ * (convex/cloudSync.ts) instead of retrying. Notion rotates refresh tokens on
+ * every refresh, so the new pair is stored before it is used.
+ */
+
+export const NOTION_VERSION = "2026-03-11";
+const API = "https://api.notion.com/v1";
+const SPACING_MS = 340;
+const TIMEOUT_MS = 25_000;
+
+export type NotionConnection = {
+  _id: string;
+  accountId: string;
+  externalId: string;
+  botId?: string;
+  token: TokenEnvelope;
+};
+
+export type NotionBlock = {
+  object: "block";
+  id: string;
+  type: string;
+  has_children?: boolean;
+  in_trash?: boolean;
+  archived?: boolean;
+  [key: string]: unknown;
+};
+
+export type NotionPage = {
+  object: "page";
+  id: string;
+  url?: string;
+  last_edited_time: string;
+  in_trash?: boolean;
+  archived?: boolean;
+  properties?: Record<string, { type?: string; title?: Array<{ plain_text?: string }> }>;
+  icon?: unknown;
+  parent?: { type?: string };
+};
+
+const lastCall = new Map<string, number>();
+
+async function spaced(key: string) {
+  const now = Date.now();
+  const at = Math.max(now, (lastCall.get(key) ?? 0) + SPACING_MS);
+  lastCall.set(key, at);
+  if (lastCall.size > 2_000) lastCall.delete(lastCall.keys().next().value!);
+  if (at > now) await new Promise((resolve) => setTimeout(resolve, at - now));
+}
+
+export function notionCredentials() {
+  const id = process.env.NOTION_CLIENT_ID?.trim();
+  const secret = process.env.NOTION_CLIENT_SECRET?.trim();
+  if (!id || !secret) throw new Error("CONNECTOR_UNCONFIGURED: Notion isn't set up on this deployment.");
+  return { id, secret, basic: Buffer.from(`${id}:${secret}`).toString("base64") };
+}
+
+export type NotionGrant = {
+  access_token: string;
+  refresh_token?: string | null;
+  bot_id: string;
+  workspace_id: string;
+  workspace_name?: string | null;
+  workspace_icon?: string | null;
+};
+
+async function tokenRequest(body: Record<string, string>): Promise<NotionGrant> {
+  const { basic } = notionCredentials();
+  const response = await fetch(`${API}/oauth/token`, {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${basic}`,
+      "content-type": "application/json",
+      accept: "application/json",
+      "notion-version": NOTION_VERSION,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const value = (await response.json().catch(() => ({}))) as NotionGrant & { error?: string };
+  if (response.status === 400 || response.status === 401) {
+    if (value.error === "invalid_grant") throw new Error("CONNECTION_REVOKED: Notion ended this connection.");
+    throw new Error(`NOTION_TOKEN_REFUSED: ${value.error ?? response.status}`);
+  }
+  if (!response.ok || !value.access_token) throw new Error(`NOTION_TOKEN_FAILED: ${response.status}`);
+  return value;
+}
+
+export function exchangeNotionCode(code: string, redirectUri: string) {
+  return tokenRequest({ grant_type: "authorization_code", code, redirect_uri: redirectUri });
+}
+
+export async function revokeNotionToken(token: string) {
+  const { basic } = notionCredentials();
+  await fetch(`${API}/oauth/revoke`, {
+    method: "POST",
+    headers: { authorization: `Basic ${basic}`, "content-type": "application/json", "notion-version": NOTION_VERSION },
+    body: JSON.stringify({ token }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  }).catch(() => undefined);
+}
+
+export class NotionError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+type List<T> = { results: T[]; has_more: boolean; next_cursor: string | null };
+
+/** One connection's client. Refreshes once on a 401 when Notion gave a refresh token. */
+export function notionClient(connection: NotionConnection) {
+  let tokens: ConnectorTokens = openTokens(connection.token, connection.accountId, "notion");
+  let refreshed = false;
+
+  async function refresh() {
+    if (refreshed || !tokens.refreshToken) return false;
+    refreshed = true;
+    let grant: NotionGrant;
+    try {
+      grant = await tokenRequest({ grant_type: "refresh_token", refresh_token: tokens.refreshToken });
+    } catch (error) {
+      if (String(error).includes("CONNECTION_REVOKED"))
+        await connectorGateway("token", { connectionId: connection._id, revoked: "NOTION_REFRESH_REFUSED" }).catch(() => undefined);
+      throw error;
+    }
+    const next: ConnectorTokens = { accessToken: grant.access_token, refreshToken: grant.refresh_token ?? undefined };
+    // Rotated: the old refresh token is dead the moment this one exists.
+    await connectorGateway("token", { connectionId: connection._id, token: sealTokens(next, connection.accountId, "notion") });
+    tokens = next;
+    return true;
+  }
+
+  async function request<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+      await spaced(connection._id);
+      let response: Response;
+      try {
+        response = await fetch(`${API}${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${tokens.accessToken}`,
+            "notion-version": NOTION_VERSION,
+            ...(body === undefined ? {} : { "content-type": "application/json" }),
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+      } catch (error) {
+        // Only reads are safe to repeat blind; a write that timed out may have landed.
+        if (method === "GET" && attempt < 2) continue;
+        throw error;
+      }
+      if (response.ok) return (await response.json()) as T;
+      const detail = (await response.json().catch(() => ({}))) as { code?: string; message?: string };
+      const code = detail.code ?? String(response.status);
+      if (response.status === 429) {
+        const wait = Math.max(1, Math.min(3_600, Number(response.headers.get("retry-after")) || 60));
+        throw new Error(`RATE_LIMITED:${wait}`);
+      }
+      if (response.status === 401) {
+        if (await refresh()) continue;
+        await connectorGateway("token", { connectionId: connection._id, revoked: "NOTION_UNAUTHORIZED" }).catch(() => undefined);
+        throw new Error("CONNECTION_REVOKED: Notion no longer accepts this connection. Connect again.");
+      }
+      if (response.status >= 500 && method === "GET" && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+        continue;
+      }
+      throw new NotionError(response.status, code, `NOTION_${response.status}: ${detail.message ?? code}`.slice(0, 300));
+    }
+  }
+
+  async function children(blockId: string) {
+    const blocks: NotionBlock[] = [];
+    let cursor: string | undefined;
+    do {
+      const query = `page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const page = await request<List<NotionBlock>>("GET", `/blocks/${blockId}/children?${query}`);
+      blocks.push(...page.results);
+      cursor = page.has_more && page.next_cursor ? page.next_cursor : undefined;
+      if (blocks.length > 5_000) throw new Error("WORK_TOO_LARGE: This Notion page has too many blocks to sync.");
+    } while (cursor);
+    return blocks.filter((block) => !block.in_trash && !block.archived);
+  }
+
+  return {
+    request,
+    children,
+    page: (pageId: string) => request<NotionPage>("GET", `/pages/${pageId}`),
+    updatePage: (pageId: string, body: Record<string, unknown>) => request<NotionPage>("PATCH", `/pages/${pageId}`, body),
+    createPage: (body: Record<string, unknown>) => request<NotionPage>("POST", "/pages", body),
+    /** Inserts after `afterId`, or first when it is null. */
+    insert: (parentId: string, blocks: unknown[], afterId: string | null) =>
+      request<List<NotionBlock>>("PATCH", `/blocks/${parentId}/children`, {
+        children: blocks,
+        position: afterId ? { type: "after_block", after_block: { id: afterId } } : { type: "start" },
+      }),
+    update: (blockId: string, body: Record<string, unknown>) => request<NotionBlock>("PATCH", `/blocks/${blockId}`, body),
+    remove: (blockId: string) => request<NotionBlock>("DELETE", `/blocks/${blockId}`),
+    search: (query: string, cursor?: string) =>
+      request<List<NotionPage>>("POST", "/search", {
+        query: query.slice(0, 200),
+        filter: { property: "object", value: "page" },
+        sort: { direction: "descending", timestamp: "last_edited_time" },
+        page_size: 25,
+        ...(cursor ? { start_cursor: cursor } : {}),
+      }),
+  };
+}
+
+export type NotionClient = ReturnType<typeof notionClient>;
+
+export const notionId = (id: string) => id.replace(/-/g, "").toLowerCase();
+
+export function notionPageTitle(page: NotionPage) {
+  for (const property of Object.values(page.properties ?? {})) {
+    if (property?.type === "title") return (property.title ?? []).map((part) => part.plain_text ?? "").join("").trim();
+  }
+  return "";
+}

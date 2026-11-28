@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   LOCAL_CONVEX_BACKEND_STARTUP_TIMEOUT_SECS,
   convexEnvFrom,
+  envMissingFrom,
   derivedInstanceEnv,
   isFatalServiceExit,
   localConvexProjectPackage,
@@ -143,6 +144,20 @@ describe("local stack instance configuration", () => {
       SPECTRA_SECRET_BRIDGE_KEY: "s".repeat(32),
     });
     expect(convexEnvFrom(env)).not.toHaveProperty("CLERK_SECRET_KEY");
+  });
+
+  it("fills in keys added to the source after an instance was made, keeping the instance's own", () => {
+    expect(
+      envMissingFrom(
+        { NEXT_PUBLIC_APP_URL: "http://localhost:3140", OPTIONAL_FLAG: "" },
+        {
+          NEXT_PUBLIC_APP_URL: "http://localhost:3000",
+          OPTIONAL_FLAG: "on",
+          SPECTRA_EMBEDDING_MODEL: "openai/text-embedding-3-small",
+          EMPTY_IN_SOURCE: " ",
+        },
+      ),
+    ).toEqual({ SPECTRA_EMBEDDING_MODEL: "openai/text-embedding-3-small" });
   });
 
   it("keeps Convex up when the collaboration gateway or Next.js exits", () => {

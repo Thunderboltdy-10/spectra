@@ -19,6 +19,7 @@ import {
   savedBackendArguments,
   serializeEnv,
   upsertEnv,
+  envMissingFrom,
   validateRequiredEnv,
   withLocalConvexCliEnv,
 } from "./stack-config.mjs";
@@ -128,18 +129,27 @@ async function ensureInstance(instanceId, options, environment) {
   const paths = instancePaths(instanceId, environment);
   await mkdir(paths.projectRoot, { recursive: true });
   const current = await loadManifest(paths);
+  const explicitSource = options.values["source-env"]
+    ? resolve(repositoryRoot, options.values["source-env"])
+    : null;
+  const source =
+    explicitSource ??
+    (existsSync(resolve(repositoryRoot, ".env.local"))
+      ? resolve(repositoryRoot, ".env.local")
+      : resolve(repositoryRoot, ".env.example"));
   let template;
   if (existsSync(paths.appEnv)) {
     template = await readFile(paths.appEnv, "utf8");
+    // The instance keeps its own values; keys added to the source since it
+    // was made are filled in.
+    if (existsSync(source)) {
+      const missing = envMissingFrom(
+        parseEnv(template),
+        parseEnv(await readFile(source, "utf8")),
+      );
+      if (Object.keys(missing).length) template = upsertEnv(template, missing);
+    }
   } else {
-    const explicitSource = options.values["source-env"]
-      ? resolve(repositoryRoot, options.values["source-env"])
-      : null;
-    const source =
-      explicitSource ??
-      (existsSync(resolve(repositoryRoot, ".env.local"))
-        ? resolve(repositoryRoot, ".env.local")
-        : resolve(repositoryRoot, ".env.example"));
     if (!existsSync(source)) {
       throw new Error(`No local environment template exists at ${source}.`);
     }

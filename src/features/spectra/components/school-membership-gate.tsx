@@ -7,14 +7,15 @@ import { Button } from "@/components/ui/button";
 import { ProductEmptyState } from "./product-state";
 import { isAuthNoSchool, requireActor } from "@/lib/auth-server";
 
-/** Keep school readers unmounted until the account has a current membership. */
-export async function SchoolMembershipGate({ children }: { children: ReactNode }) {
+/** Keep school readers unmounted until the account has a current membership. `inline` when a page frame already holds the main landmark. */
+export async function SchoolMembershipGate({ children, inline = false }: { children: ReactNode; inline?: boolean }) {
   try {
     await requireActor({ fresh: true });
   } catch (error) {
     if (!isAuthNoSchool(error)) throw error;
+    const Holder = inline ? "div" : "main";
     return (
-      <main className="grid h-full min-h-0 place-items-center overflow-y-auto px-6 py-12">
+      <Holder className="grid h-full min-h-0 place-items-center overflow-y-auto px-6 py-12">
         <ProductEmptyState
           icon={School}
           title="Join your school to view school data"
@@ -25,7 +26,7 @@ export async function SchoolMembershipGate({ children }: { children: ReactNode }
             </Button>
           }
         />
-      </main>
+      </Holder>
     );
   }
   return children;

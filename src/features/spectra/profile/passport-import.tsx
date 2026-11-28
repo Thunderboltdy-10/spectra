@@ -22,6 +22,29 @@ import {
 } from "../../../../shared/passport/prompts";
 import { condenseExport, readExportFile, suggestedPicks, type ParsedExport } from "../../../../shared/passport/exports";
 
+/** The largest export read: bigger zips are mostly images Spectra never opens. */
+const PASSPORT_EXPORT_BYTES = 300 * 1024 * 1024;
+
+/** Parses in a worker where the browser has one; the page thread only as a fallback. */
+async function readOffPage(file: File): Promise<ParsedExport | null> {
+  const bytes = await file.arrayBuffer();
+  if (typeof Worker === "undefined") return readExportFile(file.name, new Uint8Array(bytes));
+  const worker = new Worker(new URL("./passport-export.worker.ts", import.meta.url), { type: "module", name: "spectra-passport-export" });
+  try {
+    return await new Promise<ParsedExport | null>((resolve, reject) => {
+      worker.onmessage = (event: MessageEvent<{ ok: true; parsed: ParsedExport | null } | { ok: false; syntax: boolean; message: string }>) => {
+        const data = event.data;
+        if (data.ok) resolve(data.parsed);
+        else reject(data.syntax ? new SyntaxError(data.message) : new Error(data.message || "This file couldn’t be read."));
+      };
+      worker.onerror = () => reject(new Error("This file couldn’t be read."));
+      worker.postMessage({ name: file.name, bytes }, [bytes]);
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
 /*
  * Bringing what another AI knows, three ways: a prompt that asks it for
  * everything, a prompt pasted inside one project, or the data export it
@@ -179,7 +202,9 @@ function ExportWay({ app, onSent }: { app: PassportApp; onSent: () => void }) {
     setReading(true);
     setProblem(null);
     try {
-      const read = readExportFile(file.name, new Uint8Array(await file.arrayBuffer()));
+      if (file.size > PASSPORT_EXPORT_BYTES)
+        throw new Error("This export is over 300 MB. Drop conversations.json from inside the zip instead.");
+      const read = await readOffPage(file);
       if (!read || !read.conversations.length) throw new Error("No conversations were found in this file.");
       setParsed(read);
       setChosen(suggestedPicks(read.conversations));
@@ -213,7 +238,7 @@ function ExportWay({ app, onSent }: { app: PassportApp; onSent: () => void }) {
       <li>
         <div className="passport-step-text">
           <strong>Drop the zip here</strong>
-          <span>It’s read on this computer. Only the conversations you tick are sent, shortened where they’re long.</span>
+          <span>It’s read on this computer. Only the conversations you tick are sent, shortened where they’re long, with the titles and dates of the rest.</span>
         </div>
         <div
           className={cn("passport-drop", dragging && "passport-drop--over")}

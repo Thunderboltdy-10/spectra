@@ -4,12 +4,14 @@ import { convexMutation } from "@/lib/convex-server";
 import { GOOGLE_MIME, kindOfMime, liveFile, type DriveFile, type GoogleKind } from "@/lib/connectors/google/api";
 import { emptyBase, readGoogleFile, seedGoogleLink } from "@/lib/connectors/google/jobs";
 import { ownGoogleConnection } from "@/lib/connectors/google/owned";
+import { alreadyLinked, discardWork, existingLink, priorLink, unlink } from "@/lib/connectors/link-guard";
 
 /*
  * Making a Google link. `import`: a file the student picked becomes a new
  * Spectra work of the same kind, linked. `export`: a new Google file is made
  * for a Spectra work, linked, and the first sync fills it. Either way the link
- * starts from a base both sides agree on, so nothing is doubled.
+ * starts from a base both sides agree on, so nothing is doubled. A repeated
+ * request reuses the link it made; a step that fails undoes the ones before it.
  */
 
 export const runtime = "nodejs";
@@ -46,7 +48,10 @@ export async function POST(request: NextRequest) {
     const { connection, client } = await ownGoogleConnection(body.connectionId);
 
     if (body.mode === "import") {
-      const file = await liveFile(client, fileIdOf(body.fileId));
+      const fileId = fileIdOf(body.fileId);
+      const { reuse } = await priorLink({ connectionId: connection._id, externalId: fileId });
+      if (reuse) return NextResponse.json({ ok: true, workId: reuse.workId, bindingId: reuse.bindingId, reused: true });
+      const file = await liveFile(client, fileId);
       const kind = kindOfMime(file.mimeType);
       if (!kind) throw new Error("REMOTE_INVALID: Pick a Google Doc, Sheet or Slides deck.");
       const read = await readGoogleFile(client, connection._id, kind, file);
@@ -59,8 +64,23 @@ export async function POST(request: NextRequest) {
         contextSummary: `Imported from a ${LABEL[kind]} the student linked.`,
         ...(typeof body.parentNodeId === "string" && body.parentNodeId ? { parentNodeId: body.parentNodeId } : {}),
       });
-      const bindingId = await link({ workId: created.artifactId, connectionId: connection._id, kind, file });
-      await seedGoogleLink({ bindingId, file, base: read.base, hash: read.hash });
+      let bindingId: string;
+      try {
+        bindingId = await link({ workId: created.artifactId, connectionId: connection._id, kind, file });
+      } catch (error) {
+        await discardWork(created.artifactId);
+        // Another request linked this file first: its work is the one.
+        const winner = alreadyLinked(error) ? await existingLink({ connectionId: connection._id, externalId: file.id }) : null;
+        if (winner) return NextResponse.json({ ok: true, workId: winner.workId, bindingId: winner.bindingId, reused: true });
+        throw error;
+      }
+      try {
+        await seedGoogleLink({ bindingId, file, base: read.base, hash: read.hash });
+      } catch (error) {
+        await unlink(bindingId);
+        await discardWork(created.artifactId);
+        throw error;
+      }
       return NextResponse.json({ ok: true, workId: created.artifactId, bindingId });
     }
 
@@ -69,6 +89,12 @@ export async function POST(request: NextRequest) {
       const kind = body.kind;
       if (kind !== "google_doc" && kind !== "google_sheet" && kind !== "google_slides") throw new Error("CONNECTOR_REQUEST_INVALID");
       const title = (typeof body.title === "string" ? body.title.trim() : "").slice(0, 1_000) || "Untitled";
+      const { reuse, cleared } = await priorLink({ connectionId: connection._id, workId: body.workId });
+      if (reuse && reuse.connectionId !== connection._id) throw new Error("ALREADY_LINKED: This work is already linked to a Google file in another account.");
+      if (reuse) return NextResponse.json({ ok: true, bindingId: reuse.bindingId, url: reuse.externalUrl, reused: true });
+      // A file an earlier export made and never filled: it goes with its half-made link.
+      if (cleared && !cleared.seeded && cleared.connectionId === connection._id)
+        await client.trashFile(cleared.externalId).catch(() => undefined);
       const file = await client.createFile(title, MIME[kind]);
       let bindingId: string;
       try {
@@ -79,7 +105,13 @@ export async function POST(request: NextRequest) {
         throw error;
       }
       const empty = emptyBase(kind, title);
-      await seedGoogleLink({ bindingId, file, base: empty.base, hash: empty.hash });
+      try {
+        await seedGoogleLink({ bindingId, file, base: empty.base, hash: empty.hash });
+      } catch (error) {
+        await unlink(bindingId);
+        await client.trashFile(file.id).catch(() => undefined);
+        throw error;
+      }
       // The first sync writes the work into the new file.
       await convexMutation("cloudConnections:syncNow", { workId: body.workId });
       return NextResponse.json({ ok: true, bindingId, url: file.webViewLink });

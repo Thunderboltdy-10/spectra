@@ -12,7 +12,7 @@ export function ProfileFrame({ current, children }: { current: ProfilePage; chil
   const page = PROFILE_PAGES.find((entry) => entry.id === current) ?? PROFILE_PAGES[0];
 
   return (
-    <main className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
+    <div className="spectra-wave-y spectra-page-scroll relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
       <PageBody className="profile-page">
         <PageHeader title="Profile" lifeKey="Profile" description={page.description} />
         <PanelTabs
@@ -29,6 +29,6 @@ export function ProfileFrame({ current, children }: { current: ProfilePage; chil
           {children}
         </div>
       </PageBody>
-    </main>
+    </div>
   );
 }

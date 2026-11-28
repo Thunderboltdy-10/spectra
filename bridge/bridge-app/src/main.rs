@@ -5057,14 +5057,39 @@ const UPDATE_NUDGE_SPACING: std::time::Duration = std::time::Duration::from_secs
 /// After "Not now", the same version is asked about again this much later.
 const UPDATE_ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
-/// The version last put off with "Not now", and when.
-static UPDATE_PUT_OFF: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+/// The version last put off with "Not now" and when (Unix seconds), kept in the
+/// journal so a restart doesn't ask again at once.
+const UPDATE_PUT_OFF_KEY: &str = "update_put_off";
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+fn read_put_off(app: &tauri::AppHandle) -> Option<(String, u64)> {
+    let runtime = app.try_state::<BridgeRuntime>()?;
+    let held = runtime.journal.config(UPDATE_PUT_OFF_KEY).ok()??;
+    let (version, at) = held.split_once(' ')?;
+    Some((version.to_owned(), at.parse().ok()?))
+}
+
+fn write_put_off(app: &tauri::AppHandle, put_off: Option<(&str, u64)>) {
+    let Some(runtime) = app.try_state::<BridgeRuntime>() else {
+        return;
+    };
+    let _ = match put_off {
+        Some((version, at)) => runtime.journal.set_config(UPDATE_PUT_OFF_KEY, &format!("{version} {at}")),
+        None => runtime.journal.delete_config(UPDATE_PUT_OFF_KEY),
+    };
+}
 
 /// Whether an update found on its own is asked about now: always, unless that
-/// same version was put off within the last day.
-fn ask_about_update(version: &str, put_off: Option<&(String, std::time::Instant)>, now: std::time::Instant) -> bool {
+/// same version was put off within the last day. A clock set back counts as a day gone.
+fn ask_about_update(version: &str, put_off: Option<&(String, u64)>, now: u64) -> bool {
     match put_off {
-        Some((seen, at)) if seen == version => now.saturating_duration_since(*at) >= UPDATE_ASK_AGAIN,
+        Some((seen, at)) if seen == version => now < *at || now - at >= UPDATE_ASK_AGAIN.as_secs(),
         _ => true,
     }
 }
@@ -5074,8 +5099,8 @@ fn ask_about_update(version: &str, put_off: Option<&(String, std::time::Instant)
 /// the Devices page keeps an Update button meanwhile.
 async fn offer_update(app: &tauri::AppHandle, update: tauri_plugin_updater::Update) {
     let version = update.version.clone();
-    let now = std::time::Instant::now();
-    let put_off = UPDATE_PUT_OFF.lock().ok().and_then(|held| held.clone());
+    let now = unix_now();
+    let put_off = read_put_off(app);
     if !ask_about_update(&version, put_off.as_ref(), now) {
         return;
     }
@@ -5084,14 +5109,10 @@ async fn offer_update(app: &tauri::AppHandle, update: tauri_plugin_updater::Upda
         env!("CARGO_PKG_VERSION")
     );
     if agreed(app, words, "Update Spectra", "Update now").await {
-        if let Ok(mut held) = UPDATE_PUT_OFF.lock() {
-            *held = None;
-        }
+        write_put_off(app, None);
         install_when_idle(app.clone(), update).await;
     } else {
-        if let Ok(mut held) = UPDATE_PUT_OFF.lock() {
-            *held = Some((version.clone(), now));
-        }
+        write_put_off(app, Some((&version, now)));
         note_update(
             app,
             Some(format!("Spectra for desktop {version} is out. Choose Update when you're ready.")),
@@ -5406,17 +5427,19 @@ mod update_tests {
         BridgeActivity, UPDATE_ASK_AGAIN, UPDATE_OPEN_WORK_WAIT, UpdateGate, ask_about_update,
         update_gate,
     };
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     #[test]
     fn a_found_update_is_asked_about_and_not_now_waits_a_day() {
-        let now = Instant::now();
+        let now = 1_800_000_000;
         assert!(ask_about_update("0.2.4", None, now));
         let put_off = ("0.2.4".to_owned(), now);
-        assert!(!ask_about_update("0.2.4", Some(&put_off), now + Duration::from_secs(60)));
-        assert!(ask_about_update("0.2.4", Some(&put_off), now + UPDATE_ASK_AGAIN));
+        assert!(!ask_about_update("0.2.4", Some(&put_off), now + 60));
+        assert!(ask_about_update("0.2.4", Some(&put_off), now + UPDATE_ASK_AGAIN.as_secs()));
         // A newer version than the one put off is asked about at once.
-        assert!(ask_about_update("0.2.5", Some(&put_off), now + Duration::from_secs(60)));
+        assert!(ask_about_update("0.2.5", Some(&put_off), now + 60));
+        // A clock moved backwards doesn't hold the update off forever.
+        assert!(ask_about_update("0.2.4", Some(&put_off), now - 60));
     }
 
     fn activity(runs: usize, syncs: usize, open_works: usize) -> BridgeActivity {

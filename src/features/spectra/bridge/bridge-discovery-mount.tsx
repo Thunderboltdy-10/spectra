@@ -7,6 +7,7 @@ import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useSession } from "@/features/spectra/data/use-session";
 import { usePathname, useRouter } from "next/navigation";
 import { toast } from "@/components/ui/toast";
+import { RELAY_REACHED_EVENT, relayReachedRecently } from "./device-relay";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { backUpNow, backupIsDue, handOverEdits, mergeHandOvers, type BackupServer } from "./device-backup";
@@ -259,6 +260,11 @@ export function BridgeConnection() {
     else publishBridgeAvailability(hasDevice ? "not-running" : "not-installed");
   }, [checked, discovery.kind, hasDevice, joined]);
   useEffect(() => {
+    const reached = () => toast.dismiss("bridge-entry");
+    window.addEventListener(RELAY_REACHED_EVENT, reached);
+    return () => window.removeEventListener(RELAY_REACHED_EVENT, reached);
+  }, []);
+  useEffect(() => {
     if (inSetup || !unjoined || rejoinable || pathname.startsWith("/devices") || offeredRecently()) return;
     toast.info("Spectra for desktop is on this computer. Connect it to sync your files.", {
       id: "bridge-connect-offer",
@@ -291,7 +297,8 @@ export function BridgeConnection() {
           : null;
     // The mark on Devices keeps it; the toast says it once, when it is first seen.
     publishBridgeEntryIssue(issue);
-    if (!issue || entryPromptShown || pathname.startsWith("/devices")) return;
+    // The work already opens through the hub: the Devices mark keeps the issue, the toast would mislead.
+    if (!issue || entryPromptShown || pathname.startsWith("/devices") || relayReachedRecently()) return;
     entryPromptShown = true;
     toast.warning(issue.detail ? `${issue.title}. ${issue.detail}` : issue.title, {
       id: "bridge-entry",

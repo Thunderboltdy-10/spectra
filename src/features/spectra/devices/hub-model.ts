@@ -580,6 +580,14 @@ export function hubSummary(input: {
   const folders = [...(here?.folders ?? []), ...model.others.flatMap((device) => device.folders)];
   if (!folders.length) return { tone: "ok", sentence: "Connected. Add a folder or files to use them in Spectra." };
   const last = Math.max(0, ...[here, ...model.others].map((device) => device?.lastSyncAt ?? 0));
+  // A computer that's off can't be up to date: say which one, and that its folders wait for it.
+  const away = model.others.filter((device) => !device.live && device.folders.length);
+  if (away.length) {
+    const waits = away.reduce((sum, device) => sum + device.folders.length, 0);
+    const who = away.length === 1 ? `${away[0]!.name} is off` : `${away.length} computers are off`;
+    const lead = here?.live && here.folders.length ? "Up to date here. " : "";
+    return { tone: "ok", sentence: `${lead}${who}, so ${plural(waits, "folder")} there ${waits === 1 ? "syncs" : "sync"} when ${away.length === 1 ? "it's" : "they're"} back.` };
+  }
   return { tone: "ok", sentence: last ? `Everything's up to date. Last synced ${input.timeAgo(last)}.` : "Everything's up to date." };
 }
 

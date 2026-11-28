@@ -222,6 +222,49 @@ export const link = mutation({
   },
 });
 
+/**
+ * The link an import or export would make, if it is already there: a repeated
+ * or concurrent request reuses it instead of making a second work or file.
+ * By page or file for an import; by work (any connection of that provider,
+ * since a work has one link per provider) for an export.
+ */
+export const existingLink = query({
+  args: {
+    connectionId: v.id("cloudConnections"),
+    externalId: v.optional(v.string()),
+    workId: v.optional(v.id("spectraArtifacts")),
+  },
+  handler: async (ctx, args) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return null;
+    const connection = await ctx.db.get(args.connectionId);
+    if (!connection || connection.accountId !== actor.accountId) return null;
+    let binding: Doc<"cloudBindings"> | null = null;
+    if (args.externalId) {
+      const externalId = connection.provider === "notion" ? args.externalId.replace(/-/g, "").toLowerCase() : args.externalId;
+      binding = await ctx.db.query("cloudBindings")
+        .withIndex("by_connection_external", (q) => q.eq("connectionId", connection._id).eq("externalId", externalId))
+        .first();
+    } else if (args.workId) {
+      const workId = args.workId;
+      const links = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", workId)).take(BINDINGS_PER_WORK);
+      binding = links.find((link) => link.provider === connection.provider) ?? null;
+    }
+    if (!binding || binding.accountId !== actor.accountId) return null;
+    const work = await ctx.db.get(binding.workId);
+    return {
+      bindingId: binding._id,
+      workId: binding.workId,
+      connectionId: binding.connectionId,
+      externalId: binding.externalId,
+      externalUrl: binding.externalUrl,
+      seeded: Boolean(binding.baseStorageId),
+      createdAt: binding.createdAt,
+      workLive: Boolean(work && (work.status === "active" || work.status === "draft")),
+    };
+  },
+});
+
 export const unlink = mutation({
   args: { bindingId: v.id("cloudBindings") },
   handler: async (ctx, { bindingId }) => {
@@ -277,7 +320,7 @@ export const syncNow = mutation({
         pull: true, push: true, generation: binding.generation + 1, changedAt: at - PUSH_IDLE_MS, updatedAt: at,
         ...(sending ? {} : { state: "waiting", dueAt: at, attempts: 0, lastError: undefined }),
       });
-      if (!sending) await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id });
+      if (!sending) await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
     }
     return { sent: bindings.length };
   },

@@ -82,7 +82,9 @@ export function DeviceCard({
   const local = device.isThisComputer && device.live;
   const computer = device.isThisComputer ? "this computer" : device.name;
   const inside = opened ? device.folders.find((folder) => folder.id === opened) : undefined;
-  const older = !device.updateRequired && bridgeVersionOlder(device.version, latestVersion);
+  // A development edition (0.1.3+dev) updates from its own build, never from the public release.
+  const devEdition = /[+-]dev/i.test(device.version ?? "");
+  const older = !device.updateRequired && !devEdition && bridgeVersionOlder(device.version, latestVersion);
   const facts = [
     device.platformLabel,
     device.version ? `Spectra for desktop ${device.version}` : null,

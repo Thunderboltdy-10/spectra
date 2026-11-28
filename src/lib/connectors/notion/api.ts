@@ -8,7 +8,8 @@ import { openTokens, sealTokens, type ConnectorTokens, type TokenEnvelope } from
  * requests a second per integration, so requests for one token are spaced
  * here; a 429 becomes RATE_LIMITED:<seconds>, which the binding waits out
  * (convex/cloudSync.ts) instead of retrying. Notion rotates refresh tokens on
- * every refresh, so the new pair is stored before it is used.
+ * every refresh, so the new pair is stored before it is used, and only one
+ * sync of a connection refreshes at a time: the others take its new token.
  */
 
 export const NOTION_VERSION = "2026-03-11";
@@ -120,14 +121,40 @@ export class NotionError extends Error {
 
 type List<T> = { results: T[]; has_more: boolean; next_cursor: string | null };
 
+type Lease = { status: "granted" | "busy" | "revoked" } | { status: "changed"; token: TokenEnvelope };
+
+const LEASE_WAIT_MS = 1_500;
+const LEASE_WAITS = 8;
+
 /** One connection's client. Refreshes once on a 401 when Notion gave a refresh token. */
 export function notionClient(connection: NotionConnection) {
-  let tokens: ConnectorTokens = openTokens(connection.token, connection.accountId, "notion");
+  let envelope: TokenEnvelope = connection.token;
+  let tokens: ConnectorTokens = openTokens(envelope, connection.accountId, "notion");
   let refreshed = false;
+
+  /** Another sync already stored a newer token: use it instead of refreshing. */
+  function adopt(next: TokenEnvelope) {
+    envelope = next;
+    tokens = openTokens(next, connection.accountId, "notion");
+    return true;
+  }
+
+  async function lease(): Promise<Lease> {
+    return connectorGateway<Lease>("refreshLease", { connectionId: connection._id, ciphertext: envelope.ciphertext });
+  }
 
   async function refresh() {
     if (refreshed || !tokens.refreshToken) return false;
     refreshed = true;
+    let held = await lease();
+    for (let waited = 0; held.status === "busy" && waited < LEASE_WAITS; waited += 1) {
+      await new Promise((resolve) => setTimeout(resolve, LEASE_WAIT_MS));
+      held = await lease();
+    }
+    if (held.status === "changed") return adopt(held.token);
+    if (held.status === "revoked") throw new Error("CONNECTION_REVOKED: Notion no longer accepts this connection. Connect again.");
+    // Still refreshing elsewhere: try the whole sync again shortly rather than refresh twice.
+    if (held.status === "busy") throw new Error("RATE_LIMITED:30");
     let grant: NotionGrant;
     try {
       grant = await tokenRequest({ grant_type: "refresh_token", refresh_token: tokens.refreshToken });
@@ -138,7 +165,9 @@ export function notionClient(connection: NotionConnection) {
     }
     const next: ConnectorTokens = { accessToken: grant.access_token, refreshToken: grant.refresh_token ?? undefined };
     // Rotated: the old refresh token is dead the moment this one exists.
-    await connectorGateway("token", { connectionId: connection._id, token: sealTokens(next, connection.accountId, "notion") });
+    const sealed = sealTokens(next, connection.accountId, "notion");
+    await connectorGateway("token", { connectionId: connection._id, token: sealed });
+    envelope = sealed;
     tokens = next;
     return true;
   }

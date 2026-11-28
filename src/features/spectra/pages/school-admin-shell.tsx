@@ -507,7 +507,7 @@ export function SchoolAdminShell() {
 
   if (!overview)
     return (
-      <main className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
+      <div className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
         <PageBody>
           <PageHeader title="School admin" />
           {loading ? (
@@ -518,7 +518,7 @@ export function SchoolAdminShell() {
             </div>
           ) : null}
         </PageBody>
-      </main>
+      </div>
     );
 
   const commands: BarCommand[] = [
@@ -535,7 +535,7 @@ export function SchoolAdminShell() {
   const surface: SurfaceProps = { operatorSessionId, busy, mutate, refreshKey, readOnly };
 
   return (
-    <main className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
+    <div className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
       {session ? (
         <div className="admin-operator" role="status">
           <KeyRound size={14} aria-hidden />
@@ -599,7 +599,7 @@ export function SchoolAdminShell() {
           <AuditSurface operatorSessionId={operatorSessionId} refreshKey={refreshKey} />
         )}
       </PageBody>
-    </main>
+    </div>
   );
 }
 

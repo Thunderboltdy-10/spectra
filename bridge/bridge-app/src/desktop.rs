@@ -329,6 +329,15 @@ pub fn set_dock_presence(app: &tauri::AppHandle) {
     let _ = app;
 }
 
+fn show_window(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    set_dock_presence(app);
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    #[cfg(target_os = "macos")]
+    crate::mac::come_to_front(app);
+}
+
 /// Opens Spectra, or brings its window to the front. `path` (such as
 /// `/devices`) goes straight to that page; without one the window starts at
 /// the local start page, which waits for the network and then opens Spectra.
@@ -338,9 +347,7 @@ pub fn open(app: &tauri::AppHandle, journal: std::sync::Arc<Journal>, site: Desk
         if let Some(target) = target {
             let _ = window.navigate(target);
         }
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        show_window(app, &window);
         return;
     }
     let url = match target {
@@ -362,9 +369,7 @@ pub fn open(app: &tauri::AppHandle, journal: std::sync::Arc<Journal>, site: Desk
             watch_window(app, &window, Some(journal.clone()));
             #[cfg(windows)]
             keep_zoom(&window, journal.clone());
-            let _ = window.show();
-            let _ = window.set_focus();
-            set_dock_presence(app);
+            show_window(app, &window);
         }
         Err(error) => {
             crate::record_runtime_error(&journal, "Could not open the Spectra window", &error);
@@ -575,42 +580,72 @@ pub fn shell_open(target: &std::ffi::OsStr) -> std::io::Result<()> {
     .map_err(std::io::Error::other)
 }
 
-/// Windows finds apps by their Start menu entry. An update never makes one, so
-/// a computer that came here from Spectra Bridge had none and Spectra could not
-/// be found by searching. Made once: someone who takes it away meant to.
+/// Windows finds Spectra by its Start menu entry. The link can disappear after
+/// migration, or still point at an older executable after an update.
 #[cfg(windows)]
 pub fn ensure_start_menu_entry(journal: &Journal) {
-    const DONE: &str = "start_menu_entry";
     // A release build run from where it was compiled is not the installed app.
-    if (spectra_bridge_core::development_build() && !edition::DEVELOPMENT) || journal.config(DONE).ok().flatten().is_some() {
+    if spectra_bridge_core::development_build() && !edition::DEVELOPMENT {
         return;
     }
-    let (Some(roaming), Ok(exe)) = (std::env::var_os("APPDATA").map(std::path::PathBuf::from), std::env::current_exe())
-    else {
-        return;
-    };
-    let programs = roaming.join("Microsoft\\Windows\\Start Menu\\Programs");
-    let entry = programs.join(format!("{}.lnk", edition::NAME));
-    // The installer may have put it in a folder of its own.
-    let known = entry.exists() || programs.join(edition::NAME).join(format!("{}.lnk", edition::NAME)).exists();
-    if !known && let Err(error) = write_shortcut(&exe, &entry) {
+    let result = (|| -> anyhow::Result<()> {
+        let exe = std::env::current_exe()?;
+        let programs = start_menu_programs()?;
+        let name = format!("{}.lnk", edition::NAME);
+        let grouped = programs.join(edition::NAME).join(&name);
+        let entry = if grouped.exists() { grouped } else { programs.join(&name) };
+        write_shortcut(&exe, &entry)
+    })();
+    if let Err(error) = result {
         let _ = journal.set_config("start_menu_entry_problem", &error.to_string());
-        return;
+    } else if journal.config("start_menu_entry_problem").ok().flatten().is_some() {
+        let _ = journal.delete_config("start_menu_entry_problem");
     }
-    let _ = journal.set_config(DONE, "1");
+}
+
+#[cfg(windows)]
+fn start_menu_programs() -> anyhow::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Programs, KF_FLAG_CREATE, SHGetKnownFolderPath};
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_CREATE, None)?;
+        let programs = std::ffi::OsString::from_wide(path.as_wide());
+        CoTaskMemFree(Some(path.0.cast()));
+        Ok(programs.into())
+    }
 }
 
 #[cfg(windows)]
 fn write_shortcut(exe: &std::path::Path, entry: &std::path::Path) -> anyhow::Result<()> {
+    use std::os::windows::ffi::OsStringExt;
     use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
     use windows::core::{HSTRING, Interface};
     let exe = exe.to_path_buf();
     let entry = entry.to_path_buf();
     on_com_thread(move || unsafe {
+        let entry = HSTRING::from(entry.as_os_str());
+        let existing: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let file: IPersistFile = existing.cast()?;
+        let mut target = [0; 1024];
+        let mut arguments = [0; 2];
+        if file.Load(&entry, STGM_READ).is_ok()
+            && existing.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).is_ok()
+            && existing.GetArguments(&mut arguments).is_ok()
+            && arguments[0] == 0
+        {
+            let end = target.iter().position(|unit| *unit == 0).unwrap_or(target.len());
+            let target = std::ffi::OsString::from_wide(&target[..end]);
+            if let (Ok(target), Ok(current)) = (std::fs::canonicalize(target), exe.canonicalize())
+                && target == current
+            {
+                return Ok(());
+            }
+        }
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(exe.as_os_str()))?;
         if let Some(folder) = exe.parent() {
@@ -621,7 +656,7 @@ fn write_shortcut(exe: &std::path::Path, entry: &std::path::Path) -> anyhow::Res
         store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(edition::IDENTIFIER))?;
         store.Commit()?;
         let file: IPersistFile = link.cast()?;
-        file.Save(&HSTRING::from(entry.as_os_str()), true)?;
+        file.Save(&entry, true)?;
         Ok(())
     })
 }

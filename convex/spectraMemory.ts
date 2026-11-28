@@ -123,6 +123,8 @@ export const update = mutation({
     placeIds: v.optional(v.array(v.string())),
     source: v.optional(v.union(v.literal("spectra"), v.literal("you"), v.literal("passport"))),
     origin: v.optional(v.string()),
+    /** Undo of a forget: never writes over a note made under the same name since; it comes back beside it. */
+    restore: v.optional(v.boolean()),
   },
   handler: async (ctx, args): Promise<MemoryChangeResult> => {
     const actor = await requireActor(ctx);
@@ -164,9 +166,20 @@ export const update = mutation({
       return { ok: true, message: `Saved. ${label} is ${applied.text.length} of ${MEMORY_CAPS[args.file]} characters.` };
     }
 
-    const slug = memorySlug(args.slug ?? args.title ?? "");
+    let slug = memorySlug(args.slug ?? args.title ?? "");
     if (!slug) return { ok: false, message: "A topic needs a slug, such as mit-interview." };
-    const existing = await topicRow(ctx, actor.accountId, slug);
+    let existing = await topicRow(ctx, actor.accountId, slug);
+    let beside: string | undefined;
+    if (args.restore && existing && !args.remove) {
+      // Someone wrote this name again after the forget: their note stays, the old one returns as "earlier".
+      const taken = slug;
+      for (let n = 1; n <= 20 && existing; n += 1) {
+        slug = memorySlug(`${taken}-earlier${n > 1 ? `-${n}` : ""}`);
+        existing = await topicRow(ctx, actor.accountId, slug);
+      }
+      if (existing) return { ok: false, message: "A newer note has that name, so the forgotten one wasn't put back." };
+      beside = taken;
+    }
     if (args.remove) {
       if (existing) {
         await ctx.db.delete(existing._id);
@@ -177,7 +190,7 @@ export const update = mutation({
     }
     if (!existing && current.topics.length >= MEMORY_CAPS.topics)
       return { ok: false, message: `There are already ${current.topics.length} topics, which is far more than help. Merge the ones that overlap and erase the ones that no longer matter first.` };
-    const title = (args.title?.trim() || existing?.title || slug.replace(/-/g, " ")).slice(0, MEMORY_CAPS.topicTitle);
+    const title = (beside && args.title?.trim() ? `${args.title.trim()} (earlier)` : args.title?.trim() || existing?.title || slug.replace(/-/g, " ")).slice(0, MEMORY_CAPS.topicTitle);
     const summary = (args.summary?.trim() || existing?.summary || "").slice(0, MEMORY_CAPS.topicSummary);
     if (!summary)
       return { ok: false, message: "A new topic needs a one-line summary, so it can be found later without opening it." };
@@ -229,6 +242,7 @@ export const update = mutation({
     const after = { title, summary, content: applied.text };
     if (!sameTopicText(before, after)) await journal(slug, before, after);
     const where = load === "always" ? "read before every message" : load === "place" ? "read in its workspaces" : "opened when it matters";
+    if (beside) return { ok: true, message: `A newer note took that name, so the forgotten one is back beside it as “${title}”.` };
     return { ok: true, message: `Saved. The topic ${slug} is ${applied.text.length} of ${MEMORY_CAPS.topic} characters, ${where}.` };
   },
 });

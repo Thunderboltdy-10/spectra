@@ -13,13 +13,13 @@ export default async function SuperadminPage() {
     // Anyone else who reaches the address is told plainly, not shown a failure.
     if (!(error instanceof Error) || !error.message.startsWith("AUTH_OPERATOR_REQUIRED")) throw error;
     return (
-      <main className="grid h-full min-h-0 flex-1 place-items-center" data-spectra-app-surface="true">
+      <div className="grid h-full min-h-0 flex-1 place-items-center" data-spectra-app-surface="true">
         <EmptyState
           icon="identity"
           title="This page is for Spectra's operators."
           action={<Link href="/home" className={buttonVariants({ variant: "ghost" })}>Go to Home</Link>}
         />
-      </main>
+      </div>
     );
   }
   return (

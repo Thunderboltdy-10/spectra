@@ -83,6 +83,8 @@ export async function syncGoogleSheet(
   if (merged.localChanged) {
     const { requests, pairing } = sheetsRequests(fresh.sheets, merged.sheets, gridOf(fresh.spreadsheet));
     if (requests.length) {
+      // Sheets has no revision check: a Drive version that moved since the read means someone typed. Start over.
+      if ((await liveFile(client, fileId)).version !== file.version) throw new Error("CONNECTOR_REMOTE_MOVED");
       await client.request("POST", `${SHEETS}/${encodeURIComponent(fileId)}:batchUpdate`, { requests }).catch((error) => {
         // Two sheets named alike, or a range Sheets refuses: show it on the link rather than retrying forever.
         if (error instanceof GoogleError && error.status === 400) throw new Error(`REMOTE_REFUSED: ${error.message}`);

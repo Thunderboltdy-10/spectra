@@ -20,6 +20,7 @@ const operation = v.union(
   v.literal("token"),
   v.literal("changes"),
   v.literal("channel"),
+  v.literal("refreshLease"),
 );
 
 /** A base is a list of regions; a work past this is too large to sync anyway. */
@@ -105,6 +106,12 @@ export const exchange = action({
         connectionId: payload.connectionId as Id<"cloudConnections">,
         ...(payload.token ? { token: payload.token as { ciphertext: string; nonce: string; authTag: string; keyVersion: number } } : {}),
         ...(typeof payload.revoked === "string" ? { revoked: payload.revoked } : {}),
+      });
+
+    if (args.operation === "refreshLease")
+      return ctx.runMutation(internal.cloudSync.leaseRefresh, {
+        connectionId: payload.connectionId as Id<"cloudConnections">,
+        ciphertext: String(payload.ciphertext ?? ""),
       });
 
     if (args.operation === "changes")

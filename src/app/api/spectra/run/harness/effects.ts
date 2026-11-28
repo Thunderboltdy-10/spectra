@@ -359,7 +359,7 @@ export async function executeApplicationCommand(
     if (action === "create_workspace") {
       const name = String(parsed.name ?? "").trim();
       // A workspace of that name may already be there (a ManageBac class, one made earlier): use it.
-      const existing = destinationId ? undefined : sameWorkspace((await readPlaces(actorClerkId)).places, name);
+      const existing = destinationId ? undefined : sameWorkspace((await readPlaces(actorClerkId).catch(() => null))?.places ?? [], name);
       if (existing) {
         onUiEvent?.({
           key: "organize_library",
@@ -1444,7 +1444,8 @@ export function sameWorkspace<T extends { id: string; title: string; isClass?: b
   const key = workspaceKey(name);
   if (!key) return undefined;
   const exact = places.filter((place) => workspaceKey(place.title) === key);
-  if (exact.length) return exact.length === 1 ? exact[0] : undefined;
+  // Two already share the name: a third would only add to it. The class wins, else the first listed.
+  if (exact.length) return exact.find((place) => place.isClass) ?? exact[0];
   if (key.length < 4) return undefined;
   const padded = (text: string) => ` ${workspaceKey(text)} `;
   const classes = places.filter((place) => {

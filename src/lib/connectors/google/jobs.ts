@@ -134,6 +134,7 @@ export async function scanGoogleChanges(connectionId: string) {
     return { state: "started" };
   }
   const found: Array<{ fileId: string; version?: string; removed?: boolean }> = [];
+  let caughtUp = false;
   for (let page = 0; page < 20 && token; page += 1) {
     const result = await client.changes(token);
     for (const change of result.changes ?? []) {
@@ -146,14 +147,23 @@ export async function scanGoogleChanges(connectionId: string) {
     }
     if (result.newStartPageToken) {
       token = result.newStartPageToken;
+      caughtUp = true;
       break;
     }
     token = result.nextPageToken;
   }
   // The latest change of a file is the one that counts.
   const latest = [...new Map(found.map((change) => [change.fileId, change])).values()];
-  for (let start = 0; start === 0 || start < latest.length; start += 500)
-    await connectorGateway("changes", { connectionId, pageToken: token ?? connection.changesPageToken, changes: latest.slice(start, start + 500) });
+  // Only the last batch moves the cursor: a failure before it leaves every change to be read again.
+  const batches = Math.max(1, Math.ceil(latest.length / 500));
+  for (let batch = 0; batch < batches; batch += 1)
+    await connectorGateway("changes", {
+      connectionId,
+      pageToken: batch === batches - 1 ? token ?? connection.changesPageToken : connection.changesPageToken,
+      changes: latest.slice(batch * 500, batch * 500 + 500),
+    });
+  // More pages than one round reads: Convex asks for the next round.
+  if (!caughtUp && token) return { state: "more" };
   return { state: latest.length ? "flagged" : "unchanged" };
 }
 

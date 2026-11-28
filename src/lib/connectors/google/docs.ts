@@ -63,27 +63,23 @@ async function writeDoc(
 ) {
   let calls = 0;
   let state = first;
-  const flat = flatten(target);
-  const body = bodyRequests(state.read, state.entries, flat);
-  if (body.length) {
-    await batchUpdate(client, fileId, body, state.doc.revisionId);
+  /** One step, then the doc as it left it. Someone typing in Docs between steps starts the sync over. */
+  const step = async (requests: unknown[]) => {
+    const written = await batchUpdate(client, fileId, requests, state.doc.revisionId);
     calls += 1;
     state = await readDocRegions(client, fileId, mediaUrl, target);
-  }
+    const left = written.writeControl?.requiredRevisionId;
+    if (left && state.doc.revisionId && state.doc.revisionId !== left) throw new Error("CONNECTOR_REMOTE_MOVED");
+  };
+  const flat = flatten(target);
+  const body = bodyRequests(state.read, state.entries, flat);
+  if (body.length) await step(body);
   const tables = tableTargets(target);
   if (tables.size) {
     const structure = tableStructureRequests(state.entries, tables);
-    if (structure.length) {
-      await batchUpdate(client, fileId, structure, state.doc.revisionId);
-      calls += 1;
-      state = await readDocRegions(client, fileId, mediaUrl, target);
-    }
+    if (structure.length) await step(structure);
     const cells = tableCellRequests(state.entries, tables);
-    if (cells.length) {
-      await batchUpdate(client, fileId, cells, state.doc.revisionId);
-      calls += 1;
-      state = await readDocRegions(client, fileId, mediaUrl, target);
-    }
+    if (cells.length) await step(cells);
   }
   return calls ? { ...state, regions: docRegions(state.entries), calls } : undefined;
 }

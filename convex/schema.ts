@@ -443,10 +443,19 @@ export default defineSchema({
     .index("by_account", ["accountId"]),
 
   /** What the daily cost canary found: who used ten times the median or more. */
+  // Cloud connector syncs one account asked for in a day (Notion, Google), for the canary.
+  connectorDailySends: defineTable({
+    accountId: v.id("accounts"),
+    day: v.string(),
+    sends: v.number(),
+  })
+    .index("by_account_day", ["accountId", "day"])
+    .index("by_day", ["day"]),
+
   costCanaryReports: defineTable({
     day: v.string(),
     lines: v.array(v.object({
-      kind: v.union(v.literal("bridge_calls"), v.literal("model_tokens")),
+      kind: v.union(v.literal("bridge_calls"), v.literal("model_tokens"), v.literal("connector_sends")),
       accountId: v.id("accounts"),
       deviceId: v.optional(v.id("bridgeDevices")),
       quantity: v.number(),
@@ -3161,6 +3170,8 @@ export default defineSchema({
     changesPageToken: v.optional(v.string()),
     /** A ping arrived: the next scan lists what changed. */
     changesDueAt: v.optional(v.number()),
+    /** One sync at a time refreshes the token (Notion rotates it on every refresh). */
+    refreshingUntil: v.optional(v.number()),
     lastUsedAt: v.number(),
     createdAt: v.number(),
     updatedAt: v.number(),

@@ -25,8 +25,8 @@ export async function GET(request: NextRequest) {
   authorize.searchParams.set("response_type", "code");
   authorize.searchParams.set("scope", GOOGLE_SCOPES.join(" "));
   authorize.searchParams.set("access_type", "offline");
-  // Consent every time, so Google sends the refresh token a lasting link needs.
-  authorize.searchParams.set("prompt", "consent");
+  // Choose the account each time (a second one can be added), and consent, so Google sends the refresh token a lasting link needs.
+  authorize.searchParams.set("prompt", "select_account consent");
   authorize.searchParams.set("include_granted_scopes", "true");
   authorize.searchParams.set("redirect_uri", `${request.nextUrl.origin}/api/spectra/connectors/google/callback`);
   authorize.searchParams.set("state", state);

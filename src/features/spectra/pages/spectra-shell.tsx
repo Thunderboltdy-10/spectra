@@ -687,7 +687,7 @@ function OverviewLoadFailure({
   onRetry: () => void;
 }) {
   return (
-    <main className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 py-12">
+    <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 py-12">
       <ProductErrorState
         title="Spectra did not load"
         detail={message}
@@ -697,13 +697,13 @@ function OverviewLoadFailure({
           </Button>
         }
       />
-    </main>
+    </div>
   );
 }
 
 function NeedsSchoolEmpty() {
   return (
-    <main className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 py-12">
+    <div className="grid min-h-0 flex-1 place-items-center overflow-y-auto px-6 py-12">
       <ProductEmptyState
         icon={School}
         title="Join your school to open Spectra"
@@ -714,7 +714,7 @@ function NeedsSchoolEmpty() {
           </Button>
         }
       />
-    </main>
+    </div>
   );
 }
 
@@ -4364,14 +4364,14 @@ export function SpectraShell({
                           }
                         />
                       ) : surfaceLoading || !scopeReady ? (
-                        <main className="spectra-workspace-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
+                        <div className="spectra-workspace-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
                           <WorkspaceContentSkeleton shelf={surface === "library" && !requestedWorkspaceId && !currentLibraryNodeId} />
-                        </main>
+                        </div>
                       ) : (
                         /* One surface. The Library scoped to whatever is open owns
                        the location, the search, the filter, the create menu and
                        the rail (CANON D41). */
-                        <main className="spectra-workspace-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
+                        <div className="spectra-workspace-content relative isolate z-chrome flex min-h-0 flex-1 flex-col overflow-hidden">
                           <LibraryOrganizer
                             key={scopeNodeId ?? "root"}
                             scope={
@@ -4424,7 +4424,7 @@ export function SpectraShell({
                               setSelectedContextIds(new Set(ids));
                             }}
                           />
-                        </main>
+                        </div>
                       )}
                     </div>
                     {!studio.isOpen &&

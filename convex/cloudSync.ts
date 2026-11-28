@@ -10,6 +10,8 @@ import { appendRoomUpdate, parseGatewayProjection } from "./collaborationGateway
 import { commitChangeGroup, commitDirectHumanChange, commitHumanCheckpoint } from "./changeGroups";
 import { buildArtifactTextIndex } from "./spectraShared";
 import { syncSourceNodes } from "./orgTreeShared";
+import { platformStopped } from "./platformControls";
+import { addConnectorSend } from "./costCanary";
 import {
   BINDINGS_PER_WORK, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
   REMOTE_GONE_KEEP_MS, RETRY_DELAYS_MS, SCAN_DELAY_MS, SEND_STALE_MS, budgetOpensAt, flagBinding, idleFor,
@@ -29,7 +31,18 @@ import {
  * Nothing here polls. Spectra's edits flag through `noteCloudChange` (only for
  * works marked `cloudBound`), Notion's through its webhook, Google's through a
  * push channel per connection that is renewed only while it is used.
+ *
+ * The platform's background stop holds every automatic sync (a person's Sync
+ * now still goes), and each send is counted for the account, so the morning
+ * cost canary sees a link that keeps syncing.
  */
+
+/** How long a link held by the platform's background stop waits before it looks again. */
+const STOPPED_RETRY_MS = 15 * 60_000;
+/** A Drive scan reads this many rounds of pages before it rests until the next ping. */
+const SCAN_ROUNDS = 25;
+/** A token refresh in flight; past this, another sync may take over. */
+const REFRESH_LEASE_MS = 30_000;
 
 async function sha256Base64Url(value: string) {
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
@@ -85,8 +98,8 @@ async function wait(ctx: SyncCtx, row: Doc<"cloudBindings">, dueAt: number, patc
 }
 
 export const claim = internalMutation({
-  args: { bindingId: v.id("cloudBindings") },
-  handler: async (ctx, { bindingId }) => {
+  args: { bindingId: v.id("cloudBindings"), manual: v.optional(v.boolean()) },
+  handler: async (ctx, { bindingId, manual }) => {
     const row = await ctx.db.get(bindingId);
     if (!row) return { state: "empty" as const };
     const at = Date.now();
@@ -111,13 +124,22 @@ export const claim = internalMutation({
       await park(ctx, row, "CONNECTION_REVOKED");
       return { state: "parked" as const };
     }
+    if (!manual && await platformStopped(ctx, "background")) {
+      await wait(ctx, row, at + STOPPED_RETRY_MS);
+      return { state: "stopped" as const };
+    }
     const opensAt = budgetOpensAt(row, at);
     if (opensAt > at) {
       await wait(ctx, row, opensAt);
       return { state: "limited" as const };
     }
     await ctx.db.patch(row._id, { ...spend(row, at), state: "sending", sentGeneration: row.generation, sentAt: at, updatedAt: at });
-    if (at - connection.lastUsedAt > HOUR_MS) await ctx.db.patch(connection._id, { lastUsedAt: at });
+    await addConnectorSend(ctx, row.accountId, at);
+    if (at - connection.lastUsedAt > HOUR_MS) {
+      await ctx.db.patch(connection._id, { lastUsedAt: at });
+      // Used again after a quiet spell: a Google channel that lapsed meanwhile comes back.
+      await ensureChannel(ctx, connection);
+    }
     await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "binding", bindingId: row._id, generation: row.generation, provider: row.provider } });
     return { state: "sending" as const };
   },
@@ -126,7 +148,7 @@ export const claim = internalMutation({
 const job = v.union(
   v.object({ kind: v.literal("binding"), bindingId: v.id("cloudBindings"), generation: v.number(),
     provider: v.optional(v.union(v.literal("notion"), v.literal("google"))) }),
-  v.object({ kind: v.literal("changes"), connectionId: v.id("cloudConnections") }),
+  v.object({ kind: v.literal("changes"), connectionId: v.id("cloudConnections"), round: v.optional(v.number()) }),
   v.object({ kind: v.literal("channel"), connectionId: v.id("cloudConnections") }),
   v.object({
     kind: v.literal("revoke"),
@@ -171,6 +193,11 @@ export const send = internalAction({
     } else if (!outcome.ok) {
       console.warn(`[connectors] ${work.kind} failed: ${outcome.error}`);
       if (work.kind === "changes") await ctx.runMutation(internal.cloudSync.scanFailed, { connectionId: work.connectionId });
+    } else if (work.kind === "changes" && outcome.state === "more" && (work.round ?? 0) + 1 < SCAN_ROUNDS) {
+      // A long run of Drive changes: the next round starts where this one stopped.
+      await ctx.scheduler.runAfter(2_000, internal.cloudSync.send, {
+        job: { kind: "changes", connectionId: work.connectionId, round: (work.round ?? 0) + 1 },
+      });
     }
   },
 });
@@ -450,8 +477,27 @@ export const storeToken = internalMutation({
       await ctx.db.patch(connection._id, { state: "revoked", errorCode: args.revoked.slice(0, 120), updatedAt: at });
       return { status: "revoked" as const };
     }
-    if (args.token) await ctx.db.patch(connection._id, { token: args.token, state: "active", errorCode: undefined, updatedAt: at });
+    if (args.token)
+      await ctx.db.patch(connection._id, { token: args.token, state: "active", errorCode: undefined, refreshingUntil: undefined, updatedAt: at });
     return { status: "stored" as const };
+  },
+});
+
+/**
+ * Before a sync refreshes a connection's token: another sync may have done it
+ * already (its new token comes back), or be doing it now (wait for it). Notion
+ * rotates refresh tokens, so two refreshes at once would end the connection.
+ */
+export const leaseRefresh = internalMutation({
+  args: { connectionId: v.id("cloudConnections"), ciphertext: v.string() },
+  handler: async (ctx, args) => {
+    const connection = await ctx.db.get(args.connectionId);
+    if (!connection || connection.state !== "active") return { status: "revoked" as const };
+    if (connection.token.ciphertext !== args.ciphertext) return { status: "changed" as const, token: connection.token };
+    const at = Date.now();
+    if ((connection.refreshingUntil ?? 0) > at) return { status: "busy" as const };
+    await ctx.db.patch(connection._id, { refreshingUntil: at + REFRESH_LEASE_MS });
+    return { status: "granted" as const };
   },
 });
 
@@ -497,6 +543,8 @@ export const googlePing = internalMutation({
     const connection = await ctx.db.query("cloudConnections").withIndex("by_channel", (q) => q.eq("channelId", args.channelId)).unique();
     if (!connection || String(connection._id) !== args.token || connection.state !== "active") return { status: "unknown" as const };
     if (args.state === "sync") return { status: "ready" as const };
+    // Held: opening a work or Sync now catches up once the stop lifts.
+    if (await platformStopped(ctx, "background")) return { status: "stopped" as const };
     const at = Date.now();
     if (connection.changesDueAt && connection.changesDueAt > at - SEND_STALE_MS) return { status: "queued" as const };
     await ctx.db.patch(connection._id, { changesDueAt: at + SCAN_DELAY_MS, updatedAt: at });
@@ -597,20 +645,27 @@ export const sweep = internalMutation({
  * once), and removes links to pages gone for good.
  */
 export const daily = internalMutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { cursor: v.optional(v.string()) },
+  handler: async (ctx, { cursor }) => {
     const at = Date.now();
-    const ending = await ctx.db.query("cloudConnections")
-      .withIndex("by_provider_channel_expiry", (q) => q.eq("provider", "google").lt("channelExpiresAt", at + CHANNEL_RENEW_AHEAD_MS))
-      .take(200);
+    if (await platformStopped(ctx, "background")) return { renewed: 0, removed: 0 };
+    // Channels that end soon or ended this week. One that lapsed longer ago
+    // comes back when its connection is used again (see `claim`). A page at a
+    // time, so idle connections can't crowd out the ones in use.
+    const page = await ctx.db.query("cloudConnections")
+      .withIndex("by_provider_channel_expiry", (q) =>
+        q.eq("provider", "google").gt("channelExpiresAt", at - CHANNEL_USED_WITHIN_MS).lt("channelExpiresAt", at + CHANNEL_RENEW_AHEAD_MS))
+      .paginate({ numItems: 200, cursor: cursor ?? null });
     let renewed = 0;
-    for (const connection of ending) {
+    for (const connection of page.page) {
       if (connection.state !== "active" || at - connection.lastUsedAt > CHANNEL_USED_WITHIN_MS) continue;
       const bound = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).first();
       if (!bound) continue;
       await ctx.scheduler.runAfter(renewed * 2_000, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id } });
       renewed += 1;
     }
+    if (!page.isDone) await ctx.scheduler.runAfter(renewed * 2_000 + 1_000, internal.cloudSync.daily, { cursor: page.continueCursor });
+    if (cursor) return { renewed, removed: 0 };
     const parked = await ctx.db.query("cloudBindings")
       .withIndex("by_state_due", (q) => q.eq("state", "parked").lt("dueAt", at - REMOTE_GONE_KEEP_MS))
       .take(100);

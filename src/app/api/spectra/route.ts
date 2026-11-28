@@ -994,6 +994,7 @@ async function handlePost(request: NextRequest) {
               ? body.source
               : typeof body.rewrite === "string" || typeof body.add === "string" ? "you" : undefined,
           origin: body.restore === true ? text("origin") : undefined,
+          restore: body.restore === true ? true : undefined,
         }),
       );
     }

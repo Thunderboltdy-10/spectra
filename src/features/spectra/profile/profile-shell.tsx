@@ -60,7 +60,10 @@ export function ProfileShell() {
     [loadHead],
   );
 
-  /** Forgets a note at once; the toast after it puts the note back as it was, under whoever wrote it. */
+  /**
+   * Forgets a note at once; the toast after it puts the note back as it was, under whoever wrote it. A note
+   * written under the same name in between is kept, and the old one comes back beside it.
+   */
   const forget = useCallback(
     async (topic: MemoryTopicEntry) => {
       const kept = await getSpectraMemoryTopic(topic.slug).catch(() => null);
@@ -95,7 +98,8 @@ export function ProfileShell() {
             })
               .then((restored) => {
                 if (!restored.ok) throw new Error(restored.message);
-                toast.success(`Put back “${topic.title}”.`);
+                if (restored.message.startsWith("A newer note")) toast.success(restored.message);
+                else toast.success(`Put back “${topic.title}”.`);
                 return loadHead();
               })
               .catch(() => toast.error(`“${topic.title}” couldn’t be put back.`));

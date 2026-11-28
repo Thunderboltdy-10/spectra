@@ -34,7 +34,7 @@ export function CostCanary() {
                 <p className="text-ui font-medium text-[var(--text-primary)]">{line.device ?? line.account}</p>
                 <p className="text-caption text-[var(--text-secondary)]">
                   {line.device ? `${line.account}. ` : ""}
-                  {number.format(line.quantity)} {line.kind === "bridge_calls" ? "calls to Spectra" : "model tokens"}, against a median of{" "}
+                  {number.format(line.quantity)} {line.kind === "bridge_calls" ? "calls to Spectra" : line.kind === "connector_sends" ? "Notion and Google syncs" : "model tokens"}, against a median of{" "}
                   {number.format(Math.round(line.median))}.
                 </p>
               </div>

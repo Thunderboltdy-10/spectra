@@ -184,26 +184,33 @@ their text; their geometry is preserved. Videos, charts, word art, groups and li
 
 ## Setting it up
 
-Notion (once, for the deployment):
+Spectra registers with each provider once per environment. Each user then authorizes their own account in **Profile → Connections**. The app reads the same variable names in each environment. The credentials and callback hosts are specific to the environment.
 
-1. Create a public integration at notion.so/profile/integrations. Capabilities: read content, update content, insert
-   content. Redirect URI: `https://spectra.ink/api/spectra/connectors/notion/callback` (and
-   `http://localhost:<port>/...` for local).
-2. Next env: `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET`.
-3. In the integration's Webhooks tab, subscribe `https://<convex-site>/connectors/notion` to page events. Notion sends a
-   verification token once; it appears in the Convex logs (`[connectors] Notion verification token`). Paste it in
-   Notion's Verify box, and set it as the Convex env `NOTION_WEBHOOK_VERIFICATION_TOKEN`.
+| Setting | Development instance 8 | Production |
+| --- | --- | --- |
+| Notion OAuth integration | **Spectra Dev**, scoped to test workspaces | **Spectra**, with **Any workspace** as the installation scope |
+| Notion redirect URI | `http://localhost:3000/api/spectra/connectors/notion/callback` | `https://spectra.ink/api/spectra/connectors/notion/callback` |
+| Google Cloud project and consent | **Spectra Dev** project, **External / Testing** with named test users | Separate **Spectra** project, **External / In production** at launch |
+| Google authorized JavaScript origin | `http://localhost:3000` | `https://spectra.ink` |
+| Google redirect URI | `http://localhost:3000/api/spectra/connectors/google/callback` | `https://spectra.ink/api/spectra/connectors/google/callback` |
+| Next configuration | `.spectra-local/instances/8/env.local` | Vercel **Production** environment variables |
+| Convex | Instance 8 deployment | Production deployment |
 
-Google (once, for the deployment):
+Use the exact host seen in the browser during consent. A hosted preview that exercises OAuth needs an explicitly registered preview origin and callback, non-production credentials, and a separate Convex deployment. Scope the production credentials to Vercel **Production** only. Vercel applies changes to new deployments. [Vercel environments](https://vercel.com/docs/environment-variables)
 
-1. A Google Cloud project with the Drive, Docs, Sheets, Slides and Picker APIs enabled.
-2. An OAuth client (web application), redirect `https://spectra.ink/api/spectra/connectors/google/callback`. Consent
-   screen with scopes `openid`, `email`, `drive.file`.
-3. An API key restricted to the Picker API and to Spectra's origins.
-4. Next env: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `NEXT_PUBLIC_GOOGLE_PICKER_KEY`, `NEXT_PUBLIC_GOOGLE_APP_ID`
-   (the project number).
+### Provider registrations
 
-Both: Convex env `SPECTRA_APP_URL` and `SPECTRA_COLLAB_BRIDGE_KEY` (already set for the Word outbox).
+1. Create each Notion OAuth integration with **Read content**, **Update content**, and **Insert content**. Choose its installation scope when creating the integration. The public production integration can be used directly from Spectra without a Marketplace listing. Set `NOTION_CLIENT_ID` and `NOTION_CLIENT_SECRET` in Next. [Notion authorization](https://developers.notion.com/guides/authorization/overview)
+2. In each Google Cloud project, enable Drive, Docs, Sheets, Slides, and Picker. Create a **Web application** OAuth client with the matching origin and callback. The consent scopes are `openid`, `email`, `profile`, and `https://www.googleapis.com/auth/drive.file`. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in Next. [Google web-server OAuth](https://developers.google.com/identity/protocols/oauth2/web-server) · [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+3. Create a Picker browser key in the same Google project. Limit it to the Picker API and allow the environment's website plus `https://docs.google.com/*`. Set `NEXT_PUBLIC_GOOGLE_PICKER_KEY` to the key and `NEXT_PUBLIC_GOOGLE_APP_ID` to the numeric project number. Use production branding, the live homepage and privacy policy, and Google’s applicable verification checks for the public project. [Google Picker setup](https://developers.google.com/workspace/drive/picker/guides/web-picker) · [Google branding and verification](https://support.google.com/cloud/answer/15549049?hl=en)
+
+### Sync and rollout checks
+
+- Keep each deployment's existing `SPECTRA_MASTER_ENCRYPTION_KEY` stable in Next. Use the matching `SPECTRA_COLLAB_BRIDGE_KEY` in Next and Convex for signed sync calls. Set `SPECTRA_APP_URL` on Convex to the matching Next origin. [Convex environment variables](https://docs.convex.dev/production/environment-variables)
+- On the local instance, restart after adding credentials and use **Sync now** to test changes both ways. For automatic updates, give the hosted environment its own HTTPS Convex HTTP Actions endpoint.
+- In the production Notion integration's Webhooks tab, subscribe to page content updates, property updates, creation, deletion and restoration at `https://<production-convex-site>/connectors/notion`. Use the verification token from the matching Convex logs to verify the subscription and set `NOTION_WEBHOOK_VERIFICATION_TOKEN` on that Convex deployment. [Notion webhooks](https://developers.notion.com/reference/webhooks)
+- Set `NEXT_PUBLIC_CONVEX_SITE_URL` in the hosted Next environment to that deployment's HTTP Actions origin. Spectra registers the Google Drive change channel at its `/connectors/google` route when the first file is linked.
+- Before broad rollout, verify consent, file selection, both sync directions, background notifications, and disconnect with two separate accounts. Start with disposable files and confirm each user sees only their own connections. See the [Foundation review](../testing/foundation-review-2026-11-28.md) for the remaining connector findings.
 
 ## Decisions
 

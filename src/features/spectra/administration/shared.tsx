@@ -111,7 +111,10 @@ export function MetricCard({
   /** This count is waiting on someone. */
   attention?: boolean;
 }) {
-  const reading = readingFromCapability(state, value);
+  // No meter yet: a dash in the big type, the words where there's room for them.
+  const unmeasured = value === AWAITING_METER;
+  const reading = readingFromCapability(state, unmeasured ? "—" : value);
+  const note = unmeasured ? (detail ? `${detail}. Not measured yet.` : "Not measured yet.") : detail;
   return (
     <section
       className="admin-tally"
@@ -128,7 +131,7 @@ export function MetricCard({
       {/* The value goes through `MetricValue`, so a capability that could
           not supply a number cannot print one. */}
       <MetricValue reading={reading} className="flex" valueClassName="admin-tally-value min-w-0" />
-      {detail ? <p className="admin-tally-detail">{detail}</p> : null}
+      {note ? <p className="admin-tally-detail">{note}</p> : null}
       {action}
     </section>
   );
@@ -380,8 +383,10 @@ export function PrivacyNotice({ children }: { children: ReactNode }) {
   );
 }
 
+const AWAITING_METER = "Awaiting meter";
+
 export function formatCompact(value: number | null | undefined) {
-  if (value === null || value === undefined) return "Awaiting meter";
+  if (value === null || value === undefined) return AWAITING_METER;
   return new Intl.NumberFormat(undefined, {
     notation: value >= 10_000 ? "compact" : "standard",
     maximumFractionDigits: 1,
@@ -389,7 +394,7 @@ export function formatCompact(value: number | null | undefined) {
 }
 
 export function formatBytes(value: number | null | undefined) {
-  if (value === null || value === undefined) return "Awaiting meter";
+  if (value === null || value === undefined) return AWAITING_METER;
   if (value === 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   const index = Math.min(

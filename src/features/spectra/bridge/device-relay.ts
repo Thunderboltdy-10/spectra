@@ -126,6 +126,11 @@ function storeLine(storeId: string, ticket: Ticket): StoreLine {
   return line;
 }
 
+/** Fired when a computer answered through the hub: "the app isn't running" is then the wrong thing to say. */
+export const RELAY_REACHED_EVENT = "spectra:relay-reached";
+let relayReachedAt = 0;
+export const relayReachedRecently = (withinMs = 5 * 60_000) => Date.now() - relayReachedAt < withinMs;
+
 /** A request to the store on the computer that holds it, through the hub. */
 export async function relayStoreCall<T = unknown>(
   storeId: string,
@@ -152,7 +157,10 @@ export async function relayStoreCall<T = unknown>(
   });
   line.socket.send(JSON.stringify({ id, method, params }));
   try {
-    return await result;
+    const answer = await result;
+    relayReachedAt = Date.now();
+    window.dispatchEvent(new Event(RELAY_REACHED_EVENT));
+    return answer;
   } finally {
     if (!line.waiting.size) line.idle = setTimeout(() => closeLine(storeId, line, "Closed"), IDLE_MS);
   }

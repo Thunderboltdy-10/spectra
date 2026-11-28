@@ -32,7 +32,9 @@ import {
 /*
  * One place to link a work with Notion or Google, or to bring a page or file
  * in as a new work. Linking makes the other side's copy and keeps both in
- * step; nothing is copied twice and the work stays where it is kept.
+ * step; nothing is copied twice and the work stays where it is kept. Opened
+ * from one provider's place, it is that provider's list straight away (for
+ * Google, Drive's own picker opens at once).
  */
 
 export type CloudLinkIntent =
@@ -60,7 +62,8 @@ function CloudLinkBody({ intent, onClose }: { intent: CloudLinkIntent; onClose: 
   );
   const [kind, setKind] = useState<CloudKind | null>(() =>
     intent.mode === "export" ? intent.kind ?? exportKinds[0] ?? null : null);
-  const [importProvider, setImportProvider] = useState<CloudProvider>(intent.mode === "import" ? intent.provider ?? "notion" : "notion");
+  const fixedProvider = intent.mode === "import" ? intent.provider : undefined;
+  const [importProvider, setImportProvider] = useState<CloudProvider>(fixedProvider ?? "notion");
   const provider: CloudProvider = intent.mode === "export" ? (kind ? providerOfKind(kind) : "notion") : importProvider;
   const usable = (connections ?? []).filter((connection) => connection.provider === provider && connection.state === "active");
   const [connectionId, setConnectionId] = useState<string>("");
@@ -96,6 +99,27 @@ function CloudLinkBody({ intent, onClose }: { intent: CloudLinkIntent; onClose: 
       await welcome(made.workId, from);
     });
 
+  const chooseFromDrive = () =>
+    finish(async () => {
+      if (!connection || intent.mode !== "import") return;
+      const picked = await pickGoogleFile(connection._id);
+      if (!picked) return "stay";
+      const made = await importCloud({ provider: "google", connectionId: connection._id, externalId: picked.id, parentNodeId: intent.parentNodeId });
+      await welcome(made.workId, "Google");
+    });
+
+  // Asked for Google from its own place: Drive's picker is the list, so it opens now, once.
+  const pickerOpened = useRef(false);
+  // With two Google accounts the student picks one first.
+  const autoPick = fixedProvider === "google" && usable.length === 1 && connections !== undefined;
+  useEffect(() => {
+    if (!autoPick || pickerOpened.current) return;
+    pickerOpened.current = true;
+    void chooseFromDrive();
+    // Runs once, when the connection is known; later renders must not open it again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPick]);
+
   const sendTo = (parentPageId?: string) =>
     finish(async () => {
       if (!connection || !kind || intent.mode !== "export") return;
@@ -105,7 +129,9 @@ function CloudLinkBody({ intent, onClose }: { intent: CloudLinkIntent; onClose: 
         : undefined);
     });
 
-  const title = intent.mode === "import" ? "Bring in from Notion or Google" : "Sync with Notion or Google";
+  const title = intent.mode === "import"
+    ? fixedProvider ? `Bring in from ${IMPORT_CHOICES.find((choice) => choice.value === fixedProvider)!.label}` : "Bring in from Notion or Google"
+    : "Sync with Notion or Google";
   const description =
     intent.mode === "import"
       ? "The page or file becomes a work here, linked: edits on either side reach the other."
@@ -118,9 +144,9 @@ function CloudLinkBody({ intent, onClose }: { intent: CloudLinkIntent; onClose: 
         <DialogDescription className="cloud-link-quiet">{description}</DialogDescription>
       </header>
       <div className="cloud-link-body">
-        {intent.mode === "import" ? (
+        {intent.mode === "import" && !fixedProvider ? (
           <Segmented className="justify-self-start" label="Bring in from" value={importProvider} onChange={(value) => { setImportProvider(value); setProblem(""); }} options={IMPORT_CHOICES} />
-        ) : exportKinds.length > 1 ? (
+        ) : intent.mode === "export" && exportKinds.length > 1 ? (
           <Segmented
             className="justify-self-start"
             label="Sync with"
@@ -158,16 +184,7 @@ function CloudLinkBody({ intent, onClose }: { intent: CloudLinkIntent; onClose: 
               />
             ) : intent.mode === "import" ? (
               <div className="cloud-link-actions">
-                <Button
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() => void finish(async () => {
-                    const picked = await pickGoogleFile(connection._id);
-                    if (!picked) return "stay";
-                    const made = await importCloud({ provider: "google", connectionId: connection._id, externalId: picked.id, parentNodeId: intent.parentNodeId });
-                    await welcome(made.workId, "Google");
-                  })}
-                >
+                <Button variant="primary" disabled={busy} onClick={() => void chooseFromDrive()}>
                   {busy ? <Loader2 className="size-4 animate-spin" /> : null}
                   Choose from Google Drive
                 </Button>

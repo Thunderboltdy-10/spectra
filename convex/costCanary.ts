@@ -12,13 +12,15 @@ import { resolveActorContext } from "./identityShared";
  * email, when email is set up) the first morning, not a bill at the month's end.
  *
  * Computers count their own calls and send the count with their health report
- * (Spectra for desktop 0.2.5 and later); accounts are measured by model tokens.
+ * (Spectra for desktop 0.2.5 and later); accounts are measured by model tokens
+ * and by the cloud connector syncs (Notion, Google) made for them.
  */
 
 const OUTLIER_TIMES = 10;
 /** Below these, ten times the median is still nothing worth a look. */
 const BRIDGE_CALLS_FLOOR = 2_000;
 const MODEL_TOKENS_FLOOR = 2_000_000;
+const CONNECTOR_SENDS_FLOOR = 1_000;
 const LISTED = 20;
 const KEEP_DAYS = 30;
 const DAY_MS = 24 * 60 * 60_000;
@@ -45,6 +47,17 @@ export async function addBridgeCalls(
   else await ctx.db.insert("bridgeDailyCalls", { deviceId: device._id, accountId: device.accountId, day, calls: quantity });
 }
 
+/** One cloud connector sync made for an account, counted in its row for the day. */
+export async function addConnectorSend(ctx: MutationCtx, accountId: Id<"accounts">, now: number) {
+  const day = utcDay(now);
+  const row = await ctx.db
+    .query("connectorDailySends")
+    .withIndex("by_account_day", (q) => q.eq("accountId", accountId).eq("day", day))
+    .unique();
+  if (row) await ctx.db.patch(row._id, { sends: row.sends + 1 });
+  else await ctx.db.insert("connectorDailySends", { accountId, day, sends: 1 });
+}
+
 function median(values: number[]) {
   if (!values.length) return 0;
   const sorted = [...values].sort((left, right) => left - right);
@@ -53,7 +66,7 @@ function median(values: number[]) {
 }
 
 export type CanaryLine = {
-  kind: "bridge_calls" | "model_tokens";
+  kind: "bridge_calls" | "model_tokens" | "connector_sends";
   accountId: Id<"accounts">;
   deviceId?: Id<"bridgeDevices">;
   quantity: number;
@@ -76,9 +89,10 @@ export const run = internalMutation({
   handler: async (ctx) => {
     const now = Date.now();
     const day = utcDay(now - DAY_MS);
-    const [calls, meters] = await Promise.all([
+    const [calls, meters, sends] = await Promise.all([
       ctx.db.query("bridgeDailyCalls").withIndex("by_day", (q) => q.eq("day", day)).take(5_000),
       ctx.db.query("usageMeters").withIndex("by_day", (q) => q.eq("day", day)).take(10_000),
+      ctx.db.query("connectorDailySends").withIndex("by_day", (q) => q.eq("day", day)).take(5_000),
     ]);
     const bridge = outliers(calls.map((row) => ({ ...row, quantity: row.calls })), BRIDGE_CALLS_FLOOR);
     const tokens = new Map<Id<"accounts">, number>();
@@ -87,9 +101,11 @@ export const run = internalMutation({
       tokens.set(meter.accountId, (tokens.get(meter.accountId) ?? 0) + meter.quantity);
     }
     const model = outliers([...tokens].map(([accountId, quantity]) => ({ accountId, quantity })), MODEL_TOKENS_FLOOR);
+    const connectors = outliers(sends.map((row) => ({ accountId: row.accountId, quantity: row.sends })), CONNECTOR_SENDS_FLOOR);
     const lines: CanaryLine[] = [
       ...bridge.rows.map((row) => ({ kind: "bridge_calls" as const, accountId: row.accountId, deviceId: row.deviceId, quantity: row.quantity, median: bridge.median })),
       ...model.rows.map((row) => ({ kind: "model_tokens" as const, accountId: row.accountId, quantity: row.quantity, median: model.median })),
+      ...connectors.rows.map((row) => ({ kind: "connector_sends" as const, accountId: row.accountId, quantity: row.quantity, median: connectors.median })),
     ];
     const existing = await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.eq("day", day)).unique();
     const report = { day, lines, computers: calls.length, accounts: tokens.size, createdAt: now };
@@ -99,6 +115,8 @@ export const run = internalMutation({
     // Old counts and reports go; a month is enough to see a trend.
     const before = utcDay(now - KEEP_DAYS * DAY_MS);
     for (const row of await ctx.db.query("bridgeDailyCalls").withIndex("by_day", (q) => q.lt("day", before)).take(500))
+      await ctx.db.delete(row._id);
+    for (const row of await ctx.db.query("connectorDailySends").withIndex("by_day", (q) => q.lt("day", before)).take(500))
       await ctx.db.delete(row._id);
     for (const row of await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.lt("day", before)).take(50))
       await ctx.db.delete(row._id);
@@ -149,7 +167,8 @@ export const linesForEmail = internalQuery({
 });
 
 function describe(line: { kind: CanaryLine["kind"]; quantity: number; median: number }) {
-  const what = line.kind === "bridge_calls" ? "calls from one computer" : "model tokens";
+  const what = line.kind === "bridge_calls" ? "calls from one computer"
+    : line.kind === "connector_sends" ? "Notion and Google syncs" : "model tokens";
   return `${line.quantity.toLocaleString("en")} ${what} (median ${Math.round(line.median).toLocaleString("en")})`;
 }
 

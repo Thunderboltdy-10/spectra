@@ -37,7 +37,7 @@ export async function getPresentation(client: GoogleClient, fileId: string, conn
 
 async function batchUpdate(client: GoogleClient, fileId: string, requests: unknown[], revisionId: string | undefined) {
   try {
-    await client.request("POST", `${SLIDES}/${encodeURIComponent(fileId)}:batchUpdate`, {
+    return await client.request<{ writeControl?: { requiredRevisionId?: string } }>("POST", `${SLIDES}/${encodeURIComponent(fileId)}:batchUpdate`, {
       requests, ...(revisionId ? { writeControl: { requiredRevisionId: revisionId } } : {}),
     });
   } catch (error) {
@@ -57,9 +57,12 @@ async function writeSlides(client: GoogleClient, fileId: string, connectionId: s
   for (let pass = 0; pass < 2; pass += 1) {
     const requests = slidesRequests(read, target);
     if (!requests.length) break;
-    await batchUpdate(client, fileId, requests, read.revisionId);
+    const written = await batchUpdate(client, fileId, requests, read.revisionId);
     calls += 1;
     read = await getPresentation(client, fileId, connectionId);
+    // Someone edited the deck between passes: start over from it rather than write over them.
+    const left = written.writeControl?.requiredRevisionId;
+    if (left && read.revisionId && read.revisionId !== left) throw new Error("CONNECTOR_REMOTE_MOVED");
   }
   return calls ? { read, calls } : undefined;
 }

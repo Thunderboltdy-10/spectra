@@ -478,7 +478,7 @@ export function SuperadminShell() {
 
   if (!overview)
     return (
-      <main className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
+      <div className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
         <PageBody>
           <PageHeader title="Superadmin" />
           {loading ? (
@@ -489,7 +489,7 @@ export function SuperadminShell() {
             </div>
           ) : null}
         </PageBody>
-      </main>
+      </div>
     );
 
   const needs = platformNeeds(overview, setTab).length;
@@ -505,7 +505,7 @@ export function SuperadminShell() {
   ];
 
   return (
-    <main className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
+    <div className="spectra-wave-y relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
       <PageBody>
         <PageHeader
           title="Superadmin"
@@ -549,7 +549,7 @@ export function SuperadminShell() {
           />
         )}
       </PageBody>
-    </main>
+    </div>
   );
 }
 

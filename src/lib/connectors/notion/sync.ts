@@ -68,11 +68,15 @@ async function syncOnce(job: { bindingId: string; generation: number }): Promise
   });
   try {
     if (!base) throw new Error("BINDING_UNSEEDED: Link this page again.");
-    // Notion's own clock: unchanged since our last write and nobody pinged, so the base is still the page.
+    // Notion's clock moves by the minute, so an edit in the minute of our last write doesn't show on
+    // it. The page is read whenever it moved or Spectra has something to write; only a check that
+    // finds nothing on either side trusts the base.
     const remoteMoved = context.binding.pull || page.last_edited_time !== context.binding.remoteVersion;
-    const remote = remoteMoved ? await readRegions(client, pageId, options).catch(remoteError) : base.regions;
+    const before = documentToRegions(editorDocument(head.value.content), notionPalette, hintsFrom(base.regions, base.regions));
+    const localMoved = remoteMoved || mergeRegions(base.regions, notionShape(before.regions), base.regions).localChanged;
+    const remote = localMoved ? await readRegions(client, pageId, options).catch(remoteError) : base.regions;
     const hints = hintsFrom(base.regions, remote);
-    const current = documentToRegions(editorDocument(head.value.content), notionPalette, hints);
+    const current = remote === base.regions ? before : documentToRegions(editorDocument(head.value.content), notionPalette, hints);
     const local = notionShape(current.regions);
     const merged = mergeRegions(base.regions, local, remote);
 

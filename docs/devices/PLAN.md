@@ -407,10 +407,9 @@ this* where a feature needs a newer one.
 **Spectra for desktop (Bridge)**, following the `bridge` skill (tests, clippy, simulated NSIS build, release):
 
 1. **Live activity.** `/v1/status` gains `activity`: the items in flight and queued, each `{ id, grantId, path,
-   direction, phase: queued | running, progress?, reason? }`, capped at 50. A new `GET /v1/events` (server-sent
-   events, same session auth) sends a small `changed` signal whenever status changes, so the page re-reads at once
-   instead of waiting for its 15–60 s probe. Fallback for older Bridges: while Devices is visible and something is
-   busy, the page polls status every 2 s.
+   direction, phase: queued | running, progress?, reason? }`, capped at 50. There is no event stream (an
+   earlier draft named a `GET /v1/events`; it was never built): while Devices is visible and something is busy, the
+   page polls status every 2 s, and otherwise keeps its 15–60 s probe.
 2. **A structured sync log.** `SyncLogEntry` gains optional `grantId`, `path`, `direction`, `count` and `reason`.
    The free-text `detail` stays for the expanded row and for older Bridges, whose rows fall back to it.
 3. **Recent Office files.** `POST /v1/office/recent` returns `{ app: word | powerpoint | excel, name, place,

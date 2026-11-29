@@ -58,8 +58,13 @@ it("reads the shared agents by id instead of every artifact body in the school",
         artifactId: agentId, ownerAccountId: accountId, schoolId, source: "manual", createdAt: now,
       });
       await ctx.db.insert("agentUsageAggregates", {
-        agentId, agentVersionId, schoolId: school, day: "2026-09-01", invocations, completed: invocations - 1,
+        agentId, agentVersionId, schoolId: school, day: new Date(now).toISOString().slice(0, 10), invocations, completed: invocations - 1,
         failed: 1, cancelled: 0, totalLatencyMs: 0, modelInputTokens: 0, modelOutputTokens: 0, updatedAt: now,
+      });
+      // Use older than 30 days is not "Times used".
+      await ctx.db.insert("agentUsageAggregates", {
+        agentId, agentVersionId, schoolId: school, day: new Date(now - 45 * 86_400_000).toISOString().slice(0, 10), invocations: 100, completed: 100,
+        failed: 0, cancelled: 0, totalLatencyMs: 0, modelInputTokens: 0, modelOutputTokens: 0, updatedAt: now,
       });
     }
     for (let index = 0; index < 300; index += 1)

@@ -9,26 +9,6 @@ crons.interval(
   internal.spectraRuns.reconcileStaleRuns,
   {},
 );
-// The catalog's artifact summaries catch up by themselves after a deploy (Agents can't list until they have).
-crons.interval(
-  "continue-catalog-summary-backfill",
-  { minutes: 30 },
-  internal.spectraArtifacts.continueSummaryBackfill,
-  {},
-);
-// Workspace and folder counts rebuild by themselves after their key changes.
-crons.interval(
-  "continue-org-node-count-rebuild",
-  { minutes: 30 },
-  internal.orgNodeAggregates.continueCountRebuild,
-  {},
-);
-crons.interval(
-  "continue-school-record-summary-backfill",
-  { minutes: 30 },
-  internal.schoolRecordSummaries.continueBackfill,
-  {},
-);
 // Auto school syncs whose own wake-up failed run without waiting for a visit.
 crons.interval(
   "wake-overdue-school-syncs",
@@ -83,30 +63,6 @@ crons.interval(
   {},
 );
 crons.interval(
-  "move-bridge-write-bases",
-  { hours: 6 },
-  internal.bridgeWriteBase.moveInlineBasesMigration,
-  {},
-);
-crons.interval(
-  "move-replica-projection-bases",
-  { hours: 6 },
-  internal.replicas.moveProjectionBasesMigration,
-  {},
-);
-crons.interval(
-  "compact-replica-fidelity-maps",
-  { hours: 6 },
-  internal.replicas.compactReplicaFidelityMigration,
-  {},
-);
-crons.interval(
-  "reconcile-legacy-replica-truth",
-  { hours: 6 },
-  internal.replicas.reconcileReplicaTruthMigration,
-  {},
-);
-crons.interval(
   "safety-sweep-planner-reminders",
   { hours: 1 },
   internal.plannerReminders.safetySweep,
@@ -116,12 +72,6 @@ crons.interval(
   "safety-sweep-timetable-reminders",
   { hours: 1 },
   internal.timetableReminders.safetySweep,
-  {},
-);
-crons.daily(
-  "finish-analytics-read-models",
-  { hourUTC: 2, minuteUTC: 40 },
-  internal.analytics.advanceReadModels,
   {},
 );
 crons.daily(
@@ -194,6 +144,20 @@ crons.interval(
   "sweep-staged-uploads",
   { hours: 1 },
   internal.stagedUploads.sweep,
+  {},
+);
+// Model prices for AI cost (06, "AI"): Artificial Analysis, then OpenRouter.
+crons.daily(
+  "refresh-model-prices",
+  { hourUTC: 0, minuteUTC: 30 },
+  internal.aiCost.refreshPrices,
+);
+// The one retention sweeper (retention.ts): run compaction, version thinning,
+// the 30-day Trash, left-behind claims, expired records and memory upkeep.
+crons.daily(
+  "nightly-sweeper",
+  { hourUTC: 3, minuteUTC: 10 },
+  internal.sweeper.night,
   {},
 );
 // Who used ten times the median yesterday: computers by calls, accounts by model tokens.

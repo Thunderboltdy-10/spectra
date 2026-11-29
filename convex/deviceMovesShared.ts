@@ -1,4 +1,5 @@
 import { unedited } from "../shared/work-edit";
+import { setLiveVector } from "./artifactLiveState";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { retireRoomsForStorageMove } from "./collaboration";
@@ -106,13 +107,13 @@ export function editsStillArriving(room: Doc<"collaborationRooms"> | null) {
 export async function settleOnDevice(ctx: MutationCtx, artifact: Doc<"spectraArtifacts">, storeId: string) {
   const blueprintKey = artifact.blueprintKey as BlueprintKey;
   await retireRoomsForStorageMove(ctx, artifact);
+  await setLiveVector(ctx, artifact._id, null);
   await ctx.db.patch(artifact._id, {
     storageHome: "device",
     storageStoreId: storeId,
     storageSeeded: true,
     storageEpoch: (artifact.storageEpoch ?? 0) + 1,
     storageMovedAt: Date.now(),
-    liveStateVectorHash: undefined,
     content: defaultArtifactContent(blueprintKey),
     schemaVersion: defaultArtifactSchemaVersion(blueprintKey),
     textIndex: artifact.title,
@@ -129,13 +130,13 @@ export async function settleOnline(
   work: { title: string; summary?: string; tags: string[]; content: unknown; textIndex: string; schemaVersion?: number },
 ) {
   await retireRoomsForStorageMove(ctx, artifact);
+  await setLiveVector(ctx, artifact._id, null);
   await ctx.db.patch(artifact._id, {
     storageHome: undefined,
     storageStoreId: undefined,
     storageSeeded: undefined,
     storageEpoch: (artifact.storageEpoch ?? 0) + 1,
     storageMovedAt: undefined,
-    liveStateVectorHash: undefined,
     title: work.title,
     ...(work.summary !== undefined ? { summary: work.summary } : {}),
     ...(work.schemaVersion !== undefined ? { schemaVersion: work.schemaVersion } : {}),

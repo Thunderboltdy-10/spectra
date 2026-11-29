@@ -83,8 +83,11 @@ repeat:
   - a model-turn limit, about 200.
 - When a budget runs out, the model gets one last turn that says so. It then tells the user what is done and what is
   left.
-- There is no stall detector that rejects tools. If the same call with the same arguments returns the same result
-  three times in a row, the next result says so plainly, and the model decides what to do.
+- **The stall detector.** A model stream that sends nothing (no text, reasoning, tool call or retry) for 90 seconds
+  stops the run with "Spectra stopped because it wasn't making progress" and **Retry** (`STALL_LIMIT_MS` in
+  `harness/loop.ts`). A running tool has its own limit, five minutes, after which it becomes a tool error.
+- Repeats are not rejected. If the same call with the same arguments returns the same result three times in a row,
+  the next result says so plainly, and the model decides what to do.
 
 **Durability.**
 
@@ -135,12 +138,15 @@ skim. The user reviews the system prompt before launch.
 
 ### Environment block
 
-The environment block is added every turn. It is small and factual:
+The environment block is built once per run, before the first turn. From Phase 1 it is rebuilt between the model's
+turns whenever it changed (the page, the selection, what is open, connection states). It is small and factual:
 
 - the date, time and timezone;
-- the user: name, role, school, subjects and preferred language;
+- the user: name, role and school; their subjects, taken from the classes in their Library, and their language, from
+  the account's locale, each only when it exists (most accounts have neither today);
 - the current page;
-- one line naming what is open (each artifact's id, type and title), with no outlines and no summaries;
+- one line naming what is open (each artifact's id, type and title), with no outlines;
+- for each item the user pointed at or has open, its short stored summary and what it is about, when it has them;
 - the user's current selection, only when there is one;
 - the items the user referenced with @ in this message, each with its id, type and title;
 - Bridge status;
@@ -149,8 +155,8 @@ The environment block is added every turn. It is small and factual:
   and `manage_conversation` moves a conversation when the user asks;
 - a one-line summary of the permission settings.
 
-Nothing else is injected. Earlier versions put summaries of everything on screen into context, and it confused the
-model whenever the request was about something else. The model finds what the user means with `search` and reads it
+Nothing else is injected. Summaries are limited to the items pointed at or open; earlier versions put summaries of
+everything on screen into context, and it confused the model whenever the request was about something else. The model finds what the user means with `search` and reads it
 with `read_artifact`. Search is fast enough that this costs less than a wrong guess.
 
 The UI never shows which artifacts Spectra "focused". There are no context chips. The only explicit pointer is an @
@@ -207,7 +213,8 @@ waiting or working, attachments included, joins that run instead of starting a n
 
 ### Memory
 
-- The existing memory system (Convex memory with embeddings) stays.
+- Run memory is plain files in Convex (`convex/spectraMemory.ts`): no embeddings. The older embedded memory
+  (`convex/memoryEmbeddings.ts`) serves retrieval elsewhere and is not what runs read.
 - Notes are files: about, preferences and topics. Each topic says when it is read: always, in its places, or when
   asked for. About, preferences and always-read topics go into every run; each file has a size it should stay under,
   and the profile shows how much is read before every message against the guide
@@ -226,8 +233,9 @@ waiting or working, attachments included, joins that run instead of starting a n
   `source: "passport"`, and with `bring_conversation` brings up to twelve past conversations as threads of their own
   (`importedFrom`, a summary at a light or full weight), placed in a class or project when one fits.
 - `read_memory` opens one of the notes files (about, preferences, a topic). `update_memory` adds to, edits or
-  removes a note at the narrowest scope the person meant; it is a `write` and never asks. Run undo does not reach
-  notes, so the step "Updated my notes" stays in the reply's trace. Clearing every memory and memory settings stay
+  removes a note at the narrowest scope the person meant; it is a `write` and never asks. Run undo reaches
+  notes too: what the run wrote to the memory files goes back, newest first (`reverseMemory` in
+  `convex/spectraRunUndo.ts`). Clearing every memory and memory settings stay
   the user's.
 
 ## Tools
@@ -236,7 +244,7 @@ Tools are grouped by what the model is doing. Names below are indicative, so pic
 
 | Family | Tools | Notes |
 | --- | --- | --- |
-| Look | `search`, `read_artifact`, `list_library`, `read_thread`, `web_search`, `web_fetch` | `search` is semantic and hybrid across everything the user can see (see [Semantic layer](#semantic-layer)). `read_artifact` takes ranges, for example sections, slides or a sheet range. `web_search` runs Parallel through OpenRouter: ten results with short excerpts, fast depth (deep asks for advanced), at most six searches per message, carried by `SPECTRA_SEARCH_MODEL_ID` when it is set. |
+| Look | `search`, `read_artifact`, `list_library`, `read_thread`, `web_search` | `search` is semantic and hybrid across everything the user can see (see [Semantic layer](#semantic-layer)). `read_artifact` takes ranges, for example sections, slides or a sheet range. `web_search` runs Parallel through OpenRouter: ten results with short excerpts, fast depth (deep asks for advanced), at most six searches per message, carried by `SPECTRA_SEARCH_MODEL_ID` when it is set. |
 | Make | `create_artifact` | The content is written in the type's authoring format, never a giant JSON schema. |
 | Edit | `edit_artifact` | Uses each editor's own command vocabulary (below). |
 | Organise | `move`, `rename`, `link`, `archive`, `delete` | Archive and trash can be undone. Permanent deletion asks first. |
@@ -338,9 +346,13 @@ Every tool declares:
 
 ### Capability parity
 
-- Every user-facing action is registered once in the command registry (`src/features/spectra/commands/`). Buttons, the
-  command bar and the AI all use that registry.
-- `find_commands(query)` searches it semantically. `run_command(id, args)` runs any command with the user's
+- User-facing actions live in the command registry (`src/features/spectra/commands/`), which buttons, the command
+  bar and the AI all use. Today one command can need up to six places (the catalog, its implementation, the server's
+  application commands, the approval table, routes and destination lists). Phase 1 makes it one declaration per
+  command, and the tool table below is then generated from the tool registry, with a check that fails when it is
+  stale (07).
+- `find_commands(query)` matches words: command titles, descriptions and the words people use for them. It is not
+  semantic. `run_command(id, args)` runs any command with the user's
   permissions.
 - First-class tools exist only where a dedicated vocabulary helps the model (the artifact tools, search, ask_user).
 - A test fails when a registered user action has no AI path and no written reason.
@@ -354,7 +366,10 @@ The AI's edits land directly. History records each run as one undoable group: "U
 | `read` | search, read, list | Runs |
 | `write` | create, edit, move, rename, archive, move to trash, schedule, set a reminder | Runs, and can be undone |
 | `irreversible` | permanent deletion, emptying trash, sending or publishing outside Spectra (a public link, a published Code build), writing to ManageBac, overwriting a desktop file through Bridge | Asks |
-| `settings` | any setting, connection or sharing change | Asks |
+| `settings` | any setting or connection change | Asks |
+
+Sharing is not a setting: it can't be undone once someone has seen what was shared. Today it asks under the `sharing`
+category; with 07's permission classes (Phase 1) it is **Outward**, always an approval card naming who receives what.
 
 How asking works:
 

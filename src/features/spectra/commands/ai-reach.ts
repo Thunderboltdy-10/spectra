@@ -1138,6 +1138,7 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "cloudConnections:opened": "Opening a linked work checks its Notion page or Google file once; it changes nothing by itself.",
   "cloudGateway:*": "The app server's signed door for connector syncs; nothing a person or the AI calls.",
   "activity:beat": "An open page saying it is in use, for the platform's counts of who uses Spectra.",
+  "telemetry:readToken": "Signs the ten-minute token a usage or Costs page reads the telemetry service with; it changes nothing.",
   "semantic:rankTexts":
     "Ranks Settings rows by meaning for the Settings search field; reads no tables. The AI changes settings through its own commands.",
   "spectraArtifactLinks:establish":

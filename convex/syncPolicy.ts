@@ -1,7 +1,7 @@
 import { isOneNoteFormat as isOneNoteNativeFormat, isSyncableNativeFormat } from "../shared/native-formats";
 import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
-import { mutation, query } from "./functions";
+import { internalMutation, mutation, query } from "./functions";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedActor, getOptionalAuthenticatedActor } from "./identityShared";
@@ -462,5 +462,75 @@ export const revert = mutation({
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     return await removeOverride(ctx, actor.accountId, args);
+  },
+});
+
+const TIMING_ADOPTION_PAGE = 100;
+const TIMING_ADOPTION_KEY = "migration:adopt-effective-timing";
+
+/**
+ * Before "When to sync" was enforced, every link ran continuously whatever its
+ * stored timing said. Enforcing it must not change anything silently
+ * (docs/workspace/02), so each stored choice that differs from what ran is
+ * first rewritten to "continuous", with the old value kept in
+ * `syncPolicyChanges` (actor "migration") so it can be put back for 30 days.
+ *
+ * Run once per deployment, before the enforcing version takes traffic:
+ *   npx convex run syncPolicy:adoptEffectiveTiming '{}'
+ * It pages itself through the scheduler and returns counts before and after.
+ */
+export const adoptEffectiveTiming = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())), scanned: v.optional(v.number()), changed: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query("syncPolicies").paginate({ cursor: args.cursor ?? null, numItems: TIMING_ADOPTION_PAGE });
+    const now = Date.now();
+    let changed = args.changed ?? 0;
+    for (const policy of page.page) {
+      if (policy.timing === "continuous") continue;
+      await ctx.db.patch(policy._id, { timing: "continuous", updatedAt: now });
+      await ctx.db.insert("syncPolicyChanges", {
+        accountId: policy.accountId,
+        scopeKind: policy.scopeKind,
+        scopeId: policy.scopeId,
+        action: "override",
+        before: { timing: policy.timing },
+        after: { timing: "continuous" },
+        actorKind: "migration",
+        idempotencyKey: `${TIMING_ADOPTION_KEY}:${String(policy._id)}`,
+        createdAt: now,
+      });
+      changed += 1;
+    }
+    const scanned = (args.scanned ?? 0) + page.page.length;
+    if (!page.isDone)
+      await ctx.scheduler.runAfter(0, internal.syncPolicy.adoptEffectiveTiming, { cursor: page.continueCursor, scanned, changed });
+    else console.log(JSON.stringify({ migration: TIMING_ADOPTION_KEY, scanned, changed }));
+    return { done: page.isDone, scanned, changed };
+  },
+});
+
+/** Puts back the timings `adoptEffectiveTiming` rewrote, from its saved list. */
+export const undoEffectiveTimingAdoption = internalMutation({
+  args: { accountId: v.id("accounts") },
+  handler: async (ctx, args) => {
+    const changes = await ctx.db
+      .query("syncPolicyChanges")
+      .withIndex("by_account_key", (q) =>
+        q.eq("accountId", args.accountId).gte("idempotencyKey", TIMING_ADOPTION_KEY).lt("idempotencyKey", `${TIMING_ADOPTION_KEY}~`),
+      )
+      .take(500);
+    let restored = 0;
+    for (const change of changes) {
+      const before = (change.before as { timing?: "continuous" | "on-save-open" | "manual" } | undefined)?.timing;
+      if (!before) continue;
+      const policy = await ctx.db
+        .query("syncPolicies")
+        .withIndex("by_account_scope", (q) => q.eq("accountId", change.accountId).eq("scopeKind", change.scopeKind).eq("scopeId", change.scopeId))
+        .unique();
+      if (policy?.timing !== "continuous") continue;
+      await ctx.db.patch(policy._id, { timing: before, updatedAt: Date.now() });
+      restored += 1;
+    }
+    return { restored };
   },
 });

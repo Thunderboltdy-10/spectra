@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { createHash } from "node:crypto";
+import { withLiveVector } from "./artifactLiveState";
 import { describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import * as Y from "yjs";
@@ -153,7 +154,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
         projectionJson: projection.json, projectionHash: projection.hash, throughSequence: 12,
       });
       const after = await t.run(async ctx => ({
-        group: await ctx.db.get(group._id), artifact: await ctx.db.get(seed.artifactId),
+        group: await ctx.db.get(group._id), artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
         versions: await ctx.db.query("spectraArtifactVersions").collect(),
       }));
       expect(after.group?.status).toBe("committed");
@@ -311,7 +312,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
       regionIds: ["intro"],
     });
     const afterAppend = await t.run(async (ctx) => ({
-      artifact: await ctx.db.get(seed.artifactId),
+      artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
       updates: await ctx.db.query("collaborationUpdates").collect(),
     }));
     expect(afterAppend.updates).toHaveLength(1);
@@ -382,7 +383,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
       throughSequence: 2,
     });
     const afterCheckpoint = await t.run(async (ctx) => ({
-      artifact: await ctx.db.get(seed.artifactId),
+      artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
       room: await ctx.db.get(seed.roomId),
       updates: await ctx.db.query("collaborationUpdates").collect(),
     }));
@@ -442,7 +443,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
     });
 
     const after = await t.run(async (ctx) => ({
-      artifact: await ctx.db.get(seed.artifactId),
+      artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
       room: await ctx.db.get(seed.roomId),
     }));
     expect(after.artifact).toMatchObject({
@@ -495,7 +496,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
     ).resolves.toMatchObject({ sequence: 1, duplicate: true });
 
     const afterAppend = await t.run(async (ctx) => ({
-      artifact: await ctx.db.get(seed.artifactId),
+      artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
       room: await ctx.db.get(seed.roomId),
     }));
     expect(afterAppend.artifact?.contentHash).toBe(projection.hash);
@@ -575,7 +576,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
     );
     expect(result).toMatchObject({ stale: true, sequence: 0 });
     const after = await t.run(async (ctx) => ({
-      artifact: await ctx.db.get(seed.artifactId),
+      artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
       room: await ctx.db.get(seed.roomId),
     }));
     expect(after.artifact?.title).toBe("Essay");
@@ -627,7 +628,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
       }),
     ).rejects.toThrow("COLLABORATION_DURABLE_RECOVERY_STALE");
     const after = await t.run(async (ctx) => ({
-      artifact: await ctx.db.get(seed.artifactId),
+      artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
       room: await ctx.db.get(currentRoomId!),
     }));
     expect(after.artifact?.contentHash).toBe("initial-content-hash");
@@ -780,7 +781,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
     })).rejects.toThrow("COLLABORATION_BASE_STATE_STALE");
 
     const after = await t.run(async (ctx) => ({
-      artifact: await ctx.db.get(seed.artifactId),
+      artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
       updates: await ctx.db.query("collaborationUpdates").collect(),
     }));
     expect(after.updates).toHaveLength(1);
@@ -888,7 +889,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
     });
 
     const recovered = await t.run(async (ctx) => ({
-      artifact: await ctx.db.get(seed.artifactId),
+      artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
       room: await ctx.db.get(seed.roomId),
       updates: await ctx.db.query("collaborationUpdates").collect(),
     }));
@@ -990,7 +991,7 @@ describe("P5.I2 checkpoint projection and compaction", () => {
     ).resolves.toMatchObject({ recovered: true, previousHeadSequence: 1 });
 
     const recovered = await t.run(async (ctx) => ({
-      artifact: await ctx.db.get(seed.artifactId),
+      artifact: await withLiveVector(ctx, await ctx.db.get(seed.artifactId)),
       room: await ctx.db.get(seed.roomId),
       snapshots: await ctx.db.query("collaborationSnapshots").collect(),
     }));

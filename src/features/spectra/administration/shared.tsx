@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/select";
+import { measuredBy, metricDefinition, type MetricId } from "./metric-registry";
 import {
   MetricValue,
   readingFromCapability,
@@ -29,11 +30,6 @@ import {
 export { StatusBadge, statusToneFor, type StatusTone } from "@/components/ui/badge";
 export { SelectField };
 
-function userFacingMetricSource(source: string) {
-  if (/usageMeters/i.test(source)) return "Daily usage meter";
-  if (/operationalCounters/i.test(source)) return "Daily operational counters";
-  return "Product records";
-}
 
 export function AdminCard({
   children,
@@ -90,15 +86,20 @@ export function TallySheet({ children, className }: { children: ReactNode; class
  * supply says so instead of printing a number.
  */
 export function MetricCard({
+  metric,
+  asOf,
   icon: Icon,
   label,
   value,
   detail,
   action,
   state,
-  source,
   attention,
 }: {
+  /** The number's registry id (metric-registry.ts): its measure, unit, source and first day. */
+  metric: MetricId;
+  /** The range's last day: before the metric's first day there is nothing to show. */
+  asOf?: string;
   icon?: GlyphIcon;
   label: string;
   value: string;
@@ -107,19 +108,20 @@ export function MetricCard({
   tone?: "green" | "violet" | "orange" | "blue";
   action?: ReactNode;
   state?: CapabilityState;
-  source?: string;
   /** This count is waiting on someone. */
   attention?: boolean;
 }) {
+  const definition = metricDefinition(metric);
   // No meter yet: a dash in the big type, the words where there's room for them.
-  const unmeasured = value === AWAITING_METER;
+  const unmeasured = value === AWAITING_METER || !measuredBy(definition, asOf);
   const reading = readingFromCapability(state, unmeasured ? "—" : value);
   const note = unmeasured ? (detail ? `${detail}. Not measured yet.` : "Not measured yet.") : detail;
   return (
     <section
       className="admin-tally"
       data-tone={attention ? "attention" : undefined}
-      title={source ? `Counted from: ${userFacingMetricSource(source)}` : undefined}
+      data-metric={metric}
+      title={`${definition.measure} Counted from ${definition.source}.`}
     >
       <p className="admin-tally-label">
         {Icon ? <Icon size={14} strokeWidth={1.8} aria-hidden /> : null}
@@ -383,7 +385,24 @@ export function PrivacyNotice({ children }: { children: ReactNode }) {
   );
 }
 
-const AWAITING_METER = "Awaiting meter";
+const AWAITING_METER = "Not measured yet";
+
+/** The sum of meters that were measured; nothing when none of them was. */
+export function measuredSum(...values: Array<number | null | undefined>) {
+  const measured = values.filter((value): value is number => typeof value === "number");
+  return measured.length ? measured.reduce((sum, value) => sum + value, 0) : undefined;
+}
+
+/** Dollars from micros (millionths of a dollar), cents shown under $100. */
+export function formatDollarsFromMicros(micros: number | null | undefined) {
+  if (micros === null || micros === undefined) return AWAITING_METER;
+  const dollars = micros / 1_000_000;
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: dollars < 100 ? 2 : 0,
+  }).format(dollars);
+}
 
 export function formatCompact(value: number | null | undefined) {
   if (value === null || value === undefined) return AWAITING_METER;

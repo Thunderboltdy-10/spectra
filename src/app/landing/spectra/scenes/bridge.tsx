@@ -20,7 +20,7 @@ import { DesktopDownloadLink } from "@/features/spectra/desktop/desktop-download
 
 /*
  * The same file twice: Henry's History IA as Word has it on his laptop, and
- * as Spectra has it, kept in step by Bridge, with Spectra's glass prism
+ * as Spectra has it, kept synced by Spectra for desktop, with Spectra's glass prism
  * between them. Pipes run from the laptop into the prism and out to Spectra;
  * every save goes through them as light, and the prism lights and turns as it
  * passes. He writes a sentence in Word and saves; it is in Spectra. Then his
@@ -285,7 +285,7 @@ export function Bridge({ film = false }: { film?: boolean }) {
       <div className="sp-scene-copy" data-centred>
         <Written id="sp-bridge-title" className="sp-heading" text={"The files on your laptop,\nedited in {}."} flip={{ words: WHERE, index: where }} />
         <p className="sp-lede">
-          Bridge keeps the folders you choose in step with their class. Write in Word and Spectra has it. Ask Spectra to edit, and the
+          Spectra for desktop syncs the folders you choose, each with its class. Write in Word and Spectra has it. Ask Spectra to edit, and the
           change is in the file on your laptop as it is made.
         </p>
         <DesktopDownloadLink className="sp-desktop-get" />

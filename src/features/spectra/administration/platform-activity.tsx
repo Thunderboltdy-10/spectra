@@ -296,27 +296,31 @@ export function PlatformActivityOverview({
           }
         />
         <TallySheet>
-          <MetricCard label="Here now" value={formatCompact(now)} detail={scope.lastSeenAt && !now ? `Last one ${formatRelative(scope.lastSeenAt).toLowerCase()}` : "In the last few minutes"} />
-          <MetricCard label="Today" value={formatCompact(scope.people.at(-1) ?? 0)} detail={`${formatCompact(scope.people.at(-8) ?? 0)} on the same day last week`} />
+          <MetricCard metric="activity.here_now" label="Here now" value={formatCompact(now)} detail={scope.lastSeenAt && !now ? `Last one ${formatRelative(scope.lastSeenAt).toLowerCase()}` : "In the last few minutes"} />
+          <MetricCard metric="activity.today" label="Today" value={formatCompact(scope.people.at(-1) ?? 0)} detail={`${formatCompact(scope.people.at(-8) ?? 0)} on the same day last week`} />
           <MetricCard
+            metric="activity.this_week"
             label="This week"
             value={formatCompact(week)}
             detail={`${percent(week, scope.members)} of ${peopleWords(scope.members)}${before ? `, ${week === before ? "as last week" : `${formatCompact(Math.abs(week - before))} ${week > before ? "more" : "fewer"} than the week before`}` : ""}`}
           />
-          <MetricCard label="Came back" value={before ? percent(back, before) : "None yet"} detail="Of last week’s people, here this week too" />
-          <MetricCard label="Time each" value={week ? minutesWords(weekMinutes / week) : "None yet"} detail="A person’s week in Spectra, on average" />
+          <MetricCard metric="activity.came_back" label="Came back" value={before ? percent(back, before) : "None yet"} detail="Of last week’s people, here this week too" />
+          <MetricCard metric="activity.time_each" label="Time each" value={week ? minutesWords(weekMinutes / week) : "None yet"} detail="A person’s week in Spectra, on average" />
           <MetricCard
+            metric="activity.waiting_to_join"
             label="Waiting to join"
             value={formatCompact(scope.invited)}
             detail={scope.joinedThisWeek ? `${formatCompact(scope.joinedThisWeek)} joined this week` : "Nobody joined this week"}
           />
           <MetricCard
+            metric="activity.teachers"
             label="Teachers"
             value={formatCompact(scope.roleWeek.teacher)}
             detail={`Here this week, of ${formatCompact(scope.roles.teacher)}. Students: ${formatCompact(scope.roleWeek.student)} of ${formatCompact(scope.roles.student)}`}
           />
           {answers.started !== null && !chosen ? (
             <MetricCard
+              metric="activity.answers_worked"
               label="Answers that worked"
               value={answers.started ? `${(((answers.started - (answers.failed ?? 0)) / answers.started) * 100).toFixed(1).replace(/\.0$/, "")}%` : "None yet"}
               detail={`${formatCompact(answers.started)} in 30 days, ${formatCompact(answers.failed ?? 0)} failed`}

@@ -15,6 +15,8 @@ import { LocalComputeCacheController } from "@/features/spectra/compute/cache/lo
 import { SpectraMotionConfig } from "@/features/spectra/motion/motion-primitives";
 import { LifeField } from "@/features/spectra/life/life-field";
 import { SchoolLoginSync } from "@/features/spectra/school/school-login-sync";
+import { AiAllowanceNotice } from "@/features/spectra/settings/ui/ai-allowance-settings";
+import { PageTimings } from "@/features/spectra/telemetry/page-timings";
 import { AccountStorageBoundary } from "./account-storage-boundary";
 import { setKeptQueryClient } from "@/features/spectra/data/use-kept-query";
 import type { ReactNode } from "react";
@@ -26,7 +28,7 @@ setKeptQueryClient(convexClient);
 
 function LiveDataProvider({ children }: { children: React.ReactNode }) {
   if (!convexClient) throw new Error("NEXT_PUBLIC_CONVEX_URL is required.");
-  return <ConvexProviderWithClerk client={convexClient} useAuth={useRecoverableClerkAuth}><AccountStorageBoundary><SchoolLoginSync />{children}</AccountStorageBoundary></ConvexProviderWithClerk>;
+  return <ConvexProviderWithClerk client={convexClient} useAuth={useRecoverableClerkAuth}><AccountStorageBoundary><SchoolLoginSync /><AiAllowanceNotice />{children}</AccountStorageBoundary></ConvexProviderWithClerk>;
 }
 
 /** The life field under and over every page, except the landing page, which has its own. */
@@ -56,6 +58,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <LocalComputeCacheController />
         <CookieConsentManager />
         <QuietReturnFocus />
+        <PageTimings />
         <ImageViewerHost />
         <DesktopDownloads />
         <Toaster

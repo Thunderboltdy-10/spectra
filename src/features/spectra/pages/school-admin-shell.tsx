@@ -13,7 +13,6 @@ import {
   mutateAdministration,
   type SchoolAdministrationOverview,
 } from "@/features/spectra/administration/api";
-import { metricDefinition } from "@/features/spectra/administration/metric-registry";
 import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
 import { LifeKey } from "@/components/ui/life-moments";
@@ -40,7 +39,8 @@ import {
 import { describeFailure } from "@/components/ui/truthful-state";
 import { humanizePublicFailure } from "@/features/spectra/bridge/humanize";
 import { auditActionWords, auditTargetWords } from "@/features/spectra/administration/audit-words";
-import { formatMeter, USAGE_METERS, UsageDayChart } from "@/features/spectra/administration/usage-chart";
+import { formatMeter, thirtyDaysBefore, USAGE_METERS, UsageDayChart } from "@/features/spectra/administration/usage-chart";
+import { useMeterSeries } from "@/features/spectra/telemetry/access";
 import { PeopleSurface } from "@/features/spectra/administration/people/people-surface";
 import { MessageDialog } from "@/features/spectra/administration/people/message-dialog";
 import type { Person } from "@/features/spectra/administration/people/people-model";
@@ -223,8 +223,6 @@ function OverviewSurface({
 }) {
   const [allClasses, setAllClasses] = useState(false);
   const connection = connectionWords(data.integration);
-  const totals = data.usage.totals;
-  const aiTokens = (totals.model_input_tokens ?? 0) + (totals.model_output_tokens ?? 0);
   const classes = allClasses ? data.groupWorkspaces : data.groupWorkspaces.slice(0, 6);
   // What changed, not who looked: opening a page is logged too, but is no news.
   const changes = data.recentActivity.filter((event) => !event.action.endsWith(".viewed")).slice(0, 5);
@@ -301,7 +299,7 @@ function OverviewSurface({
           value={formatCompact(data.metrics.members)}
           detail={`${data.metrics.active30d} signed in this month`}
           state={data.metricStates.members}
-          source={metricDefinition("school.members").source}
+          metric="school.members"
           action={<InlineLink onClick={() => onTab("people")}>People</InlineLink>}
         />
         <MetricCard
@@ -309,7 +307,7 @@ function OverviewSurface({
           value={formatCompact(data.metrics.invitations)}
           detail="Invitations not accepted yet"
           state={data.metricStates.invitations}
-          source={metricDefinition("school.invitations").source}
+          metric="school.invitations"
           action={<InlineLink onClick={() => onTab("people")}>Invitations</InlineLink>}
         />
         <MetricCard
@@ -317,10 +315,11 @@ function OverviewSurface({
           value={formatCompact(data.metrics.classWorkspaces)}
           detail={data.metrics.groups ? `${data.metrics.groups} groups made here` : "From ManageBac"}
           state={data.metricStates.classWorkspaces}
-          source={metricDefinition("school.class_workspaces").source}
+          metric="school.class_workspaces"
           action={<InlineLink onClick={() => onTab("groups")}>Groups</InlineLink>}
         />
         <MetricCard
+          metric="school.feedback_new"
           label="New feedback"
           value={formatCompact(data.metrics.feedbackNew)}
           detail="Reports nobody has read yet"
@@ -372,11 +371,11 @@ function OverviewSurface({
             </div>
             <div>
               <dt>Kept in Spectra</dt>
-              <dd>{storedWords(data.usage.stored, totals.storage_bytes)}</dd>
+              <dd>{storedWords(data.usage.stored)}</dd>
             </div>
             <div>
               <dt>AI used this month</dt>
-              <dd>{formatCompact(aiTokens)} tokens</dd>
+              <dd>{`${Math.round(data.aiMonth.share * 100)}% of the school's allowance`}</dd>
             </div>
           </dl>
           <p className="mt-3 flex gap-4">
@@ -584,7 +583,7 @@ export function SchoolAdminShell() {
         ) : tab === "communication" ? (
           <CommunicationSurface {...surface} />
         ) : tab === "usage" ? (
-          <UsageSurface overview={overview} />
+          <UsageSurface overview={overview} operatorSessionId={operatorSessionId} />
         ) : tab === "agents" ? (
           <AgentsSurface operatorSessionId={operatorSessionId} refreshKey={refreshKey} />
         ) : tab === "integrations" ? (
@@ -850,40 +849,45 @@ function storedCount(count: number, capped: boolean) {
 }
 
 /** "48 artifacts, 120 tasks, 3.2 MB of files" — what the school holds now. */
-function storedWords(stored: SchoolAdministrationOverview["usage"]["stored"], fallbackBytes: number | undefined) {
-  if (!stored) return formatBytes(fallbackBytes);
+function storedWords(stored: SchoolAdministrationOverview["usage"]["stored"]) {
+  if (!stored) return formatBytes(null);
   const plural = (count: number, word: string) => `${storedCount(count, stored.capped)} ${word}${count === 1 ? "" : "s"}`;
   return `${plural(stored.artifacts, "artifact")}, ${plural(stored.tasks, "task")}, ${formatBytes(stored.fileBytes)} of files`;
 }
 
 /** The meters a school is measured by, in its own words, and how each is written. */
-function UsageSurface({ overview }: { overview: SchoolAdministrationOverview }) {
-  const { totals, series, completeThrough, people } = overview.usage;
+function UsageSurface({ overview, operatorSessionId }: { overview: SchoolAdministrationOverview; operatorSessionId?: string }) {
+  const { completeThrough, people } = overview.usage;
   const limits = overview.limits;
+  // The meters are summed by the telemetry service (06), read with a token for this school only.
+  const { meters, error } = useMeterSeries({ schoolId: overview.school.schoolId, operatorSessionId }, thirtyDaysBefore(completeThrough), completeThrough);
+  const totals = meters?.totals ?? {};
+  const series = meters?.series ?? [];
   return (
     <div className="admin-page">
       {overview.usage.stored ? (
         <section>
           <AdminSectionHeader title="Kept in Spectra" detail="Everything the school holds right now, whatever month it was made in." />
           <TallySheet>
-            <MetricCard label="Artifacts" value={storedCount(overview.usage.stored.artifacts, overview.usage.stored.capped)} detail="Documents, slides, code and the rest" />
-            <MetricCard label="Tasks" value={storedCount(overview.usage.stored.tasks, overview.usage.stored.capped)} detail="Calendar tasks and deadlines" />
-            <MetricCard label="Files" value={formatBytes(overview.usage.stored.fileBytes)} detail="Uploads, imported originals and pictures" />
+            <MetricCard metric="school.stored_artifacts" label="Artifacts" value={storedCount(overview.usage.stored.artifacts, overview.usage.stored.capped)} detail="Documents, slides, code and the rest" />
+            <MetricCard metric="school.stored_tasks" label="Tasks" value={storedCount(overview.usage.stored.tasks, overview.usage.stored.capped)} detail="Calendar tasks and deadlines" />
+            <MetricCard metric="school.stored_files" label="Files" value={formatBytes(overview.usage.stored.fileBytes)} detail="Uploads, imported originals and pictures" />
           </TallySheet>
         </section>
       ) : null}
 
       <section>
-        <AdminSectionHeader title="This month" detail={`The school’s totals over the last 30 days, counted up to ${completeThrough}. Nobody’s artifact is read to count them.`} />
+        <AdminSectionHeader title="The last 30 days" detail={`The school’s totals over the last 30 days, counted up to ${completeThrough}. Nobody’s artifact is read to count them.`} />
         <TallySheet>
           {USAGE_METERS.map((item) => (
-            <MetricCard key={item.key} label={item.label} value={formatMeter(totals[item.key], item.unit)} detail={item.detail} />
+            <MetricCard key={item.key} metric={item.metric} asOf={completeThrough} label={item.label} value={formatMeter(totals[item.key], item.unit)} detail={item.detail} />
           ))}
         </TallySheet>
       </section>
 
       <section>
         <AdminSectionHeader title="Day by day" />
+        {error ? <p className="admin-footnote">The day-by-day numbers could not be read: {error}</p> : null}
         <UsageDayChart series={series} through={completeThrough} people={people ?? {}} />
       </section>
 
@@ -934,10 +938,10 @@ function AgentsSurface({ operatorSessionId, refreshKey }: { operatorSessionId?: 
           <LoadingPanel label="Reading the school’s agents" />
         ) : (
           <TallySheet>
-            <MetricCard label="Shared agents" value={formatCompact(data.totals.sharedAgents)} />
-            <MetricCard label="Times used" value={formatCompact(data.totals.invocations)} detail="This month" />
-            <MetricCard label="Ratings given" value={formatCompact(data.totals.feedback)} />
-            <MetricCard label="Checks passed" value={formatCompact(data.totals.passedEvaluations)} detail="Tests their makers wrote" />
+            <MetricCard metric="school.shared_agents" label="Shared agents" value={formatCompact(data.totals.sharedAgents)} />
+            <MetricCard metric="school.agent_uses" label="Times used" value={formatCompact(data.totals.invocations)} detail="In the last 30 days" />
+            <MetricCard metric="school.agent_ratings" label="Ratings given" value={formatCompact(data.totals.feedback)} />
+            <MetricCard metric="school.agent_checks" label="Checks passed" value={formatCompact(data.totals.passedEvaluations)} detail="Tests their makers wrote" />
           </TallySheet>
         )}
       </section>

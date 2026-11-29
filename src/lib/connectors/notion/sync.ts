@@ -71,7 +71,8 @@ async function syncOnce(job: { bindingId: string; generation: number }): Promise
     // Notion's clock moves by the minute, so an edit in the minute of our last write doesn't show on
     // it. The page is read whenever it moved or Spectra has something to write; only a check that
     // finds nothing on either side trusts the base.
-    const remoteMoved = context.binding.pull || page.last_edited_time !== context.binding.remoteVersion;
+    // An open's check (02) trusts the version: it reads the page only when Notion's clock moved.
+    const remoteMoved = (context.binding.pull && !context.binding.check) || page.last_edited_time !== context.binding.remoteVersion;
     const before = documentToRegions(editorDocument(head.value.content), notionPalette, hintsFrom(base.regions, base.regions));
     const localMoved = remoteMoved || mergeRegions(base.regions, notionShape(before.regions), base.regions).localChanged;
     const remote = localMoved ? await readRegions(client, pageId, options).catch(remoteError) : base.regions;

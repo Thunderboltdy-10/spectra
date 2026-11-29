@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { bridgeHold } from "./bridgeGate";
 import { addBridgeCalls } from "./costCanary";
+import { activeDevice, digest } from "./bridgeAuth";
 import { internalMutation, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -15,6 +16,7 @@ import { CATCH_UP_EVERY_MS, catchUpFiles } from "./fileCatchUp";
 import { parkedOutbox, retryParked, sendNow } from "./nativeOutbox";
 import { loadArtifactAuthority } from "./authorityShared";
 import { isOneNoteFormat } from "../shared/native-formats";
+import { BRIDGE_WRITE_EXPIRES_MS } from "../shared/replica-truth";
 
 const REVOCATION_BATCH_DELAY_MS = 100;
 const REVOCATION_STEPS = [
@@ -36,11 +38,6 @@ const REVOCATION_STEPS = [
 const originSchema = z.string().url().refine((value) => {
   const url = new URL(value); return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname));
 }, "Origin must be HTTPS or localhost");
-
-async function digest(value: string) {
-  const bytes = new TextEncoder().encode(value);
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))).map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
 
 function randomSecret() { return `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll("-", ""); }
 
@@ -168,6 +165,20 @@ export const resumePairing = mutation({
  * keeps "last seen" honest and lets the Devices page on another device say
  * whether that computer is paused or has a problem.
  */
+/** An unchanged health report is skipped when the computer was seen this
+ * recently: the next report (every 15 minutes) still lands inside the 20-minute
+ * window that shows it online. */
+export const REPORT_SKIP_WITHIN_MS = 2 * 60_000;
+
+function sameReport(
+  before: Doc<"bridgeDevices">["health"] | undefined,
+  after: NonNullable<Doc<"bridgeDevices">["health"]>,
+) {
+  return Boolean(before) && before!.paused === after.paused && before!.folders === after.folders &&
+    before!.problem === after.problem && before!.problemFolder === after.problemFolder &&
+    before!.lastSyncAt === after.lastSyncAt;
+}
+
 export const reportHealth = mutation({
   args: {
     credential: v.string(),
@@ -186,9 +197,8 @@ export const reportHealth = mutation({
     }))),
   },
   handler: async (ctx, args) => {
-    const credentialHash = await digest(z.string().min(32).max(256).parse(args.credential));
-    const device = await ctx.db.query("bridgeDevices").withIndex("by_credential_hash", (q) => q.eq("credentialHash", credentialHash)).unique();
-    if (!device || device.state !== "active") throw new Error("BRIDGE_CREDENTIAL_INVALID");
+    const device = await activeDevice(ctx, args.credential);
+    if (!device) throw new Error("BRIDGE_CREDENTIAL_INVALID");
     const now = Date.now();
     const health = {
       paused: args.paused,
@@ -204,13 +214,19 @@ export const reportHealth = mutation({
       reason: z.string().regex(/^[a-z][a-z-]{0,59}$/).optional().parse(provider.reason),
     }));
     const catchUp = !args.paused && now - (device.filesCaughtUpAt ?? 0) >= CATCH_UP_EVERY_MS;
-    await ctx.db.patch(device._id, {
-      lastSeenAt: now,
-      appVersion: z.string().trim().min(1).max(40).parse(args.appVersion),
-      health,
-      ...(providers ? { providers } : {}),
-      ...(catchUp ? { filesCaughtUpAt: now } : {}),
-    });
+    const appVersion = z.string().trim().min(1).max(40).parse(args.appVersion);
+    // A report that changes nothing, from a computer a sync call saw moments
+    // ago, is not written: each write re-runs every Devices page that lists it.
+    const unchanged = !catchUp && appVersion === device.appVersion &&
+      sameReport(device.health, health) && (!providers || JSON.stringify(providers) === JSON.stringify(device.providers ?? []));
+    if (!unchanged || now - (device.lastSeenAt ?? 0) >= REPORT_SKIP_WITHIN_MS)
+      await ctx.db.patch(device._id, {
+        lastSeenAt: now,
+        appVersion,
+        health,
+        ...(providers ? { providers } : {}),
+        ...(catchUp ? { filesCaughtUpAt: now } : {}),
+      });
     if (args.calls !== undefined) await addBridgeCalls(ctx, device, args.calls, now);
     if (catchUp) await catchUpFiles(ctx, device._id);
     // Syncing resumed: what waited while it was paused goes now.
@@ -353,6 +369,18 @@ export const syncBacklog = query({ args: {}, handler: async (ctx) => {
  * Files the Bridge has to look at are its own to retry, through it.
  */
 const SYNC_NOW_GAP_MS = 15_000;
+const HELD_RELEASED_AT_ONCE = 50;
+
+/** Writes waiting for "Sync now" (manual timing, a backoff after Office held the file) go now. */
+async function releaseHeldWrites(ctx: MutationCtx, deviceId: Id<"bridgeDevices">, now: number) {
+  const held = await ctx.db
+    .query("bridgeWriteRequests")
+    .withIndex("by_device_state_retry", (q) => q.eq("deviceId", deviceId).eq("state", "pending").gt("retryAt", now))
+    .take(HELD_RELEASED_AT_ONCE);
+  for (const request of held)
+    await ctx.db.patch(request._id, { retryAt: now, expiresAt: Math.max(request.expiresAt ?? 0, now + BRIDGE_WRITE_EXPIRES_MS), updatedAt: now });
+  return held.length;
+}
 
 export const syncNow = mutation({
   args: { workId: v.optional(v.id("spectraArtifacts")) },
@@ -369,7 +397,8 @@ export const syncNow = mutation({
       let sent = 0;
       for (const device of devices) {
         await ctx.db.patch(device._id, { syncNowAt: now });
-        sent += await catchUpFiles(ctx, device._id);
+        sent += await releaseHeldWrites(ctx, device._id, now);
+        sent += await catchUpFiles(ctx, device._id, "manual");
       }
       return { sent };
     }
@@ -383,7 +412,9 @@ export const syncNow = mutation({
       const waiting = await ctx.db.query("bridgeWriteRequests")
         .withIndex("by_replica_state", (q) => q.eq("replicaId", local._id).eq("state", "pending"))
         .take(5);
-      for (const request of waiting) if ((request.retryAt ?? 0) > now) await ctx.db.patch(request._id, { retryAt: now, updatedAt: now });
+      for (const request of waiting)
+        if ((request.retryAt ?? 0) > now)
+          await ctx.db.patch(request._id, { retryAt: now, expiresAt: Math.max(request.expiresAt ?? 0, now + BRIDGE_WRITE_EXPIRES_MS), updatedAt: now });
       if (isOneNoteFormat(local.nativeFormat) && local.deviceId && now - (local.exportRequestedAt ?? 0) >= SYNC_NOW_GAP_MS)
         await ctx.db.patch(local._id, { exportRequestedAt: now });
     }
@@ -732,9 +763,8 @@ async function retireDevice(ctx: MutationCtx, deviceId: Id<"bridgeDevices">, now
 export const disconnectSelf = mutation({
   args: { credential: v.string() },
   handler: async (ctx, args) => {
-    const credentialHash = await digest(z.string().min(32).max(256).parse(args.credential));
-    const device = await ctx.db.query("bridgeDevices").withIndex("by_credential_hash", (q) => q.eq("credentialHash", credentialHash)).unique();
-    if (!device || device.state !== "active") return { disconnected: false };
+    const device = await activeDevice(ctx, args.credential);
+    if (!device) return { disconnected: false };
     await retireDevice(ctx, device._id, Date.now());
     return { disconnected: true };
   },

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createCollaborationMeter } from "./collaboration-meter.mjs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { createHash } from "node:crypto";
@@ -73,17 +74,37 @@ it("defers committed refresh while a human frame is captured but not applied", a
   } finally { doc.destroy(); h.canonical.destroy(); }
 });
 
-it("flushes sustained edits within a second and coalesces short bursts", async () => {
+it("flushes a person's sustained edits every 10 seconds and 2 seconds after they stop", async () => {
   const h = harness(); const doc = new Y.Doc();
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 100; i++) {
     h.schedulePersistence(doc, entry());
     await vi.advanceTimersByTimeAsync(100);
   }
   expect(h.persist).toHaveBeenCalledOnce();
-  expect(h.persist.mock.calls[0][0].entries).toHaveLength(10);
+  expect(h.persist.mock.calls[0][0].entries).toHaveLength(100);
   h.schedulePersistence(doc, entry()); h.schedulePersistence(doc, entry());
-  await vi.advanceTimersByTimeAsync(180);
+  await vi.advanceTimersByTimeAsync(1_900);
+  expect(h.persist).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(100);
   expect(h.persist).toHaveBeenCalledTimes(2);
+  doc.destroy();
+});
+
+it("an hour of steady typing makes at most 360 appends", async () => {
+  const h = harness(); const doc = new Y.Doc();
+  for (let i = 0; i < 3_600 * 4; i++) {
+    h.schedulePersistence(doc, entry());
+    await vi.advanceTimersByTimeAsync(250);
+  }
+  expect(h.persist.mock.calls.length).toBeLessThanOrEqual(360);
+  doc.destroy();
+});
+
+it("keeps Spectra's own writes on the short window", async () => {
+  const h = harness(); const doc = new Y.Doc();
+  h.schedulePersistence(doc, { ...entry(), context: { artifactId: "fixture", actorKind: "ai" } });
+  await vi.advanceTimersByTimeAsync(180);
+  expect(h.persist).toHaveBeenCalledOnce();
   doc.destroy();
 });
 
@@ -104,7 +125,7 @@ it("keeps one pending batch while storage is slow and backpressures a full batch
   const h = harness(vi.fn(async () => blocked));
   const doc = new Y.Doc();
   h.schedulePersistence(doc, entry());
-  await vi.advanceTimersByTimeAsync(180);
+  await vi.advanceTimersByTimeAsync(2_000);
   expect(h.persist).toHaveBeenCalledOnce();
   let backpressure;
   for (let i = 0; i < PERSISTENCE_MAX_BATCH_ENTRIES; i++) backpressure = h.schedulePersistence(doc, entry());
@@ -161,7 +182,7 @@ it("allows a read-only no-op handshake but rejects an authored update before app
     documentPersistenceQueues: new WeakMap(), messageQueue: () => queue,
     MAX_ASSEMBLED_BYTES: 64 * 1024 * 1024, rejectPeerUpdate: rejected,
     shuttingDown: false, gatewayRestarting: vi.fn(), persistenceDocuments: new Set(),
-    unappliedDocumentMessages: new WeakSet(),
+    unappliedDocumentMessages: new WeakSet(), meter: createCollaborationMeter(),
     process: { stderr: { write: vi.fn() } } };
   const code = source.slice(source.indexOf("  async beforeHandleMessage("), source.indexOf("  async afterHandleMessage("));
   const before = new Function(...Object.keys(deps), `return ({${code}}).beforeHandleMessage;`)(...Object.values(deps));
@@ -184,7 +205,7 @@ function shutdownHarness(h, { connections = [] } = {}) {
   const checkpoint = { flush: vi.fn(async () => undefined), dispose: vi.fn() };
   const server = { httpServer: { close: vi.fn() },
     hocuspocus: { documents: new Map([["room", { getConnections: () => connections }]]) } };
-  const deps = { shuttingDown: false, agentHub: { close: vi.fn() }, runRelay: { close: vi.fn() }, clearInterval: vi.fn(), policySweep: null, authorizationGuard: { dispose: vi.fn() },
+  const deps = { shuttingDown: false, agentHub: { close: vi.fn() }, runRelay: { close: vi.fn() }, clearInterval: vi.fn(), policySweep: null, meterFlush: null, meter: createCollaborationMeter(), authorizationGuard: { dispose: vi.fn() },
     drainGatewayForShutdown, server, activeConnections: new Set(connections), GATEWAY_RESTARTING_CLOSE,
     persistenceDocuments: h.persistenceDocuments, persistenceDirty: h.persistenceDirty,
     flushPersistence: h.flushPersistence, checkpointSchedulers: new Set([checkpoint]),
@@ -198,7 +219,7 @@ it("stores every accepted update and closes sockets before the process exits on 
   const h = harness(); const doc = new Y.Doc();
   const socket = { close: vi.fn() };
   const s = shutdownHarness(h, { connections: [{ webSocket: socket }] });
-  // Accepted, acknowledged as pending, and still inside the 180 ms batch window.
+  // Accepted, acknowledged as pending, and still inside the 2-second batch window.
   h.schedulePersistence(doc, entry()); h.schedulePersistence(doc, entry());
   expect(h.persist).not.toHaveBeenCalled();
   await s.shutdown();
@@ -229,7 +250,7 @@ it("hands an update that arrives during shutdown to the next gateway instead of 
   const rejected = vi.fn();
   const restarting = Object.assign(new Error("COLLABORATION_GATEWAY_RESTARTING"), GATEWAY_RESTARTING_CLOSE);
   const deps = { reauthorize: vi.fn(), acquireDocumentMessage: vi.fn(), rejectPeerUpdate: rejected,
-    shuttingDown: true, gatewayRestarting: () => restarting };
+    shuttingDown: true, gatewayRestarting: () => restarting, meter: createCollaborationMeter() };
   const code = source.slice(source.indexOf("  async beforeHandleMessage("), source.indexOf("  async afterHandleMessage("));
   const before = new Function(...Object.keys(deps), `return ({${code}}).beforeHandleMessage;`)(...Object.values(deps));
   const document = new Y.Doc(); const writer = new Y.Doc(); writer.getText("body").insert(0, "late edit");

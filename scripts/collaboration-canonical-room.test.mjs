@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { createCollaborationMeter } from "./collaboration-meter.mjs";
 import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import * as Y from "yjs";
@@ -228,7 +229,7 @@ it("opens the canonical room from the document owned by the connected Hocuspocus
   const end = source.indexOf("  async beforeHandleMessage(", start);
   const hooks = { reauthorize: async () => undefined, activeConnections, openDocuments,
     durableHeadKey: deps.durableHeadKey, catchUpCanonicalRoom, forceCanonicalReconnect,
-    collaborationFailureMessage: String, authorizationGuard };
+    collaborationFailureMessage: String, authorizationGuard, meter: createCollaborationMeter() };
   const connected = new Function(...Object.keys(hooks), `return ({${source.slice(start, end)}}).connected;`)(...Object.values(hooks));
   const connection = { context, document: live, onClose: vi.fn(), webSocket: { close: vi.fn() } };
   try {
@@ -250,7 +251,7 @@ it.each(["authorization", "catch-up"])("releases a peer closed during connected 
   const catchUpCanonicalRoom = vi.fn(() => phase === "catch-up" ? pending : Promise.resolve());
   const hooks = { reauthorize: () => phase === "authorization" ? pending : Promise.resolve(),
     activeConnections, openDocuments, durableHeadKey: () => "room", catchUpCanonicalRoom,
-    forceCanonicalReconnect: vi.fn(), collaborationFailureMessage: String, authorizationGuard: { watch } };
+    forceCanonicalReconnect: vi.fn(), collaborationFailureMessage: String, authorizationGuard: { watch }, meter: createCollaborationMeter() };
   const source = readFileSync("scripts/collaboration-gateway.mjs", "utf8");
   const start = source.indexOf("  async connected("), end = source.indexOf("  async beforeHandleMessage(", start);
   const connected = new Function(...Object.keys(hooks), `return ({${source.slice(start, end)}}).connected;`)(...Object.values(hooks));

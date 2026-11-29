@@ -1,4 +1,5 @@
 import { unedited } from "../shared/work-edit";
+import { liveVectorOf, deleteLiveState } from "./artifactLiveState";
 import { action, query } from "./functions";
 import { makeFunctionReference } from "convex/server";
 import { artifactScopeDigest } from "./spectraArtifactWriteScope";
@@ -2605,7 +2606,7 @@ export const finalizePendingLive = mutation({
       throw new Error(
         "This pending artifact is no longer editable by that run.",
       );
-    if (!artifact.currentVersionId || !artifact.liveStateVectorHash)
+    if (!artifact.currentVersionId || !(await liveVectorOf(ctx, artifact)))
       throw new Error("The live artifact has not finished synchronizing.");
     const version = existingVersion;
     if (
@@ -3233,6 +3234,7 @@ export const discardPendingForRun = mutation({
     );
     for (const artifact of pending) {
       await purgeSourceNodes(ctx, "work", artifact._id);
+      await deleteLiveState(ctx, artifact._id);
       await ctx.db.delete(artifact._id);
     }
     return { discarded: pending.length };
@@ -3320,6 +3322,7 @@ export const failPendingForRun = mutation({
         );
         if ((artifact.aiProgress ?? 0) <= 0.05 || hollowDefaults) {
           await purgeSourceNodes(ctx, "work", artifact._id);
+          await deleteLiveState(ctx, artifact._id);
           await ctx.db.delete(artifact._id);
           removed += 1;
           return;

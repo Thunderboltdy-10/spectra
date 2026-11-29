@@ -5,6 +5,7 @@ import { useDesktop } from "../desktop/desktop";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
+import { useSchoolOnboardingStatus } from "../data/shared-queries";
 import { api } from "../../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -94,7 +95,7 @@ export function SetupMount() {
 function Setup() {
   const router = useSpectraRouter();
   const { preferences, update, saveError } = useSpectraPreferences();
-  const school = useQuery(api.managebac.onboardingStatus, {});
+  const school = useSchoolOnboardingStatus();
   const availability = useBridgeAvailability();
   const platform = usePlatform();
   const phase = school?.phase;

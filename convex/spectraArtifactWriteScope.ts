@@ -1,4 +1,5 @@
 import type { Doc, Id } from "./_generated/dataModel";
+import { liveVectorOf } from "./artifactLiveState";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { applicationOperationScope } from "./spectraApplicationWriteScope";
 import { getActorForAccountId } from "./identityShared";
@@ -61,11 +62,11 @@ export const artifactOperationDigest = (operation: Doc<"spectraOperations">) => 
 });
 
 /** UI presence/preview timestamps do not change the authored target. */
-export const artifactSourceIdentity = (artifact: Doc<"spectraArtifacts">) => artifactScopeDigest({
+export const artifactSourceIdentity = async (ctx: Pick<QueryCtx, "db">, artifact: Doc<"spectraArtifacts">) => artifactScopeDigest({
   artifactId: artifact._id, ownerAccountId: artifact.ownerAccountId, schoolId: artifact.schoolId,
   blueprintKey: artifact.blueprintKey, status: artifact.status, title: artifact.title,
   content: artifact.content, currentVersionId: artifact.currentVersionId,
-  contentHash: artifact.contentHash, liveStateVectorHash: artifact.liveStateVectorHash,
+  contentHash: artifact.contentHash, liveStateVectorHash: await liveVectorOf(ctx, artifact),
 });
 
 /** Bootstrap may change the physical Yjs representation of a new empty
@@ -144,8 +145,8 @@ export async function currentArtifactApprovalScope(
       scope.operationDigest !== await artifactOperationDigest(operation))
     throw changed();
   const sourceMatches = phase === "effect"
-    ? await artifactEffectSourceMatches(ctx, scope, run, await artifactSourceIdentity(artifact))
-    : scope.sourceContentIdentity === await artifactSourceIdentity(artifact);
+    ? await artifactEffectSourceMatches(ctx, scope, run, await artifactSourceIdentity(ctx, artifact))
+    : scope.sourceContentIdentity === await artifactSourceIdentity(ctx, artifact);
   // The work's stored form moved (a Bridge re-save, a version snapshot). The
   // caller may keep the person's intent; the effect is still bound exactly.
   const sourceDrift = !sourceMatches;
@@ -255,7 +256,7 @@ async function artifactAdmissionContext(ctx: MutationCtx, args: AdmissionIdentit
   if (operation.type === "artifact.create" && (scope.kind !== "create" ||
       artifact.createdFrom?.operationId !== operation._id || artifact.createdFrom.runId !== run._id))
     throw new Error("AI_ARTIFACT_CREATION_SCOPE_MISMATCH");
-  return { run, operation, artifact, scope, input, sourceIdentity: await artifactSourceIdentity(artifact),
+  return { run, operation, artifact, scope, input, sourceIdentity: await artifactSourceIdentity(ctx, artifact),
     creationIdentity: scope.kind === "create" ? await artifactCreationIdentity(artifact) : undefined };
 }
 

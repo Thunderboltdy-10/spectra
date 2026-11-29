@@ -25,6 +25,7 @@ import type { PreferenceSection, SpectraPreferences } from "../schema";
 import { clearSpectraMemory, exportSpectraMemory } from "../../data/api";
 import { MemoryFilesSettings } from "./memory-files-settings";
 import { RuntimeSettings } from "./runtime-settings";
+import { AiAllowanceRow } from "./ai-allowance-settings";
 import { settingText, useSettingsMeaning } from "./settings-meaning";
 import { WorkHomeChoice } from "../../devices/work-home-choice";
 import { downloadDocumentBlob } from "../../components/artifact-studio-file-utils";
@@ -252,7 +253,16 @@ function AppearanceSettings({ p, update }: SectionProps<"appearance">) {
       <SelectRow label="Editor text" value={p.editorTextScale} options={[{ value: "small", label: "Small" }, { value: "default", label: "Default" }, { value: "large", label: "Large" }, { value: "extra_large", label: "Extra large" }]} onChange={(editorTextScale) => update({ editorTextScale: editorTextScale as typeof p.editorTextScale })} />
       <SelectRow label="Interface text" value={p.interfaceTextScale} options={[{ value: "default", label: "Default" }, { value: "large", label: "Large" }]} onChange={(interfaceTextScale) => update({ interfaceTextScale: interfaceTextScale as typeof p.interfaceTextScale })} />
       <SelectRow label="Contrast" description="High brings quieter text and lines closer to the main text." value={p.contrast} options={[{ value: "standard", label: "Standard" }, { value: "high", label: "High" }]} onChange={(contrast) => update({ contrast: contrast as typeof p.contrast })} />
-      <ToggleRow label="Reduced motion" description="Removes decorative transitions while preserving state changes." checked={p.reducedMotion} onCheckedChange={(reducedMotion) => update({ reducedMotion, motionLevel: reducedMotion ? "reduced" : "full" })} />
+      <SelectRow
+        label="Motion"
+        description="Reduced keeps short fades and drops travel. None stops every animation. Your system setting wins when it asks for less."
+        value={p.motionLevel}
+        options={[{ value: "full", label: "Full" }, { value: "reduced", label: "Reduced" }, { value: "none", label: "None" }]}
+        onChange={(value) => {
+          const motionLevel = value as typeof p.motionLevel;
+          update({ motionLevel, reducedMotion: motionLevel !== "full" });
+        }}
+      />
       <ToggleRow label="Reveal answers as they're written" description="When off, each part of an answer appears whole." checked={p.streamingReveal} onCheckedChange={(streamingReveal) => update({ streamingReveal })} />
       <ToggleRow label="Shimmer on the line being written" checked={p.activeTailShimmer} onCheckedChange={(activeTailShimmer) => update({ activeTailShimmer })} />
     </SettingGroup>
@@ -492,6 +502,9 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
   const body: Record<SectionId, ReactNode> = {
     ai: (
       <div className="space-y-10">
+        <SettingGroup title="This month" description="Spectra's AI comes with a monthly allowance. Conversations in progress always finish their answer.">
+          <AiAllowanceRow />
+        </SettingGroup>
         <ConversationSettings p={preferences.ai} update={updateSection("ai")} />
         <PermissionSettings p={preferences.ai} update={updateSection("ai")} />
       </div>

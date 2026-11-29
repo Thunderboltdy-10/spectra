@@ -28,7 +28,7 @@ export function BridgeInstallSteps({ platform }: { platform: BridgePlatform }) {
       </li>
       <li>
         <strong>That&apos;s it from then on</strong>
-        <span>Spectra starts by itself whenever this computer turns on, keeps Bridge syncing in the background, and updates itself.</span>
+        <span>Spectra starts by itself whenever this computer turns on, keeps your folders syncing in the background, and updates itself.</span>
       </li>
     </ol>
   );

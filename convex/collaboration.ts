@@ -1,4 +1,5 @@
 import { unedited } from "../shared/work-edit";
+import { setLiveVector } from "./artifactLiveState";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { v } from "convex/values";
 import * as Y from "yjs";
@@ -57,11 +58,11 @@ async function migrateLegacyTimetableState(
     content: sharedContent,
     contentHash: undefined,
     textIndex: `${artifact.title}\n${artifact.summary ?? ""}\n${artifact.tags.join(" ")}\n${JSON.stringify(sharedContent).slice(0, 80_000)}`,
-    liveStateVectorHash: undefined,
     syncState: "synchronized",
     lastSynchronizedAt: now,
     updatedAt: unedited(artifact.updatedAt),
   });
+  await setLiveVector(ctx, artifact._id, null, { now });
   return true;
 }
 

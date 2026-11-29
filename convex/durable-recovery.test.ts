@@ -133,9 +133,11 @@ it("revokes a deactivated actor's cached grant even with an unchanged artifact p
   const close=vi.fn();
   const connection={context:{...cached},sendStateless:vi.fn(),webSocket:{close}};
   const connections=new Set([connection]);
-  const sweep=new Function("bridge","activeConnections","refreshAuthorization",`let policySweepRunning=false; let policySweepWaiting=null; ${sweepCode}; return enforceActivePolicyVersions;`)(
+  // A socket without a shared-rooms URL is closed whole, as closeRoom does.
+  const closeRoom=(conn: typeof connection,code: number,reason: string)=>conn.webSocket.close(code,reason);
+  const sweep=new Function("bridge","activeConnections","refreshAuthorization","closeRoom","openDocuments","durableHeadKey",`let policySweepRunning=false; let policySweepWaiting=null; ${sweepCode}; return enforceActivePolicyVersions;`)(
     ()=>t.query(internal.collaborationGatewayStore.policy,{artifactId:ids[0].artifactId,partitionKey:"root"}),connections,
-    build(()=>t.query(internal.collaborationGatewayStore.authorize,authArgs)));
+    build(()=>t.query(internal.collaborationGatewayStore.authorize,authArgs)),closeRoom,new Map(),()=>"");
   await sweep();
   expect(close).toHaveBeenCalledWith(4403,"Access or permissions changed");
   expect(connections.size).toBe(0);

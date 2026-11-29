@@ -335,11 +335,48 @@ describe("P9.I3 summary-writer integration", () => {
     expect(state.summary?.searchText).toContain("revised physics report");
   });
 
+  it("keeps the artifact row still while a person types: the frontier moves in its live-state row", async () => {
+    const t = setupTest();
+    const actor = await seedActor(t);
+    const seeded = await t.run(async (ctx) => {
+      const createdAt = Date.now() - 5_000;
+      const artifactId = await ctx.db.insert("spectraArtifacts", {
+        ownerAccountId: actor.accountId, schoolId: actor.schoolId, blueprintKey: "document", schemaVersion: 2,
+        title: "Shared essay", content: { blocks: [] }, textIndex: "Shared essay", tags: [], status: "active",
+        syncState: "synchronized", createdAt, updatedAt: createdAt,
+      });
+      await upsertArtifactSummary(ctx, (await ctx.db.get(artifactId))!);
+      const roomId = await ctx.db.insert("collaborationRooms", {
+        artifactId, schoolId: actor.schoolId, typeKey: "document", provider: "self_hosted_yjs", partitionKey: "root",
+        schemaVersion: 2, policyVersion: 0, status: "active", nextSequence: 1, snapshotSequence: 0,
+        uncompactedBytes: 0, createdAt, updatedAt: createdAt,
+      });
+      return { artifactId, roomId };
+    });
+    const before = await summaryState(t, seeded.artifactId);
+    for (let index = 1; index <= 3; index += 1)
+      await t.mutation(internal.collaborationGatewayStore.append, {
+        accountId: actor.accountId, actorKind: "human", artifactId: seeded.artifactId, partitionKey: "root",
+        clientId: "typing", policyVersion: 0, idempotencyKey: `typing:${index}`, expectedRoomId: seeded.roomId,
+        expectedNextSequence: index, update: new Uint8Array([index]).buffer,
+        baseStateVectorHash: index === 1 ? "initial-state-vector" : `typed-state-vector-${index - 1}`,
+        stateVectorHash: `typed-state-vector-${index}`, regionIds: ["body"],
+      });
+    const after = await summaryState(t, seeded.artifactId);
+    expect(after.artifact).toEqual(before.artifact);
+    expect(after.summary).toEqual(before.summary);
+    const live = await t.run((ctx) => ctx.db.query("artifactLiveState").collect());
+    expect(live).toHaveLength(1);
+    expect(live[0]).toMatchObject({ artifactId: seeded.artifactId, stateVectorHash: "typed-state-vector-3" });
+    expect(live[0]!.editedAt).toBeGreaterThan(before.artifact!.updatedAt);
+  });
+
   it("keeps collaboration activity recency in the bounded projection", async () => {
     const t = setupTest();
     const actor = await seedActor(t);
     const seeded = await t.run(async (ctx) => {
-      const createdAt = Date.now() - 10_000;
+      // Last touched over 30 s ago: an append moves the row's recency (closer edits wait for the next).
+      const createdAt = Date.now() - 60_000;
       const artifactId = await ctx.db.insert("spectraArtifacts", {
         ownerAccountId: actor.accountId,
         schoolId: actor.schoolId,

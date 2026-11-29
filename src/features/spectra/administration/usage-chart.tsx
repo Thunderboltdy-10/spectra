@@ -8,15 +8,20 @@ import { formatBytes, formatCompact } from "./shared";
    platform pages so both read "AI reading", never "model_input_tokens". */
 
 export const USAGE_METERS = [
-  { key: "model_input_tokens", label: "AI reading", unit: "tokens", detail: "Text the AI read to answer" },
-  { key: "model_output_tokens", label: "AI writing", unit: "tokens", detail: "Text the AI wrote back" },
-  { key: "storage_bytes", label: "Files added", unit: "bytes", detail: "Uploads and imports added, less files removed" },
-  { key: "bandwidth_bytes", label: "Files sent", unit: "bytes", detail: "Files opened, downloaded and shared" },
-  { key: "collaboration_bytes", label: "Live editing", unit: "bytes", detail: "Changes passed between people editing together" },
-  { key: "render_milliseconds", label: "Previews and exports", unit: "time", detail: "Time spent building previews and exported files" },
+  { key: "model_input_tokens", metric: "meter.model_input_tokens", label: "AI reading", unit: "tokens", detail: "Text the AI read to answer" },
+  { key: "model_output_tokens", metric: "meter.model_output_tokens", label: "AI writing", unit: "tokens", detail: "Text the AI wrote back" },
+  { key: "storage_bytes", metric: "meter.storage_bytes", label: "Files added", unit: "bytes", detail: "Uploads and imports added, less files removed" },
+  { key: "bandwidth_bytes", metric: "meter.bandwidth_bytes", label: "Files sent", unit: "bytes", detail: "Files opened, downloaded and shared" },
+  { key: "collaboration_bytes", metric: "meter.collaboration_bytes", label: "Live editing", unit: "bytes", detail: "Changes passed between people editing together" },
+  { key: "render_milliseconds", metric: "meter.render_milliseconds", label: "Previews and exports", unit: "time", detail: "Time spent building previews and exported files" },
 ] as const;
 
 export type UsageMeter = (typeof USAGE_METERS)[number];
+
+/** The first of the 30 days that end on `day` (both YYYY-MM-DD). */
+export function thirtyDaysBefore(day: string) {
+  return new Date(Date.parse(`${day}T00:00:00Z`) - 29 * 86_400_000).toISOString().slice(0, 10);
+}
 
 export function formatMeter(value: number | null | undefined, unit: UsageMeter["unit"]) {
   if (unit === "bytes") return formatBytes(value);

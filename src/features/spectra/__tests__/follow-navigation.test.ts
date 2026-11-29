@@ -13,6 +13,7 @@ import {
   registerInPageNavigation,
   startFollowNavigation,
 } from "../collaboration/follow-navigation";
+import { appSurfaceForNavigation } from "../collaboration/app-choreography";
 import { spectraBus } from "../events";
 import type { NavigationShow } from "../collaboration/follow-navigation";
 
@@ -29,6 +30,11 @@ describe("follow navigation", () => {
     stop = startFollowNavigation(push);
   });
   afterEach(() => stop());
+
+  it("plays choreography on every page it can follow to, from the same list", () => {
+    for (const route of FOLLOW_ROUTES) expect(appSurfaceForNavigation(route)).toBe(route);
+    expect(appSurfaceForNavigation("chat")).toBeNull();
+  });
 
   it("has a page for every destination the AI can name", () => {
     expect([...NAVIGATION_DESTINATIONS].sort()).toEqual([...FOLLOW_ROUTES].sort());

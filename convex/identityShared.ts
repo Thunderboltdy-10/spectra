@@ -1,5 +1,6 @@
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
+import { noteCaller, noteCallerSchool } from "./usageLog";
 
 export type IdentityCtx = QueryCtx | MutationCtx;
 
@@ -36,6 +37,7 @@ export async function getActiveMembership(ctx: IdentityCtx, accountId: Id<"accou
   if (memberships.length > 1) {
     throw new Error("IDENTITY_INVARIANT: An account cannot have more than one active school membership.");
   }
+  if (memberships[0]) noteCallerSchool(ctx, accountId, memberships[0].schoolId);
   return memberships[0] ?? null;
 }
 
@@ -53,6 +55,7 @@ export async function getAuthenticatedAccount(ctx: IdentityCtx) {
     // account before it updates this stable Clerk-subject mapping.
     return null;
   }
+  noteCaller(ctx, account._id);
   return account;
 }
 

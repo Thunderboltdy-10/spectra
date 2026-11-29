@@ -13,13 +13,31 @@ export type RunUsageTotals = {
   reasoningTokens: number;
   totalTokens: number;
   providerCalls: number;
+  /** Tokens by kind for each model and who paid (06, "AI"). Keys are `source|model`. */
+  byModel: Record<string, ModelTokens>;
+};
+
+/** Who pays for a call: Spectra, or the person's own subscription through Spectra for desktop. */
+export type UsageSource = "spectra" | "own_subscription";
+
+/** One model's tokens by kind. Input excludes cached input; reasoning is part of output. */
+export type ModelTokens = {
+  source: UsageSource;
+  model: string;
+  input: number;
+  cachedInput: number;
+  output: number;
+  reasoning: number;
+  calls: number;
+  /** What OpenRouter said the calls cost, in millionths of a dollar: a check, not the price. */
+  reportedCostMicros?: number;
 };
 
 const ledger = new AsyncLocalStorage<RunUsageTotals>();
 
 export function withRunUsageLedger<T>(task: () => Promise<T>) {
   return ledger.run(
-    { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0, providerCalls: 0 },
+    { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0, providerCalls: 0, byModel: {} },
     task,
   );
 }
@@ -33,21 +51,47 @@ function count(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
 
+function record(value: unknown) {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+/** One response's tokens by kind, from OpenRouter, Codex or Claude fields, normalized or raw. */
+export function tokenKinds(usage: unknown) {
+  const row = record(usage);
+  const promptDetails = record(row.prompt_tokens_details);
+  const completionDetails = record(row.completion_tokens_details);
+  const prompt = count(row.promptTokens ?? row.prompt_tokens);
+  const cached = Math.min(
+    prompt,
+    count(row.cachedTokens ?? row.promptCacheHitTokens ?? row.prompt_cache_hit_tokens ?? promptDetails.cached_tokens),
+  );
+  const output = count(row.completionTokens ?? row.completion_tokens);
+  const reasoning = Math.min(output, count(row.reasoningTokens ?? completionDetails.reasoning_tokens));
+  const cost = typeof row.cost === "number" && Number.isFinite(row.cost) && row.cost >= 0 ? Math.round(row.cost * 1_000_000) : undefined;
+  return { prompt, cached, output, reasoning, cost };
+}
+
 /** Records one provider response's usage (normalized or raw OpenAI-style fields). */
-export function recordProviderUsage(usage: unknown) {
+export function recordProviderUsage(usage: unknown, call: { model?: string; source?: UsageSource } = {}) {
   const totals = ledger.getStore();
   if (!totals || !usage || typeof usage !== "object") return;
   const row = usage as Record<string, unknown>;
-  const details = row.completion_tokens_details && typeof row.completion_tokens_details === "object"
-    ? (row.completion_tokens_details as Record<string, unknown>)
-    : {};
-  const prompt = count(row.promptTokens ?? row.prompt_tokens);
-  const completion = count(row.completionTokens ?? row.completion_tokens);
-  totals.promptTokens += prompt;
-  totals.completionTokens += completion;
-  totals.reasoningTokens += count(row.reasoningTokens ?? details.reasoning_tokens);
-  totals.totalTokens += count(row.totalTokens ?? row.total_tokens) || prompt + completion;
+  const kinds = tokenKinds(usage);
+  totals.promptTokens += kinds.prompt;
+  totals.completionTokens += kinds.output;
+  totals.reasoningTokens += kinds.reasoning;
+  totals.totalTokens += count(row.totalTokens ?? row.total_tokens) || kinds.prompt + kinds.output;
   totals.providerCalls += 1;
+  const source = call.source ?? "spectra";
+  const model = call.model?.trim() || "unknown";
+  const key = `${source}|${model}`;
+  const entry = (totals.byModel[key] ??= { source, model, input: 0, cachedInput: 0, output: 0, reasoning: 0, calls: 0 });
+  entry.input += kinds.prompt - kinds.cached;
+  entry.cachedInput += kinds.cached;
+  entry.output += kinds.output;
+  entry.reasoning += kinds.reasoning;
+  entry.calls += 1;
+  if (kinds.cost !== undefined) entry.reportedCostMicros = (entry.reportedCostMicros ?? 0) + kinds.cost;
 }
 
 /**

@@ -146,6 +146,8 @@ async function attempt(
     },
     stream: true,
     stream_options: { include_usage: true },
+    // OpenRouter's own cost per call, kept beside Spectra's price as a check (06).
+    usage: { include: true },
     ...(provider ? { provider } : {}),
     messages: messagesForRoute(plainParts(request.messages), request.reasoningMemory, route),
     ...(request.tools?.length

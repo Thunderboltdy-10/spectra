@@ -1,4 +1,5 @@
 import { v, type Infer, type ObjectType } from "convex/values";
+import { setLiveVector, withLiveVector } from "./artifactLiveState";
 import { query } from "./functions";
 import { internalMutation } from "./orgNodeMutation";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -84,7 +85,8 @@ async function retainedNativeSource(ctx: ReadCtx, version: Doc<"spectraArtifactV
   throw new Error("ARTIFACT_RESTORE_NATIVE_SOURCE_UNAVAILABLE");
 }
 
-async function restoreState(ctx: ReadCtx, request: RestoreRequest, artifact: Doc<"spectraArtifacts">) {
+async function restoreState(ctx: ReadCtx, request: RestoreRequest, stored: Doc<"spectraArtifacts">) {
+  const artifact = await withLiveVector(ctx, stored);
   const version = await ctx.db.get(request.sourceVersionId);
   if (!version || version.artifactId !== artifact._id) throw new Error("ARTIFACT_RESTORE_VERSION_INVALID");
   const source = await loadVersionAfter(ctx, version);
@@ -194,7 +196,8 @@ export const commit = internalMutation({
           sequence: state.room.nextSequence - 1, nativeResult: native ? { state: "unchanged" } : null, committedAt: now } });
       return admittedResult(ctx, (await ctx.db.get(groupId))!, false);
     }
-    await ctx.db.patch(artifact._id, { ...snapshot(before), contentHash: args.beforeProjectionHash, liveStateVectorHash: append.baseStateVectorHash });
+    await ctx.db.patch(artifact._id, { ...snapshot(before), contentHash: args.beforeProjectionHash });
+    await setLiveVector(ctx, artifact._id, append.baseStateVectorHash);
     await ctx.db.patch(state.room._id, { lastProjectionSequence: state.room.nextSequence - 1 });
     await commitHumanCheckpoint(ctx, artifact._id, "Your artifact before restore", { kind: "pre_restore_checkpoint" });
     const appended = await appendRoomUpdate(ctx, append);

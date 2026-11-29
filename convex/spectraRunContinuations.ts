@@ -1,4 +1,5 @@
 import { query } from "./functions";
+import { liveVectorOf } from "./artifactLiveState";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation } from "./orgNodeMutation";
 import { v } from "convex/values";
@@ -99,9 +100,9 @@ async function currentSources(ctx: QueryCtx | MutationCtx, operation: { type: st
     const artifactId = ctx.db.normalizeId("spectraArtifacts", id);
     sources[`artifact:${id}`] = artifactId
       ? await requireArtifactCapability(ctx, artifactId).then(
-          ({ artifact }) => artifact.status === "deleted" ? UNAVAILABLE : applicationOperationScope({ type: "revision", input: {
+          async ({ artifact }) => artifact.status === "deleted" ? UNAVAILABLE : applicationOperationScope({ type: "revision", input: {
             updatedAt: artifact.updatedAt, currentVersionId: artifact.currentVersionId,
-            contentHash: artifact.contentHash, liveStateVectorHash: artifact.liveStateVectorHash,
+            contentHash: artifact.contentHash, liveStateVectorHash: await liveVectorOf(ctx, artifact),
           } }),
           () => UNAVAILABLE,
         )

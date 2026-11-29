@@ -111,6 +111,23 @@ describe("Bridge device health", () => {
     expect((await t.run((ctx) => ctx.db.get(deviceId)))?.health?.problem).toBeUndefined();
   });
 
+  it("skips an unchanged report from a computer seen moments ago", async () => {
+    const t = setupTest();
+    const { deviceId } = await seedDevice(t);
+    const report = { credential, paused: false, folders: 1, appVersion: "0.1.0" };
+    await t.mutation(api.bridge.reportHealth, report);
+    const first = await t.run((ctx) => ctx.db.get(deviceId));
+    await t.mutation(api.bridge.reportHealth, report);
+    expect((await t.run((ctx) => ctx.db.get(deviceId)))?.lastSeenAt).toBe(first?.lastSeenAt);
+    // Seen a while ago: the same report keeps last seen fresh.
+    await t.run((ctx) => ctx.db.patch(deviceId, { lastSeenAt: Date.now() - 3 * 60_000 }));
+    await t.mutation(api.bridge.reportHealth, report);
+    expect((await t.run((ctx) => ctx.db.get(deviceId)))?.lastSeenAt).toBeGreaterThan(Date.now() - 60_000);
+    // Anything new is written at once.
+    await t.mutation(api.bridge.reportHealth, { ...report, folders: 2 });
+    expect((await t.run((ctx) => ctx.db.get(deviceId)))?.health?.folders).toBe(2);
+  });
+
   it("rejects a removed device so its Bridge forgets itself", async () => {
     const t = setupTest();
     const { deviceId } = await seedDevice(t);

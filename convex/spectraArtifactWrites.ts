@@ -71,7 +71,7 @@ export const preparationContext = internalQuery({
           artifactId, payloadRef: ref.payloadRef, digest: ref.digest, byteLength: ref.byteLength, kind: "projection",
         })).storageId;
       }
-      targets.push({ artifact, sourceContentIdentity: await artifactSourceIdentity(artifact), storageId });
+      targets.push({ artifact, sourceContentIdentity: await artifactSourceIdentity(ctx, artifact), storageId });
     }
     return { operations, operationTargets, targets, prompt: run.userPrompt };
   },
@@ -95,7 +95,7 @@ export const commitPreparation = internalMutation({
         throw new Error("AI_ARTIFACT_PREPARATION_CHANGED");
       await requireActorArtifactCapability(ctx, actor, artifactId, scope.kind === "archive" ? "delete" : "modify");
       const artifact = (await ctx.db.get(artifactId))!;
-      if (scope.sourceContentIdentity !== await artifactSourceIdentity(artifact)) throw new Error("AI_ARTIFACT_PREPARATION_CHANGED");
+      if (scope.sourceContentIdentity !== await artifactSourceIdentity(ctx, artifact)) throw new Error("AI_ARTIFACT_PREPARATION_CHANGED");
       const categories: PermissionCategory[] = scope.kind === "archive" || scope.kind === "full_content_delete" ? ["permanent_delete"] : [];
       // Removing a page (or a slide) is the destructive edit inside a work: it asks.
       const removed = (prepared.removedPages ?? []).slice(0, 6);

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useConvexAuth } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
+import { useSchoolOnboardingStatus } from "../data/shared-queries";
 import { useSession } from "@/features/spectra/data/use-session";
 import { usePathname } from "next/navigation";
 import { api } from "../../../../convex/_generated/api";
@@ -12,7 +13,7 @@ import { syncSpectraManageBacOnLogin } from "../data/api";
 export function SchoolLoginSync() {
   const { isAuthenticated } = useConvexAuth();
   const membership = useSession()?.catalog;
-  const setup = useQuery(api.managebac.onboardingStatus, isAuthenticated ? {} : "skip");
+  const setup = useSchoolOnboardingStatus();
   const status = useQuery(api.school.syncStatus, isAuthenticated && membership ? {} : "skip");
   const pathname = usePathname();
   const accountId = membership?.accountId;

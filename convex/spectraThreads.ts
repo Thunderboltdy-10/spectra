@@ -1,4 +1,5 @@
 import { query } from "./functions";
+import { deleteLiveState } from "./artifactLiveState";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -2109,6 +2110,7 @@ export const migrateLegacyThreadReferences = internalMutation({
       ]);
       for (const { schoolId, snapshotRef } of snapshotRefs.values())
         await releaseSnapshotObject(ctx, schoolId, snapshotRef);
+      await deleteLiveState(ctx, artifact._id);
       await ctx.db.delete(artifact._id);
       removed += 1;
     }

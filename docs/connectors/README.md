@@ -38,7 +38,8 @@ is Google's Picker, which needs a short-lived access token and is how a student 
 **Tokens.** Encrypted in Next with `SPECTRA_MASTER_ENCRYPTION_KEY` (AES-256-GCM, the connection's account and provider
 as associated data, so a ciphertext can't be replayed onto another account). Convex stores the envelope only. Notion
 rotates its refresh token on every refresh, so a refresh writes the new pair back before using it. Google access tokens
-live only in the server process's memory for their hour.
+are sealed into the same envelope as the refresh token, with their expiry, so a server call reuses one for its hour
+instead of refreshing every time.
 
 **Scopes.**
 

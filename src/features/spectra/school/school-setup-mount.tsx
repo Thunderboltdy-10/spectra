@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useConvexAuth, useMutation } from "convex/react";
-import { useQuery } from "@/features/spectra/data/use-kept-query";
+import { useSchoolOnboardingStatus } from "../data/shared-queries";
 import { api } from "../../../../convex/_generated/api";
 import { ClassShelfOnboarding } from "../components/class-shelf-onboarding";
 import { spectraBus } from "../events";
@@ -45,7 +45,7 @@ export function SchoolSetupMount() {
     document.addEventListener("visibilitychange", run);
     return () => document.removeEventListener("visibilitychange", run);
   }, [isAuthenticated, syncStale]);
-  const setup = useQuery(api.managebac.onboardingStatus, isAuthenticated ? {} : "skip");
+  const setup = useSchoolOnboardingStatus();
   const { preferences, accountReady } = useSpectraPreferences();
   const eligibleForSetup = useSetupDue({ setupStatus: "pending" });
   const inSetup = eligibleForSetup && preferences.integrations.setupStatus === "pending";

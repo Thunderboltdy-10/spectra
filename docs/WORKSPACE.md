@@ -165,7 +165,7 @@ Names for admins and superadmins follow the same rule.
 | Principles (complete without the Bridge, budgets, every action on the thing, speed on weak machines) | Principles 10 and 14, and 01, 06 |
 | Passport (paste-first, three depths, review, receipt, undo, the way out) | Built except the draft before writing and "Copy for another AI": 08 |
 | Notion two ways | Built; generalised into the sync protocol (02) and Connections (03) |
-| Fast on a slow computer | Two items left (the ghost observer and shell-before-identity on a release build): 10, phase 0 |
+| Fast on a slow computer | Done: no page-wide ghost observer, and the shell's frame draws before identity (`docs/testing/baseline-2026-11-29.md`) |
 | Data classes, read rules, bytes to R2, keep Convex, self-hosting as escape hatch, limits people can see | Kept and given numbers in 06; limits rewritten (decision 28) |
 | Durable Objects for rooms | Not used for rooms: Fly is cheaper for long editing sessions (06). Durable Objects gather provider pings (03) |
 | Budgets at three layers, fleet view, cost canary, release policy, rings, staging, signed installers, backup by default, relay, honest away states, simulator fleet | Kept: 02, 03, 06, 10 |

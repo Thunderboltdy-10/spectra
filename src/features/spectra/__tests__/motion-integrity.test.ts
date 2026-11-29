@@ -40,6 +40,9 @@ const ALLOWED_PROPS = new Set([
   "--sweep",
   // The sign-in frame's turning light: a registered angle on one border.
   "--auth-turn",
+  // A placeholder's notice to the life field that it is drawn: an unregistered
+  // property on a 1 ms animation, so nothing is laid out or painted.
+  "--spectra-life-ghost-seen",
   // The individual transform properties are composited like transform. A
   // keyframe on `scale` lifts a board node without overriding the transform
   // that places it.

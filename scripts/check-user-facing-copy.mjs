@@ -92,6 +92,39 @@ function walk(directory) {
   });
 }
 
+/* Names never shown on screen (docs/WORKSPACE.md, "Words"). The desktop app is
+   "Spectra for desktop" and what it does is "syncing"; "Bridge" stays in code
+   and logs. "in step" is a retired phrase in any sentence. */
+const banned = [
+  { name: "Bridge", pattern: /\bBridge\b/ },
+  { name: "in step", pattern: /\bin step\b/i },
+];
+const uiCopyRoots = [...uiRoots, "src/features/spectra"];
+const seen = new Set();
+
+for (const uiRoot of uiCopyRoots) {
+  for (const absolute of walk(path.join(root, uiRoot))) {
+    const relative = path.relative(root, absolute);
+    if (seen.has(relative) || !/\.tsx$/.test(relative)) continue;
+    seen.add(relative);
+    // Admin pages follow the same names; only tests and API routes are out.
+    if (uiExcluded.filter((pattern) => !String(pattern).includes("superadmin")).some((pattern) => pattern.test(relative))) continue;
+    const source = fs.readFileSync(absolute, "utf8");
+    for (const rule of uiRules) {
+      rule.pattern.lastIndex = 0;
+      for (const match of source.matchAll(rule.pattern)) {
+        const value = text(match[rule.group ?? 1] ?? "");
+        if (rule.name === "JSX text" && /=>|[;()]|&&|\|\|/.test(value)) continue;
+        for (const name of banned) {
+          if (!name.pattern.test(value)) continue;
+          const line = source.slice(0, match.index).split(/\r?\n/).length;
+          issues.push(`${relative}:${line}: ${rule.name}: "${name.name}" on screen: ${value.trim().replace(/\s+/g, " ").slice(0, 120)}`);
+        }
+      }
+    }
+  }
+}
+
 for (const uiRoot of uiRoots) {
   for (const absolute of walk(path.join(root, uiRoot))) {
     const relative = path.relative(root, absolute);

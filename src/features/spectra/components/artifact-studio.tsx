@@ -5626,7 +5626,7 @@ function ArtifactStudioEditor({
           toast.error(
             error instanceof Error && error.message
               ? error.message
-              : "Bridge could not reach this file.",
+              : "Spectra for desktop couldn't reach this file.",
           ),
       );
       return;
@@ -6421,8 +6421,8 @@ function ArtifactStudioEditor({
           <DialogHeader>
             <DialogTitle>Choose a save folder</DialogTitle>
             <DialogDescription>
-              Spectra will save this copy to a folder selected for the connected
-              Bridge on this computer.
+              Spectra saves this copy to one of the folders Spectra for desktop
+              syncs on this computer.
             </DialogDescription>
           </DialogHeader>
           <SelectField

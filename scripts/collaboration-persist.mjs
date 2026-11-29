@@ -193,15 +193,24 @@ export function createCollaborationAuthorizationGuard({
   };
 }
 
-export const PERSISTENCE_IDLE_MS = 180;
-export const PERSISTENCE_MAX_WAIT_MS = 1_000;
+// A person's edits persist 2 seconds after typing stops and at most every 10
+// seconds while they type (06): an hour of editing is at most 360 appends.
+// Editors keep unsent changes on the device and re-send them on reconnect, so
+// the longer window loses nothing. The room's close flushes at once.
+export const PERSISTENCE_IDLE_MS = 2_000;
+export const PERSISTENCE_MAX_WAIT_MS = 10_000;
+// Spectra's own writes are short bursts a run waits on: they keep the old window.
+export const AI_PERSISTENCE_IDLE_MS = 180;
+export const AI_PERSISTENCE_MAX_WAIT_MS = 1_000;
 export const PERSISTENCE_MAX_BATCH_ENTRIES = 128;
 export const PERSISTENCE_MAX_BATCH_BYTES = 760 * 1024;
 
-export function persistenceFlushDelay({ firstAt, entries, bytes, now = Date.now() }) {
+export function persistenceFlushDelay({ firstAt, entries, bytes, now = Date.now(), ai = false }) {
   if (entries >= PERSISTENCE_MAX_BATCH_ENTRIES || bytes >= PERSISTENCE_MAX_BATCH_BYTES)
     return 0;
-  return Math.max(0, Math.min(PERSISTENCE_IDLE_MS, PERSISTENCE_MAX_WAIT_MS - (now - firstAt)));
+  const idle = ai ? AI_PERSISTENCE_IDLE_MS : PERSISTENCE_IDLE_MS;
+  const maxWait = ai ? AI_PERSISTENCE_MAX_WAIT_MS : PERSISTENCE_MAX_WAIT_MS;
+  return Math.max(0, Math.min(idle, maxWait - (now - firstAt)));
 }
 
 // A deploy sends the platform's kill signal, then SIGKILL after its timeout

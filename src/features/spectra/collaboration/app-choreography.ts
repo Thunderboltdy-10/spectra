@@ -1,5 +1,7 @@
-export type AppSurface =
-  "library" | "workspace" | "settings" | "calendar" | "school" | "agents" | "analytics" | "profile" | "devices" | "artifact" | "none";
+import { isFollowRoute, type FollowRoute } from "./follow-routes";
+
+/** Every page Spectra can follow a person to is a surface choreography plays on. */
+export type AppSurface = FollowRoute | "none";
 
 export type AppViewportSnapshot = {
   visibleSurfaces: readonly AppSurface[];
@@ -326,14 +328,7 @@ export function appSurfaceFromChoreographyTarget(target: string): AppSurface {
 }
 
 export function appSurfaceForNavigation(destination: string): AppSurface | null {
-  return destination === "library" ||
-    destination === "workspace" ||
-    destination === "settings" ||
-    destination === "calendar" ||
-    destination === "school" ||
-    destination === "artifact"
-    ? destination
-    : null;
+  return isFollowRoute(destination) ? destination : null;
 }
 
 export function choreographyDisabledResult<T>(operation: () => T): T {

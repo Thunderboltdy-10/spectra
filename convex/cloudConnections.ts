@@ -162,7 +162,7 @@ export const save = mutation({
       await ctx.db.patch(existing._id, fields);
       // Reconnected: whatever waited on the old token goes again.
       const parked = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", existing._id)).take(100);
-      for (const binding of parked) if (binding.state === "parked") await flagBinding(ctx, binding, "pull", { unstick: true });
+      for (const binding of parked) if (binding.state === "parked") await flagBinding(ctx, binding, "pull", { unstick: true, trigger: "manual" });
       return existing._id;
     }
     const count = await ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(CONNECTIONS_LISTED);
@@ -351,7 +351,7 @@ export const opened = mutation({
       const restingOffline = binding.state === "parked" && OFFLINE_ERRORS.some((code) => binding.lastError?.includes(code));
       if (binding.state !== "settled" && !restingOffline) continue;
       if (at - (binding.syncedAt ?? 0) < OPEN_CHECK_GAP_MS) continue;
-      await flagBinding(ctx, binding, "pull");
+      await flagBinding(ctx, binding, "pull", { trigger: "open" });
       checked += 1;
     }
     return { checked };

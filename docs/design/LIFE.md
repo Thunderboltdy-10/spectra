@@ -85,7 +85,7 @@ animation.
 | **unform** | "This no longer exists." Its lines part into dots that sink. | Deleting anything |
 | **morph** | "This *is* that, in another shape." A ghost's lines flow into the content's. The island changes shape as one object instead: its paper stretches from one shape into the next (`island/shape-morph.ts`). | A ghost handing over to its content; the island's dock ↔ composer, a tab ↔ its thread card |
 | **travel** | "This goes there and becomes that." It breaks, pours into the field, crosses it as light, and forms (or is taken in) at the far end. A target close by is poured into directly. | Anything that changes place: a message into the prism, Spectra's question out of it, an answer back, an artifact Spectra makes |
-| **ghost** | "This is coming." A skeleton of the real content (frame, title and text lines at their real places) with a band of light sliding along it. | Loads of more than 300 ms. One placeholder is one ghost: a list's rows are its bars, with no frame unless it shows one. When the content arrives, the ghost's lines flow into the content's frame and lines (a morph), and then the content is real. |
+| **ghost** | "This is coming." A skeleton of the real content (frame, title and text lines at their real places) with a band of light sliding along it. | Any load with a placeholder: `Skeleton` marks itself as a ghost (`data-life-ghost`), with no delay before it shows. One placeholder is one ghost: a list's rows are its bars, with no frame unless it shows one. When the content arrives, the ghost's lines flow into the content's frame and lines (a morph), and then the content is real. |
 | **breathe** | "The prism took something in" or "the prism changed state." It parts into dots, swells a little and reassembles. | The prism only: receiving, asking, starting work |
 | **radiate** | "The prism has news." A few dots in the status colour fly from its edges and sink as light. | The prism: done (green), problem (red), a question for you (yellow), work that starts without a message from here (spectrum). Elsewhere only the frame of something judged right (green): an answer, a passed test |
 | **absorb** | "This took that in." The field around it draws in. | The end of a send or travel into something |
@@ -201,10 +201,8 @@ surface with a background covers it.
 - `useLifeEntrance(ref, { from?, bars? })`: the element forms out of the field where it appears, then takes over.
 - `unformElement(element, { from? })`: call just before something is removed.
 - `travelElement(from, to | { absorb })`: from an element or a point, to an element or into one.
-- `useLifeSurface({ wait? })`: a callback ref for floating surfaces. Dialogs, sheets, popovers and menus form from
-  what opened them (the last press, or the focused control for Enter or Space) and part where they were when they
-  close. With `wait`, a dialog stays invisible until its dots have formed it; menus are usable at once while their
-  rows gather.
+- Floating surfaces (dialogs, sheets, popovers, menus) have no hook of their own: they open as plain surfaces, and the
+  field only keeps its ghosts from drawing over them (`life-field.tsx`).
 - `useLifeArrival(ref, key, kind)`: something new forms the first time its key appears after the page has settled.
   `"ai"` light leaves the prism, crosses the field and forms the element; `"human"` forms from the user's last
   action. Whatever was there when the page opened is simply content, and a key forms only once per visit. Artifact
@@ -212,9 +210,8 @@ surface with a background covers it.
 - `useLifeDeparture(ref, enabled?)`: something removed parts where it was. It is measured while still on the page and
   unforms on the next frame, only if it really left: not on a page change, not on a remount, and not when more than
   four things leave at once (a filter or a folder change is a new view, not removals). Cards and `Row` use it.
-- `useWritingFront(ref, active)`: while Spectra's reply streams into a thread, a faint spectrum light in the field
-  follows the writing front (the end of the last written word). The tail itself carries Spectra's caret, a small
-  prism of the spectrum that breathes until the reply is complete.
+- A reply being written shows `GhostLines` and `WorkingMark` (`components/ui/skeleton.tsx`): the skeleton's bars with
+  the band passing along them. There is no light that follows the writing front.
 - Causes: the last press, the last drop, the control acted on from the keyboard, or where Spectra's spark is working a
   control (`markCause`), within one second. The composer's
   files and @ references form from that cause and part when removed; on send they go with the words, not apart.

@@ -4,6 +4,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { installAgentHub } from "./agent-hub.mjs";
 import { installRunRelay } from "./run-relay.mjs";
 import { MAX_ASSEMBLED_BYTES, installServerFraming, selectFrameProtocol } from "../shared/collaboration-framing.mjs";
+import { roomCloseReason, sharesRooms } from "../shared/collaboration-room-close.mjs";
 import { jwtVerify } from "jose";
 import * as Y from "yjs";
 import { encodeDurableFrontier } from "../shared/collaboration-durable-frontier.mjs";
@@ -58,6 +59,7 @@ import {
   GATEWAY_RESTARTING_CLOSE,
   persistenceFlushDelay,
 } from "./collaboration-persist.mjs";
+import { createCollaborationMeter } from "./collaboration-meter.mjs";
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL || process.env.CONVEX_URL;
 const tokenSecret = process.env.SPECTRA_COLLAB_TOKEN_SECRET;
@@ -82,6 +84,12 @@ const tokenFingerprint = createHash("sha256")
 process.stdout.write(
   `Spectra collaboration gateway secrets tokenFp=${tokenFingerprint} bind=${process.env.SPECTRA_COLLAB_PORT || 1234}\n`,
 );
+
+// Bytes and room time per person, summed per minute for the telemetry Worker (06).
+const meter = createCollaborationMeter({
+  url: process.env.TELEMETRY_URL,
+  secret: process.env.GATEWAY_TELEMETRY_SECRET,
+});
 
 const rawBridge = createCollaborationGatewayBridgeClient({
   convexUrl,
@@ -125,9 +133,26 @@ const authorizationGuard = createCollaborationAuthorizationGuard({
   closeConnection: (connection, code, reason) => {
     activeConnections.delete(connection);
     if (code === 4403) sendGatewayState(connection, { type: "spectra.permission_changed" });
-    try { connection.webSocket.close(code, reason); } catch { /* Already closed. */ }
+    closeRoom(connection, code, reason);
   },
 });
+
+/** Close one room. A tab that shares its socket across rooms gets a room-level
+ * close, so its other rooms stay open; an older tab with one socket per room
+ * gets the socket closed as before. */
+function closeRoom(connection, code, reason) {
+  try {
+    if (sharesRooms(connection.request?.url)) connection.close({ code, reason: roomCloseReason(code, reason) });
+    else connection.webSocket.close(code, reason);
+  } catch { /* Already closed. */ }
+}
+
+/** Accepted-message queues follow one room on one socket: a shared socket
+ * carries several rooms whose messages are handled side by side. */
+function roomMessageKey(socketId, document) {
+  return `${socketId}|${document.name}`;
+}
+
 const authenticatedRequests = new WeakSet();
 const documentMessageTails = new WeakMap();
 const pendingMessageReleases = new Map();
@@ -183,21 +208,23 @@ async function acquireDocumentMessage(document, socketId) {
   const tail = previous.then(() => current);
   documentMessageTails.set(document, tail);
   await previous;
-  const queue = pendingMessageReleases.get(socketId) ?? [];
+  const key = roomMessageKey(socketId, document);
+  const queue = pendingMessageReleases.get(key) ?? [];
   queue.push(() => {
     unappliedDocumentMessages.delete(document);
     releaseCurrent();
     if (documentMessageTails.get(document) === tail)
       documentMessageTails.delete(document);
   });
-  pendingMessageReleases.set(socketId, queue);
+  pendingMessageReleases.set(key, queue);
 }
 
-function releaseDocumentMessage(socketId) {
-  const queue = pendingMessageReleases.get(socketId);
+function releaseDocumentMessage(socketId, document) {
+  const key = roomMessageKey(socketId, document);
+  const queue = pendingMessageReleases.get(key);
   const release = queue?.shift();
   release?.();
-  if (!queue?.length) pendingMessageReleases.delete(socketId);
+  if (!queue?.length) pendingMessageReleases.delete(key);
 }
 
 function documentStateVectorHash(document) {
@@ -220,10 +247,11 @@ function sendGatewayState(connection, payload) {
   }
 }
 
-function messageQueue(socketId) {
-  const queue = acceptedDocumentMessages.get(socketId) ?? [];
-  if (!acceptedDocumentMessages.has(socketId))
-    acceptedDocumentMessages.set(socketId, queue);
+function messageQueue(socketId, document) {
+  const key = roomMessageKey(socketId, document);
+  const queue = acceptedDocumentMessages.get(key) ?? [];
+  if (!acceptedDocumentMessages.has(key))
+    acceptedDocumentMessages.set(key, queue);
   return queue;
 }
 
@@ -470,11 +498,7 @@ function forceCanonicalReconnect(context, reason) {
       type: "spectra.durable_failed",
       message: DURABLE_FAILURE_USER_MESSAGE,
     });
-    try {
-      peer.webSocket.close(DURABLE_REJECT_CLOSE_CODE, reason);
-    } catch {
-      // Another policy path may already have closed the peer.
-    }
+    closeRoom(peer, DURABLE_REJECT_CLOSE_CODE, reason);
   }
 }
 
@@ -485,11 +509,7 @@ function rejectPeerUpdate(connection, reason) {
     type: "spectra.durable_failed",
     message: DURABLE_FAILURE_USER_MESSAGE,
   });
-  try {
-    connection.webSocket.close(DURABLE_REJECT_CLOSE_CODE, reason);
-  } catch {
-    // The peer may already have disconnected while authorization ran.
-  }
+  closeRoom(connection, DURABLE_REJECT_CLOSE_CODE, reason);
 }
 
 async function appendWithRetry(prepare, entries) {
@@ -688,6 +708,7 @@ function schedulePersistence(document, entry) {
     firstAt: queue.firstPendingAt,
     entries: queue.pending.length,
     bytes: queue.pendingBytes,
+    ai: queue.pending.some(pending => pending.context?.actorKind === "ai"),
   });
   if (delay === 0) {
     // A full pending batch applies backpressure until it is durable. Keep at
@@ -1076,16 +1097,18 @@ const server = new Server({
     connection.onClose(() => {
       closed = true;
       activeConnections.delete(connection);
+      meter.closed(connection);
       unwatch();
     });
     try { await reauthorize(connection.context); }
     catch {
-      connection.webSocket.close(connection.context.authorizationRevoked ? 4403 : 1013,
+      closeRoom(connection, connection.context.authorizationRevoked ? 4403 : 1013,
         connection.context.authorizationRevoked ? "Access or permissions changed" : "Authorization temporarily unavailable");
       return;
     }
     if (closed) return;
     activeConnections.add(connection);
+    meter.opened(connection);
     unwatch = authorizationGuard.watch(connection);
     if (closed) { unwatch(); return; }
     openDocuments.set(durableHeadKey(connection.context), { document, nextSequence: 0 });
@@ -1104,6 +1127,7 @@ const server = new Server({
     await reauthorize(context);
     const incomingUpdate = extractYjsUpdate(frame);
     if (!incomingUpdate || incomingUpdate.byteLength === 0) return;
+    meter.bytes(context, incomingUpdate.byteLength);
     // Hocuspocus can run hooks from different sockets concurrently. Hold a
     // per-document gate through `afterHandleMessage`, when the accepted update
     // has actually been applied to the shared Y.Doc. Without this, two valid
@@ -1128,7 +1152,7 @@ const server = new Server({
       if (!documentUpdate) {
         // A retry after a lost acknowledgement may already be in this Y.Doc.
         // Its no-op is acknowledged only after earlier accepted writes drain.
-        messageQueue(socketId).push({ context: { ...context }, connection, noop: true });
+        messageQueue(socketId, document).push({ context: { ...context }, connection, noop: true });
         delete context.recoveryAdmission;
         return;
       }
@@ -1173,7 +1197,7 @@ const server = new Server({
       // must not replace the authored base during that captured interval.
       unappliedDocumentMessages.add(document);
       persistenceDocuments.add(document);
-      messageQueue(socketId).push({
+      messageQueue(socketId, document).push({
         context: { ...context },
         connection,
         documentUpdate,
@@ -1187,7 +1211,7 @@ const server = new Server({
       delete context.recoveryAdmission;
     } catch (error) {
       delete context.recoveryAdmission;
-      releaseDocumentMessage(socketId);
+      releaseDocumentMessage(socketId, document);
       const reason =
         error instanceof Error
           ? error.message
@@ -1205,9 +1229,10 @@ const server = new Server({
 
   async afterHandleMessage({ socketId, document }) {
     unappliedDocumentMessages.delete(document);
-    const queue = acceptedDocumentMessages.get(socketId);
+    const queueKey = roomMessageKey(socketId, document);
+    const queue = acceptedDocumentMessages.get(queueKey);
     const accepted = queue?.shift();
-    if (!queue?.length) acceptedDocumentMessages.delete(socketId);
+    if (!queue?.length) acceptedDocumentMessages.delete(queueKey);
     try {
       if (!accepted) return;
       if (accepted.noop) {
@@ -1242,7 +1267,7 @@ const server = new Server({
     } finally {
       // Ordinary updates release after apply. A full pending batch also waits
       // for storage, bounding memory when durable I/O falls behind incoming edits.
-      releaseDocumentMessage(socketId);
+      releaseDocumentMessage(socketId, document);
       settlePersistenceDocument(document);
     }
   },
@@ -1353,7 +1378,7 @@ const server = new Server({
         frontierHash = documentFrontierHash(document);
         barrier = flushPersistence(document);
       }
-      finally { releaseDocumentMessage(connection.socketId); }
+      finally { releaseDocumentMessage(connection.socketId, document); }
       await barrier;
       if (request.type === "spectra.recovery_request" || request.type === "spectra.recovery_current" ||
           request.type === "spectra.canonical_refresh") {
@@ -1715,7 +1740,7 @@ async function enforceActivePolicyVersions(only) {
                 JSON.stringify({ type: "spectra.permission_changed" }),
               );
             } catch {}
-            connection.webSocket.close(4403, "Access or permissions changed");
+            closeRoom(connection, 4403, "Access or permissions changed");
           }
           const permitted = group.connections.find(connection => activeConnections.has(connection));
           const open = openDocuments.get(durableHeadKey(group));
@@ -1743,6 +1768,10 @@ const policySweep = setInterval(() => {
   void enforceActivePolicyVersions();
 }, POLICY_SWEEP_MS);
 policySweep.unref?.();
+const meterFlush = setInterval(() => {
+  void meter.flush();
+}, 60_000);
+meterFlush.unref?.();
 
 installServerFraming(server, request => authenticatedRequests.has(request));
 await server.listen();
@@ -1763,6 +1792,7 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(policySweep);
+  clearInterval(meterFlush);
   agentHub.close();
   runRelay.close();
   authorizationGuard.dispose();
@@ -1789,6 +1819,8 @@ async function shutdown() {
   });
   for (const scheduler of checkpointSchedulers) scheduler.dispose();
   checkpointSchedulers.clear();
+  // The rooms are closed, so their time has stopped: send what this minute holds.
+  await meter.flush(true);
   process.exit(unflushed.length ? 1 : 0);
 }
 process.on("SIGINT", shutdown);

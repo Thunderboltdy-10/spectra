@@ -4,6 +4,7 @@ import { deniedResult } from "./permissions";
 import { mergeSources, type RunSource } from "./sources";
 import {
   ProviderUnavailableError,
+  RunStalledError,
   providerToolSpec,
   toolEffect,
   ToolInputError,
@@ -205,6 +206,8 @@ export type LoopDeps = {
   shouldYield?: () => boolean;
   /** How long one tool call may take before it becomes a tool error. */
   toolLimitMs?: number;
+  /** How long the model may send nothing before the run stops as stalled. */
+  stallLimitMs?: number;
 };
 
 /**
@@ -213,6 +216,13 @@ export type LoopDeps = {
  * healthy call (a long code run or a large sync).
  */
 export const TOOL_LIMIT_MS = 5 * 60_000;
+
+/**
+ * A model stream that sends nothing (no text, reasoning, tool call or retry)
+ * for this long has stalled: the run stops and offers Retry (07). Tool calls
+ * have their own limit above.
+ */
+export const STALL_LIMIT_MS = 90_000;
 
 export type LoopOutcome =
   | { status: "completed"; state: LoopState }
@@ -842,13 +852,29 @@ export async function runHarnessLoop(
     const drafts = visualDrafts();
     let separatorPending = Boolean(state.text) && !/\n\n$/.test(state.text);
     let turn: ModelTurn;
+    // The stall watch: any sign of life from the stream restarts it.
+    const stallLimit = deps.stallLimitMs ?? STALL_LIMIT_MS;
+    const turnControl = new AbortController();
+    const stopTurn = () => turnControl.abort(deps.signal.reason);
+    deps.signal.addEventListener("abort", stopTurn, { once: true });
+    let stalled = false;
+    let stallTimer: ReturnType<typeof setTimeout> | undefined;
+    const alive = () => {
+      clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        stalled = true;
+        turnControl.abort(new RunStalledError(stallLimit));
+      }, stallLimit);
+    };
+    alive();
     try {
       turn = await deps.callModel({
         messages: [system, ...state.messages],
         tools: providerTools,
         toolChoice: budgetSpent ? "none" : "auto",
-        signal: deps.signal,
+        signal: turnControl.signal,
         onText: (delta) => {
+          alive();
           if (!delta) return;
           if (separatorPending) {
             separatorPending = false;
@@ -859,8 +885,16 @@ export async function runHarnessLoop(
           state.text += delta;
           hooks.onText?.(delta);
         },
-        ...(hooks.onReasoning ? { onReasoning: hooks.onReasoning } : {}),
+        ...(hooks.onReasoning
+          ? {
+              onReasoning: (delta: string) => {
+                alive();
+                hooks.onReasoning?.(delta);
+              },
+            }
+          : {}),
         onToolDraft: (draft) => {
+          alive();
           if (!draft.id || !draft.name) return;
           const tool = tools.get(draft.name);
           if (!tool || tool.quiet) return;
@@ -874,6 +908,7 @@ export async function runHarnessLoop(
           hooks.onToolDraft({ id: draft.id, tool, label });
         },
         onRetry: () => {
+          alive();
           for (const id of drafts.withdraw()) hooks.onVisualDraft?.({ id, withdrawn: true });
           if (state.text !== textBeforeTurn) {
             state.text = textBeforeTurn;
@@ -883,6 +918,10 @@ export async function runHarnessLoop(
         },
       });
     } catch (error) {
+      if (stalled && !deps.signal.aborted) {
+        await checkpoint();
+        return { status: "failed", state, error: new RunStalledError(stallLimit) };
+      }
       if (isAbort(error, deps.signal)) {
         await checkpoint();
         return { status: "stopped", state };
@@ -896,6 +935,9 @@ export async function runHarnessLoop(
             );
       await checkpoint();
       return { status: "failed", state, error: failure };
+    } finally {
+      clearTimeout(stallTimer);
+      deps.signal.removeEventListener("abort", stopTurn);
     }
     state.turns += 1;
     hooks.onModelTurn?.(turn);

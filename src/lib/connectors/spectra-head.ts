@@ -26,6 +26,8 @@ export type SyncContext = {
   binding: {
     _id: string; kind: string; provider: string; externalId: string; externalUrl?: string; externalTitle?: string;
     remoteVersion?: string; pushedVersion?: string; baseHash?: string; pull: boolean; push: boolean;
+    /** Only an open's version check: read the content only when the remote's version moved. */
+    check?: boolean;
     generation: number; sentGeneration?: number; accountId: string; baseUrl: string | null;
   };
   connection: { _id: string; provider: string; externalId: string; botId?: string; state: string;

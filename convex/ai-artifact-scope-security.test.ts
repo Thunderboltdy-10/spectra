@@ -201,7 +201,7 @@ describe("artifact preparation and archive approval boundary", () => {
       await ctx.db.patch(f.ids.operationId, { output: {
         ...admission.operation.output,
         artifactWriteReceipt: { scope: admission.operationDigest, result,
-          sourceContentIdentity: await artifactSourceIdentity((await ctx.db.get(f.ids.artifactId))!),
+          sourceContentIdentity: await artifactSourceIdentity(ctx, (await ctx.db.get(f.ids.artifactId))!),
           resultContentDigest: admission.resultContentDigest },
       } });
       return { version: 1, operationDigest: admission.operationDigest,
@@ -476,7 +476,7 @@ describe("artifact preparation and archive approval boundary", () => {
       const operation = (await ctx.db.get(f.ids.operationId))!;
       await ctx.db.patch(operation._id, { output: { ...operation.output, artifactWriteReceipt: {
         scope: await artifactOperationDigest(operation), result: { artifactId: artifact._id },
-        sourceContentIdentity: await artifactSourceIdentity(artifact),
+        sourceContentIdentity: await artifactSourceIdentity(ctx, artifact),
         resultContentDigest: operation.output.artifactWriteScope.resultContentDigest,
       } } });
     });

@@ -1787,6 +1787,7 @@ function WeekGrid({
                     type="button"
                     title={item.title}
                     data-life-launch
+                    data-calendar-item-id={item.id}
                     onClick={(event) => onOpen(item, event.currentTarget)}
                     onContextMenu={(event) => {
                       event.preventDefault();
@@ -2078,6 +2079,7 @@ function TimedBlock({
           : `${formatTime(item.startAt!, timezone)}${item.endAt ? ` – ${formatTime(item.endAt, timezone)}` : ""}: ${item.title}${item.kind === "scheduled_work_block" ? `. Right-click to change or finish it${item.officialDeadlineItemId ? ", or drop it on its deadline to merge it back" : ""}` : ""}`
       }
       data-life-launch
+      data-calendar-item-id={item.id}
       draggable={canMove || givesTime}
       onDragStart={(event) => {
         const bounds = event.currentTarget.getBoundingClientRect();

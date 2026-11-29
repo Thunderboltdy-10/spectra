@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { resolveActorContext } from "./identityShared";
 import { writeAuditEvent } from "./auditShared";
+import { logMeter } from "./usageLog";
 import type { Id } from "./_generated/dataModel";
 import type { IdentityCtx } from "./identityShared";
 import type { MutationCtx } from "./_generated/server";
@@ -28,29 +29,29 @@ function utcDay(timestamp: number) {
   return new Date(timestamp).toISOString().slice(0, 10);
 }
 
-function dimensionKey(dimensions?: Record<string, string | number | boolean>) {
-  if (!dimensions) return "default";
-  return (
-    Object.entries(dimensions)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, value]) => `${key}:${String(value)}`)
-      .join("|")
-      .slice(0, 400) || "default"
-  );
-}
+type MeterCategory =
+  | "storage_bytes"
+  | "bandwidth_bytes"
+  | "model_input_tokens"
+  | "model_output_tokens"
+  | "render_milliseconds"
+  | "collaboration_bytes";
 
+/** Meters a limit checks keep a ledger, so a repeated event never counts twice. */
+const LEDGERED: ReadonlySet<MeterCategory> = new Set(["storage_bytes", "model_input_tokens", "model_output_tokens"]);
+
+/**
+ * One measured use (06, "Hot spots"). It becomes a `spectra:meter` log line
+ * the telemetry Worker sums for the usage charts; Convex writes no meter row.
+ * What a limit checks (storage kept, AI tokens) also moves the school's
+ * running totals, once per idempotency key through the `meterEvents` ledger.
+ */
 export async function recordMeterEvent(
   ctx: MutationCtx,
   args: {
     schoolId?: Id<"schools">;
     accountId?: Id<"accounts">;
-    category:
-      | "storage_bytes"
-      | "bandwidth_bytes"
-      | "model_input_tokens"
-      | "model_output_tokens"
-      | "render_milliseconds"
-      | "collaboration_bytes";
+    category: MeterCategory;
     quantity: number;
     sourceType: string;
     sourceId?: string;
@@ -66,56 +67,30 @@ export async function recordMeterEvent(
     throw new Error(
       "METER_QUANTITY_INVALID: Usage must be finite and non-negative.",
     );
-  const duplicate = await ctx.db
-    .query("meterEvents")
-    .withIndex("by_idempotency", (q) =>
-      q.eq("idempotencyKey", args.idempotencyKey),
-    )
-    .unique();
-  if (duplicate) return { eventId: duplicate._id, duplicate: true };
   const now = Date.now();
-  const day = utcDay(args.occurredAt);
-  const dimensionsKey = dimensionKey(args.dimensions);
-  const eventId = await ctx.db.insert("meterEvents", {
-    schoolId: args.schoolId,
-    accountId: args.accountId,
-    category: args.category,
-    quantity: args.quantity,
-    sourceType: args.sourceType.slice(0, 80),
-    sourceId: args.sourceId?.slice(0, 180),
-    idempotencyKey: args.idempotencyKey.slice(0, 240),
-    dimensions: args.dimensions,
-    occurredAt: args.occurredAt,
-    createdAt: now,
-  });
-  const meter = await ctx.db
-    .query("usageMeters")
-    .withIndex("by_meter", (q) =>
-      q
-        .eq("schoolId", args.schoolId)
-        .eq("accountId", args.accountId)
-        .eq("category", args.category)
-        .eq("day", day)
-        .eq("dimensionsKey", dimensionsKey),
-    )
-    .unique();
-  if (meter)
-    await ctx.db.patch(meter._id, {
-      quantity: meter.quantity + args.quantity,
-      dimensions: args.dimensions,
-      updatedAt: now,
-    });
-  else
-    await ctx.db.insert("usageMeters", {
+  let eventId: Id<"meterEvents"> | null = null;
+  if (LEDGERED.has(args.category)) {
+    const duplicate = await ctx.db
+      .query("meterEvents")
+      .withIndex("by_idempotency", (q) =>
+        q.eq("idempotencyKey", args.idempotencyKey),
+      )
+      .unique();
+    if (duplicate) return { eventId: duplicate._id, duplicate: true };
+    eventId = await ctx.db.insert("meterEvents", {
       schoolId: args.schoolId,
       accountId: args.accountId,
       category: args.category,
-      day,
-      dimensionsKey,
       quantity: args.quantity,
+      sourceType: args.sourceType.slice(0, 80),
+      sourceId: args.sourceId?.slice(0, 180),
+      idempotencyKey: args.idempotencyKey.slice(0, 240),
       dimensions: args.dimensions,
-      updatedAt: now,
+      occurredAt: args.occurredAt,
+      createdAt: now,
     });
+  }
+  logMeter({ person: args.accountId, school: args.schoolId, meter: args.category, quantity: args.quantity });
   if (
     args.schoolId &&
     (args.category === "model_input_tokens" ||
@@ -201,6 +176,30 @@ async function addSchoolModelTokens(
   }
 }
 
+/**
+ * What a limit rule measures now, from the totals the limits check; null for
+ * a category nothing totals (only storage and AI are limited, 09).
+ */
+export async function limitUsage(
+  ctx: IdentityCtx,
+  schoolId: Id<"schools">,
+  category: string,
+  period: LimitPeriod,
+  now: number,
+) {
+  if (category === "storage_bytes") {
+    const row = await schoolStorageRow(ctx, schoolId);
+    return row ? Math.max(0, row.quantity) : null;
+  }
+  if (category !== "model_tokens") return null;
+  const key = periodKey(period, now);
+  const row = await ctx.db
+    .query("schoolUsageTotals")
+    .withIndex("by_school_period", (q) => q.eq("schoolId", schoolId).eq("category", "model_tokens").eq("periodKey", key))
+    .unique();
+  return row ? row.quantity : null;
+}
+
 /** Storage is a running balance, not a period: one "total" row per school. */
 export async function schoolStorageRow(ctx: IdentityCtx, schoolId: Id<"schools">) {
   return ctx.db
@@ -250,7 +249,7 @@ export async function assertSchoolStorageCeiling(
     );
 }
 
-/** Rebuilds each school's storage balance from its storage meters. */
+/** Rebuilds each school's storage balance from its storage ledger. */
 export const backfillStorageTotals = internalMutation({
   args: { cursor: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, args) => {
@@ -258,10 +257,10 @@ export const backfillStorageTotals = internalMutation({
     const now = Date.now();
     for (const school of page.page) {
       let total = 0;
-      for await (const meter of ctx.db
-        .query("usageMeters")
-        .withIndex("by_school_category_day", (q) => q.eq("schoolId", school._id).eq("category", "storage_bytes")))
-        total += meter.quantity;
+      for await (const event of ctx.db
+        .query("meterEvents")
+        .withIndex("by_school_category_occurred", (q) => q.eq("schoolId", school._id).eq("category", "storage_bytes")))
+        total += event.quantity;
       const row = await schoolStorageRow(ctx, school._id);
       if (row) await ctx.db.patch(row._id, { quantity: Math.max(0, total), updatedAt: now });
       else if (total > 0)
@@ -364,17 +363,19 @@ async function setSchoolUsageTotal(ctx: MutationCtx, schoolId: Id<"schools">, pe
   return true;
 }
 
-/** A day's total is exactly the school's token meters for that day. Reading
- * the meters and writing the total in one transaction keeps it exact while
- * new usage keeps arriving: a concurrent meter write conflicts and retries. */
+/** A day's total is exactly the school's token events for that day. Reading
+ * the ledger and writing the total in one transaction keeps it exact while
+ * new usage keeps arriving: a concurrent write conflicts and retries. */
 async function rebuildSchoolUsageDay(ctx: MutationCtx, schoolId: Id<"schools">, day: string, now: number) {
+  const start = Date.parse(`${day}T00:00:00Z`);
   let quantity = 0;
   for (const tokenCategory of TOKEN_METER_CATEGORIES)
-    for (const meter of await ctx.db
-      .query("usageMeters")
-      .withIndex("by_school_category_day", (q) => q.eq("schoolId", schoolId).eq("category", tokenCategory).eq("day", day))
-      .collect())
-      quantity += meter.quantity;
+    for await (const event of ctx.db
+      .query("meterEvents")
+      .withIndex("by_school_category_occurred", (q) =>
+        q.eq("schoolId", schoolId).eq("category", tokenCategory).gte("occurredAt", start).lt("occurredAt", start + 86_400_000),
+      ))
+      quantity += event.quantity;
   return setSchoolUsageTotal(ctx, schoolId, `day:${day}`, quantity, now);
 }
 
@@ -384,7 +385,7 @@ async function rebuildSchoolUsageDay(ctx: MutationCtx, schoolId: Id<"schools">, 
  * shipped is missing from the day, month and total rows the ceiling reads.
  *
  * It rebuilds rather than adds, so it never double counts and may be re-run:
- * each day row is set from `usageMeters` (which keeps the full history), then
+ * each day row is set from the `meterEvents` ledger, then
  * month and total rows are set from the day rows. Work is one bounded page
  * per mutation, chained through the scheduler, with progress in
  * `spectraReadModelMigrations` under the key "school-usage-totals".
@@ -421,11 +422,11 @@ export const backfillSchoolUsageTotals = internalMutation({
       const schoolId = cursor.schoolId;
       const tokenCategory = TOKEN_METER_CATEGORIES[cursor.step ?? 0];
       const meters = await ctx.db
-        .query("usageMeters")
-        .withIndex("by_school_category_day", (q) => q.eq("schoolId", schoolId).eq("category", tokenCategory))
+        .query("meterEvents")
+        .withIndex("by_school_category_occurred", (q) => q.eq("schoolId", schoolId).eq("category", tokenCategory))
         .paginate({ cursor: cursor.meters ?? null, numItems: USAGE_TOTALS_METER_PAGE });
       scanned += meters.page.length;
-      for (const day of new Set(meters.page.map((meter) => meter.day)))
+      for (const day of new Set(meters.page.map((event) => utcDay(event.occurredAt))))
         if (await rebuildSchoolUsageDay(ctx, schoolId, day, now)) repaired += 1;
       Object.assign(cursor, meters.isDone
         ? { step: (cursor.step ?? 0) + 1, meters: null }
@@ -477,54 +478,6 @@ async function requireUsageViewer(ctx: IdentityCtx, schoolId: Id<"schools">) {
     );
   return actor;
 }
-
-export const schoolSummary = query({
-  args: {
-    schoolId: v.id("schools"),
-    operatorSessionId: v.optional(v.id("operatorSchoolSessions")),
-    fromDay: v.string(),
-    toDay: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const actor = args.operatorSessionId
-      ? await resolveActorContext(ctx, args.operatorSessionId)
-      : await requireUsageViewer(ctx, args.schoolId);
-    if (
-      args.operatorSessionId &&
-      actor.operationalSchool?._id !== args.schoolId
-    )
-      throw new Error(
-        "AUTH_SCHOOL_SCOPE_MISMATCH: The operational session targets another school.",
-      );
-    const meters = await ctx.db
-      .query("usageMeters")
-      .withIndex("by_school_day", (q) =>
-        q
-          .eq("schoolId", args.schoolId)
-          .gte("day", args.fromDay)
-          .lte("day", args.toDay),
-      )
-      .collect();
-    const totals = new Map<string, number>();
-    for (const meter of meters)
-      totals.set(
-        meter.category,
-        (totals.get(meter.category) ?? 0) + meter.quantity,
-      );
-    return {
-      schoolId: args.schoolId,
-      fromDay: args.fromDay,
-      toDay: args.toDay,
-      totals: Object.fromEntries(totals),
-      series: meters.map((meter) => ({
-        day: meter.day,
-        category: meter.category,
-        quantity: meter.quantity,
-        dimensions: meter.dimensions,
-      })),
-    };
-  },
-});
 
 export const setLimitPolicy = mutation({
   args: {

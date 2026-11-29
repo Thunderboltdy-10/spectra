@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { setLiveVector, withLiveVector } from "./artifactLiveState";
 import { settleStudentSyncState } from "./schoolSyncShared";
 import { makeFunctionReference } from "convex/server";
 import { type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -120,7 +121,7 @@ async function authorizePlannerProvider(
     : await canReadManagebacRecord(ctx, recipient, source);
   if (!visible) return null;
   const artifactId = ctx.db.normalizeId("spectraArtifacts", projection.projectionId);
-  const artifact = artifactId ? await ctx.db.get(artifactId) : null;
+  const artifact = artifactId ? await withLiveVector(ctx, await ctx.db.get(artifactId)) : null;
   if (!artifact || artifact.ownerAccountId !== recipient.accountId || artifact.schoolId !== recipient.schoolId ||
       artifact.blueprintKey !== "planner_task" || (artifact.status !== "active" && artifact.status !== "draft")) return null;
   const [room, policy] = await Promise.all([
@@ -608,7 +609,7 @@ export const commit = internalMutation({
       await ctx.db.patch(room._id, { lastProjectionSequence: room.nextSequence - 1, lastProjectionAt: now });
     } else if (room.nextSequence === 1 && artifact.liveStateVectorHash && artifact.liveStateVectorHash !== change.baseStateVectorHash) {
       // An empty successor room starts from the empty document.
-      await ctx.db.patch(artifact._id, { liveStateVectorHash: change.baseStateVectorHash });
+      await setLiveVector(ctx, artifact._id, change.baseStateVectorHash);
     }
     await commitHumanCheckpoint(ctx, artifact._id, "Your artifact before the school source changed");
     const appended = await appendRoomUpdate(ctx, {

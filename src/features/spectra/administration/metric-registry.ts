@@ -1,57 +1,105 @@
+/*
+ * Every number an admin or account page shows takes an id from here
+ * (docs/workspace/09-admin.md, "The registry and the fixes"): what it
+ * measures, its unit, where it comes from and the day it was first measured.
+ * Before that day, or with no data, its card says "Not measured yet", never 0.
+ * A test fails on an entry no card uses and on a card without an id.
+ */
+
 export type MetricScope = "account_private" | "school_aggregate" | "platform_aggregate";
+export type MetricUnit = "count" | "percent" | "bytes" | "tokens" | "milliseconds" | "minutes" | "dollars";
+export type MetricSource = "Cloudflare telemetry" | "Convex records" | "Convex totals" | "Convex counters";
 
 export type SpectraMetricDefinition = {
   id: string;
+  /** What the number is, in a few words. */
   label: string;
+  /** How it is counted, in a sentence. */
+  measure: string;
+  unit: MetricUnit;
+  source: MetricSource;
   scope: MetricScope;
-  source: string;
-  query: string;
-  aggregation: string;
-  filters: readonly string[];
-  zeroMeaning: string;
-  freshness: string;
-  instrumentation: "direct_records" | "operational_counter" | "usage_meter";
-  excludes: readonly string[];
+  /** YYYY-MM-DD, or "always" for counts read from records that were always kept. */
+  firstMeasured: string | "always";
 };
 
-function defineMetric(definition: SpectraMetricDefinition) {
-  return Object.freeze(definition);
-}
+/** The day usage meters became log lines summed by the telemetry Worker (06). */
+const TELEMETRY_FROM = "2026-11-29";
 
-export const SPECTRA_METRIC_REGISTRY = Object.freeze([
-  defineMetric({ id: "account.work_created", label: "Artifacts created", scope: "account_private", source: "spectraArtifactSummaries.by_account_created", query: "analytics:personalOverview", aggregation: "Count non-deleted artifact created in the selected range, excluding legacy timetable records.", filters: ["from", "to"], zeroMeaning: "The account created no artifacts in the selected range.", freshness: "Computed on request from indexed records.", instrumentation: "direct_records", excludes: ["content", "textIndex"] }),
-  defineMetric({ id: "account.active_workspaces", label: "Active workspaces", scope: "account_private", source: "spectraWorkspaces.by_account_status_activity", query: "analytics:personalOverview", aggregation: "Count active workspaces with activity in the selected range.", filters: ["from", "to"], zeroMeaning: "No active workspace recorded activity in the selected range.", freshness: "Computed on request from indexed records.", instrumentation: "direct_records", excludes: ["workspace content"] }),
-  defineMetric({ id: "account.ai_runs", label: "AI runs", scope: "account_private", source: "spectraAnalyticsRunSummaries.by_account_created", query: "analytics:personalOverview", aggregation: "Count account-owned runs created in the selected range.", filters: ["from", "to"], zeroMeaning: "No AI runs were created in the selected range.", freshness: "Computed on request from indexed records.", instrumentation: "direct_records", excludes: ["userPrompt", "contextSnapshot"] }),
-  defineMetric({ id: "account.ai_completion_rate", label: "Completion rate", scope: "account_private", source: "spectraAnalyticsRunSummaries.by_account_created", query: "analytics:personalOverview", aggregation: "Completed runs divided by completed, failed, and cancelled runs.", filters: ["from", "to"], zeroMeaning: "No settled run exists in the selected range.", freshness: "Computed on request from indexed records.", instrumentation: "direct_records", excludes: ["userPrompt", "contextSnapshot"] }),
-  defineMetric({ id: "account.model_tokens", label: "Model tokens", scope: "account_private", source: "usageMeters.by_account_day", query: "analytics:personalOverview", aggregation: "Sum model input and output token meters for the account.", filters: ["fromDay", "toDay"], zeroMeaning: "Zero is shown only when metering rows exist; missing instrumentation is partial, not zero.", freshness: "Daily meter materialization; last computed time is displayed.", instrumentation: "usage_meter", excludes: ["prompt text", "response text"] }),
-  defineMetric({ id: "account.collaboration_bytes", label: "Collaboration traffic", scope: "account_private", source: "usageMeters.by_account_day", query: "analytics:personalOverview", aggregation: "Sum collaboration byte meters for the account.", filters: ["fromDay", "toDay"], zeroMeaning: "Zero is shown only when metering rows exist; missing instrumentation is partial, not zero.", freshness: "Daily meter materialization; last computed time is displayed.", instrumentation: "usage_meter", excludes: ["document updates", "presence payloads"] }),
+const records = (id: string, label: string, measure: string, scope: MetricScope, unit: MetricUnit = "count") =>
+  ({ id, label, measure, unit, source: "Convex records", scope, firstMeasured: "always" }) as const;
 
-  defineMetric({ id: "school.members", label: "Members", scope: "school_aggregate", source: "schoolMemberships.by_school_status + accounts", query: "administration:schoolOverview", aggregation: "Count active memberships whose account remains active.", filters: ["schoolId"], zeroMeaning: "The school has no active members.", freshness: "Computed on request.", instrumentation: "direct_records", excludes: ["private account activity"] }),
-  defineMetric({ id: "school.active_30d", label: "Active in 30 days", scope: "school_aggregate", source: "schoolMemberships.by_school_status + accounts.lastSeenAt", query: "administration:schoolOverview", aggregation: "Count active school members seen within 30 days.", filters: ["schoolId", "rolling30d"], zeroMeaning: "No active member was seen during the rolling window.", freshness: "Computed on request from last-seen metadata.", instrumentation: "direct_records", excludes: ["page history", "content"] }),
-  defineMetric({ id: "school.invitations", label: "Pending invitations", scope: "school_aggregate", source: "membershipInvitations.by_school_status", query: "administration:schoolOverview", aggregation: "Count pending invitations.", filters: ["schoolId", "status=pending"], zeroMeaning: "No invitation is awaiting response.", freshness: "Computed on request.", instrumentation: "direct_records", excludes: ["invitation token"] }),
-  defineMetric({ id: "school.pending_approvals", label: "Pending approvals", scope: "school_aggregate", source: "schoolRequests.by_school_status", query: "administration:schoolOverview", aggregation: "Count open school requests.", filters: ["schoolId", "status=open"], zeroMeaning: "No school request is awaiting review.", freshness: "Computed on request.", instrumentation: "direct_records", excludes: ["unrelated request detail"] }),
-  defineMetric({ id: "school.groups", label: "Groups", scope: "school_aggregate", source: "schoolGroups.by_school_status", query: "administration:schoolOverview", aggregation: "Count active groups.", filters: ["schoolId", "status=active"], zeroMeaning: "No active groups exist.", freshness: "Computed on request.", instrumentation: "direct_records", excludes: ["member private data"] }),
-  defineMetric({ id: "school.class_workspaces", label: "Class workspaces", scope: "school_aggregate", source: "spectraWorkspaces.by_school_starter_status", query: "administration:schoolOverview", aggregation: "Count active ManageBac class workspaces.", filters: ["schoolId", "starterKey=managebac-class", "status=active"], zeroMeaning: "No class workspace has been materialized.", freshness: "Computed on request.", instrumentation: "direct_records", excludes: ["artifact content"] }),
-  defineMetric({ id: "school.feedback_new", label: "New reports", scope: "school_aggregate", source: "feedbackReports.by_school_status", query: "administration:schoolOverview", aggregation: "Count new school feedback reports.", filters: ["schoolId", "status=new"], zeroMeaning: "No new feedback report awaits triage.", freshness: "Computed on request.", instrumentation: "direct_records", excludes: ["feedback message from summary card"] }),
-  ...(["work_created", "thread_messages", "ai_runs"] as const).map((metric) => defineMetric({ id: `school.${metric}`, label: metric.replaceAll("_", " "), scope: "school_aggregate", source: "operationalCounters.by_school_day", query: "administration:schoolOverview", aggregation: `Sum the school ${metric} operational counter in the selected range.`, filters: ["schoolId", "fromDay", "toDay"], zeroMeaning: "Null means instrumentation is absent; zero requires counter rows in the range.", freshness: "Daily operational counter; complete-through date is displayed.", instrumentation: "operational_counter", excludes: ["content", "prompt text"] })),
+export const SPECTRA_METRIC_REGISTRY = [
+  // Analytics (a person's own)
+  records("account.work_created", "Artifacts made", "Artifacts the person created in the range, not counting deleted ones.", "account_private"),
+  records("account.active_workspaces", "Workspaces in use", "Active workspaces with something changed in the range.", "account_private"),
+  records("account.ai_runs", "Asked Spectra", "AI requests the person started in the range.", "account_private"),
+  records("account.ai_completion_rate", "Finished", "Requests that completed, of those that ended.", "account_private", "percent"),
+  { id: "account.model_tokens", label: "AI use", measure: "Tokens read and written by the person's AI, by calendar month.", unit: "tokens", source: "Convex totals", scope: "account_private", firstMeasured: TELEMETRY_FROM },
+  { id: "account.collaboration_bytes", label: "Live editing", measure: "Bytes the collaboration service passed for the person.", unit: "bytes", source: "Cloudflare telemetry", scope: "account_private", firstMeasured: TELEMETRY_FROM },
 
-  defineMetric({ id: "platform.active_schools", label: "Active schools", scope: "platform_aggregate", source: "schools.by_status", query: "administration:platformOverview", aggregation: "Count schools with active status.", filters: ["status=active"], zeroMeaning: "No active school exists.", freshness: "Computed on request.", instrumentation: "direct_records", excludes: ["school content"] }),
-  defineMetric({ id: "platform.total_users", label: "Total users", scope: "platform_aggregate", source: "accounts.by_status", query: "administration:platformOverview", aggregation: "Count active accounts.", filters: ["status=active"], zeroMeaning: "No active account exists.", freshness: "Computed on request.", instrumentation: "direct_records", excludes: ["email", "profile", "content"] }),
-  defineMetric({ id: "platform.active_users_30d", label: "Active users in 30 days", scope: "platform_aggregate", source: "accounts.by_status + lastSeenAt", query: "administration:platformOverview", aggregation: "Count active accounts seen within 30 days.", filters: ["status=active", "rolling30d"], zeroMeaning: "No active account was seen in 30 days.", freshness: "Computed on request.", instrumentation: "direct_records", excludes: ["navigation history", "content"] }),
-  ...(["work_created", "messages", "retention", "storage", "integration_health", "feedback", "failed_runs", "open_requests"] as const).map((metric) => defineMetric({ id: `platform.${metric}`, label: metric.replaceAll("_", " "), scope: "platform_aggregate", source: metric === "storage" ? "usageMeters.by_account_day" : metric === "integration_health" ? "schoolIntegrations.by_status" : metric === "feedback" ? "feedbackReports.by_status" : metric === "open_requests" ? "schoolRequests.by_status" : metric === "retention" ? "accounts.by_status + lastSeenAt" : "operationalCounters.by_day_category", query: "administration:platformOverview", aggregation: `Platform aggregate for ${metric.replaceAll("_", " ")} from indexed records or counters.`, filters: ["fromDay", "toDay"], zeroMeaning: "Zero is meaningful only for direct indexed records or when instrumentation rows exist; otherwise the value is null/unknown.", freshness: "Computed on request; meter/counter coverage is bounded by complete-through date.", instrumentation: metric === "storage" ? "usage_meter" : ["work_created", "messages", "failed_runs"].includes(metric) ? "operational_counter" : "direct_records", excludes: ["private prompts", "threads", "memory", "artifact content"] })),
-] satisfies readonly SpectraMetricDefinition[]);
+  // School admin
+  records("school.members", "Members", "Active members whose account is active.", "school_aggregate"),
+  records("school.invitations", "Waiting to join", "Invitations not accepted yet.", "school_aggregate"),
+  records("school.class_workspaces", "Classes", "Class workspaces from ManageBac.", "school_aggregate"),
+  records("school.feedback_new", "New feedback", "Feedback reports nobody has read.", "school_aggregate"),
+  records("school.stored_artifacts", "Artifacts", "Artifacts the school holds now, counted up to a cap.", "school_aggregate"),
+  records("school.stored_tasks", "Tasks", "Tasks the school holds now, counted up to a cap.", "school_aggregate"),
+  { id: "school.stored_files", label: "Files", measure: "The running balance of the school's uploads, imported originals and pictures.", unit: "bytes", source: "Convex totals", scope: "school_aggregate", firstMeasured: "always" },
+  records("school.shared_agents", "Shared agents", "Agents shared with the school.", "school_aggregate"),
+  records("school.agent_uses", "Times used", "Times the school's agents were used in the last 30 days.", "school_aggregate"),
+  records("school.agent_ratings", "Ratings given", "Ratings given to the school's agents.", "school_aggregate"),
+  records("school.agent_checks", "Checks passed", "Evaluations the agents' makers wrote that passed.", "school_aggregate"),
 
-const BY_ID = new Map(SPECTRA_METRIC_REGISTRY.map((metric) => [metric.id, metric]));
+  // Usage meters, for one school or every school (USAGE_METERS)
+  { id: "meter.model_input_tokens", label: "AI reading", measure: "Tokens the AI read to answer.", unit: "tokens", source: "Cloudflare telemetry", scope: "school_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "meter.model_output_tokens", label: "AI writing", measure: "Tokens the AI wrote back.", unit: "tokens", source: "Cloudflare telemetry", scope: "school_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "meter.storage_bytes", label: "Files added", measure: "Bytes of uploads and imports added, less files removed.", unit: "bytes", source: "Cloudflare telemetry", scope: "school_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "meter.bandwidth_bytes", label: "Files sent", measure: "Bytes of files opened, downloaded and shared.", unit: "bytes", source: "Cloudflare telemetry", scope: "school_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "meter.collaboration_bytes", label: "Live editing", measure: "Bytes passed between people editing together.", unit: "bytes", source: "Cloudflare telemetry", scope: "school_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "meter.render_milliseconds", label: "Previews and exports", measure: "Time spent building previews and exported files.", unit: "milliseconds", source: "Cloudflare telemetry", scope: "school_aggregate", firstMeasured: TELEMETRY_FROM },
 
-export function metricDefinition(id: string) {
+  // Superadmin
+  { id: "platform.files_kept", label: "Files kept", measure: "Every school's running file balance, now.", unit: "bytes", source: "Convex totals", scope: "platform_aggregate", firstMeasured: "always" },
+  records("platform.open_incidents", "Open incidents", "Incidents not marked fixed.", "platform_aggregate"),
+  records("platform.integration_problems", "ManageBac problems", "Schools whose ManageBac connection is stopped or partly working.", "platform_aggregate"),
+  { id: "platform.failed_runs_24h", label: "Failed AI turns", measure: "AI turns that failed in the last 24 hours.", unit: "count", source: "Convex counters", scope: "platform_aggregate", firstMeasured: "always" },
+  records("platform.open_requests", "Waiting schools", "School requests not answered.", "platform_aggregate"),
+
+  // Superadmin › Activity (one person's week, packed per day in accountActivity)
+  records("activity.here_now", "Here now", "People seen in the last few minutes.", "platform_aggregate"),
+  records("activity.today", "Today", "People seen today.", "platform_aggregate"),
+  records("activity.this_week", "This week", "People seen in the last seven days.", "platform_aggregate"),
+  records("activity.came_back", "Came back", "Of last week's people, those here this week too.", "platform_aggregate", "percent"),
+  records("activity.time_each", "Time each", "A person's week in Spectra, on average.", "platform_aggregate", "minutes"),
+  records("activity.waiting_to_join", "Waiting to join", "Invitations not accepted yet.", "platform_aggregate"),
+  records("activity.teachers", "Teachers", "Teachers here this week, of all teachers.", "platform_aggregate"),
+  { id: "activity.answers_worked", label: "Answers that worked", measure: "AI turns in the last 30 days that did not fail.", unit: "percent", source: "Convex counters", scope: "platform_aggregate", firstMeasured: "always" },
+
+  // Superadmin › a school's page
+  records("school_detail.people", "People", "Active members of the school.", "platform_aggregate"),
+  records("school_detail.active_month", "Active this month", "Members seen this month.", "platform_aggregate"),
+  records("school_detail.waiting_to_join", "Waiting to join", "The school's pending invitations.", "platform_aggregate"),
+  records("school_detail.messages_month", "School messages", "Messages the school sent this month.", "platform_aggregate"),
+
+  // Superadmin › Costs
+  { id: "costs.month_so_far", label: "This month so far", measure: "Spectra's measured cost in the month, every service together.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "costs.month_end", label: "By the month's end", measure: "The month so far at its pace, to the month's last day.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "costs.per_person", label: "Per active person", measure: "The month's cost divided by the people measured in it.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "costs.own_subscriptions", label: "Own AI subscriptions", measure: "What people's own AI subscriptions would have cost Spectra; never counted above.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+] as const satisfies readonly SpectraMetricDefinition[];
+
+export type MetricId = (typeof SPECTRA_METRIC_REGISTRY)[number]["id"];
+
+const BY_ID = new Map<string, SpectraMetricDefinition>(SPECTRA_METRIC_REGISTRY.map((metric) => [metric.id, metric]));
+
+export function metricDefinition(id: MetricId | string): SpectraMetricDefinition {
   const definition = BY_ID.get(id);
   if (!definition) throw new Error(`Unregistered displayed metric: ${id}`);
   return definition;
 }
 
-export function metricSourceLabel(definition: SpectraMetricDefinition) {
-  if (definition.instrumentation === "usage_meter") return "Daily usage meter";
-  if (definition.instrumentation === "operational_counter")
-    return "Daily operational counters";
-  return "Product records";
+/** A range ending before the metric's first day has nothing to show. */
+export function measuredBy(definition: SpectraMetricDefinition, asOf: string | undefined) {
+  return definition.firstMeasured === "always" || !asOf || asOf >= definition.firstMeasured;
 }

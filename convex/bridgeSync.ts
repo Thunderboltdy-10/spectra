@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { deleteLiveState } from "./artifactLiveState";
 import { dropWriteRequestBase, insertWriteRequest, writeRequestBase } from "./bridgeWriteBase";
 import { query } from "./functions";
 import { internal } from "./_generated/api";
@@ -6,7 +7,7 @@ import { internalMutation, mutation } from "./orgNodeMutation";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getActorForAccountId, getAuthenticatedActor } from "./identityShared";
-import { digest, requireDevice } from "./bridgeAuth";
+import { activeDevice, digest, requireDevice } from "./bridgeAuth";
 import { moveSignal } from "./deviceMovesShared";
 import { createFolderNode, placeSourceNode, purgeNode, purgeSourceNodes, trashNode, findNodesForSource, findPrimaryNode, moveNode, renameNode, restoreTrashedNode, ensureGeneralNode, artifactSummaryFor, ARTIFACT_SUMMARY_READ_MODEL_VERSION } from "./orgTreeShared";
 import { z } from "zod";
@@ -45,6 +46,7 @@ import {
 import { nativeSaveReceiptValidator } from "./nativeOfficeValidators";
 import { validateNativeSaveReceipt, type NativeSaveReceipt } from "../shared/native-office-contract";
 import { storageHasOtherBinding } from "./durableStorageBindings";
+import { assertSchoolStorageCeiling, recordMeterEvent } from "./metering";
 import { normalizeSha256 } from "../shared/intake-integrity";
 import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
 import { platformStopped } from "./platformControls";
@@ -110,9 +112,8 @@ async function writeRevisionStillApplicable(
 export const workSignal = query({
   args: { credential: v.string() },
   handler: async (ctx, args) => {
-    const credentialHash = await digest(z.string().min(32).max(256).parse(args.credential));
-    const device = await ctx.db.query("bridgeDevices").withIndex("by_credential_hash", (q) => q.eq("credentialHash", credentialHash)).unique();
-    if (!device || device.state !== "active") throw new Error("BRIDGE_CREDENTIAL_INVALID");
+    const device = await activeDevice(ctx, args.credential);
+    if (!device) throw new Error("BRIDGE_CREDENTIAL_INVALID");
     const hold = await bridgeHold(ctx, device);
     // Held: nothing wakes it. A Bridge that knows `hold` stops sending too and
     // keeps its changes; an older one finds nothing to claim.
@@ -903,6 +904,7 @@ export const purgeNonOfficeResources = internalMutation({
         const node = await findPrimaryNode(ctx, work.ownerAccountId, "work", String(work._id));
         if (node?.parentId) parents.add(node.parentId);
         await purgeSourceNodes(ctx, "work", String(work._id));
+        await deleteLiveState(ctx, work._id);
         await ctx.db.delete(work._id);
       }
       await deleteReplica(ctx.db, replica._id);
@@ -1715,6 +1717,8 @@ export const beginPayloadUpload = mutation({
       if (normalizeSha256(metadata.sha256) !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
       return { deduplicated: true as const, payloadRef: String(existing._id) };
     }
+    // Bytes from a computer count toward storage and stop at its ceiling, as uploads do.
+    await assertSchoolStorageCeiling(ctx, actor.schoolId, input.bytes);
     return { deduplicated: false as const, uploadUrl: await ctx.storage.generateUploadUrl() };
   },
 });
@@ -1727,6 +1731,7 @@ async function adoptPayloadObject(
   ctx: MutationCtx,
   accountId: Id<"accounts">,
   input: { hash: string; bytes: number; mediaType: string; storageId?: Id<"_storage">; payloadRef?: string },
+  schoolId: Id<"schools"> | undefined,
 ) {
   const uploadedMetadata = input.storageId ? await ctx.db.system.get(input.storageId) : null;
   if (input.storageId) {
@@ -1759,6 +1764,19 @@ async function adoptPayloadObject(
       });
       payload = (await ctx.db.get(payloadId))!;
     }
+    // New bytes are kept from here: they count toward storage until released.
+    if (schoolId && payload.bytes > 0)
+      await recordMeterEvent(ctx, {
+        schoolId,
+        accountId,
+        category: "storage_bytes",
+        quantity: payload.bytes,
+        sourceType: "payload_active",
+        sourceId: String(payload._id),
+        idempotencyKey: `payload-active:${String(payload._id)}:${payload.verifiedAt ?? payload.createdAt}`,
+        dimensions: { source: "bridge" },
+        occurredAt: Date.now(),
+      });
   } else {
     // Legacy active rows can predate digest verification. A dedup hit must
     // prove its stored bytes before advancing either replica or a receipt.
@@ -1798,7 +1816,7 @@ export const commitPayloadUpload = mutation({
       throw new Error("REPLICA_NOT_OWNED_BY_DEVICE");
     await requireArtifactModify(ctx, actor, replica.workId);
     await assertPayloadWriteAllowed(ctx, device.accountId, replica.workId, replica.mountId);
-    const payload = await adoptPayloadObject(ctx, device.accountId, { ...input, storageId: args.storageId });
+    const payload = await adoptPayloadObject(ctx, device.accountId, { ...input, storageId: args.storageId }, actor.schoolId);
     const now = Date.now();
     const cloud = await ctx.db.query("workReplicas")
       .withIndex("by_work_kind", (q) => q.eq("workId", replica.workId).eq("kind", "cloud"))
@@ -2479,7 +2497,7 @@ export const completeWrite = mutation({
           if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: "readback-missing", updatedAt: now });
           return completion("failed", { errorCode: "readback-missing" });
         }
-        const payload = await adoptPayloadObject(ctx, device.accountId, readback);
+        const payload = await adoptPayloadObject(ctx, device.accountId, readback, actor.schoolId);
         result = { revision: readback.hash, payloadRef: String(payload._id), contentHash: readback.hash };
       } else if (!args.actualRevision || args.actualRevision !== request.targetRevision) {
         await ctx.db.patch(request._id, { state: "failed", errorCode: "readback-revision-mismatch", errorMessage: "The file changed before Spectra could verify the save.", retryAt: undefined, updatedAt: now });
@@ -3063,7 +3081,8 @@ export const reportChanges = mutation({
           .withIndex("by_device_resource", (q) => q.eq("deviceId", device._id).eq("localResourceId", change.resourceId))
           .take(20);
         const replica = replicas.find((candidate) => candidate.mountId === mount._id);
-        if (replica) {
+        // A repeated report of a file already marked missing changes nothing.
+        if (replica && (replica.state !== "unavailable" || replica.unavailableReason !== "missing-on-disk")) {
           await ctx.db.patch(replica._id, {
             state: "unavailable",
             unavailableReason: "missing-on-disk",

@@ -1,4 +1,5 @@
 import { internalMutation, mutation } from "./orgNodeMutation";
+import { withLiveVector } from "./artifactLiveState";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { validateContentAdoption } from "./collaborationDurablePayload";
@@ -109,11 +110,12 @@ async function importedContentHash(value: unknown) {
 
 async function commitImportJob(
   ctx: MutationCtx,
-  artifact: Doc<"spectraArtifacts">,
+  stored: Doc<"spectraArtifacts">,
   job: Doc<"artifactImportJobs">,
   actorAccountId: Id<"accounts">,
   options: { preserveLiveCurrent?: boolean } = {},
 ) {
+  const artifact = await withLiveVector(ctx, stored);
   if (
     job.artifactId !== artifact._id ||
     job.ownerAccountId !== actorAccountId ||
@@ -454,7 +456,7 @@ export async function commitHumanCheckpoint(
   const humanGroups = groups.filter((group) => group.source === "human");
   if (humanGroups.length === 0) return [];
   await requireCurrentProjection(ctx, artifactId);
-  const artifact = await ctx.db.get(artifactId);
+  const artifact = await withLiveVector(ctx, await ctx.db.get(artifactId));
   if (!artifact) return [];
   const after = {
     title: artifact.title,
@@ -550,7 +552,7 @@ export async function commitNativeReconciliationVersion(
     nativeFormat: string;
   },
 ) {
-  const artifact = await ctx.db.get(input.artifactId);
+  const artifact = await withLiveVector(ctx, await ctx.db.get(input.artifactId));
   if (!artifact) throw new Error("ARTIFACT_NOT_FOUND");
   const before = {
     ...input.before,
@@ -613,7 +615,7 @@ export async function commitDirectHumanChange(
     origin?: { source: "import"; provenance: Record<string, unknown> };
   },
 ) {
-  const artifact = await ctx.db.get(input.artifactId);
+  const artifact = await withLiveVector(ctx, await ctx.db.get(input.artifactId));
   if (!artifact) throw new Error("ARTIFACT_NOT_FOUND");
   const after = {
     title: artifact.title,

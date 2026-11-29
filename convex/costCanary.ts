@@ -13,7 +13,8 @@ import { resolveActorContext } from "./identityShared";
  *
  * Computers count their own calls and send the count with their health report
  * (Spectra for desktop 0.2.5 and later); accounts are measured by model tokens
- * and by the cloud connector syncs (Notion, Google) made for them.
+ * (this month's so far, from aiUsageMonth: meters are log lines now, 06) and
+ * by the cloud connector syncs (Notion, Google) made for them.
  */
 
 const OUTLIER_TIMES = 10;
@@ -89,17 +90,15 @@ export const run = internalMutation({
   handler: async (ctx) => {
     const now = Date.now();
     const day = utcDay(now - DAY_MS);
-    const [calls, meters, sends] = await Promise.all([
+    const [calls, months, sends] = await Promise.all([
       ctx.db.query("bridgeDailyCalls").withIndex("by_day", (q) => q.eq("day", day)).take(5_000),
-      ctx.db.query("usageMeters").withIndex("by_day", (q) => q.eq("day", day)).take(10_000),
+      ctx.db.query("aiUsageMonth").withIndex("by_month", (q) => q.eq("month", day.slice(0, 7))).take(10_000),
       ctx.db.query("connectorDailySends").withIndex("by_day", (q) => q.eq("day", day)).take(5_000),
     ]);
     const bridge = outliers(calls.map((row) => ({ ...row, quantity: row.calls })), BRIDGE_CALLS_FLOOR);
     const tokens = new Map<Id<"accounts">, number>();
-    for (const meter of meters) {
-      if (!meter.accountId || (meter.category !== "model_input_tokens" && meter.category !== "model_output_tokens")) continue;
-      tokens.set(meter.accountId, (tokens.get(meter.accountId) ?? 0) + meter.quantity);
-    }
+    for (const row of months)
+      tokens.set(row.accountId, row.tokens.input + row.tokens.cachedInput + row.tokens.output + row.tokens.reasoning);
     const model = outliers([...tokens].map(([accountId, quantity]) => ({ accountId, quantity })), MODEL_TOKENS_FLOOR);
     const connectors = outliers(sends.map((row) => ({ accountId: row.accountId, quantity: row.sends })), CONNECTOR_SENDS_FLOOR);
     const lines: CanaryLine[] = [

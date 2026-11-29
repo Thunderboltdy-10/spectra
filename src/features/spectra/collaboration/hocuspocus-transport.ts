@@ -1,9 +1,10 @@
 "use client";
 
 import { noteWorkEdited, personActedSince } from "../today/recent-edits";
-import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
+import { HocuspocusProvider, WebSocketStatus, type HocuspocusProviderWebsocket } from "@hocuspocus/provider";
 import * as Y from "yjs";
-import { framedWebSocket } from "../../../../shared/collaboration-framing.mjs";
+import { readRoomClose } from "../../../../shared/collaboration-room-close.mjs";
+import { acquireCollaborationSocket, releaseCollaborationSocket, sharedCollaborationSocket } from "./shared-socket";
 import { encodeDurableFrontier } from "../../../../shared/collaboration-durable-frontier.mjs";
 import { readDurableRoomAnchor, recoveryRegionIds, type DurableRoomAnchor } from "../../../../shared/collaboration-recovery.mjs";
 import type {
@@ -27,7 +28,6 @@ import { readArtifactYjsDocument } from "./artifact-yjs-model";
 import { readNativeArtifactYjsDocument } from "../work/models/yjs/native-artifact-model";
 import { resolveDocumentRelativeSelection } from "../work/models/yjs/relative-position";
 import { ScopedCollaborationSnapshots } from "./scoped-snapshots";
-import { COLLAB_RECONNECT } from "./reconnect-backoff";
 import { coalesceInFlight } from "@/lib/coalesce-inflight";
 import {
   SYNC_RETRY_POLICY,
@@ -322,6 +322,11 @@ async function session(
   );
 }
 
+/** Hocuspocus's reason when it confirms a room the tab asked to close. */
+const PROVIDER_CLOSE_REASON = "provider_initiated";
+/** Step back on even if that confirmation never comes (the socket dropped). */
+const ROOM_REOPEN_FALLBACK_MS = 3_000;
+
 export class HocuspocusArtifactTransport implements ArtifactCollaborationTransport {
   private readonly accountRevision = accountStorageRevision();
   readonly document = new Y.Doc();
@@ -337,6 +342,14 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
   private quarantined = false;
   private connectionStarted = false;
   private rebuildingProvider = false;
+  // This room's place on the tab's shared socket. `roomLeft` while detached
+  // (access lost, intentionally disconnected); `roomAuthSent` once its token
+  // went out, so leaving tells the gateway to close it.
+  private roomLeft = false;
+  private roomAuthSent = false;
+  private roomRejoinTimer?: number;
+  private roomRejoinAttempt = 0;
+  private roomReopenTimer?: number;
   private providerChangeVersion = 0;
   private authoredRegionIds: string[] = [];
   private recoveryCurrentRequests = new Map<string, { resolve: (value: RecoveryCurrent) => void;
@@ -461,11 +474,11 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     this.quarantined = true;
     // The old replica may contain a sent but unacknowledged branch. Discard it
     // before it can run another handshake; the draft remains in `document`.
-    this.websocketProvider?.disconnect();
+    this.leaveRoom();
     queueMicrotask(() => {
       if (this.destroyed) return;
       this.provider?.destroy(); this.provider = null;
-      this.websocketProvider?.destroy(); this.websocketProvider = null;
+      this.releaseSocket();
       this.providerDocument.off("update", this.onProviderDocumentUpdate);
       this.providerDocument.destroy(); this.providerDocument = new Y.Doc();
       this.providerDocument.on("update", this.onProviderDocumentUpdate);
@@ -978,8 +991,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
           });
           // Reconnect so the gateway's connection-level readOnly flag is
           // rebuilt from the new token before the editor is unlocked.
-          this.websocketProvider?.disconnect();
-          void this.websocketProvider?.connect();
+          this.reconnectRoom();
         })
         .catch((error) => {
           const reason =
@@ -993,12 +1005,186 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
               ? reason
               : "COLLABORATION_AUTHORIZATION_UNAVAILABLE",
           });
-          this.websocketProvider?.disconnect();
+          this.leaveRoom();
         })
         .finally(() => {
           this.authorizationRefreshRunning = false;
         });
     }, 2_000);
+  }
+
+  private roomDisconnected(provider: HocuspocusProvider, event: { code: number; reason: string }) {
+    this.roomAuthSent = false;
+    this.durabilityEpoch += 1;
+    // A gateway restart discards only its in-memory acknowledgement set.
+    // Yjs keeps the local document and re-sends its state-vector delta on
+    // reconnect, where it receives a fresh durable pending/ack lifecycle.
+    this.durablePendingUpdateIds.clear();
+    this.localRecoveryDeliveryPending = false;
+    this.recoveryVectorRequest = null;
+    this.recoveryConfirmation = null;
+    const revoked =
+      event.code === 4403 && collaborationAccessRevoked(event.reason);
+    // 4409 is Spectra's durable-reject close. Keep unsynchronized + error
+    // even when the provider reports zero pending (pre-apply rejection),
+    // and do not wipe a prior spectra.durable_failed message.
+    const durableReject = event.code === 4409;
+    const pending =
+      this.providerUnsynchronizedChanges +
+      (this.localDurabilityPending ? 1 : 0);
+    const unsynchronizedChanges =
+      durableReject && pending === 0 ? 1 : pending;
+    this.update({
+      state: revoked
+        ? "permission_lost"
+        : durableReject
+          ? "unsynchronized"
+          : event.code === 4403
+            ? "reconnecting"
+            : pending > 0
+              ? "unsynchronized"
+              : "reconnecting",
+      unsynchronizedChanges,
+      error: revoked
+        ? event.reason || "Access was removed."
+        : durableReject
+          ? this.error ||
+            "This edit could not be accepted. Spectra is reloading the latest permitted version while keeping the local draft available for review."
+          : undefined,
+    });
+    if (this.provider === provider && this.localDurabilityPending) this.rebuildProviderReplica();
+  }
+
+  /** A room-level close on the shared socket: settle it as a disconnect, then
+   * reopen this room after the same backoff a socket reconnect would wait. */
+  private roomClosedByGateway(provider: HocuspocusProvider, event: { code: number; reason: string }) {
+    if (this.provider !== provider) return;
+    this.roomDisconnected(provider, event);
+    if (this.destroyed || this.intentionallyDisconnected || this.rebuildingProvider || this.provider !== provider || this.roomLeft) return;
+    if (this.roomRejoinTimer !== undefined) return;
+    this.roomRejoinAttempt += 1;
+    this.roomRejoinTimer = window.setTimeout(() => {
+      this.roomRejoinTimer = undefined;
+      if (this.destroyed || this.intentionallyDisconnected || this.provider !== provider || this.roomLeft) return;
+      const socket = this.websocketProvider;
+      // A socket that is reconnecting reopens every attached room itself.
+      if (socket?.status === WebSocketStatus.Connected && socket.receivedOnOpenPayload)
+        void provider.onOpen(socket.receivedOnOpenPayload);
+    }, syncRetryDelayMs(this.roomRejoinAttempt, `collaboration-room:${this.artifactId}:${this.partitionKey}`));
+  }
+
+  private socketConnected() {
+    this.connectionRetryAttempt = 0;
+    if (this.connectionRetryTimer !== undefined) {
+      window.clearTimeout(this.connectionRetryTimer);
+      this.connectionRetryTimer = undefined;
+    }
+    if (this.localPresence)
+      this.provider?.setAwarenessField("user", this.localPresence);
+    this.update({
+      state: this.provider?.synced ? "synchronized" : "synchronizing",
+    });
+  }
+
+  private clearRoomRejoin() {
+    if (this.roomRejoinTimer !== undefined) window.clearTimeout(this.roomRejoinTimer);
+    this.roomRejoinTimer = undefined;
+    if (this.roomReopenTimer === undefined) return;
+    window.clearTimeout(this.roomReopenTimer);
+    this.roomReopenTimer = undefined;
+    // Stop listening for the confirmation; the room stays off the socket.
+    const provider = this.provider;
+    if (provider) this.websocketProvider?.configuration.providerMap.delete(provider.effectiveName);
+  }
+
+  /** Step this room off the socket. On the shared socket only this room
+   * closes; a room with a socket of its own (through this computer's relay)
+   * closes that socket, as before sockets were shared. */
+  private leaveRoom() {
+    const provider = this.provider;
+    const socket = this.websocketProvider;
+    this.clearRoomRejoin();
+    if (!provider || !socket || this.roomLeft) return;
+    this.roomLeft = true;
+    if (!sharedCollaborationSocket(socket)) {
+      socket.disconnect();
+      return;
+    }
+    // Only a room whose token went out exists at the gateway; telling it to
+    // close an unopened room would leave a pending room on the socket.
+    this.forgetUnopenedRoom();
+    provider.detach();
+    provider.onClose();
+    this.roomAuthSent = false;
+    this.durabilityEpoch += 1;
+    this.durablePendingUpdateIds.clear();
+    this.localRecoveryDeliveryPending = false;
+    this.recoveryVectorRequest = null;
+    this.recoveryConfirmation = null;
+  }
+
+  /** Step this room back on: it authenticates again with a fresh token. */
+  private enterRoom() {
+    const provider = this.provider;
+    const socket = this.websocketProvider;
+    if (!provider || !socket) return;
+    if (!sharedCollaborationSocket(socket)) {
+      this.roomLeft = false;
+      void socket.connect();
+      return;
+    }
+    if (this.roomLeft) {
+      this.roomLeft = false;
+      provider.attach();
+      if (socket.status === WebSocketStatus.Connected) this.socketConnected();
+    }
+    if (socket.status === WebSocketStatus.Disconnected && !socket.shouldConnect) void socket.connect();
+  }
+
+  /** A room whose token never went out does not exist at the gateway. */
+  private forgetUnopenedRoom() {
+    const provider = this.provider;
+    const socket = this.websocketProvider;
+    if (provider && socket && !this.roomAuthSent && sharedCollaborationSocket(socket))
+      socket.configuration.providerMap.delete(provider.effectiveName);
+  }
+
+  private reconnectRoom() {
+    const provider = this.provider;
+    const socket = this.websocketProvider;
+    if (!provider || !socket || !sharedCollaborationSocket(socket)) {
+      socket?.disconnect();
+      void socket?.connect();
+      return;
+    }
+    const opened = this.roomAuthSent && !this.roomLeft;
+    this.leaveRoom();
+    if (!opened) {
+      this.enterRoom();
+      return;
+    }
+    // The gateway has to drop this room before it hears the new token: on a
+    // room it still holds open, a second sign-in is ignored. Keep hearing the
+    // room so its close confirmation arrives, then step back on.
+    socket.configuration.providerMap.set(provider.effectiveName, provider);
+    this.roomReopenTimer = window.setTimeout(() => this.finishRoomReopen(provider), ROOM_REOPEN_FALLBACK_MS);
+  }
+
+  private finishRoomReopen(provider: HocuspocusProvider) {
+    if (this.roomReopenTimer === undefined) return;
+    window.clearTimeout(this.roomReopenTimer);
+    this.roomReopenTimer = undefined;
+    if (this.destroyed || this.provider !== provider) return;
+    this.enterRoom();
+  }
+
+  private releaseSocket() {
+    const socket = this.websocketProvider;
+    this.websocketProvider = null;
+    this.roomLeft = false;
+    this.roomAuthSent = false;
+    this.clearRoomRejoin();
+    if (socket) releaseCollaborationSocket(socket);
   }
 
   async connect() {
@@ -1029,18 +1215,8 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
         displayName: initial.displayName,
       });
       this.playCommittedPerformances();
-      const websocketProvider = new HocuspocusProviderWebsocket({
-        WebSocketPolyfill: framedWebSocket(initial.relay ? RelaySocket : WebSocket),
-        url: initial.url,
-        autoConnect: false,
-        delay: COLLAB_RECONNECT.delay,
-        factor: COLLAB_RECONNECT.factor,
-        minDelay: COLLAB_RECONNECT.minDelay,
-        maxDelay: COLLAB_RECONNECT.maxDelay,
-        jitter: COLLAB_RECONNECT.jitter,
-        maxAttempts: COLLAB_RECONNECT.maxAttempts,
-        initialDelay: COLLAB_RECONNECT.initialDelay,
-      });
+      const websocketProvider = acquireCollaborationSocket(initial.url, initial.relay ? { relay: RelaySocket } : {});
+      this.websocketProvider = websocketProvider;
       const provider = new HocuspocusProvider({
         websocketProvider,
         name: initial.documentName,
@@ -1061,6 +1237,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
               displayName: refreshed.displayName,
               error: undefined,
             });
+            this.roomAuthSent = true;
             return refreshed.token;
           } catch (error) {
             const reason =
@@ -1069,7 +1246,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
                 : "Could not start collaboration.";
             if (roomClosed(reason)) {
               this.intentionallyDisconnected = true;
-              this.websocketProvider?.disconnect();
+              this.leaveRoom();
               this.settleClosed();
               throw error;
             }
@@ -1087,16 +1264,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
         },
         onStatus: ({ status }) => {
           if (status === "connected") {
-            this.connectionRetryAttempt = 0;
-            if (this.connectionRetryTimer !== undefined) {
-              window.clearTimeout(this.connectionRetryTimer);
-              this.connectionRetryTimer = undefined;
-            }
-            if (this.localPresence)
-              this.provider?.setAwarenessField("user", this.localPresence);
-            this.update({
-              state: this.provider?.synced ? "synchronized" : "synchronizing",
-            });
+            this.socketConnected();
           } else if (
             !this.intentionallyDisconnected &&
             this.state !== "permission_lost" &&
@@ -1116,6 +1284,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
             this.update({ state: "synchronizing" });
             return;
           }
+          this.roomRejoinAttempt = 0;
           // Content restored before the provider existed (a clean cache) was
           // never offered to the room. If the room lacks any of it, treat it as
           // a branch that needs admission rather than silently diverging.
@@ -1246,7 +1415,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
                       level: null,
                       error: "COLLABORATION_AUTHORIZATION_UNAVAILABLE",
                     });
-                    this.websocketProvider?.disconnect();
+                    this.leaveRoom();
                     return;
                   }
                   this.update({
@@ -1335,53 +1504,24 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
             // Ignore malformed stateless payloads from the gateway.
           }
         },
-        onDisconnect: ({ event }) => {
-          this.durabilityEpoch += 1;
-          // A gateway restart discards only its in-memory acknowledgement set.
-          // Yjs keeps the local document and re-sends its state-vector delta on
-          // reconnect, where it receives a fresh durable pending/ack lifecycle.
-          this.durablePendingUpdateIds.clear();
-          this.localRecoveryDeliveryPending = false;
-          this.recoveryVectorRequest = null;
-          this.recoveryConfirmation = null;
-          const revoked =
-            event.code === 4403 && collaborationAccessRevoked(event.reason);
-          // 4409 is Spectra's durable-reject close. Keep unsynchronized + error
-          // even when the provider reports zero pending (pre-apply rejection),
-          // and do not wipe a prior spectra.durable_failed message.
-          const durableReject = event.code === 4409;
-          const pending =
-            this.providerUnsynchronizedChanges +
-            (this.localDurabilityPending ? 1 : 0);
-          const unsynchronizedChanges =
-            durableReject && pending === 0 ? 1 : pending;
-          this.update({
-            state: revoked
-              ? "permission_lost"
-              : durableReject
-                ? "unsynchronized"
-                : event.code === 4403
-                  ? "reconnecting"
-                  : pending > 0
-                    ? "unsynchronized"
-                    : "reconnecting",
-            unsynchronizedChanges,
-            error: revoked
-              ? event.reason || "Access was removed."
-              : durableReject
-                ? this.error ||
-                  "This edit could not be accepted. Spectra is reloading the latest permitted version while keeping the local draft available for review."
-                : undefined,
-          });
-          if (this.provider === provider && this.localDurabilityPending) this.rebuildProviderReplica();
+        onDisconnect: ({ event }) => this.roomDisconnected(provider, event),
+        onClose: ({ event }) => {
+          // The gateway confirmed this room closed for a fresh sign-in.
+          if (this.roomReopenTimer !== undefined && event.reason === PROVIDER_CLOSE_REASON) {
+            this.finishRoomReopen(provider);
+            return;
+          }
+          // The gateway closed this room only; the shared socket stays open.
+          const room = readRoomClose(event.reason);
+          if (room) this.roomClosedByGateway(provider, room);
         },
       });
-      this.websocketProvider = websocketProvider;
       this.provider = provider;
       // An externally supplied websocket is not managed by HocuspocusProvider.
       // Attach first so the provider can authenticate and start Yjs sync as
       // soon as the socket opens; then explicitly own connect/disconnect/destroy.
       provider.attach();
+      if (websocketProvider.status === WebSocketStatus.Connected) this.socketConnected();
       this.localPresence = {
         clientId: this.clientId,
         accountId: initial.accountId,
@@ -1391,12 +1531,15 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
       this.localPresenceSignature = JSON.stringify(this.localPresence);
       provider.setAwarenessField("user", this.localPresence);
       this.startAuthorizationWatch();
-      await websocketProvider.connect();
+      // A shared socket another room already opened (or is opening) carries
+      // this room as soon as it is attached.
+      if (websocketProvider.status === WebSocketStatus.Disconnected && !websocketProvider.shouldConnect)
+        await websocketProvider.connect();
     } catch (error) {
+      this.forgetUnopenedRoom();
       this.provider?.destroy();
       this.provider = null;
-      this.websocketProvider?.destroy();
-      this.websocketProvider = null;
+      this.releaseSocket();
       if (roomClosed(error instanceof Error ? error.message : "")) {
         this.settleClosed();
         return;
@@ -1448,7 +1591,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
       window.clearInterval(this.authorizationTimer);
       this.authorizationTimer = undefined;
     }
-    this.websocketProvider?.disconnect();
+    this.leaveRoom();
     this.update({
       state: this.unsynchronizedChanges > 0 ? "unsynchronized" : "closed",
     });
@@ -1462,6 +1605,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
       try { this.sendDeviceProjection(); } catch { /* Bridge saved the words already. */ }
       if (this.deviceProjectionTimer !== undefined) clearTimeout(this.deviceProjectionTimer);
     }
+    this.forgetUnopenedRoom();
     this.destroyed = true;
     this.durabilityEpoch += 1;
     this.intentionallyDisconnected = true;
@@ -1478,8 +1622,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     this.providerDocument.destroy();
     for (const pending of this.recoveryCurrentRequests.values()) { clearTimeout(pending.timer); pending.reject(new Error("COLLABORATION_CLOSED")); }
     this.recoveryCurrentRequests.clear();
-    this.websocketProvider?.destroy();
-    this.websocketProvider = null;
+    this.releaseSocket();
     this.stopCommittedPerformances();
     this.performanceStage.destroy();
     this.document.off("update", this.onLocalDocumentUpdate);
@@ -1501,7 +1644,11 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     }
     this.intentionallyDisconnected = false;
     this.update({ state: "reconnecting", error: undefined });
-    await this.websocketProvider?.connect();
+    const socket = this.websocketProvider;
+    if (socket && !sharedCollaborationSocket(socket)) {
+      this.roomLeft = false;
+      await socket.connect();
+    } else this.enterRoom();
     // A socket connect is a no-op while already open. A sync-step round trip
     // still asks the gateway for the actual state-vector delta so retry is a
     // real reconciliation rather than a cosmetic status transition.

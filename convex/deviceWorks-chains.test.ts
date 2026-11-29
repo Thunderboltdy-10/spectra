@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it, vi } from "vitest";
+import { withLiveVector } from "./artifactLiveState";
 import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
@@ -149,7 +150,7 @@ describe("artifact kept on computers", () => {
     const content = { blocks: [{ id: "b1", type: "paragraph", text: "One paragraph." }] };
     expect(await me.mutation(api.deviceWorks.movedToCloud, { artifactId: brought, title: "Brought", tags: [], content, textIndex: "One paragraph." }))
       .toEqual({ moved: true });
-    const [work, retired] = await t.run(async (ctx) => [await ctx.db.get(brought), await ctx.db.get(earlier)] as const);
+    const [work, retired] = await t.run(async (ctx) => [await withLiveVector(ctx, await ctx.db.get(brought)), await ctx.db.get(earlier)] as const);
     expect(work?.storageEpoch).toBe(1);
     expect(work?.liveStateVectorHash).toBeUndefined();
     expect(retired?.status).toBe("closed");

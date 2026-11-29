@@ -29,10 +29,12 @@ COPY scripts/collaboration-gateway.mjs \
      scripts/collaboration-health.mjs \
      scripts/collaboration-reconnect.mjs \
      scripts/collaboration-room-state.mjs \
+     scripts/collaboration-meter.mjs \
      ./scripts/
 COPY shared/collaboration-framing.mjs \
      shared/collaboration-durable-frontier.mjs \
      shared/collaboration-recovery.mjs \
+     shared/collaboration-room-close.mjs \
      shared/edit-clashes.mjs \
      shared/sheet-regions.mjs \
      shared/document-projection.mjs \

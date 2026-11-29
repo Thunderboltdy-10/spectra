@@ -1905,6 +1905,23 @@ async function purgeOwnedWorkRecord(
 }
 
 /**
+ * Whether the nightly purge must leave a Trash root alone: anything a person's
+ * own purge would refuse, or a node in a workspace nobody may write to now.
+ * Reads only, so a refusal writes nothing.
+ */
+export async function trashPurgeBlocked(ctx: OrgWriteCtx, root: OrgNode) {
+  if (await refuseTrashedPurge(ctx, [root])) return true;
+  for (const node of await subtreeNodes(ctx, root, { includeTrashed: true })) {
+    try {
+      await assertNodeWorkspaceWritable(ctx, node);
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Permanently remove a mixed Trash selection. Callers must refuse first.
  * Convex mutations are one transaction, so a throw after this starts rolls
  * the whole batch back.

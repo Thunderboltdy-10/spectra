@@ -9,6 +9,7 @@ import { normalizeMediaType, normalizeSha256 } from "../shared/intake-integrity"
 import { MAX_ATTACHMENT_BYTES, MAX_RUN_ATTACHMENTS } from "../shared/intake-limits";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthenticatedActor } from "./identityShared";
+import { assertAiAllowance, recordRunCost } from "./aiCost";
 import { applicationApprovalScope } from "./spectraApplicationWriteScope";
 import { currentArtifactApprovalScope } from "./spectraArtifactWriteScope";
 import { mergeUiObserverInterest, uiObservationSnapshot } from "./spectraUiObservation";
@@ -124,10 +125,21 @@ async function recordRunModelMeters(
     dimensions: { surface: run.sourceSurface, status: run.status },
     occurredAt,
   });
+  // Tokens by kind, priced, into the person's month (06, "AI").
+  const cost = await recordRunCost(ctx, {
+    accountId: run.ownerAccountId,
+    schoolId: run.schoolId,
+    usage,
+    before: "cost" in metered ? metered.cost : undefined,
+    newRun: !current,
+    now: occurredAt,
+    run: { runId: run._id, executionId: run.executionId, workerId },
+  });
   const updated = {
     workerId,
     inputTokens: Math.max(inputTokens, metered.inputTokens),
     outputTokens: Math.max(outputTokens, metered.outputTokens),
+    ...(cost ? { cost } : {}),
   };
   const nextWorkers = index >= 0
     ? workers.map((entry, position) => (position === index ? updated : entry))
@@ -767,6 +779,7 @@ export const beginRun = mutation({
     }
     await assertRunAdmission(ctx, actor._id, Date.now());
     await assertSchoolModelTokenCeiling(ctx, actor.schoolId, Date.now());
+    await assertAiAllowance(ctx, actor._id, Date.now());
 
     let thread = args.threadId ? await ctx.db.get(args.threadId) : null;
     if (
@@ -3303,6 +3316,7 @@ export const resetForRetry = mutation({
     // A retry is new model work: the same admission as a new request.
     await assertRunAdmission(ctx, run.ownerAccountId, now);
     if (run.schoolId) await assertSchoolModelTokenCeiling(ctx, run.schoolId, now);
+    await assertAiAllowance(ctx, run.ownerAccountId, now);
     await Promise.all(
       priorOperations
         .filter((operation) => operation.status === "proposed")

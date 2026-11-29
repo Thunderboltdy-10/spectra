@@ -37,6 +37,7 @@ import {
   restoreTrashedNode,
   subtreeNodes,
   trashNode,
+  trashPurgeBlocked,
   trashSubtreePage as trashSubtreePageRows,
   workspaceContextNodes,
   ARTIFACT_SUMMARY_READ_MODEL_VERSION,
@@ -1058,21 +1059,57 @@ export const purge = mutation({
     for (const nodeId of args.nodeIds) {
       roots.push(await requireOwnNode(ctx, nodeId, actor.accountId));
     }
-    const refusal = await refuseTrashedPurge(ctx, roots);
-    if (refusal) throw new Error(refusal);
-    const workIds = new Set<string>();
-    for (const root of roots) {
-      const subtree = await subtreeNodes(ctx, root, { includeTrashed: true });
-      for (const node of subtree)
-        if (node.kind === "work" && node.sourceId) workIds.add(node.sourceId);
-    }
-    for (const sourceId of workIds) {
-      const artifactId = ctx.db.normalizeId("spectraArtifacts", sourceId);
-      if (artifactId) await drainArtifactCollaboration(ctx, artifactId);
-    }
-    return await purgeTrashedNodes(ctx, roots);
+    return await purgeTrashRoots(ctx, roots);
   },
 });
+
+async function purgeTrashRoots(ctx: MutationCtx, roots: OrgNode[]) {
+  const refusal = await refuseTrashedPurge(ctx, roots);
+  if (refusal) throw new Error(refusal);
+  const workIds = new Set<string>();
+  for (const root of roots) {
+    const subtree = await subtreeNodes(ctx, root, { includeTrashed: true });
+    for (const node of subtree)
+      if (node.kind === "work" && node.sourceId) workIds.add(node.sourceId);
+  }
+  for (const sourceId of workIds) {
+    const artifactId = ctx.db.normalizeId("spectraArtifacts", sourceId);
+    if (artifactId) await drainArtifactCollaboration(ctx, artifactId);
+  }
+  return await purgeTrashedNodes(ctx, roots);
+}
+
+/**
+ * Trash empties itself after 30 days (the nightly sweeper, retention.ts): the
+ * oldest roots first, a few per pass because each takes its whole subtree.
+ * A root a person's own purge would refuse stays where it is.
+ */
+export async function purgeExpiredTrash(
+  ctx: MutationCtx,
+  before: number,
+  limit: number,
+) {
+  const due = await ctx.db
+    .query("orgNodes")
+    .withIndex("by_trash_root_deleted", (q) =>
+      q.eq("isTrashRoot", true).lt("deletedAt", before),
+    )
+    .take(limit * 4);
+  let roots = 0;
+  let nodes = 0;
+  let refused = 0;
+  for (const root of due) {
+    if (roots >= limit) break;
+    if (await trashPurgeBlocked(ctx, root)) {
+      refused += 1;
+      continue;
+    }
+    nodes += (await subtreeNodes(ctx, root, { includeTrashed: true })).length;
+    await purgeTrashRoots(ctx, [root]);
+    roots += 1;
+  }
+  return { roots, nodes, refused, more: due.length > roots + refused };
+}
 
 export const setPinned = mutation({
   args: {

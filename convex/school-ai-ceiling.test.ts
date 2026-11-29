@@ -217,10 +217,13 @@ it("an operator backfill rebuilds totals that predate the rollup, exactly and wi
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-09-28T10:00:00Z"));
   const { t, ids, useTokens } = await fixture();
-  // Usage metered before the rollup shipped: meters exist, totals do not.
+  // Usage metered before the rollup shipped: ledger events exist, totals do not.
   await t.run(async (ctx) => {
     const meter = (schoolId: Id<"schools">, accountId: Id<"accounts">, category: "model_input_tokens" | "model_output_tokens" | "storage_bytes", day: string, quantity: number, dimensionsKey = "") =>
-      ctx.db.insert("usageMeters", { schoolId, accountId, category, day, dimensionsKey, quantity, updatedAt: Date.now() });
+      ctx.db.insert("meterEvents", {
+        schoolId, accountId, category, quantity, sourceType: "test", idempotencyKey: `${day}:${category}:${dimensionsKey}:${quantity}`,
+        occurredAt: Date.parse(`${day}T09:00:00Z`), createdAt: Date.now(),
+      });
     await meter(ids.capped, ids.student, "model_input_tokens", "2026-08-30", 700);
     await meter(ids.capped, ids.student, "model_output_tokens", "2026-08-30", 300);
     await meter(ids.capped, ids.student, "model_input_tokens", "2026-09-27", 40, "model=a");

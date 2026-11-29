@@ -411,14 +411,15 @@ export function SchoolDetailDialog({
       ) : (
         <div className="space-y-6">
           <TallySheet>
-            <MetricCard label="People" value={formatCompact(total)} detail={`${formatCompact(detail.people.student)} students, ${formatCompact(detail.people.teacher)} teachers`} />
-            <MetricCard label="Active this month" value={formatCompact(detail.people.activeThisMonth)} detail={total ? `${Math.round((detail.people.activeThisMonth / total) * 100)}% of the school` : undefined} />
+            <MetricCard metric="school_detail.people" label="People" value={formatCompact(total)} detail={`${formatCompact(detail.people.student)} students, ${formatCompact(detail.people.teacher)} teachers`} />
+            <MetricCard metric="school_detail.active_month" label="Active this month" value={formatCompact(detail.people.activeThisMonth)} detail={total ? `${Math.round((detail.people.activeThisMonth / total) * 100)}% of the school` : undefined} />
             <MetricCard
+              metric="school_detail.waiting_to_join"
               label="Waiting to join"
               value={formatCompact(detail.invitations.pending)}
               detail={detail.invitations.expired ? `${formatCompact(detail.invitations.expired)} links ran out` : undefined}
             />
-            <MetricCard label="School messages" value={formatCompact(detail.messagesThisMonth)} detail="sent this month" />
+            <MetricCard metric="school_detail.messages_month" label="School messages" value={formatCompact(detail.messagesThisMonth)} detail="sent this month" />
           </TallySheet>
 
           <section>

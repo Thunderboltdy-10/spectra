@@ -1,8 +1,8 @@
 import { v } from "convex/values";
 import { bridgeHold } from "./bridgeGate";
+import { activeDevice } from "./bridgeAuth";
 import { mutation } from "./functions";
-import { getAuthenticatedActor } from "./identityShared";
-import { getActorForAccountId } from "./identityShared";
+import { getActorForAccountId, getAuthenticatedActor } from "./identityShared";
 import { computeEffectivePolicy } from "./syncPolicy";
 import {
   decideStructureOperation,
@@ -17,15 +17,9 @@ import { artifactLifecycle, evaluateArtifactWriteAuthority } from "./authoritySh
 import { syncRetryAt } from "../shared/sync-retry-policy";
 import { patchReplica } from "./replicaProjectionBase";
 
-async function digest(value: string) {
-  const bytes = new TextEncoder().encode(value);
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))).map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 async function requireDevice(ctx: Parameters<typeof getActorForAccountId>[0], credential: string) {
-  const credentialHash = await digest(z.string().min(32).max(256).parse(credential));
-  const device = await ctx.db.query("bridgeDevices").withIndex("by_credential_hash", (q) => q.eq("credentialHash", credentialHash)).unique();
-  if (!device || device.state !== "active") throw new Error("BRIDGE_CREDENTIAL_INVALID");
+  const device = await activeDevice(ctx, credential);
+  if (!device) throw new Error("BRIDGE_CREDENTIAL_INVALID");
   const actor = await getActorForAccountId(ctx, device.accountId);
   if (!actor) throw new Error("BRIDGE_ACCOUNT_UNAVAILABLE");
   return { device, actor };

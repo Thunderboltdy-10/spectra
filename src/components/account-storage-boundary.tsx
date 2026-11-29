@@ -8,8 +8,7 @@ import {
 } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { useConvexAuth } from "convex/react";
-import { useQuery } from "@/features/spectra/data/use-kept-query";
-import { api } from "../../convex/_generated/api";
+import { useAccountSession } from "@/features/spectra/data/shared-queries";
 import { bindAccountStorageScope, retireAccountStorageRequests } from "@/lib/account-storage";
 
 const AccountStorageReady = createContext(true);
@@ -21,7 +20,7 @@ export function useAccountStorageReady() {
 export function AccountStorageBoundary({ children }: { children: ReactNode }) {
   const { isLoaded, userId } = useAuth();
   const { isAuthenticated } = useConvexAuth();
-  const session = useQuery(api.identity.session, isAuthenticated ? {} : "skip");
+  const session = useAccountSession();
   const account = session === undefined ? undefined : (session?.account ?? null);
   const owner = isLoaded
     ? JSON.stringify([process.env.NEXT_PUBLIC_CONVEX_URL, userId ?? null])

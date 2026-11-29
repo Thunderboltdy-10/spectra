@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { vUiObservation, vUiObserverInterests } from "./spectraUiObservationSchema";
 import { providerProjectionIntent, providerProjectionReceipt } from "./managebacProjectionContract";
 import { EMBEDDING_DIMENSIONS } from "./embeddingDimensions";
+import { vMeteredCost, vTokenKinds } from "./aiCostSchema";
 import { briefSettledValidator, briefSuggestionValidator } from "./dailyBriefSchema";
 import { vSemanticKind as semanticIndexedKind } from "./semanticKeys";
 import { vSchoolSyncKind, vSchoolSyncMode, vSchoolSyncState, vSchoolSyncTrigger } from "./schoolSyncSchema";
@@ -861,8 +862,10 @@ export default defineSchema({
   })
     .index("by_idempotency", ["idempotencyKey"])
     .index("by_school_created", ["schoolId", "createdAt"])
-    .index("by_account_created", ["accountId", "createdAt"]),
+    .index("by_account_created", ["accountId", "createdAt"])
+    .index("by_school_category_occurred", ["schoolId", "category", "occurredAt"]),
 
+  /** Legacy: no longer written (meters are log lines, 06); kept until retention removes it. */
   usageMeters: defineTable({
     schoolId: v.optional(v.id("schools")),
     accountId: v.optional(v.id("accounts")),
@@ -905,7 +908,68 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_school_period", ["schoolId", "category", "periodKey"]),
 
+  /**
+   * Model prices, one row per model and day, from Artificial Analysis with
+   * OpenRouter's list as the fallback (06, "AI"). Dollars per million tokens.
+   */
+  modelPrices: defineTable({
+    key: v.string(),
+    model: v.string(),
+    day: v.string(),
+    source: v.union(v.literal("artificial_analysis"), v.literal("openrouter")),
+    input: v.number(),
+    cachedInput: v.optional(v.number()),
+    output: v.number(),
+    reasoning: v.optional(v.number()),
+    fetchedAt: v.number(),
+    /** Kept 13 months. */
+    expiresAt: v.number(),
+  })
+    .index("by_key_day", ["key", "day"])
+    .index("by_day", ["day"])
+    .index("by_expires", ["expiresAt"]),
+
+  /**
+   * One row per person per month: what their AI cost Spectra, priced at each
+   * day's cached prices, and their own subscriptions' use apart (06, "AI").
+   * The allowance check reads only this row.
+   */
+  aiUsageMonth: defineTable({
+    accountId: v.id("accounts"),
+    schoolId: v.optional(v.id("schools")),
+    month: v.string(),
+    costMicros: v.number(),
+    /** OpenRouter's own figure for the same calls: a check. */
+    reportedCostMicros: v.number(),
+    tokens: vTokenKinds,
+    /** What the person's own subscriptions would have cost; never counted toward Spectra's costs. */
+    ownCostMicros: v.number(),
+    ownTokens: vTokenKinds,
+    runs: v.number(),
+    /** The one 80% warning was given. */
+    warnedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_account_month", ["accountId", "month"])
+    .index("by_month", ["month"])
+    .index("by_school_month", ["schoolId", "month"]),
+
   /** Whether a person is using Spectra: eight weeks of days, one number each (shared/activity.ts). */
+  // What the nightly sweeper removed or compacted, per night and task (sweeper.ts).
+  sweeperNights: defineTable({
+    night: v.string(),
+    task: v.string(),
+    passes: v.number(),
+    removed: v.record(v.string(), v.number()),
+    compacted: v.record(v.string(), v.number()),
+    /** The task used its budget: it continues the next night. */
+    more: v.boolean(),
+    startedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+  })
+    .index("by_night_task", ["night", "task"])
+    .index("by_started", ["startedAt"]),
+
   accountActivity: defineTable({
     accountId: v.id("accounts"),
     schoolId: v.optional(v.id("schools")),
@@ -1742,7 +1806,8 @@ export default defineSchema({
 
   calendarItems: defineTable({
     ownerAccountId: v.id("accounts"),
-    schoolId: v.id("schools"),
+    /** Optional: a person without a school, or whose membership ended, keeps a calendar (docs/workspace/04). */
+    schoolId: v.optional(v.id("schools")),
     workspaceId: v.optional(v.id("spectraWorkspaces")),
     kind: v.union(
       v.literal("official_event"),
@@ -1841,7 +1906,7 @@ export default defineSchema({
     readModelVersion: v.number(),
     itemId: v.id("calendarItems"),
     ownerAccountId: v.id("accounts"),
-    schoolId: v.id("schools"),
+    schoolId: v.optional(v.id("schools")),
     workspaceId: v.optional(v.id("spectraWorkspaces")),
     kind: v.union(
       v.literal("official_event"),
@@ -2350,6 +2415,7 @@ export default defineSchema({
     ),
     /** Linked to a Notion page or a Google file: its edits flag those links (cloudBindings). */
     cloudBound: v.optional(v.boolean()),
+    /** Legacy: the live frontier moved to `artifactLiveState`; read through `liveVectorOf`, written never. */
     liveStateVectorHash: v.optional(v.string()),
     lastSynchronizedAt: v.optional(v.number()),
     textIndex: v.optional(v.string()),
@@ -3204,6 +3270,8 @@ export default defineSchema({
     /** The remote changed / Spectra changed. */
     pull: v.boolean(),
     push: v.boolean(),
+    /** The pull is only an open's version check: the content is read only when the remote's version moved. */
+    check: v.optional(v.boolean()),
     state: v.union(v.literal("waiting"), v.literal("sending"), v.literal("parked"), v.literal("settled")),
     generation: v.number(),
     sentGeneration: v.optional(v.number()),
@@ -3808,6 +3876,8 @@ export default defineSchema({
     summary: v.optional(v.string()),
     name: v.optional(v.string()),
     provenance: v.optional(v.any()),
+    /** Which thinning step last kept this version: 1 hourly, 2 daily, 3 weekly (sweeper.ts). */
+    thinLevel: v.optional(v.number()),
     createdAt: v.number(),
   })
     .index("by_artifact_created", ["artifactId", "createdAt"])
@@ -3815,7 +3885,8 @@ export default defineSchema({
     .index("by_parent", ["parentVersionId"])
     .index("by_integrity_hash", ["integrityHash"])
     .index("by_snapshot_ref", ["snapshotRef"])
-    .index("by_before_snapshot_ref", ["beforeSnapshotRef"]),
+    .index("by_before_snapshot_ref", ["beforeSnapshotRef"])
+    .index("by_thin_created", ["thinLevel", "createdAt"]),
 
   agentReleases: defineTable({
     agentId: v.id("spectraArtifacts"),
@@ -4145,6 +4216,20 @@ export default defineSchema({
   })
     .index("by_payload", ["payloadRef"])
     .index("by_owner", ["ownerId"]),
+
+  /**
+   * The hot fields of an artifact that change with every saved edit, kept off the artifact row so an
+   * append never patches it (06). One row per artifact, made on its first live save; until then the
+   * artifact's legacy `liveStateVectorHash` stands. Deleted with the artifact.
+   */
+  artifactLiveState: defineTable({
+    artifactId: v.id("spectraArtifacts"),
+    /** The collaboration frontier: every CAS against the live document compares this. */
+    stateVectorHash: v.optional(v.string()),
+    /** The last saved edit by a person, exact; the artifact's `updatedAt` follows at most every 30 s. */
+    editedAt: v.optional(v.number()),
+    synchronizedAt: v.number(),
+  }).index("by_artifact", ["artifactId"]),
 
   collaborationRooms: defineTable({
     artifactId: v.id("spectraArtifacts"),
@@ -4982,6 +5067,7 @@ export default defineSchema({
     ])
     .index("by_kind_source", ["kind", "sourceId"])
     .index("by_kind_source_live", ["kind", "sourceId", "deletedAt"])
+    .index("by_trash_root_deleted", ["isTrashRoot", "deletedAt"])
     .index("by_account_workspace", ["accountId", "workspaceContextId"])
     .index("by_workspace_context", ["workspaceContextId"])
     .index("by_workspace_context_live_kind_activity", [
@@ -5242,6 +5328,8 @@ export default defineSchema({
               workerId: v.string(),
               inputTokens: v.number(),
               outputTokens: v.number(),
+              /** Tokens by kind and dollars already counted for this worker (aiCost.ts). */
+              cost: v.optional(vMeteredCost),
             }),
           ),
         ),
@@ -5350,6 +5438,8 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
     completedAt: v.optional(v.number()),
+    /** When the nightly sweeper cut the run's trace down to what stays (retention.ts). */
+    compactedAt: v.optional(v.number()),
   })
     .index("by_account_status", ["ownerAccountId", "status"])
     .index("by_account_created", ["ownerAccountId", "createdAt"])
@@ -5357,7 +5447,8 @@ export default defineSchema({
     .index("by_workspace", ["workspaceId"])
     .index("by_thread", ["threadId"])
     .index("by_artifact", ["artifactId"])
-    .index("by_status_lease", ["status", "leaseExpiresAt"]),
+    .index("by_status_lease", ["status", "leaseExpiresAt"])
+    .index("by_compaction", ["compactedAt", "completedAt"]),
 
   /** How many runs each account started this hour and last: the hourly ceiling reads one row, not the runs. */
   spectraRunAdmissions: defineTable({

@@ -47,6 +47,7 @@
     "node_modules",
     "ai-education-workspace-landing-page",
     "film",
+    "workers",
     ".spectra-local",
     ".backups",
     ".shots",

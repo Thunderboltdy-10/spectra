@@ -16,7 +16,6 @@ import {
   PrivacyNotice,
   TallySheet,
 } from "@/features/spectra/administration/shared";
-import { metricDefinition } from "@/features/spectra/administration/metric-registry";
 import { workTypeMeta } from "@/features/spectra/components/artifact-card";
 import type { CapabilityState } from "@/features/spectra/core/capability-truth";
 
@@ -213,42 +212,42 @@ function AnalyticsBody({ payload, days }: { payload: AnalyticsPayload; days: Win
           value={formatCompact(metrics.workCreated.value)}
           detail="New in this range"
           state={metrics.workCreated.state}
-          source={metricDefinition("account.work_created").source}
+          metric="account.work_created"
         />
         <MetricCard
           label="Workspaces in use"
           value={formatCompact(metrics.activeWorkspaces.value)}
           detail="Something changed in them"
           state={metrics.activeWorkspaces.state}
-          source={metricDefinition("account.active_workspaces").source}
+          metric="account.active_workspaces"
         />
         <MetricCard
           label="Asked Spectra"
           value={formatCompact(metrics.aiRuns.value)}
           detail="Every request, however it ended"
           state={metrics.aiRuns.state}
-          source={metricDefinition("account.ai_runs").source}
+          metric="account.ai_runs"
         />
         <MetricCard
           label="Finished"
           value={metrics.completionRate.value === null ? formatCompact(null) : `${metrics.completionRate.value}%`}
           detail="Of the requests that ended"
           state={metrics.completionRate.state}
-          source={metricDefinition("account.ai_completion_rate").source}
+          metric="account.ai_completion_rate"
         />
         <MetricCard
           label="AI use"
           value={formatCompact(metrics.modelTokens.value)}
           detail="Tokens read and written"
           state={metrics.modelTokens.state}
-          source={metricDefinition("account.model_tokens").source}
+          metric="account.model_tokens"
         />
         <MetricCard
           label="Live editing"
           value={formatBytes(metrics.collaborationBytes.value)}
           detail="Changes sent while editing"
           state={metrics.collaborationBytes.state}
-          source={metricDefinition("account.collaboration_bytes").source}
+          metric="account.collaboration_bytes"
         />
       </TallySheet>
 

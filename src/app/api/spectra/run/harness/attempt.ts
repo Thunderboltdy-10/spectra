@@ -12,6 +12,7 @@ import {
   type UnreachableRuntime,
 } from "@/features/spectra/ai/harness/subscription-runtime";
 import { answeredLabel, type LoopState } from "@/features/spectra/ai/harness/loop";
+import { RunStalledError } from "@/features/spectra/ai/harness/types";
 import { alwaysAllowLabel, withThreadAllows } from "@/features/spectra/ai/harness/permissions";
 import { citedSources, withoutCitations } from "@/features/spectra/ai/harness/sources";
 import type { ArtifactTouch, HarnessMessage, InputAnswer, PendingInput, Steer } from "@/features/spectra/ai/harness/types";
@@ -30,6 +31,8 @@ import {
   attachmentParts,
   buildEnvironment,
   readRunPreferences,
+  preferencesForOrigin,
+  type RunOrigin,
   readThreadHistory,
   validTimeZone,
   type RunPreferences,
@@ -154,6 +157,8 @@ export type AttemptParams = RunPointers & {
   mode: AttemptMode;
   /** Scheduled workers may hand off long runs; inline streams finish in place. */
   scheduled?: boolean;
+  /** Who began the run. A schedule's run has no one at a computer, so it starts on Spectra's model (07). */
+  origin?: RunOrigin;
   /** One live request; automatic handoffs stay on the same relay. */
   relayId?: string;
   /** Runtimes the person's computer said it can't reach as they sent; only the first attempt uses it. */
@@ -183,6 +188,7 @@ export function resumePayload(params: AttemptParams) {
     timeZone: params.timeZone,
     agentId: params.agentId,
     relayId: params.relayId,
+    origin: params.origin,
   };
 }
 
@@ -375,7 +381,7 @@ async function readBeforeFirstTurn(params: AttemptParams) {
   const [loaded, agents, preferences, environment, history, threadSummary] = await Promise.all([
     saved,
     readAgents(params, thread, saved),
-    readRunPreferences(actorClerkId),
+    readRunPreferences(actorClerkId).then((preferences) => preferencesForOrigin(preferences, params.origin)),
     buildEnvironment({
       actorClerkId,
       currentView: params.currentView,
@@ -854,11 +860,14 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     }
 
     if (result.status === "failed") {
-      runLog().error("spectra.harness.provider_unreachable", result.error);
+      const stalled = result.error instanceof RunStalledError;
+      runLog().error(stalled ? "spectra.harness.stalled" : "spectra.harness.provider_unreachable", result.error);
       // An order the person emptied ends in their own words; anything else is Spectra's model failing.
-      const message = result.error instanceof RuntimeOrderExhaustedError
-        ? result.error.message
-        : "Spectra could not reach the AI model just now. Your artifact so far is kept; try again in a moment.";
+      const message = stalled
+        ? "Spectra stopped because it wasn't making progress. Your artifact so far is kept."
+        : result.error instanceof RuntimeOrderExhaustedError
+          ? result.error.message
+          : "Spectra could not reach the AI model just now. Your artifact so far is kept; try again in a moment.";
       await flushEvents();
       await settleArtifacts("clear");
       await mutate("spectraRuns:updateStatus", {
@@ -868,10 +877,10 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         status: "failed",
         error: message,
         finalSummary: message,
-        resultTitle: "Could not reach the AI",
+        resultTitle: stalled ? "Stopped: no progress" : "Could not reach the AI",
         resultSummary: message,
         resultVariant: "status",
-        resultActions: [{ key: "retry", label: "Try again", targetType: "run", targetId: runId }],
+        resultActions: [{ key: "retry", label: stalled ? "Retry" : "Try again", targetType: "run", targetId: runId }],
         recoveryState: "interrupted",
         retryable: true,
         preservedPartial: Boolean(reply || touches.length),

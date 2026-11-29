@@ -52,7 +52,7 @@ export default function PrivacyNoticePage() {
       <LegalSection title="Notion">
         <p>
           When you connect a Notion workspace, Spectra can reach only the pages you share with it on Notion&apos;s consent
-          screen. A page you bring in or send out is stored in Spectra as one of your works and kept in step with Notion
+          screen. A page you bring in or send out is stored in Spectra as one of your artifacts and kept synced with Notion
           while it stays linked. The Notion token is stored encrypted and used only to sync those pages. The same AI and
           sharing limits as Google apply.
         </p>

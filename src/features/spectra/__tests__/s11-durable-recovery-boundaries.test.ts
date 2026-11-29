@@ -10,15 +10,23 @@ const wire = vi.hoisted(() => ({
 }));
 
 vi.mock("@hocuspocus/provider", () => ({
+  WebSocketStatus: { Connecting: "connecting", Connected: "connected", Disconnected: "disconnected" },
   HocuspocusProviderWebsocket: class {
-    connect = vi.fn(async () => undefined);
+    status = "disconnected";
+    shouldConnect = false;
+    configuration = { providerMap: new Map() };
+    connect = vi.fn(async () => { this.shouldConnect = true; });
     destroy = vi.fn();
     disconnect = vi.fn();
   },
   HocuspocusProvider: class {
     synced = false;
     hasUnsyncedChanges = false;
+    effectiveName = "fixture:root";
     attach = vi.fn();
+    detach = vi.fn();
+    onClose = vi.fn();
+    onOpen = vi.fn(async () => undefined);
     destroy = vi.fn();
     forceSync = vi.fn();
     documentUpdateHandler = vi.fn();
@@ -33,6 +41,7 @@ vi.mock("@hocuspocus/provider", () => ({
 }));
 
 import { HocuspocusArtifactTransport } from "../collaboration/hocuspocus-transport";
+import { closeIdleCollaborationSockets } from "../collaboration/shared-socket";
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -42,7 +51,7 @@ beforeEach(() => {
     accountId: "fixture-account", displayName: "Fixture",
   }), { status: 200, headers: { "content-type": "application/json" } })));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { closeIdleCollaborationSockets(); vi.unstubAllGlobals(); });
 
 describe("S11 independent durable recovery boundaries", () => {
   it("can resend a tiny offline edit in a room above the gateway message limit", async () => {

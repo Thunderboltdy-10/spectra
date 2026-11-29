@@ -1,4 +1,5 @@
 import { v, type Infer } from "convex/values";
+import { withLiveVector } from "./artifactLiveState";
 import { insertWriteRequest } from "./bridgeWriteBase";
 import { z } from "zod";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -15,6 +16,7 @@ import { BRIDGE_WRITE_EXPIRES_MS, deriveSyncIdempotencyKey, localMaterialization
 import { patchReplica } from "./replicaProjectionBase";
 import { storedFidelityMap } from "../shared/fidelity-map-storage";
 import { nativeFormatFor } from "../shared/native-formats";
+import { HELD_WRITE_MS, policyAllowsTrigger } from "../shared/sync-policy";
 
 const RETRYABLE_MATERIALIZATION_FAILURES = new Set([
   "write-expired",
@@ -85,7 +87,7 @@ export async function queueMaterializationInTransaction(
   await requireArtifactCapabilityByAuthority(ctx, actor, args.workId, "modify");
   await validateContentAdoption(ctx, args.workId, actor.accountId, args.baseContent);
   await validateContentAdoption(ctx, args.workId, actor.accountId, args.projectionContent);
-  const work = await ctx.db.get(args.workId);
+  const work = await withLiveVector(ctx, await ctx.db.get(args.workId));
   if (!work) throw new Error("WORK_NOT_FOUND");
   const payloadId = ctx.db.normalizeId("payloadObjects", input.payloadRef);
   const payload = payloadId ? await ctx.db.get(payloadId) : null;
@@ -326,6 +328,7 @@ export async function queueMaterializationInTransaction(
     });
     return { requestId: "protected-original" as const, state: "protected-pending" as const };
   }
+  const held = !policyAllowsTrigger(policy.timing, "save");
   const requestId = await insertWriteRequest(ctx.db, {
     accountId: actor.accountId,
     workId: args.workId,
@@ -349,9 +352,12 @@ export async function queueMaterializationInTransaction(
     nativeReceipt,
     ...(nativeFormatFor(local.nativeFormat)?.writeMode === "changeset" ? { writeMode: "changeset" as const } : {}),
     state: "pending",
-    retryAt: now,
+    // "Only when I press Sync now": the write waits on the computer's queue
+    // until Sync now releases it (bridge.syncNow); nothing is dropped.
+    ...(held
+      ? { retryAt: now + HELD_WRITE_MS, expiresAt: now + HELD_WRITE_MS + BRIDGE_WRITE_EXPIRES_MS }
+      : { retryAt: now, expiresAt: now + BRIDGE_WRITE_EXPIRES_MS }),
     attemptCount: 0,
-    expiresAt: now + BRIDGE_WRITE_EXPIRES_MS,
     createdAt: now,
     updatedAt: now,
   });

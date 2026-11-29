@@ -18,11 +18,13 @@ globalThis.ResizeObserver ??= class {
  * The preference store reads auth state through Convex's provider context.
  * This contract test mounts the settings surface bare (no providers), which
  * is the signed-out, local-preferences shape — so the auth hook is answered
- * directly instead of requiring a full provider tree.
+ * and its (skipped) queries directly instead of requiring a full provider tree.
  */
 vi.mock("convex/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("convex/react")>()),
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: false }),
+  // Signed out, every query is skipped: nothing to read.
+  useQuery: () => undefined,
 }));
 
 afterEach(() => {
@@ -57,7 +59,8 @@ describe("Settings application accessibility contract", () => {
     expect(
       screen.getByRole("heading", { name: "Appearance", level: 2 }),
     ).toBeTruthy();
-    expect(screen.getByRole("switch", { name: "Reduced motion" })).toBeTruthy();
+    // Motion is Full, Reduced or None (LIFE.md).
+    expect(screen.getByRole("combobox", { name: "Motion" }).textContent).toContain("Full");
   });
 
   it("offers Ask, Always allow or Never for each AI permission, and full control", () => {

@@ -56,19 +56,20 @@ async function backfill(t: Awaited<ReturnType<typeof setup>>["t"]) {
 }
 
 describe("personal analytics semantics", () => {
-  it.each([
-    ["model_input_tokens", 12, 12, null],
-    ["collaboration_bytes", 0, null, 0],
-    ["storage_bytes", 80, null, null],
-  ] as const)("requires this metric's own rows when only %s is recorded", async (category, quantity, tokens, bytes) => {
+  it("counts AI use by the months the range touches, and never shows live editing as 0", async () => {
     const { t, now, schoolId, accountId } = await setup();
-    await t.run(ctx => ctx.db.insert("usageMeters", {
-      schoolId, accountId, category, quantity, day: new Date(now).toISOString().slice(0, 10),
-      dimensionsKey: "default", updatedAt: now,
+    const result = async () => t.withIdentity(identity).query(api.analytics.personalOverview, { from: now - 1, to: now + 1 });
+    // Nothing counted yet: not measured, never 0.
+    expect((await result()).metrics.modelTokens).toMatchObject({ value: null, state: { kind: "partial" } });
+    const tokens = { input: 8, cachedInput: 2, output: 1, reasoning: 1 };
+    await t.run(ctx => ctx.db.insert("aiUsageMonth", {
+      accountId, schoolId, month: new Date(now).toISOString().slice(0, 7), costMicros: 10, reportedCostMicros: 10,
+      tokens, ownCostMicros: 0, ownTokens: { input: 0, cachedInput: 0, output: 0, reasoning: 0 }, runs: 1, updatedAt: now,
     }));
-    const result = await t.withIdentity(identity).query(api.analytics.personalOverview, { from: now - 1, to: now + 1 });
-    expect(result.metrics.modelTokens).toMatchObject({ value: tokens, state: { kind: tokens === null ? "partial" : "available" } });
-    expect(result.metrics.collaborationBytes).toMatchObject({ value: bytes, state: { kind: bytes === null ? "partial" : "available" } });
+    const after = await result();
+    expect(after.metrics.modelTokens).toMatchObject({ value: 12, state: { kind: "available" } });
+    // Live editing is the collaboration service's to measure (06).
+    expect(after.metrics.collaborationBytes).toMatchObject({ value: null, state: { kind: "partial" } });
   });
 
   it("excludes legacy timetables and deleted artifact consistently, preserving account and date scope", async () => {

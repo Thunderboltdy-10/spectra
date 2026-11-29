@@ -207,6 +207,8 @@ export type AnyHarnessTool = HarnessTool<any>;
 
 export type ModelUsage = {
   promptTokens?: number;
+  /** Part of the prompt read from the provider's cache. */
+  cachedTokens?: number;
   completionTokens?: number;
   reasoningTokens?: number;
   totalTokens?: number;
@@ -226,6 +228,14 @@ export class ProviderUnavailableError extends Error {
   constructor(message: string, readonly cause?: unknown) {
     super(message);
     this.name = "ProviderUnavailableError";
+  }
+}
+
+/** The model went quiet: no text, reasoning or tool call for the stall limit. */
+export class RunStalledError extends ProviderUnavailableError {
+  constructor(limitMs: number) {
+    super(`The model sent nothing for ${Math.round(limitMs / 1000)} seconds.`);
+    this.name = "RunStalledError";
   }
 }
 

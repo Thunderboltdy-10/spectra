@@ -124,6 +124,8 @@ async function executeScheduledRun(body: Body) {
           workerId: `scheduled:${crypto.randomUUID()}`,
           attachments,
           scheduled: true,
+          // Only a signed Convex dispatch can say a schedule began the run.
+          ...((body.payload as Record<string, unknown> | undefined)?.origin === "schedule" ? { origin: "schedule" as const } : {}),
         },
         () => undefined,
       );

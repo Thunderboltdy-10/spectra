@@ -1,4 +1,5 @@
 import { query } from "./functions";
+import { withLiveVector } from "./artifactLiveState";
 import { packOperationInput, unpackOperationInput } from "../shared/operation-content";
 import { mutation } from "./orgNodeMutation";
 import { internal } from "./_generated/api";
@@ -197,7 +198,7 @@ export const conflictForOperation = query({
       throw new Error("REGION_CONFLICT_UNAVAILABLE");
     const run = await requireOwnedRun(ctx, operation.runId);
     const [artifact, claim] = await Promise.all([
-      ctx.db.get(operation.conflict.artifactId),
+      ctx.db.get(operation.conflict.artifactId).then((stored) => withLiveVector(ctx, stored)),
       ctx.db.get(operation.conflict.claimId),
     ]);
     if (!artifact || !claim || artifact.schoolId !== run.schoolId)

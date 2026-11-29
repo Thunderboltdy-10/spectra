@@ -176,6 +176,9 @@ export function policyIncludesPath(
 
 export type SyncTrigger = "watch" | "save" | "open" | "manual";
 
+/** How long a write to a computer waits for "Sync now" under manual timing before it is offered again. */
+export const HELD_WRITE_MS = 30 * 24 * 60 * 60_000;
+
 export function policyAllowsTrigger(
   timing: SyncTiming,
   trigger: SyncTrigger,

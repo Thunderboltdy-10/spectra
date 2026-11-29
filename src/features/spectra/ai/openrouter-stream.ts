@@ -125,8 +125,8 @@ export function extractCompleteJsonArrayItems(source: string, field: string) {
 
 // Every provider response passes through here exactly once, so this is where
 // its tokens join the run's usage ledger (see run-usage.ts).
-function normalizeUsage(value: unknown, elapsedMs: number): OpenRouterUsage | undefined {
-  recordProviderUsage(value);
+function normalizeUsage(value: unknown, elapsedMs: number, model?: string): OpenRouterUsage | undefined {
+  recordProviderUsage(value, { model });
   if (!value || typeof value !== "object") return elapsedMs > 0 ? { elapsedMs } : undefined;
   const usage = value as Record<string, unknown>;
   const details = usage.completion_tokens_details && typeof usage.completion_tokens_details === "object"
@@ -312,7 +312,7 @@ export async function readOpenRouterResponse(
       text,
       model: typeof payload.model === "string" ? payload.model : undefined,
       provider: typeof payload.provider === "string" ? payload.provider : undefined,
-      usage: normalizeUsage(payload.usage, Date.now() - startedAt),
+      usage: normalizeUsage(payload.usage, Date.now() - startedAt, typeof payload.model === "string" ? payload.model : undefined),
     };
   }
 
@@ -428,7 +428,7 @@ export async function readOpenRouterResponse(
   // streaming the complete structured response. The response can be fenced or
   // have trailing transport text, so inspect the balanced JSON object rather
   // than requiring the entire raw stream to be directly parseable.
-  const usage = normalizeUsage(rawUsage, Date.now() - startedAt);
+  const usage = normalizeUsage(rawUsage, Date.now() - startedAt, model);
   if (trailingError) {
     const hasPlanFields = text.includes('"operations"') && text.includes('"finalResponse"');
     const hasCompleteOperations = extractCompleteJsonArrayItems(text, "operations").length > 0
@@ -501,7 +501,7 @@ export async function readOpenRouterAgentTurn(
       model: typeof payload.model === "string" ? payload.model : undefined,
       provider:
         typeof payload.provider === "string" ? payload.provider : undefined,
-      usage: normalizeUsage(payload.usage, Date.now() - startedAt),
+      usage: normalizeUsage(payload.usage, Date.now() - startedAt, typeof payload.model === "string" ? payload.model : undefined),
     };
   }
 
@@ -658,7 +658,7 @@ export async function readOpenRouterAgentTurn(
   // cut off. Returning them would save a truncated reply as a complete answer,
   // so only a turn the provider reported as finished survives a trailing error.
   // OpenRouter reports a mid-stream failure as finish_reason "error".
-  const usage = normalizeUsage(rawUsage, Date.now() - startedAt);
+  const usage = normalizeUsage(rawUsage, Date.now() - startedAt, model);
   if (trailingError && finishReason !== "stop" && finishReason !== "tool_calls")
     throw trailingError;
   return {

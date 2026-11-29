@@ -42,7 +42,8 @@ const overview = {
   },
   operatorSession: null,
   metrics: { members: 0, active30d: 0, invitations: 0, pendingApprovals: 0, groups: 0, classWorkspaces: 0, feedbackNew: 0 },
-  metricStates: {}, usage: { series: [], totals: {} },
+  metricStates: {}, usage: { completeThrough: "2026-11-28" },
+  aiMonth: { share: 0.2, people: 3, partial: false },
   groupWorkspaces: [], feedback: [], recentActivity: [], privacy: "Only school data is shown.",
 };
 

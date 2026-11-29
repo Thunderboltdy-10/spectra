@@ -21,7 +21,7 @@ export const FIRST_TIPS = {
   search: `Press ${shortcutLabel()} anywhere to search everything and run commands.`,
   task: "Drag a task onto another day to move it. Moving a ManageBac task makes your own copy, so your teacher's stays as they set it.",
   agent: "Your agent is ready. When a request is squarely what it is for, I hand it over.",
-  bridge: "Bridge is connected. Add a folder on Devices and its files appear in the Library, filed with their class.",
+  bridge: "Spectra for desktop is connected. Add a folder on Devices and its files appear in the Library, filed with their class.",
   subscription: "Your own subscription is ready on this computer. Pick Codex or Claude Code from the model menu on the island and Spectra runs on it, with the same tools.",
 } as const;
 

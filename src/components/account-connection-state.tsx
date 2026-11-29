@@ -2,7 +2,8 @@
 
 import { ClerkFailed, ClerkLoaded, ClerkLoading } from "@clerk/nextjs";
 import { useEffect, useRef, useState } from "react";
-import { reducedMotion } from "@/components/spectra-prism-optic";
+import { PrismLoader, reducedMotion } from "@/components/spectra-prism-optic";
+import { Skeleton } from "@/components/ui/skeleton";
 import { spectraDesktop } from "@/features/spectra/desktop/desktop";
 import { OPENING_ROOM, startOpening } from "@/features/spectra/life/opening";
 
@@ -33,8 +34,9 @@ function OpeningPrism() {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas) return;
-    if (spectraDesktop()) canvas.dataset.now = "";
+    // In a browser the shell's frame stands in for it (below), so it never turns unseen.
+    if (!canvas || !spectraDesktop()) return;
+    canvas.dataset.now = "";
     return startOpening(canvas, {
       dark: () => document.documentElement.classList.contains("dark"),
       still: reducedMotion,
@@ -61,10 +63,47 @@ function Unavailable({ message }: { message: string }) {
 const SIGN_IN_UNAVAILABLE = "Spectra can't reach the sign-in service right now. Check your connection, then try again.";
 
 /**
+ * The rail and the page's outline, drawn at once while the account loads
+ * (FOUNDATION.md, "The shell renders before identity"). Nothing in it reads the
+ * account: the real rail and page replace it, and its ghosts hand over to them.
+ */
+function ShellFrame() {
+  return (
+    <div className="spectra-shell-frame min-h-dvh pl-[var(--spectra-rail-width,232px)]" aria-hidden="true">
+      <div className="spectra-shell-sidebar fixed inset-y-0 left-0 z-chrome flex w-[var(--spectra-rail-width,232px)] flex-col overflow-hidden">
+        <div className="flex h-14 shrink-0 items-center gap-2 pl-3 pr-2">
+          <span className="grid size-8 shrink-0 place-items-center">
+            <PrismLoader size={22} optics="dormant" />
+          </span>
+          <span data-sidebar-expanded="" className="truncate font-[family-name:var(--font-display)] text-body font-semibold leading-none text-[var(--text-primary)]">
+            Spectra
+          </span>
+        </div>
+        <div data-life-ghost data-sidebar-expanded="" className="mx-3 mt-2 space-y-2.5">
+          {[72, 64, 80, 58, 68].map((width) => (
+            <Skeleton key={width} bar className="h-6" style={{ width: `${width}%` }} />
+          ))}
+        </div>
+      </div>
+      <div data-life-ghost className="mx-auto max-w-5xl space-y-4 px-8 pt-12">
+        <Skeleton bar className="h-8 w-56" />
+        <Skeleton bar className="h-4 w-80" />
+        <div className="space-y-3 pt-6">
+          {[0, 1, 2, 3].map((row) => (
+            <Skeleton key={row} bar className="h-12 w-full" />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
  * What the shell shows while it waits for the account. Sign-in (Clerk) and the
  * account record (Convex) must both answer before the shell can restore its
- * saved state. A failed or stalled connection says so and offers a retry
- * instead of leaving an empty page.
+ * saved state, so the frame is drawn at once in a browser; the desktop app keeps
+ * its start page's prism. A failed or stalled connection says so and offers a
+ * retry instead of leaving an empty page.
  */
 export function AccountConnectionState() {
   const phase = useElapsedPhase();
@@ -73,6 +112,7 @@ export function AccountConnectionState() {
       className="opening-page"
       aria-busy="true"
     >
+      {phase === "stalled" ? null : <ShellFrame />}
       {phase === "stalled" ? null : <OpeningPrism />}
       <ClerkFailed>
         <Unavailable message={SIGN_IN_UNAVAILABLE} />

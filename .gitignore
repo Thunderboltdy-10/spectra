@@ -108,7 +108,6 @@ storage-state-*.json
 /bridge/bridge-app/gen/
 
 # Retired deployment and one-off migration tooling.
-/workers/
 /deploy/collaboration-gateway/railway.toml
 /scripts/export-next-generation-migration-baseline.ps1
 /scripts/verify-next-generation-migration-baseline.ps1

@@ -1,4 +1,5 @@
 import { unedited } from "../shared/work-edit";
+import { withLiveVector } from "./artifactLiveState";
 import { externalReconciliationArgs, recordExternalConflict } from "./nativeReconciliation";
 import { insertWriteRequest } from "./bridgeWriteBase";
 import { enqueueNativeOutbox } from "./nativeOutbox";
@@ -881,7 +882,7 @@ export const activateLens = mutation({
     }).parse(args);
     await requireArtifactCapabilityByAuthority(ctx, actor, args.workId, "modify");
     await validateContentAdoption(ctx, args.workId, actor.accountId, args.content);
-    const work = await ctx.db.get(args.workId);
+    const work = await withLiveVector(ctx, await ctx.db.get(args.workId));
     if (!work) throw new Error("WORK_NOT_FOUND");
     const cloud = await ctx.db.query("workReplicas")
       .withIndex("by_work_kind", (q) => q.eq("workId", args.workId).eq("kind", "cloud"))
@@ -949,9 +950,6 @@ export const activateLens = mutation({
       schemaVersion: nextSchemaVersion,
       contentHash: input.semanticDigest,
       syncState: changesArtifactType ? "synchronizing" : work.syncState,
-      liveStateVectorHash: changesArtifactType
-        ? undefined
-        : work.liveStateVectorHash,
       lastSynchronizedAt: changesArtifactType
         ? undefined
         : work.lastSynchronizedAt,

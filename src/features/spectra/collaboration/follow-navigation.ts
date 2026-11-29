@@ -12,20 +12,8 @@ import { spectraBus } from "../events";
 import { getFollowedAiActorId, isFollowingAi } from "./follow-ai";
 import { workspaceHref } from "../pages/shell-location";
 
-export const FOLLOW_ROUTES = [
-  "library",
-  "calendar",
-  "settings",
-  "workspace",
-  "artifact",
-  "devices",
-  "agents",
-  "school",
-  "analytics",
-  "profile",
-] as const;
-
-export type FollowRoute = (typeof FOLLOW_ROUTES)[number];
+export { FOLLOW_ROUTES, isFollowRoute, type FollowRoute } from "./follow-routes";
+import { isFollowRoute, type FollowRoute } from "./follow-routes";
 
 export type NavigationShow = {
   actorId?: string;
@@ -33,10 +21,6 @@ export type NavigationShow = {
   route: FollowRoute;
   target?: string;
 };
-
-export function isFollowRoute(value: unknown): value is FollowRoute {
-  return typeof value === "string" && (FOLLOW_ROUTES as readonly string[]).includes(value);
-}
 
 const segment = (value: string) => encodeURIComponent(value);
 

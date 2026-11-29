@@ -35,7 +35,7 @@ const PLACEHOLDER: Record<Exclude<Role, "student">, string> = {
 const WHAT_HAPPENS = [
   {
     title: "A walkthrough on classes like yours",
-    text: "Home, the morning brief, the editors and Bridge, with your subjects in them.",
+    text: "Home, the morning brief, the editors and Spectra for desktop, with your subjects in them.",
   },
   {
     title: "Answers for IT and safeguarding",

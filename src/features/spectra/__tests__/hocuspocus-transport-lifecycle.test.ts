@@ -12,9 +12,13 @@ const hocuspocus = vi.hoisted(() => ({
     onUnsyncedChanges: (event: { number: number }) => void;
     onAuthenticationFailed: (event: { reason: string }) => void;
     onDisconnect: (event: { event: { code: number; reason: string } }) => void;
+    onClose: (event: { event: { code: number; reason: string } }) => void;
   },
   provider: null as null | {
     attach: ReturnType<typeof vi.fn>;
+    detach: ReturnType<typeof vi.fn>;
+    onClose: ReturnType<typeof vi.fn>;
+    onOpen: ReturnType<typeof vi.fn>;
     destroy: ReturnType<typeof vi.fn>;
     forceSync: ReturnType<typeof vi.fn>;
     documentUpdateHandler: ReturnType<typeof vi.fn>;
@@ -33,8 +37,17 @@ const hocuspocus = vi.hoisted(() => ({
 }));
 
 vi.mock("@hocuspocus/provider", () => ({
+  WebSocketStatus: { Connecting: "connecting", Connected: "connected", Disconnected: "disconnected" },
   HocuspocusProviderWebsocket: class MockHocuspocusProviderWebsocket {
-    connect = vi.fn(async () => undefined);
+    status = "disconnected";
+    shouldConnect = false;
+    configuration = { providerMap: new Map() };
+    receivedOnOpenPayload: Event | undefined;
+    connect = vi.fn(async () => {
+      this.shouldConnect = true;
+      this.status = "connected";
+      this.receivedOnOpenPayload = new Event("open");
+    });
     destroy = vi.fn();
     disconnect = vi.fn();
 
@@ -45,7 +58,11 @@ vi.mock("@hocuspocus/provider", () => ({
   HocuspocusProvider: class MockHocuspocusProvider {
     synced = false;
     hasUnsyncedChanges = false;
+    effectiveName = "fixture:root";
     attach = vi.fn();
+    detach = vi.fn();
+    onClose = vi.fn();
+    onOpen = vi.fn(async () => undefined);
     destroy = vi.fn();
     forceSync = vi.fn();
     documentUpdateHandler = vi.fn();
@@ -70,6 +87,8 @@ vi.mock("@hocuspocus/provider", () => ({
 }));
 
 import { HocuspocusArtifactTransport } from "../collaboration/hocuspocus-transport";
+import { closeIdleCollaborationSockets, openCollaborationSockets } from "../collaboration/shared-socket";
+import { roomCloseReason } from "../../../../shared/collaboration-room-close.mjs";
 import { bindAccountStorageScope } from "@/lib/account-storage";
 import { persistBridgeSession } from "../bridge/client";
 import { rememberCommittedPerformance } from "../collaboration/committed-performances";
@@ -125,6 +144,7 @@ describe("P5.I2 Hocuspocus transport lifecycle", () => {
   });
 
   afterEach(() => {
+    closeIdleCollaborationSockets();
     vi.unstubAllGlobals();
   });
 
@@ -142,24 +162,64 @@ describe("P5.I2 Hocuspocus transport lifecycle", () => {
     transport.destroy();
   });
 
-  it("attaches the document provider and owns the external socket lifecycle", async () => {
+  it("attaches the document provider and steps its room on and off the tab's socket", async () => {
     const transport = new HocuspocusArtifactTransport("artifact-a");
     await transport.connect();
 
     expect(hocuspocus.provider?.attach).toHaveBeenCalledOnce();
+    expect(hocuspocus.websocket?.connect).toHaveBeenCalledOnce();
 
+    // Leaving closes this room only; the shared socket stays open.
     transport.disconnect();
-    expect(hocuspocus.websocket?.disconnect).toHaveBeenCalledOnce();
+    expect(hocuspocus.provider?.detach).toHaveBeenCalledOnce();
+    expect(hocuspocus.websocket?.disconnect).not.toHaveBeenCalled();
 
     if (hocuspocus.provider) hocuspocus.provider.synced = true;
     await transport.retry();
-    expect(hocuspocus.websocket?.connect).toHaveBeenCalledTimes(2);
+    expect(hocuspocus.provider?.attach).toHaveBeenCalledTimes(2);
     expect(hocuspocus.provider?.forceSync).toHaveBeenCalledOnce();
     expect(hocuspocus.provider?.flushPendingUpdates).toHaveBeenCalledTimes(2);
 
     transport.destroy();
     expect(hocuspocus.provider?.destroy).toHaveBeenCalledOnce();
+    // The socket lingers briefly for the next work, then closes.
+    expect(hocuspocus.websocket?.destroy).not.toHaveBeenCalled();
+    closeIdleCollaborationSockets();
     expect(hocuspocus.websocket?.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("opens every room in a tab on one socket", async () => {
+    const first = new HocuspocusArtifactTransport("artifact-one");
+    await first.connect();
+    const socket = hocuspocus.websocket;
+    const second = new HocuspocusArtifactTransport("artifact-two");
+    await second.connect();
+    expect(hocuspocus.websocket).toBe(socket);
+    expect(openCollaborationSockets()).toBe(1);
+    expect(socket?.connect).toHaveBeenCalledOnce();
+    first.destroy();
+    second.destroy();
+  });
+
+  it("reopens only its own room when the gateway closes it on the shared socket", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const transport = new HocuspocusArtifactTransport("artifact-room-close");
+      await transport.connect();
+      if (!hocuspocus.callbacks || !hocuspocus.provider) throw new Error("HOCUSPOCUS_MOCK_NOT_READY");
+      hocuspocus.callbacks.onClose({ event: { code: 1000, reason: roomCloseReason(1013, "Authorization temporarily unavailable") } });
+      expect(transport.getSyncSnapshot().state).toBe("reconnecting");
+      expect(hocuspocus.websocket?.disconnect).not.toHaveBeenCalled();
+      await vi.runOnlyPendingTimersAsync();
+      expect(hocuspocus.provider.onOpen).toHaveBeenCalledOnce();
+      // A plain close of the socket is left to the socket's own reconnect.
+      hocuspocus.callbacks.onClose({ event: { code: 1006, reason: "" } });
+      await vi.runOnlyPendingTimersAsync();
+      expect(hocuspocus.provider.onOpen).toHaveBeenCalledOnce();
+      transport.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("issues one collaboration token while two connects overlap", async () => {

@@ -8,6 +8,7 @@ import { getSpectraReasoningProfile, getSpectraModelId } from "../model-config";
 import type { ModelCaller } from "./loop";
 import type { SubscriptionUsage, SubscriptionWindow } from "../use-agent-runtime";
 import { jsonSize, traceEvent, traceRaw } from "./run-trace";
+import { recordProviderUsage } from "../run-usage";
 import {
   ProviderUnavailableError,
   type HarnessContentPart,
@@ -661,6 +662,7 @@ function codexUsage(params: Record<string, unknown>): ModelUsage | null {
   if (!last) return null;
   return {
     promptTokens: last.inputTokens,
+    cachedTokens: last.cachedInputTokens,
     completionTokens: last.outputTokens,
     reasoningTokens: last.reasoningOutputTokens,
     totalTokens: last.totalTokens,
@@ -742,6 +744,8 @@ async function readTurn(input: {
       input.onReasoning?.(event.delta);
     } else if (event.type === "usage") {
       usage = event.usage;
+      // The person's own subscription: counted apart, never toward Spectra's costs (06).
+      recordProviderUsage(event.usage, { model: `${input.provider}/${input.model || "default"}`, source: "own_subscription" });
     } else if (event.type === "tool") {
       toolCalls.push(event.call);
     } else if (event.type === "completed") {
@@ -1063,12 +1067,18 @@ function routeClaudeFrame(stream: TurnStream, frame: Record<string, unknown>, dr
   }
   traceRaw("claude", { type: frame.type, subtype: frame.subtype });
   if (frame.type === "result") {
-    const usage = frame.usage as { input_tokens?: number; output_tokens?: number } | undefined;
-    if (usage)
+    const usage = frame.usage as
+      | { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number }
+      | undefined;
+    if (usage) {
+      // Claude counts cached and newly cached input apart from input_tokens.
+      const cached = usage.cache_read_input_tokens ?? 0;
+      const prompt = (usage.input_tokens ?? 0) + cached + (usage.cache_creation_input_tokens ?? 0);
       stream.push({
         type: "usage",
-        usage: { promptTokens: usage.input_tokens, completionTokens: usage.output_tokens },
+        usage: { promptTokens: prompt, cachedTokens: cached, completionTokens: usage.output_tokens },
       });
+    }
     stream.push({
       type: "completed",
       ...(frame.is_error ? { error: String(frame.result ?? "Claude reported an error.") } : {}),

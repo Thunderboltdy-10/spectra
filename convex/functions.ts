@@ -8,6 +8,7 @@ import {
 } from "./_generated/server";
 import { toWordedConvexError } from "../shared/convex-error.mjs";
 import { withReadOnce } from "./readOnce";
+import { withUsageLine } from "./usageLog";
 
 /*
  * Spectra's function builders. Every Convex function is defined with these, not
@@ -19,6 +20,8 @@ import { withReadOnce } from "./readOnce";
  * `shared/convex-error.ts`). Argument and return validation run outside the
  * handler and are unchanged. Internal functions convert too, so a failure keeps
  * its words through an action's `ctx.runQuery`/`runMutation`/`runAction`.
+ *
+ * Each call also writes one usage line naming who it was for (usageLog.ts).
  */
 
 type Handler = (ctx: unknown, ...args: unknown[]) => unknown;
@@ -45,12 +48,14 @@ function worded<Builder>(builder: Builder, wrap: (handler: Handler) => Handler =
 }
 
 /** Functions with a database read each document once (see readOnce.ts). */
-const readingOnce = (handler: Handler): Handler =>
-  wordedHandler((ctx, ...args) => handler(withReadOnce(ctx as { db: unknown }), ...args));
+const readingOnce = (visibility: "public" | "internal") => (handler: Handler): Handler =>
+  withUsageLine(wordedHandler((ctx, ...args) => handler(withReadOnce(ctx as { db: unknown }), ...args)), visibility);
+const acting = (visibility: "public" | "internal") => (handler: Handler): Handler =>
+  withUsageLine(wordedHandler(handler), visibility);
 
-export const query = worded(generatedQuery, readingOnce);
-export const internalQuery = worded(generatedInternalQuery, readingOnce);
-export const mutation = worded(generatedMutation, readingOnce);
-export const internalMutation = worded(generatedInternalMutation, readingOnce);
-export const action = worded(generatedAction);
-export const internalAction = worded(generatedInternalAction);
+export const query = worded(generatedQuery, readingOnce("public"));
+export const internalQuery = worded(generatedInternalQuery, readingOnce("internal"));
+export const mutation = worded(generatedMutation, readingOnce("public"));
+export const internalMutation = worded(generatedInternalMutation, readingOnce("internal"));
+export const action = worded(generatedAction, acting("public"));
+export const internalAction = worded(generatedInternalAction, acting("internal"));

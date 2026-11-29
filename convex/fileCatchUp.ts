@@ -4,6 +4,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { computeEffectivePolicy } from "./syncPolicy";
 import { enqueueNativeOutbox, retryParked } from "./nativeOutbox";
+import { policyAllowsTrigger, type SyncTrigger } from "../shared/sync-policy";
 
 const FILES_AT_ONCE = 20;
 export const CATCH_UP_EVERY_MS = 24 * 60 * 60_000;
@@ -13,7 +14,8 @@ export const CATCH_UP_EVERY_MS = 24 * 60 * 60_000;
  * failed, are sent again: saving to files was off when they were edited, or a
  * save never landed. So is whatever the outbox parked for this computer. Indexed and bounded, so asking often costs little.
  */
-export async function catchUpFiles(ctx: MutationCtx, deviceId: Id<"bridgeDevices">) {
+/** `trigger` is "manual" for Sync now; the daily pass is "watch" and skips files set to sync only when asked. */
+export async function catchUpFiles(ctx: MutationCtx, deviceId: Id<"bridgeDevices">, trigger: SyncTrigger = "watch") {
   const waiting: Doc<"workReplicas">[] = [];
   for (const state of ["behind", "error"] as const)
     waiting.push(...await ctx.db.query("workReplicas")
@@ -31,6 +33,7 @@ export async function catchUpFiles(ctx: MutationCtx, deviceId: Id<"bridgeDevices
       item: String(replica.workId),
     });
     if (policy.contentDirection !== "bidirectional" && policy.contentDirection !== "spectra-to-local") continue;
+    if (!policyAllowsTrigger(policy.timing, trigger)) continue;
     await enqueueNativeOutbox(ctx, replica.workId, "materialize");
     sent += 1;
   }
@@ -39,5 +42,5 @@ export async function catchUpFiles(ctx: MutationCtx, deviceId: Id<"bridgeDevices
 
 export const run = internalMutation({
   args: { deviceId: v.id("bridgeDevices") },
-  handler: (ctx, { deviceId }) => catchUpFiles(ctx, deviceId),
+  handler: (ctx, { deviceId }) => catchUpFiles(ctx, deviceId, "watch"),
 });

@@ -209,7 +209,11 @@ export function LifeField() {
       life.place(formed, 0, 0, clip);
       ghosts.set(element, { formed, rect: r, clippers, clip: JSON.stringify(clip) });
     };
+    // What covers a ghost (a menu, a dialog) is hit-tested when the ghost moves, and otherwise every few frames.
+    const COVER_EVERY = 8;
+    let frames = 0;
     const follow = () => {
+      frames += 1;
       for (const [element, ghost] of ghosts) {
         if (!element.isConnected || !element.matches(GHOST)) continue;
         const now = element.getBoundingClientRect();
@@ -222,6 +226,7 @@ export function LifeField() {
         }
         const dx = now.left - ghost.rect.left;
         const dy = now.top - ghost.rect.top;
+        if (!dx && !dy && frames % COVER_EVERY) continue;
         const clip = visibleRect(element, ghost, now) ?? HIDDEN;
         const key = JSON.stringify(clip);
         if (!dx && !dy && key === ghost.clip) continue;
@@ -230,9 +235,13 @@ export function LifeField() {
         ghost.clip = key;
       }
     };
+    // Placeholders that said they are drawn (the CSS `animationstart` below), whether or not they are a ghost
+    // yet: off screen, covered or over the limit, they are tried again as the page scrolls or a ghost leaves.
+    // Nothing watches the whole page: a page that changes without loading costs the field nothing.
+    const seen = new Set<Element>();
     const sameGhost = (rect: DOMRect) =>
-      [...document.querySelectorAll(GHOST)].find((candidate) => {
-        if (ghosts.has(candidate)) return false;
+      [...seen].find((candidate) => {
+        if (ghosts.has(candidate) || !candidate.isConnected) return false;
         const r = candidate.getBoundingClientRect();
         return Math.abs(r.left - rect.left) < 4 && Math.abs(r.top - rect.top) < 4 && Math.abs(r.width - rect.width) < 4 && Math.abs(r.height - rect.height) < 4;
       });
@@ -258,26 +267,35 @@ export function LifeField() {
     };
     let scanFrame = 0;
     let followFrame = 0;
-    const tick = () => {
-      followFrame = 0;
-      follow();
-      if (ghosts.size) followFrame = requestAnimationFrame(tick);
-    };
     const scan = () => {
       scanFrame = 0;
       sweep();
-      document.querySelectorAll(GHOST).forEach(adopt);
+      for (const element of seen) {
+        if (!element.isConnected) seen.delete(element);
+        else if (element.matches(GHOST)) adopt(element);
+      }
       if (ghosts.size && !followFrame) followFrame = requestAnimationFrame(tick);
     };
-    const ghostObserver = new MutationObserver(() => {
-      if (!scanFrame) scanFrame = requestAnimationFrame(scan);
-    });
-    ghostObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-life-ghost"] });
-    scan();
-    document.documentElement.dataset.life = "on";
+    // While ghosts are up, each frame moves them with their placeholders and notices the ones that left.
+    const tick = () => {
+      followFrame = 0;
+      const before = ghosts.size;
+      sweep();
+      follow();
+      // A ghost that left frees a place for a placeholder still waiting.
+      if (ghosts.size < before && seen.size > ghosts.size) scan();
+      if (ghosts.size && !followFrame) followFrame = requestAnimationFrame(tick);
+    };
     const rescan = () => {
+      if (!scanFrame && seen.size) scanFrame = requestAnimationFrame(scan);
+    };
+    const announced = (event: AnimationEvent) => {
+      if (event.animationName !== "spectra-life-ghost-seen" || !(event.target instanceof Element)) return;
+      seen.add(event.target);
       if (!scanFrame) scanFrame = requestAnimationFrame(scan);
     };
+    document.addEventListener("animationstart", announced, true);
+    document.documentElement.dataset.life = "on";
 
     window.addEventListener("resize", resize);
     window.addEventListener("resize", rescan);
@@ -291,9 +309,10 @@ export function LifeField() {
     return () => {
       cancelAnimationFrame(scanFrame);
       cancelAnimationFrame(followFrame);
-      ghostObserver.disconnect();
+      document.removeEventListener("animationstart", announced, true);
       for (const { formed } of ghosts.values()) formed.release();
       ghosts.clear();
+      seen.clear();
       delete document.documentElement.dataset.life;
       window.removeEventListener("dragover", dragOver);
       window.removeEventListener("drop", drop, { capture: true });

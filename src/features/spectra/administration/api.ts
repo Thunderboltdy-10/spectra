@@ -27,6 +27,8 @@ export type AdministrationMetricState =
   | { kind: "partial"; details: string };
 
 export type SchoolAdministrationOverview = {
+  /** This month's AI across the school's people, as a share of their allowances. */
+  aiMonth: { share: number; people: number; partial: boolean };
   school: {
     schoolId: string;
     name: string;
@@ -66,9 +68,8 @@ export type SchoolAdministrationOverview = {
   };
   metricStates: Record<keyof SchoolAdministrationOverview["metrics"], AdministrationMetricState>;
   computedAt: number;
+  /** The meters themselves come from the telemetry Worker (useMeterSeries). */
   usage: {
-    totals: Record<string, number>;
-    series: UsageSeriesPoint[];
     completeThrough: string;
     /** What the school keeps now (files' running balance, artifacts, tasks); absent on older servers. */
     stored?: { fileBytes: number; artifacts: number; tasks: number; capped: boolean };
@@ -127,6 +128,8 @@ export type SchoolAdministrationOverview = {
 };
 
 export type PlatformAdministrationOverview = {
+  /** This month's AI in micros (millionths of a dollar); OpenRouter's reported cost is the check. */
+  aiMonth: { costMicros: number; reportedCostMicros: number; ownCostMicros: number; people: number; partial: boolean };
   metrics: {
     activeSchools: number;
     totalUsers: number;
@@ -151,9 +154,8 @@ export type PlatformAdministrationOverview = {
     openRequests: AdministrationMetricState;
   };
   computedAt: number;
+  /** The meters themselves come from the telemetry Worker (useMeterSeries). */
   usage: {
-    totals: Record<string, number>;
-    series: UsageSeriesPoint[];
     completeThrough: string;
   };
   storageBytes: number;

@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { liveVectorOf } from "./artifactLiveState";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalQuery, query } from "./functions";
@@ -212,7 +213,7 @@ async function headOf(ctx: QueryCtx | MutationCtx, artifact: Doc<"spectraArtifac
   const room = await rootRoom(ctx, artifact._id);
   const head = JSON.stringify([
     artifact.storageEpoch ?? 0,
-    artifact.liveStateVectorHash ?? null,
+    (await liveVectorOf(ctx, artifact)) ?? null,
     artifact.title,
     artifact.updatedAt,
     room?._id ?? null,

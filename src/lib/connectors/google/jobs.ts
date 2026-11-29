@@ -43,6 +43,11 @@ async function syncOnce(job: { bindingId: string; generation: number }) {
   if (BLUEPRINT[kind] !== context.work.blueprintKey) throw new Error("WORK_TYPE_UNSUPPORTED");
   if (context.connection.state !== "active") throw new Error("CONNECTION_REVOKED");
   const client = googleClient(context.connection as GoogleConnection);
+  // An open's check (02): Drive's version says whether the file moved; only then is it read.
+  if (context.binding.check && context.binding.remoteVersion) {
+    const file = await liveFile(client, context.binding.externalId);
+    if (file.version === context.binding.remoteVersion) return { state: "unchanged" as const };
+  }
   // The head may hold a live connection to the computer: it is let go even when the base can't be read.
   const heading = readSpectraHead(context);
   const [raw, head] = await Promise.all([

@@ -747,7 +747,7 @@ Ordered by what unblocks hundreds of students, with the three committed features
 
 | Phase | What | Why here |
 | --- | --- | --- |
-| **0. Stop the bleeding** (done 2026-11-27, except the last two) | Idle Bridge passes don't write; presence apart from `bridgeDevices`; platform stop reaches every Bridge path; daily cost canary; server minimum Bridge version; ghosts after 300 ms, lines on the light tier, no body-wide observer; shell before identity | Cheap, and every later phase is measured against a sane baseline |
+| **0. Stop the bleeding** (done 2026-11-27; the last two 2026-11-29) | Idle Bridge passes don't write; presence apart from `bridgeDevices`; platform stop reaches every Bridge path; daily cost canary; server minimum Bridge version; ghosts after 300 ms, lines on the light tier, no body-wide observer; shell before identity | Cheap, and every later phase is measured against a sane baseline |
 | **1. Passport** | Quick and project passports, review and receipt, profile into the prompt, reverse passport; setup reshaped around it; Home "Get Spectra ready" card | Pablo's priority for getting users; independent of everything else |
 | **2. Data lifecycle** | Run compaction, version thinning, telemetry roll-ups, due-row sweeps, read budgets in tests, bandwidth metering per account, retire the claim store, bytes to R2, one socket per tab in the gateway | Must be done before hundreds of students, and takes a few weeks of careful migration |
 | **3. Notion** | Phases 1 and 2 (import, read, write back, merge), on neutral `cloudBindings` with the merge engine extracted from the docx route | Builds on the generalised plumbing; the second big acquisition feature |

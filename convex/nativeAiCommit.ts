@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { setLiveVector, withLiveVector } from "./artifactLiveState";
 import { type MutationCtx, type QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { internalMutation } from "./orgNodeMutation";
@@ -42,7 +43,7 @@ export const head = query({
       .withIndex("by_artifact_partition", q => q.eq("artifactId", artifact._id).eq("partitionKey", "root")).unique();
     return { accountId: actor.accountId, artifact, operationDigest, prompt: run.userPrompt,
       operation: { id: operation._id, type: operation.type, input: unpackOperationInput(operation.input), writeScope: preparedArtifactScope(operation) },
-      sourceContentIdentity: await artifactSourceIdentity(artifact), room,
+      sourceContentIdentity: await artifactSourceIdentity(ctx, artifact), room,
       committedResult: receipt?.result ?? null };
   },
 });
@@ -179,7 +180,7 @@ export const commit = internalMutation({
     const nativeSource = expected.nativeSource;
     if (Boolean(nativeSource) !== Boolean(nativeCandidate)) throw new Error("AI_NATIVE_ENVELOPE_INVALID");
     const actor = await getActorForAccountId(ctx, append.accountId);
-    const artifact = await ctx.db.get(append.artifactId);
+    const artifact = await withLiveVector(ctx, await ctx.db.get(append.artifactId));
     const room = await ctx.db.get(expected.roomId);
     if (!actor || !artifact || !room || room.artifactId !== artifact._id || room.partitionKey !== "root" ||
         room._id !== append.expectedRoomId || expected.nextSequence !== append.expectedNextSequence ||
@@ -204,8 +205,10 @@ export const commit = internalMutation({
     const before = { title: beforeProjection.title, summary: beforeProjection.summary,
       content: beforeProjection.content, tags: beforeProjection.tags };
     // Usually the row already says this, and rewriting it would run every trigger for nothing.
-    if ((artifact.contentHash ?? null) !== args.beforeProjectionHash || artifact.liveStateVectorHash !== append.baseStateVectorHash)
-      await ctx.db.patch(artifact._id, { ...before, contentHash: args.beforeProjectionHash, liveStateVectorHash: append.baseStateVectorHash });
+    if ((artifact.contentHash ?? null) !== args.beforeProjectionHash || artifact.liveStateVectorHash !== append.baseStateVectorHash) {
+      await ctx.db.patch(artifact._id, { ...before, contentHash: args.beforeProjectionHash });
+      await setLiveVector(ctx, artifact._id, append.baseStateVectorHash);
+    }
     if (room.lastProjectionSequence !== room.nextSequence - 1)
       await ctx.db.patch(room._id, { lastProjectionSequence: room.nextSequence - 1 });
     await commitHumanCheckpoint(ctx, artifact._id, "Your artifact before Spectra edited", { kind: "pre_ai_checkpoint" });
@@ -223,7 +226,7 @@ export const commit = internalMutation({
       admitted: { encoding: "replay", roomId: room._id, throughSequence: appended.sequence } };
     await ctx.db.patch(admission.operation._id, { output: { ...artifactOutput(admission.operation.output),
       artifactWriteReceipt: { scope: admission.operationDigest, requestDigest: args.requestDigest, result,
-        sourceContentIdentity: await artifactSourceIdentity((await ctx.db.get(artifact._id))!), resultContentDigest: admission.resultContentDigest } } });
+        sourceContentIdentity: await artifactSourceIdentity(ctx, (await ctx.db.get(artifact._id))!), resultContentDigest: admission.resultContentDigest } } });
     return admittedResponse(ctx, result, false);
   },
 });

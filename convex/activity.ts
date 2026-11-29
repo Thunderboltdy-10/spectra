@@ -66,7 +66,7 @@ export const beat = mutation({
   },
 });
 
-/** The days before counting began, from what was already metered: once per person. */
+/** The days before counting began, from the legacy usage meters (no longer written, 06): once per person. */
 async function earlierActivity(ctx: IdentityCtx, accountId: Id<"accounts">, now: number) {
   const meters = await ctx.db
     .query("usageMeters")

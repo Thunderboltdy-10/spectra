@@ -8,6 +8,7 @@ import {
 } from "../loop";
 import {
   ProviderUnavailableError,
+  RunStalledError,
   type AnyHarnessTool,
   type HarnessMessage,
   type ModelTurn,
@@ -65,6 +66,36 @@ function deps(overrides: Partial<LoopDeps> & Pick<LoopDeps, "callModel" | "tools
 }
 
 const user = (content: string): HarnessMessage => ({ role: "user", content });
+
+describe("the stall watch", () => {
+  const hang: ModelCaller = ({ signal }) =>
+    new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+
+  it("stops a model that sends nothing as stalled, not stopped", async () => {
+    const result = await runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: hang, tools: [], stallLimitMs: 20 }));
+    expect(result.status).toBe("failed");
+    expect(result.status === "failed" && result.error).toBeInstanceOf(RunStalledError);
+  });
+
+  it("lets a slow model that keeps streaming finish", async () => {
+    const trickle: ModelCaller = async ({ onText }) => {
+      for (let index = 0; index < 5; index += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        onText(".");
+      }
+      return { text: ".....", toolCalls: [] };
+    };
+    const result = await runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: trickle, tools: [], stallLimitMs: 30 }));
+    expect(result.status).toBe("completed");
+  });
+
+  it("still reports the person's stop as stopped", async () => {
+    const control = new AbortController();
+    const pending = runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: hang, tools: [], signal: control.signal, stallLimitMs: 1_000 }));
+    control.abort();
+    expect((await pending).status).toBe("stopped");
+  });
+});
 
 describe("runHarnessLoop", () => {
   it("returns a rejected argument error without exposing unparsed input to presentation hooks", async () => {

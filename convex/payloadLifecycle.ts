@@ -57,7 +57,8 @@ export async function releasePayloadIfUnreferenced(
       quantity: -payload.bytes,
       sourceType: "payload_release",
       sourceId: options.sourceId ?? String(payload._id),
-      idempotencyKey: `payload-release:${String(payload._id)}`,
+      // A payload can be kept and released more than once; each release counts.
+      idempotencyKey: `payload-release:${String(payload._id)}:${now}`,
       dimensions: { reason: "artifact-deletion" },
       occurredAt: now,
     });

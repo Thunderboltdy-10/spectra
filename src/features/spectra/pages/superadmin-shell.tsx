@@ -23,6 +23,7 @@ import {
 } from "@/features/spectra/administration/api";
 import { EmergencyStop } from "@/features/spectra/administration/emergency-stop";
 import { CostCanary } from "@/features/spectra/administration/cost-canary";
+import { PlatformCostsSurface } from "@/features/spectra/administration/costs";
 import { FeedbackInbox } from "@/features/spectra/administration/feedback-inbox";
 import { LandingInbox } from "@/features/spectra/administration/landing-inbox";
 import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
@@ -36,6 +37,7 @@ import {
   ErrorPanel,
   formatBytes,
   formatCompact,
+  formatDollarsFromMicros,
   formatRelative,
   InlineLink,
   LoadingPanel,
@@ -48,7 +50,8 @@ import {
   TextField,
 } from "@/features/spectra/administration/shared";
 import { auditActionWords } from "@/features/spectra/administration/audit-words";
-import { formatMeter, USAGE_METERS, UsageDayChart } from "@/features/spectra/administration/usage-chart";
+import { formatMeter, thirtyDaysBefore, USAGE_METERS, UsageDayChart } from "@/features/spectra/administration/usage-chart";
+import { useMeterSeries } from "@/features/spectra/telemetry/access";
 import {
   ActivityPulse,
   HereNow,
@@ -61,6 +64,7 @@ import { PlatformMessagesSurface, SchoolDetailDialog, type PlatformDraft } from 
 
 type Tab =
   | "overview"
+  | "costs"
   | "schools"
   | "messages"
   | "operations"
@@ -71,6 +75,7 @@ type Tab =
 
 const tabs: Array<PanelTab & { id: Tab }> = [
   { id: "overview", label: "Overview", icon: "grid" },
+  { id: "costs", label: "Costs", icon: "billing" },
   { id: "schools", label: "Schools", icon: "school" },
   { id: "messages", label: "Messages", icon: "mail" },
   { id: "operations", label: "Operations", icon: "server" },
@@ -105,6 +110,12 @@ type LimitRule = {
   warningAt?: number;
   maximum: number;
 };
+
+/** The limits something enforces today. Older policies may hold other rules; they are kept as stored. */
+const LIMIT_CATEGORY_OPTIONS: Array<{ value: LimitRule["category"]; label: string }> = [
+  { value: "storage_bytes", label: "Files stored (bytes)" },
+  { value: "model_tokens", label: "AI (tokens)" },
+];
 
 type OnboardingSaga = {
   sagaId: string;
@@ -271,7 +282,6 @@ function PlatformOverviewSurface({
   onSchool: (school: { schoolId: string; name: string }) => void;
 }) {
   const needs = platformNeeds(data, onTab);
-  const aiTokens = (data.usage.totals.model_input_tokens ?? 0) + (data.usage.totals.model_output_tokens ?? 0);
   const activity = [
     ...data.incidents.map((incident) => ({
       id: incident._id,
@@ -335,8 +345,8 @@ function PlatformOverviewSurface({
               <dd>{formatCompact(data.metrics.messages)}</dd>
             </div>
             <div>
-              <dt>AI used</dt>
-              <dd>{formatCompact(aiTokens)} tokens</dd>
+              <dt>AI this month</dt>
+              <dd>{formatDollarsFromMicros(data.aiMonth.costMicros)}</dd>
             </div>
             <div>
               <dt>Most AI used by</dt>
@@ -576,6 +586,7 @@ function PlatformTab({
   draft: PlatformDraft | null;
   onDraft: (draft: PlatformDraft | null) => void;
 }) {
+  if (tab === "costs") return <PlatformCostsSurface />;
   if (tab === "schools")
     return (
       <SchoolsSurface
@@ -678,10 +689,10 @@ function SchoolsSurface({
   const [limitSimulation, setLimitSimulation] = useState<{
     evaluations: Array<
       LimitRule & {
-        current: number;
+        current: number | null;
         warning: boolean;
         wouldBlock: boolean;
-        remaining: number;
+        remaining: number | null;
       }
     >;
   } | null>(null);
@@ -803,10 +814,10 @@ function SchoolsSurface({
       const result = await mutateAdministration<{
         evaluations: Array<
           LimitRule & {
-            current: number;
+            current: number | null;
             warning: boolean;
             wouldBlock: boolean;
-            remaining: number;
+            remaining: number | null;
           }
         >;
       }>("simulateLimits", {
@@ -1166,19 +1177,9 @@ function SchoolsSurface({
                       ),
                     )
                   }
-                  options={[
-                    { value: "storage_bytes", label: "Files stored (bytes)" },
-                    { value: "bandwidth_bytes", label: "Downloads (bytes)" },
-                    { value: "model_tokens", label: "AI (tokens)" },
-                    {
-                      value: "render_milliseconds",
-                      label: "Rendering (ms)",
-                    },
-                    {
-                      value: "collaboration_bytes",
-                      label: "Live editing (bytes)",
-                    },
-                  ]}
+                  // Only the limits something enforces: storage and AI. The
+                  // Limits tab (docs/workspace/09) replaces this editor.
+                  options={LIMIT_CATEGORY_OPTIONS}
                 />
                 <SelectField
                   label="Period"
@@ -1477,18 +1478,21 @@ function OperationsSurface({
       <div className="admin-page">
         <TallySheet>
           <MetricCard
+            metric="platform.open_incidents"
             label="Open incidents"
             value={formatCompact(openIncidents.length)}
             detail="Not marked fixed yet"
             attention={openIncidents.length > 0}
           />
           <MetricCard
+            metric="platform.integration_problems"
             label="ManageBac problems"
             value={formatCompact(overview.queues.integrationErrors)}
             detail="Schools whose connection is stopped or partly working"
             attention={overview.queues.integrationErrors > 0}
           />
           <MetricCard
+            metric="platform.failed_runs_24h"
             label="Failed AI turns"
             value={formatCompact(overview.queues.failedRuns24h)}
             detail="In the last 24 hours"
@@ -1496,6 +1500,7 @@ function OperationsSurface({
             attention={Boolean(overview.queues.failedRuns24h)}
           />
           <MetricCard
+            metric="platform.open_requests"
             label="Waiting schools"
             value={formatCompact(overview.queues.openRequests)}
             detail="Requests not answered yet"
@@ -1630,7 +1635,11 @@ function PlatformUsageSurface({
 }: {
   overview: PlatformAdministrationOverview;
 }) {
-  const { totals, series, completeThrough } = overview.usage;
+  const { completeThrough } = overview.usage;
+  // Every school's meters, summed by the telemetry service (06).
+  const { meters, error } = useMeterSeries({}, thirtyDaysBefore(completeThrough), completeThrough);
+  const totals = meters?.totals ?? {};
+  const series = meters?.series ?? [];
   return (
     <div className="admin-page">
       <section>
@@ -1642,16 +1651,19 @@ function PlatformUsageSurface({
           {USAGE_METERS.map((item) => (
             <MetricCard
               key={item.key}
+              metric={item.metric}
+              asOf={completeThrough}
               label={item.label}
               value={formatMeter(totals[item.key], item.unit)}
               detail={item.detail}
             />
           ))}
-          <MetricCard label="Files kept" value={formatBytes(overview.storageBytes)} detail="Everything stored now, not only these 30 days" />
+          <MetricCard metric="platform.files_kept" label="Files kept" value={formatBytes(overview.storageBytes)} detail="Everything stored now, not only these 30 days" />
         </TallySheet>
       </section>
       <section>
         <AdminSectionHeader title="Day by day" />
+        {error ? <p className="admin-footnote">The day-by-day numbers could not be read: {error}</p> : null}
         <UsageDayChart series={series} through={completeThrough} />
       </section>
       <PrivacyNotice>

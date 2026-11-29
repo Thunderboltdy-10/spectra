@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { setLiveVector, withLiveVector } from "./artifactLiveState";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -84,7 +85,7 @@ export const finishDisconnect = internalMutation({
 
 async function settle(ctx: Pick<MutationCtx, "db">, row: Doc<"cloudBindings">) {
   const at = Date.now();
-  await ctx.db.patch(row._id, { state: "settled", pull: false, push: false, attempts: 0, lastError: undefined, dueAt: at, updatedAt: at });
+  await ctx.db.patch(row._id, { state: "settled", pull: false, push: false, check: undefined, attempts: 0, lastError: undefined, dueAt: at, updatedAt: at });
 }
 
 async function park(ctx: Pick<MutationCtx, "db">, row: Doc<"cloudBindings">, error: string) {
@@ -269,6 +270,7 @@ export const context = internalQuery({
         _id: binding._id, kind: binding.kind, provider: binding.provider, externalId: binding.externalId,
         externalUrl: binding.externalUrl, externalTitle: binding.externalTitle, remoteVersion: binding.remoteVersion,
         pushedVersion: binding.pushedVersion, baseHash: binding.baseHash, pull: binding.pull, push: binding.push,
+        check: binding.check === true && !binding.push,
         generation: binding.generation, sentGeneration: binding.sentGeneration, accountId: binding.accountId,
         baseUrl: binding.baseStorageId ? await ctx.storage.getUrl(binding.baseStorageId) : null,
       },
@@ -365,7 +367,7 @@ export const commit = internalMutation({
     // A seed sets the first base of a link just made; a sync must hold the claim.
     const allowed = row && (args.seed ? !row.baseStorageId : row.state === "sending" && row.sentGeneration === args.generation);
     if (!row || !allowed) return { status: "stale" as const };
-    const artifact = await ctx.db.get(row.workId);
+    const artifact = await withLiveVector(ctx, await ctx.db.get(row.workId));
     if (!artifact || artifact.ownerAccountId !== row.accountId || (artifact.status !== "active" && artifact.status !== "draft"))
       return { status: "stale" as const };
     const label = providerLabel(row);
@@ -390,7 +392,7 @@ export const commit = internalMutation({
         });
         await ctx.db.patch(room._id, { lastProjectionSequence: room.nextSequence - 1, lastProjectionAt: at });
       } else if (room.nextSequence === 1 && artifact.liveStateVectorHash && artifact.liveStateVectorHash !== changed.baseStateVectorHash) {
-        await ctx.db.patch(artifact._id, { liveStateVectorHash: changed.baseStateVectorHash });
+        await setLiveVector(ctx, artifact._id, changed.baseStateVectorHash);
       }
       await commitHumanCheckpoint(ctx, artifact._id, `Before the changes from ${label}`);
       const appended = await appendRoomUpdate(ctx, {
@@ -527,7 +529,7 @@ export const notionEvent = internalMutation({
         continue;
       }
       if (args.type === "page.moved" || args.type === "page.locked" || args.type === "page.unlocked") continue;
-      await flagBinding(ctx, binding, "pull");
+      await flagBinding(ctx, binding, "pull", { trigger: "watch" });
       flagged += 1;
     }
     return { flagged };
@@ -583,7 +585,7 @@ export const flagChanges = internalMutation({
         continue;
       }
       if (item.version && (item.version === binding.pushedVersion || item.version === binding.remoteVersion)) continue;
-      await flagBinding(ctx, binding, "pull");
+      await flagBinding(ctx, binding, "pull", { trigger: "watch" });
       flagged += 1;
     }
     return { flagged };

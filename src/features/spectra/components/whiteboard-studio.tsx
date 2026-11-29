@@ -725,7 +725,7 @@ function NativePicture({ node, sha }: { node: WhiteboardNode; sha?: string }) {
   }, [src, failed.length]);
   if (!src)
     return (
-      <div className="whiteboard-empty-media" title="OneNote has not downloaded this picture yet. The Bridge asks for it again every few minutes while OneNote is online.">
+      <div className="whiteboard-empty-media" title="OneNote has not downloaded this picture yet. Spectra for desktop asks for it again every few minutes while OneNote is online.">
         <ImagePlus className="h-5 w-5" />
         Picture on its way
         <small>It arrives once OneNote is online</small>

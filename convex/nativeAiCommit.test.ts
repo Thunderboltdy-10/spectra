@@ -85,7 +85,7 @@ async function fixture(kind: "update" | "create" = "update", options: { native?:
       affected: [], requiresConfirmation: false, createdAt: now });
     if (kind === "create") await ctx.db.patch(artifactId, { createdFrom: { source: "ai", runId, operationId,
       allocationContentDigest: await artifactScopeDigest(canonicalArtifactWriteContent("document", before.content)) } });
-    const sourceContentIdentity = await artifactSourceIdentity((await ctx.db.get(artifactId))!);
+    const sourceContentIdentity = await artifactSourceIdentity(ctx, (await ctx.db.get(artifactId))!);
     const operationDigest = await artifactOperationDigest((await ctx.db.get(operationId))!);
     const baseContentDigest = await artifactScopeDigest(canonicalArtifactWriteContent("document", before.content));
     const resultContentDigest = await artifactScopeDigest(canonicalArtifactWriteContent("document", after.content));

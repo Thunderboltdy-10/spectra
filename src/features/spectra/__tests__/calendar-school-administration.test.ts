@@ -18,10 +18,6 @@ import {
 } from "../integrations/school/adapter";
 import { parseModelOperation } from "../operations/schema";
 import { APPLICATION_COMMAND_NAMES } from "@/app/api/spectra/run/harness/application-commands";
-import {
-  metricDefinition,
-  SPECTRA_METRIC_REGISTRY,
-} from "../administration/metric-registry";
 
 const root = resolve(__dirname, "../../../..");
 
@@ -280,33 +276,6 @@ describe("Calendar, School, and administration V2", () => {
     expect(source).toContain('query("calendarPeriodMaps")');
     expect(source).toContain('precision: "unknown" as const');
     expect(source).toContain('precision: "verified_period" as const');
-  });
-
-  it("registers every displayed core metric with source, privacy, freshness, and zero meaning", () => {
-    const ids = SPECTRA_METRIC_REGISTRY.map((metric) => metric.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const id of [
-      "account.work_created",
-      "account.active_workspaces",
-      "account.ai_runs",
-      "account.ai_completion_rate",
-      "account.model_tokens",
-      "account.collaboration_bytes",
-      "school.members",
-      "school.class_workspaces",
-      "platform.active_schools",
-      "platform.total_users",
-      "platform.work_created",
-      "platform.messages",
-      "platform.retention",
-    ]) {
-      const definition = metricDefinition(id);
-      expect(definition.source).toBeTruthy();
-      expect(definition.scope).toMatch(/account_private|school_aggregate|platform_aggregate/);
-      expect(definition.freshness).toBeTruthy();
-      expect(definition.zeroMeaning).toBeTruthy();
-      expect(definition.filters.length).toBeGreaterThan(0);
-    }
   });
 
   it("uses indexed platform administration reads rather than bare full-table scans", () => {

@@ -232,7 +232,7 @@ export function currentViewportSnapshot(
 }
 
 const APP_TARGET_ATTRIBUTES = [
-  "data-spectra-ai-target", "data-spectra-target", "data-ai-region", "data-node-id", "data-calendar-item-id",
+  "data-spectra-ai-target", "data-spectra-target", "data-ai-region", "data-node-row", "data-calendar-item-id",
 ];
 
 function appTargetSelector(targetKey: string): string {
@@ -542,7 +542,7 @@ export function AppChoreographyMount() {
         : surface?.target;
       const candidates = Array.from(
         document.querySelectorAll<HTMLElement>(
-          "[data-spectra-ai-target], [data-ai-region], [data-node-id], [data-calendar-item-id]",
+          "[data-spectra-ai-target], [data-ai-region], [data-node-row], [data-calendar-item-id]",
         ),
       );
       const target = targetKey
@@ -550,7 +550,7 @@ export function AppChoreographyMount() {
             [
               element.dataset.spectraAiTarget,
               element.dataset.aiRegion,
-              element.dataset.nodeId,
+              element.dataset.nodeRow,
               element.dataset.calendarItemId,
             ].includes(targetKey),
           )

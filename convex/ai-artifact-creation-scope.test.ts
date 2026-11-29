@@ -61,7 +61,7 @@ async function fixture(follow: "wipe" | "archive" | "create" = "wipe") {
       const result = { artifactId: artifact._id, versionId };
       await ctx.db.patch(createId, { output: { ...admission.operation.output,
         artifactWriteReceipt: { scope: admission.operationDigest, result,
-          sourceContentIdentity: await artifactSourceIdentity((await ctx.db.get(artifact._id))!), resultContentDigest: admission.resultContentDigest },
+          sourceContentIdentity: await artifactSourceIdentity(ctx, (await ctx.db.get(artifact._id))!), resultContentDigest: admission.resultContentDigest },
       } });
       const evidence: AiArtifactContentEvidence = { version: 1, operationDigest: admission.operationDigest,
         sourceContentIdentity: admission.scope.sourceContentIdentity, baseContentDigest: admission.scope.baseContentDigest,

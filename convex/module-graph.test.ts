@@ -114,8 +114,10 @@ function stringFunctionReferences(moduleNames: Set<string>) {
         // Tool concurrency domains reuse the "area:scope" shape but are lock
         // keys, not function paths.
         const lockKey = ts.isPropertyAssignment(node.parent) && node.parent.name.getText() === "concurrencyDomain";
+        // A retention rule's "sweeper:<pass>" names the sweeper pass that removes the rows.
+        const sweeperPass = file.endsWith("retention.ts") && ts.isPropertyAssignment(node.parent) && node.parent.name.getText() === "by";
         const pathArgument = match !== null && functionPathCallees.has(calleeName(node) ?? "");
-        if (match && (moduleNames.has(match[1]) || pathArgument) && !lockKey) {
+        if (match && (moduleNames.has(match[1]) || pathArgument) && !lockKey && !sweeperPass) {
           references.push({
             file: path.relative(repoRoot, file).split(path.sep).join("/"),
             line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,

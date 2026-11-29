@@ -47,6 +47,23 @@ function daySeries(
   return [...days.values()].sort((left, right) => left.day.localeCompare(right.day));
 }
 
+/** "2026-10-30".."2026-12-02" → ["2026-10", "2026-11", "2026-12"]. */
+function monthsBetween(fromDay: string, toDay: string) {
+  const months: string[] = [];
+  let [year, month] = fromDay.slice(0, 7).split("-").map(Number) as [number, number];
+  for (let guard = 0; guard < 24; guard++) {
+    const key = `${year}-${String(month).padStart(2, "0")}`;
+    months.push(key);
+    if (key >= toDay.slice(0, 7)) break;
+    month += 1;
+    if (month > 12) {
+      month = 1;
+      year += 1;
+    }
+  }
+  return months;
+}
+
 export const personalOverview = query({
   args: { from: v.number(), to: v.number() },
   handler: async (ctx, args) => {
@@ -67,7 +84,9 @@ export const personalOverview = query({
     ]);
     const workReady = artifactMigration?.state === "complete" && artifactMigration.version === ANALYTICS_MIGRATIONS.artifacts.version;
     const runsReady = runMigration?.state === "complete" && runMigration.version === ANALYTICS_MIGRATIONS.runs.version;
-    const [workRows, workspaceRows, runRows, meterRows] = await Promise.all([
+    // AI is counted by month (aiUsageMonth, 06): the months the range touches.
+    const months = monthsBetween(fromDay, toDay);
+    const [workRows, workspaceRows, runRows, aiMonths] = await Promise.all([
       workReady ? ctx.db
         .query("spectraArtifactSummaries")
         .withIndex("by_account_created", (q) =>
@@ -99,27 +118,22 @@ export const personalOverview = query({
         .order("desc")
         .take(ROW_LIMIT + 1) : [],
       ctx.db
-        .query("usageMeters")
-        .withIndex("by_account_day", (q) =>
-          q
-            .eq("accountId", actor.accountId)
-            .gte("day", fromDay)
-            .lte("day", toDay),
+        .query("aiUsageMonth")
+        .withIndex("by_account_month", (q) =>
+          q.eq("accountId", actor.accountId).gte("month", months[0]!).lte("month", months[months.length - 1]!),
         )
-        .take(ROW_LIMIT + 1),
+        .take(months.length),
     ]);
     const computedAt = Date.now();
     const workTruncated = workRows.length > ROW_LIMIT;
     const workspaceTruncated = workspaceRows.length > ROW_LIMIT;
     const runTruncated = runRows.length > ROW_LIMIT;
-    const meterTruncated = meterRows.length > ROW_LIMIT;
     const work = workRows.slice(0, ROW_LIMIT).filter(
       (item) => item.status !== "deleted" && item.blueprintKey !== "timetable",
     );
     // Archived history must not consume the active-workspace aggregation bound.
     const workspaces = workspaceRows.slice(0, ROW_LIMIT);
     const runs = runRows.slice(0, ROW_LIMIT);
-    const meters = meterRows.slice(0, ROW_LIMIT);
     const byType = [...work.reduce((result, item) => {
       if (item.blueprintKey === "timetable") return result;
       result.set(item.blueprintKey, (result.get(item.blueprintKey) ?? 0) + 1);
@@ -136,19 +150,11 @@ export const personalOverview = query({
       cancelled: runs.filter((item) => item.status === "cancelled").length,
     };
     const settledRuns = runOutcomes.completed + runOutcomes.failed + runOutcomes.cancelled;
-    const meterTotal = (category: "model_input_tokens" | "model_output_tokens" | "collaboration_bytes") =>
-      meters
-        .filter((item) => item.category === category)
-        .reduce((sum, item) => sum + item.quantity, 0);
-    const hasModelMeters = meters.some((item) => item.category === "model_input_tokens" || item.category === "model_output_tokens");
-    const hasCollaborationMeters = meters.some((item) => item.category === "collaboration_bytes");
-    const meteringState = (recorded: boolean) => recorded
-      ? metricState(meterTruncated, computedAt)
-      : ({
-          kind: "partial" as const,
-          details:
-            "No account metering rows were recorded for this metric in this range, so collection-disabled is not presented as zero.",
-        });
+    const aiTokens = aiMonths.reduce(
+      (sum, row) => sum + row.tokens.input + row.tokens.cachedInput + row.tokens.output + row.tokens.reasoning,
+      0,
+    );
+    const notMeasured = (details: string) => ({ kind: "partial" as const, details });
 
     return {
       range: { from: args.from, to: args.to, fromDay, toDay },
@@ -179,14 +185,15 @@ export const personalOverview = query({
           ) : preparingState,
         },
         modelTokens: {
-          value: hasModelMeters
-            ? meterTotal("model_input_tokens") + meterTotal("model_output_tokens")
-            : null,
-          state: meteringState(hasModelMeters),
+          value: aiMonths.length ? aiTokens : null,
+          state: aiMonths.length
+            ? metricState(false, computedAt, "Counted by calendar month: the months this range touches.")
+            : notMeasured("No AI use was counted in the months this range touches, so none is shown as zero."),
         },
+        // Live editing is measured by the collaboration service, not by Convex (06).
         collaborationBytes: {
-          value: hasCollaborationMeters ? meterTotal("collaboration_bytes") : null,
-          state: meteringState(hasCollaborationMeters),
+          value: null,
+          state: notMeasured("Live editing is measured by the collaboration service and is not shown here yet."),
         },
       },
       byType: byType.sort((left, right) => right.value - left.value),

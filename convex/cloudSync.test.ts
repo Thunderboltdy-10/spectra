@@ -83,6 +83,41 @@ describe("cloud links keep a work and its Notion page or Google file together", 
     expect(await t.mutation(internal.cloudSync.claim, { bindingId })).toMatchObject({ state: "sending" });
   });
 
+  it("follows the link's timing: only Sync now when it is manual, opens and edits when on save and open", async () => {
+    const t = make();
+    const { accountId, workId, bindingId } = await seed(t);
+    const choose = (timing: "manual" | "on-save-open") => t.run(async (ctx) => {
+      const existing = await ctx.db.query("syncPolicies").withIndex("by_account_scope", (q) => q.eq("accountId", accountId).eq("scopeKind", "item").eq("scopeId", String(workId))).unique();
+      if (existing) return ctx.db.patch(existing._id, { timing });
+      await ctx.db.insert("syncPolicies", { accountId, scopeKind: "item", scopeId: String(workId), preset: "both", contentDirection: "bidirectional",
+        discovery: "explicit", structure: "independent", cloudContent: "full", includeGlobs: [], excludeGlobs: [], timing,
+        protectedOriginal: false, createdAt: Date.now(), updatedAt: Date.now() });
+    });
+    const event = { type: "page.content_updated", pageId: "abcdef0123456789abcdef0123456789", workspaceId: "workspace-1", authors: [] };
+    await choose("manual");
+    await edit(t, workId);
+    await t.mutation(internal.cloudSync.notionEvent, event);
+    expect(await row(t, bindingId)).toMatchObject({ state: "settled", pull: false, push: false });
+    await choose("on-save-open");
+    await t.mutation(internal.cloudSync.notionEvent, event);
+    expect(await row(t, bindingId)).toMatchObject({ state: "settled", pull: false });
+    await edit(t, workId);
+    expect(await row(t, bindingId)).toMatchObject({ state: "waiting", push: true });
+  });
+
+  it("writes today's effective timing as each stored choice before enforcing it, and can put it back", async () => {
+    const t = make();
+    const { accountId, workId } = await seed(t);
+    await t.run((ctx) => ctx.db.insert("syncPolicies", { accountId, scopeKind: "item", scopeId: String(workId), preset: "both",
+      contentDirection: "bidirectional", discovery: "explicit", structure: "independent", cloudContent: "full", includeGlobs: [],
+      excludeGlobs: [], timing: "manual", protectedOriginal: false, createdAt: Date.now(), updatedAt: Date.now() }));
+    expect(await t.mutation(internal.syncPolicy.adoptEffectiveTiming, {})).toMatchObject({ done: true, scanned: 1, changed: 1 });
+    const timing = () => t.run(async (ctx) => (await ctx.db.query("syncPolicies").first())?.timing);
+    expect(await timing()).toBe("continuous");
+    expect(await t.mutation(internal.syncPolicy.undoEffectiveTimingAdoption, { accountId })).toEqual({ restored: 1 });
+    expect(await timing()).toBe("manual");
+  });
+
   it("ignores another workspace's event for the same page id", async () => {
     const t = make();
     const { bindingId } = await seed(t);
@@ -238,6 +273,27 @@ describe("cloud links keep a work and its Notion page or Google file together", 
     await t.run((ctx) => ctx.db.patch(bindingId, { state: "sending", sentGeneration: 2 }));
     await expect(t.mutation(internal.cloudSync.commit, { bindingId, generation: 2, change: { kind: "device", title: "x", tags: [] } }))
       .rejects.toThrow(/CONNECTOR_HEAD_STALE/);
+  });
+
+  it("opening a linked work asks only whether the remote moved, until something else needs a sync", async () => {
+    const t = make();
+    const { workId, bindingId } = await seed(t);
+    await t.run(async (ctx) => {
+      const now = Date.now();
+      const binding = (await ctx.db.get(bindingId))!;
+      const work = (await ctx.db.get(workId))!;
+      await ctx.db.insert("schoolMemberships", { accountId: binding.accountId, schoolId: work.schoolId!, role: "student", status: "active", joinedAt: now, createdAt: now, updatedAt: now });
+      await ctx.db.patch(bindingId, { syncedAt: now - 120_000, remoteVersion: "v1" });
+    });
+    const owner = t.withIdentity({ subject: "clerk_cloud", email: "cloud@example.test", emailVerified: true });
+    expect(await owner.mutation(api.cloudConnections.opened, { workId })).toEqual({ checked: 1 });
+    expect(await row(t, bindingId)).toMatchObject({ pull: true, check: true, state: "waiting" });
+    const checking = await t.query(internal.cloudSync.context, { bindingId });
+    expect(checking?.binding).toMatchObject({ pull: true, check: true });
+    // A Spectra edit while it waits: the sync has something to write, so it reads the remote too.
+    await edit(t, workId);
+    expect(await row(t, bindingId)).toMatchObject({ push: true });
+    expect((await t.query(internal.cloudSync.context, { bindingId }))?.binding.check).toBe(false);
   });
 
   it("counts each connection's links for the places panel, and only the owner sees them", async () => {

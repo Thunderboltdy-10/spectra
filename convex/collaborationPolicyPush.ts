@@ -1,13 +1,18 @@
 import { v } from "convex/values";
 import { internalAction } from "./functions";
 
-/** The gateway's address as Convex can reach it, when the gateway is deployed. */
+/**
+ * The gateway's address as Convex can reach it, when the gateway is deployed.
+ * `SPECTRA_GATEWAY_URL` names it; deployments set before that setting existed still
+ * reach it through the agent hub's address, which lives on the same gateway.
+ */
 export function collaborationGatewayOrigin() {
-  const url = process.env.SPECTRA_AGENT_HUB_URL?.trim();
+  const url = process.env.SPECTRA_GATEWAY_URL?.trim() || process.env.SPECTRA_AGENT_HUB_URL?.trim();
   if (!url) return null;
   try {
     const parsed = new URL(url);
-    return `${parsed.protocol === "wss:" ? "https:" : "http:"}//${parsed.host}`;
+    const secure = parsed.protocol === "wss:" || parsed.protocol === "https:";
+    return `${secure ? "https:" : "http:"}//${parsed.host}`;
   } catch {
     return null;
   }

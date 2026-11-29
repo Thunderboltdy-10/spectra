@@ -457,6 +457,27 @@
 .opening-page > .opening-prism:has(~ [role="alert"]) {
   display: none;
 }
+/* In a browser the shell's frame waits for the account; the desktop app keeps
+   the prism its start page handed over. */
+html:not([data-spectra-app="desktop"]) .opening-page:has(> .spectra-shell-frame) {
+  display: block;
+  padding: 0;
+}
+.spectra-shell-frame {
+  position: fixed;
+  inset: 0;
+}
+.opening-page > .spectra-shell-frame:has(~ [role="alert"]),
+html[data-spectra-app="desktop"] .spectra-shell-frame,
+html:not([data-spectra-app="desktop"]) .opening-page > .opening-prism {
+  display: none;
+}
+html:not([data-spectra-app="desktop"]) .opening-page:has(> .spectra-shell-frame) > [role="alert"] {
+  position: fixed;
+  top: 50%;
+  left: calc(50% + var(--spectra-rail-width, 0px) / 2);
+  transform: translate(-50%, -50%);
+}
 .opening-prism {
   position: fixed;
   top: 50%;
@@ -471,6 +492,7 @@
 .opening-note {
   position: fixed;
   top: calc(50% + 104px);
+  z-index: 1;
   left: 0;
   right: 0;
   margin: 0;
@@ -840,10 +862,19 @@ html[data-spectra-sidebar-collapsed="true"]
   min-height: 0 !important;
 }
 
-/* Loading placeholders: with the field on, the field draws them as ghosts, so their own pulse stops. */
-html[data-life="on"] [data-life-ghost],
+/* Loading placeholders: with the field on, the field draws them as ghosts, so their own pulse stops.
+   The one tiny animation left is how a placeholder announces itself: its `animationstart` tells the field
+   it is drawn (life-field.tsx), so nothing watches the whole page for it. */
+html[data-life="on"] [data-life-ghost] {
+  animation: spectra-life-ghost-seen 1ms;
+}
 html[data-life="on"] [data-life-ghost] [data-life-ghost-bar] {
   animation: none;
+}
+@keyframes spectra-life-ghost-seen {
+  to {
+    --spectra-life-ghost-seen: 1;
+  }
 }
 
 /* ---------------------------------------------------------------- the band

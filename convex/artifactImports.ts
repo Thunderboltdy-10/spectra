@@ -1,4 +1,5 @@
 import { loadVersionAfter } from "./artifactSnapshots";
+import { liveVectorOf } from "./artifactLiveState";
 import { v } from "convex/values";
 import { validateContentAdoption } from "./collaborationDurablePayload";
 import { action, query } from "./functions";
@@ -84,7 +85,7 @@ export const begin = mutation({
       schoolId: artifact.schoolId,
       ownerAccountId: actor.accountId,
       ...(artifact.currentVersionId ? { targetVersionId: artifact.currentVersionId } : {}),
-      ...(artifact.liveStateVectorHash ? { targetStateVectorHash: artifact.liveStateVectorHash } : {}),
+      ...(await liveVectorOf(ctx, artifact).then((vector) => vector ? { targetStateVectorHash: vector } : {})),
       ...(rootRoom
         ? {
             targetRoomId: rootRoom._id,

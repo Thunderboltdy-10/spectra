@@ -11,7 +11,8 @@ import { bumpPolicyVersion } from "./authorityShared";
 import { releaseClaimsForAccount } from "./regionClaims";
 import { releasePayloadIfUnreferenced } from "./payloadLifecycle";
 import { deleteStorageIfNoOtherBinding } from "./durableStorageBindings";
-import { schoolStorageRow } from "./metering";
+import { limitUsage, schoolStorageRow } from "./metering";
+import { platformAiMonth, schoolAiMonth } from "./aiCost";
 
 type Ctx = QueryCtx | MutationCtx;
 
@@ -83,6 +84,7 @@ export const agentGovernance = query({
     // few agents failed on a large school.
     const ofSchool = <T extends { schoolId: Id<"schools"> }>(rows: T[]) =>
       rows.filter((row) => row.schoolId === school._id);
+    const usageSince = day(now - 29 * 24 * 60 * 60_000);
     const perAgent = await Promise.all(
       [...visibleAgentIds].map(async (resourceId) => {
         const agentId = ctx.db.normalizeId("spectraArtifacts", resourceId);
@@ -92,7 +94,8 @@ export const agentGovernance = query({
             ctx.db.get(agentId),
             ctx.db
               .query("agentUsageAggregates")
-              .withIndex("by_agent_day", (q) => q.eq("agentId", agentId))
+              // "Times used" means the last 30 days, as its label says.
+              .withIndex("by_agent_day", (q) => q.eq("agentId", agentId).gte("day", usageSince))
               .collect(),
             ctx.db
               .query("agentFeedback")
@@ -227,47 +230,13 @@ async function lastActiveAdminCount(
   ).length;
 }
 
-async function schoolUsage(
-  ctx: Ctx,
-  schoolId: Id<"schools">,
-  fromDay: string,
-  toDay: string,
-) {
-  const meters = await ctx.db
-    .query("usageMeters")
-    .withIndex("by_school_day", (q) =>
-      q.eq("schoolId", schoolId).gte("day", fromDay).lte("day", toDay),
-    )
-    .collect();
-  const totals: Record<string, number> = {
-    storage_bytes: 0,
-    bandwidth_bytes: 0,
-    model_input_tokens: 0,
-    model_output_tokens: 0,
-    render_milliseconds: 0,
-    collaboration_bytes: 0,
-  };
-  const series: Record<string, Record<string, number>> = {};
-  // Each day's meters by who used them, for the chart's split by person;
-  // what no one account used (shared work, the school's own) is "school".
-  const parts: Record<string, Record<string, Record<string, number>>> = {};
-  for (const meter of meters) {
-    totals[meter.category] = (totals[meter.category] ?? 0) + meter.quantity;
-    series[meter.day] ??= {};
-    series[meter.day]![meter.category] =
-      (series[meter.day]![meter.category] ?? 0) + meter.quantity;
-    const who = meter.accountId ?? "school";
-    const byCategory = ((parts[meter.day] ??= {})[meter.category] ??= {});
-    byCategory[who] = (byCategory[who] ?? 0) + meter.quantity;
-  }
-  return {
-    totals,
-    series: Object.entries(series)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([date, values]) => ({ day: date, values, parts: parts[date] ?? {} })),
-    completeThrough: toDay,
-    stored: await schoolStoredInventory(ctx, schoolId),
-  };
+/**
+ * The school's usage meters are summed by the telemetry Worker from log lines
+ * (06); the page reads them there with a school-scoped token. Convex returns
+ * only what the school keeps now.
+ */
+async function schoolUsage(ctx: Ctx, schoolId: Id<"schools">, toDay: string) {
+  return { completeThrough: toDay, stored: await schoolStoredInventory(ctx, schoolId) };
 }
 
 const STORED_COUNT_CAP = 2000;
@@ -377,7 +346,7 @@ export const schoolOverview = mutation({
           q.eq("scope", "school").eq("schoolId", school._id),
         )
         .unique(),
-      schoolUsage(ctx, school._id, args.fromDay, args.toDay),
+      schoolUsage(ctx, school._id, args.toDay),
       ctx.db
         .query("operationalCounters")
         .withIndex("by_school_day", (q) =>
@@ -478,6 +447,7 @@ export const schoolOverview = mutation({
         aiRuns: counterMetricState,
       },
       computedAt,
+      aiMonth: await schoolAiMonth(ctx, school._id, activeMembers.length, computedAt),
       usage: {
         ...usage,
         // Names for the people the chart splits by: members the admin already sees in People.
@@ -2171,7 +2141,6 @@ export const platformOverview = mutation({
       feedback,
       incidentGroups,
       requestGroups,
-      selectedMeters,
       selectedCounters,
       failedRunCounters,
     ] = await Promise.all([
@@ -2216,10 +2185,6 @@ export const platformOverview = mutation({
         ),
       ),
       ctx.db
-        .query("usageMeters")
-        .withIndex("by_day", (q) => q.gte("day", args.fromDay).lte("day", args.toDay))
-        .collect(),
-      ctx.db
         .query("operationalCounters")
         .withIndex("by_day", (q) => q.gte("day", args.fromDay).lte("day", args.toDay))
         .collect(),
@@ -2235,28 +2200,6 @@ export const platformOverview = mutation({
       selectedCounters
         .filter((counter) => counter.category === category)
         .reduce((sum, counter) => sum + counter.quantity, 0);
-    const totals: Record<string, number> = {
-      storage_bytes: 0,
-      bandwidth_bytes: 0,
-      model_input_tokens: 0,
-      model_output_tokens: 0,
-      render_milliseconds: 0,
-      collaboration_bytes: 0,
-    };
-    const usageByDay: Record<string, Record<string, number>> = {};
-    const usageBySchool = new Map<string, number>();
-    for (const meter of selectedMeters) {
-      totals[meter.category] = (totals[meter.category] ?? 0) + meter.quantity;
-      usageByDay[meter.day] ??= {};
-      usageByDay[meter.day]![meter.category] =
-        (usageByDay[meter.day]![meter.category] ?? 0) + meter.quantity;
-      // Ranked by one unit: bytes and tokens do not add up to anything.
-      if (meter.schoolId && (meter.category === "model_input_tokens" || meter.category === "model_output_tokens"))
-        usageBySchool.set(
-          meter.schoolId,
-          (usageBySchool.get(meter.schoolId) ?? 0) + meter.quantity,
-        );
-    }
     const schoolMap = new Map(
       schools.map((school) => [String(school._id), school]),
     );
@@ -2270,22 +2213,10 @@ export const platformOverview = mutation({
           details:
             "No operational counters exist in this range, so uninstrumented activity is not shown as zero.",
         });
-    const meterMetricState = selectedMeters.length
-      ? directMetricState
-      : ({
-          kind: "partial" as const,
-          details:
-            "No usage meters exist in this range, so disabled metering is not shown as zero.",
-        });
+    const aiMonth = await platformAiMonth(ctx, computedAt);
+    // Usage meters are the telemetry Worker's now (06); what Convex can vouch for is listed here.
     const serviceHealth = [
-      {
-        service: "Model metering",
-        status:
-          (totals.model_input_tokens ?? 0) + (totals.model_output_tokens ?? 0) >
-          0
-            ? "operational"
-            : "unknown",
-      },
+      { service: "AI", status: aiMonth.people > 0 ? "operational" : "unknown" },
       {
         service: "ManageBac",
         status: integrations.some((item) =>
@@ -2293,16 +2224,6 @@ export const platformOverview = mutation({
         )
           ? "degraded"
           : "operational",
-      },
-      {
-        service: "Storage metering",
-        status: selectedMeters.length ? "operational" : "unknown",
-      },
-      {
-        service: "Collaboration",
-        status: selectedMeters.some((meter) => meter.category === "collaboration_bytes")
-          ? "operational"
-          : "unknown",
       },
     ];
     await writeAuditEvent(ctx, {
@@ -2337,7 +2258,7 @@ export const platformOverview = mutation({
         artifactsCreated: counterMetricState,
         messages: counterMetricState,
         retentionPercent: directMetricState,
-        storageBytes: meterMetricState,
+        storageBytes: directMetricState,
         integrationHealth: directMetricState,
         feedback: directMetricState,
         failedRuns24h: failedRunCounters.length
@@ -2346,13 +2267,8 @@ export const platformOverview = mutation({
         openRequests: directMetricState,
       },
       computedAt,
-      usage: {
-        totals,
-        series: Object.entries(usageByDay)
-          .sort(([left], [right]) => left.localeCompare(right))
-          .map(([date, values]) => ({ day: date, values })),
-        completeThrough: args.toDay,
-      },
+      aiMonth,
+      usage: { completeThrough: args.toDay },
       // Files kept now across schools (running balances), not the range's change.
       storageBytes: (
         await Promise.all(schools.map(async (school) => (await schoolStorageRow(ctx, school._id))?.quantity ?? 0))
@@ -2380,9 +2296,8 @@ export const platformOverview = mutation({
           .sort((left, right) => right[1] - left[1])
           .slice(0, 8),
       },
-      topSchools: [...usageBySchool.entries()]
-        .sort((left, right) => right[1] - left[1])
-        .slice(0, 10)
+      // By this month's AI cost.
+      topSchools: aiMonth.bySchool
         .map(([schoolId, usage]) => ({
           schoolId,
           name: schoolMap.get(schoolId)?.name ?? "Unavailable school",
@@ -2893,38 +2808,23 @@ export const simulateLimitPolicy = query({
   },
   handler: async (ctx, args) => {
     await platformOperator(ctx);
-    const meters = await ctx.db
-      .query("usageMeters")
-      .withIndex("by_school_day", (q) => q.eq("schoolId", args.schoolId))
-      .collect();
-    const today = day(Date.now());
-    const monthStart = `${today.slice(0, 7)}-01`;
+    const now = Date.now();
     return {
       schoolId: args.schoolId,
-      evaluatedAt: Date.now(),
-      evaluations: args.rules.map((rule) => {
-        const value = meters
-          .filter((meter) => {
-            if (rule.period === "day") return meter.day === today;
-            if (rule.period === "month") return meter.day >= monthStart;
-            return true;
-          })
-          .filter((meter) =>
-            rule.category === "model_tokens"
-              ? ["model_input_tokens", "model_output_tokens"].includes(
-                  meter.category,
-                )
-              : meter.category === rule.category,
-          )
-          .reduce((sum, meter) => sum + meter.quantity, 0);
-        return {
-          ...rule,
-          current: value,
-          warning: rule.warningAt !== undefined && value >= rule.warningAt,
-          wouldBlock: value >= rule.maximum,
-          remaining: Math.max(0, rule.maximum - value),
-        };
-      }),
+      evaluatedAt: now,
+      evaluations: await Promise.all(
+        args.rules.map(async (rule) => {
+          // Only storage and AI have totals; anything else is not measured here.
+          const value = await limitUsage(ctx, args.schoolId, rule.category, rule.period, now);
+          return {
+            ...rule,
+            current: value,
+            warning: value !== null && rule.warningAt !== undefined && value >= rule.warningAt,
+            wouldBlock: value !== null && value >= rule.maximum,
+            remaining: value === null ? null : Math.max(0, rule.maximum - value),
+          };
+        }),
+      ),
     };
   },
 });
@@ -3355,8 +3255,8 @@ const EXPORT_SECTIONS: ExportSection[] = [
       (db, schoolId) =>
         exportStream(
           db
-            .query("usageMeters")
-            .withIndex("by_school_day", (q) => q.eq("schoolId", schoolId)),
+            .query("schoolUsageTotals")
+            .withIndex("by_school_period", (q) => q.eq("schoolId", schoolId)),
         ),
     ],
   },

@@ -5,10 +5,9 @@ import Link from "next/link";
 import { useAuth, useClerk, useUser } from "@clerk/nextjs";
 import { usePathname } from "next/navigation";
 import { useConvexAuth } from "convex/react";
-import { useQuery } from "@/features/spectra/data/use-kept-query";
+import { useAccountSession } from "@/features/spectra/data/shared-queries";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/auth/auth-shell";
-import { api } from "../../convex/_generated/api";
 
 /*
  * Spectra opens only for an account that belongs to a school (or a platform
@@ -77,7 +76,7 @@ export function AccountGate({
   const { isAuthenticated } = useConvexAuth();
   const { user } = useUser();
   const pathname = usePathname() ?? "";
-  const session = useQuery(api.identity.session, isAuthenticated ? {} : "skip");
+  const session = useAccountSession();
   const [registration, setRegistration] = useState<Registration>("idle");
   const [attempt, setAttempt] = useState(0);
 

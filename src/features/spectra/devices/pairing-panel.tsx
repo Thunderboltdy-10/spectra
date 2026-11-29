@@ -67,7 +67,7 @@ function PairingCard({
         <div className="space-y-3">
           <p className="text-ui font-medium text-[var(--text-primary)]">Get Spectra for desktop</p>
           <p className="max-w-xl text-caption text-[var(--text-secondary)]">
-            Spectra for desktop keeps the folders you choose on this computer in sync through Bridge. Download it, then:
+            Spectra for desktop keeps the folders you choose on this computer in sync. Download it, then:
           </p>
           <BridgeInstallSteps platform={state.platform} />
           <div className="flex flex-wrap items-center gap-2">

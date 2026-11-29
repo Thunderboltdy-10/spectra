@@ -1,4 +1,5 @@
 import type { Doc } from "./_generated/dataModel";
+import { liveVectorOf } from "./artifactLiveState";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { containsPinnedArtifactPlacement, type PinnedPlacementTarget } from "../shared/artifact-embed-placement";
 import { isDurableContentRef } from "../shared/durable-content";
@@ -72,7 +73,7 @@ export async function currentPinnedPlacementHead(ctx: QueryCtx | MutationCtx, in
   const { hash: headHash } = await snapshotHash({
     target, typeKey: input.host.blueprintKey, content: input.host.content,
     versionId: input.host.currentVersionId ?? null,
-    liveStateVectorHash: input.host.liveStateVectorHash ?? null,
+    liveStateVectorHash: (await liveVectorOf(ctx, input.host)) ?? null,
     room: room ? {
       id: room._id, status: room.status, typeKey: room.typeKey, schemaVersion: room.schemaVersion,
       nextSequence: room.nextSequence, snapshotSequence: room.snapshotSequence,

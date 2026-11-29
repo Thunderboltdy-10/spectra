@@ -1,6 +1,7 @@
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
+import { policyAllowsTrigger, type SyncTiming, type SyncTrigger } from "../shared/sync-policy";
 
 /*
  * The hot-path half of cloud connectors (cloudSync.ts): flagging a link when
@@ -82,15 +83,43 @@ export function stickyPark(row: Doc<"cloudBindings">) {
  * window write nothing, and a waiting row only moves its quiet window (the
  * claim already scheduled reads it).
  */
-export async function flagBinding(ctx: SyncCtx, binding: Doc<"cloudBindings">, side: Side, options: { unstick?: boolean } = {}) {
+/**
+ * The link's "When to sync" choice: its own, else the account's, else continuous.
+ * Read straight from the two rows so the artifact trigger stays light.
+ */
+async function storedTiming(ctx: SyncCtx, binding: Doc<"cloudBindings">): Promise<SyncTiming> {
+  for (const [scopeKind, scopeId] of [["item", String(binding.workId)], ["account", String(binding.accountId)]] as const) {
+    const policy = await ctx.db
+      .query("syncPolicies")
+      .withIndex("by_account_scope", (q) => q.eq("accountId", binding.accountId).eq("scopeKind", scopeKind).eq("scopeId", scopeId))
+      .unique();
+    if (policy) return policy.timing;
+  }
+  return "continuous";
+}
+
+/**
+ * Marks a link as owing a pull or a push. `trigger` says what noticed the change;
+ * a link whose timing doesn't allow it (only "Sync now", say) waits for the person.
+ */
+export async function flagBinding(
+  ctx: SyncCtx,
+  binding: Doc<"cloudBindings">,
+  side: Side,
+  options: { unstick?: boolean; trigger: SyncTrigger },
+) {
+  if (!policyAllowsTrigger(await storedTiming(ctx, binding), options.trigger)) return;
   const now = Date.now();
   if (binding.state === "waiting" && binding[side] && now - binding.changedAt < COALESCE_MS) return;
   // A page that is gone or a connection that ended stays parked until the remote side or the student moves.
   const resting = binding.state === "settled" || (binding.state === "parked" && (side === "pull" || options.unstick || !stickyPark(binding)));
   const flagged = { ...binding, [side]: true };
   const dueAt = resting ? Math.max(now + idleFor(flagged), budgetOpensAt(binding, now)) : binding.dueAt;
+  // An open asks only whether the remote moved (02's version check); any other reason to sync reads it.
+  const check = options.trigger === "open" && side === "pull" && (resting || binding.check === true);
   await ctx.db.patch(binding._id, {
     [side]: true,
+    check: check || undefined,
     generation: binding.generation + 1,
     changedAt: now,
     attempts: binding.state === "sending" ? binding.attempts : 0,
@@ -108,7 +137,7 @@ export async function flagBinding(ctx: SyncCtx, binding: Doc<"cloudBindings">, s
  */
 export async function noteCloudChange(ctx: SyncCtx, workId: Id<"spectraArtifacts">) {
   const bindings = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", workId)).take(BINDINGS_PER_WORK);
-  for (const binding of bindings) await flagBinding(ctx, binding, "push");
+  for (const binding of bindings) await flagBinding(ctx, binding, "push", { trigger: "save" });
 }
 
 /** Removes a link and its base. The last link of a work clears its mark. */

@@ -151,6 +151,20 @@ export async function readRunPreferences(actorClerkId: string): Promise<RunPrefe
   };
 }
 
+/** A person asked, or a schedule began the run while no one may be at a computer. */
+export type RunOrigin = "person" | "schedule";
+
+/**
+ * A schedule's run starts on Spectra's model: Claude Code and Codex need a
+ * computer that is on (07, "Scheduled runs"). The person's permissions and
+ * reasoning level stay theirs.
+ */
+export function preferencesForOrigin(preferences: RunPreferences, origin: RunOrigin | undefined): RunPreferences {
+  if (origin !== "schedule") return preferences;
+  const { model: _model, ...runtime } = preferences.runtime;
+  return { ...preferences, runtime: { ...runtime, provider: "spectra", then: ["spectra"] } };
+}
+
 /** This thread's earlier turns, oldest first. Never another thread's. */
 export type ThreadHistory = {
   /** What the model replays: the thread's notes, then its recent messages. */

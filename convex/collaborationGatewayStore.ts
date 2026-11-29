@@ -14,6 +14,7 @@ import { commitChangeGroup, HUMAN_CHANGE_IDLE_MS } from "./changeGroups";
 import { timetableContentContainsPersonalState } from "./quizPrivacy";
 import { changedArtifactRegionIds } from "../src/features/spectra/collaboration/artifact-yjs-model";
 import { syncSourceNodes } from "./orgTreeShared";
+import { ARTIFACT_ROW_TOUCH_MS, setLiveVector, withLiveVector } from "./artifactLiveState";
 import { unedited, workEdited } from "../shared/work-edit";
 import { isArtifactTypeKey } from "../src/features/spectra/artifacts/registry";
 import { claimAuthorizesGatewayUpdate } from "./collaborationClaimAuthorization";
@@ -370,7 +371,7 @@ export const load = internalQuery({
       )
       .unique();
     if (!room || room.status === "closed") return null;
-    const artifact = await ctx.db.get(args.artifactId);
+    const artifact = await withLiveVector(ctx, await ctx.db.get(args.artifactId));
     if (!artifact) return null;
     // OneNote's changes are merged object by object and never clash with
     // Spectra's (a clash keeps Spectra's words, which are written back), so a
@@ -474,7 +475,7 @@ export const recoverNativeSnapshot = internalMutation({
   handler: async (ctx, args) => {
     const [actor, artifact, room] = await Promise.all([
       getActorForAccountId(ctx, args.accountId),
-      ctx.db.get(args.artifactId),
+      ctx.db.get(args.artifactId).then((stored) => withLiveVector(ctx, stored)),
       ctx.db
         .query("collaborationRooms")
         .withIndex("by_artifact_partition", (q) =>
@@ -619,11 +620,11 @@ export const recoverNativeSnapshot = internalMutation({
           updatedAt: now,
         }),
         ctx.db.patch(artifact._id, {
-          liveStateVectorHash: undefined,
           syncState: "synchronized",
           lastSynchronizedAt: now,
           updatedAt: unedited(artifact.updatedAt),
         }),
+        setLiveVector(ctx, artifact._id, null, { now }),
       ]);
       return {
         recovered: true,
@@ -669,11 +670,11 @@ export const recoverNativeSnapshot = internalMutation({
         updatedAt: now,
       }),
       ctx.db.patch(artifact._id, {
-        liveStateVectorHash: undefined,
         syncState: "synchronized",
         lastSynchronizedAt: now,
         updatedAt: unedited(artifact.updatedAt),
       }),
+      setLiveVector(ctx, artifact._id, null, { now }),
     ]);
     return { recovered: true, previousHeadSequence: headSequence };
   },
@@ -705,7 +706,7 @@ export const bootstrapNative = internalMutation({
   handler: async (ctx, args) => {
     const [actor, artifact, room] = await Promise.all([
       getActorForAccountId(ctx, args.accountId),
-      ctx.db.get(args.artifactId),
+      ctx.db.get(args.artifactId).then((stored) => withLiveVector(ctx, stored)),
       ctx.db
         .query("collaborationRooms")
         .withIndex("by_artifact_partition", (q) =>
@@ -851,9 +852,9 @@ export const bootstrapNative = internalMutation({
       ctx.db.patch(artifact._id, {
         ...projectionPatch,
         syncState: "synchronized",
-        liveStateVectorHash: args.stateVectorHash,
         lastSynchronizedAt: now,
       }),
+      setLiveVector(ctx, artifact._id, args.stateVectorHash, { now }),
     ]);
     /* The tree caches the name, so it follows (D40). Starting the room is part of
        opening the work, so the moment it was last edited stays (D42). */
@@ -921,7 +922,7 @@ export async function appendRoomUpdate(
     const providerContext = options.provider;
     const [actor, artifact, room] = await Promise.all([
       getActorForAccountId(ctx, args.accountId),
-      ctx.db.get(args.artifactId),
+      ctx.db.get(args.artifactId).then((stored) => withLiveVector(ctx, stored)),
       ctx.db
         .query("collaborationRooms")
         .withIndex("by_artifact_partition", (q) =>
@@ -1147,11 +1148,11 @@ export async function appendRoomUpdate(
           uncompactedBytes: room.uncompactedBytes + effectiveByteLength,
           updatedAt: now,
         }),
-        ctx.db.patch(artifact._id, {
-          syncState: "synchronized",
-          liveStateVectorHash: args.stateVectorHash,
-          lastSynchronizedAt: now,
-        }),
+        // The frontier moves with every append; the artifact row only when its sync state changes.
+        setLiveVector(ctx, artifact._id, args.stateVectorHash, { now }),
+        artifact.syncState === "synchronized"
+          ? Promise.resolve()
+          : ctx.db.patch(artifact._id, { syncState: "synchronized", lastSynchronizedAt: now }),
       ]);
       await ctx.db.insert("collaborationReceipts", { roomId: room._id, idempotencyKey, clientId, actorAccountId: actor.accountId,
         sequence, stateVectorHash: args.stateVectorHash, digest: updateDigest, byteLength: effectiveByteLength, createdAt: now });
@@ -1373,13 +1374,18 @@ export async function appendRoomUpdate(
     const edited =
       now - artifact.updatedAt < EDIT_SHOWN_MS ||
       (!args.nativeInitialization && (!projection || workEdited(artifact, finalSnapshot)));
-    await ctx.db.patch(artifact._id, {
-      ...projectionPatch,
-      syncState: "synchronized",
-      liveStateVectorHash: args.stateVectorHash,
-      lastSynchronizedAt: now,
-      updatedAt: edited ? now : unedited(artifact.updatedAt),
-    });
+    // The frontier and the exact edit time go to the live-state row on every append. The artifact
+    // row (and with it the summary, read models and listings its trigger maintains) changes only
+    // when something on it changes: a projection, a sync state, or a last-edited time over 30 s old.
+    await setLiveVector(ctx, artifact._id, args.stateVectorHash, { now, ...(edited ? { editedAt: now } : {}) });
+    const touchRow = edited && now - artifact.updatedAt >= ARTIFACT_ROW_TOUCH_MS;
+    if (Object.keys(projectionPatch).length || artifact.syncState !== "synchronized" || touchRow)
+      await ctx.db.patch(artifact._id, {
+        ...projectionPatch,
+        syncState: "synchronized",
+        lastSynchronizedAt: now,
+        updatedAt: edited ? (touchRow || Object.keys(projectionPatch).length ? now : artifact.updatedAt) : unedited(artifact.updatedAt),
+      });
     /* A title typed in the editor is a rename. The tree caches names so a
        Library row never has to fan out — which means it has to follow here, in
        the same transaction, not on the next full read (D40). The same write
@@ -1461,7 +1467,7 @@ export const checkpoint = internalMutation({
   handler: async (ctx, args) => {
     const [actor, artifact, room] = await Promise.all([
       getActorForAccountId(ctx, args.accountId),
-      ctx.db.get(args.artifactId),
+      ctx.db.get(args.artifactId).then((stored) => withLiveVector(ctx, stored)),
       ctx.db
         .query("collaborationRooms")
         .withIndex("by_artifact_partition", (q) =>
@@ -1587,10 +1593,10 @@ export const checkpoint = internalMutation({
       ...artifactProjectionPatch(projection, args.projectionHash),
       title: listingTitle,
       syncState: "synchronized",
-      liveStateVectorHash: args.stateVectorHash,
       lastSynchronizedAt: now,
       updatedAt: edited ? now : unedited(artifact.updatedAt),
     });
+    await setLiveVector(ctx, artifact._id, args.stateVectorHash, { now });
     await ctx.db.patch(room._id, {
       lastProjectionSequence: throughSequence,
       lastProjectionAt: now,

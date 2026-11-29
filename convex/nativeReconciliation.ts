@@ -1,4 +1,5 @@
 import { v, type ObjectType } from "convex/values";
+import { setLiveVector, withLiveVector } from "./artifactLiveState";
 import { query } from "./functions";
 import { internalMutation } from "./orgNodeMutation";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -42,7 +43,7 @@ type ReadCtx = QueryCtx | MutationCtx;
 
 async function authorizedArtifact(ctx: ReadCtx, workId: Id<"spectraArtifacts">, accountId: Id<"accounts">) {
   const actor = await getActorForAccountId(ctx, accountId);
-  const artifact = await ctx.db.get(workId);
+  const artifact = await withLiveVector(ctx, await ctx.db.get(workId));
   if (!actor || !artifact || artifact.ownerAccountId !== accountId || artifact.schoolId !== actor.schoolId ||
       !["active", "draft"].includes(artifact.status)) throw new Error("WORK_NOT_FOUND");
   await requireArtifactCapabilityByAuthority(ctx, actor, workId, "modify");
@@ -282,7 +283,8 @@ export const commit = internalMutation({
     // Canonical projection may lag acknowledged human deltas. Materialize the
     // exact fenced before head and close its human history before appending the
     // native operation, all in this transaction (no observable partial phase).
-    await ctx.db.patch(artifact._id, { ...before, contentHash: args.beforeProjectionHash, liveStateVectorHash: append.baseStateVectorHash });
+    await ctx.db.patch(artifact._id, { ...before, contentHash: args.beforeProjectionHash });
+    await setLiveVector(ctx, artifact._id, append.baseStateVectorHash);
     await ctx.db.patch(room._id, { lastProjectionSequence: room.nextSequence - 1 });
     await commitHumanCheckpoint(ctx, artifact._id, nativeCheckpointLabel(local.nativeFormat), { kind: "pre_native_checkpoint" });
     const appended = await appendRoomUpdate(ctx, append);

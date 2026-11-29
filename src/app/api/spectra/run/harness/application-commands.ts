@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FOLLOW_ROUTES } from "@/features/spectra/collaboration/follow-routes";
 import type { AiTargetClass } from "@/features/spectra/ai/authority-policy";
 import { BENCH_LIMITS } from "@/features/spectra/agents/foundry/bench";
 import { normalizeCalendarCommand } from "@/features/spectra/calendar/domain/command";
@@ -32,7 +33,8 @@ const calendarTime = {
   alreadyHappened: z.boolean().optional(),
 };
 
-export const NAVIGATION_DESTINATIONS = ["library", "calendar", "settings", "devices", "workspace", "artifact", "agents", "school", "analytics", "profile"] as const;
+/** The destinations navigate_spectra opens: generated from the App Map. */
+export const NAVIGATION_DESTINATIONS = FOLLOW_ROUTES;
 
 type ApplicationCommand = { input: z.ZodType<Record<string, unknown>>; authority?: AiTargetClass };
 

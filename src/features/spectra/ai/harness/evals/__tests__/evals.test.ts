@@ -92,10 +92,10 @@ describe("eval runner", () => {
 
   it("records a pause, answers it and checks the change", async () => {
     const { caller } = scripted([
-      { text: "", toolCalls: [call("s1", "change_settings", { patch: { appearance: { theme: "dark" } } })] },
-      { text: "Dark mode is on.", toolCalls: [] },
+      { text: "", toolCalls: [call("s1", "organize_library", { action: "pin", targetIds: ["wxnotes"] })] },
+      { text: "Left it unpinned, as you asked.", toolCalls: [] },
     ]);
-    const row = await playScenario(scenario("settings approval"), deps(caller));
+    const row = await playScenario(scenario("Ask first in an area"), deps(caller));
     expect(row.problems).toEqual([]);
   });
 

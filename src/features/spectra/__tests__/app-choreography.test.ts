@@ -1,9 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   arbitrateAppSurface,
   appSurfaceFromPathname,
-  choreographyDisabledResult,
-  resolveAppChoreographySurface,
 } from "../collaboration/app-choreography";
 
 describe("app choreography arbitration", () => {
@@ -58,30 +56,14 @@ describe("app choreography arbitration", () => {
     ).toMatchObject({ animate: false, navigate: false, surface: "none" });
   });
 
-  it("chooses exactly one of four visible rename surfaces", () => {
-    const decision = resolveAppChoreographySurface(
-      ["library", "workspace", "settings", "artifact"],
-      "library",
-      {
-        visibleSurfaces: ["library", "workspace", "settings", "artifact"],
-        focusedSurface: "artifact",
-        recentSurface: "workspace",
-        followingActor: false,
-      },
-    );
-    expect(decision).toMatchObject({ surface: "library", animate: true, navigate: false });
-  });
-
   it("keeps workspace and library route identities distinct", () => {
     expect(appSurfaceFromPathname("/workspace")).toBe("workspace");
     expect(appSurfaceFromPathname("/workspace/class-1")).toBe("workspace");
     expect(appSurfaceFromPathname("/library")).toBe("library");
     expect(appSurfaceFromPathname("/school/course-1")).toBe("school");
-  });
-
-  it("commits identically when the visual layer is disabled", () => {
-    const commit = vi.fn(() => "committed");
-    expect(choreographyDisabledResult(commit)).toBe("committed");
-    expect(commit).toHaveBeenCalledOnce();
+    expect(appSurfaceFromPathname("/library/wx1")).toBe("artifact");
+    expect(appSurfaceFromPathname("/agents/tutor")).toBe("agents");
+    expect(appSurfaceFromPathname("/profile", "?tab=analytics")).toBe("analytics");
+    expect(appSurfaceFromPathname("/profile")).toBe("profile");
   });
 });

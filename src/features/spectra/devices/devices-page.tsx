@@ -31,7 +31,7 @@ import {
 } from "../bridge/client";
 import { useBridgeHealth } from "../bridge/use-bridge";
 import { spectraBus } from "../events";
-import { permissionChoicePatch } from "../settings/schema/ai-permissions";
+import { areaChoicePatch } from "../settings/schema/ai-permissions";
 import { useSpectraPreferences } from "../settings/preference-store";
 import type { LocalDeviceRequest } from "./actions";
 import { AddMenu } from "./add-menu";
@@ -143,11 +143,7 @@ export function DevicesPage() {
   const downloadUrl = bridgeDownloadUrl(platform);
   // Spectra for desktop is the app itself: nothing to download from inside it.
   const desktop = useDesktop();
-  const stored = {
-    permissionFullControl: preferences.ai.permissionFullControl,
-    permissionAllow: preferences.ai.permissionAllow,
-    permissionDeny: preferences.ai.permissionDeny,
-  };
+  const stored = { permissionAskFirst: preferences.ai.permissionAskFirst, permissionReadOff: preferences.ai.permissionReadOff };
   const nativeWrites = nativeWritesChoice(policy?.contentDirection, stored);
   const queue = useMemo(
     () => buildQueue({ model, status: local.status, reachability: local.reachability, backlog, cloud: cloudHub, online, now }),
@@ -349,8 +345,8 @@ export function DevicesPage() {
           idempotencyKey: `devices:native-writes:${choice}:${Date.now()}`,
         });
       if (!accountStorageMatches(revision)) return;
-      if (plan.permission) update("ai", permissionChoicePatch(stored, "bridge_files", plan.permission));
-      setNotice(choice === "never" ? "Desktop files stay as they are." : choice === "ask" ? "Spectra AI asks before destructive changes." : "Spectra saves changes to your desktop files.");
+      if (plan.permission) update("ai", areaChoicePatch(stored, "desktop", plan.permission));
+      setNotice(choice === "never" ? "Desktop files stay as they are." : choice === "ask" ? "Spectra AI asks before changing your desktop files." : "Spectra saves changes to your desktop files.");
     } catch (error) {
       if (accountStorageMatches(revision)) setNotice(failureSentence(error));
     }
@@ -464,6 +460,7 @@ export function DevicesPage() {
       ? [
           {
             id: "connect",
+            command: "devices.pair",
             icon: "devices",
             label: "Reconnect this computer",
             pinned: true,
@@ -537,7 +534,7 @@ export function DevicesPage() {
                 <AlreadySyncedNotice files={alreadySynced} onDismiss={() => setAlreadySynced(null)} />
               </div>
             ) : null}
-            <div className="hub-section" key={tab} data-hub-section={tab}>
+            <div className="hub-section" key={tab} data-hub-section={tab} data-spectra-section={tab}>
               {tab === "overview" ? <OverviewSection permission={permission} bridgeMissing={bridgeMissing(local.reachability)} /> : null}
               {tab === "activity" ? <ActivitySection /> : null}
               {tab === "files" ? <FilesSection /> : null}

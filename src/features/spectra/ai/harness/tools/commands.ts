@@ -8,7 +8,8 @@ import { workTools } from "./work";
 
 /*
  * The command catalog, for the model. find_commands finds what a user can do
- * in Spectra and how Spectra reaches it; run_command runs one through the
+ * in Spectra and how Spectra reaches it, by matching words (titles,
+ * descriptions and the words people use), not meaning; run_command runs one through the
  * same harness tool, so the effect, the category and the user's permissions
  * decide exactly as if that tool had been called. Actions only the user may
  * take, including every permission change, are refused with the reason.
@@ -208,7 +209,7 @@ export function commandTools(runnable: AnyHarnessTool[], offered: AnyHarnessTool
   const find: HarnessTool<{ query: string; area?: string; limit: number }> = {
     name: "find_commands",
     description:
-      "Find what the user can do in Spectra and how you can do it: navigation, library, settings, calendar, sharing, Bridge, ManageBac, memory, comments, agents and more. Each result says how to run it with run_command, or why only the user can. Use it when no tool you have obviously fits.",
+      "Find what the user can do in Spectra and how you can do it: navigation, library, settings, calendar, sharing, the desktop app, ManageBac, memory, comments, agents and more. It matches words, not meaning: use the words the user would, and try another word or an area when nothing comes back. Each result says how to run it with run_command, or why only the user can. Use it when no tool you have obviously fits; describe_app says where something is on a page.",
     parameters: {
       type: "object",
       properties: {

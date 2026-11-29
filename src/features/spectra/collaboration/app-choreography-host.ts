@@ -1,5 +1,6 @@
 "use client";
 
+import { SPECTRA_TARGET_ATTRIBUTES, spectraTargetSelector } from "@/components/ui/spectra-targets";
 import { createElement, Fragment, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -12,7 +13,6 @@ import {
   type AppSurface,
   type AppViewportSnapshot,
 } from "./app-choreography";
-import { AiPerformer } from "./ai-performer";
 import {
   disengageFollowAi,
   getFollowedAiActorId,
@@ -26,7 +26,6 @@ import { spectraBus } from "../events";
 import { getSpectraMotionSnapshot } from "../motion/motion-level";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { announceManualViewportInteraction } from "../viewport-readiness";
-import type { ActorIdentity } from "./interaction-model";
 import { getRunLedger } from "./run-ledger";
 import { life } from "../life/life";
 import { markCause, markWorking, prismPoint } from "../life/use-life";
@@ -34,8 +33,6 @@ import { startSettingsObservationClient } from "./settings-observation-client";
 import { startFollowNavigation } from "./follow-navigation";
 
 let coordinator = new AppChoreographyCoordinator();
-const artifactPerformers = new Map<string, AiPerformer>();
-const MAX_IDLE_ARTIFACT_PERFORMERS = 24;
 let claimTicker: number | null = null;
 type ControlPresentation = { actorId: string; operationId: string; element: HTMLElement };
 const controlPresentations = new Map<string, ControlPresentation>();
@@ -168,39 +165,6 @@ function reconcilePerformances(): void {
   }
 }
 
-function idleActor(actorId: string): ActorIdentity {
-  return {
-    clientId: actorId,
-    kind: "ai",
-    name: "Spectra AI",
-    runId: actorId,
-  };
-}
-
-/** One artifact-level body per actor. Server awareness still owns
- * durable beats; this performer is the client queue so two envelopes cannot
- * put one actor in two places (ARCHITECTURE-AI §3). */
-export function artifactPerformerFor(actorId: string): AiPerformer {
-  let performer = artifactPerformers.get(actorId);
-  if (!performer) {
-    // Completed/abandoned idle bodies must not accumulate in a long session.
-    // Active bodies are released by their run lifecycle, never evicted mid-edit.
-    for (const [id, candidate] of artifactPerformers) {
-      if (artifactPerformers.size < MAX_IDLE_ARTIFACT_PERFORMERS) break;
-      if (candidate.getSnapshot().operations.length) continue;
-      candidate.dispose();
-      artifactPerformers.delete(id);
-    }
-    performer = new AiPerformer(idleActor(actorId), () => {
-      // Artifact beats already publish through collaboration awareness.
-      // The performer exists to serialize client envelopes without a second
-      // visible body. Publishing here would duplicate the server frames.
-    });
-    artifactPerformers.set(actorId, performer);
-  }
-  return performer;
-}
-
 export function getAppChoreographyCoordinator(): AppChoreographyCoordinator {
   return coordinator;
 }
@@ -212,7 +176,7 @@ export function currentViewportSnapshot(
 ): AppViewportSnapshot {
   const pathname =
     typeof window === "undefined" ? "/workspace" : window.location.pathname;
-  const surface = appSurfaceFromPathname(pathname);
+  const surface = appSurfaceFromPathname(pathname, typeof window === "undefined" ? "" : window.location.search);
   const visible: AppSurface[] = [surface];
   if ((!target || target.target === "artifact") && typeof document !== "undefined") {
     const studioSelector = "[data-spectra-artifact-studio], [data-spectra-studio]";
@@ -231,16 +195,9 @@ export function currentViewportSnapshot(
   };
 }
 
-const APP_TARGET_ATTRIBUTES = [
-  "data-spectra-ai-target", "data-spectra-target", "data-ai-region", "data-node-row", "data-calendar-item-id",
-];
-
-function appTargetSelector(targetKey: string): string {
-  // Attribute values are quoted; escape control characters, quotes and slashes
-  // without allowing a target key to become selector syntax.
-  const escaped = targetKey.replace(/[\x00-\x1f\x7f"\\]/g, (character) => `\\${character.charCodeAt(0).toString(16)} `);
-  return APP_TARGET_ATTRIBUTES.map((attribute) => `[${attribute}="${escaped}"]`).join(", ");
-}
+/** The kit's attributes (07, "Targets come from the kit"): commands and fields, sections, objects. */
+const APP_TARGET_ATTRIBUTES = SPECTRA_TARGET_ATTRIBUTES;
+const appTargetSelector = spectraTargetSelector;
 
 function findAppTargets(targetKey?: string): HTMLElement[] {
   if (!targetKey || typeof document === "undefined") return [];
@@ -368,7 +325,7 @@ export function startAppChoreographyMaintenance(): () => void {
       ? event.target.closest<HTMLElement>("[data-spectra-studio], [data-spectra-artifact-studio]")
       : null;
     announceManualViewportInteraction({
-      surface: appSurfaceFromPathname(window.location.pathname),
+      surface: appSurfaceFromPathname(window.location.pathname, window.location.search),
       interaction,
       ...(target?.dataset.spectraStudio || target?.dataset.spectraArtifactStudio
         ? { targetId: target.dataset.spectraStudio ?? target.dataset.spectraArtifactStudio }
@@ -463,8 +420,6 @@ function cancelLocalPerformances(): void {
   }
   pendingPerformances.clear();
   for (const actorId of new Set(coordinator.snapshot().map((entry) => entry.actorId))) coordinator.cancel(actorId);
-  for (const performer of artifactPerformers.values()) performer.dispose();
-  artifactPerformers.clear();
   controlPresentations.clear();
   for (const listener of controlPresentationListeners) listener();
 }
@@ -478,8 +433,6 @@ export function releaseChoreographyActor(actorId: string): void {
     pendingPerformances.delete(key);
   }
   coordinator.cancel(actorId);
-  artifactPerformers.get(actorId)?.dispose();
-  artifactPerformers.delete(actorId);
   controlPresentations.delete(actorId);
   for (const listener of controlPresentationListeners) listener();
 }
@@ -540,21 +493,7 @@ export function AppChoreographyMount() {
       const targetKey = preferArtifact
         ? location?.path?.split("/").filter(Boolean).at(-1)
         : surface?.target;
-      const candidates = Array.from(
-        document.querySelectorAll<HTMLElement>(
-          "[data-spectra-ai-target], [data-ai-region], [data-node-row], [data-calendar-item-id]",
-        ),
-      );
-      const target = targetKey
-        ? candidates.find((element) =>
-            [
-              element.dataset.spectraAiTarget,
-              element.dataset.aiRegion,
-              element.dataset.nodeRow,
-              element.dataset.calendarItemId,
-            ].includes(targetKey),
-          )
-        : null;
+      const target = targetKey ? document.querySelector<HTMLElement>(spectraTargetSelector(targetKey)) : null;
       let rect = target?.getBoundingClientRect();
       // Following moves the page to the work, once per new target, as a person
       // scrolls to what they are about to change; it never fights the reader after.

@@ -1,5 +1,6 @@
 "use client";
 
+import { nodeObjectAttrs } from "./tree-client";
 import { useDeviceWorkAwayNote } from "../bridge/device-work-away";
 import { FolderIssueMark } from "../bridge/folder-issues";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -131,7 +132,7 @@ export const OrganizerRow = memo(function OrganizerRow({
       data-drop-kind={node.isContainer ? "container" : "item"}
       data-life-receive={node.isContainer || undefined}
       data-life-launch
-      data-node-row={node.nodeId}
+      {...nodeObjectAttrs(node)}
       data-work-source={workSourceOf(node)}
       data-device-away={away ? true : undefined}
       title={away ?? undefined}

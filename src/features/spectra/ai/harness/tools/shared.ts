@@ -1,3 +1,4 @@
+import type { AppIndexPerson } from "../../../app-map";
 import type { HarnessBackend } from "../backend";
 import { ToolInputError, type TodoItem } from "../types";
 
@@ -33,6 +34,8 @@ export type HarnessSession = {
   passport?: { app: string; brought: number };
   /** The time now, as the run sees it. */
   now: () => number;
+  /** Which pages the person can use, for describe_app. */
+  app?: AppIndexPerson;
 };
 
 export function createSession(input: {
@@ -45,6 +48,7 @@ export function createSession(input: {
   learner?: boolean;
   passport?: { app: string };
   now?: () => number;
+  app?: AppIndexPerson;
 }): HarnessSession {
   return {
     backend: input.backend,
@@ -58,6 +62,7 @@ export function createSession(input: {
     webSearches: 0,
     ...(input.places ? { places: input.places } : {}),
     ...(input.learner ? { learner: true } : {}),
+    ...(input.app ? { app: input.app } : {}),
     ...(input.passport ? { passport: { app: input.passport.app, brought: 0 } } : {}),
     created: new Map(),
     courses: new Map(),

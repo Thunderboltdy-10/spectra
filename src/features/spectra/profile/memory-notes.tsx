@@ -294,7 +294,7 @@ export function MemoryNotes({
       ))}
       {!adding ? (
         <div>
-          <Button size="sm" variant="secondary" onClick={() => onAdding(true)}>
+          <Button size="sm" variant="secondary" command="memory.remember" onClick={() => onAdding(true)}>
             Add a note
           </Button>
         </div>

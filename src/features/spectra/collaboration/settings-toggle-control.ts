@@ -52,6 +52,6 @@ export function registerSettingsToggleControl(
 
 export function settingsToggleControls(): readonly SettingsToggleControl[] {
   return [...controls.values()].filter(({ element }) =>
-    element.isConnected && element.dataset.spectraAiTarget === SMART_COMPLETION_TARGET,
+    element.isConnected && element.dataset.spectraTarget === SMART_COMPLETION_TARGET,
   );
 }

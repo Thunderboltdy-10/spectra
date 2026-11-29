@@ -30,6 +30,7 @@ import {
   EMPTY_HISTORY,
   attachmentParts,
   buildEnvironment,
+  environmentRefresher,
   readRunPreferences,
   preferencesForOrigin,
   type RunOrigin,
@@ -733,6 +734,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         ...(agents.agents.length ? { agents: agents.agents } : {}),
         ...(threadSummary?.passport ? { passport: threadSummary.passport } : {}),
       },
+      refreshEnvironment: environmentRefresher(actorClerkId, { bridge: environment.bridge, app: environment.app }),
       // Reading a passport is long, careful work done in the background.
       ...(threadSummary?.passport ? { budgets: PASSPORT_BUDGETS } : {}),
       permissions: withThreadAllows(preferences.permissions, threadSummary?.allowedPermissionCategories),

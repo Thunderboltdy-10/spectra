@@ -1,4 +1,5 @@
-import { isFollowRoute, type FollowRoute } from "./follow-routes";
+import { type FollowRoute } from "./follow-routes";
+import { followKeyForPath } from "../app-map";
 
 /** Every page Spectra can follow a person to is a surface choreography plays on. */
 export type AppSurface = FollowRoute | "none";
@@ -66,27 +67,6 @@ export function arbitrateAppSurface(
     animate: false,
     reason: "The actor is not followed and the target is off-screen.",
   };
-}
-
-/** Resolve one performance when the same semantic action is represented on
- * several visible surfaces. Primary visibility wins, then recent interaction;
- * the result is singular by construction. */
-export function resolveAppChoreographySurface(
-  candidates: readonly AppSurface[],
-  primary: AppSurface,
-  viewport: AppViewportSnapshot,
-): AppChoreographyDecision {
-  const unique = [...new Set(candidates.filter((candidate): candidate is Exclude<AppSurface, "none"> => candidate !== "none"))];
-  const visible = unique.filter((candidate) => viewport.visibleSurfaces.includes(candidate));
-  const fallbackPrimary: Exclude<AppSurface, "none"> =
-    primary === "none" ? (unique[0] ?? "library") : primary;
-  const recent = viewport.recentSurface === "none" ? undefined : viewport.recentSurface;
-  const target = visible.includes(fallbackPrimary)
-    ? fallbackPrimary
-    : recent && visible.includes(recent)
-      ? recent
-      : visible[0] ?? fallbackPrimary;
-  return arbitrateAppSurface(target, viewport);
 }
 
 export const APP_CHOREOGRAPHY_CLAIM_TTL_MS = 8_000;
@@ -295,42 +275,7 @@ export class AppChoreographyCoordinator {
   }
 }
 
-export function appSurfaceFromPathname(pathname: string): AppSurface {
-  if (pathname.startsWith("/settings")) return "settings";
-  if (pathname.startsWith("/calendar")) return "calendar";
-  if (pathname.startsWith("/school")) return "school";
-  if (pathname.startsWith("/agents")) return "agents";
-  if (pathname.startsWith("/analytics")) return "analytics";
-  if (pathname.startsWith("/profile")) return "profile";
-  if (pathname.startsWith("/devices")) return "devices";
-  if (pathname.startsWith("/workspace")) return "workspace";
-  if (pathname.startsWith("/library")) return "library";
-  return "workspace";
-}
-
-export function appSurfaceFromChoreographyTarget(target: string): AppSurface {
-  if (target.includes("library")) return "library";
-  if (
-    target.includes("settings") ||
-    target.includes("sharing") ||
-    target === "settings-security"
-  )
-    return "settings";
-  if (target.includes("calendar")) return "calendar";
-  if (target.includes("school")) return "school";
-  if (
-    target.includes("artifact") ||
-    target.includes("workbar") ||
-    target === "artifact-anchor"
-  )
-    return "artifact";
-  return "workspace";
-}
-
-export function appSurfaceForNavigation(destination: string): AppSurface | null {
-  return isFollowRoute(destination) ? destination : null;
-}
-
-export function choreographyDisabledResult<T>(operation: () => T): T {
-  return operation();
+/** The surface a pathname shows, from the App Map; anything else is the workspace. */
+export function appSurfaceFromPathname(pathname: string, search = ""): AppSurface {
+  return followKeyForPath(pathname, search) ?? "workspace";
 }

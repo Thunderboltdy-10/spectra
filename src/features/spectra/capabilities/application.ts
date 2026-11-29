@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { CommandAvailability, CommandContext } from "../commands/types";
 import type { AuthorityRisk, CapabilityDefinition } from "./types";
 import { aiAuthorityForApp } from "../commands/ai-reach";
+import { PAGE_COMMANDS } from "../app-map";
 
 const none = z.null();
 
@@ -50,69 +51,13 @@ const APP_SPECS: readonly AppSpec[] = [
     availability: "readable",
     choreography: { target: "conversation-route" },
   },
-  {
-    id: "app.page.chat",
-    description: "Open the shared conversation surface without opening a second dock panel.",
+  ...PAGE_COMMANDS.map((page): AppSpec => ({
+    id: page.id,
+    description: page.description,
     risk: "safe",
     availability: "readable",
-    choreography: { target: "conversation-route" },
-  },
-  {
-    id: "app.page.workspace",
-    description: "Open the workspace home surface.",
-    risk: "safe",
-    availability: "readable",
-    choreography: { target: "workspace-route" },
-  },
-  {
-    id: "app.page.library",
-    description: "Open Library and its authorized artifact tree.",
-    risk: "safe",
-    availability: "readable",
-    choreography: { target: "library-route" },
-  },
-  {
-    id: "app.page.calendar",
-    description: "Open the personal calendar surface.",
-    risk: "safe",
-    availability: "readable",
-    choreography: { target: "calendar-route" },
-  },
-  {
-    id: "app.page.settings",
-    description: "Open account, appearance, workbar, or device settings.",
-    risk: "safe",
-    availability: "readable",
-    choreography: { target: "settings-route" },
-  },
-  {
-    id: "app.page.agents",
-    description: "Browse authorized specialist agents.",
-    risk: "safe",
-    availability: "readable",
-    choreography: { target: "agents-route" },
-  },
-  {
-    id: "app.page.school",
-    description: "Open school data and class shelves.",
-    risk: "safe",
-    availability: "readable",
-    choreography: { target: "school-route" },
-  },
-  {
-    id: "app.page.analytics",
-    description: "Open your authorized learning analytics surface.",
-    risk: "safe",
-    availability: "readable",
-    choreography: { target: "analytics-route" },
-  },
-  {
-    id: "app.page.profile",
-    description: "Open your profile: your passport, Spectra's notes about you and your account.",
-    risk: "safe",
-    availability: "readable",
-    choreography: { target: "profile-route" },
-  },
+    choreography: { target: page.route },
+  })),
   {
     id: "app.thread.open",
     description: "Open one authorized conversation in the current conversation surface.",

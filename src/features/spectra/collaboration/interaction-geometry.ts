@@ -184,7 +184,9 @@ export function resolveTargetElement(
 
   // Ancestor fallback: shorten the path one segment at a time.
   const segments = pathSegments(target.path);
-  for (let length = segments.length - 1; length > 0; length -= 1) {
+  // Never the whole artifact (`/blocks`, `/slides`, `/cells`): a placement
+  // there reads as the top-left corner, not as where the writing is.
+  for (let length = segments.length - 1; length > 1; length -= 1) {
     const ancestorPath = `/${segments.slice(0, length).join("/")}`;
     const found =
       queryVisible(

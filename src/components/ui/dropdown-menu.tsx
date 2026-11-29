@@ -1,5 +1,6 @@
 "use client";
 
+import { commandTarget } from "./spectra-targets";
 import { type GlyphIcon } from "@/components/icons/glyph-icons";
 import * as React from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
@@ -72,10 +73,14 @@ const itemBase =
 
 const DropdownMenuItem = React.forwardRef<
   React.ElementRef<typeof DropdownMenuPrimitive.Item>,
-  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item>
->(({ className, ...props }, ref) => (
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item> & {
+    /** The command this item runs: the AI's performer opens the menu and presses it (data-spectra-target). */
+    command?: string;
+  }
+>(({ className, command, ...props }, ref) => (
   <DropdownMenuPrimitive.Item
     ref={ref}
+    {...commandTarget(command)}
     className={cn(itemBase, className)}
     {...props}
   />

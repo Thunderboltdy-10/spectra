@@ -12,6 +12,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { AdministrationIdentity } from "@/features/spectra/administration/api";
 import { readIdentity } from "@/features/spectra/administration/identity";
+import { RAIL_DESTINATIONS, railFor } from "@/features/spectra/app-map";
 import { formatRelativeTime } from "@/features/spectra/components/spectra-view-model";
 import { useWorkspaceCatalog } from "@/features/spectra/data/use-catalog-pages";
 import { getSpectraThreads, keptSpectraThreads, type SpectraSchoolMessage, type SpectraThread } from "@/features/spectra/data/api";
@@ -134,44 +135,18 @@ const STORAGE_KEY = "spectra:sidebar-collapsed";
 const PINNED_LIMIT = 6;
 const THREAD_LIMIT = 8;
 
-export type RailDestination = {
-  key: "home" | "library" | "calendar" | "school" | "agents" | "devices" | "profile" | "admin" | "platform";
-  href: string;
-  label: string;
-  glyph: IconName;
-  /** Paths it owns: exactly, or with anything under them unless `exact`. */
-  routes: string[];
-  exact?: boolean;
-};
-
-export const RAIL_DESTINATIONS: RailDestination[] = [
-  // Home is the day, and the conversations started from it; a workspace is a place in the Library.
-  { key: "home", href: HOME_PATH, label: "Home", glyph: "home", routes: [HOME_PATH, "/chat"], exact: true },
-  { key: "library", href: "/library", label: "Library", glyph: "library", routes: ["/library", "/workspace"] },
-  { key: "calendar", href: "/calendar", label: "Calendar", glyph: "calendar", routes: ["/calendar"] },
-  { key: "school", href: "/school", label: "School", glyph: "school", routes: ["/school", "/managebac"] },
-  { key: "agents", href: "/agents", label: "Agents", glyph: "agents", routes: ["/agents"] },
-  { key: "devices", href: "/devices", label: "Devices", glyph: "devices", routes: ["/devices"] },
-  // The passport and Spectra's notes about the person (/memory leads here too).
-  { key: "profile", href: "/profile", label: "Profile", glyph: "person", routes: ["/profile", "/memory"] },
-  // Shown only to those who hold them: a school's administrators, and the platform's operator.
-  { key: "admin", href: "/admin", label: "School admin", glyph: "shield", routes: ["/admin"] },
-  { key: "platform", href: "/superadmin", label: "Superadmin", glyph: "globe", routes: ["/superadmin"] },
-];
+export type { RailDestination } from "@/features/spectra/app-map";
+export { RAIL_DESTINATIONS };
 
 /** The destinations this person can open: the admin pages only for those who hold them. */
 const IDENTITY_RETRY_MS = 12_000;
 
 function destinationsFor(identity: AdministrationIdentity | null) {
-  return RAIL_DESTINATIONS.filter(
-    (destination) =>
-      (destination.key !== "admin" || identity?.membership?.role === "school_admin") &&
-      (destination.key !== "platform" || identity?.account.platformOperator === true),
-  );
+  return railFor({ schoolAdmin: identity?.membership?.role === "school_admin", operator: identity?.account.platformOperator === true });
 }
 
 /** Which destination is current. Threads have their own section below the destinations. */
-export function activeRailDestination(pathname: string): RailDestination["key"] | null {
+export function activeRailDestination(pathname: string): string | null {
   return RAIL_DESTINATIONS.find(({ routes, exact }) => routes.some((route) => pathname === route || (!exact && pathname.startsWith(`${route}/`))))?.key ?? null;
 }
 

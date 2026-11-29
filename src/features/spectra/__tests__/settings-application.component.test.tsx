@@ -63,22 +63,24 @@ describe("Settings application accessibility contract", () => {
     expect(screen.getByRole("combobox", { name: "Motion" }).textContent).toContain("Full");
   });
 
-  it("offers Ask, Always allow or Never for each AI permission, and full control", () => {
+  it("offers one choice per area, and stores Ask first for the area picked", () => {
     render(
       <ThemeProvider>
         <SettingsApplication initialSection="ai" />
       </ThemeProvider>,
     );
     expect(screen.getByRole("heading", { name: "Permissions", level: 2 })).toBeTruthy();
-    for (const label of ["Permanent deletion", "Sending outside Spectra", "ManageBac changes", "Desktop file changes through Bridge", "Settings changes", "Sharing changes", "Connection changes"])
-      expect(screen.getByRole("combobox", { name: label }).textContent).toContain("Ask");
-    fireEvent.click(screen.getByRole("switch", { name: "Give Spectra full control" }));
+    for (const label of ["Library", "Calendar", "Connections", "Files on your computers"])
+      expect(screen.getByRole("combobox", { name: label }).textContent).toContain("Read and change");
+    expect(screen.queryByRole("combobox", { name: "Mail" })).toBeNull();
+    const library = screen.getByRole("combobox", { name: "Library" });
+    fireEvent.keyDown(library, { key: "Enter" });
+    fireEvent.click(library);
+    fireEvent.click(screen.getByRole("option", { name: /Ask before changes/ }));
     const stored = JSON.parse(window.localStorage.getItem("spectra:preferences:v2") ?? "null") as {
-      ai?: { permissionFullControl?: boolean; permissionAllow?: string[]; permissionDeny?: string[] };
+      ai?: { permissionAskFirst?: string[]; permissionReadOff?: string[] };
     } | null;
-    expect(stored?.ai).toMatchObject({ permissionFullControl: true, permissionDeny: [] });
-    expect(stored?.ai?.permissionAllow).toHaveLength(8);
-    expect(screen.getByRole("combobox", { name: "Sharing changes" }).textContent).toContain("Always allow");
+    expect(stored?.ai).toMatchObject({ permissionAskFirst: ["library"], permissionReadOff: [] });
   });
 
   it("persists a setting as one versioned device preference document", () => {

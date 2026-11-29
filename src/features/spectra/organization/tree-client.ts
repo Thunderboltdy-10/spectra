@@ -1,5 +1,6 @@
 "use client";
 
+import { objectAttrs } from "@/components/ui/spectra-targets";
 import { useHiddenTypes } from "./hidden-types";
 import { useCallback, useMemo } from "react";
 import { useMutation, usePaginatedQuery } from "convex/react";
@@ -435,4 +436,18 @@ export function useTreeErrorReporter(report: (message: string) => void) {
     },
     [report],
   );
+}
+
+/** The App Map's object type for a Library node. */
+const NODE_OBJECT_TYPE: Record<TreeNode["kind"], string> = {
+  work: "artifact",
+  folder: "folder",
+  workspace: "workspace",
+  thread: "thread",
+  link: "link",
+};
+
+/** `data-spectra-object` for a Library row or tile: the AI's performer finds it by its node id. */
+export function nodeObjectAttrs(node: Pick<TreeNode, "kind" | "nodeId">) {
+  return objectAttrs(NODE_OBJECT_TYPE[node.kind], node.nodeId);
 }

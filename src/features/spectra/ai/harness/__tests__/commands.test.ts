@@ -1,3 +1,4 @@
+import type { LoopDeps } from "../loop";
 import { describe, expect, it } from "vitest";
 import { COMMAND_CATALOG } from "../../../commands/ai-reach";
 import { emptyLoopState, runHarnessLoop, type ModelCaller } from "../loop";
@@ -24,7 +25,7 @@ function toolResults(messages: HarnessMessage[]) {
   return messages.flatMap((message) => (message.role === "tool" ? [message.content] : []));
 }
 
-function setup(ai: unknown = {}) {
+function setup(ai: unknown = {}, policy?: LoopDeps["policy"]) {
   const backend = new MemoryBackend();
   // The commands below name October 2026 dates; the clock stands before them.
   const session = createSession({ backend, prompt: "test", now: () => Date.UTC(2026, 9, 5, 7, 0) });
@@ -35,7 +36,7 @@ function setup(ai: unknown = {}) {
       systemPrompt: "test",
       tools,
       callModel: scripted(turns),
-      policy: (effect, category) => permissionDecision(effect, category, prefs),
+      policy: policy ?? ((effect, category, area) => permissionDecision(effect, category, prefs, area)),
       runId: "run",
       signal: new AbortController().signal,
     });
@@ -158,12 +159,12 @@ describe("run_command", () => {
   });
 
   it("changes sync policy only with approval, and never picks a folder on the computer", async () => {
-    const asks = setup();
+    const asks = setup({ permissionAskFirst: ["desktop"] });
     const paused = await asks.run([{ text: "", toolCalls: [call("r1", "run_command", { id: "library.sync_policy", args: { targetIds: ["n1"], patch: { timing: "manual" } } })] }]);
     expect(paused.status).toBe("paused");
     if (paused.status === "paused") expect(paused.pending.category).toBe("bridge_files");
 
-    const allowed = setup({ permissionAllow: ["bridge_files"] });
+    const allowed = setup();
     const outcome = await allowed.run([
       {
         text: "",
@@ -191,7 +192,8 @@ describe("run_command", () => {
     }
     for (const { entry, reach } of withExamples.filter(({ reach }) => reach.appCommand)) {
       expect(reach.example, entry.id).toBeDefined();
-      const run = setup({ permissionFullControl: true });
+      // Outward and Remove always ask; this checks only that each command reaches the server.
+      const run = setup({}, () => "allow");
       const outcome = await run.run([
         { text: "", toolCalls: [call("r1", "run_command", { id: entry.id, args: reach.example })] },
         { text: "Done.", toolCalls: [] },
@@ -224,16 +226,16 @@ describe("devices tool", () => {
     ]);
   });
 
-  it("asks first, in the settings category, to connect or remove a computer", async () => {
-    for (const [args, question] of [
-      [{ action: "pair" }, /Connect this computer to Spectra?/],
-      [{ action: "remove_device", deviceId: "device-desk" }, /Remove this device?/],
+  it("always asks to remove a computer, and to connect one when Connections asks first", async () => {
+    for (const [args, question, ai, category] of [
+      [{ action: "pair" }, /Connect this computer to Spectra?/, { permissionAskFirst: ["connections"] }, "connections"],
+      [{ action: "remove_device", deviceId: "device-desk" }, /Remove this device?/, {}, "stop_syncing"],
     ] as const) {
-      const { backend, run } = setup();
+      const { backend, run } = setup(ai);
       const outcome = await run([{ text: "", toolCalls: [call("d1", "devices", args)] }]);
       expect(outcome.status).toBe("paused");
       if (outcome.status !== "paused") return;
-      expect(outcome.pending).toMatchObject({ kind: "approval", toolName: "devices", category: "settings" });
+      expect(outcome.pending).toMatchObject({ kind: "approval", toolName: "devices", category });
       expect(outcome.pending.question).toMatch(question);
       expect(backend.commands).toEqual([]);
     }

@@ -24,6 +24,8 @@ beforeEach(() => {
   });
 });
 const settings = () => state.operations.push({ _id: "op", type: "app.command", status: "executed", requiresConfirmation: true, input: { command: "change_spectra_settings", args: {} } });
+const removal = () => state.operations.push({ _id: "op", type: "app.command", status: "executed", requiresConfirmation: true, input: { command: "remove_agent_bench_case", args: {} } });
+const prefs = (patch: Partial<PermissionPrefs> = {}): PermissionPrefs => ({ permissionAskFirst: [], permissionReadOff: [], threadAllows: [], ...patch });
 
 describe("conversational previous-run Undo", () => {
   it("uses the saved-state orchestrator without advertising an unsupported redo", async () => {
@@ -57,31 +59,34 @@ describe("conversational previous-run Undo", () => {
     await expect(backend().undoPreviousRun({ approved: false }, signal())).resolves.toMatchObject({ ok: true });
     expect(io.changed).toHaveBeenCalledOnce();
   });
-  it("asks before settings reversal and changes nothing before approval", async () => {
-    settings();
+  it("asks before reversing a removal and changes nothing before approval", async () => {
+    removal();
     const b = backend();
     const result = await b.undoPreviousRun({ approved: false }, signal());
-    expect(result.pause).toMatchObject({ kind: "approval", category: "settings", approvalScope: "previous:previous-exec" });
+    expect(result.pause).toMatchObject({ kind: "approval", category: "permanent_delete", approvalScope: "previous:previous-exec" });
     expect(io.changed).not.toHaveBeenCalled();
     expect((await b.undoPreviousRun({ approved: true, approvalScope: result.pause?.approvalScope }, signal())).ok).toBe(true);
     expect(io.changed).toHaveBeenCalledOnce();
   });
+  it("reverses a settings change without asking: it is a Change", async () => {
+    settings();
+    await expect(backend().undoPreviousRun({ approved: false }, signal())).resolves.toMatchObject({ ok: true });
+    expect(io.changed).toHaveBeenCalledOnce();
+  });
   it("asks for native replicas even when the earlier edit needed no settings approval", async () => {
     io.query.mockImplementation(async (name: string) => name === "spectraRuns:previousForUndo" ? { runId: "previous", executionId: "previous-exec" } : true);
-    expect((await backend().undoPreviousRun({ approved: false }, signal())).pause).toMatchObject({ category: "bridge_files" });
+    expect((await backend(prefs({ permissionAskFirst: ["desktop"] })).undoPreviousRun({ approved: false }, signal())).pause).toMatchObject({ category: "bridge_files" });
     expect(io.changed).not.toHaveBeenCalled();
   });
-  it("preserves Never for every category, including mixed settings/native effects", async () => {
-    settings();
-    io.query.mockImplementation(async (name: string) => name === "spectraRuns:previousForUndo" ? { runId: "previous", executionId: "previous-exec" } : true);
-    const result = await backend({ fullControl: true, allow: [], deny: ["bridge_files"] }).undoPreviousRun({ approved: true, approvalScope: "previous:previous-exec" }, signal());
-    expect(result.ok).toBe(false);
-    expect(result.content).toContain("Never");
+  it("asks for a removal whatever was allowed in the thread", async () => {
+    removal();
+    const result = await backend(prefs({ threadAllows: ["permanent_delete", "settings"] })).undoPreviousRun({ approved: false }, signal());
+    expect(result.pause).toMatchObject({ kind: "approval", category: "permanent_delete" });
     expect(io.changed).not.toHaveBeenCalled();
   });
   it("rejects approval for a changed prior attempt even after a thread allow was saved", async () => {
     settings();
-    const result = await backend({ fullControl: false, allow: ["settings"], deny: [] }).undoPreviousRun({ approved: true, approvalScope: "previous:old-attempt" }, signal());
+    const result = await backend(prefs({ threadAllows: ["settings"] })).undoPreviousRun({ approved: true, approvalScope: "previous:old-attempt" }, signal());
     expect(result.ok).toBe(false);
     expect(result.content).toContain("changed after approval");
     expect(io.changed).not.toHaveBeenCalled();

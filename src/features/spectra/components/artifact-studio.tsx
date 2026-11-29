@@ -1,5 +1,6 @@
 "use client";
 
+import { AiTextReveal } from "../editor/ai-reveal";
 import { runIsLiveFor } from "../collaboration/run-ledger";
 import { GhostLines } from "@/components/ui/skeleton";
 import { editorSkeleton } from "./editor-skeleton";
@@ -4240,6 +4241,64 @@ function ArtifactStudioEditor({
     return texts.length ? texts : NO_SPECULATIVE_BLOCKS;
   }, [aiDocumentStage, artifact.blueprintKey, durableEditorContent, remoteSpeculation]);
 
+  /*
+   * Spectra's words are saved as they arrive; this only paces how fast they
+   * appear (40 to 80 words a second, ai-reveal.ts). A block whose writing has
+   * finished keeps being revealed over the saved text until it is all shown,
+   * so the switch from preview to saved text changes nothing on screen. The
+   * person's own typing shows the rest at once.
+   */
+  const aiRevealRef = useRef<AiTextReveal | null>(null);
+  aiRevealRef.current ??= new AiTextReveal();
+  const [aiRevealTick, setAiRevealTick] = useState(0);
+  const pacedSpeculativeBlockTexts = useMemo(() => {
+    void aiRevealTick;
+    const reveal = aiRevealRef.current!;
+    const blocks = (durableEditorContent as { blocks?: Array<{ id?: unknown; text?: unknown }> } | null)?.blocks ?? [];
+    const keyOf = (text: SpeculativeBlockText) => (text.blockId ? `id:${text.blockId}` : `at:${text.index ?? -1}`);
+    const blockText = (key: string) => {
+      const block = key.startsWith("id:") ? blocks.find((entry) => entry.id === key.slice(3)) : blocks[Number(key.slice(3))];
+      return typeof block?.text === "string" ? block.text : "";
+    };
+    const writing = speculativeBlockTexts.filter((text) => !text.arrival);
+    const byKey = new Map(writing.map((text) => [keyOf(text), text] as const));
+    const shown = reveal.frame(
+      writing.map((text) => ({ key: keyOf(text), text: text.text })),
+      blockText,
+      getSpectraMotionSnapshot().reduced,
+    );
+    if (!shown.length && writing.length === speculativeBlockTexts.length) return speculativeBlockTexts;
+    const paced: SpeculativeBlockText[] = speculativeBlockTexts.filter((text) => text.arrival);
+    for (const entry of shown) {
+      const source = byKey.get(entry.key);
+      paced.push(
+        source
+          ? { ...source, text: entry.text }
+          : entry.key.startsWith("id:")
+            ? { blockId: entry.key.slice(3), text: entry.text }
+            : { index: Number(entry.key.slice(3)), text: entry.text },
+      );
+    }
+    return paced.length ? paced : NO_SPECULATIVE_BLOCKS;
+  }, [aiRevealTick, durableEditorContent, speculativeBlockTexts]);
+  useEffect(() => {
+    if (!aiRevealRef.current?.pending()) return;
+    const timer = window.setTimeout(() => setAiRevealTick((tick) => tick + 1), 50);
+    return () => window.clearTimeout(timer);
+  }, [pacedSpeculativeBlockTexts]);
+  useEffect(() => {
+    const surface = presenceSurfaceRef.current;
+    if (!surface) return;
+    // The person's typing wins: the rest shows at once.
+    const finish = () => {
+      if (!aiRevealRef.current?.pending()) return;
+      aiRevealRef.current.finish();
+      setAiRevealTick((tick) => tick + 1);
+    };
+    surface.addEventListener("beforeinput", finish, true);
+    return () => surface.removeEventListener("beforeinput", finish, true);
+  });
+
   // A work the AI is setting into this page travels from its card to its place.
   const carry = aiDocumentStage?.carry;
   const carryKey = carry && carry.phase !== "drop" ? `${aiDocumentStage!.operationId}:${carry.blockId}` : null;
@@ -6239,7 +6298,7 @@ function ArtifactStudioEditor({
                   title={title}
                   content={documentPerformanceContent ?? editorContent}
                   contentIsProvisional={streamingSource !== "local" || remoteSpeculation.size > 0}
-                  speculation={showingDocumentPerformance ? arrivalsOnly(speculativeBlockTexts) : speculativeBlockTexts}
+                  speculation={showingDocumentPerformance ? arrivalsOnly(speculativeBlockTexts) : pacedSpeculativeBlockTexts}
                   onChange={showingDocumentPerformance ? () => undefined : editorChange}
                   onBeforeNativeExport={async () => !dirty || save()}
                   aiChangedPaths={highlightPaths}

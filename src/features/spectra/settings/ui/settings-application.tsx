@@ -32,14 +32,13 @@ import { downloadDocumentBlob } from "../../components/artifact-studio-file-util
 import { COMMAND_TABS } from "../../commands";
 import { SMART_COMPLETION_TARGET } from "../../actions/protocol/semantic-action";
 import {
-  PERMISSION_CATEGORIES,
-  PERMISSION_CATEGORY_DESCRIPTIONS,
-  PERMISSION_CATEGORY_LABELS,
-  PERMISSION_CHOICE_OPTIONS,
-  fullControlPatch,
-  permissionChoice,
-  permissionChoicePatch,
-  type PermissionChoice,
+  AREA_CHOICE_OPTIONS,
+  PERMISSION_AREA_DESCRIPTIONS,
+  PERMISSION_AREA_LABELS,
+  PERMISSION_AREAS_SHOWN,
+  areaChoice,
+  areaChoicePatch,
+  type AreaChoice,
 } from "../schema/ai-permissions";
 import { registerSettingsToggleControl } from "../../collaboration/settings-toggle-control";
 
@@ -139,23 +138,19 @@ function ConversationSettings({ p, update }: SectionProps<"ai">) {
  * settings command refuses any patch that touches them (see ai-permissions.ts).
  */
 function PermissionSettings({ p, update }: SectionProps<"ai">) {
-  const stored = { permissionFullControl: p.permissionFullControl, permissionAllow: p.permissionAllow, permissionDeny: p.permissionDeny };
+  const stored = { permissionAskFirst: p.permissionAskFirst, permissionReadOff: p.permissionReadOff };
   return (
-    <SettingGroup title="Permissions" description="Reading and ordinary edits always run and can be undone. Choose what Spectra may do that cannot be undone, or that changes your settings, sharing and connections.">
-      <ToggleRow label="Give Spectra full control" description="Allow every category below without asking. Turning this off sets every category back to Ask." checked={p.permissionFullControl} onCheckedChange={(on) => update(fullControlPatch(on))} />
-      {PERMISSION_CATEGORIES.map((category) => {
-        const label = PERMISSION_CATEGORY_LABELS[category];
-        return (
-          <SelectRow
-            key={category}
-            label={label.charAt(0).toUpperCase() + label.slice(1)}
-            description={PERMISSION_CATEGORY_DESCRIPTIONS[category]}
-            value={permissionChoice(stored, category)}
-            options={PERMISSION_CHOICE_OPTIONS}
-            onChange={(choice) => update(permissionChoicePatch(stored, category, choice as PermissionChoice))}
-          />
-        );
-      })}
+    <SettingGroup title="Permissions" description="Spectra reads and makes changes for you, and every change can be undone. Sending, inviting people, sharing, publishing and deleting always ask you first.">
+      {PERMISSION_AREAS_SHOWN.map((area) => (
+        <SelectRow
+          key={area}
+          label={PERMISSION_AREA_LABELS[area]}
+          description={PERMISSION_AREA_DESCRIPTIONS[area]}
+          value={areaChoice(stored, area)}
+          options={AREA_CHOICE_OPTIONS}
+          onChange={(choice) => update(areaChoicePatch(stored, area, choice as AreaChoice))}
+        />
+      ))}
     </SettingGroup>
   );
 }
@@ -172,7 +167,7 @@ function SmartCompletionControl({ checked, onCheckedChange, refreshConfirmedPref
     if (!control.current) return;
     return registerSettingsToggleControl(control.current, () => refresh.current());
   }, []);
-  return <Switch ref={control} checked={checked} onCheckedChange={onCheckedChange} aria-label="Smart completion" data-spectra-ai-target={SMART_COMPLETION_TARGET} />;
+  return <Switch ref={control} checked={checked} onCheckedChange={onCheckedChange} aria-label="Smart completion" command={SMART_COMPLETION_TARGET} />;
 }
 
 function WritingSettings({ p, update, refreshConfirmedPreferences }: SectionProps<"writing"> & {
@@ -557,7 +552,7 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
           <section
             className="@container/settings min-w-0 max-w-[1080px] flex-1"
             aria-labelledby="settings-section-title"
-            data-spectra-ai-target={active}
+            data-spectra-section={active}
           >
             {folded ? <SettingsSearch value={query} onChange={setQuery} /> : null}
             {folded && !searching ? (

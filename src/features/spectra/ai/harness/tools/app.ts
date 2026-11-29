@@ -1,4 +1,5 @@
 import { embedShowProperties, parseEmbedShow } from "./embed-show";
+import { FOLLOW_ROUTES } from "../../../collaboration/follow-routes";
 import { patchTouchesAiPermissions } from "../../../settings/schema/ai-permissions";
 import { normalizeAiPreferencePatch, preferenceLayerValuesSchema } from "../../../settings/schema/preferences";
 import { applicationCommandCategory } from "../../../../../../shared/ai-application-approval";
@@ -21,10 +22,10 @@ import {
 /*
  * Application tools. Each maps to one registered application command, so the
  * AI changes Spectra through the same server path as the user's own controls.
- * The effect decides permission: ordinary writes run (and are undoable);
- * settings, sharing, ManageBac and desktop-file effects ask first. The
- * category they ask under comes from the command, the same table the server
- * binds the user's approval with.
+ * The permission class decides (07, "Permissions"): a Change runs (and can
+ * be undone) unless its area is set to Ask first; Outward and Remove always
+ * ask. The category comes from the command, the same table the server binds
+ * the user's approval with.
  */
 
 const COMMENT_ACTIONS = ["resolve", "reopen", "edit", "delete"] as const;
@@ -267,19 +268,8 @@ const MANAGEBAC_LABELS: Record<ManageBacAction, [string, string]> = {
   import_resource: ["Copying a class resource into your Library", "Copied a class resource into your Library"],
 };
 
-/** The places open_in_spectra can show; the app's follow navigator handles each one. */
-export const OPEN_IN_SPECTRA_DESTINATIONS = [
-  "library",
-  "calendar",
-  "settings",
-  "devices",
-  "workspace",
-  "artifact",
-  "agents",
-  "school",
-  "analytics",
-  "profile",
-] as const;
+/** The places open_in_spectra can show, from the App Map; the app's follow navigator handles each one. */
+export const OPEN_IN_SPECTRA_DESTINATIONS = FOLLOW_ROUTES;
 
 export const DEVICES_TOOL_ACTIONS = [
   "status",

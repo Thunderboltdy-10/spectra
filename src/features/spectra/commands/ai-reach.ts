@@ -17,6 +17,9 @@
  * the tests share it.
  */
 
+import { FOLLOW_COMMANDS } from "../app-map";
+import type { PermissionArea } from "../settings/schema/ai-permissions";
+
 export const COMMAND_AREAS = [
   "navigation",
   "conversation",
@@ -82,96 +85,16 @@ const PERMISSION_REASON =
   "It changes what Spectra AI may do. Only the user changes that, in Settings, so the AI can never grant itself more.";
 
 export const COMMAND_CATALOG: readonly CatalogCommand[] = [
-  // Navigation
-  {
-    id: "navigation.open_library",
+  // Navigation: one action per destination in the App Map.
+  ...FOLLOW_COMMANDS.map((entry): CatalogCommand => ({
+    id: entry.id,
     area: "navigation",
-    title: "Open Library",
-    description: "Show the user's Library, the home of their workspaces and artifacts.",
-    keywords: ["home", "files", "workspace hub", "go to"],
-    ui: ["app.page.library", "app.page.workspace", "app.navigate"],
-    reach: tool("open_in_spectra", { fixed: { destination: "library" }, appCommand: "navigate_spectra", example: {} }),
-  },
-  {
-    id: "navigation.open_workspace",
-    area: "navigation",
-    title: "Open a workspace",
-    description: "Show one workspace to the user.",
-    keywords: ["class", "project", "go to"],
-    reach: tool("open_in_spectra", { fixed: { destination: "workspace" }, appCommand: "navigate_spectra", example: { targetId: "ws1" } }),
-  },
-  {
-    id: "navigation.open_work",
-    area: "navigation",
-    title: "Open an artifact",
-    description: "Open a document, deck, sheet or other artifact for the user. It opens the artifact; the region Spectra edits shows through Follow.",
-    keywords: ["show", "artifact", "document", "jump to", "reveal"],
-    ui: ["app.work.open", "app.work.reveal-anchor"],
-    reach: tool("open_in_spectra", { fixed: { destination: "artifact" }, appCommand: "navigate_spectra", example: { targetId: "wx1" } }),
-  },
-  {
-    id: "navigation.open_calendar",
-    area: "navigation",
-    title: "Open Calendar",
-    description: "Show the user's calendar.",
-    keywords: ["schedule", "agenda", "week"],
-    ui: ["app.page.calendar", "app.calendar.open"],
-    reach: tool("open_in_spectra", { fixed: { destination: "calendar" }, appCommand: "navigate_spectra", example: {} }),
-  },
-  {
-    id: "navigation.open_devices",
-    area: "navigation",
-    title: "Open Devices",
-    description: "Show the Devices page: this computer, the user's other computers, their folders and health.",
-    keywords: ["bridge", "computers", "desktop", "go to"],
-    ui: ["app.devices.open"],
-    reach: tool("open_in_spectra", { fixed: { destination: "devices" }, appCommand: "navigate_spectra", example: {} }),
-  },
-  {
-    id: "navigation.open_settings",
-    area: "navigation",
-    title: "Open Settings",
-    description: "Show Settings, or one section of it (targetId: appearance, ai, account and so on).",
-    keywords: ["preferences", "options", "account", "manage account"],
-    ui: ["app.page.settings", "app.settings.manage-account"],
-    reach: tool("open_in_spectra", { fixed: { destination: "settings" }, appCommand: "navigate_spectra", example: { targetId: "appearance" } }),
-  },
-  {
-    id: "navigation.open_agents",
-    area: "navigation",
-    title: "Open Agents",
-    description: "Show the specialist agents page, or one agent (targetId: the agent's id).",
-    keywords: ["specialists", "go to"],
-    ui: ["app.page.agents"],
-    reach: tool("open_in_spectra", { fixed: { destination: "agents" }, appCommand: "navigate_spectra", example: {} }),
-  },
-  {
-    id: "navigation.open_school",
-    area: "navigation",
-    title: "Open School",
-    description: "Show school data and class shelves.",
-    keywords: ["classes", "grades", "go to"],
-    ui: ["app.page.school"],
-    reach: tool("open_in_spectra", { fixed: { destination: "school" }, appCommand: "navigate_spectra", example: {} }),
-  },
-  {
-    id: "navigation.open_analytics",
-    area: "navigation",
-    title: "Open Analytics",
-    description: "Show learning analytics.",
-    keywords: ["progress", "insights", "go to"],
-    ui: ["app.page.analytics"],
-    reach: tool("open_in_spectra", { fixed: { destination: "analytics" }, appCommand: "navigate_spectra", example: {} }),
-  },
-  {
-    id: "navigation.open_profile",
-    area: "navigation",
-    title: "Open Profile",
-    description: "Show the passport, Spectra's notes about the user and their account.",
-    keywords: ["memory", "passport", "account", "go to"],
-    ui: ["app.page.profile"],
-    reach: tool("open_in_spectra", { fixed: { destination: "profile" }, appCommand: "navigate_spectra", example: {} }),
-  },
+    title: entry.title,
+    description: entry.description,
+    keywords: entry.keywords,
+    ...(entry.ui.length ? { ui: entry.ui } : {}),
+    reach: tool("open_in_spectra", { fixed: { destination: entry.key }, appCommand: "navigate_spectra", example: entry.example }),
+  })),
 
   // Conversation
   {
@@ -1306,6 +1229,35 @@ export function catalogCommandForApp(appCommandId: string): CatalogCommand | und
 /** The catalog entry behind a server application command the AI sends. */
 export function catalogCommandForApplicationCommand(command: string): CatalogCommand | undefined {
   return COMMAND_CATALOG.find((entry) => entry.reach.kind === "tool" && entry.reach.appCommand === command);
+}
+
+/** Which permission area each part of the catalog falls in (07, "Permissions"). */
+const AREA_OF: Partial<Record<CommandArea, PermissionArea>> = {
+  library: "library",
+  work: "library",
+  comments: "library",
+  study: "library",
+  calendar: "calendar",
+  reminders: "calendar",
+  connections: "connections",
+  managebac: "connections",
+  devices: "connections",
+};
+
+const fixedMatches = (fixed: Record<string, unknown> | undefined, args: Record<string, unknown>) =>
+  !fixed || Object.entries(fixed).every(([key, value]) => args[key] === value);
+
+/**
+ * The permission area a tool call falls in: the area of the catalog action it
+ * runs, matched by the tool and its fixed arguments. None for a tool outside
+ * the four areas (settings, memory, agents), whose changes are always allowed.
+ */
+export function permissionAreaForTool(tool: string, args: Record<string, unknown>): PermissionArea | undefined {
+  const entries = COMMAND_CATALOG.filter((entry) => entry.reach.kind === "tool" && entry.reach.tool === tool);
+  const match = entries.find((entry) => entry.reach.kind === "tool" && entry.reach.fixed && fixedMatches(entry.reach.fixed, args))
+    ?? entries.find((entry) => entry.reach.kind === "tool" && !entry.reach.fixed);
+  const area = (match ?? entries[0])?.area;
+  return area ? AREA_OF[area] : undefined;
 }
 
 /**

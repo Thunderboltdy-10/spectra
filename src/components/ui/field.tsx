@@ -1,5 +1,6 @@
 "use client";
 
+import { commandTarget } from "./spectra-targets";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
@@ -25,13 +26,15 @@ export const Field = React.forwardRef<
     error?: string;
     required?: boolean;
     className?: string;
+    /** The field this edits, by id: the AI's performer fills it (data-spectra-target). */
+    field?: string;
     children: React.ReactElement<{
       id?: string;
       "aria-invalid"?: boolean | "true" | "false";
       "aria-describedby"?: string;
     }>;
   }
->(({ label, description, error, required, className, children }, ref) => {
+>(({ label, description, error, required, className, field, children }, ref) => {
   const id = React.useId();
   const descriptionId = `${id}-description`;
   const errorId = `${id}-error`;
@@ -44,7 +47,7 @@ export const Field = React.forwardRef<
   });
 
   return (
-    <div ref={ref} className={cn("flex flex-col gap-1.5", className)}>
+    <div ref={ref} className={cn("flex flex-col gap-1.5", className)} {...commandTarget(field)}>
       <label
         htmlFor={children.props.id ?? id}
         className="text-caption font-semibold text-[var(--text-primary)]"

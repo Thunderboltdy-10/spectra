@@ -58,7 +58,7 @@ function tool(partial: Partial<AnyHarnessTool> & { name: string }): AnyHarnessTo
 function deps(overrides: Partial<LoopDeps> & Pick<LoopDeps, "callModel" | "tools">): LoopDeps {
   return {
     systemPrompt: "You are Spectra.",
-    policy: () => "ask",
+    policy: (effect) => (effect === "read" || effect === "write" ? "allow" : "ask"),
     runId: "run_1",
     signal: new AbortController().signal,
     ...overrides,
@@ -94,6 +94,25 @@ describe("the stall watch", () => {
     const pending = runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: hang, tools: [], signal: control.signal, stallLimitMs: 1_000 }));
     control.abort();
     expect((await pending).status).toBe("stopped");
+  });
+});
+
+describe("the environment between turns", () => {
+  it("rebuilds the system prompt only when the environment changed, and never before the first turn", async () => {
+    const model = scripted([
+      { text: "", toolCalls: [call("c1", "look")] },
+      { text: "", toolCalls: [call("c2", "look")] },
+      { text: "Done.", toolCalls: [] },
+    ]);
+    const answers = ["You are Spectra. Bridge: online.", null];
+    const refreshSystemPrompt = vi.fn(async () => answers.shift() ?? null);
+    await runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: model.caller, tools: [tool({ name: "look" })], refreshSystemPrompt }));
+    expect(refreshSystemPrompt).toHaveBeenCalledTimes(2);
+    expect(model.seen.map((messages) => messages[0]?.content)).toEqual([
+      "You are Spectra.",
+      "You are Spectra. Bridge: online.",
+      "You are Spectra. Bridge: online.",
+    ]);
   });
 });
 
@@ -769,7 +788,7 @@ describe("runHarnessLoop", () => {
       deps({
         callModel: script().caller,
         tools: [move],
-        policy: (_effect, category) => (category === "bridge_files" ? "allow" : "ask"),
+        policy: (effect, category) => (effect === "read" || effect === "write" || category === "bridge_files" ? "allow" : "ask"),
       }),
     );
     expect(allowed.status).toBe("completed");

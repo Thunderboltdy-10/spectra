@@ -84,11 +84,19 @@ export function PageHeader({
  * A page's scrolling body: the page gutters, and room under the content to
  * scroll clear of the island (about 88 px, or the island's own band).
  */
-export const PageBody = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement> & { width?: "full" | "reading" }>(
-  function PageBody({ className, width = "full", ...props }, ref) {
+export const PageBody = React.forwardRef<
+  HTMLDivElement,
+  React.HTMLAttributes<HTMLDivElement> & {
+    width?: "full" | "reading";
+    /** The App Map section the body is, when the page is one section (data-spectra-section). */
+    section?: string;
+  }
+>(
+  function PageBody({ className, width = "full", section, ...props }, ref) {
     return (
       <div
         ref={ref}
+        {...(section ? { "data-spectra-section": section } : {})}
         className={cn(
           "spectra-page-scroll w-full px-4 pt-5 sm:px-6 lg:px-8 page-title-lane",
           width === "reading" && "mx-auto max-w-4xl",
@@ -99,3 +107,14 @@ export const PageBody = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HT
     );
   },
 );
+
+/**
+ * One part of a page, as the App Map names it (data-spectra-section): the AI's
+ * performer moves to it when the control it wants is folded away.
+ */
+export const Section = React.forwardRef<HTMLElement, React.HTMLAttributes<HTMLElement> & { section: string }>(function Section(
+  { section, ...props },
+  ref,
+) {
+  return <section ref={ref} data-spectra-section={section} {...props} />;
+});

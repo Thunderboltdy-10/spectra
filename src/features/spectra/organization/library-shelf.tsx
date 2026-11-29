@@ -29,7 +29,7 @@ import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
 import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
 import { applyOrder, useDragReorder } from "@/components/ui/use-drag-reorder";
 import { useSpectraPreferences } from "../settings/preference-store";
-import { isPlaceNode, useTreeQuickView, useWorkspaceTallies, type TreeNode } from "./tree-client";
+import { isPlaceNode, useTreeQuickView, useWorkspaceTallies, type TreeNode, nodeObjectAttrs } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
 
 /*
@@ -161,7 +161,7 @@ export function LibraryShelf({
       key={node.nodeId}
       type="button"
       {...tileOrder.itemProps(node.nodeId)}
-      data-node-row={node.nodeId}
+      {...nodeObjectAttrs(node)}
       data-shelf-place={node.nodeId}
       data-life-launch
       onClick={() => onOpen(node)}

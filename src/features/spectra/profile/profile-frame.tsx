@@ -25,7 +25,7 @@ export function ProfileFrame({ current, children }: { current: ProfilePage; chil
           }}
           className="profile-tabs"
         />
-        <div className="profile-sub" key={current} data-profile-page={current}>
+        <div className="profile-sub" key={current} data-profile-page={current} data-spectra-section={current}>
           {children}
         </div>
       </PageBody>

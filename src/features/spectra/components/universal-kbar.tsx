@@ -61,7 +61,7 @@ function routeTarget(href: string): { view: ViewportView; targetId: string } {
       ? { view: "artifact", targetId: decodeURIComponent(artifactId) }
       : { view: "library", targetId: "library" };
   }
-  return { view: appSurfaceFromPathname(url.pathname) as ViewportView, targetId: url.pathname };
+  return { view: appSurfaceFromPathname(url.pathname, url.search) as ViewportView, targetId: url.pathname };
 }
 
 function commandFailureMessage(error: unknown, label: string) {

@@ -349,7 +349,7 @@ export function PassportSpread({
       <div className="passport-page passport-page--notes">
         <div className="passport-notes-head">
           <h3>Notes</h3>
-          <Button size="sm" variant="ghost" onClick={onAddNote}>
+          <Button size="sm" variant="ghost" command="memory.remember" onClick={onAddNote}>
             <Icon name="add" size={14} />
             Add a note
           </Button>

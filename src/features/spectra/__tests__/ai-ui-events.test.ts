@@ -237,7 +237,7 @@ describe("AI UI events", () => {
     const appSurface = document.createElement("main");
     appSurface.dataset.spectraAppSurface = "true";
     const appearance = document.createElement("section");
-    appearance.dataset.spectraAiTarget = "appearance";
+    appearance.dataset.spectraSection = "appearance";
     appearance.getBoundingClientRect = () => ({
       x: 120, y: 160, left: 120, top: 160, right: 400, bottom: 220,
       width: 280, height: 60, toJSON: () => ({}),

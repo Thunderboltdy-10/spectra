@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PERMISSION_CATEGORIES } from "./ai-permissions";
+import { PERMISSION_AREAS } from "./ai-permissions";
 
 export const PREFERENCE_SCHEMA_VERSION = 2;
 export const preferenceScopeSchema = z.enum([
@@ -55,10 +55,9 @@ const aiSchema = z.object({
   expandRequiredInput: z.boolean().default(true),
   newThreadShortcut: z.enum(["modifier_enter", "shift_enter", "menu_only"]).default("modifier_enter"),
   showProviderDiagnostics: z.boolean().default(false),
-  // Set only by the user: Settings, or "Always allow" on an approval. Deny wins.
-  permissionFullControl: z.boolean().default(false),
-  permissionAllow: z.array(z.enum(PERMISSION_CATEGORIES)).max(PERMISSION_CATEGORIES.length).default([]),
-  permissionDeny: z.array(z.enum(PERMISSION_CATEGORIES)).max(PERMISSION_CATEGORIES.length).default([]),
+  // Set only by the user: Settings, or "Always allow" on a Change approval (07, "Permissions").
+  permissionAskFirst: z.array(z.enum(PERMISSION_AREAS)).max(PERMISSION_AREAS.length).default([]),
+  permissionReadOff: z.array(z.enum(PERMISSION_AREAS)).max(PERMISSION_AREAS.length).default([]),
 });
 
 const writingSchema = z.object({

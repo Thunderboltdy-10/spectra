@@ -11120,6 +11120,16 @@ html[data-spectra-motion="none"] .spectra-presence-flag {
   text-overflow: ellipsis;
 }
 
+/* Spectra writing out of view: a chip at the edge that scrolls there. */
+.spectra-presence-edge--writing {
+  max-width: 240px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
 /* --- keyframes --------------------------------------------------- */
 
 @keyframes spectra-presence-fade {

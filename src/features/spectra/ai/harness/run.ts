@@ -108,6 +108,8 @@ export type HarnessRunInput = {
   /** Course guides the thread's last run read: their results start this run's history. */
   carriedReads?: CarriedRead[];
   environment: Omit<EnvironmentInput, "permissions" | "timeZone"> & { timeZone?: string };
+  /** The parts of the environment that change during a run, read again between the model's turns. */
+  refreshEnvironment?: () => Promise<Pick<EnvironmentInput, "bridge" | "app"> | null>;
   permissions: PermissionPrefs;
   workspaceId?: string;
   /** The thread has no generated name yet. */
@@ -204,6 +206,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     agents: input.environment.agents,
     places: input.environment.places,
     learner: input.environment.user?.role === "student",
+    ...(input.environment.app ? { app: input.environment.app } : {}),
     ...(input.environment.passport ? { passport: { app: input.environment.passport.app } } : {}),
     // The environment's clock, moved on by the run's own: an eval's fixed day stays that day.
     now: () => (input.environment.now ?? started) + (now() - started),
@@ -213,12 +216,24 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
   const environment = input.environment;
   for (const item of [...(environment.recent ?? []), ...(environment.open ?? []), ...(environment.references ?? []), ...(environment.selection?.in ? [environment.selection.in] : [])])
     rememberTitle(session, item.id, item.title, item.type);
-  const systemPrompt = buildSystemPrompt({
-    ...input.environment,
-    timeZone: input.environment.timeZone ?? input.backend.timeZone,
-    now: input.environment.now ?? started,
-    permissions: permissionSummary(input.permissions),
-  });
+  const promptFor = (changed?: Pick<EnvironmentInput, "bridge" | "app">) =>
+    buildSystemPrompt({
+      ...input.environment,
+      ...changed,
+      timeZone: input.environment.timeZone ?? input.backend.timeZone,
+      now: input.environment.now ?? started,
+      permissions: permissionSummary(input.permissions),
+    });
+  const systemPrompt = promptFor();
+  const refreshEnvironment = input.refreshEnvironment;
+  const refreshSystemPrompt = refreshEnvironment
+    ? async () => {
+        const changed = await refreshEnvironment();
+        if (!changed) return null;
+        if (changed.app) session.app = changed.app;
+        return promptFor(changed);
+      }
+    : undefined;
   const emit = (event: HarnessEvent) => {
     try {
       input.sink.emit(event);
@@ -386,9 +401,10 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     state,
     {
       systemPrompt,
+      ...(refreshSystemPrompt ? { refreshSystemPrompt } : {}),
       tools,
       callModel: tracedCaller,
-      policy: (effect, category) => permissionDecision(effect, category, input.permissions),
+      policy: (effect, category, area) => permissionDecision(effect, category, input.permissions, area),
       runId: input.runId,
       signal: input.signal,
       budgets: input.budgets,

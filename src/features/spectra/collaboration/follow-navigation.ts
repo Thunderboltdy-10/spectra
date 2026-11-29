@@ -10,7 +10,7 @@
 
 import { spectraBus } from "../events";
 import { getFollowedAiActorId, isFollowingAi } from "./follow-ai";
-import { workspaceHref } from "../pages/shell-location";
+import { followHref } from "../app-map";
 
 export { FOLLOW_ROUTES, isFollowRoute, type FollowRoute } from "./follow-routes";
 import { isFollowRoute, type FollowRoute } from "./follow-routes";
@@ -22,32 +22,9 @@ export type NavigationShow = {
   target?: string;
 };
 
-const segment = (value: string) => encodeURIComponent(value);
-
-/** The page for a destination. A work item opens through work.open first. */
+/** The page for a destination, from the App Map. A work item opens through work.open first. */
 export function followRouteHref(route: FollowRoute, target?: string): string {
-  switch (route) {
-    case "library":
-      return "/library";
-    case "workspace":
-      return workspaceHref(target);
-    case "artifact":
-      return target ? `/library/${segment(target)}` : "/library";
-    case "settings":
-      return target ? `/settings?section=${segment(target)}` : "/settings";
-    case "devices":
-      return target === "connect" ? "/devices?connect=1" : "/devices";
-    case "agents":
-      return target ? `/agents/${segment(target)}` : "/agents";
-    case "school":
-      return "/school";
-    case "calendar":
-      return "/calendar";
-    case "analytics":
-      return "/profile?tab=analytics";
-    case "profile":
-      return "/profile";
-  }
+  return followHref(route, target);
 }
 
 /** Whether this request may move the user's view: explicit, or from the actor they follow. */

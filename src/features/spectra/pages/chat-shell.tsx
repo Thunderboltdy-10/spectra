@@ -653,6 +653,7 @@ export function ChatShell() {
   const chatCommands: BarCommand[] = [
     {
       id: "search",
+      command: "conversation.find_thread",
       icon: "search",
       label: "Search",
       pinned: true,
@@ -707,6 +708,7 @@ export function ChatShell() {
       ) : null}
       <section
         aria-label="Thread"
+        data-spectra-section="conversation"
         className={
           studio.mode === "tab" ? "hidden" : "chat-conversation relative flex min-w-0 flex-1 flex-col"
         }

@@ -47,7 +47,7 @@ function mountSettings() {
   const toggle = screen.getByRole("switch", { name: "Smart completion" });
   const control = settingsToggleControls().find(({ element }) => element === toggle);
   expect(control).toBeDefined();
-  expect(toggle.getAttribute("data-spectra-ai-target")).toBe(SMART_COMPLETION_TARGET);
+  expect(toggle.getAttribute("data-spectra-target")).toBe(SMART_COMPLETION_TARGET);
   return { view, toggle, control: control! };
 }
 

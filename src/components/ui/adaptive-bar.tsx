@@ -1,5 +1,6 @@
 "use client";
 
+import { commandTarget } from "./spectra-targets";
 import * as React from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { cn } from "@/lib/utils";
@@ -18,6 +19,8 @@ export type LabelPolicy = "always" | "never" | "whenRoom";
 
 export type BarCommand = {
   id: string;
+  /** The app command it runs, when it is one: the AI's performer presses it (data-spectra-target). */
+  command?: string;
   icon: IconName | React.ReactElement | null;
   label: string;
   shortcut?: string;
@@ -114,9 +117,14 @@ function glyphOf(icon: BarCommand["icon"], size = 16) {
 }
 
 function Command({ command, iconOnly }: { command: BarCommand; iconOnly: boolean }) {
-  if (command.render) return <>{command.render(iconOnly ? "icon" : "full")}</>;
+  if (command.render)
+    return command.command ? (
+      <span className="inline-flex" {...commandTarget(command.command)}>{command.render(iconOnly ? "icon" : "full")}</span>
+    ) : (
+      <>{command.render(iconOnly ? "icon" : "full")}</>
+    );
   if (iconOnly) {
-    return <IconButton icon={command.icon} label={command.label} shortcut={command.shortcut} disabled={command.disabled} pressed={command.active} onClick={command.onSelect} />;
+    return <IconButton icon={command.icon} label={command.label} shortcut={command.shortcut} disabled={command.disabled} pressed={command.active} onClick={command.onSelect} command={command.command} />;
   }
   return (
     <button
@@ -125,6 +133,7 @@ function Command({ command, iconOnly }: { command: BarCommand; iconOnly: boolean
       disabled={command.disabled}
       aria-pressed={command.active}
       aria-keyshortcuts={command.shortcut}
+      {...commandTarget(command.command)}
       className={cn(
         "inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-control px-3 text-ui font-medium text-[var(--text-secondary)] outline-none",
         "transition-[color,background-color] duration-[var(--motion-fast)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
@@ -211,7 +220,7 @@ export function AdaptiveBar({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" layer={layer}>
             {menu.map((command) => (
-              <DropdownMenuItem key={command.id} disabled={command.disabled} onSelect={() => command.onSelect?.()}>
+              <DropdownMenuItem key={command.id} command={command.command} disabled={command.disabled} onSelect={() => command.onSelect?.()}>
                 <span className="grid size-4 shrink-0 place-items-center text-[var(--text-secondary)]">{glyphOf(command.icon, 16)}</span>
                 <span className="min-w-0 flex-1 truncate">{command.label}</span>
                 {command.shortcut ? <kbd className="shrink-0 font-sans text-micro text-[var(--text-tertiary)]">{command.shortcut}</kbd> : null}

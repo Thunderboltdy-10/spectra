@@ -77,7 +77,7 @@ async function fixture(type: "artifact.archive" | "artifact.update" = "artifact.
 }
 
 describe("artifact preparation and archive approval boundary", () => {
-  it("remembers Always allow for later page removals while keeping each edit bound to its own scope", async () => {
+  it("asks again for a later page removal, even after Always allow, keeping each edit bound to its own scope", async () => {
     const f = await fixture("artifact.update");
     const main = { id: "canvas", name: "Canvas" };
     const scratch = { id: "scratch", name: "Practice" };
@@ -107,10 +107,10 @@ describe("artifact preparation and archive approval boundary", () => {
     const second = { ...f.attempt, toolCallId: "second-page" };
     await f.actor.mutation(api.spectraHarness.recordToolOperations, { ...second, operationIds: [secondOperationId] });
     await f.actor.action(prepare, { ...f.attempt, operationId: secondOperationId });
-    await expect(f.actor.mutation(api.spectraHarness.ensureApproved, second)).resolves.toBeNull();
-    const laterApproval = (await f.t.run(ctx => ctx.db.get(secondOperationId)))?.output.approvedArtifactScope;
-    expect(typeof laterApproval).toBe("string");
-    expect(laterApproval).not.toBe((await f.operation())?.output.approvedArtifactScope);
+    // Removing pages is a Remove: it always asks, so the first Allow covers only its own edit.
+    await expect(f.actor.mutation(api.spectraHarness.ensureApproved, second)).rejects.toThrow("AI_PERMISSION_REQUIRED");
+    expect((await f.t.run(ctx => ctx.db.get(secondOperationId)))?.output.approvedArtifactScope).toBeUndefined();
+    expect(await f.t.run(ctx => ctx.db.query("accountPreferences").collect())).toEqual([]);
   });
 
   it.each([["both", "docx"], ["spectra", "docx"], ["both", "docm"]] as const)("classifies native writeback under %s for %s before admitting the edit", async (preset, nativeFormat) => {
@@ -127,32 +127,27 @@ describe("artifact preparation and archive approval boundary", () => {
     expect((await f.operation())?.requiresConfirmation).toBe(preset === "both");
     if (preset === "both") {
       expect((await f.operation())?.output.artifactWriteScope.approvalCategories).toEqual(["bridge_files"]);
+      // A Change to desktop files: asked only while the person has that area on Ask first.
+      const askFirst = await f.t.run(ctx => ctx.db.insert("accountPreferences", { accountId: f.ids.accountId, scope: "account", scopeKey: "account", schemaVersion: 1, values: { ai: { permissionAskFirst: ["desktop"] } }, updatedAt: Date.now() }));
+      await expect(f.actor.mutation(api.spectraHarness.ensureApproved, { ...f.attempt, toolCallId: "native-edit" })).rejects.toThrow("AI_PERMISSION_REQUIRED");
+      await f.t.run(ctx => ctx.db.delete(askFirst));
       await expect(f.actor.mutation(api.spectraHarness.ensureApproved, { ...f.attempt, toolCallId: "native-edit" })).resolves.toBeNull();
       expect((await f.operation())?.output.approvedArtifactScope).toEqual(expect.any(String));
-      await f.t.run(ctx => ctx.db.insert("accountPreferences", { accountId: f.ids.accountId, scope: "account", scopeKey: "account", schemaVersion: 1, values: { ai: { permissionDeny: ["bridge_files"] } }, updatedAt: Date.now() }));
-      await expect(f.actor.mutation(api.spectraHarness.ensureApproved, { ...f.attempt, toolCallId: "native-edit" })).rejects.toThrow("Never");
     }
   });
 
-  it("checks both categories for a native wipe and Never still overrides an accepted approval", async () => {
+  it("checks both categories for a native wipe: the removal always asks, whatever is stored", async () => {
     const f = await fixture("artifact.update");
-    const preferenceId = await f.t.run(async ctx => {
+    await f.t.run(async ctx => {
       await ctx.db.patch(f.ids.artifactId, { nativeFormat: "docx" });
       await ctx.db.insert("workReplicas", { accountId: f.ids.accountId, workId: f.ids.artifactId, kind: "local", nativeFormat: "docx", revision: "native-before", state: "current", updatedAt: Date.now() });
       await ctx.db.insert("syncPolicies", { accountId: f.ids.accountId, scopeKind: "account", scopeId: String(f.ids.accountId), ...POLICY_PRESETS.both, createdAt: Date.now(), updatedAt: Date.now() });
-      return ctx.db.insert("accountPreferences", { accountId: f.ids.accountId, scope: "account", scopeKey: "account", schemaVersion: 1, values: { ai: { permissionAllow: ["bridge_files"] } }, updatedAt: Date.now() });
+      return ctx.db.insert("accountPreferences", { accountId: f.ids.accountId, scope: "account", scopeKey: "account", schemaVersion: 1, values: { ai: { permissionAskFirst: [] } }, updatedAt: Date.now() });
     });
     await f.actor.mutation(api.spectraHarness.recordToolOperations, { ...f.attempt, toolCallId: "native-wipe", operationIds: [f.ids.operationId] });
     await f.actor.action(prepare, f.attempt);
     expect((await f.operation())?.output.artifactWriteScope.approvalCategories).toEqual(["permanent_delete", "bridge_files"]);
     await expect(f.actor.mutation(api.spectraHarness.ensureApproved, { ...f.attempt, toolCallId: "native-wipe" })).rejects.toThrow("AI_PERMISSION_REQUIRED");
-    await f.pending();
-    await f.actor.mutation(api.spectraRuns.claimConfirmation, f.attempt);
-    await f.t.run(async ctx => {
-      await ctx.db.patch(f.ids.runId, { status: "running" });
-      await ctx.db.patch(preferenceId, { values: { ai: { permissionFullControl: true, permissionDeny: ["bridge_files"] } } });
-    });
-    await expect(f.actor.mutation(api.spectraHarness.ensureApproved, { ...f.attempt, toolCallId: "native-wipe" })).rejects.toThrow("Never");
     expect((await f.artifact())?.content).toEqual(body("Authored explanation"));
   });
 

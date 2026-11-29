@@ -4,9 +4,10 @@ vi.mock("./io", async original => ({ ...await original<typeof import("./io")>(),
 vi.mock("./effects", async original => ({ ...await original<typeof import("./effects")>(), executeOperation: io.execute }));
 vi.mock("@/lib/convex-server", async original => ({ ...await original<typeof import("@/lib/convex-server")>(), checkpointArtifactDurableContent: io.checkpoint }));
 import { ConvexHarnessBackend } from "./convex-backend";
+import type { PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
 
 const input = { id: "native-work", type: "document" as const, content: { blocks: [{ id: "p", type: "paragraph", text: "A summary" }] }, toolCallId: "edit", approved: false };
-const backend = (permissions = { fullControl: false, allow: [], deny: [] }) => new ConvexHarnessBackend({ actorClerkId: "actor", runId: "run", executionId: "attempt", prompt: "Add a summary", timeZone: "UTC", permissions });
+const backend = (permissions: PermissionPrefs = { permissionAskFirst: ["desktop"], permissionReadOff: [], threadAllows: [] }) => new ConvexHarnessBackend({ actorClerkId: "actor", runId: "run", executionId: "attempt", prompt: "Add a summary", timeZone: "UTC", permissions });
 beforeEach(() => {
   vi.resetAllMocks();
   io.mutate.mockImplementation(async name => {

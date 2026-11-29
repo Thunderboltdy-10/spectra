@@ -8,6 +8,7 @@ import type { Command, CommandContext, CommandExecutionResult, CommandParam } fr
 import type { WorkType } from "../work/registry";
 import { regionOfResult } from "../anchors/locate";
 import { isHomePath } from "../chat/home-routes";
+import { openCommandOf, palettePages } from "../app-map";
 
 export type KBarContext = {
   pathname: string;
@@ -67,15 +68,7 @@ const CONTEXT_BOOSTS: Record<string, Partial<Record<"settings" | "artifact" | "c
 };
 
 const K_BAR_COMMAND_IDS = new Set([
-  "app.page.chat",
-  "app.page.workspace",
-  "app.page.library",
-  "app.page.calendar",
-  "app.page.settings",
-  "app.page.agents",
-  "app.page.school",
-  "app.page.analytics",
-  "app.page.profile",
+  ...palettePages().map(openCommandOf),
   "app.thread.open",
   "app.chat.new",
   "app.chat.continue",

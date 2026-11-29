@@ -80,6 +80,8 @@ type ActorVisual = {
   departing: boolean;
   /** Fires one completion ring on the finished target (completion grammar). */
   justCompleted: boolean;
+  /** Scrolls the surface to where the actor is, for the off-screen chip. */
+  reveal?: () => void;
 };
 
 type TravelKind = FrameTravel["kind"];
@@ -335,10 +337,10 @@ export const InteractionLayer = memo(function InteractionLayer({
           continue;
         }
 
-        let point = {
-          left: placement?.point.left ?? 0,
-          top: placement?.point.top ?? 0,
-        };
+        // With no placement nothing is drawn: never a guess at the surface's
+        // top-left corner. The collaborator stack still says who is here.
+        if (!placement) continue;
+        let point = { left: placement.point.left, top: placement.point.top };
         let opacity = 1 - departing;
         let moving = false;
 
@@ -346,7 +348,7 @@ export const InteractionLayer = memo(function InteractionLayer({
           runtime.previousActKind = runtime.currentActKind;
           runtime.currentActKind = state.act.kind;
         }
-        if (placement && !placement.offSurface) {
+        if (!placement.offSurface) {
           const settled =
             state.lifecycle === "settled" || state.lifecycle === "completed";
           const act = state.act.kind;
@@ -422,6 +424,17 @@ export const InteractionLayer = memo(function InteractionLayer({
           moving,
           departing: runtime.departingAt !== null,
           justCompleted,
+          ...(placement.offSurface
+            ? {
+                reveal: () => {
+                  const box = placement.box;
+                  surface.scrollBy({
+                    top: box.top - surface.clientHeight / 3,
+                    behavior: reducedRef.current ? "auto" : "smooth",
+                  });
+                },
+              }
+            : {}),
         });
       }
 
@@ -607,6 +620,11 @@ function ActorPresence({ visual }: { visual: ActorVisual }) {
         color={color}
         label={label}
         opacity={opacity}
+        writing={
+          state.actor.kind === "ai" &&
+          (state.act.kind === "type" || state.act.kind === "insert" || state.act.kind === "replace")
+        }
+        onReveal={visual.reveal}
       />
     );
   }
@@ -901,14 +919,35 @@ function EdgeMarker({
   color,
   label,
   opacity,
+  writing = false,
+  onReveal,
 }: {
   edge: OffSurfaceEdge;
   box: SurfaceBox;
   color: string;
   label: string;
   opacity: number;
+  /** Spectra writing past the edge: the chip says so and scrolls there. */
+  writing?: boolean;
+  onReveal?: () => void;
 }) {
   const vertical = edge === "top" || edge === "bottom";
+  if (writing && vertical && onReveal) {
+    return (
+      <button
+        type="button"
+        tabIndex={-1}
+        className="spectra-presence-edge spectra-presence-edge--writing"
+        data-edge={edge}
+        style={{ "--presence-color": color, opacity, left: "50%" } as unknown as React.CSSProperties}
+        onClick={onReveal}
+      >
+        <span className="spectra-presence-edge-name">
+          {label} is writing {edge === "bottom" ? "below ↓" : "above ↑"}
+        </span>
+      </button>
+    );
+  }
   return (
     <div
       className="spectra-presence-edge"

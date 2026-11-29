@@ -1,5 +1,6 @@
 "use client";
 
+import { objectAttrs } from "./spectra-targets";
 import * as React from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { useLifeArrival, useLifeDeparture, useLifeEntrance, useLifeJoin } from "@/features/spectra/life/use-life";
@@ -32,8 +33,10 @@ export const Row = React.forwardRef<
     fresh?: boolean;
     /** What the row shows, stable across lists: it travels when it moves (LIFE.md, Move). */
     lifeKey?: string;
+    /** The object the row shows, for the AI's performer (data-spectra-object). */
+    object?: { type: string; id: string };
   }
->(function Row({ glyph, accent, title, meta, actions, actionsVisible, selected, fresh, lifeKey, className, ...props }, forwarded) {
+>(function Row({ glyph, accent, title, meta, actions, actionsVisible, selected, fresh, lifeKey, object, className, ...props }, forwarded) {
   const ref = React.useRef<HTMLDivElement>(null);
   React.useImperativeHandle(forwarded, () => ref.current!);
   useLifeEntrance(ref, Boolean(fresh) && !lifeKey);
@@ -45,6 +48,7 @@ export const Row = React.forwardRef<
       ref={ref}
       data-icon-host
       aria-selected={selected}
+      {...(object ? objectAttrs(object.type, object.id) : {})}
       className={cn(
         "group/row relative flex min-h-10 items-center gap-2.5 rounded-control px-2.5 py-1.5 text-ui outline-none",
         "transition-colors duration-[var(--motion-fast)] hover:bg-[var(--bg-hover)] focus-within:bg-[var(--bg-hover)]",

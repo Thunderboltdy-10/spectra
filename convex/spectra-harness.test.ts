@@ -59,10 +59,10 @@ async function fixture(patch: Record<string, unknown> = { appearance: { theme: "
       expectedCommand: "change_spectra_settings", expectedArgs: { patch },
     });
   };
-  const pauseForApproval = async () => {
+  const pauseForApproval = async (category = "settings") => {
     await actor.mutation(api.spectraHarness.saveCheckpoint, {
       runId: ids.runId, executionId: EXECUTION, state: { turns: 1 },
-      pending: { kind: "approval", toolCallId: "call-1", toolName: "change_settings", question: "Switch to dark mode?", category: "settings" },
+      pending: { kind: "approval", toolCallId: "call-1", toolName: "change_settings", question: "Switch to dark mode?", category },
     });
     await actor.mutation(api.spectraRuns.updateStatus, {
       runId: ids.runId, executionId: EXECUTION, status: "awaiting_confirmation", approvalReasons: ["Switch to dark mode?"],
@@ -187,7 +187,7 @@ describe("AI harness durable state", () => {
     expect(joined).toMatchObject({ runId: f.ids.runId, threadId });
   });
 
-  it("applies an approved settings change and stores Always allow", async () => {
+  it("applies an approved settings change; Always allow stores nothing for a category without an area", async () => {
     const f = await fixture();
     await f.pauseForApproval();
     await expect(
@@ -209,56 +209,53 @@ describe("AI harness durable state", () => {
     expect(loaded?.answer).toEqual({ kind: "approval", allowed: true, alwaysAllow: true });
     await f.runExecute();
     const prefs = await f.t.run((ctx) => ctx.db.query("accountPreferences").collect());
-    const values = prefs[0]?.values as { ai?: { permissionAllow?: string[] }; appearance?: { theme?: string } };
-    expect(values.ai?.permissionAllow).toEqual(["settings"]);
+    const values = prefs[0]?.values as { ai?: Record<string, unknown>; appearance?: { theme?: string } };
+    expect(values.ai).toBeUndefined();
     expect(values.appearance?.theme).toBe("dark");
   });
 
-  it("refuses a settings change without the user's answer or stored choice", async () => {
+  it("allows a settings change without asking: it is a Change", async () => {
     const f = await fixture();
-    await expect(
-      f.actor.mutation(api.spectraHarness.ensureApproved, { runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1" }),
-    ).rejects.toThrow("AI_PERMISSION_REQUIRED");
-    await expect(f.runExecute()).rejects.toThrow("AI_APPLICATION_APPROVAL_SCOPE_REQUIRED");
-  });
-
-  it("approves from full control set by the user", async () => {
-    const f = await fixture();
-    await f.actor.mutation(api.accountPreferences.writeLayer, {
-      scope: "account", scopeKey: "account", values: { ai: { permissionFullControl: true } },
-    });
     await f.actor.mutation(api.spectraHarness.ensureApproved, { runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1" });
+    expect((await f.t.run((ctx) => ctx.db.get(f.ids.runId)))?.approval?.reasons).toEqual(["Allowed by your Spectra permission settings"]);
     await f.runExecute();
   });
 
-  it("does not grant from full control a category the user set to Never", async () => {
+  it("ignores the older full-control and Never choices", async () => {
     const f = await fixture();
-    await f.actor.mutation(api.accountPreferences.writeLayer, {
-      scope: "account", scopeKey: "account", values: { ai: { permissionFullControl: true, permissionDeny: ["settings"] } },
-    });
-    await expect(
-      f.actor.mutation(api.spectraHarness.ensureApproved, { runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1" }),
-    ).rejects.toThrow("AI_PERMISSION_REQUIRED");
+    await f.t.run((ctx) => ctx.db.insert("accountPreferences", {
+      accountId: f.ids.accountId, scope: "account", scopeKey: "account", schemaVersion: 1,
+      values: { ai: { permissionFullControl: true, permissionDeny: ["settings"] } }, updatedAt: Date.now(),
+    }));
+    await f.actor.mutation(api.spectraHarness.ensureApproved, { runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1" });
   });
 
-  it("replaces Never when the user picks Always allow on an approval", async () => {
+  it("stops asking first in an area when the user picks Always allow on its approval", async () => {
     const f = await fixture();
     await f.actor.mutation(api.accountPreferences.writeLayer, {
-      scope: "account", scopeKey: "account", values: { ai: { permissionDeny: ["settings", "sharing"] } },
+      scope: "account", scopeKey: "account", values: { ai: { permissionAskFirst: ["library", "calendar"] } },
     });
-    await f.pauseForApproval();
+    await f.pauseForApproval("library_changes");
     await f.actor.mutation(api.spectraHarness.answer, {
       runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1",
       answer: { kind: "approval", allowed: true, alwaysAllow: true },
     });
     const prefs = await f.t.run((ctx) => ctx.db.query("accountPreferences").collect());
-    const ai = (prefs[0]?.values as { ai?: { permissionAllow?: string[]; permissionDeny?: string[] } }).ai;
-    expect(ai?.permissionAllow).toEqual(["settings"]);
-    expect(ai?.permissionDeny).toEqual(["sharing"]);
+    expect((prefs[0]?.values as { ai?: { permissionAskFirst?: string[] } }).ai?.permissionAskFirst).toEqual(["calendar"]);
+  });
+
+  it("never stores Always allow for an Outward or Remove step", async () => {
+    const f = await fixture();
+    await f.pauseForApproval("sharing");
+    await f.actor.mutation(api.spectraHarness.answer, {
+      runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1",
+      answer: { kind: "approval", allowed: true, alwaysAllow: true },
+    });
+    expect(await f.t.run((ctx) => ctx.db.query("accountPreferences").collect())).toEqual([]);
   });
 
   it("never lets the AI change its own permissions, even when approved", async () => {
-    const f = await fixture({ ai: { permissionFullControl: true } });
+    const f = await fixture({ ai: { permissionAskFirst: [] } });
     await f.pauseForApproval();
     await f.actor.mutation(api.spectraHarness.answer, {
       runId: f.ids.runId, executionId: EXECUTION, toolCallId: "call-1", answer: { kind: "approval", allowed: true },

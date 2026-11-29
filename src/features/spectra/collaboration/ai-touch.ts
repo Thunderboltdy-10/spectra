@@ -1,5 +1,6 @@
 "use client";
 
+import { spectraTargetSelector } from "@/components/ui/spectra-targets";
 import { getSpectraMotionSnapshot } from "../motion/motion-level";
 
 /*
@@ -11,19 +12,12 @@ import { getSpectraMotionSnapshot } from "../motion/motion-level";
  * layout is never touched.
  */
 
-const TARGET_SELECTOR = "[data-spectra-ai-target], [data-ai-region], [data-node-row], [data-calendar-item-id]";
 const PASS_MS = 1_500;
 
 /** The element on the page that stands for a target id, if there is one. */
 export function aiTargetElement(targetId: string) {
   if (typeof document === "undefined" || !targetId) return null;
-  return (
-    Array.from(document.querySelectorAll<HTMLElement>(TARGET_SELECTOR)).find((element) =>
-      [element.dataset.spectraAiTarget, element.dataset.aiRegion, element.dataset.nodeRow, element.dataset.calendarItemId].includes(
-        targetId,
-      ),
-    ) ?? null
-  );
+  return document.querySelector<HTMLElement>(spectraTargetSelector(targetId));
 }
 
 type Box = { left: number; top: number; right: number; bottom: number };

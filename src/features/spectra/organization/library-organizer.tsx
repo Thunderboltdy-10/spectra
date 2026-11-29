@@ -1371,7 +1371,7 @@ function LibraryOrganizerContent({
       <div className="library-body relative flex min-h-0 flex-1">
 
         {shelf && classFolder ? (
-          <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6">
+          <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6" data-spectra-section="contents">
             <ArrivingShelf folderId={classFolder.nodeId} />
             <ClassShelf
               key={classFolder.nodeId}
@@ -1394,7 +1394,7 @@ function LibraryOrganizerContent({
             />
           </section>
         ) : shelf && atShelfRoot ? (
-          <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6">
+          <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6" data-spectra-section="contents">
             <ArrivingShelf folderId={null} />
             <LibraryShelf
               nodes={children.nodes}
@@ -1413,7 +1413,7 @@ function LibraryOrganizerContent({
             />
           </section>
         ) : shelf && folderShelf ? (
-          <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6">
+          <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6" data-spectra-section="contents">
             <ArrivingShelf folderId={folderShelf.nodeId} />
             <FolderShelf
               key={folderShelf.nodeId}
@@ -1432,7 +1432,7 @@ function LibraryOrganizerContent({
             />
           </section>
         ) : shelf ? (
-          <section className="min-w-0 flex-1 px-8 pt-6">
+          <section className="min-w-0 flex-1 px-8 pt-6" data-spectra-section="contents">
             <LibraryShelfSkeleton />
           </section>
         ) : (
@@ -1440,7 +1440,7 @@ function LibraryOrganizerContent({
           {showRail && paneOpen ? (
             <aside className="library-quick-pane spectra-composer-clearance">{rail}</aside>
           ) : null}
-          <section className="@container/rows flex min-w-0 flex-1 flex-col">
+          <section className="@container/rows flex min-w-0 flex-1 flex-col" data-spectra-section="contents">
             <div className="flex h-7 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-4 pr-3.5 text-micro font-semibold text-[var(--text-tertiary)]">
               <span className="w-[22px] shrink-0" />
               <ColumnLabel
@@ -1507,7 +1507,7 @@ function LibraryOrganizerContent({
                   setSelection(EMPTY_SELECTION);
               }}
               onContextMenu={(event) => {
-                if (!(event.target as HTMLElement).closest("[data-node-row]")) {
+                if (!(event.target as HTMLElement).closest("[data-spectra-object]")) {
                   event.preventDefault();
                   setMenu({ x: event.clientX, y: event.clientY, nodeIds: [] });
                 }

@@ -187,6 +187,7 @@ export const profile = query({
       role: actor.schoolRole,
       school: school?.name ?? null,
       locale: typeof general?.locale === "string" ? general.locale : null,
+      operator: isPlatformOperatorEmail(actor.email),
     };
   },
 });

@@ -23,7 +23,7 @@ let stopMaintenance: () => void;
 
 function mountedControl() {
   const element = document.createElement("button");
-  element.dataset.spectraAiTarget = SMART_COMPLETION_TARGET;
+  element.dataset.spectraTarget = SMART_COMPLETION_TARGET;
   element.setAttribute("role", "switch");
   element.setAttribute("aria-checked", "true");
   document.body.append(element);

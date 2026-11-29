@@ -1,6 +1,6 @@
 import { rememberCommittedPerformance } from "./committed-performances";
 import { isFollowingAi, noteAiLocation, noteAiSurface } from "./follow-ai";
-import { touchOnScreen } from "./ai-touch";
+import { performOnPage } from "./app-performer";
 import { isFollowRoute } from "./follow-navigation";
 import { workRegionFrom } from "../anchors/locate";
 import { spectraBus } from "../events";
@@ -76,11 +76,31 @@ async function showAiPublicLink(runId: string, operationId: string) {
   });
 }
 
-/** Outside following, a change to something on screen gets one band pass where it is. */
-function touchTarget(event: SpectraAiUiEvent) {
-  const targetId = event.payload?.targetId;
-  // The list re-renders with the change a moment after the event; mark it once it has.
-  if (!isFollowingAi() && typeof targetId === "string" && targetId) window.setTimeout(() => touchOnScreen(targetId), 350);
+/** The App Map command each page event comes from: its placement says which control and section show it. */
+const EVENT_COMMANDS: Record<string, string> = {
+  organize_library: "library.organize",
+  sync_policy_changed: "library.organize",
+  settings_changed: "settings.change",
+  managebac_sync_requested: "managebac.sync_now",
+  managebac_classes_selected: "managebac.select_classes",
+  managebac_sync_preferences: "managebac.select_classes",
+  managebac_class_workspaces: "library.organize",
+  devices_changed: "devices.pair",
+  calendar_changed: "calendar.add_event",
+};
+
+/**
+ * Where Spectra is working on a page: following moves there, and otherwise
+ * the performer shows it (app-performer.ts). A replayed event (after a
+ * reload, in another tab) is performed once on this computer.
+ */
+function noteSurface(event: SpectraAiUiEvent, update: Parameters<typeof noteAiSurface>[0]) {
+  noteAiSurface(update);
+  const command = EVENT_COMMANDS[event.key];
+  if (!command || isFollowingAi()) return;
+  if (!claimPublicLinkNotice(`perform:${event.runId ?? ""}:${event.key}:${update.route}:${update.target ?? ""}:${update.note ?? ""}`)) return;
+  // The list re-renders with the change a moment after the event; perform once it has.
+  window.setTimeout(() => performOnPage({ ...update, command, note: update.note ?? "Spectra changed this" }), 350);
 }
 
 function rememberEvent(event: SpectraAiUiEvent): void {
@@ -90,9 +110,8 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "organize_library") {
-    touchTarget(event);
     const targetId = event.payload?.targetId;
-    noteAiSurface({
+    noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: "library",
       ...(typeof targetId === "string" && targetId ? { target: targetId } : {}),
@@ -104,9 +123,8 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "settings_changed") {
-    touchTarget(event);
     const targetId = event.payload?.targetId;
-    noteAiSurface({
+    noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: "settings",
       target: typeof targetId === "string" && targetId ? targetId : "preferences",
@@ -118,9 +136,8 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "sync_policy_changed") {
-    touchTarget(event);
     const targetId = event.payload?.targetId;
-    noteAiSurface({
+    noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: "library",
       ...(typeof targetId === "string" && targetId ? { target: targetId } : {}),
@@ -133,7 +150,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
   }
   if (event.key === "share_invitation_answered") {
     spectraBus.emit("notifications.changed", {});
-    noteAiSurface({
+    noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: "library",
       note: typeof event.payload?.note === "string" ? event.payload.note : "Answered an invitation",
@@ -143,7 +160,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
   // Sharing and memory change nothing the user is looking at: following stays where the work is.
   if (event.key === "sharing_changed" || event.key === "memory_written") return;
   if (event.key === "managebac_sync_requested") {
-    noteAiSurface({
+    noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: "school",
       note:
@@ -164,7 +181,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
       { action, actionId: text(payload.actionId), grantId: text(payload.grantId), deviceId: text(payload.deviceId), path: text(payload.path) },
       (connect) => {
         if (!connect) {
-          noteAiSurface({ ...(actorId ? { actorId } : {}), route: "devices", note });
+          noteSurface(event, { ...(actorId ? { actorId } : {}), route: "devices", note });
           return;
         }
         // The user approved connecting this computer: show Devices, which
@@ -179,7 +196,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
   }
   if (event.key === "devices_changed") {
     spectraBus.emit("devices.changed", {});
-    noteAiSurface({
+    noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: "devices",
       note: typeof event.payload?.note === "string" ? event.payload.note : "Updated your devices",
@@ -198,7 +215,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (event.key === "managebac_classes_selected") {
-    noteAiSurface({
+    noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: "settings",
       target: "managebac",
@@ -211,7 +228,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
   }
   if (event.key === "managebac_sync_preferences" || event.key === "managebac_class_workspaces") {
     // What syncs is set on the School page; class workspaces live in the library.
-    noteAiSurface({
+    noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: event.key === "managebac_sync_preferences" ? "school" : "library",
       note:
@@ -233,7 +250,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
   }
   if (event.key === "calendar_changed") {
     const targetId = event.payload?.targetId;
-    noteAiSurface({
+    noteSurface(event, {
       ...(event.runId ? { actorId: event.runId } : {}),
       route: "calendar",
       ...(typeof targetId === "string" && targetId ? { target: targetId } : {}),
@@ -353,7 +370,7 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     return;
   }
   if (!isFollowRoute(destination) || destination === "artifact") return;
-  noteAiSurface({
+  noteSurface(event, {
     ...(event.runId ? { actorId: event.runId } : {}),
     route: destination,
     ...(typeof targetId === "string" && targetId ? { target: targetId } : {}),

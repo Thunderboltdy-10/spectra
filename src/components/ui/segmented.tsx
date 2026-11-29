@@ -1,5 +1,6 @@
 "use client";
 
+import { commandTarget } from "./spectra-targets";
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +18,7 @@ export function Segmented<T extends string>({
   size = "default",
   disabled = false,
   className,
+  command,
 }: {
   value: T;
   onChange: (value: T) => void;
@@ -26,6 +28,8 @@ export function Segmented<T extends string>({
   size?: "compact" | "default";
   disabled?: boolean;
   className?: string;
+  /** The command or setting this choice changes (data-spectra-target). */
+  command?: string;
 }) {
   const refs = React.useRef(new Map<T, HTMLButtonElement>());
   const enabled = options.filter((option) => !option.disabled);
@@ -40,6 +44,7 @@ export function Segmented<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
+      {...commandTarget(command)}
       aria-disabled={disabled || undefined}
       className={cn(
         "inline-flex shrink-0 items-center gap-0.5 rounded-control border border-[var(--border-default)] bg-[var(--bg-secondary)] p-0.5",

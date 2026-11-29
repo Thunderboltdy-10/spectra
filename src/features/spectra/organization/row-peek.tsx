@@ -1,5 +1,6 @@
 "use client";
 
+import { objectIdOf } from "@/components/ui/spectra-targets";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { aiWorking } from "../artifacts/ai-working";
@@ -61,8 +62,8 @@ export function useRowPeek(nodeById: (nodeId: string) => TreeNode | undefined, d
   const onPointerOver = useCallback(
     (event: React.PointerEvent) => {
       if (disabled || event.pointerType !== "mouse" || event.buttons) return;
-      const row = (event.target as Element).closest<HTMLElement>("[data-node-row]");
-      const node = row ? nodeById(row.dataset.nodeRow ?? "") : undefined;
+      const row = (event.target as Element).closest<HTMLElement>("[data-spectra-object]");
+      const node = row ? nodeById(objectIdOf(row) ?? "") : undefined;
       window.clearTimeout(timer.current);
       if (!row || !node || !peekable(node)) {
         if (showing.current) timer.current = window.setTimeout(() => setPeek(null), 120);

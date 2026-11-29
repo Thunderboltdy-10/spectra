@@ -231,7 +231,7 @@ describe("LibraryOrganizer", () => {
       target: { value: "  Photosynthesis lecture draft  " },
     });
     const rows = screen.getAllByRole("row");
-    expect(rows.map((row) => row.getAttribute("data-node-row"))).toEqual(["s1", "s2"]);
+    expect(rows.map((row) => row.getAttribute("data-spectra-object"))).toEqual(["artifact:s1", "artifact:s2"]);
     expect(rows[0]!.textContent).toContain("Partial match");
     expect(rows[1]!.textContent).toContain("Exact title match");
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));

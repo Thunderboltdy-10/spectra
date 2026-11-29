@@ -159,6 +159,7 @@ export function SchoolPage() {
       : []),
     {
       id: "sync",
+      command: "managebac.sync_now",
       icon: "syncing",
       label: busy ? "Syncing" : "Sync now",
       disabled: busy || !preferences?.connected,
@@ -194,6 +195,7 @@ export function SchoolPage() {
           <p role="status" aria-live="polite" className="min-h-6 py-1 text-caption text-[var(--text-secondary)]">
             {notice}
           </p>
+          <div data-spectra-section={section}>
           <SectionBoundary key={section} label={SECTIONS.find((entry) => entry.id === section)!.label}>
             {section === "overview" ? (
               <Overview
@@ -227,6 +229,7 @@ export function SchoolPage() {
               <SyncSection now={now} preferences={preferences} status={status} syncingKind={asked} onSync={(kind) => void sync(kind)} onNotice={setNotice} />
             )}
           </SectionBoundary>
+          </div>
         </PageBody>
       </div>
       {selection ? (

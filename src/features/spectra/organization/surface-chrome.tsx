@@ -1,5 +1,6 @@
 "use client";
 
+import { commandTarget } from "@/components/ui/spectra-targets";
 import { SearchField } from "@/components/ui/search-field";
 import { useRef, type ReactNode } from "react";
 import { Loader2, FolderPlus, Laptop, Plus, SlidersHorizontal, X, ArrowDownUp, Columns3, Upload, Link2, MoreHorizontal, CheckSquare, CalendarCheck2, EyeOff } from "@/components/icons/glyph-icons";
@@ -359,6 +360,7 @@ export function SurfaceNewMenu({
       <span
         className="inline-flex"
         title={disabled ? disabledTitle : undefined}
+        {...commandTarget(onImport ? "library.import" : undefined)}
       >
         <DropdownMenuTrigger disabled={disabled}>
           {triggerNode}
@@ -395,7 +397,7 @@ export function SurfaceNewMenu({
           </DropdownMenuItem>
         ) : null}
         {onImport ? (
-          <DropdownMenuItem onSelect={onImport} disabled={importing}>
+          <DropdownMenuItem command="library.import" onSelect={onImport} disabled={importing}>
             {importing ? (
               <Loader2 className="size-3.5 animate-spin" />
             ) : (

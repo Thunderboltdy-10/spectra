@@ -13,7 +13,7 @@ import { useDeviceWorkAwayNote } from "../bridge/device-work-away";
 import { warmNativeWork } from "../bridge/open-native";
 import { WorkCardBody, workCardStyle } from "../components/work-card";
 import { nodeIdentity, relativeTime } from "./node-identity";
-import { isPlaceNode, type TreeNode } from "./tree-client";
+import { isPlaceNode, type TreeNode, nodeObjectAttrs } from "./tree-client";
 
 /*
  * A work on a shelf (LIBRARY.md, "The shelf"): the same index card Home
@@ -31,7 +31,7 @@ export function LibraryNote(props: LibraryNoteProps) {
         <button
           type="button"
           className="library-loose-item w-full"
-          data-node-row={props.node.nodeId}
+          {...nodeObjectAttrs(props.node)}
           onClick={() => props.onOpen(props.node)}
           onContextMenu={(event) => props.onMenu(event, props.node)}
         >
@@ -71,7 +71,7 @@ function LibraryNoteCard({ node, place, where, now, onOpen, onMenu, picked }: Li
       data-device-away={away ? true : undefined}
       title={away ?? undefined}
       type="button"
-      data-node-row={node.nodeId}
+      {...nodeObjectAttrs(node)}
       data-life-launch
       data-work-card={type}
       data-work-source={workSourceOf(node)}
@@ -203,7 +203,7 @@ export function PlaceRow({
   return (
     <button
       type="button"
-      data-node-row={node.nodeId}
+      {...nodeObjectAttrs(node)}
       data-drop-node={isPlaceNode(node) ? (node.target?.nodeId ?? node.nodeId) : undefined}
       data-drop-kind={isPlaceNode(node) ? "container" : undefined}
       data-life-launch

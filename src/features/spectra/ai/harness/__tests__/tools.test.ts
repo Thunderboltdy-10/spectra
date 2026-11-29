@@ -44,7 +44,7 @@ function setup(backend = new MemoryBackend(), ai: unknown = {}) {
         systemPrompt: "test",
         tools,
         callModel: model,
-        policy: (effect, category) => permissionDecision(effect, category, prefs),
+        policy: (effect, category, area) => permissionDecision(effect, category, prefs, area),
         runId: "run",
         signal,
       }),
@@ -154,31 +154,32 @@ describe("harness tools", () => {
     expect(JSON.stringify(backend.artifacts.get("doc1")!.content)).toBe(before);
   });
 
-  it("pauses a settings change for approval and refuses permission self-grants", async () => {
+  it("runs a settings change without asking (a Change) and refuses permission self-grants", async () => {
     const { backend, run } = setup();
     const model = scripted([
       {
         text: "",
         toolCalls: [
-          call("s1", "change_settings", { patch: { ai: { permissionFullControl: true } } }),
+          call("s1", "change_settings", { patch: { ai: { permissionAskFirst: [] } } }),
           call("s2", "change_settings", { patch: { appearance: { theme: "dark" } } }),
         ],
       },
+      { text: "Dark mode is on.", toolCalls: [] },
     ]);
     const outcome = await run(model.caller);
-    expect(outcome.status).toBe("paused");
-    if (outcome.status !== "paused") return;
-    expect(outcome.pending).toMatchObject({ kind: "approval", category: "settings", question: "Change your settings: appearance theme: dark?" });
+    expect(outcome.status).toBe("completed");
     expect(outcome.state.messages.find((message) => message.role === "tool")).toMatchObject({
       content: expect.stringMatching(/cannot change its own permissions/),
     });
-    expect(backend.commands).toEqual([]);
+    expect(backend.settings.appearance).toEqual({ theme: "dark" });
   });
 
   it("refuses every way the AI could change its own permission settings", async () => {
     const { backend, run } = setup(new MemoryBackend(), { permissionFullControl: true });
     const patches = [
       { ai: { permissionFullControl: true } },
+      { ai: { permissionAskFirst: [] } },
+      { ai: { permissionReadOff: [] } },
       { ai: { permissionAllow: ["sharing"] } },
       { ai: { permissionDeny: [] } },
       { permissionDeny: ["settings"] },
@@ -196,21 +197,9 @@ describe("harness tools", () => {
     expect(backend.settings).toEqual({});
   });
 
-  it("never asks for or runs a category the user set to Never, even under full control", async () => {
-    const { backend, run } = setup(new MemoryBackend(), { permissionFullControl: true, permissionDeny: ["settings"] });
-    const model = scripted([
-      { text: "", toolCalls: [call("s1", "change_settings", { patch: { appearance: { theme: "dark" } } })] },
-      { text: "You set settings changes to Never, so I left it.", toolCalls: [] },
-    ]);
-    const outcome = await run(model.caller);
-    expect(outcome.status).toBe("completed");
-    expect(lastTool(outcome.state.messages)).toMatch(/set settings changes to Never/);
-    expect(backend.commands).toEqual([]);
-  });
-
-  it("runs a settings change without asking when the user allowed settings", async () => {
+  it("runs a settings change without asking", async () => {
     const backend = new MemoryBackend();
-    const { run } = setup(backend, { permissionAllow: ["settings"] });
+    const { run } = setup(backend);
     const model = scripted([
       { text: "", toolCalls: [call("s1", "change_settings", { patch: { appearance: { density: "compact" } } })] },
       { text: "Switched to compact.", toolCalls: [] },

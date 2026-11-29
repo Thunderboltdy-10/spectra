@@ -1,16 +1,19 @@
 import type { PermissionCategory } from "../src/features/spectra/settings/schema/ai-permissions";
 
 /*
- * Which Spectra AI application commands ask the user first, and under which
- * permission category. One table for the harness tools (whether to ask, and
+ * Which Spectra AI application commands carry a permission category, and
+ * which (07, "Permissions"). Outward and Remove categories always ask; Change
+ * categories ask only in an area the person set to Ask first. One table for the harness tools (whether to ask, and
  * the "Always allow" choice), the worker (whether the staged operation needs
  * approval) and Convex (which approval scope the user's answer binds to, and
  * which stored choice may stand in for it). When they disagreed, an approval
  * the user gave could not bind and the change failed after "Allow".
  *
- * Commands not listed run as ordinary undoable writes. Commands that change
- * files on the user's computer also ask, under bridge_files, whenever the
- * server counts affected files (LOCAL_FILE_COMMANDS).
+ * Commands not listed run as ordinary undoable writes; the harness still asks
+ * before them in an area set to Ask first (a preference, not a boundary:
+ * every one of them has Undo). Commands that change files on the user's
+ * computer carry bridge_files whenever the server counts affected files
+ * (LOCAL_FILE_COMMANDS).
  */
 
 type Args = Record<string, unknown>;
@@ -19,12 +22,14 @@ type Args = Record<string, unknown>;
 export function applicationCommandCategory(command: string, args: Args): PermissionCategory | null {
   switch (command) {
     case "change_spectra_settings":
-    case "pair_device":
-    case "remove_device":
       return "settings";
-    // Removing a Bridge folder stops syncing it; the other device controls are undoable.
+    case "pair_device":
+      return "connections";
+    // Removing a computer or a Bridge folder stops syncing it; the other device controls are undoable.
+    case "remove_device":
+      return "stop_syncing";
     case "control_device":
-      return args.action === "remove_folder" ? "settings" : null;
+      return args.action === "remove_folder" ? "stop_syncing" : null;
     // A published build and a public link reach people outside the work's audience.
     case "publish_code":
       return "external_send";
@@ -50,7 +55,7 @@ export function applicationCommandCategory(command: string, args: Args): Permiss
     // Which new files follow, and treating two computers' folders as one (the
     // duplicates go to the Trash), are the user's to choose. Unlinking only stops.
     case "change_folder_sync":
-      return args.action === "unlink" ? null : "settings";
+      return args.action === "unlink" ? null : "bridge_files";
     // A deleted comment is gone for everyone; the other comment changes can be undone.
     case "manage_comment":
       return args.action === "delete" ? "permanent_delete" : null;

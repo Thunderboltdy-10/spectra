@@ -1,115 +1,172 @@
 /*
- * Spectra AI permission preferences. Reads and ordinary writes always run and
- * can be undone. Irreversible and settings effects ask by default; per
- * category the user chooses Ask, Always allow or Never, and "Give Spectra full
- * control" allows every category at once.
+ * Spectra AI permissions (docs/workspace/07-ai.md, "Permissions"). Every
+ * command has one class:
  *
- * Only the user changes these, in Settings or with "Always allow" on an
- * approval. The AI's settings command rejects any patch that touches them.
+ * - Read: allowed; the person can turn reading off per area.
+ * - Change: allowed, because every change has Undo; the person can set an
+ *   area to "Ask first".
+ * - Outward (send, invite, share, publish) and Remove (delete, stop syncing):
+ *   always an approval card. Nothing in Settings turns that off.
+ *
+ * A step that asks names a category, so the approval, the worker and Convex
+ * agree on what the person's answer covers. Only the person changes these,
+ * in Settings or with "Always allow" on a Change approval; the AI's settings
+ * command rejects any patch that touches them.
  */
 
+export const PERMISSION_CLASSES = ["read", "change", "outward", "remove"] as const;
+export type PermissionClass = (typeof PERMISSION_CLASSES)[number];
+
+/** The areas a person can set to Ask first (Change) or turn off (Read). */
+export const PERMISSION_AREAS = ["library", "calendar", "mail", "connections", "desktop"] as const;
+export type PermissionArea = (typeof PERMISSION_AREAS)[number];
+
+export const PERMISSION_AREA_LABELS: Record<PermissionArea, string> = {
+  library: "Library",
+  calendar: "Calendar",
+  mail: "Mail",
+  connections: "Connections",
+  desktop: "Files on your computers",
+};
+
+export const PERMISSION_AREA_DESCRIPTIONS: Record<PermissionArea, string> = {
+  library: "Artifacts, folders and workspaces: making, editing, moving and organising them.",
+  calendar: "Events and tasks without guests.",
+  mail: "Archiving and labelling email.",
+  connections: "Connecting accounts and computers, and what syncs from ManageBac.",
+  desktop: "Saving Spectra's changes to files in your synced folders.",
+};
+
+/** Areas Spectra has today; Mail joins when mail does. */
+export const PERMISSION_AREAS_SHOWN: readonly PermissionArea[] = ["library", "calendar", "connections", "desktop"];
+
 export const PERMISSION_CATEGORIES = [
+  "settings",
+  "library_changes",
+  "calendar_changes",
+  "mail_changes",
+  "connections",
+  "bridge_files",
+  "managebac",
+  "external_send",
+  "sharing",
   "permanent_delete",
   "remove_pages",
-  "external_send",
-  "managebac",
-  "bridge_files",
-  "settings",
-  "sharing",
-  "connections",
+  "stop_syncing",
 ] as const;
 
 export type PermissionCategory = (typeof PERMISSION_CATEGORIES)[number];
 
-/** Plain names for the approval's "Always allow" choice and the Settings page. */
-export const PERMISSION_CATEGORY_LABELS: Record<PermissionCategory, string> = {
-  permanent_delete: "permanent deletion",
-  remove_pages: "removing pages",
-  external_send: "sending outside Spectra",
-  managebac: "ManageBac changes",
-  bridge_files: "desktop file changes through Bridge",
-  settings: "settings changes",
-  sharing: "sharing changes",
-  connections: "connection changes",
+/** Each category's class, and the area that decides a Change. */
+export const CATEGORY_PERMISSION: Record<PermissionCategory, { class: PermissionClass; area?: PermissionArea }> = {
+  settings: { class: "change" },
+  library_changes: { class: "change", area: "library" },
+  calendar_changes: { class: "change", area: "calendar" },
+  mail_changes: { class: "change", area: "mail" },
+  connections: { class: "change", area: "connections" },
+  managebac: { class: "change", area: "connections" },
+  bridge_files: { class: "change", area: "desktop" },
+  external_send: { class: "outward" },
+  sharing: { class: "outward" },
+  permanent_delete: { class: "remove" },
+  remove_pages: { class: "remove" },
+  stop_syncing: { class: "remove" },
 };
 
-/** What each category covers, for the Settings rows. */
-export const PERMISSION_CATEGORY_DESCRIPTIONS: Record<PermissionCategory, string> = {
-  permanent_delete: "Deleting artifact or files for good, and emptying the trash.",
-  remove_pages: "Removing pages from boards and notebooks, and slides from decks. Removed OneNote pages go to its recycle bin.",
-  external_send: "Sending or publishing anything outside Spectra.",
-  managebac: "Writing to ManageBac, such as submissions and class changes.",
-  bridge_files: "Moving, overwriting or deleting files on your computer through Bridge.",
-  settings: "Changing your Spectra settings. Spectra can never change these permissions.",
-  sharing: "Sharing artifact or workspaces, and changing who has access.",
-  connections: "Connecting, disconnecting or changing accounts and services.",
+/** The category a Change in an area asks under. */
+export const AREA_CATEGORY: Record<PermissionArea, PermissionCategory> = {
+  library: "library_changes",
+  calendar: "calendar_changes",
+  mail: "mail_changes",
+  connections: "connections",
+  desktop: "bridge_files",
+};
+
+/** Plain names, for approvals and the activity feed. */
+export const PERMISSION_CATEGORY_LABELS: Record<PermissionCategory, string> = {
+  settings: "settings changes",
+  library_changes: "Library changes",
+  calendar_changes: "Calendar changes",
+  mail_changes: "Mail changes",
+  connections: "connection changes",
+  managebac: "ManageBac changes",
+  bridge_files: "changes to files on your computers",
+  external_send: "sending outside Spectra",
+  sharing: "sharing",
+  permanent_delete: "permanent deletion",
+  remove_pages: "removing pages",
+  stop_syncing: "stopping sync",
 };
 
 /** Keys inside the `ai` preference section that hold permission choices. */
 export const AI_PERMISSION_PREFERENCE_KEYS = [
+  "permissionAskFirst",
+  "permissionReadOff",
+  // Older choices, no longer read. The AI may not write them either.
   "permissionFullControl",
   "permissionAllow",
   "permissionDeny",
 ] as const;
 
-export type PermissionChoice = "ask" | "allow" | "never";
+/** One area's row in Settings. */
+export type AreaChoice = "allow" | "ask" | "off";
 
-export const PERMISSION_CHOICE_OPTIONS: ReadonlyArray<{ value: PermissionChoice; label: string }> = [
-  { value: "ask", label: "Ask" },
-  { value: "allow", label: "Always allow" },
-  { value: "never", label: "Never" },
+export const AREA_CHOICE_OPTIONS: ReadonlyArray<{ value: AreaChoice; label: string }> = [
+  { value: "allow", label: "Read and change" },
+  { value: "ask", label: "Ask before changes" },
+  { value: "off", label: "Don't read" },
 ];
 
 /** The stored shape, as the `ai` preference section holds it. */
 export type StoredPermissionPreferences = {
-  permissionFullControl: boolean;
-  permissionAllow: PermissionCategory[];
-  permissionDeny: PermissionCategory[];
+  permissionAskFirst: PermissionArea[];
+  permissionReadOff: PermissionArea[];
 };
 
 export function isPermissionCategory(value: unknown): value is PermissionCategory {
-  return (
-    typeof value === "string" &&
-    (PERMISSION_CATEGORIES as readonly string[]).includes(value)
-  );
+  return typeof value === "string" && (PERMISSION_CATEGORIES as readonly string[]).includes(value);
 }
 
-/** The choice a Settings row shows. Never wins over Always allow and full control. */
-export function permissionChoice(prefs: StoredPermissionPreferences, category: PermissionCategory): PermissionChoice {
-  if (prefs.permissionDeny.includes(category)) return "never";
-  if (prefs.permissionFullControl || prefs.permissionAllow.includes(category)) return "allow";
-  return "ask";
+export function isPermissionArea(value: unknown): value is PermissionArea {
+  return typeof value === "string" && (PERMISSION_AREAS as readonly string[]).includes(value);
 }
 
-/**
- * The patch for one row's change. Choosing anything but Always allow for a
- * category turns full control off, because full control means every category
- * is allowed.
- */
-export function permissionChoicePatch(
-  prefs: StoredPermissionPreferences,
-  category: PermissionCategory,
-  choice: PermissionChoice,
-): StoredPermissionPreferences {
-  const allowed = prefs.permissionFullControl ? [...PERMISSION_CATEGORIES] : [...prefs.permissionAllow];
-  const allow = PERMISSION_CATEGORIES.filter((entry) =>
-    entry === category ? choice === "allow" : allowed.includes(entry) && !prefs.permissionDeny.includes(entry),
-  );
-  const deny = PERMISSION_CATEGORIES.filter((entry) =>
-    entry === category ? choice === "never" : prefs.permissionDeny.includes(entry),
-  );
+export function areaChoice(prefs: StoredPermissionPreferences, area: PermissionArea): AreaChoice {
+  if (prefs.permissionReadOff.includes(area)) return "off";
+  if (prefs.permissionAskFirst.includes(area)) return "ask";
+  return "allow";
+}
+
+/** The patch for one area's row. Not reading an area also asks before changing it. */
+export function areaChoicePatch(prefs: StoredPermissionPreferences, area: PermissionArea, choice: AreaChoice): StoredPermissionPreferences {
+  const without = (list: PermissionArea[]) => list.filter((entry) => entry !== area);
   return {
-    permissionFullControl: allow.length === PERMISSION_CATEGORIES.length,
-    permissionAllow: allow,
-    permissionDeny: deny,
+    permissionAskFirst: choice === "allow" ? without(prefs.permissionAskFirst) : [...without(prefs.permissionAskFirst), area],
+    permissionReadOff: choice === "off" ? [...without(prefs.permissionReadOff), area] : without(prefs.permissionReadOff),
   };
 }
 
-/** Full control allows every category; turning it off returns every category to Ask. */
-export function fullControlPatch(on: boolean): StoredPermissionPreferences {
-  return on
-    ? { permissionFullControl: true, permissionAllow: [...PERMISSION_CATEGORIES], permissionDeny: [] }
-    : { permissionFullControl: false, permissionAllow: [], permissionDeny: [] };
+/**
+ * The one decision every enforcement point shares: the harness loop, the
+ * worker and Convex. Outward and Remove always ask; a Change asks only in an
+ * area set to Ask first; a Read is refused only in an area turned off.
+ */
+export function classDecision(
+  permission: PermissionClass,
+  area: PermissionArea | undefined,
+  prefs: StoredPermissionPreferences,
+): "allow" | "ask" | "deny" {
+  if (permission === "outward" || permission === "remove") return "ask";
+  if (!area) return "allow";
+  if (permission === "read") return prefs.permissionReadOff.includes(area) ? "deny" : "allow";
+  return prefs.permissionAskFirst.includes(area) ? "ask" : "allow";
+}
+
+/** Reads the `ai` preference section (any shape) into the stored choices. */
+export function storedPermissions(ai: unknown): StoredPermissionPreferences {
+  const record = ai && typeof ai === "object" && !Array.isArray(ai) ? (ai as Record<string, unknown>) : {};
+  const areas = (value: unknown) => (Array.isArray(value) ? [...new Set(value.filter(isPermissionArea))] : []);
+  return { permissionAskFirst: areas(record.permissionAskFirst), permissionReadOff: areas(record.permissionReadOff) };
 }
 
 /** True when a settings patch would change the AI's own permissions. */

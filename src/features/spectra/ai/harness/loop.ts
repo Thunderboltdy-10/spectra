@@ -1,6 +1,8 @@
 import { visualDrafts, type VisualDraftPart } from "./visual-draft";
 import { describeToolFailure } from "./failures";
-import { deniedResult } from "./permissions";
+import { askingCategory, deniedResult } from "./permissions";
+import { permissionAreaForTool } from "../../commands/ai-reach";
+import type { PermissionArea } from "@/features/spectra/settings/schema/ai-permissions";
 import { mergeSources, type RunSource } from "./sources";
 import {
   ProviderUnavailableError,
@@ -189,10 +191,16 @@ export type Compactor = (input: {
 
 export type LoopDeps = {
   systemPrompt: string;
+  /**
+   * The system prompt as it stands now, asked between the model's turns: the
+   * environment in it (connection states, the app index) is rebuilt when it
+   * changed. Null keeps the current one.
+   */
+  refreshSystemPrompt?: () => Promise<string | null>;
   tools: readonly AnyHarnessTool[];
   callModel: ModelCaller;
-  /** Reads only the effect and its category; the user's choices are bound in. */
-  policy: (effect: ToolEffect, category: PermissionCategory | undefined) => PermissionDecision;
+  /** Reads only the effect, its category and its area; the user's choices are bound in. */
+  policy: (effect: ToolEffect, category: PermissionCategory | undefined, area?: PermissionArea) => PermissionDecision;
   runId: string;
   signal: AbortSignal;
   budgets?: LoopBudgets;
@@ -309,6 +317,7 @@ type Prepared = {
   effect: ToolEffect;
   label: string;
   category?: PermissionCategory;
+  area?: PermissionArea;
   error?: string;
   targets: string[];
   exclusive?: boolean;
@@ -374,8 +383,10 @@ function prepare(call: HarnessToolCall, tools: Map<string, AnyHarnessTool>): Pre
   } catch {
     category = undefined;
   }
+  const area = permissionAreaForTool(tool.name, args);
+  category = askingCategory(effect, category, area);
   const exclusive = typeof tool.exclusive === "function" ? tool.exclusive(args) : tool.exclusive;
-  return { call, tool, args, effect, category, label: safeLabel(tool, args), targets, exclusive };
+  return { call, tool, args, effect, category, area, label: safeLabel(tool, args), targets, exclusive };
 }
 
 function fallbackLabel(name: string) {
@@ -425,7 +436,7 @@ export async function runHarnessLoop(
   const hooks = deps.hooks ?? {};
   const tools = new Map(deps.tools.map((tool) => [tool.name, tool]));
   const providerTools = deps.tools.map(providerToolSpec);
-  const system: HarnessMessage = { role: "system", content: deps.systemPrompt };
+  let system: HarnessMessage = { role: "system", content: deps.systemPrompt };
   const segmentStartedAt = now();
   const state: LoopState = {
     ...initial,
@@ -533,8 +544,8 @@ export async function runHarnessLoop(
 
   const asksFirst = (prepared: Prepared) =>
     Boolean(prepared.tool && prepared.args && !prepared.error) &&
-    (prepared.effect === "irreversible" || prepared.effect === "settings") &&
-    deps.policy(prepared.effect, prepared.category) === "ask";
+    prepared.effect !== "read" &&
+    deps.policy(prepared.effect, prepared.category, prepared.area) === "ask";
 
   const executeOne = async (prepared: Prepared, approved = false): Promise<ToolOutcome> => {
     const startedAt = now();
@@ -553,11 +564,8 @@ export async function runHarnessLoop(
       outcome = { ok: false, content: STOPPED_RESULT };
     } else if (answeredAbove(prepared)) {
       outcome = { ok: true, content: ALREADY_READ_RESULT, doneLabel: "Used what it already read" };
-    } else if (
-      (prepared.effect === "irreversible" || prepared.effect === "settings") &&
-      deps.policy(prepared.effect, prepared.category) === "deny"
-    ) {
-      outcome = { ok: false, content: deniedResult(prepared.category) };
+    } else if (deps.policy(prepared.effect, prepared.category, prepared.area) === "deny") {
+      outcome = { ok: false, content: deniedResult(prepared.category, prepared.area) };
     } else {
       const limit = deps.toolLimitMs ?? TOOL_LIMIT_MS;
       const call = new AbortController();
@@ -829,6 +837,10 @@ export async function runHarnessLoop(
         content:
           "[Spectra] This run has used its time and step budget. Do not call any more tools. Tell the user plainly what is done and what is still left, so they can continue in a new message.",
       });
+    }
+    if (state.turns > turnsAtStart && deps.refreshSystemPrompt) {
+      const next = await deps.refreshSystemPrompt().catch(() => null);
+      if (next && next !== system.content) system = { role: "system", content: next };
     }
     if (deps.compact) {
       try {

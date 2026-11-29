@@ -1,5 +1,6 @@
 "use client";
 
+import { commandTarget } from "./spectra-targets";
 import * as React from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
@@ -68,10 +69,12 @@ export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   asChild?: boolean;
+  /** The command this button runs: the AI's performer presses it (data-spectra-target). */
+  command?: string;
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, type, onClick, "aria-busy": ariaBusy, ...props }, ref) => {
+  ({ className, variant, size, asChild = false, type, onClick, command, "aria-busy": ariaBusy, ...props }, ref) => {
     const press = usePress(onClick);
     const Comp = asChild ? Slot : "button";
     return (
@@ -79,6 +82,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
         type={asChild ? type : (type ?? "button")}
+        {...commandTarget(command)}
         {...props}
         onClick={press.onClick}
         aria-busy={ariaBusy ?? (press.busy || undefined)}

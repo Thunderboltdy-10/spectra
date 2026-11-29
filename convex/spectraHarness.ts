@@ -17,7 +17,7 @@ import {
   mergePreferenceValues,
   preferenceLayerValuesSchema,
 } from "../src/features/spectra/settings/schema/preferences";
-import { isPermissionCategory, type PermissionCategory } from "../src/features/spectra/settings/schema/ai-permissions";
+import { CATEGORY_PERMISSION, classDecision, isPermissionCategory, storedPermissions, type PermissionCategory } from "../src/features/spectra/settings/schema/ai-permissions";
 import { applicationApprovalCategory } from "../shared/ai-application-approval";
 
 /*
@@ -297,7 +297,11 @@ function operationCategories(operation: Doc<"spectraOperations">): PermissionCat
   return category ? [category] : [];
 }
 
-/** The user's stored choice: full control, or "Always allow" this category, unless they set it to Never. */
+/**
+ * The person's stored choice for a category (07, "Permissions"): Outward and
+ * Remove always ask; a Change asks only in an area set to Ask first, or not
+ * at all once the person allowed it in this thread.
+ */
 async function storedPermissionDecision(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, run: Doc<"spectraAiRuns">, category: PermissionCategory) {
   const layer = await ctx.db
     .query("accountPreferences")
@@ -305,10 +309,9 @@ async function storedPermissionDecision(ctx: QueryCtx | MutationCtx, accountId: 
       q.eq("accountId", accountId).eq("scope", "account").eq("scopeKey", "account"),
     )
     .unique();
-  const ai = record(record(layer?.values).ai);
-  if (Array.isArray(ai.permissionDeny) && ai.permissionDeny.includes(category)) return "deny";
-  if (ai.permissionFullControl === true) return "allow";
-  if (Array.isArray(ai.permissionAllow) && ai.permissionAllow.includes(category)) return "allow";
+  const { class: permission, area } = CATEGORY_PERMISSION[category];
+  const decision = classDecision(permission, area, storedPermissions(record(record(layer?.values).ai)));
+  if (decision !== "ask" || permission !== "change") return decision;
   return await threadAllows(ctx, run, category) ? "allow" : "ask";
 }
 
@@ -326,39 +329,26 @@ async function addThreadAllow(ctx: MutationCtx, run: Doc<"spectraAiRuns">, categ
   await ctx.db.patch(thread._id, { allowedPermissionCategories: [...(thread.allowedPermissionCategories ?? []), category] });
 }
 
+/** "Always allow" on a Change approval: that area stops asking first. Outward and Remove never offer it. */
 async function addAlwaysAllow(ctx: MutationCtx, accountId: Id<"accounts">, category: string) {
   if (!isPermissionCategory(category)) return;
+  const { class: permission, area } = CATEGORY_PERMISSION[category];
+  if (permission !== "change" || !area) return;
   const existing = await ctx.db
     .query("accountPreferences")
     .withIndex("by_account_scope_key", (q) =>
       q.eq("accountId", accountId).eq("scope", "account").eq("scopeKey", "account"),
     )
     .unique();
-  const ai = record(record(existing?.values).ai);
-  const allow = Array.isArray(ai.permissionAllow) ? ai.permissionAllow.filter(isPermissionCategory) : [];
-  const deny = Array.isArray(ai.permissionDeny) ? ai.permissionDeny.filter(isPermissionCategory) : [];
-  if (allow.includes(category) && !deny.includes(category)) return;
-  // Choosing "Always allow" on an approval replaces an earlier Never.
+  const stored = storedPermissions(record(record(existing?.values).ai));
+  if (!stored.permissionAskFirst.includes(area)) return;
   const values = preferenceLayerValuesSchema.parse(
     mergePreferenceValues(existing?.values ?? {}, {
-      ai: {
-        permissionAllow: allow.includes(category) ? allow : [...allow, category],
-        permissionDeny: deny.filter((entry) => entry !== category),
-      },
+      ai: { permissionAskFirst: stored.permissionAskFirst.filter((entry) => entry !== area) },
     }),
   );
-  const now = Date.now();
-  if (existing)
-    await ctx.db.patch(existing._id, { values, schemaVersion: PREFERENCE_SCHEMA_VERSION, updatedAt: now });
-  else
-    await ctx.db.insert("accountPreferences", {
-      accountId,
-      scope: "account",
-      scopeKey: "account",
-      values,
-      schemaVersion: PREFERENCE_SCHEMA_VERSION,
-      updatedAt: now,
-    });
+  // An area set to Ask first is always stored, so the layer exists.
+  if (existing) await ctx.db.patch(existing._id, { values, schemaVersion: PREFERENCE_SCHEMA_VERSION, updatedAt: Date.now() });
 }
 
 /**
@@ -547,14 +537,13 @@ export const ensureApproved = mutation({
       }
       const categories = operationCategories(operation);
       if (!categories.length && !approvedByUser) throw new Error("AI_PERMISSION_REQUIRED: Ask the user first.");
-      // Bind routine desktop saves to the prepared edit without asking. Edits
-      // that remove pages or wipe content also carry a destructive category.
-      const routineDesktopSave = artifactScope?.scope.kind === "update" &&
-        categories.length === 1 && categories[0] === "bridge_files";
+      // A routine desktop save is a Change (bridge_files): bound to the prepared
+      // edit without asking unless the person set desktop files to Ask first.
+      // Edits that remove pages or wipe content also carry a Remove category.
       for (const category of categories) {
         const decision = await storedPermissionDecision(ctx, actor._id, run, category);
-        if (decision === "deny") throw new Error("AI_PERMISSION_REQUIRED: This change is set to Never in Settings.");
-        if (!approvedByUser && decision !== "allow" && !routineDesktopSave) throw new Error("AI_PERMISSION_REQUIRED: Ask the user first.");
+        if (decision === "deny") throw new Error("AI_PERMISSION_REQUIRED: The person turned this off in Settings.");
+        if (!approvedByUser && decision !== "allow") throw new Error("AI_PERMISSION_REQUIRED: Ask the user first.");
       }
       if (approvedByUser) continue;
       if (operation.type === "app.command") {

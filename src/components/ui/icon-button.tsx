@@ -1,5 +1,6 @@
 "use client";
 
+import { commandTarget } from "./spectra-targets";
 import * as React from "react";
 import { Icon, type IconName } from "@/components/icons";
 import { cn } from "@/lib/utils";
@@ -19,6 +20,8 @@ export type IconButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>
   /** Pressed state, for toggles. */
   pressed?: boolean;
   tooltipSide?: "top" | "bottom" | "right";
+  /** The command this button runs: the AI's performer presses it (data-spectra-target). */
+  command?: string;
 };
 
 const SIZES = { compact: "size-7", default: "size-9", large: "size-10" } as const;
@@ -26,7 +29,7 @@ const GLYPHS = { compact: 16, default: 18, large: 20 } as const;
 
 /** An icon-only control: always named, always with a tooltip (LANGUAGE.md). */
 export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon, label, shortcut, size = "default", accent, pressed, tooltipSide = "top", className, type, onClick, "aria-busy": ariaBusy, ...props },
+  { icon, label, shortcut, size = "default", accent, pressed, tooltipSide = "top", className, type, onClick, command, "aria-busy": ariaBusy, ...props },
   ref,
 ) {
   const press = usePress(onClick);
@@ -39,6 +42,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
         aria-label={label}
         aria-pressed={pressed}
         aria-keyshortcuts={shortcut}
+        {...commandTarget(command)}
         className={cn(
           "grid shrink-0 place-items-center rounded-control text-[var(--text-secondary)] outline-none",
           "transition-[color,background-color,transform] duration-[var(--motion-fast)] ease-[var(--ease-standard)]",

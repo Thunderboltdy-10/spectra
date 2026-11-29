@@ -1,5 +1,6 @@
 "use client";
 
+import { objectIdOf, objectSelector } from "@/components/ui/spectra-targets";
 import { useEffect } from "react";
 
 /*
@@ -89,7 +90,7 @@ function describe(element: Element, root: Element): string | null {
   const own =
     element.getAttribute("data-scroll-key") ??
     (element.id ? `#${element.id}` : null) ??
-    (element.getAttribute("data-node-row") ? `row:${element.getAttribute("data-node-row")}` : null);
+    (objectIdOf(element) ? `row:${objectIdOf(element)}` : null);
   if (own) return own;
   const steps: string[] = [];
   let node: Element | null = element;
@@ -107,7 +108,7 @@ function describe(element: Element, root: Element): string | null {
 function find(description: string, root: Element): HTMLElement | null {
   if (description.startsWith("#")) return document.getElementById(description.slice(1));
   if (description.startsWith("row:"))
-    return root.querySelector<HTMLElement>(`[data-node-row="${CSS.escape(description.slice(4))}"]`);
+    return root.querySelector<HTMLElement>(objectSelector(description.slice(4)));
   if (!description.includes("@"))
     return root.querySelector<HTMLElement>(`[data-scroll-key="${CSS.escape(description)}"]`);
   let node: Element | null = root;
@@ -124,8 +125,8 @@ function markIn(pane: HTMLElement) {
   const box = pane.getBoundingClientRect();
   for (const down of [24, 90, 160, 240]) {
     if (down > box.height) return null;
-    const row = document.elementFromPoint(box.left + box.width / 3, box.top + down)?.closest<HTMLElement>("[data-node-row]");
-    if (row && pane.contains(row)) return { row: row.getAttribute("data-node-row") ?? "", offset: Math.round(row.getBoundingClientRect().top - box.top) };
+    const row = document.elementFromPoint(box.left + box.width / 3, box.top + down)?.closest<HTMLElement>("[data-spectra-object]");
+    if (row && pane.contains(row)) return { row: objectIdOf(row) ?? "", offset: Math.round(row.getBoundingClientRect().top - box.top) };
   }
   return null;
 }
@@ -219,7 +220,7 @@ export function ScrollMemory() {
             if (reach + 1 < top && !late) continue;
             pane.scrollTop = Math.min(top, reach);
             const mark = place.marks?.[description];
-            const row = mark && pane.querySelector<HTMLElement>(`[data-node-row="${CSS.escape(mark.row)}"]`);
+            const row = mark && pane.querySelector<HTMLElement>(objectSelector(mark.row));
             if (row) pane.scrollTop += row.getBoundingClientRect().top - pane.getBoundingClientRect().top - mark.offset;
             pending.delete(description);
           }

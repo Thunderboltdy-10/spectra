@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "@/components/icons";
 import { PickMark, pickable, presentNode, type WorkPicking } from "./library-note";
 import { relativeTime } from "./node-identity";
-import { isPlaceNode, useTreeChildren, type TreeNode } from "./tree-client";
+import { isPlaceNode, useTreeChildren, type TreeNode, nodeObjectAttrs } from "./tree-client";
 
 /*
  * Folders on a shelf (LIBRARY.md, "The shelf"): each one a kraft folder, wider
@@ -160,7 +160,7 @@ function FolderCard({
       <button
         ref={card}
         type="button"
-        data-node-row={node.nodeId}
+        {...nodeObjectAttrs(node)}
         data-drop-node={node.nodeId}
         data-drop-kind="container"
         data-shelf-place={folderId ?? undefined}

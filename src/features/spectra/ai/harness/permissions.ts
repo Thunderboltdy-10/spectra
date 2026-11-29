@@ -1,93 +1,101 @@
 import {
+  AREA_CATEGORY,
+  CATEGORY_PERMISSION,
+  PERMISSION_AREA_LABELS,
   PERMISSION_CATEGORY_LABELS,
+  classDecision,
   isPermissionCategory,
+  storedPermissions,
+  type PermissionArea,
   type PermissionCategory,
+  type PermissionClass,
+  type StoredPermissionPreferences,
 } from "@/features/spectra/settings/schema/ai-permissions";
-import type { AnyHarnessTool, ToolEffect } from "./types";
+import type { ToolEffect } from "./types";
 
 /*
- * The permission policy reads only a tool's effect and the user's stored
- * choices. Reads and writes run (writes are undoable as one group per run);
- * irreversible and settings effects ask unless the user allowed them, and
- * never run in a category the user set to Never.
+ * The permission policy (07, "Permissions"). A call's class comes from its
+ * category when it has one, otherwise from its effect; its area comes from
+ * the category or from the catalog action it runs. Outward and Remove always
+ * ask; a Change asks only in an area set to Ask first; a Read is refused only
+ * in an area turned off.
  */
 
-export type PermissionPrefs = {
-  fullControl: boolean;
-  allow: PermissionCategory[];
-  deny: PermissionCategory[];
+export type PermissionPrefs = StoredPermissionPreferences & {
+  /** Change categories the person allowed earlier in this thread. */
+  threadAllows: PermissionCategory[];
 };
 
-export const DEFAULT_PERMISSION_PREFS: PermissionPrefs = { fullControl: false, allow: [], deny: [] };
-
-const categories = (value: unknown) =>
-  Array.isArray(value) ? [...new Set(value.filter(isPermissionCategory))] : [];
+export const DEFAULT_PERMISSION_PREFS: PermissionPrefs = { permissionAskFirst: [], permissionReadOff: [], threadAllows: [] };
 
 /** Reads the `ai` preference section (any shape) into permission choices. */
 export function readPermissionPrefs(ai: unknown): PermissionPrefs {
-  if (!ai || typeof ai !== "object" || Array.isArray(ai)) return DEFAULT_PERMISSION_PREFS;
-  const record = ai as Record<string, unknown>;
-  const deny = categories(record.permissionDeny);
-  const allow = categories(record.permissionAllow).filter((category) => !deny.includes(category));
-  return { fullControl: record.permissionFullControl === true, allow, deny };
+  return { ...storedPermissions(ai), threadAllows: [] };
 }
 
-/** Adds what the user allowed once in this thread; their Never still wins. */
+/** Adds the Change categories the person allowed once in this thread; Outward and Remove still ask every time. */
 export function withThreadAllows(prefs: PermissionPrefs, allowed: readonly PermissionCategory[] | undefined): PermissionPrefs {
-  const added = (allowed ?? []).filter((category) => !prefs.deny.includes(category) && !prefs.allow.includes(category));
-  return added.length ? { ...prefs, allow: [...prefs.allow, ...added] } : prefs;
+  const added = (allowed ?? []).filter(
+    (category) => isPermissionCategory(category) && CATEGORY_PERMISSION[category].class === "change" && !prefs.threadAllows.includes(category),
+  );
+  return added.length ? { ...prefs, threadAllows: [...prefs.threadAllows, ...added] } : prefs;
+}
+
+/** A call's class and area. */
+export function permissionOf(
+  effect: ToolEffect,
+  category: PermissionCategory | undefined,
+  area?: PermissionArea,
+): { class: PermissionClass; area?: PermissionArea } {
+  if (category) return { class: CATEGORY_PERMISSION[category].class, area: CATEGORY_PERMISSION[category].area ?? area };
+  if (effect === "read") return { class: "read", area };
+  if (effect === "write") return { class: "change", area };
+  if (effect === "settings") return { class: "change" };
+  return { class: "remove" };
+}
+
+/** The category a call asks under: its own, or its area's Change category. */
+export function askingCategory(effect: ToolEffect, category: PermissionCategory | undefined, area: PermissionArea | undefined) {
+  if (category) return category;
+  return effect === "write" && area ? AREA_CATEGORY[area] : undefined;
 }
 
 export function permissionDecision(
   effect: ToolEffect,
   category: PermissionCategory | undefined,
   prefs: PermissionPrefs,
+  area?: PermissionArea,
 ): "allow" | "ask" | "deny" {
-  if (effect === "read" || effect === "write") return "allow";
-  // Never wins over full control: the user named this category explicitly.
-  if (category && prefs.deny.includes(category)) return "deny";
-  if (prefs.fullControl) return "allow";
-  if (category && prefs.allow.includes(category)) return "allow";
-  return "ask";
-}
-
-/** The loop's policy function, bound to the user's current choices. */
-export function permissionPolicy(prefs: PermissionPrefs) {
-  return (tool: AnyHarnessTool, args: Record<string, unknown>, effect: ToolEffect) => {
-    let category: PermissionCategory | undefined;
-    try {
-      category = tool.category?.(args);
-    } catch {
-      category = undefined;
-    }
-    return permissionDecision(effect, category, prefs);
-  };
+  const permission = permissionOf(effect, category, area);
+  const decision = classDecision(permission.class, permission.area, prefs);
+  if (decision === "ask" && permission.class === "change" && category && prefs.threadAllows.includes(category)) return "allow";
+  return decision;
 }
 
 /** One line for the environment block. */
 export function permissionSummary(prefs: PermissionPrefs) {
-  const never = prefs.deny.length
-    ? ` Never allowed (do not try; tell the user they can do it themselves): ${prefs.deny.map((category) => PERMISSION_CATEGORY_LABELS[category]).join(", ")}.`
-    : "";
-  if (prefs.fullControl)
-    return prefs.deny.length
-      ? `The user gave Spectra full control: nothing else needs approval.${never}`
-      : "The user gave Spectra full control: nothing needs approval.";
-  const allowed = prefs.allow.map((category) => PERMISSION_CATEGORY_LABELS[category]);
-  return (
-    (allowed.length
-      ? `Changes that cannot be undone and settings changes ask first, except: ${allowed.join(", ")}.`
-      : "Changes that cannot be undone and settings changes ask the user first.") + never
-  );
+  const names = (areas: readonly PermissionArea[]) => areas.map((area) => PERMISSION_AREA_LABELS[area]).join(", ");
+  const always = "Sending, inviting, sharing, publishing, deleting and stopping sync always ask the user first; an approval card names who receives what.";
+  const ask = prefs.permissionAskFirst.filter((area) => !prefs.permissionReadOff.includes(area));
+  return [
+    always,
+    ask.length ? `Changes in ${names(ask)} ask first; other changes run and can be undone.` : "Other changes run and can be undone.",
+    prefs.permissionReadOff.length
+      ? `The user turned off reading ${names(prefs.permissionReadOff)}: do not try; tell them they can change that in Settings.`
+      : "",
+  ].filter(Boolean).join(" ");
 }
 
-/** The tool result when the user set a category to Never. */
-export function deniedResult(category: PermissionCategory | undefined) {
-  const what = category ? PERMISSION_CATEGORY_LABELS[category] : "this change";
-  return `Not done: the user set ${what} to Never in Settings, Spectra AI permissions. Do not try another way. Tell the user plainly that you did not do it, and that they can do it themselves or change that setting.`;
+/** The tool result when the person turned an area off. */
+export function deniedResult(category: PermissionCategory | undefined, area?: PermissionArea) {
+  const where = area ?? (category ? CATEGORY_PERMISSION[category].area : undefined);
+  const what = where ? `reading ${PERMISSION_AREA_LABELS[where]}` : category ? PERMISSION_CATEGORY_LABELS[category] : "this";
+  return `Not done: the user turned off ${what} in Settings, Spectra AI permissions. Do not try another way. Tell the user plainly that you did not do it, and that they can do it themselves or change that setting.`;
 }
 
-/** The "Always allow" label for an approval. */
+/** The "Always allow" choice on an approval: only for a Change in an area set to Ask first. */
 export function alwaysAllowLabel(category: PermissionCategory | undefined) {
-  return category ? `Always allow ${PERMISSION_CATEGORY_LABELS[category]}` : undefined;
+  if (!category) return undefined;
+  const { class: permission, area } = CATEGORY_PERMISSION[category];
+  return permission === "change" && area ? `Always allow ${PERMISSION_CATEGORY_LABELS[category]}` : undefined;
 }

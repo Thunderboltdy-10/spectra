@@ -1,3 +1,4 @@
+import { DEFAULT_APP_PERSON, appIndex, type AppIndexPerson } from "../../app-map";
 import { skillIndexText } from "./skills";
 
 /*
@@ -99,6 +100,8 @@ export type EnvironmentInput = {
     language?: string;
   };
   page?: string;
+  /** Who the person is to the App Map: which pages they can use. Unset is a member with a school and no desktop app. */
+  app?: AppIndexPerson;
   /** What is open on screen: names, summaries and what each is about, never content. */
   open?: EnvironmentPointer[];
   /** The user's current selection, only when there is one. */
@@ -180,6 +183,7 @@ export function environmentBlock(input: EnvironmentInput) {
     if (user.language) lines.push(`Preferred language: ${user.language}`);
   }
   if (input.page) lines.push(`Current page: ${input.page}`);
+  lines.push(appIndex(input.app ?? DEFAULT_APP_PERSON, input.now));
   if (input.open?.length) lines.push(`Open: ${input.open.map(named).join("; ")}`);
   if (input.selection)
     lines.push(`Selection${input.selection.in ? ` in ${named(input.selection.in)}` : ""}: ${JSON.stringify(input.selection.text)}`);

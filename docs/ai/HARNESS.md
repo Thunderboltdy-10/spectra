@@ -138,13 +138,17 @@ skim. The user reviews the system prompt before launch.
 
 ### Environment block
 
-The environment block is built once per run, before the first turn. From Phase 1 it is rebuilt between the model's
-turns whenever it changed (the page, the selection, what is open, connection states). It is small and factual:
+The environment block is built before the first turn. Between the model's turns the run re-reads what can change
+under it without the person sending a message (today the desktop app's state, at most once a minute,
+`environmentRefresher` in `run/harness/environment.ts`) and rebuilds the block when it changed. A new message from the
+person starts a new run, which builds it afresh. It is small and factual:
 
 - the date, time and timezone;
 - the user: name, role and school; their subjects, taken from the classes in their Library, and their language, from
   the account's locale, each only when it exists (most accounts have neither today);
 - the current page;
+- the app index: every page the person can use, one line each, with what is new for 14 days after it ships (the App
+  Map, `appIndex`; about 1,500 tokens at most). `describe_app` gives a page's sections and actions on demand;
 - one line naming what is open (each artifact's id, type and title), with no outlines;
 - for each item the user pointed at or has open, its short stored summary and what it is about, when it has them;
 - the user's current selection, only when there is one;
@@ -240,20 +244,70 @@ waiting or working, attachments included, joins that run instead of starting a n
 
 ## Tools
 
-Tools are grouped by what the model is doing. Names below are indicative, so pick clear ones.
+Every tool the model is offered, generated from the tool registry (`buildHarnessTools` in `tools/index.ts`).
+`check:harness-doc` fails when this table is stale; `npm run docs:harness-tools` rewrites it. A tool appears only
+where the backend offers it (`view_board`, `read_attachment`, `run_python`, `hand_off`; `bring_conversation` only on a
+passport thread). The class is the permission class (see [Permissions](#permissions)); "By call" tools take theirs
+from what each call does.
 
-| Family | Tools | Notes |
+<!-- generated:tools (npm run docs:harness-tools) -->
+
+| Tool | Class | Does |
 | --- | --- | --- |
-| Look | `search`, `read_artifact`, `list_library`, `read_thread`, `web_search` | `search` is semantic and hybrid across everything the user can see (see [Semantic layer](#semantic-layer)). `read_artifact` takes ranges, for example sections, slides or a sheet range. `web_search` runs Parallel through OpenRouter: ten results with short excerpts, fast depth (deep asks for advanced), at most six searches per message, carried by `SPECTRA_SEARCH_MODEL_ID` when it is set. |
-| Make | `create_artifact` | The content is written in the type's authoring format, never a giant JSON schema. |
-| Edit | `edit_artifact` | Uses each editor's own command vocabulary (below). |
-| Organise | `move`, `rename`, `link`, `archive`, `delete` | Archive and trash can be undone. Permanent deletion asks first. |
-| Operate Spectra | `find_commands`, `run_command` | These cover the shared command registry: settings, navigation, panels, calendar, reminders, Bridge, connections, sharing and ManageBac. |
-| Ask | `ask_user` | A question with optional choices. It pauses the run durably and appears in the island. |
-| Show | `show_widget` | An interactive HTML/SVG visual rendered inline in the thread, sandboxed and themed with Spectra tokens. The user can save it as an artifact. |
-| Know | `load_skill`, `read_memory`, `update_memory`, `bring_conversation` | See Skills and Memory. `bring_conversation` exists only on a passport thread. |
-| Hand off | `hand_off` | See Agents. |
-| Track | `update_todos` | An optional visible checklist for long tasks. The model decides whether to use it. |
+| `create_artifact` | Change | Create a new artifact in the user's library. |
+| `edit_artifact` | Change | Change an existing artifact with a list of operations, applied in order. |
+| `read_artifact` | Read | Read an artifact in its authoring format: a document as Markdown, slides as an outline, a workbook as a grid with formulas, a board as nodes and edges, cards and questions as numbered lists, code with line numbers. |
+| `view_board` | Read | Look at a whiteboard as a picture: a page as the board shows it, handwriting, ink marks, highlights, arrows, shapes, notes and printouts included. |
+| `list_library` | Read | List the user's artifacts and files, newest first: titles, types, ids and where each lives. |
+| `search` | Read | Search indexed content by meaning and words: artifact (down to a slide, section, sheet range or card), conversations, calendar items, school records and memory. |
+| `read_thread` | Read | Read earlier messages of this conversation (or another, by threadId) when the context above leaves them out: messageId reads one whole message (from a search result), before or after (a message id) read the messages older or newer than it, and query finds the passage that best matches, by meaning and words. |
+| `read_attachment` | Read | Open a file the user attached earlier in this conversation (an image, PDF or document), by its file id or name. |
+| `read_comments` | Read | Read the comment threads on an artifact: each comment's id, author, where it is anchored, whether it is resolved, and its replies. |
+| `web_search` | Read | Search the web for current or specialist information. |
+| `run_python` | Read | Run Python 3 to calculate, analyse data or draw a graph, then use what it prints. |
+| `read_calendar` | Read | Read the user's calendar between two dates: school deadlines, classes, personal events and scheduled work blocks, with their ids. |
+| `read_school_data` | Read | Read the user's school records synced from ManageBac: upcoming deadlines, class resources, the timetable, classes, past tasks (the archive, by class and term), grades with feedback, or CAS (experiences, learning outcomes, reflections). |
+| `read_syllabus` | Read | Read an IB course: Spectra's compact summary and the official IB guide's own text (syllabus with every sub-topic, papers, internal assessment, marking criteria and command terms). |
+| `load_skill` | Read | Load a skill: the craft guide for a kind of artifact, with the authoring format for artifact types. |
+| `describe_app` | Read | Describe a part of Spectra from its App Map: a page id from the index (such as library or settings), a section as page#section, an object type (such as artifact or event) or an action's command id. |
+| `read_memory` | Read | Open one of your longer notes about the user, by the topic slug listed in the environment. |
+| `update_memory` | Change | Change your notes about the user. |
+| `bring_conversation` | Change | Bring one conversation from the passport across as a thread of its own, so the person carries on there. |
+| `ask_user` | Read | Ask a question the user explicitly requests, or one needed to proceed (which of two similar items, a missing choice that changes the result). |
+| `update_todos` | Read | Keep a short visible to-do list for work with three or more steps. |
+| `show_widget` | Read | Show an interactive HTML or SVG visual inline in the conversation: a slider demo, a small simulation, a calculator, a chart, a labelled diagram. |
+| `change_settings` | By call | Change the user's Spectra settings. |
+| `calendar` | By call | Change the user's calendar. |
+| `organize_library` | By call | Organize the library: create_folder {name, destinationId?}, create_workspace {name, destinationId?}, rename {targetIds: [one id], name} (folders, artifacts and workspaces), move {targetIds, destinationId}, link {targetIds, destinationId} (adds a shortcut without moving), pin and unpin {targetIds: [one id]}. |
+| `restore_from_trash` | By call | Bring library items back from the Trash to where they were, with any desktop files they had. |
+| `save_version` | By call | Save a named version of an artifact: a checkpoint the user can return to from its history. |
+| `show_work` | By call | Place an artifact live in your reply, where the user can use it without leaving the conversation: flashcards they turn, a quiz they answer, slides they step through, a sheet or document they read. |
+| `manage_conversation` | By call | Rename, pin, unpin, archive or restore a conversation in the user's chat list, or file it in one of the user's workspaces. |
+| `move_to_trash` | By call | Move library items (artifact, folders) to the Trash. |
+| `share` | By call | Change who can open the user's artifact (ids from read_sharing): invite {subjectId (an account id), level: read\|modify}; change_level {invitationId, level}; revoke {grantId}; withdraw_invitation {invitationId} for a pending one; set_exception {accountId, effect: deny\|restrict} limits one member who reaches a single artifact through a shared workspace (restrict means view only), clear_exception {accountId} lifts it; create_public_link {expiresInDays?: 7\|30} makes a read-only address anyone can open, which goes to the user only, never to you; revoke_public_link {linkId}. |
+| `managebac` | By call | Act on the user's ManageBac connection: sync {purpose: upcoming_deadlines\|class_resources\|timetable\|classes\|past_tasks\|grades\|cas} refreshes school records. |
+| `add_comment` | By call | Leave a visible, AI-attributed comment on an artifact, for feedback the user asked for without changing the artifact. |
+| `manage_comment` | By call | Change a comment on an artifact (ids from read_comments): resolve or reopen its thread, edit its text, or delete it. |
+| `open_in_spectra` | By call | Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a workspace or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). |
+| `devices` | By call | The user's computers running Spectra for desktop, which syncs their files through Bridge. |
+| `hand_off` | Read | Hand the conversation to one of the agents listed in the environment when the request is squarely what that agent is for, or back to Spectra (to: "spectra") when it has moved outside the current agent's remit. |
+| `find_commands` | Read | Find what the user can do in Spectra and how you can do it: navigation, library, settings, calendar, sharing, the desktop app, ManageBac, memory, comments, agents and more. |
+| `run_command` | By call | Run a Spectra command found with find_commands: {id, args}. |
+
+<!-- /generated:tools -->
+
+Notes the table can't carry:
+
+- `search` is semantic and hybrid across everything the user can see (see [Semantic layer](#semantic-layer)).
+  `read_artifact` takes ranges, for example sections, slides or a sheet range.
+- `web_search` runs Parallel through OpenRouter: ten results with short excerpts, fast depth (deep asks for advanced),
+  at most six searches per message, carried by `SPECTRA_SEARCH_MODEL_ID` when it is set. There is no `web_fetch`.
+- `create_artifact` takes the content in the type's authoring format, never a giant JSON schema; `edit_artifact` uses
+  each editor's own command vocabulary (below).
+- `find_commands` and `run_command` cover the shared command registry: settings, navigation, panels, calendar,
+  reminders, the desktop app, connections, sharing and ManageBac.
+- `ask_user` pauses the run durably and appears in the island. `show_widget` renders a sandboxed, themed visual inline
+  that the user can save as an artifact. `update_todos` is an optional visible checklist for long tasks.
 
 ### Commands only `run_command` reaches
 
@@ -339,7 +393,8 @@ another call, and the empty-whiteboard case (LV-054) becomes impossible to miss.
 
 Every tool declares:
 
-- `effect`: one of `read`, `write`, `irreversible` or `settings` (see Permissions);
+- `effect`: one of `read`, `write`, `irreversible` or `settings`, and a `category` when the effect depends on the
+  call; together they give the call's permission class (`permissionOf` in `harness/permissions.ts`, see Permissions);
 - `label(args)`: a short human phrase for the progress trace and history ("Added 3 slides to *Photosynthesis*").
   Labels never contain ids or internal names.
 - a small input schema, with the guidance written in prose in the description.
@@ -347,13 +402,13 @@ Every tool declares:
 ### Capability parity
 
 - User-facing actions live in the command registry (`src/features/spectra/commands/`), which buttons, the command
-  bar and the AI all use. Today one command can need up to six places (the catalog, its implementation, the server's
-  application commands, the approval table, routes and destination lists). Phase 1 makes it one declaration per
-  command, and the tool table below is then generated from the tool registry, with a check that fails when it is
-  stale (07).
+  bar and the AI all use. A command still needs a catalog entry (`commands/ai-reach.ts`), its implementation and,
+  when it asks, a line in the approval table; where it shows on a page is its App Map placement
+  (`app-map/pages.ts`), which `check:app-map` keeps true against the code. The tool table above is generated from the
+  tool registry.
 - `find_commands(query)` matches words: command titles, descriptions and the words people use for them. It is not
-  semantic. `run_command(id, args)` runs any command with the user's
-  permissions.
+  semantic; `describe_app` answers "where is" and "what can I do here" from the App Map. `run_command(id, args)` runs
+  any command with the user's permissions.
 - First-class tools exist only where a dedicated vocabulary helps the model (the artifact tools, search, ask_user).
 - A test fails when a registered user action has no AI path and no written reason.
 
@@ -361,25 +416,29 @@ Every tool declares:
 
 The AI's edits land directly. History records each run as one undoable group: "Undo Spectra's changes".
 
-| Effect | Examples | Default |
-| --- | --- | --- |
-| `read` | search, read, list | Runs |
-| `write` | create, edit, move, rename, archive, move to trash, schedule, set a reminder | Runs, and can be undone |
-| `irreversible` | permanent deletion, emptying trash, sending or publishing outside Spectra (a public link, a published Code build), writing to ManageBac, overwriting a desktop file through Bridge | Asks |
-| `settings` | any setting or connection change | Asks |
+Every call has one permission class (docs/workspace/07-ai.md, "Permissions"), in an area: Library, Calendar,
+Connections, or files on the person's computers.
 
-Sharing is not a setting: it can't be undone once someone has seen what was shared. Today it asks under the `sharing`
-category; with 07's permission classes (Phase 1) it is **Outward**, always an approval card naming who receives what.
+| Class | Examples | Default | The person can |
+| --- | --- | --- | --- |
+| **Read** | search, read artifacts, calendars and tasks | Runs | Turn off per area |
+| **Change** | create, edit, move, rename, archive, move to Trash, schedule, set a reminder, a setting | Runs, and can be undone | Set an area to "Ask before changes" |
+| **Outward** | share, invite, a public link, a published Code build, writing to ManageBac | Always an approval card naming who receives what | Nothing: always asked |
+| **Remove** | permanent deletion, emptying the Trash, stop syncing, overwriting a file on the person's computer | Always an approval card | Nothing: always asked |
+
+Sharing is Outward, not a setting: it can't be undone once someone has seen what was shared.
 
 How asking works:
 
 - **Where it appears.** The island shows the question in plain words, for example "Delete *Old notes* permanently?",
   with **Allow** and **Don't allow** buttons.
-- **"Always allow".** A dropdown on **Allow** offers "Always allow" for that category.
-- **Settings.** In Settings → Spectra AI → Permissions, the user can switch each category between Ask and Allow. One
-  switch, "Give Spectra full control", sets all of them to Allow.
-- **Self-granting.** The AI can never change its own permission settings. That command is always the user's.
-- **One table.** Which application commands ask, and under which category, is `shared/ai-application-approval.ts`.
+- **"Always allow".** Offered only for a Change in an area set to "Ask before changes"; it allows that kind of change
+  for the rest of the thread. Outward and Remove are asked every time.
+- **Settings.** Settings › Spectra AI › Permissions has one row per area, "Read and change" or "Ask before changes",
+  and Read can be turned off. There is no switch that turns asking off for Outward or Remove.
+- **Self-granting.** The AI can never change its own permission settings, disconnect an account, delete the person's
+  account or change school settings. Those are always the person's.
+- **One table.** Which application commands carry a category, and so a class, is `shared/ai-application-approval.ts`.
   The tools, the worker that stages the step and Convex (the approval scope and "Always allow") all read it, so an
   approval the user gives always binds to the step it was asked for.
 - **In the thread.** An answered request leaves one compact line in the thread, for example "You allowed: delete *Old

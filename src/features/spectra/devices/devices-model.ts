@@ -16,7 +16,7 @@ import {
 } from "../bridge/client";
 import { humanizePublicFailure } from "../bridge/humanize";
 import type { ContentDirection } from "../../../../shared/sync-policy";
-import { permissionChoice, type StoredPermissionPreferences } from "../settings/schema/ai-permissions";
+import { areaChoice, type StoredPermissionPreferences } from "../settings/schema/ai-permissions";
 
 /** A computer counts as online when it reported within this window. */
 /** Bridge reports in every 15 minutes, or at once when something about it changes. */
@@ -440,7 +440,7 @@ export function nativeWritesChoice(
   permissions: StoredPermissionPreferences,
 ): NativeWrites {
   if (!writesBack(direction)) return "never";
-  return permissionChoice(permissions, "bridge_files") === "allow" ? "always" : "ask";
+  return areaChoice(permissions, "desktop") === "allow" ? "always" : "ask";
 }
 
 /**

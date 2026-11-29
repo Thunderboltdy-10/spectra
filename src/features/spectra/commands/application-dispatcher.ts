@@ -1,4 +1,5 @@
 import type { SpectraPreferences } from "../settings/schema";
+import { followHref, openCommandOf, palettePages } from "../app-map";
 import { applyPreferencePatch } from "../settings/schema";
 import { spectraBus } from "../events";
 import type { SpectraCommandOutcome } from "../events/contracts";
@@ -116,22 +117,12 @@ function readinessFrom(value: CommandExecutionResult["readiness"] | void) {
   return value && typeof value === "object" && "status" in value ? value : undefined;
 }
 
-const routeForMap = {
-  "app.page.chat": HOME_PATH,
-  "app.page.workspace": "/workspace?home=1",
-  "app.page.library": "/library",
-  "app.page.calendar": "/calendar",
-  "app.page.settings": "/settings",
-  "app.page.agents": "/agents",
-  "app.page.school": "/school",
-  "app.page.analytics": "/profile?tab=analytics",
-  "app.page.profile": "/profile",
-  "app.chat.new": HOME_PATH,
-  "app.devices.open": DEVICES_HREF,
-} as const;
-
+/** The page a page command opens, from the App Map; a new chat opens on Home. */
 function routeFor(commandId: string) {
-  return routeForMap[commandId as keyof typeof routeForMap];
+  if (commandId === "app.chat.new") return HOME_PATH;
+  const page = palettePages().find((entry) => openCommandOf(entry) === commandId);
+  if (!page) return undefined;
+  return page.follow ? followHref(page.follow.key) : page.route;
 }
 
 function objectRecord(value: unknown): Record<string, unknown> {

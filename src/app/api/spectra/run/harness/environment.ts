@@ -414,7 +414,7 @@ export async function buildEnvironment(request: EnvironmentRequest): Promise<Omi
   const now = request.now ?? Date.now();
   const pointed = [...(request.open ?? []), ...(request.references ?? [])];
   const [me, memory, bridge, places, described, recent] = await Promise.all([
-    query<unknown & object, { name?: string; role?: string; school?: string | null; locale?: string | null } | null>("identity:profile", {
+    query<unknown & object, { name?: string; role?: string; school?: string | null; locale?: string | null; operator?: boolean } | null>("identity:profile", {
       actorClerkId: request.actorClerkId,
     }).catch(() => null),
     readMemoryHead(request.actorClerkId, request.workspaceId),
@@ -434,6 +434,12 @@ export async function buildEnvironment(request: EnvironmentRequest): Promise<Omi
     now,
     ...(me ? { user: userLine(me, places.places) } : {}),
     page,
+    app: {
+      schoolAdmin: me?.role === "school_admin",
+      operator: me?.operator === true,
+      hasSchool: Boolean(me?.school),
+      desktop: Boolean(bridge && bridge !== "not set up"),
+    },
     ...(request.open?.length ? { open: withDescription(request.open) } : {}),
     ...(request.selection ? { selection: request.selection } : {}),
     ...(request.references?.length ? { references: withDescription(request.references) } : {}),
@@ -443,5 +449,25 @@ export async function buildEnvironment(request: EnvironmentRequest): Promise<Omi
     ...(places.here ? { here: places.here } : {}),
     ...(memory.about || memory.preferences || memory.topics.length ? { memory } : {}),
     ...(request.attachments?.length ? { attachments: request.attachments.filter((attachment) => !attachment.pageOf).map((attachment) => attachment.name) } : {}),
+  };
+}
+
+const REFRESH_EVERY_MS = 60_000;
+
+/**
+ * What changes while a run works: whether the person's computer is online.
+ * Read at most once a minute between the model's turns; null when nothing
+ * changed, so the system prompt (and the provider's cache of it) stays.
+ */
+export function environmentRefresher(actorClerkId: string, start: Pick<EnvironmentInput, "bridge" | "app">, clock: () => number = Date.now) {
+  let current = start;
+  let lastRead = clock();
+  return async (): Promise<Pick<EnvironmentInput, "bridge" | "app"> | null> => {
+    if (clock() - lastRead < REFRESH_EVERY_MS) return null;
+    lastRead = clock();
+    const bridge = await readBridgeStatus(actorClerkId, lastRead);
+    if (bridge === current.bridge) return null;
+    current = { bridge, ...(current.app ? { app: { ...current.app, desktop: Boolean(bridge && bridge !== "not set up") } } : {}) };
+    return current;
   };
 }

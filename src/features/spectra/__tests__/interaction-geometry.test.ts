@@ -107,6 +107,16 @@ describe("resolveTargetElement", () => {
     expect(resolved?.precision).toBe("container");
   });
 
+  it("never falls back to the whole artifact, so nothing sits at its top-left corner", () => {
+    const frame = surface(`
+      <div data-spectra-target="/blocks" data-rect="0,0,800,1200">
+        <p data-rect="10,400,600,20">a block not annotated yet</p>
+      </div>
+    `);
+    expect(resolveTargetElement(frame.element, target("/blocks/b7/lines/0"))).toBeNull();
+    expect(resolvePlacement(frame, { target: target("/blocks/b7/lines/0") })).toBeNull();
+  });
+
   it("treats a collapsed or unmounted control as absent", () => {
     const frame = surface(`
       <div data-spectra-target="/slides/9/objects/0" data-rect="0,0,0,0"></div>

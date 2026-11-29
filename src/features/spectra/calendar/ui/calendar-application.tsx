@@ -1,5 +1,6 @@
 "use client";
 
+import { objectAttrs } from "@/components/ui/spectra-targets";
 import { pinchAsWheel } from "@/lib/pinch-as-wheel";
 import { CalendarWeekGhost } from "./calendar-week-ghost";
 import { ChevronLeft, ChevronRight, LockKeyhole, School } from "@/components/icons/glyph-icons";
@@ -1393,7 +1394,7 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
   };
 
   const commands: BarCommand[] = [
-    { id: "add", icon: "add", label: "Add", pinned: true, onSelect: () => { setComposerAt(null); setComposerOpen(true); } },
+    { id: "add", command: "calendar.add_event", icon: "add", label: "Add", pinned: true, onSelect: () => { setComposerAt(null); setComposerOpen(true); } },
     {
       id: "layers",
       icon: "layers",
@@ -1737,7 +1738,7 @@ function WeekGrid({
   const hoursHeight = HOURS * HOUR_PX;
   const first = new Date(focusedStart);
   return (
-    <article className="spectra-calendar-week">
+    <article className="spectra-calendar-week" data-spectra-section="grid">
       <div
         className="spectra-calendar-grid"
         style={{ ["--loaded-days" as string]: String(days.length) }}
@@ -1787,7 +1788,7 @@ function WeekGrid({
                     type="button"
                     title={item.title}
                     data-life-launch
-                    data-calendar-item-id={item.id}
+                    {...objectAttrs("event", item.id)}
                     onClick={(event) => onOpen(item, event.currentTarget)}
                     onContextMenu={(event) => {
                       event.preventDefault();
@@ -2079,7 +2080,7 @@ function TimedBlock({
           : `${formatTime(item.startAt!, timezone)}${item.endAt ? ` – ${formatTime(item.endAt, timezone)}` : ""}: ${item.title}${item.kind === "scheduled_work_block" ? `. Right-click to change or finish it${item.officialDeadlineItemId ? ", or drop it on its deadline to merge it back" : ""}` : ""}`
       }
       data-life-launch
-      data-calendar-item-id={item.id}
+      {...objectAttrs("event", item.id)}
       draggable={canMove || givesTime}
       onDragStart={(event) => {
         const bounds = event.currentTarget.getBoundingClientRect();

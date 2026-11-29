@@ -183,12 +183,12 @@ describe("devices model", () => {
 });
 
 describe("native writes", () => {
-  const prefs: StoredPermissionPreferences = { permissionFullControl: false, permissionAllow: [], permissionDeny: [] };
-  it("reads never unless files write back, then ask or always from the Bridge files permission", () => {
-    expect(nativeWritesChoice("manual", { ...prefs, permissionAllow: [] })).toBe("never");
-    expect(nativeWritesChoice("bidirectional", { ...prefs, permissionAllow: [] })).toBe("ask");
-    expect(nativeWritesChoice("bidirectional", { ...prefs, permissionAllow: ["bridge_files"] })).toBe("always");
-    expect(nativeWritesChoice("bidirectional", { ...prefs, permissionFullControl: true, permissionAllow: [] })).toBe("always");
+  const prefs: StoredPermissionPreferences = { permissionAskFirst: [], permissionReadOff: [] };
+  it("reads never unless files write back, then ask or always from the desktop files area", () => {
+    expect(nativeWritesChoice("manual", prefs)).toBe("never");
+    expect(nativeWritesChoice("bidirectional", { ...prefs, permissionAskFirst: ["desktop"] })).toBe("ask");
+    expect(nativeWritesChoice("bidirectional", prefs)).toBe("always");
+    expect(nativeWritesChoice("bidirectional", { ...prefs, permissionAskFirst: ["library"] })).toBe("always");
   });
 
   it("plans the smallest change: the sync preset and the permission", () => {

@@ -615,6 +615,7 @@ export function AgentLibraryShell({
   const agentCommands: BarCommand[] = [
     {
       id: "new",
+      command: "work.create",
       icon: "add",
       label: busyKey === "create" ? "Making…" : "New agent",
       pinned: true,
@@ -632,7 +633,7 @@ export function AgentLibraryShell({
   return (
     <div className="spectra-wave-y relative flex h-full min-h-0 overflow-hidden">
       <div className="min-w-0 flex-1 overflow-y-auto">
-        <PageBody className="max-w-[1460px]">
+        <PageBody className="max-w-[1460px]" section="list">
           <PageHeader
             title="Agents"
             commands={agentCommands}

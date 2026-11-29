@@ -1,5 +1,6 @@
 "use client";
 
+import { nodeObjectAttrs } from "./tree-client";
 import { useMemo, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
@@ -197,7 +198,7 @@ function LibraryStack({
       data-open={open || undefined}
       data-work-card={type}
       data-work-source={workSourceOf(active)}
-      data-node-row={active.nodeId}
+      {...nodeObjectAttrs(active)}
       data-picking={picking ? true : undefined}
       data-picked={picked || undefined}
       style={workCardStyle(type, placeOf(active)?.ink, active.name, nativeFormatOf(active))}

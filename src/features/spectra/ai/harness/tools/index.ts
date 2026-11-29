@@ -8,6 +8,7 @@ import { listLibraryTool, readAttachmentTool, readCalendarTool, readCommentsTool
 import { askUserTool, showWidgetTool, updateTodosTool, handOffTool } from "./interaction";
 import { runPythonTool } from "./python";
 import { viewBoardTool } from "./board";
+import { describeAppTool } from "./app-map";
 import type { HarnessSession } from "./shared";
 
 export { createSession, type HarnessSession } from "./shared";
@@ -34,6 +35,7 @@ export function buildHarnessTools(session: HarnessSession): AnyHarnessTool[] {
     schoolDataTool(session),
     readSyllabusTool(session),
     loadSkillTool(),
+    describeAppTool(session),
     readMemoryTool(session),
     updateMemoryTool(session),
     ...(session.passport && session.backend.bringConversation ? [bringConversationTool(session)] : []),

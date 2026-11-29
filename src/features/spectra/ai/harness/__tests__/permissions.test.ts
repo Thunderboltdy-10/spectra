@@ -1,111 +1,96 @@
 import { describe, expect, it } from "vitest";
 import {
+  alwaysAllowLabel,
+  askingCategory,
   permissionDecision,
   permissionSummary,
   readPermissionPrefs,
+  withThreadAllows,
 } from "../permissions";
 import {
+  CATEGORY_PERMISSION,
   PERMISSION_CATEGORIES,
-  fullControlPatch,
+  areaChoice,
+  areaChoicePatch,
   patchTouchesAiPermissions,
-  permissionChoice,
-  permissionChoicePatch,
 } from "@/features/spectra/settings/schema/ai-permissions";
 import { preferenceLayerValuesSchema } from "@/features/spectra/settings/schema/preferences";
+import { permissionAreaForTool } from "../../../commands/ai-reach";
 
-describe("permission policy", () => {
+describe("permission classes", () => {
   const none = readPermissionPrefs(undefined);
 
-  it("runs reads and writes without asking", () => {
-    expect(permissionDecision("read", undefined, none)).toBe("allow");
-    expect(permissionDecision("write", undefined, none)).toBe("allow");
+  it("runs reads and changes by default", () => {
+    expect(permissionDecision("read", undefined, none, "library")).toBe("allow");
+    expect(permissionDecision("write", undefined, none, "calendar")).toBe("allow");
+    expect(permissionDecision("settings", "settings", none)).toBe("allow");
+    expect(permissionDecision("settings", "connections", none)).toBe("allow");
   });
 
-  it("asks for irreversible and settings effects by default", () => {
-    expect(permissionDecision("irreversible", "permanent_delete", none)).toBe("ask");
-    expect(permissionDecision("settings", "settings", none)).toBe("ask");
-    expect(permissionDecision("settings", undefined, none)).toBe("ask");
+  it("always asks for Outward and Remove, whatever is stored", () => {
+    const everything = readPermissionPrefs({ permissionFullControl: true, permissionAllow: [...PERMISSION_CATEGORIES] });
+    for (const category of PERMISSION_CATEGORIES.filter((entry) => ["outward", "remove"].includes(CATEGORY_PERMISSION[entry].class))) {
+      expect(permissionDecision("irreversible", category, none)).toBe("ask");
+      expect(permissionDecision("irreversible", category, everything)).toBe("ask");
+      expect(permissionDecision("irreversible", category, withThreadAllows(none, [category]))).toBe("ask");
+      expect(alwaysAllowLabel(category)).toBeUndefined();
+    }
+    expect(permissionDecision("irreversible", undefined, none)).toBe("ask");
   });
 
-  it("honours Always allow per category", () => {
-    const prefs = readPermissionPrefs({ permissionAllow: ["settings", "nonsense"] });
-    expect(prefs.allow).toEqual(["settings"]);
-    expect(permissionDecision("settings", "settings", prefs)).toBe("allow");
-    expect(permissionDecision("settings", "sharing", prefs)).toBe("ask");
-    expect(permissionDecision("irreversible", "permanent_delete", prefs)).toBe("ask");
+  it("asks before a Change only in an area set to Ask first", () => {
+    const prefs = readPermissionPrefs({ permissionAskFirst: ["library", "nonsense"] });
+    expect(prefs.permissionAskFirst).toEqual(["library"]);
+    expect(permissionDecision("write", askingCategory("write", undefined, "library"), prefs, "library")).toBe("ask");
+    expect(permissionDecision("write", undefined, prefs, "calendar")).toBe("allow");
+    expect(alwaysAllowLabel("library_changes")).toBe("Always allow Library changes");
+    // An Allow in the thread covers the rest of that thread.
+    expect(permissionDecision("write", "library_changes", withThreadAllows(prefs, ["library_changes"]), "library")).toBe("allow");
   });
 
-  it("honours full control for every category", () => {
-    const prefs = readPermissionPrefs({ permissionFullControl: true });
-    expect(permissionDecision("irreversible", "permanent_delete", prefs)).toBe("allow");
-    expect(permissionDecision("settings", undefined, prefs)).toBe("allow");
-    expect(permissionSummary(prefs)).toContain("full control");
+  it("refuses reads only in an area turned off", () => {
+    const prefs = readPermissionPrefs({ permissionReadOff: ["calendar"] });
+    expect(permissionDecision("read", undefined, prefs, "calendar")).toBe("deny");
+    expect(permissionDecision("read", undefined, prefs, "library")).toBe("allow");
+    expect(permissionSummary(prefs)).toMatch(/turned off reading Calendar/);
   });
 
-  it("summarises the choices in one plain line", () => {
-    expect(permissionSummary(none)).toBe(
-      "Changes that cannot be undone and settings changes ask the user first.",
-    );
-    expect(permissionSummary(readPermissionPrefs({ permissionAllow: ["sharing"] }))).toContain(
-      "sharing changes",
-    );
+  it("finds the area from the catalog action a tool runs", () => {
+    expect(permissionAreaForTool("calendar", { action: "add_event" })).toBe("calendar");
+    expect(permissionAreaForTool("organize_library", { action: "pin" })).toBe("library");
+    expect(permissionAreaForTool("devices", { action: "pair" })).toBe("connections");
+    expect(permissionAreaForTool("open_in_spectra", { destination: "library" })).toBeUndefined();
   });
 
-  it("stores the choices in the existing preference layer", () => {
-    const parsed = preferenceLayerValuesSchema.parse({
-      ai: { permissionFullControl: true, permissionAllow: ["managebac"] },
-    });
-    expect(parsed.ai).toMatchObject({ permissionFullControl: true, permissionAllow: ["managebac"] });
+  it("summarises the choices in plain lines", () => {
+    expect(permissionSummary(none)).toContain("always ask the user first");
+    expect(permissionSummary(readPermissionPrefs({ permissionAskFirst: ["calendar"] }))).toContain("Changes in Calendar ask first");
+  });
+
+  it("stores the choices in the existing preference layer and drops the old ones", () => {
+    const parsed = preferenceLayerValuesSchema.parse({ ai: { permissionAskFirst: ["desktop"], permissionFullControl: true } });
+    expect(parsed.ai).toEqual({ permissionAskFirst: ["desktop"] });
   });
 
   it("recognises a patch that would change the AI's own permissions", () => {
-    expect(patchTouchesAiPermissions({ ai: { permissionFullControl: true } })).toBe(true);
+    expect(patchTouchesAiPermissions({ ai: { permissionAskFirst: [] } })).toBe(true);
+    expect(patchTouchesAiPermissions({ ai: { permissionReadOff: ["library"] } })).toBe(true);
     expect(patchTouchesAiPermissions({ permissionAllow: ["settings"] })).toBe(true);
-    expect(patchTouchesAiPermissions({ ai: { permissionDeny: [] } })).toBe(true);
-    expect(patchTouchesAiPermissions({ ai: { permissionAllow: ["settings"] } })).toBe(true);
     expect(patchTouchesAiPermissions({ ai: { researchDepth: "deep" } })).toBe(false);
     expect(patchTouchesAiPermissions({ appearance: { theme: "dark" } })).toBe(false);
   });
-
-  it("refuses a category set to Never, even under full control", () => {
-    const prefs = readPermissionPrefs({ permissionFullControl: true, permissionAllow: ["sharing"], permissionDeny: ["sharing", "nonsense"] });
-    expect(prefs.deny).toEqual(["sharing"]);
-    expect(prefs.allow).toEqual([]);
-    expect(permissionDecision("settings", "sharing", prefs)).toBe("deny");
-    expect(permissionDecision("irreversible", "permanent_delete", prefs)).toBe("allow");
-    // Never applies to effects that would ask; reads and writes still run.
-    expect(permissionDecision("write", "sharing", prefs)).toBe("allow");
-    expect(permissionSummary(prefs)).toMatch(/Never allowed[^.]*sharing changes/);
-  });
 });
 
-describe("permission settings choices", () => {
-  const base = { permissionFullControl: false, permissionAllow: [], permissionDeny: [] };
-  const stored = (patch = {}) => ({ ...base, ...patch }) as Parameters<typeof permissionChoice>[0];
+describe("permission settings rows", () => {
+  const base = { permissionAskFirst: [], permissionReadOff: [] };
 
-  it("shows Ask, Always allow or Never per category", () => {
-    expect(permissionChoice(stored(), "sharing")).toBe("ask");
-    expect(permissionChoice(stored({ permissionAllow: ["sharing"] }), "sharing")).toBe("allow");
-    expect(permissionChoice(stored({ permissionFullControl: true }), "sharing")).toBe("allow");
-    expect(permissionChoice(stored({ permissionFullControl: true, permissionDeny: ["sharing"] }), "sharing")).toBe("never");
-  });
-
-  it("moves one category between Ask, Always allow and Never", () => {
-    const allowed = permissionChoicePatch(stored(), "sharing", "allow");
-    expect(allowed).toEqual({ permissionFullControl: false, permissionAllow: ["sharing"], permissionDeny: [] });
-    const never = permissionChoicePatch(allowed, "sharing", "never");
-    expect(never).toEqual({ permissionFullControl: false, permissionAllow: [], permissionDeny: ["sharing"] });
-    expect(permissionChoicePatch(never, "sharing", "ask")).toEqual(base);
-  });
-
-  it("keeps full control equal to every category allowed", () => {
-    expect(fullControlPatch(true)).toEqual({ permissionFullControl: true, permissionAllow: [...PERMISSION_CATEGORIES], permissionDeny: [] });
-    expect(fullControlPatch(false)).toEqual(base);
-    const lowered = permissionChoicePatch(fullControlPatch(true), "managebac", "ask");
-    expect(lowered.permissionFullControl).toBe(false);
-    expect(lowered.permissionAllow).toEqual(PERMISSION_CATEGORIES.filter((category) => category !== "managebac"));
-    let all = stored();
-    for (const category of PERMISSION_CATEGORIES) all = permissionChoicePatch(all, category, "allow");
-    expect(all.permissionFullControl).toBe(true);
+  it("moves one area between Read and change, Ask before changes and Don't read", () => {
+    expect(areaChoice(base, "library")).toBe("allow");
+    const ask = areaChoicePatch(base, "library", "ask");
+    expect(ask).toEqual({ permissionAskFirst: ["library"], permissionReadOff: [] });
+    const off = areaChoicePatch(ask, "library", "off");
+    expect(off).toEqual({ permissionAskFirst: ["library"], permissionReadOff: ["library"] });
+    expect(areaChoice(off, "library")).toBe("off");
+    expect(areaChoicePatch(off, "library", "allow")).toEqual(base);
   });
 });

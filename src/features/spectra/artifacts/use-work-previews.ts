@@ -30,7 +30,7 @@ function fileFace(work: PreviewSource) {
   if (work.blueprintKey !== "resource") return null;
   // An imported file's title may have lost its extension; its format hasn't.
   const kind = fileViewKind(undefined, work.title ?? "") ?? (work.nativeFormat ? fileViewKind(undefined, `file.${work.nativeFormat}`) : null);
-  return kind === "pdf" || kind === "document" || kind === "sheet" || kind === "slides" ? kind : null;
+  return kind === "pdf" || kind === "image" || kind === "document" || kind === "sheet" || kind === "slides" ? kind : null;
 }
 /** Other files are named by their kind, which needs no read. */
 const readable = (work: PreviewSource) => work.blueprintKey !== "resource" || fileFace(work) !== null;
@@ -97,7 +97,7 @@ function faceBlock(block: RichBlock) {
 }
 
 /** A file's face from its kept copy; nothing when there is no copy or it is too big. */
-async function filePreview(workId: string, face: "pdf" | "document" | "sheet" | "slides", signal: AbortSignal): Promise<WorkPreview | null> {
+async function filePreview(workId: string, face: "pdf" | "image" | "document" | "sheet" | "slides", signal: AbortSignal): Promise<WorkPreview | null> {
   const response = await fetch(`/api/spectra/native?artifactId=${encodeURIComponent(workId)}`, { signal });
   if (!response.ok || Number(response.headers.get("content-length")) > FILE_FACE_LIMIT) {
     void response.body?.cancel();
@@ -106,6 +106,7 @@ async function filePreview(workId: string, face: "pdf" | "document" | "sheet" | 
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength > FILE_FACE_LIMIT) return null;
   if (face === "pdf") return pdfFace(bytes);
+  if (face === "image") return pictureFace(bytes);
   const read = await readOfficeBytes({ kind: face, bytes }, signal);
   if (read.kind === "slides") return workPreview("presentation", read.deck);
   if (read.kind === "document") return workPreview("document", { blocks: read.ast.blocks.slice(0, FACE_BLOCKS).flatMap(faceBlock) });
@@ -131,6 +132,24 @@ async function pdfFace(bytes: ArrayBuffer): Promise<WorkPreview | null> {
     return { kind: "page", image: canvas.toDataURL("image/webp", 0.82), pages: pdf.numPages };
   } finally {
     await task.destroy();
+  }
+}
+
+/** A picture, drawn once at card size and kept small. */
+async function pictureFace(bytes: ArrayBuffer): Promise<WorkPreview | null> {
+  const bitmap = await createImageBitmap(new Blob([bytes])).catch(() => null);
+  if (!bitmap) return null;
+  try {
+    const scale = Math.min(1, PAGE_WIDTH / Math.max(1, bitmap.width));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return { kind: "picture", image: canvas.toDataURL("image/webp", 0.82) };
+  } finally {
+    bitmap.close();
   }
 }
 

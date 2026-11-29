@@ -674,6 +674,9 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
     try {
       const now = Date.now();
       const undatedRead = fetchCalendarWeek(now - 1, now, { signal: request.signal, phases: ["unscheduled"] });
+      // Awaited below; if the lists fail first (or the page closes), its own
+      // failure is already answered and is not left unhandled.
+      undatedRead.catch(() => undefined);
       let result = await fetchCalendarOverview(now - 1, now, { signal: request.signal, streams: BACKLOG_STREAMS, maxPages: 16 });
       let lists: Omit<CalendarBacklog, "undated"> = result.overview;
       // A very long list keeps loading quietly; each page is bounded.
@@ -1208,10 +1211,10 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
       return;
     }
     taskPeek.close();
-    // A school deadline opens as its task work, made now if sync has not made it.
+    // A school deadline is an item: its card, beside the page.
     const recordId = recordOf(item);
     if (recordId) {
-      void schoolTask.workOf(recordId).then((planner) => (planner ? openWork(planner) : showDetails(item, from)));
+      schoolTask.open(recordId);
       return;
     }
     showDetails(item, from);
@@ -1590,6 +1593,7 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
         <TaskPeek
           key={taskPeek.peek.item.id}
           anchor={taskPeek.peek.anchor}
+          schoolRecordId={planWorkId(taskPeek.peek.item) ? undefined : recordOf(taskPeek.peek.item)}
           // The task is the calendar's entry: a new day or time moves it here as soon as it is saved.
           onSaved={() => void load("merge", visibleRange.from, visibleRange.to, true)}
           resolveWork={() => {
@@ -1597,7 +1601,7 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
             const workId = planWorkId(item);
             const recordId = recordOf(item);
             if (workId) return Promise.resolve(workId);
-            if (recordId) return schoolTask.workOf(recordId);
+            if (recordId) return Promise.resolve(null);
             // Added before everything here was a task: it becomes one now, in its place.
             if (isAdoptable(item))
               return calendarPost({ action: "adoptAsTask", itemId: item.id }).then((made) => {

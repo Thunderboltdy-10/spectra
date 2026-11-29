@@ -1,5 +1,6 @@
 "use client";
 
+import { cueFromBinding } from "../sync/states";
 import { requestSpectra } from "../data/request";
 
 /*
@@ -109,17 +110,33 @@ export function searchNotionPages(connectionId: string, query: string, cursor?: 
   );
 }
 
-/** A new linked work from a page or file. */
-export function importCloud(input: { provider: CloudProvider; connectionId: string; externalId: string; parentNodeId?: string | null }) {
-  return post<{ workId: string }>(
+/** A new work from a page or file: linked (Sync), or Spectra's own (`copy`). */
+export function importCloud(input: { provider: CloudProvider; connectionId: string; externalId: string; parentNodeId?: string | null; copy?: boolean }) {
+  return post<{ workId: string; reused?: boolean }>(
     `/api/spectra/connectors/${input.provider}/link`,
     {
       mode: "import",
       connectionId: input.connectionId,
       ...(input.provider === "notion" ? { pageId: input.externalId } : { fileId: input.externalId }),
       ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
+      ...(input.copy ? { copy: true } : {}),
     },
     "That couldn't be brought in. Try again.",
+  );
+}
+
+/** A Drive folder's Docs, Sheets and Slides, once, into a plain Library folder of its name. */
+export function importDriveFolder(input: { connectionId: string; folderId: string; parentNodeId?: string | null; copy?: boolean }) {
+  return post<{ added: number; folderNodeId: string | null; skipped?: number }>(
+    "/api/spectra/connectors/google/link",
+    {
+      mode: "folder",
+      connectionId: input.connectionId,
+      fileId: input.folderId,
+      ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
+      ...(input.copy ? { copy: true } : {}),
+    },
+    "That folder couldn't be brought in. Try again.",
   );
 }
 
@@ -143,6 +160,7 @@ export function exportCloud(input: { kind: CloudKind; connectionId: string; work
 
 type PickerConfig = { accessToken: string; developerKey: string; appId: string };
 type PickedDoc = { id: string; name?: string; mimeType?: string };
+export type DrivePick = { id: string; name: string; folder: boolean; kind?: CloudKind };
 
 const PICKER_MIMES = [
   "application/vnd.google-apps.document",
@@ -201,11 +219,58 @@ export async function pickGoogleFile(connectionId: string, kinds: CloudKind[] = 
   });
 }
 
+const KIND_OF_MIME: Record<string, CloudKind> = {
+  "application/vnd.google-apps.document": "google_doc",
+  "application/vnd.google-apps.spreadsheet": "google_sheet",
+  "application/vnd.google-apps.presentation": "google_slides",
+};
+
+/**
+ * Drive's own picker for the Add sheet: several files and folders at once.
+ * Resolves with what was picked, or nothing when it is closed.
+ */
+export async function pickDriveItems(connectionId: string): Promise<DrivePick[]> {
+  const response = await requestSpectra(`/api/spectra/connectors/google/picker?connection=${encodeURIComponent(connectionId)}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(await failureOf(response, "Google didn't answer. Try again."));
+  const config = (await response.json()) as PickerConfig;
+  await loadPicker();
+  const google = (window as unknown as { google: { picker: Record<string, any> } }).google; // eslint-disable-line @typescript-eslint/no-explicit-any -- Google's picker has no types here
+  return new Promise<DrivePick[]>((resolve) => {
+    const view = new google.picker.DocsView(google.picker.ViewId.DOCS)
+      .setMimeTypes(`${PICKER_MIMES},application/vnd.google-apps.folder`)
+      .setIncludeFolders(true)
+      .setSelectFolderEnabled(true)
+      .setMode(google.picker.DocsViewMode.LIST);
+    const picker = new google.picker.PickerBuilder()
+      .addView(view)
+      .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+      .setOAuthToken(config.accessToken)
+      .setDeveloperKey(config.developerKey)
+      .setAppId(config.appId)
+      .setOrigin(window.location.origin)
+      .setCallback((data: { action: string; docs?: PickedDoc[] }) => {
+        if (data.action === google.picker.Action.PICKED)
+          resolve((data.docs ?? []).map((doc) => ({
+            id: doc.id,
+            name: doc.name || "Untitled",
+            folder: doc.mimeType === "application/vnd.google-apps.folder",
+            kind: doc.mimeType ? KIND_OF_MIME[doc.mimeType] : undefined,
+          })));
+        else if (data.action === google.picker.Action.CANCEL) resolve([]);
+      })
+      .build();
+    picker.setVisible(true);
+  });
+}
+
 /** How a link stands, in a few words for its menu row. */
 export function bindingStatus(binding: CloudBinding, now = Date.now()) {
-  if (binding.connectionState !== "active") return "Reconnect to keep syncing";
-  if (binding.state === "parked") return binding.lastError ? "Paused: needs a look" : "Paused";
-  if (binding.state === "sending" || binding.state === "waiting" || binding.pull || binding.push) return "Syncing…";
+  // The six states' words (sync/states.ts), so a link reads as the Library's rows do.
+  const cue = cueFromBinding(binding);
+  if (cue.state === "no-access") return "No access: reconnect to keep syncing";
+  if (cue.state === "needs-you") return "Needs you";
+  if (cue.state === "paused") return "Paused";
+  if (cue.state === "syncing") return "Syncing";
   if (!binding.syncedAt) return "Waiting for the first sync";
   const minutes = Math.round((now - binding.syncedAt) / 60_000);
   if (minutes < 1) return "Synced just now";

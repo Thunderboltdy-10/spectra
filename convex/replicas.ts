@@ -3,7 +3,7 @@ import { withLiveVector } from "./artifactLiveState";
 import { externalReconciliationArgs, recordExternalConflict } from "./nativeReconciliation";
 import { insertWriteRequest } from "./bridgeWriteBase";
 import { enqueueNativeOutbox } from "./nativeOutbox";
-import { deleteUnboundDurableStorage } from "./durableStorageBindings";
+import { forgetPayloadBytes, payloadReadUrl } from "./blobStore";
 import { v } from "convex/values";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
@@ -816,7 +816,7 @@ export const payloadForWork = query({
       const protectedLocal = visibleReplicas.find((replica) => replica.kind === "local" && replica.pendingPayloadRef === work.pendingPayloadRef);
       if (pending && pending.state === "active") {
         return {
-          url: await ctx.storage.getUrl(pending.storageId), bytes: pending.bytes, hash: pending.hash,
+          url: await payloadReadUrl(ctx, pending), bytes: pending.bytes, hash: pending.hash,
           mediaType: pending.mediaType, payloadRef: String(pending._id), replicaId: protectedLocal?._id,
           replicaKind: "cloud" as const, revision: work.pendingContentHash, baseRevision: work.pendingBaseRevision,
           state: "ahead" as const, nativeFormat: protectedLocal?.nativeFormat ?? work.nativeFormat ?? "spectra-pkg",
@@ -834,7 +834,7 @@ export const payloadForWork = query({
     const payload = payloadId ? await ctx.db.get(payloadId) : null;
     if (!payload || payload.state !== "active") return null;
     return {
-      url: await ctx.storage.getUrl(payload.storageId),
+      url: await payloadReadUrl(ctx, payload),
       bytes: payload.bytes,
       hash: payload.hash,
       mediaType: payload.mediaType,
@@ -1967,7 +1967,7 @@ export const sweepReplicaTruth = internalMutation({
       const referenced = await payloadHasRemainingRefs(ctx, payloadRef, budget);
       if (referenced) continue;
       await ctx.db.patch(payload._id, { refCount: 0, state: "released", releasedAt: now });
-      await deleteUnboundDurableStorage(ctx, payload.storageId);
+      await forgetPayloadBytes(ctx, payload);
       releasedPayloads += 1;
     }
     const repairs = { redriven, failedWrites, orphanedReplicas, orphanedOperations, expiredExternalOperations, failedTransitions, verifiedTransitions, reopenedConflicts, abandonedConflicts, releasedPayloads, documentsRead: SWEEP_DOCUMENT_BUDGET - budget.remaining() };

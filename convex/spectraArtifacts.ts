@@ -2169,9 +2169,9 @@ export const create = mutation({
     workspaceId: v.optional(v.id("spectraWorkspaces")),
     /**
      * Exact destination in the tree. Wins over `workspaceId` when both come.
-     * `"root"` is the account's top level, spelled the same way every other
-     * tree call spells it — without it, a work created while the reader is at
-     * the top of their Library would silently land in General instead.
+     * `"root"` is the top of the Library, spelled as every other tree call
+     * spells it; an artifact made there lands in General (01, "Where things
+     * land"), never at the bare root.
      */
     parentNodeId: v.optional(v.union(v.id("orgNodes"), v.literal("root"))),
     /** Filed in the same folder as this work, when no place is named. */

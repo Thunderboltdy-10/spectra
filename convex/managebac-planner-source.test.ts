@@ -32,7 +32,7 @@ describe("ManageBac planner source preservation", () => {
     await f.sync(changedSource, "v2");
     const after = (await f.plan())!;
     expect(after._id).toBe(before._id);
-    expect(after.title).toBe(changedSource.title);
+    expect(after.title).toBe(`Your plan for ${changedSource.title}`);
     const reopened = normalizePlanContent(after.content);
     expect(reopened.tasks[0]).toMatchObject({ title: changedSource.title, description: changedSource.description, dueAt: Date.parse(changedSource.dueAt) });
     expect(reopened.tasks[0].officialDeadlineRef).toMatch(/^managebac:/);

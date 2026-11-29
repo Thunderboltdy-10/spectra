@@ -9,6 +9,7 @@ import {
   pptxArtifactContent,
 } from "@/features/spectra/lenses/office-content";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
+import { sendPayload } from "@/lib/payload-upload-server";
 import { loadSchoolSecretForConnector } from "@/lib/server-secrets";
 import {
   assertPublicApiHost,
@@ -133,22 +134,8 @@ async function uploadResourcePayload(
   mimeType: string,
   nativeFormat: string,
 ) {
-  const uploadUrl = await convexMutation<{ workId: string }, string>("payloads:issueUpload", { workId: artifactId });
-  const uploaded = await fetch(uploadUrl, {
-    method: "POST",
-    headers: { "Content-Type": mimeType },
-    body: new Uint8Array(bytes) as unknown as BodyInit,
-  });
-  const stored = (await uploaded.json().catch(() => null)) as { storageId?: string } | null;
-  if (!uploaded.ok || !stored?.storageId) throw new Error("RESOURCE_PAYLOAD_UPLOAD_FAILED");
   const contentHash = createHash("sha256").update(bytes).digest("hex");
-  const payload = await convexMutation<{ workId: string; hash: string; storageId: string; bytes: number; mediaType: string }, { payloadRef: string }>("payloads:put", {
-    workId: artifactId,
-    hash: contentHash,
-    storageId: stored.storageId,
-    bytes: bytes.byteLength,
-    mediaType: mimeType,
-  });
+  const payload = await sendPayload({ workId: artifactId, bytes, mediaType: mimeType, hash: contentHash, failure: "RESOURCE_PAYLOAD_UPLOAD_FAILED" });
   await convexMutation("replicas:attachPortablePayload", {
     workId: artifactId,
     payloadRef: payload.payloadRef,

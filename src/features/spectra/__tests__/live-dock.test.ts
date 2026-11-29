@@ -342,15 +342,15 @@ describe("Live Dock V2", () => {
     // The bar is the shared Dialog (modal layer, focus trap and return),
     // placed high on the page rather than centred.
     expect(kbar).toContain('from "@/components/ui/dialog"');
-    expect(kbar).toContain("<DialogTitle className=\"sr-only\">Spectra command bar</DialogTitle>");
-    expect(kbar).toContain("top-[12vh] max-w-2xl translate-y-0");
+    expect(kbar).toContain("<DialogTitle className=\"sr-only\">Find anything</DialogTitle>");
+    expect(kbar).toContain("top-[12vh] max-w-[680px] translate-y-0");
     expect(kbar).not.toContain("useModalFocus");
-    expect(kbar).toContain("border-0 bg-transparent");
-    expect(kbar).toContain("focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none");
+    // The field is the box's own surface: no second focus contour inside it.
+    expect(read("src/styles/spectra-app.css")).toContain(".find-box .find-input:focus-visible");
     expect(kbar).not.toContain("spectra-command-palette");
     // The rail's account menu is the quiet trigger.
     const account = read("src/components/layout/account-menu.tsx");
-    expect(account).toContain("Search and commands");
+    expect(account).toContain("Find anything");
     expect(account).toContain('spectraBus.emit("shell.openCommandBar", {})');
     const shortcuts = read("src/components/keyboard-shortcuts.tsx");
     expect(shortcuts).toContain('keys: ["Mod", "Shift", "F"]');

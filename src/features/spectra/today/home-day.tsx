@@ -18,6 +18,9 @@ import { TodayThreads } from "./today-threads";
 import { TodayWeek } from "./today-week";
 import { useToday } from "./use-today";
 import { editedWorks, subscribeEditedWorks } from "./recent-edits";
+import { NeedsYouLine, useNeedsYou } from "../sync/needs-you";
+import { useSpectraRouter } from "../hooks/use-spectra-router";
+import { useGoneWorks, WorkDeskMenu, type WorkDeskMenuAt } from "./work-desk-menu";
 
 /** One row of cards, then another row each time. */
 const WORKS_SHOWN = 3;
@@ -49,11 +52,16 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
   const [worksShown, setWorksShown] = useState(WORKS_SHOWN);
   // The server hears of an edit at its next checkpoint; what this device touched last leads now.
   const touched = (work: SpectraArtifact) => Math.max(work.updatedAt, edited[work._id] ?? 0);
+  // A work sent to the Trash, here or anywhere else, leaves the list at once.
+  const [trashed, setTrashed] = useState<ReadonlySet<string>>(() => new Set());
+  const gone = useGoneWorks(works);
   const recent = useMemo(
-    () => (works ? [...works].sort((a, b) => touched(b) - touched(a)) : null),
+    () => (works ? [...works].filter((work) => !trashed.has(work._id) && !gone.has(work._id)).sort((a, b) => touched(b) - touched(a)) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [edited, works],
+    [edited, gone, trashed, works],
   );
+  const [menu, setMenu] = useState<WorkDeskMenuAt | null>(null);
+  const router = useSpectraRouter();
   const shownWorks = recent?.slice(0, worksShown) ?? null;
   const previewOf = useWorkPreviews(shownWorks);
   const book = useClassBook();
@@ -74,11 +82,14 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
     [moving, threads],
   );
 
+  // Needs you is one line here; the list lives on Connections and behind the bell.
+  const needsYou = useNeedsYou(1);
   return (
       <div data-mockup={mockup || undefined} className="today mx-auto flex max-w-[1480px] flex-wrap gap-x-12 gap-y-14 px-4 pb-40 pt-4 sm:px-6">
         <header className="-mb-4 max-w-[760px]">
           <h1 className="page-greeting">{now ? greeting(new Date(now).getHours(), name) : " "}</h1>
           <p className="page-greeting-line mt-3 min-h-[1.6em]">{now ? daySentence({ moving: moving.size, agenda, now }) : ""}</p>
+          <NeedsYouLine list={needsYou} />
         </header>
 
         {needsSchool ? (
@@ -106,7 +117,7 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
               Library
             </Link>
           </div>
-          {works && !works.length ? (
+          {recent && !recent.length ? (
             <p className="text-caption text-[var(--text-secondary)]">Documents, decks and quizzes you make or open appear here.</p>
           ) : (
             <div className="work-desk grid grid-cols-[repeat(auto-fill,minmax(min(100%,232px),1fr))] gap-x-4 gap-y-6">
@@ -125,6 +136,7 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
                     when={formatRelativeTime(touched(work))}
                     href={`/library/${encodeURIComponent(work._id)}`}
                     onOpen={() => openWorkInSide(work._id)}
+                    onMenu={(event) => setMenu({ work, x: event.clientX, y: event.clientY })}
                     live={aiWorking(work)}
                   />
                 ) : (
@@ -142,6 +154,20 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
               {worksShown >= recent.length ? "Show less" : "Show more"}
             </button>
           ) : null}
+          <WorkDeskMenu
+            menu={menu}
+            onClose={() => setMenu(null)}
+            onOpenBeside={(work) => openWorkInSide(work._id)}
+            onOpenPage={(work) => router.push(`/library/${encodeURIComponent(work._id)}`)}
+            onTrashed={(workId, restored) =>
+              setTrashed((current) => {
+                const next = new Set(current);
+                if (restored) next.delete(workId);
+                else next.add(workId);
+                return next;
+              })
+            }
+          />
         </section>
         )}
 

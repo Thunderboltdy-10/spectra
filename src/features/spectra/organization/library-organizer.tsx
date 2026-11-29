@@ -4,6 +4,7 @@ import { HiddenTypesProvider, onlyType, useHiddenTypesChoice, useHiddenTypesSett
 import { LoadingRows } from "@/components/ui/page-state";
 import { WorkHomeCancelled } from "../bridge/device-works";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -13,6 +14,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Pencil, RotateCcw, ChevronRight, Copy, FolderPlus, Link2, Lock, Palette, Share2, Star, Trash2, ArrowRight, Users } from "@/components/icons/glyph-icons";
 import { ColorPalette } from "@/components/ui/color-picker";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -36,8 +38,7 @@ import { useProductOnline } from "../bridge/use-product-online";
 import { LibrarySyncStrip } from "../bridge/library-sync-strip";
 import { FolderIssuesProvider } from "../bridge/folder-issues";
 import { ArtifactComposer } from "./artifact-composer";
-import { useFolderSync } from "../bridge/use-folder-sync";
-import type { StatusTone } from "@/components/ui/badge";
+import { cueFromPresentation, type SyncCue, type SyncSource } from "@/features/spectra/sync/states";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -84,16 +85,19 @@ import {
 } from "./tree-model";
 import { IconButton } from "@/components/ui/icon-button";
 import { useOrganizerDrag } from "./organizer-drag";
+import { SourceView } from "./source-view";
+import { useConnectedSources } from "./connected-section";
+import { menuBlocks } from "../app-map";
 import { OrganizerRail, type OrganizerLocation } from "./organizer-rail";
 import { OrganizerRow, ROW_HEIGHT, type RowCallbacks } from "./organizer-row";
 import { useRowPeek } from "./row-peek";
 import { spectraBus } from "../events";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { subscribeIdleSurfaceRefresh } from "../data/idle-surface";
-import { LIBRARY_IMPORT_ACCEPT } from "./library-import";
 import {
   SurfaceHiddenTypes,
   SurfaceMoreMenu,
+  SurfaceAddButton,
   SurfaceNewMenu,
   SurfaceSearch,
   SurfaceSelectToggle,
@@ -109,12 +113,16 @@ import { LibraryShelf } from "./library-shelf";
 import { LibraryShelfSkeleton } from "./library-shelf-skeleton";
 import { FolderShelf } from "./folder-shelf";
 import { ArrivingRows, ArrivingShelf, MovingFilesProvider, useMovingFiles, useMovingFilesHere } from "./moving-files";
+import { useSubPageSlide } from "@/components/ui/sub-page";
 import { LibraryCrumbs, crumbSteps } from "./library-crumbs";
 import { useLibraryView, useQuickPane } from "./library-view";
 import type { WorkPicking } from "./library-note";
 import { useClassBook } from "../school/use-class-book";
 import { firstTipMoment } from "../onboarding/first-tips";
-import { CloudLinkDialog, type CloudLinkIntent } from "../connectors/cloud-link-dialog";
+import { AddSheet, type AddSheetRequest, type Place } from "./add-sheet";
+import { useLibraryIndexCatchUp } from "../library-index/library-index";
+import { ShelfSelectionProvider, type ShelfSelection } from "./shelf-selection";
+import { SelectionBar } from "./selection-bar";
 
 /**
  * The Library, as a filesystem.
@@ -144,7 +152,8 @@ export type LibraryOrganizerProps = {
   /** Replaces the composer's selected work with this set (list range-select). */
   onSelectWork?: (artifactIds: string[]) => void;
   contextIds?: ReadonlySet<string>;
-  onImportFile?: (file: File, parentNodeId?: string | null) => void;
+  /** One file in as a copy; `quiet` leaves the saying to the Add sheet. Resolves with the new work, or null. */
+  onImportFile?: (file: File, parentNodeId?: string | null, options?: { quiet?: boolean }) => Promise<string | null>;
   /** Create a workspace exactly where this surface is currently standing. */
   onNewWorkspace?: (parentNodeId: string | null) => void;
   importing?: boolean;
@@ -320,7 +329,12 @@ export function LibraryOrganizer(props: LibraryOrganizerProps) {
   );
 }
 
-function LibraryOrganizerContent({
+function LibraryOrganizerContent(props: LibraryOrganizerProps) {
+  useLibraryIndexCatchUp();
+  return <LibraryOrganizerBody {...props} />;
+}
+
+function LibraryOrganizerBody({
   onOpenWork,
   onOpenThread,
   onShareWork,
@@ -349,7 +363,6 @@ function LibraryOrganizerContent({
   const now = useNow(60_000);
   const book = useClassBook();
   const productOnline = useProductOnline();
-  const folderSync = useFolderSync();
   const moving = useMovingFiles();
   const [replicaRows, setReplicaRows] = useState<
     | ReadonlyArray<{
@@ -362,7 +375,7 @@ function LibraryOrganizerContent({
   >(undefined);
   const syncByWorkId = useMemo(() => {
     const replicaPresentations = replicaRows;
-    const map = new Map<string, { label: string; tone: StatusTone }>();
+    const map = new Map<string, { cue: SyncCue; source?: SyncSource }>();
     for (const row of replicaPresentations ?? []) {
       const presentation = presentSync({
         replicas: row.replicas,
@@ -370,17 +383,9 @@ function LibraryOrganizerContent({
         replicaPendingCount: row.pendingCount,
         online: productOnline,
       });
-      if (presentation.ready) continue;
       map.set(row.workId, {
-        label: presentation.label,
-        tone:
-          presentation.tone === "positive"
-            ? "healthy"
-            : presentation.tone === "warning"
-              ? "attention"
-              : presentation.tone === "danger"
-                ? "failure"
-                : "neutral",
+        cue: cueFromPresentation(presentation),
+        ...(row.replicas.some((replica) => replica.kind === "local") ? { source: "computer" as const } : {}),
       });
     }
     return map;
@@ -439,7 +444,13 @@ function LibraryOrganizerContent({
   const [paneOpen, togglePane] = useQuickPane();
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const importRef = useRef<HTMLInputElement | null>(null);
+  const router = useRouter();
+  const connected = useConnectedSources();
+  // Each computer's synced folder, by its Library folder, with the computer's state.
+  const syncedRoots = useMemo(
+    () => new Map<string, SyncCue>((connected?.syncedRoots ?? []).map((root) => [root.nodeId, { state: root.state, why: root.why }])),
+    [connected],
+  );
   const frameRef = useRef(0);
   /* Every node the surface has seen, so a drop target's ancestry can be checked
      without another query. Cheap: it is only ever read during a drag. */
@@ -452,9 +463,45 @@ function LibraryOrganizerContent({
   }, [searching]);
   const inFolder = location.kind === "folder";
   const currentParentId = inFolder ? location.nodeId : null;
-  const [bringingIn, setBringingIn] = useState<CloudLinkIntent | null>(null);
+  const [adding, setAdding] = useState<AddSheetRequest | null>(null);
+  /** Where Add puts things unless the person picks another place: the folder on screen. */
+  const herePlace = (): Place =>
+    currentParentId
+      ? { nodeId: currentParentId, name: crumbsNow.current.at(-1)?.label ?? "this folder" }
+      : { nodeId: null, name: "your Library" };
+  const herePlaceRef = useRef(herePlace);
+  herePlaceRef.current = herePlace;
+  useEffect(
+    () => spectraBus.handle("library.add", ({ sourceKey }) => setAdding({ sourceKey, place: herePlaceRef.current() })),
+    [],
+  );
   const currentParentRef = useRef(currentParentId);
   currentParentRef.current = currentParentId;
+
+  /* Asked for by address (Ctrl+K, a link): `?view=trash` opens a view,
+     `?new=document` starts one, `?add=<source>` opens the Add sheet there.
+     Each is done once, then dropped from the address so Back and a reload
+     land on the Library itself. */
+  const searchParams = useSearchParams();
+  const asked = scope ? null : (["view", "new", "add"] as const).find((key) => searchParams.get(key));
+  const askedValue = asked ? searchParams.get(asked) : null;
+  const askRef = useRef({ createWorkHere: (_kind: BlueprintChoiceKey) => {}, createFolderHere: () => {}, moveTo: (_next: OrganizerLocation) => {} });
+  useEffect(() => {
+    if (!asked || !askedValue) return;
+    if (asked === "view") {
+      if (askedValue === "trash") askRef.current.moveTo({ kind: "trash" });
+      else if (askedValue === "recent" || askedValue === "favorites" || askedValue === "shared") askRef.current.moveTo({ kind: "quick", view: askedValue });
+    } else if (asked === "new") {
+      if (askedValue === "folder") askRef.current.createFolderHere();
+      else if (blueprintChoices.some((choice) => choice.key === askedValue)) askRef.current.createWorkHere(askedValue as BlueprintChoiceKey);
+    } else {
+      setAdding({ sourceKey: askedValue, place: herePlaceRef.current() });
+    }
+    const rest = new URLSearchParams(window.location.search);
+    rest.delete(asked);
+    const query = rest.toString();
+    router.replace(`${window.location.pathname}${query ? `?${query}` : ""}`, { scroll: false });
+  }, [asked, askedValue, router]);
 
   // Folder/class shelves own their paginated reads. Keep the hidden list
   // unsubscribed; the root shelf still uses this query for its places.
@@ -729,6 +776,8 @@ function LibraryOrganizerContent({
      path that led to it, rather than jumping to the one it lives at. */
   const [enteredThrough, setEnteredThrough] = useState<{ nodeId: string; steps: ReturnType<typeof crumbSteps> } | null>(null);
   const crumbsNow = useRef<ReturnType<typeof crumbSteps>>([]);
+  /* Browse on a source: the Add sheet, open on it. */
+  const browseSource = (picked: { key: string }) => setAdding({ sourceKey: picked.key, place: herePlace() });
   const openNode = useCallback(
     (node: TreeNode) => {
       // A workspace is a place: it opens on its own, unless it is where this surface already stands.
@@ -926,6 +975,7 @@ function LibraryOrganizerContent({
     },
     [currentParentId, floorId, inFolder, path, scope],
   );
+  askRef.current = { createWorkHere, createFolderHere, moveTo };
 
   /* A new folder is appended, which in a long folder means off-screen. */
   useEffect(() => {
@@ -957,10 +1007,57 @@ function LibraryOrganizerContent({
     [],
   );
 
+  /* Shelves draw work from across the Library, not only this listing's rows:
+     a card chosen there is known by the card itself. */
+  const shelfKnown = useRef(new Map<string, TreeNode>());
   const selectedNodes = useMemo(
-    () => rows.filter((row) => selection.ids.has(row.nodeId)),
+    () =>
+      [...selection.ids]
+        .map((id) => rows.find((row) => row.nodeId === id) ?? shelfKnown.current.get(id))
+        .filter((node): node is TreeNode => Boolean(node)),
     [rows, selection.ids],
   );
+  const shelfSelection = useMemo<ShelfSelection>(
+    () => ({
+      ids: selection.ids,
+      known: shelfKnown.current,
+      choose: (nodes, mode, nodeId) => {
+        noteNodes(nodes);
+        setSelection((current) => {
+          if (mode === "clear" || !nodeId) return EMPTY_SELECTION;
+          if (mode === "toggle") return selectRow(current, nodes, nodeId, "toggle");
+          // The range runs in the shelf's own order, from the anchor to this card.
+          const order = nodes.map((node) => node.nodeId);
+          const from = current.anchorId ? order.indexOf(current.anchorId) : -1;
+          const to = order.indexOf(nodeId);
+          if (from < 0 || to < 0) return { ids: new Set([nodeId]), anchorId: nodeId, cursorId: nodeId };
+          const [start, end] = from < to ? [from, to] : [to, from];
+          return { ids: new Set(order.slice(start, end + 1)), anchorId: current.anchorId, cursorId: nodeId };
+        });
+      },
+    }),
+    [noteNodes, selection.ids],
+  );
+  /** A right-click on a shelf card: the whole choice when it is part of it, else that card alone. */
+  const shelfMenu = (event: React.MouseEvent, node: TreeNode) => {
+    noteNodes([node]);
+    if (selection.ids.has(node.nodeId)) {
+      setMenu({ x: event.clientX, y: event.clientY, nodeIds: [...selection.ids] });
+      return;
+    }
+    setSelection({ ids: new Set([node.nodeId]), anchorId: node.nodeId, cursorId: node.nodeId });
+    setMenu({ x: event.clientX, y: event.clientY, nodeIds: [node.nodeId] });
+  };
+  /** Everything in view: the listing's rows, or every card the shelf has drawn. */
+  const selectEverything = () => {
+    if (!shelf) {
+      setSelection(selectAll(rows));
+      return;
+    }
+    const ids = [...document.querySelectorAll<HTMLElement>('[data-spectra-section="contents"] [data-shelf-select]')].map((element) => element.dataset.shelfSelect!);
+    noteNodes(ids.map((id) => shelfKnown.current.get(id)).filter((node): node is TreeNode => Boolean(node)));
+    setSelection({ ids: new Set(ids), anchorId: ids[0] ?? null, cursorId: ids.at(-1) ?? null });
+  };
 
   const publishWorkSelection = useCallback(
     (next: typeof selection) => {
@@ -1159,6 +1256,8 @@ function LibraryOrganizerContent({
   useEffect(() => {
     crumbsNow.current = crumbs;
   }, [crumbs]);
+  // Into a folder the list slides in from the right; back out, from the left (01, "Moving around").
+  useSubPageSlide(scrollRef, "library", location.kind === "folder" ? location.nodeId ?? "top" : location.kind, crumbs.length);
 
   /* Somewhere picked in the quick access pane, with the way down to it. A
      place in another workspace is that workspace's; one outside every
@@ -1208,12 +1307,18 @@ function LibraryOrganizerContent({
   );
 
   return (
+    <ShelfSelectionProvider value={shelfSelection}>
     <div className="flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-primary)]">
       <IsolatedErrorBoundary>
         <ReplicaPresentationLoader onRows={setReplicaRows} />
       </IsolatedErrorBoundary>
       <LibrarySyncStrip />
-      <CloudLinkDialog intent={bringingIn} onClose={() => setBringingIn(null)} />
+      <AddSheet
+        request={adding}
+        onClose={() => setAdding(null)}
+        onUpload={(file, parentNodeId) => onImportFile?.(file, parentNodeId, { quiet: true }) ?? Promise.resolve(null)}
+        onShow={(place) => navigate({ kind: "folder", nodeId: place.nodeId })}
+      />
       <ArtifactComposer
         open={composing !== null}
         kind={composing?.kind ?? "document"}
@@ -1223,20 +1328,6 @@ function LibraryOrganizerContent({
           const parentId = composing?.parentId ?? null;
           setComposing(null);
           await createWorkAt(kind, parentId, title || undefined);
-        }}
-      />
-      <input
-        ref={importRef}
-        type="file"
-        className="sr-only"
-        tabIndex={-1}
-        aria-hidden="true"
-        accept={LIBRARY_IMPORT_ACCEPT}
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          /* Same parent New uses: import lands in the open folder, not at root. */
-          if (file) onImportFile?.(file, currentParentId);
-          event.target.value = "";
         }}
       />
 
@@ -1273,7 +1364,7 @@ function LibraryOrganizerContent({
             ) : showBreadcrumbs ? (
               <LibraryCrumbs
                 steps={location.kind === "folder" ? crumbs : crumbs.slice(0, 1)}
-                tail={location.kind === "quick" ? QUICK_LABELS[location.view] : location.kind === "trash" ? "Trash" : undefined}
+                tail={location.kind === "quick" ? QUICK_LABELS[location.view] : location.kind === "trash" ? "Trash" : location.kind === "source" ? location.name : undefined}
                 dropNodeId={drag?.target?.type === "into" ? drag.target.parentId : undefined}
                 onNavigate={goTo}
               />
@@ -1282,7 +1373,7 @@ function LibraryOrganizerContent({
         </div>
 
         <div className="surface-bar-tools">
-          {location.kind === "trash" ? null : <SurfaceHiddenTypes hidden={hidden} onClear={() => setHidden([])} />}
+          {location.kind === "trash" || location.kind === "source" ? null : <SurfaceHiddenTypes hidden={hidden} onClear={() => setHidden([])} />}
           {/* One search, one filter, one create menu, for both views. */}
           <SurfaceSearch
             value={term}
@@ -1304,10 +1395,9 @@ function LibraryOrganizerContent({
             }}
           />
 
-          {location.kind === "trash" ? null : (
+          {location.kind === "trash" || location.kind === "source" ? null : (
           <SurfaceNewMenu
             disabled={busy || hostBusy}
-            importing={importing}
             /* Recent, Favorites and Shared are ways of looking, not places:
                new work there starts at the top, and folders are made where they will stand. */
             onNewFolder={inFolder ? createFolderHere : undefined}
@@ -1315,20 +1405,13 @@ function LibraryOrganizerContent({
               onNewWorkspace && inFolder ? () => onNewWorkspace(currentParentId) : undefined
             }
             onNewWork={createWorkHere}
-            onImport={
-              onImportFile && inFolder ? () => importRef.current?.click() : undefined
-            }
-            onSyncFolder={{
-              // Not connected yet, the same row connects this computer first.
-              label: "Sync a computer folder",
-              run: () => void folderSync.sync(currentParentId),
-            }}
-            onSyncFiles={{ label: "Sync computer files", run: () => void folderSync.syncFiles(currentParentId) }}
-            onBringIn={() => setBringingIn({ mode: "import", parentNodeId: currentParentId })}
           />
           )}
-          {location.kind === "trash" ? null : <SurfaceTasksToggle hidden={hidden} onChange={setHidden} />}
-          {onToggleSelect && location.kind !== "trash" ? (
+          {location.kind === "trash" || location.kind === "source" || !onImportFile ? null : (
+            <SurfaceAddButton disabled={busy || hostBusy} importing={importing} onAdd={() => setAdding({ place: herePlace() })} />
+          )}
+          {location.kind === "trash" || location.kind === "source" ? null : <SurfaceTasksToggle hidden={hidden} onChange={setHidden} />}
+          {onToggleSelect && location.kind !== "trash" && location.kind !== "source" ? (
             <SurfaceSelectToggle selecting={Boolean(selecting)} onToggle={onToggleSelect} />
           ) : null}
           {/* How the place is shown, narrowed and ordered: one menu, so the
@@ -1341,6 +1424,7 @@ function LibraryOrganizerContent({
             onSortKeyChange={setSortKey}
             onDirectionChange={setSortDirection}
             onEmptyTrash={location.kind === "trash" && rows.length > 0 ? () => requestPurge(rows, true) : undefined}
+            onSelectAll={selectEverything}
           />
         </div>
       </header>
@@ -1370,7 +1454,17 @@ function LibraryOrganizerContent({
 
       <div className="library-body relative flex min-h-0 flex-1">
 
-        {shelf && classFolder ? (
+        {location.kind === "source" && !searching ? (
+          <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto" data-spectra-section="source">
+            <SourceView
+              key={location.key}
+              sourceKey={location.key}
+              onGoTo={(nodeId) => navigate({ kind: "folder", nodeId })}
+              onOpenWork={onOpenWork}
+              onBrowse={browseSource}
+            />
+          </section>
+        ) : shelf && classFolder ? (
           <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6" data-spectra-section="contents">
             <ArrivingShelf folderId={classFolder.nodeId} />
             <ClassShelf
@@ -1385,9 +1479,7 @@ function LibraryOrganizerContent({
               onMenu={(event, node) => {
                 event.preventDefault();
                 // Shelves show work from across the Library, not only this listing's rows.
-                noteNodes([node]);
-                setSelection((current) => selectRow(current, rows, node.nodeId, "replace"));
-                setMenu({ x: event.clientX, y: event.clientY, nodeIds: [node.nodeId] });
+                shelfMenu(event, node);
               }}
               onCreate={() => void createWorkAt("document", classFolder.nodeId)}
               picking={picking}
@@ -1404,12 +1496,11 @@ function LibraryOrganizerContent({
               onMenu={(event, node) => {
                 event.preventDefault();
                 // Shelves show work from across the Library, not only this listing's rows.
-                noteNodes([node]);
-                setSelection((current) => selectRow(current, rows, node.nodeId, "replace"));
-                setMenu({ x: event.clientX, y: event.clientY, nodeIds: [node.nodeId] });
+                shelfMenu(event, node);
               }}
               onNewWorkspace={onNewWorkspace ? () => onNewWorkspace(null) : undefined}
               picking={picking}
+              onOpenSource={(picked) => navigate({ kind: "source", key: picked.key, name: picked.name })}
             />
           </section>
         ) : shelf && folderShelf ? (
@@ -1424,8 +1515,7 @@ function LibraryOrganizerContent({
               onOpen={openNode}
               onMenu={(event, node) => {
                 event.preventDefault();
-                noteNodes([node]);
-                setMenu({ x: event.clientX, y: event.clientY, nodeIds: [node.nodeId] });
+                shelfMenu(event, node);
               }}
               onCreate={() => void createWorkAt("document", folderShelf.nodeId)}
               picking={picking}
@@ -1583,19 +1673,14 @@ function LibraryOrganizerContent({
                           ? ((isClassWorkspace(node) ? book.named(node.name)?.ink : undefined) ?? node.workspace?.color)
                           : undefined
                       }
-                      syncLabel={
-                        moving.labelOf(node.nodeId) ??
-                        (node.sourceId
-                          ? syncByWorkId.get(node.sourceId)?.label
-                          : undefined)
-                      }
-                      syncTone={
+                      syncCue={
                         moving.labelOf(node.nodeId)
-                          ? "neutral"
-                          : node.sourceId
-                            ? syncByWorkId.get(node.sourceId)?.tone
-                            : undefined
+                          ? { state: "syncing", why: moving.labelOf(node.nodeId) }
+                          : syncedRoots.get(node.nodeId) ??
+                            (node.sourceId ? syncByWorkId.get(node.sourceId)?.cue : undefined)
                       }
+                      synced={syncedRoots.has(node.nodeId)}
+                      syncSource={syncedRoots.has(node.nodeId) ? "computer" : node.sourceId ? syncByWorkId.get(node.sourceId)?.source : undefined}
                     />
                   ))}
                 </div>
@@ -1620,8 +1705,7 @@ function LibraryOrganizerContent({
               ) : null}
               {location.kind === "trash" && rows.length > 0 ? (
                 <span>
-                  Trashed items stay until you restore them or delete them
-                  forever.
+                  Trash keeps things for 30 days, then deletes them for good.
                 </span>
               ) : null}
               <span className="ml-auto hidden @3xl/rows:block">
@@ -1639,6 +1723,7 @@ function LibraryOrganizerContent({
           nodes={menuNodes}
           location={location}
           canShare={Boolean(onShareWork)}
+          syncedRoots={syncedRoots}
           onClose={() => setMenu(null)}
           onOpen={openNode}
           onRename={(nodeId) => setRenamingId(nodeId)}
@@ -1683,6 +1768,8 @@ function LibraryOrganizerContent({
           onColour={(nodes) => setColouring({ x: menu.x, y: menu.y, nodes })}
           onNewFolder={createFolderHere}
           onNewWork={createWorkHere}
+          onAddHere={onImportFile ? (node) => setAdding({ place: { nodeId: node.nodeId, name: node.name }, fixedPlace: true }) : undefined}
+          onSyncSettings={() => router.push("/devices")}
           onReveal={(node) => {
             setTerm("");
             navigate({ kind: "folder", nodeId: node.parentId });
@@ -1745,12 +1832,19 @@ function LibraryOrganizerContent({
           onConfirm={confirmPurge}
         />
       ) : null}
-      {selectedNodes.length > 1 ? (
-        <div className="spectra-composer-above pointer-events-none fixed left-1/2 z-toast -translate-x-1/2 rounded-chip border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-caption text-[var(--text-secondary)] shadow-[var(--shadow-lg)]">
-          {selectedNodes.length} selected · drag them anywhere
-        </div>
+      {selectedNodes.length > 1 && !menu && !movingTo ? (
+        <SelectionBar
+          count={selectedNodes.length}
+          inTrash={location.kind === "trash"}
+          onSelectAll={selectEverything}
+          onMove={(at) => setMovingTo({ ...at, nodes: selectedNodes })}
+          onMenu={(at) => setMenu({ ...at, nodeIds: selectedNodes.map((node) => node.nodeId) })}
+          onTrash={() => (location.kind === "trash" ? requestPurge(selectedNodes) : trashNodes(selectedNodes.map((node) => node.nodeId)))}
+          onClear={() => setSelection(EMPTY_SELECTION)}
+        />
       ) : null}
     </div>
+    </ShelfSelectionProvider>
   );
 }
 
@@ -1815,6 +1909,7 @@ function NodeMenu({
   nodes,
   location,
   canShare,
+  syncedRoots,
   onClose,
   onOpen,
   onRename,
@@ -1833,11 +1928,15 @@ function NodeMenu({
   onNewFolder,
   onNewWork,
   onReveal,
+  onAddHere,
+  onSyncSettings,
 }: {
   menu: MenuState;
   nodes: TreeNode[];
   location: OrganizerLocation;
   canShare: boolean;
+  /** Library folders that are a computer's synced folder. */
+  syncedRoots: ReadonlyMap<string, unknown>;
   onClose: () => void;
   onOpen: (node: TreeNode) => void;
   onRename: (nodeId: string) => void;
@@ -1858,16 +1957,18 @@ function NodeMenu({
   onNewFolder: () => void;
   onNewWork: (key: Parameters<typeof createDefaultArtifactPayload>[0]) => void;
   onReveal: (node: TreeNode) => void;
+  onAddHere?: (node: TreeNode) => void;
+  onSyncSettings?: (node: TreeNode) => void;
 }) {
   const single = nodes.length === 1 ? nodes[0] : null;
-  // Works of yours inside a workspace: private to you until shared with its people.
-  const sharable = nodes.length > 0 && nodes.every((node) => node.kind === "work" && node.workspaceContextId && node.source?.owned !== false);
-  const allShared = sharable && nodes.every((node) => node.sharedWithWorkspace);
-  const copyable = nodes.length > 0 && nodes.length <= 20 && nodes.every((node) => node.kind === "work" && node.sourceId);
+  const count = nodes.length;
   const inTrash = location.kind === "trash";
   const flat = location.kind !== "folder";
   const work = single?.kind === "work" ? single : null;
-  const count = nodes.length;
+  // Works of yours inside a workspace: private to you until shared with its people.
+  const sharable = count > 0 && nodes.every((node) => node.kind === "work" && node.workspaceContextId && node.source?.owned !== false);
+  const allShared = sharable && nodes.every((node) => node.sharedWithWorkspace);
+  const copyable = count > 0 && count <= 20 && nodes.every((node) => node.kind === "work" && node.sourceId);
   // Folders, works and references can go to another workspace; a workspace or thread cannot.
   const sendable = count > 0 && nodes.every((node) => node.kind === "folder" || node.kind === "work" || node.kind === "link");
   // A reference duplicates what it stands for.
@@ -1877,27 +1978,64 @@ function NodeMenu({
   });
   // Folders of your own take a colour; so does one workspace, as its settings would set it.
   const colourable = count > 0 && (nodes.every((node) => node.kind === "folder") || (single?.kind === "workspace" && Boolean(single.workspace)));
+  // With only the Library itself to send to, the submenus would be empty, so they are left out.
+  const elsewhere = destinations.length > 1;
   const isHere = (to: Destination) => nodes.every((node) => (node.workspaceContextId ?? null) === (to.workspaceId ?? null));
-  const sendMenu = (label: string, Glyph: typeof Copy, onPick: (to: Destination) => void) => (
-    <DropdownMenuSub>
-      <DropdownMenuSubTrigger>
-        <Glyph className="size-3.5 text-[var(--text-tertiary)]" />
-        {label}
-      </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent className="max-h-[320px] w-[220px] overflow-y-auto">
-        {destinations.length <= 1 ? (
-          <DropdownMenuItem disabled>No other workspaces yet</DropdownMenuItem>
-        ) : (
-          destinations.map((to) => (
-            <DropdownMenuItem key={to.nodeId ?? "home"} disabled={isHere(to)} onSelect={() => onPick(to)}>
-              <span className="truncate">{to.name}</span>
-              {isHere(to) ? <span className="ml-auto text-micro text-[var(--text-tertiary)]">Here</span> : null}
-            </DropdownMenuItem>
-          ))
-        )}
-      </DropdownMenuSubContent>
-    </DropdownMenuSub>
-  );
+  const isFolder = single ? single.isContainer || single.target?.kind === "folder" : false;
+
+  // The App Map says what this kind of thing's menu holds and in what order (01, "Object menus").
+  const type = inTrash
+    ? "trashed"
+    : single?.kind === "workspace"
+      ? "workspace"
+      : count > 0 && nodes.every((node) => node.kind === "folder")
+        ? single && syncedRoots.has(single.nodeId) ? "synced-folder" : "folder"
+        : "artifact";
+  const several = (one: string, many: string) => (count === 1 ? one : many.replace("#", String(count)));
+  const blocks = menuBlocks<MenuBound>(type, (item) => {
+    switch (item.id) {
+      case "open":
+        return single ? { glyph: isFolder ? ChevronRight : ArrowRight, label: isFolder ? "Open folder" : "Open", run: () => onOpen(single) } : null;
+      case "reveal":
+        return single && flat ? { glyph: Link2, label: item.label, run: () => onReveal(single) } : null;
+      case "share":
+        return work && canShare && work.source?.owned && work.sourceId ? { glyph: Share2, label: item.label, run: () => onShare?.(work.sourceId as string) } : null;
+      case "rename":
+        return single ? { glyph: Pencil, label: item.label, run: () => onRename(single.nodeId) } : null;
+      case "add":
+        return single && onAddHere ? { glyph: FolderPlus, label: item.label, run: () => onAddHere(single) } : null;
+      case "sync-settings":
+        return single && onSyncSettings ? { glyph: RotateCcw, label: item.label, run: () => onSyncSettings(single) } : null;
+      case "move":
+        return sendable ? { glyph: ArrowRight, label: item.label, run: () => onMoveAsk(nodes) } : null;
+      case "also-show-in":
+        return sendable && elsewhere ? { glyph: Link2, label: item.label, send: (to) => onShowIn(nodes, to) } : null;
+      case "duplicate":
+        return duplicable && elsewhere ? { glyph: Copy, label: item.label, send: (to) => onDuplicateTo(nodes, to) } : null;
+      case "copy":
+        return copyable ? { glyph: Copy, label: several("Make a copy", "Make # copies"), run: () => onCopy(nodes) } : null;
+      case "colour":
+        return colourable ? { glyph: Palette, label: item.label, run: () => onColour(nodes) } : null;
+      case "favorite":
+        return count ? { glyph: Star, label: nodes.every((node) => node.pinned) ? "Remove from Favorites" : "Add to Favorites", run: () => onTogglePin(nodes) } : null;
+      case "share-workspace":
+        return sharable
+          ? {
+              glyph: allShared ? Lock : Users,
+              label: allShared ? several("Make private", "Make # private") : several("Share with this workspace", "Share # with this workspace"),
+              run: () => onSetShared(nodes, !allShared),
+            }
+          : null;
+      case "delete":
+        return count ? { glyph: Trash2, label: several("Move to Trash", "Move # items to Trash"), run: () => onTrash(nodes.map((node) => node.nodeId)) } : null;
+      case "restore":
+        return count ? { glyph: RotateCcw, label: several("Restore", "Restore # items"), run: () => onRestore(nodes.map((node) => node.nodeId)) } : null;
+      case "delete-forever":
+        return count ? { glyph: Trash2, label: several("Delete forever", "Delete # items forever"), run: () => onPurge(nodes) } : null;
+      default:
+        return null;
+    }
+  });
 
   return (
     <DropdownMenu
@@ -1946,110 +2084,56 @@ function NodeMenu({
               </DropdownMenuItem>
             ))}
           </>
-        ) : inTrash ? (
-          <>
-            <DropdownMenuItem
-              onSelect={() => onRestore(nodes.map((node) => node.nodeId))}
-            >
-              <RotateCcw className="size-3.5 text-[var(--text-tertiary)]" />
-              {count === 1 ? "Restore" : `Restore ${count} items`}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-[var(--danger)] data-[highlighted]:text-[var(--danger)]"
-              onSelect={() => onPurge(nodes)}
-            >
-              <Trash2 className="size-3.5" />
-              {count === 1 ? "Delete forever" : `Delete ${count} items forever`}
-            </DropdownMenuItem>
-          </>
         ) : (
-          <>
-            {single ? (
-              <DropdownMenuItem onSelect={() => onOpen(single)}>
-                {single.isContainer || single.target?.kind === "folder" ? (
-                  <ChevronRight className="size-3.5 text-[var(--text-tertiary)]" />
-                ) : (
-                  <ArrowRight className="size-3.5 text-[var(--text-tertiary)]" />
-                )}
-                {single.isContainer || single.target?.kind === "folder" ? "Open folder" : "Open"}
-              </DropdownMenuItem>
-            ) : null}
-            {single && flat ? (
-              <DropdownMenuItem onSelect={() => onReveal(single)}>
-                <Link2 className="size-3.5 text-[var(--text-tertiary)]" />
-                Show where it lives
-              </DropdownMenuItem>
-            ) : null}
-            {single ? (
-              <DropdownMenuItem onSelect={() => onRename(single.nodeId)}>
-                <Pencil className="size-3.5 text-[var(--text-tertiary)]" />
-                Rename
-                <span className="ml-auto text-micro text-[var(--text-tertiary)]">
-                  F2
-                </span>
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem onSelect={() => onTogglePin(nodes)}>
-              <Star className="size-3.5 text-[var(--text-tertiary)]" />
-              {nodes.every((node) => node.pinned)
-                ? "Remove from Favorites"
-                : "Add to Favorites"}
-            </DropdownMenuItem>
-            {work && canShare && work.source?.owned && work.sourceId ? (
-              <DropdownMenuItem
-                onSelect={() => onShare?.(work.sourceId as string)}
-              >
-                <Share2 className="size-3.5 text-[var(--text-tertiary)]" />
-                Share…
-              </DropdownMenuItem>
-            ) : null}
-            {colourable ? (
-              <DropdownMenuItem onSelect={() => onColour(nodes)}>
-                <Palette className="size-3.5 text-[var(--text-tertiary)]" />
-                Colour…
-              </DropdownMenuItem>
-            ) : null}
-            {copyable ? (
-              <DropdownMenuItem onSelect={() => onCopy(nodes)}>
-                <Copy className="size-3.5 text-[var(--text-tertiary)]" />
-                {count === 1 ? "Make a copy" : `Make ${count} copies`}
-              </DropdownMenuItem>
-            ) : null}
-            {sendable ? (
-              <DropdownMenuItem onSelect={() => onMoveAsk(nodes)}>
-                <ArrowRight className="size-3.5 text-[var(--text-tertiary)]" />
-                Move to…
-              </DropdownMenuItem>
-            ) : null}
-            {sendable ? sendMenu("Also show in", Link2, (to) => onShowIn(nodes, to)) : null}
-            {duplicable ? sendMenu("Duplicate to workspace", Copy, (to) => onDuplicateTo(nodes, to)) : null}
-            {sharable ? (
-              <DropdownMenuItem onSelect={() => onSetShared(nodes, !allShared)}>
-                {allShared ? (
-                  <Lock className="size-3.5 text-[var(--text-tertiary)]" />
-                ) : (
-                  <Users className="size-3.5 text-[var(--text-tertiary)]" />
-                )}
-                {allShared
-                  ? count === 1 ? "Make private" : `Make ${count} private`
-                  : count === 1 ? "Share with this workspace" : `Share ${count} with this workspace`}
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-[var(--danger)] data-[highlighted]:text-[var(--danger)]"
-              onSelect={() => onTrash(nodes.map((node) => node.nodeId))}
-            >
-              <Trash2 className="size-3.5" />
-              {count === 1 ? "Move to Trash" : `Move ${count} items to Trash`}
-            </DropdownMenuItem>
-          </>
+          blocks.map((block, index) => (
+            <Fragment key={block[0]!.item.id}>
+              {index > 0 ? <DropdownMenuSeparator /> : null}
+              {block.map(({ item, bound }) => {
+                const Glyph = bound.glyph;
+                const glyph = <Glyph className={item.danger ? "size-3.5" : "size-3.5 text-[var(--text-tertiary)]"} />;
+                const send = bound.send;
+                if (send)
+                  return (
+                    <DropdownMenuSub key={item.id}>
+                      <DropdownMenuSubTrigger data-menu-item={item.id}>
+                        {glyph}
+                        {bound.label}
+                      </DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="max-h-[320px] w-[220px] overflow-y-auto">
+                        {destinations.map((to) => (
+                          <DropdownMenuItem key={to.nodeId ?? "home"} disabled={isHere(to)} onSelect={() => send(to)}>
+                            <span className="truncate">{to.name}</span>
+                            {isHere(to) ? <span className="ml-auto text-micro text-[var(--text-tertiary)]">Here</span> : null}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  );
+                return (
+                  <DropdownMenuItem
+                    key={item.id}
+                    data-menu-item={item.id}
+                    className={item.danger ? "text-[var(--danger)] data-[highlighted]:text-[var(--danger)]" : undefined}
+                    onSelect={bound.run}
+                  >
+                    {glyph}
+                    {bound.label}
+                    {item.shortcut ? (
+                      <span className="ml-auto text-micro text-[var(--text-tertiary)]">{item.shortcut}</span>
+                    ) : null}
+                  </DropdownMenuItem>
+                );
+              })}
+            </Fragment>
+          ))
         )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
+
+/** What one of the App Map's menu items does here: a press, or a list of places to send to. */
+type MenuBound = { glyph: typeof Copy; label: string; run?: () => void; send?: (to: Destination) => void };
 
 /**
  * The colours a folder (or a workspace) can take, where its menu stood: the

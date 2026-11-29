@@ -183,8 +183,8 @@ Files: 01; 04 ("Tasks are items" and "Moving existing data over"); 06 ("Bytes go
 - **The Library index on the device**, the changes-since query, and sorting and search in a worker.
 - **The PDF and image viewer**, and the AI reading them like attachments.
 - **Ctrl+K** in full: pages, settings, commands, things, "Not in your Library yet", and the island fallback.
-- **Tasks become items**: ManageBac stops making artifacts, the migration runs, and Library counts show artifacts
-  only.
+- **Tasks become items**: ManageBac stops making artifacts, the migration runs for ManageBac task works, and Library
+  counts show artifacts only. A school task opens as its own card (done, notes, its work, "Make a plan for this").
 - **Bytes to R2**: new bytes go to R2 at once, and a budgeted mover copies the old ones.
 
 Experiment: the Google folder pick (WORKSPACE). It decides what picking a Drive folder in the Add sheet does.
@@ -214,7 +214,10 @@ Everything in 02 lands here:
 - what comes in, and when changes travel (structure now, content when needed);
 - budgets and breakers, and idle content to R2;
 - `sourceMounts` and `syncedFolders`;
-- 02's desktop and cloud fix lists, and its migration.
+- 02's desktop and cloud fix lists, and its migration;
+- Office files locked by an open app: retries back off and stay bounded per file, and a pending edit saves within a
+  minute of the unlock without resyncing the folder (one locked Word save made 514 attempts, and one computer 16,199
+  requests in a day against a median of 103).
 
 Experiment: Notion child pages (WORKSPACE).
 
@@ -265,7 +268,8 @@ Files: 04; 03 (calendar abilities).
   browser, and the 2,000-event cap.
 - **Lessons**: `schoolDays`, the shared lesson expander, school days only, the break rule and the Week 2 correction,
   the daily re-read; per-date lesson rows removed.
-- **The Tasks page**, task sources and retention windows.
+- **The Tasks page**, task sources and retention windows. Hand-made single tasks become rows here, by the same
+  undoable migration Phase 2 ran for ManageBac tasks.
 - **The Timetable view**; Spectra's events seen elsewhere (the secret link, or a "Spectra" calendar); the AI's
   calendar tool.
 

@@ -21,6 +21,7 @@ import { relativeTime } from "./node-identity";
 import { useShelfGather, type GatherDrop } from "./shelf-gather";
 import { useStackLook } from "./library-view";
 import type { TreeNode } from "./tree-client";
+import { useShelfSelect } from "./shelf-selection";
 
 /*
  * Stacks (LIBRARY.md, "Stacks"): works laid on one another on a shelf become
@@ -186,6 +187,7 @@ function LibraryStack({
   const card = useRef<HTMLDivElement>(null);
   const preview = useWorkPreview(previewSource(active), card);
   const picked = picking && pickable(active) ? picking.has(active) : undefined;
+  const shelfPick = useShelfSelect(active);
   const options: OverflowItem<StackAction>[] = [
     { key: "out", label: `Take “${active.name}” out`, icon: "arrowUp" },
     { key: "all", label: "Unstack all", icon: "layers" },
@@ -249,11 +251,13 @@ function LibraryStack({
       <button
         type="button"
         aria-label={active.name}
-        aria-pressed={picked}
+        aria-pressed={picked ?? (shelfPick.selected || undefined)}
+        {...shelfPick.attrs}
+        data-picked={picked || shelfPick.selected || undefined}
         data-life-launch
         className="work-stack-face"
         inert={!open}
-        onClick={() => onOpen(active)}
+        onClick={(event) => shelfPick.click(event) || onOpen(active)}
         onContextMenu={(event) => onMenu(event, active)}
       >
         <WorkCardBody

@@ -102,6 +102,12 @@ export function presentWork(key: PresentedWorkType, name?: string, nativeFormat?
   return look ? withApp(look, officeAppOf(nativeFormat)) : look;
 }
 
+/** A Library row's look from its type key, wherever it is listed (the rail, Ctrl+K); unknown types draw as documents. */
+export function presentNode(typeKey: string | undefined, name?: string, nativeFormat?: string | null): TypePresentation {
+  const key = (typeKey && typeKey in workTypeMeta ? typeKey : "document") as PresentedWorkType;
+  return presentWork(key, name, nativeFormat) ?? workTypeMeta.document;
+}
+
 /*
  * What is known only by its id (a pill in the composer, a work a reply
  * touched) shows the app of the work it names once that work has been seen.

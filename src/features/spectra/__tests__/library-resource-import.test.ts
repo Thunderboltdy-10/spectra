@@ -187,10 +187,10 @@ describe("Library Import resource citizens (D29)", () => {
       resolve(__dirname, "../pages/spectra-shell.tsx"),
       "utf8",
     );
-    // Organizer threads the same parent New uses into onImportFile.
-    expect(organizer).toContain("onImportFile?.(file, currentParentId)");
+    // Organizer threads the place the Add sheet chose into onImportFile.
+    expect(organizer).toContain("onImportFile?.(file, parentNodeId, { quiet: true })");
     expect(organizer).toMatch(
-      /onImportFile\?:\s*\(file:\s*File,\s*parentNodeId\?:\s*string\s*\|\s*null\)\s*=>\s*void/,
+      /onImportFile\?:\s*\(file:\s*File,\s*parentNodeId\?:\s*string\s*\|\s*null,\s*options\?:\s*\{\s*quiet\?:\s*boolean\s*\}\)\s*=>\s*Promise<string\s*\|\s*null>/,
     );
     // Shell accepts parent and passes it to resource + work createArtifact paths.
     expect(shell).toContain("importLibraryFile(");

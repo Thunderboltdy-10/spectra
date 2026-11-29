@@ -212,7 +212,7 @@ export function Overview({
           )}
           <p className="mt-4 text-caption text-[var(--text-tertiary)]">
             Spectra reads only your own ManageBac data.{" "}
-            <Link className="underline underline-offset-2" href="/settings?section=privacy">
+            <Link className="underline underline-offset-2" href="/settings/storage">
               Privacy
             </Link>
           </p>

@@ -29,6 +29,7 @@ export const GOOGLE_MIME = {
   doc: "application/vnd.google-apps.document",
   sheet: "application/vnd.google-apps.spreadsheet",
   slides: "application/vnd.google-apps.presentation",
+  folder: "application/vnd.google-apps.folder",
 } as const;
 
 export type GoogleKind = "google_doc" | "google_sheet" | "google_slides";
@@ -240,6 +241,16 @@ export function googleClient(connection: GoogleConnection) {
       request<DriveFile>("POST", `${DRIVE}/files?fields=${FILE_FIELDS}&supportsAllDrives=true`, {
         name, mimeType, ...(parentId ? { parents: [parentId] } : {}),
       }),
+    /**
+     * What a folder holds, as far as Spectra may see it. With drive.file a
+     * folder picked in Drive's picker may come back empty: Google decides
+     * whether picking a folder shares what is in it.
+     */
+    children: async (folderId: string, limit = 100) =>
+      (await request<{ files?: DriveFile[] }>(
+        "GET",
+        `${DRIVE}/files?q=${encodeURIComponent(`'${folderId.replace(/'/g, "")}' in parents and trashed = false`)}&fields=${encodeURIComponent(`files(${FILE_FIELDS})`)}&pageSize=${Math.min(limit, 100)}&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+      )).files ?? [],
     trashFile: (fileId: string) =>
       request("PATCH", `${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { trashed: true }),
     rename: (fileId: string, name: string) =>

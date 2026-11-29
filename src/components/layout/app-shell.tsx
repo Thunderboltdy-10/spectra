@@ -22,6 +22,8 @@ import { BridgeConnection, BridgeDiscoveryMount } from "@/features/spectra/bridg
 import { LivePulseMount } from "@/features/spectra/threads/live-pulse-mount";
 import { TourMount } from "@/features/spectra/onboarding/tour";
 import { SchoolSetupMount } from "@/features/spectra/school/school-setup-mount";
+import { TaskMoveMount } from "@/features/spectra/school/task-move";
+import { SchoolTaskCardHost } from "@/features/spectra/school/school-task-card";
 import { useStartPage } from "@/features/spectra/settings/use-start-page";
 import { FirstTipsMount } from "@/features/spectra/onboarding/first-tips";
 import { SetupMount } from "@/features/spectra/onboarding/setup";
@@ -130,6 +132,8 @@ function AppShellContent({ children }: { children: ReactNode }) {
         </div>
         <IslandHost />
         <SchoolSetupMount />
+        <TaskMoveMount />
+        <SchoolTaskCardHost />
         <TourMount />
         <FirstTipsMount />
         <SetupMount />

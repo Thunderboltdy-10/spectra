@@ -39,6 +39,7 @@ import {
 import { workspaceHref } from "../pages/shell-location";
 import { carriedSplitWorkId } from "./carried-work";
 import { pageOf } from "./page-sides";
+import { settingsHref } from "../app-map";
 
 /**
  * Routes that already own `useArtifactStudioState` + `ArtifactStudio` (Home,
@@ -81,8 +82,9 @@ export function RouteSidePanelHost() {
   const covered = useRef<string[]>([]);
   /** The thread this page had is on its way back. */
   const threadReturning = useRef(false);
-  const [workWidth, setWorkWidth] = useState(620);
-  const [threadWidth, setThreadWidth] = useState(480);
+  // How wide the work and the thread sit beside the page is kept across pages and reloads.
+  const [workWidth, setWorkWidth] = useKeptWidth("work", 620);
+  const [threadWidth, setThreadWidth] = useKeptWidth("thread", 480);
   const [workLoad] = useState(() => createLatestStudioLoad(
     (workId, signal) => getSpectraArtifact(workId, { signal }),
   ));
@@ -237,11 +239,7 @@ export function RouteSidePanelHost() {
           } else if (destination === "calendar") {
             router.push("/calendar");
           } else if (destination === "settings") {
-            router.push(
-              targetId
-                ? `/settings?section=${encodeURIComponent(targetId)}`
-                : "/settings",
-            );
+            router.push(settingsHref(targetId));
           } else {
             router.push(workspaceHref(targetId));
           }
@@ -390,4 +388,33 @@ export function RouteSidePanelHost() {
       ) : null}
     </div>
   );
+}
+
+const SIDE_WIDTH_KEY = "spectra.side.width";
+
+function readKeptWidth(slot: "work" | "thread", fallback: number) {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(SIDE_WIDTH_KEY) ?? "null")?.[slot];
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function useKeptWidth(slot: "work" | "thread", fallback: number) {
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => setWidth(readKeptWidth(slot, fallback)), [fallback, slot]);
+  const keep = useCallback(
+    (next: number) => {
+      setWidth(next);
+      try {
+        const kept = JSON.parse(window.localStorage.getItem(SIDE_WIDTH_KEY) ?? "null") ?? {};
+        window.localStorage.setItem(SIDE_WIDTH_KEY, JSON.stringify({ ...kept, [slot]: Math.round(next) }));
+      } catch {
+        // A full or blocked store only means the width isn't remembered.
+      }
+    },
+    [slot],
+  );
+  return [width, keep] as const;
 }

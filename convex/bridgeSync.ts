@@ -46,6 +46,7 @@ import {
 import { nativeSaveReceiptValidator } from "./nativeOfficeValidators";
 import { validateNativeSaveReceipt, type NativeSaveReceipt } from "../shared/native-office-contract";
 import { storageHasOtherBinding } from "./durableStorageBindings";
+import { payloadReadUrl, storedPayloadFacts } from "./blobStore";
 import { assertSchoolStorageCeiling, recordMeterEvent } from "./metering";
 import { normalizeSha256 } from "../shared/intake-integrity";
 import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
@@ -1711,10 +1712,10 @@ export const beginPayloadUpload = mutation({
       .unique();
     if (existing?.state === "quarantined") throw new Error("PAYLOAD_HASH_QUARANTINED");
     if (existing?.state === "active") {
-      const metadata = await ctx.db.system.get(existing.storageId);
-      if (!metadata || metadata.size !== existing.bytes || existing.bytes !== input.bytes)
+      const stored = await storedPayloadFacts(ctx, existing);
+      if (!stored || stored.size !== existing.bytes || existing.bytes !== input.bytes)
         throw new Error("PAYLOAD_SIZE_MISMATCH");
-      if (normalizeSha256(metadata.sha256) !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
+      if (stored.sha256 !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
       return { deduplicated: true as const, payloadRef: String(existing._id) };
     }
     // Bytes from a computer count toward storage and stop at its ceiling, as uploads do.
@@ -1748,7 +1749,7 @@ async function adoptPayloadObject(
       { table: "payloadObjects", id: payload ? String(payload._id) : "" }))
       throw new Error("PAYLOAD_STORAGE_OWNERSHIP");
     if (payload) {
-      await ctx.db.patch(payload._id, { storageId: input.storageId, bytes: input.bytes, mediaType: input.mediaType, refCount: 0, state: "active", releasedAt: undefined, verifiedAt: Date.now() });
+      await ctx.db.patch(payload._id, { storageId: input.storageId, blobKey: undefined, bytes: input.bytes, mediaType: input.mediaType, refCount: 0, state: "active", releasedAt: undefined, verifiedAt: Date.now() });
       payload = (await ctx.db.get(payload._id))!;
     } else {
       const payloadId = await ctx.db.insert("payloadObjects", {
@@ -1780,12 +1781,12 @@ async function adoptPayloadObject(
   } else {
     // Legacy active rows can predate digest verification. A dedup hit must
     // prove its stored bytes before advancing either replica or a receipt.
-    const metadata = payload.storageId === input.storageId
-      ? uploadedMetadata
-      : await ctx.db.system.get(payload.storageId);
-    if (!metadata || metadata.size !== payload.bytes || payload.bytes !== input.bytes)
+    const stored = payload.storageId && payload.storageId === input.storageId && uploadedMetadata
+      ? { size: uploadedMetadata.size, sha256: normalizeSha256(uploadedMetadata.sha256) }
+      : await storedPayloadFacts(ctx, payload);
+    if (!stored || stored.size !== payload.bytes || payload.bytes !== input.bytes)
       throw new Error("PAYLOAD_SIZE_MISMATCH");
-    if (normalizeSha256(metadata.sha256) !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
+    if (stored.sha256 !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
   }
   if (input.payloadRef && input.payloadRef !== String(payload._id))
     throw new Error("PAYLOAD_REFERENCE_MISMATCH");
@@ -2184,14 +2185,14 @@ export const claimPendingPayloadUpload = mutation({
       .unique();
     const payloadId = cloud?.payloadRef ? ctx.db.normalizeId("payloadObjects", cloud.payloadRef) : null;
     const payload = payloadId ? await ctx.db.get(payloadId) : null;
-    const metadata = payload?.state === "active" ? await ctx.db.system.get(payload.storageId) : null;
+    const stored = payload?.state === "active" ? await storedPayloadFacts(ctx, payload) : null;
     for (const replica of replicas) {
       if (!replica || replica.accountId !== actor.accountId || replica.workId !== transition.workId ||
           replica.deviceId !== device._id || replica.kind !== "local" ||
           !["current", "ahead", "pending"].includes(replica.state) ||
           !replica.mountId || !replica.relativePath || !replica.localResourceId) continue;
       if (payload?.state === "active" && payload.hash === replica.contentHash &&
-          metadata?.size === payload.bytes && normalizeSha256(metadata.sha256) === payload.hash) continue;
+          stored?.size === payload.bytes && stored.sha256 === payload.hash) continue;
       const mount = await ctx.db.get(replica.mountId);
       if (!mount || mount.accountId !== actor.accountId || mount.deviceId !== device._id || mount.state !== "active") continue;
       await touchDevice(ctx, device);
@@ -2279,7 +2280,7 @@ export const claimWrite = mutation({
         await failStorageTransitionForRequest(ctx, request, errorCode, now);
         continue;
       }
-      const payloadUrl = await ctx.storage.getUrl(payload.storageId);
+      const payloadUrl = await payloadReadUrl(ctx, payload);
       if (!payloadUrl) {
         await ctx.db.patch(request._id, { state: "failed", errorCode: "payload-unavailable", errorMessage: "The retained payload has no download URL.", updatedAt: now });
         const operation = await syncOperationForBridgeWrite(ctx, request);

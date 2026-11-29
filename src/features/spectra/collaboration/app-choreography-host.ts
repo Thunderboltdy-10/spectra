@@ -176,7 +176,7 @@ export function currentViewportSnapshot(
 ): AppViewportSnapshot {
   const pathname =
     typeof window === "undefined" ? "/workspace" : window.location.pathname;
-  const surface = appSurfaceFromPathname(pathname, typeof window === "undefined" ? "" : window.location.search);
+  const surface = appSurfaceFromPathname(pathname);
   const visible: AppSurface[] = [surface];
   if ((!target || target.target === "artifact") && typeof document !== "undefined") {
     const studioSelector = "[data-spectra-artifact-studio], [data-spectra-studio]";
@@ -325,7 +325,7 @@ export function startAppChoreographyMaintenance(): () => void {
       ? event.target.closest<HTMLElement>("[data-spectra-studio], [data-spectra-artifact-studio]")
       : null;
     announceManualViewportInteraction({
-      surface: appSurfaceFromPathname(window.location.pathname, window.location.search),
+      surface: appSurfaceFromPathname(window.location.pathname),
       interaction,
       ...(target?.dataset.spectraStudio || target?.dataset.spectraArtifactStudio
         ? { targetId: target.dataset.spectraStudio ?? target.dataset.spectraArtifactStudio }

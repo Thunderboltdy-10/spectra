@@ -617,8 +617,8 @@ describe("ManageBac account isolation", () => {
     );
     // An assignment lands once in each account's planner and calendar.
     const types = (rows: typeof state.projections) => rows.map((row) => row.projectionType).sort();
-    expect(types(state.projections)).toEqual(["planner_task", "timetable_event"]);
-    expect(types(state.bobProjections)).toEqual(["planner_task", "timetable_event"]);
+    expect(types(state.projections)).toEqual(["timetable_event"]);
+    expect(types(state.bobProjections)).toEqual(["timetable_event"]);
     const aliceRecords = new Set(state.projections.map((row) => row.recordId));
     expect(state.bobProjections.some((row) => aliceRecords.has(row.recordId))).toBe(false);
 
@@ -1584,7 +1584,7 @@ describe("ManageBac account isolation", () => {
     }));
     expect(state.records).toHaveLength(1);
     // One planner task and one calendar event, not one per delivery.
-    expect(state.projections.map((row) => row.projectionType).sort()).toEqual(["planner_task", "timetable_event"]);
+    expect(state.projections.map((row) => row.projectionType).sort()).toEqual(["timetable_event"]);
     expect(state.run?.counts.fetched).toBe(2);
     expect(state.run?.counts.unchanged).toBe(1);
   });
@@ -1602,10 +1602,10 @@ describe("ManageBac account isolation", () => {
     await commitPage(t, fixture, alice, run, key, "Settled source", "settled-hash", "page-2");
     expect((await t.run((ctx) => ctx.db.get(run)))?.counts.unchanged).toBe(1);
 
-    // The student's planner copy goes: the next identical page puts it back.
+    // The student's calendar copy goes: the next identical page puts it back.
     const projections = () => t.run((ctx) => ctx.db.query("externalProjections")
       .withIndex("by_account_updated", (q) => q.eq("accountId", fixture.aliceId)).collect());
-    const planner = (await projections()).find((row) => row.projectionType === "planner_task")!;
+    const planner = (await projections()).find((row) => row.projectionType === "timetable_event")!;
     await t.run(async (ctx) => {
       await ctx.db.delete(planner._id);
       // A raw test write skips triggers: unsettle as the projection trigger does.
@@ -1613,7 +1613,7 @@ describe("ManageBac account isolation", () => {
     });
     expect((await t.run((ctx) => ctx.db.query("externalRecordHeads").collect()))[0].settled).toEqual([]);
     await commitPage(t, fixture, alice, run, key, "Settled source", "settled-hash", "page-3");
-    expect((await projections()).map((row) => row.projectionType).sort()).toEqual(["planner_task", "timetable_event"]);
+    expect((await projections()).map((row) => row.projectionType).sort()).toEqual(["timetable_event"]);
   });
 
   it("does not stamp archive retention on still-selected classes", async () => {

@@ -2,6 +2,7 @@ import { useSpectraContextStore } from "@/stores/spectra-context-store";
 import { clearRunLedger } from "@/features/spectra/collaboration/run-ledger";
 import { clearThreadCache } from "@/features/spectra/data/thread-cache";
 import { clearKeptThreadIndex } from "@/features/spectra/data/api";
+import { clearLibraryIndex } from "@/features/spectra/library-index/library-index";
 import { ACCOUNT_SCOPE_KEY, prepareAccountStorageScope, retireAccountStorageRequests } from "./account-storage-scope";
 export { accountStorageScope, accountStorageRevision, accountStorageMatches, assertAccountStorageRevision, retireAccountStorageRequests } from "./account-storage-scope";
 
@@ -41,6 +42,7 @@ export function clearAccountScopedStorage() {
   clearRunLedger();
   clearThreadCache();
   clearKeptThreadIndex();
+  clearLibraryIndex();
   try {
     if (typeof indexedDB !== "undefined")
       indexedDB.deleteDatabase("spectra-yjs-room-v1");

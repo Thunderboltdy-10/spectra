@@ -52,6 +52,8 @@ import {
 import { applySemanticTrigger, SEMANTIC_TRIGGERS } from "./semanticSources";
 import { syncSchoolRecordSummary } from "./schoolRecordSummaries";
 import { syncExternalRecordHead, unsettleForProjection } from "./externalRecordHeads";
+import { needsYouForCloudBinding, needsYouForConflict, needsYouForNativeOutbox } from "./needsYou";
+import { stampLibraryChange } from "./libraryIndexShared";
 
 const triggers = new Triggers<DataModel>();
 triggers.register("externalRecords", async (ctx, change) => {
@@ -67,6 +69,16 @@ for (const table of ["spectraArtifacts", "spectraArtifactVersions", "artifactSna
     await reconcileDurablePayloadOwners({ ...ctx, db: ctx.innerDb }, table, String(change.id), change.newDoc);
   });
 }
+// Needs you is raised and cleared by its causes, so the list never drifts from them (needsYou.ts).
+triggers.register("syncConflicts", async (ctx, change) => {
+  await needsYouForConflict({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
+});
+triggers.register("cloudBindings", async (ctx, change) => {
+  await needsYouForCloudBinding({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
+});
+triggers.register("nativeOutbox", async (ctx, change) => {
+  await needsYouForNativeOutbox({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
+});
 const orgNodeCountKinds = [
   "type",
   "workspace",
@@ -105,6 +117,12 @@ orgNodeAggregates.forEach((aggregate, index) =>
     skipUnchangedCountTrigger(aggregate, orgNodeCountKinds[index]!),
   ),
 );
+
+// Every change to a Library row is stamped, and a removal leaves a marker, so a
+// device's index catches up with one query (libraryIndex.ts).
+triggers.register("orgNodes", async (ctx, change) => {
+  await stampLibraryChange({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
+});
 
 // Trashing or restoring a task's place takes its calendar entry with it.
 triggers.register("orgNodes", async (ctx, change) => {

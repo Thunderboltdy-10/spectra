@@ -49,7 +49,7 @@ type Batch = { count: number; note: string; until: number };
 const batches = new Map<string, Batch>();
 
 function onPage(route: string) {
-  return appSurfaceFromPathname(window.location.pathname, window.location.search) === route;
+  return appSurfaceFromPathname(window.location.pathname) === route;
 }
 
 function shown(selector: string) {

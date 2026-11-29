@@ -940,10 +940,11 @@ async function resolveTargetParent(
   ctx: OrgWriteCtx,
   accountId: Id<"accounts">,
   target: PlacementTarget,
-  schoolId?: Id<"schools">,
+  schoolId: Id<"schools"> | undefined,
+  kind: OrgNodeKind,
 ) {
   if (target.parentId !== undefined) {
-    if (target.parentId === null) return null;
+    if (target.parentId === null) return await topLevelParent(ctx, accountId, schoolId, kind);
     return await requireOwnNode(ctx, target.parentId, accountId);
   }
   if (target.workspaceId) {
@@ -952,6 +953,21 @@ async function resolveTargetParent(
       return await ensureWorkspaceNode(ctx, workspace);
   }
   /* D31's floor: the answer is never "nothing". */
+  return (await ensureGeneralNode(ctx, accountId, schoolId)).node;
+}
+
+/**
+ * Where something placed at the top of the Library goes (01, "Where things
+ * land"): folders and workspaces sit at the top; an artifact, a thread or a
+ * link always lands in General, never at the bare root.
+ */
+async function topLevelParent(
+  ctx: OrgWriteCtx,
+  accountId: Id<"accounts">,
+  schoolId: Id<"schools"> | undefined,
+  kind: OrgNodeKind,
+) {
+  if (isContainerKind(kind)) return null;
   return (await ensureGeneralNode(ctx, accountId, schoolId)).node;
 }
 
@@ -1078,6 +1094,7 @@ export async function placeSourceNode(
     params.accountId,
     target,
     params.schoolId,
+    params.kind,
   );
   await assertParentWorkspaceWritable(ctx, parent);
   assertParentAcceptsChild(parent, params.kind);
@@ -1403,7 +1420,7 @@ export async function moveNode(
   const parent =
     target.parentId != null
       ? await requireOwnNode(ctx, target.parentId, node.accountId)
-      : null;
+      : await topLevelParent(ctx, node.accountId, node.schoolId, node.kind);
   if (!options?.allowDeletingSourceWorkspace)
     await assertNodeWorkspaceWritable(ctx, node);
   await assertParentWorkspaceWritable(ctx, parent);
@@ -1437,6 +1454,19 @@ export async function moveNode(
   const moved = (await ctx.db.get(node._id))!;
   await stampSubtreeContext(ctx, moved, context);
   return (await ctx.db.get(node._id))!;
+}
+
+/**
+ * Takes every tab of a thread off the island. A thread has one tab per run,
+ * and the island shows the newest one left standing, so hiding only the
+ * newest would bring an older run's tab back in its place.
+ */
+export async function hideThreadTabs(ctx: OrgWriteCtx, threadId: Id<"spectraThreads">, at: number) {
+  const tabs = await ctx.db
+    .query("spectraRunTabs")
+    .withIndex("by_thread", (q) => q.eq("threadId", threadId))
+    .take(INDEX_DRAIN_PAGE);
+  for (const tab of tabs) if (!tab.hiddenAt) await ctx.db.patch(tab._id, { hiddenAt: at, selected: false, updatedAt: at });
 }
 
 /** Soft delete with the whole subtree; one restore undoes it. */
@@ -1489,6 +1519,11 @@ export async function trashSubtreePage(ctx: OrgWriteCtx, root: OrgNode, deletedA
       updatedAt: deletedAt,
     });
     await adjustChildCount(ctx, row.parentId, -1);
+    // A thread sent to the Trash leaves the island too.
+    if (row.kind === "thread" && row.sourceId) {
+      const threadId = ctx.db.normalizeId("spectraThreads", row.sourceId);
+      if (threadId) await hideThreadTabs(ctx, threadId, deletedAt);
+    }
     trashed += 1;
   }
   if (live.length > TRASH_PAGE)
@@ -1857,6 +1892,14 @@ async function purgeOwnedThread(
     (row) => ctx.db.delete(row._id),
   );
   await purgeSourceNodes(ctx, "thread", thread._id);
+  await drainIndexPage(
+    () =>
+      ctx.db
+        .query("spectraRunTabs")
+        .withIndex("by_thread", (q) => q.eq("threadId", thread._id))
+        .take(INDEX_DRAIN_PAGE),
+    (row) => ctx.db.delete(row._id),
+  );
   if (await ctx.db.get(thread._id)) await ctx.db.delete(thread._id);
 }
 

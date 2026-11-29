@@ -14,6 +14,7 @@ import { warmNativeWork } from "../bridge/open-native";
 import { WorkCardBody, workCardStyle } from "../components/work-card";
 import { nodeIdentity, relativeTime } from "./node-identity";
 import { isPlaceNode, type TreeNode, nodeObjectAttrs } from "./tree-client";
+import { useShelfSelect } from "./shelf-selection";
 
 /*
  * A work on a shelf (LIBRARY.md, "The shelf"): the same index card Home
@@ -32,6 +33,7 @@ export function LibraryNote(props: LibraryNoteProps) {
           type="button"
           className="library-loose-item w-full"
           {...nodeObjectAttrs(props.node)}
+          data-shelf-select={props.node.nodeId}
           onClick={() => props.onOpen(props.node)}
           onContextMenu={(event) => props.onMenu(event, props.node)}
         >
@@ -65,6 +67,7 @@ function LibraryNoteCard({ node, place, where, now, onOpen, onMenu, picked }: Li
   const shared = sharedLabel(node);
   const away = useDeviceWorkAwayNote(node.source);
   const moving = useMovingFiles().labelOf(node.nodeId);
+  const shelfPick = useShelfSelect(node);
   return (
     <button
       ref={card}
@@ -76,10 +79,11 @@ function LibraryNoteCard({ node, place, where, now, onOpen, onMenu, picked }: Li
       data-work-card={type}
       data-work-source={workSourceOf(node)}
       data-picking={picking || undefined}
-      data-picked={picked || undefined}
-      aria-pressed={picking ? picked : undefined}
+      {...shelfPick.attrs}
+      data-picked={picked || shelfPick.selected || undefined}
+      aria-pressed={picking ? picked : shelfPick.selected || undefined}
       onPointerEnter={type === "resource" && node.sourceId && node.source?.owned !== false ? () => warmNativeWork(node.sourceId!, nativeFormatOf(node), true) : undefined}
-      onClick={() => onOpen(node)}
+      onClick={(event) => shelfPick.click(event) || onOpen(node)}
       onContextMenu={(event) => onMenu(event, node)}
       style={workCardStyle(type, place?.ink, node.name, nativeFormatOf(node))}
       className="work-card w-full text-left"

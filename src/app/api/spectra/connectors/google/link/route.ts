@@ -18,7 +18,9 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 type Body = {
-  mode?: "import" | "export";
+  mode?: "import" | "export" | "folder";
+  /** Copy instead of Sync: Spectra's own work, linked to nothing. */
+  copy?: boolean;
   connectionId?: string;
   fileId?: string;
   workId?: string;
@@ -47,11 +49,16 @@ export async function POST(request: NextRequest) {
     const body = (await request.json().catch(() => ({}))) as Body;
     const { connection, client } = await ownGoogleConnection(body.connectionId);
 
-    if (body.mode === "import") {
-      const fileId = fileIdOf(body.fileId);
-      const { reuse } = await priorLink({ connectionId: connection._id, externalId: fileId });
-      if (reuse) return NextResponse.json({ ok: true, workId: reuse.workId, bindingId: reuse.bindingId, reused: true });
-      const file = await liveFile(client, fileId);
+    /**
+     * One Google file into the Library. Sync links it; Copy (`copy`) makes
+     * Spectra's own work from it and links nothing, so it can be copied again
+     * even while another work syncs with it.
+     */
+    const bringIn = async (file: DriveFile, parentNodeId: string | undefined, copy: boolean) => {
+      if (!copy) {
+        const { reuse } = await priorLink({ connectionId: connection._id, externalId: file.id });
+        if (reuse) return { workId: reuse.workId, bindingId: reuse.bindingId, reused: true };
+      }
       const kind = kindOfMime(file.mimeType);
       if (!kind) throw new Error("REMOTE_INVALID: Pick a Google Doc, Sheet or Slides deck.");
       const read = await readGoogleFile(client, connection._id, kind, file);
@@ -59,11 +66,12 @@ export async function POST(request: NextRequest) {
         blueprintKey: read.blueprintKey,
         title: (file.name || "Untitled").slice(0, 300),
         content: read.content,
-        tags: ["google"],
+        tags: copy ? ["google", "copied"] : ["google"],
         source: "manual",
-        contextSummary: `Imported from a ${LABEL[kind]} the student linked.`,
-        ...(typeof body.parentNodeId === "string" && body.parentNodeId ? { parentNodeId: body.parentNodeId } : {}),
+        contextSummary: copy ? `Copied from a ${LABEL[kind]}.` : `Imported from a ${LABEL[kind]} the student linked.`,
+        ...(parentNodeId ? { parentNodeId } : {}),
       });
+      if (copy) return { workId: created.artifactId };
       let bindingId: string;
       try {
         bindingId = await link({ workId: created.artifactId, connectionId: connection._id, kind, file });
@@ -71,7 +79,7 @@ export async function POST(request: NextRequest) {
         await discardWork(created.artifactId);
         // Another request linked this file first: its work is the one.
         const winner = alreadyLinked(error) ? await existingLink({ connectionId: connection._id, externalId: file.id }) : null;
-        if (winner) return NextResponse.json({ ok: true, workId: winner.workId, bindingId: winner.bindingId, reused: true });
+        if (winner) return { workId: winner.workId, bindingId: winner.bindingId, reused: true };
         throw error;
       }
       try {
@@ -81,7 +89,40 @@ export async function POST(request: NextRequest) {
         await discardWork(created.artifactId);
         throw error;
       }
-      return NextResponse.json({ ok: true, workId: created.artifactId, bindingId });
+      return { workId: created.artifactId, bindingId };
+    };
+    const parentNodeId = typeof body.parentNodeId === "string" && body.parentNodeId ? body.parentNodeId : undefined;
+
+    if (body.mode === "import") {
+      const file = await liveFile(client, fileIdOf(body.fileId));
+      return NextResponse.json({ ok: true, ...(await bringIn(file, parentNodeId, body.copy === true)) });
+    }
+
+    /*
+     * A Drive folder (docs/workspace/10-sequence.md, the folder-pick
+     * experiment's "no" branch): its Docs, Sheets and Slides come in once,
+     * each synced on its own, inside a plain Library folder of the same name.
+     * New files added to it in Drive later don't follow.
+     */
+    if (body.mode === "folder") {
+      const folder = await liveFile(client, fileIdOf(body.fileId));
+      if (folder.mimeType !== GOOGLE_MIME.folder) throw new Error("REMOTE_INVALID: Pick a Drive folder.");
+      const inside = (await client.children(folder.id)).filter((child) => kindOfMime(child.mimeType));
+      if (!inside.length) return NextResponse.json({ ok: true, added: 0, folderNodeId: null });
+      const made = await convexMutation<Record<string, unknown>, { nodeId: string }>("orgTree:createFolder", {
+        name: (folder.name || "Drive folder").slice(0, 200),
+        parentId: parentNodeId ?? null,
+      });
+      let added = 0;
+      for (const child of inside.slice(0, 50)) {
+        try {
+          await bringIn(child, made.nodeId, body.copy === true);
+          added += 1;
+        } catch {
+          // One file that can't come in never stops the rest.
+        }
+      }
+      return NextResponse.json({ ok: true, added, folderNodeId: made.nodeId, skipped: inside.length - added });
     }
 
     if (body.mode === "export") {

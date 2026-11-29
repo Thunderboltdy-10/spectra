@@ -26,7 +26,9 @@ import { calendarTouchHref, isCalendarTouch } from "../calendar/domain/touch";
 import { useSpectraMotion } from "../motion";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { useFollowAi } from "../collaboration/follow-ai";
-import { useTreeActions, useTreePlacement } from "../organization/tree-client";
+import { useTreeActions } from "../organization/tree-client";
+import { useConvex } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
 import { setWorkSpeeds } from "../collaboration/work-speed";
 import { IslandComposer, type ComposerHandle, type ComposerSend } from "./composer";
 import { useIslandEngine } from "./engine";
@@ -763,6 +765,33 @@ export function Island() {
     [closeView, markSeen, view?.runId],
   );
 
+  // Deleting a chat sends its thread to the Trash, with an undo, and takes it off the island at once.
+  const convex = useConvex();
+  const tree = useTreeActions();
+  const deleteChat = useCallback(
+    async (tab: IslandTab) => {
+      const placement = tab.threadId
+        ? await convex.query(api.orgTree.placementForSource, { kind: "thread", sourceId: tab.threadId }).catch(() => null)
+        : null;
+      const nodeId = placement?.node.nodeId;
+      void dismiss(tab.runId);
+      if (!nodeId) {
+        toast.success("Chat removed.");
+        return;
+      }
+      await tree.trash([nodeId]).then(
+        () => {
+          spectraBus.emit("threads.changed", {});
+          toast.success("Chat moved to Trash.", {
+            action: { label: "Undo", onClick: () => void tree.restore([nodeId]).then(() => spectraBus.emit("threads.changed", {})) },
+          });
+        },
+        () => toast.error("This chat couldn't be deleted. Try again."),
+      );
+    },
+    [convex, dismiss, tree],
+  );
+
   useEffect(() => {
     const leaving = brought.current;
     if (leaving === focusThread) return;
@@ -1228,7 +1257,10 @@ export function Island() {
     },
     onMenu: (tab, x, y) => {
       window.clearTimeout(viewTimer.current);
-      if (!isPendingTab(tab.runId)) setMenu({ tab, x, y });
+      if (isPendingTab(tab.runId)) return;
+      // The menu stands on its own: a card that opened on hover makes way for it.
+      if (view && !view.pinned) closeView();
+      setMenu({ tab, x, y });
     },
     onPointerDown: tabDrag.onPointerDown,
   };
@@ -1339,6 +1371,7 @@ export function Island() {
               replyIn(viewTab);
             }}
             onMinimise={closeView}
+            onDelete={() => void deleteChat(viewTab)}
           />
         </div>
       ) : null}
@@ -1465,7 +1498,7 @@ export function Island() {
           <span aria-hidden className="pointer-events-none fixed size-px" style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }} />
         </DropdownMenuTrigger>
         {menu ? (
-          <DropdownMenuContent side="top" align="start">
+          <DropdownMenuContent side="top" align="start" layer="toast">
             <DropdownMenuItem onSelect={() => openView(menu.tab.runId, true)}>
               <MenuGlyph name="conversations" />
               Show the thread
@@ -1498,7 +1531,12 @@ export function Island() {
                   <MenuGlyph name="clock" />
                   Move to history
                 </DropdownMenuItem>
-                {menu.tab.threadId ? <DeleteThreadItem threadId={menu.tab.threadId} onDeleted={() => void dismiss(menu.tab.runId)} /> : null}
+                <DropdownMenuItem className="text-[var(--danger)]" onSelect={() => void deleteChat(menu.tab)}>
+                  <span className="grid size-4 shrink-0 place-items-center">
+                    <Icon name="trash" size={16} />
+                  </span>
+                  Delete chat
+                </DropdownMenuItem>
               </>
             ) : null}
           </DropdownMenuContent>
@@ -1514,39 +1552,6 @@ export function Island() {
         )
       ) : null}
     </div>
-  );
-}
-
-/** Sends the thread to the Trash, with an undo. Moving it to history only takes it off the island. */
-function DeleteThreadItem({ threadId, onDeleted }: { threadId: string; onDeleted: () => void }) {
-  const placement = useTreePlacement("thread", threadId);
-  const tree = useTreeActions();
-  const nodeId = placement?.node.nodeId;
-  if (!nodeId) return null;
-  return (
-    <DropdownMenuItem
-      className="text-[var(--danger)]"
-      onSelect={() => {
-        void tree.trash([nodeId]).then(
-          () => {
-            spectraBus.emit("threads.changed", {});
-            onDeleted();
-            toast.success("Thread moved to Trash.", {
-              action: {
-                label: "Undo",
-                onClick: () => void tree.restore([nodeId]).then(() => spectraBus.emit("threads.changed", {})),
-              },
-            });
-          },
-          () => toast.error("Could not delete this thread. Try again."),
-        );
-      }}
-    >
-      <span className="grid size-4 shrink-0 place-items-center">
-        <Icon name="trash" size={16} />
-      </span>
-      Delete
-    </DropdownMenuItem>
   );
 }
 

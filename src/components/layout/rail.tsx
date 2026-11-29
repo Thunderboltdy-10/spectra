@@ -6,7 +6,8 @@ import { openWorkInSide, sideClick } from "@/features/spectra/components/side-op
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Icon, type IconName } from "@/components/icons";
+import { Icon } from "@/components/icons";
+import { presentNode } from "@/features/spectra/artifacts/presentation";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -34,6 +35,7 @@ import { FeedbackButton } from "./feedback-button";
 import { MessageLetter } from "./message-letter";
 import { reviewShareInvitations, type ShellNotification } from "./shell-notifications";
 import { useShellNotifications } from "./use-shell-notifications";
+import { NeedsYouRow, needsYouCountWords, useNeedsYou, type NeedsYouList } from "@/features/spectra/sync/needs-you";
 import { WorkingMark } from "@/components/ui/skeleton";
 import { DevicesIssueMark } from "@/features/spectra/bridge/bridge-issues";
 import { OfflineMark } from "@/features/spectra/bridge/product-offline-banner";
@@ -150,20 +152,6 @@ export function activeRailDestination(pathname: string): string | null {
   return RAIL_DESTINATIONS.find(({ routes, exact }) => routes.some((route) => pathname === route || (!exact && pathname.startsWith(`${route}/`))))?.key ?? null;
 }
 
-const TYPE_GLYPH: Record<string, IconName> = {
-  document: "document",
-  presentation: "slides",
-  sheets: "sheet",
-  quiz: "quiz",
-  flashcard_deck: "flashcards",
-  whiteboard: "whiteboard",
-  code: "code",
-  planner_task: "task",
-  timetable: "timetable",
-  agent: "agent",
-  pdf: "pdf",
-};
-
 function pulseFrom(element: Element, strength = 0.7) {
   if (!life.on) return;
   const r = element.getBoundingClientRect();
@@ -266,6 +254,8 @@ export function Rail() {
   }, []);
 
   const notifications = useShellNotifications();
+  // Needs you sits behind the bell, above the notifications (01-map.md).
+  const needsYou = useNeedsYou(5);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [reading, setReading] = useState<SpectraSchoolMessage | null>(null);
   const openNotification = useCallback(
@@ -474,16 +464,29 @@ export function Rail() {
 
         <div className={cn("shrink-0 border-t border-[var(--border-subtle)] py-2", collapsed ? "flex flex-col items-center gap-1 px-2" : "flex items-center gap-1 px-2")}>
           <div className={collapsed ? undefined : "min-w-0 flex-1"}>
-            <AccountMenu
-              identity={identity}
-              collapsed={collapsed}
-              unreadCount={notifications.unreadCount}
-              onOpenNotifications={() => {
+            <AccountMenu identity={identity} collapsed={collapsed} />
+          </div>
+          <Tooltip label="Notifications" side={collapsed ? "right" : "top"}>
+            <button
+              type="button"
+              aria-label={[
+                "Notifications",
+                needsYou?.count ? needsYouCountWords(needsYou) : null,
+                notifications.unreadCount ? `${notifications.unreadCount} unread` : null,
+              ].filter(Boolean).join(", ")}
+              aria-expanded={notificationsOpen}
+              className="feedback-trigger relative"
+              onClick={() => {
                 setNotificationsOpen(true);
                 void notifications.refresh();
               }}
-            />
-          </div>
+            >
+              <Icon name="bell" size={16} aria-hidden="true" />
+              {notifications.unreadCount || needsYou?.count ? (
+                <span aria-hidden className="absolute right-1 top-1 size-2 rounded-full bg-[var(--brand-primary)] ring-2 ring-[var(--bg-desk)]" />
+              ) : null}
+            </button>
+          </Tooltip>
           <Tooltip label="Settings" side={collapsed ? "right" : "top"}>
             <Link href="/settings" aria-label="Settings" className="feedback-trigger" aria-current={pathname?.startsWith("/settings") ? "page" : undefined}>
               <Icon name="settings" size={16} aria-hidden="true" />
@@ -502,6 +505,7 @@ export function Rail() {
       )}
       {notificationsOpen ? (
         <NotificationsPanel
+          needsYou={needsYou}
           items={notifications.items}
           loading={notifications.loading}
           unreadCount={notifications.unreadCount}
@@ -684,7 +688,7 @@ function PinnedWorks() {
                   title={`${node.name} · ${formatRelativeTime(node.activityAt)}`}
                   className="flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-left text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
                 >
-                  <Icon name={TYPE_GLYPH[node.typeKey ?? ""] ?? "document"} size={16} className="shrink-0" />
+                  <Icon name={presentNode(node.typeKey, node.source?.title ?? node.name, node.source?.nativeFormat).glyph} size={16} className="shrink-0" />
                   <span className="min-w-0 flex-1 truncate">{node.name}</span>
                 </button>
               </li>
@@ -697,6 +701,7 @@ function PinnedWorks() {
 }
 
 function NotificationsPanel({
+  needsYou,
   items,
   loading,
   unreadCount,
@@ -704,6 +709,7 @@ function NotificationsPanel({
   onChoose,
   onClose,
 }: {
+  needsYou: NeedsYouList | undefined;
   items: ShellNotification[];
   loading: boolean;
   unreadCount: number;
@@ -751,6 +757,16 @@ function NotificationsPanel({
         <IconButton icon="close" label="Close" size="compact" shortcut="Esc" onClick={onClose} />
       </header>
       <div className="spectra-thin-scrollbar max-h-[420px] overflow-y-auto p-1.5">
+        {needsYou?.count ? (
+          <section aria-label="Needs you" className="mb-1 border-b border-[var(--border-subtle)] pb-1" data-needs-you-bell>
+            <p className="px-2.5 pb-0.5 pt-1 text-micro font-semibold text-[var(--text-tertiary)]">Needs you</p>
+            <ul>
+              {needsYou.entries.map((entry) => (
+                <NeedsYouRow key={entry.id} entry={entry} onChoose={onClose} />
+              ))}
+            </ul>
+          </section>
+        ) : null}
         {items.slice(0, 30).map((item) => {
           const face = (
             <>
@@ -779,7 +795,7 @@ function NotificationsPanel({
             </Link>
           );
         })}
-        {!items.length && !loading ? <p className="px-4 py-8 text-center text-micro text-[var(--text-tertiary)]">You are all caught up.</p> : null}
+        {!items.length && !loading && !needsYou?.count ? <p className="px-4 py-8 text-center text-micro text-[var(--text-tertiary)]">You are all caught up.</p> : null}
       </div>
     </section>
   );

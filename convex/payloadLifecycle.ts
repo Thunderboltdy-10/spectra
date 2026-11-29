@@ -1,4 +1,4 @@
-import { deleteUnboundDurableStorage } from "./durableStorageBindings";
+import { forgetPayloadBytes, storedPayloadFacts } from "./blobStore";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { recordMeterEvent } from "./metering";
@@ -42,13 +42,13 @@ export async function releasePayloadIfUnreferenced(
   ]);
   if ([replica, pendingReplica, projectionReplica, pendingWork, writeRefs, fsRefs, localConflicts, spectraConflicts].some((rows) => rows.length > 0)) return 0;
 
-  const metadata = await ctx.db.system.get("_storage", payload.storageId);
-  const storageMatchesPayload = metadata !== null && metadata.size === payload.bytes && normalizeSha256(metadata.sha256) !== null && normalizeSha256(metadata.sha256) === normalizeSha256(payload.hash) && (!metadata.contentType || normalizeMediaType(metadata.contentType) === normalizeMediaType(payload.mediaType));
+  const stored = await storedPayloadFacts(ctx, payload);
+  const storageMatchesPayload = stored !== null && stored.size === payload.bytes && stored.sha256 !== null && stored.sha256 === normalizeSha256(payload.hash) && (!stored.contentType || normalizeMediaType(stored.contentType) === normalizeMediaType(payload.mediaType));
   if (!storageMatchesPayload) return 0;
 
   const now = Date.now();
   await ctx.db.patch(payload._id, { refCount: 0, state: "released", releasedAt: now });
-  await deleteUnboundDurableStorage(ctx, payload.storageId);
+  await forgetPayloadBytes(ctx, payload);
   if (options.schoolId && payload.bytes > 0) {
     await recordMeterEvent(ctx, {
       schoolId: options.schoolId,

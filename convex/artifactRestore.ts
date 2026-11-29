@@ -8,6 +8,7 @@ import { getActorForAccountId, getAuthenticatedActor } from "./identityShared";
 import { requireActorArtifactCapability } from "./authorityShared";
 import { loadVersionAfter, snapshotHash } from "./artifactSnapshots";
 import { nativeReferencesForPinnedVersion } from "./retainedContentAccess";
+import { payloadReadUrl } from "./blobStore";
 import { appendRoomUpdate, appendRoomUpdateArgs, parseGatewayProjection } from "./collaborationGatewayStore";
 import { commitChangeGroup, commitHumanCheckpoint } from "./changeGroups";
 import { nativeAiCandidateValidator, nativeAiSourceValidator } from "./nativeAiCommitContract";
@@ -77,7 +78,7 @@ async function retainedNativeSource(ctx: ReadCtx, version: Doc<"spectraArtifactV
   for (const ref of refs) {
     const id = ctx.db.normalizeId("payloadObjects", ref);
     const payload = id ? await ctx.db.get(id) : null;
-    const url = payload?.state === "active" && payload.hash === hash ? await ctx.storage.getUrl(payload.storageId) : null;
+    const url = payload?.state === "active" && payload.hash === hash ? await payloadReadUrl(ctx, payload) : null;
     if (payload && url)
       return { sourceVersionId: version._id, sourcePayloadHash: hash, payloadRef: String(payload._id),
         bytes: payload.bytes, mediaType: payload.mediaType, url };

@@ -68,6 +68,7 @@ import { useThreadActions } from "../chat/use-thread-actions";
 import { useThreadColumn } from "../chat/use-thread-column";
 import { HOME_PATH, threadHref } from "../chat/home-routes";
 import { workspaceHref } from "./shell-location";
+import { settingsHref } from "../app-map";
 
 const ArtifactStudio = dynamic(
   () =>
@@ -428,11 +429,7 @@ export function ChatShell() {
           } else if (destination === "calendar") {
             router.push("/calendar");
           } else if (destination === "settings") {
-            router.push(
-              targetId
-                ? `/settings?section=${encodeURIComponent(targetId)}`
-                : "/settings",
-            );
+            router.push(settingsHref(targetId));
           } else {
             router.push(workspaceHref(targetId));
           }

@@ -277,12 +277,21 @@ async function readUnscheduledTasks(
   const keyset = decodeKeysetCursor(cursor);
   const page = await readItemKeysetPage(ctx, accountId, "task", limit + 1, keyset, metrics);
   const candidates = page.slice(0, limit);
-  const rows = candidates
-    .filter(
-      (row) =>
-        row.startAt === undefined && !row.sourceProvider && !row.planArtifactId,
-    )
-    .slice(0, limit);
+  const rows: typeof candidates = [];
+  for (const row of candidates) {
+    if (row.startAt !== undefined || row.planArtifactId) continue;
+    if (!row.sourceProvider) {
+      rows.push(row);
+      continue;
+    }
+    // A school task is an item with or without a plan: it waits here until a block is made for it.
+    if (!row.sourceRecordId || row.status !== "active") continue;
+    metrics.compactQueries += 1;
+    const block = await ctx.db.query("calendarItemReadModels")
+      .withIndex("by_account_task_status", q => q.eq("ownerAccountId", accountId).eq("taskItemId", row.itemId).eq("status", "active"))
+      .first();
+    if (!block) rows.push(row);
+  }
   const cursorRow = page.length > limit ? candidates.at(-1) : undefined;
   return {
     rows,
@@ -763,7 +772,11 @@ export const overview = query({
       scheduledWorkBlocks: visibleItems.filter(
         (item) => item.kind === "scheduled_work_block",
       ),
-      unscheduledTasks: [...unscheduledTasks, ...plannerPage.plans],
+      // A school task with a plan comes once, with its plan.
+      unscheduledTasks: [
+        ...unscheduledTasks.filter((task) => !plannerPage.plans.some((plan) => plan.id === task.id)),
+        ...plannerPage.plans,
+      ],
       partialTimeItems: partialPage.rows.flatMap((row) => {
         const wire = calendarReadModelWire(row);
         return wire ? [wire] : [];

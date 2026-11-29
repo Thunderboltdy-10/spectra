@@ -619,6 +619,8 @@ export function useSpectraRun({
     let timer: number | undefined;
     let polling = false;
     let pollAgain = false;
+    /** Polls in a row that failed: each one waits twice as long, up to five minutes. */
+    let failures = 0;
     let tabSnapshot: SpectraRunTab[] = [];
     let tabsFetchedAt = 0;
     let forceTabRefresh = false;
@@ -935,11 +937,15 @@ export function useSpectraRun({
           // Retain the sequence and settled execution through refreshes. The
           // next attempt resumes after this cursor; this one is no longer polled.
         }
+        failures = 0;
       } catch {
         // A transient observer failure must not interrupt the authoritative run.
+        // It must not hammer the server either: a run the server can't read
+        // (gone, or failing) once drew a poll every four seconds.
+        failures += 1;
       } finally {
         polling = false;
-        if (!disposed && pollAgain) {
+        if (!disposed && pollAgain && failures === 0) {
           pollAgain = false;
           timer = window.setTimeout(() => void poll(), 0);
         } else if (!disposed)
@@ -948,13 +954,16 @@ export function useSpectraRun({
           // run it shows and almost none otherwise: coming back looks at once.
           timer = window.setTimeout(
             poll,
-            document.visibilityState === "visible"
-              ? observedActive
-                ? 4_000
-                : 180_000
-              : observedActive
-                ? 60_000
-                : 15 * 60_000,
+            Math.max(
+              document.visibilityState === "visible"
+                ? observedActive
+                  ? 4_000
+                  : 180_000
+                : observedActive
+                  ? 60_000
+                  : 15 * 60_000,
+              failures ? Math.min(4_000 * 2 ** failures, 5 * 60_000) : 0,
+            ),
           );
       }
     };

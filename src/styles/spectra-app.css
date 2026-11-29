@@ -2691,6 +2691,45 @@ html[data-spectra-motion="none"] *::after {
   }
 }
 
+/* §Moving around (01-map.md, "Moving around without getting lost"; MOTION.md,
+   "Pages and sub-pages"). A sub-page slides in from the right going deeper or
+   to a later tab, and from the left going back; the header and tabs stay
+   still. The row a person opened lights up briefly when they come back to it.
+   Under reduced motion nothing travels, and the returned row keeps a still
+   tint until it clears. */
+.spectra-sub-page[data-slide="deeper"] {
+  animation: spectra-sub-page-deeper var(--motion-base) var(--ease-standard);
+}
+.spectra-sub-page[data-slide="back"] {
+  animation: spectra-sub-page-back var(--motion-base) var(--ease-standard);
+}
+@keyframes spectra-sub-page-deeper {
+  from { opacity: 0; transform: translateX(24px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes spectra-sub-page-back {
+  from { opacity: 0; transform: translateX(-24px); }
+  to { opacity: 1; transform: none; }
+}
+[data-spectra-object][data-returned] {
+  animation: spectra-row-returned 1.4s var(--ease-standard) forwards;
+}
+@keyframes spectra-row-returned {
+  0%, 35% { background-color: color-mix(in srgb, var(--brand-primary) 14%, transparent); }
+  100% { background-color: transparent; }
+}
+html[data-spectra-motion="reduced"] [data-spectra-object][data-returned],
+html[data-spectra-motion="none"] [data-spectra-object][data-returned] {
+  animation: none;
+  background-color: color-mix(in srgb, var(--brand-primary) 10%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-spectra-object][data-returned] {
+    animation: none;
+    background-color: color-mix(in srgb, var(--brand-primary) 10%, transparent);
+  }
+}
+
 /* §Floating surfaces — menus, popovers and select lists (the `spectra-float`
    class on the ui/ primitives). They grow from their trigger: a short fade
    with a 2% scale and a 4px settle toward the side they open on, and leave
@@ -2757,6 +2796,14 @@ html[data-spectra-motion="none"] *::after {
 }
 .spectra-sheet[data-state="closed"] {
   animation: spectra-sheet-out var(--motion-base) var(--ease-standard) forwards;
+}
+/* A closing surface is already gone for the pointer: when its removal waits
+   behind a page that is still drawing, the faded veil must not catch clicks.
+   Important because the dialog layer sets pointer-events inline. */
+.spectra-veil[data-state="closed"],
+.spectra-float[data-state="closed"],
+.spectra-sheet[data-state="closed"] {
+  pointer-events: none !important;
 }
 
 .dark {
@@ -10240,8 +10287,8 @@ body {
 /* The command field is already the active surface when the bar opens. Keep
    the browser's global focus ring from drawing a second, blue contour inside
    the established modal frame. */
-[role="dialog"][aria-label="Spectra command bar"] input:focus,
-[role="dialog"][aria-label="Spectra command bar"] input:focus-visible {
+.find-box .find-input:focus,
+.find-box .find-input:focus-visible {
   border: 0 !important;
   outline: none !important;
   box-shadow: none !important;

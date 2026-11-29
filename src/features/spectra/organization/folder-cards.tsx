@@ -7,6 +7,7 @@ import { Icon } from "@/components/icons";
 import { PickMark, pickable, presentNode, type WorkPicking } from "./library-note";
 import { relativeTime } from "./node-identity";
 import { isPlaceNode, useTreeChildren, type TreeNode, nodeObjectAttrs } from "./tree-client";
+import { useShelfSelect } from "./shelf-selection";
 
 /*
  * Folders on a shelf (LIBRARY.md, "The shelf"): each one a kraft folder, wider
@@ -81,6 +82,7 @@ function FolderCard({
   const card = useRef<HTMLButtonElement>(null);
   const peekRef = useRef<HTMLDivElement>(null);
   const pick = picking && pickable(node) ? picking : null;
+  const shelfPick = useShelfSelect(node);
   const count = node.childCount ?? 0;
   // A reference shows, and files into, the folder it stands for.
   const folderId = node.kind === "link" ? (node.target?.available ? node.target.nodeId : null) : node.nodeId;
@@ -166,11 +168,12 @@ function FolderCard({
         data-shelf-place={folderId ?? undefined}
         data-shelf-name={node.name}
         data-life-launch
-        data-picked={pick?.has(node) || undefined}
+        {...shelfPick.attrs}
+        data-picked={pick?.has(node) || shelfPick.selected || undefined}
         data-peek
-        aria-pressed={pick ? pick.has(node) : undefined}
+        aria-pressed={pick ? pick.has(node) : shelfPick.selected || undefined}
         aria-label={`${node.name}, folder${held ? ` of ${held}` : ""}`}
-        onClick={() => (pick ? pick.toggle(node) : onOpen(node))}
+        onClick={(event) => shelfPick.click(event) || (pick ? pick.toggle(node) : onOpen(node))}
         onContextMenu={(event) => onMenu(event, node)}
         className="folder-card"
         style={folderTint(node)}

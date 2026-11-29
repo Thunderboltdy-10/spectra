@@ -30,7 +30,7 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: unknown, args: unknown) => {
     if (args === "skip") return undefined;
     const name = String((ref as { _name?: string })?._name ?? ref);
-    if (/deviceWorks|deviceMoves|bridge:hub/.test(name)) return undefined;
+    if (/deviceWorks|deviceMoves|bridge:hub|needsYou/.test(name)) return undefined;
     if (/bridge:syncedNodes/.test(name)) return [{ grantId: "grant_a", relativePath: "Labs/Results.xlsx", nodeId: "results" }];
     if (/identity:session/.test(name)) return { catalog: { accountId: "account", schoolId: "school", membershipId: "membership" }, hasDevice: true };
     return /syncPolicy/.test(name) ? { contentDirection: "manual" } : h.cloud;
@@ -51,6 +51,7 @@ vi.mock("../../../../../convex/_generated/api", () => {
       bridgeStructure: { approve: ref("bridgeStructure:approve"), decline: ref("bridgeStructure:decline") },
       catalogGraph: { identity: ref("catalogGraph:identity") },
       identity: { session: ref("identity:session") },
+      needsYou: { list: ref("needsYou:list") },
       syncPolicy: { effective: ref("syncPolicy:effective"), overrideAccount: ref("syncPolicy:overrideAccount"), setFolderNewFiles: ref("syncPolicy:setFolderNewFiles") },
       deviceMoves: { current: ref("deviceMoves:current"), start: ref("deviceMoves:start"), report: ref("deviceMoves:report") },
       deviceWorks: { settings: ref("deviceWorks:settings"), counts: ref("deviceWorks:counts"), onThisComputer: ref("deviceWorks:onThisComputer"), movable: ref("deviceWorks:movable"), backupsToRestore: ref("deviceWorks:backupsToRestore"), choose: ref("deviceWorks:choose"), backupUploadUrl: ref("deviceWorks:backupUploadUrl"), recordBackup: ref("deviceWorks:recordBackup"), adoptRestored: ref("deviceWorks:adoptRestored"), deleteBackups: ref("deviceWorks:deleteBackups") },

@@ -48,7 +48,7 @@ describe("Settings application accessibility contract", () => {
     ).toBeTruthy();
     expect(
       screen.getByRole("heading", {
-        name: "Conversations and the island",
+        name: "Conversations",
         level: 2,
       }),
     ).toBeTruthy();
@@ -116,7 +116,7 @@ describe("Settings application accessibility contract", () => {
     );
     render(
       <ThemeProvider>
-        <SettingsApplication initialSection="workbar" />
+        <SettingsApplication initialSection="appearance" />
       </ThemeProvider>,
     );
     expect(await screen.findByDisplayValue("Strong")).toBeTruthy();

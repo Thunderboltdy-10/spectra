@@ -1,12 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useState, type MouseEvent } from "react";
-import { useMutation } from "convex/react";
-import { api } from "../../../../convex/_generated/api";
-import { toast } from "@/components/ui/toast";
+import type { MouseEvent } from "react";
 import { startOfDay, type SchoolTask } from "../school/school-model";
-import { PickMark, type WorkPicking } from "./library-note";
+import { PickMark } from "./library-note";
 
 /*
  * A ManageBac task as a shelf lists it (LIBRARY.md, "A class"): a class's
@@ -16,10 +13,10 @@ import { PickMark, type WorkPicking } from "./library-note";
 
 const DAY = 86_400_000;
 
-/** Where pressing a task goes: its planner work, or the task in School. A link may open it in place. */
+/** Where pressing a task goes: its card, from a link that still works in a new tab. */
 export type TaskOpen = { onClick: () => void } | { href: string; onClick?: (event: MouseEvent) => void };
 
-/** A task opens as its planner work when there is one, and in School otherwise. */
+/** A task: its card opens beside the page; its address is School's. */
 export function TaskLink({
   open,
   className,
@@ -60,40 +57,6 @@ export function TaskLink({
       {content}
     </button>
   );
-}
-
-/**
- * Picking ManageBac tasks (Select): a task is picked as the planner work
- * Spectra keeps for it, made on the spot when it has none yet.
- */
-export function useTaskPicking(picking: WorkPicking | undefined) {
-  const ensure = useMutation(api.school.ensureTaskWork);
-  const [works, setWorks] = useState<Record<string, string>>({});
-  const toggle = useCallback(
-    async (task: SchoolTask) => {
-      if (!picking) return;
-      let workId: string | null | undefined = works[task.recordId];
-      if (!workId) {
-        workId = await ensure({ recordId: task.recordId }).catch(() => null);
-        if (!workId) {
-          toast.error(`${task.title} can't be picked right now.`);
-          return;
-        }
-        const id = workId;
-        setWorks((current) => ({ ...current, [task.recordId]: id }));
-      }
-      picking.toggleWork(workId, { title: task.title, type: "planner_task" });
-    },
-    [ensure, picking, works],
-  );
-  if (!picking) return null;
-  return {
-    picked: (task: SchoolTask) => {
-      const workId = works[task.recordId];
-      return Boolean(workId && picking.hasWork(workId));
-    },
-    open: (task: SchoolTask): TaskOpen => ({ onClick: () => void toggle(task) }),
-  };
 }
 
 /**

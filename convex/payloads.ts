@@ -7,6 +7,7 @@ import { assertPayloadWriteAllowed } from "./syncPolicy";
 import { canReadPinnedContent, nativeReferencesForPinnedVersion } from "./retainedContentAccess";
 import { storageHasOtherBinding } from "./durableStorageBindings";
 import { normalizeSha256 } from "../shared/intake-integrity";
+import { forgetPayloadBytes, payloadReadUrl, payloadReceipt, payloadUploadAddress, storedPayloadFacts } from "./blobStore";
 
 function assertHash(hash: string) {
   if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error("PAYLOAD_HASH_INVALID");
@@ -81,8 +82,14 @@ async function assertWorkPayloadWriteAllowed(
     await assertPayloadWriteAllowed(ctx, accountId, workId, mountId);
 }
 
+/**
+ * Bytes sent to the address `issueUpload` gave come back as either a Convex
+ * storage id or, from the blob Worker, a receipt. A receipt names the R2 key,
+ * size and hash the Worker itself measured; nothing the caller says is taken
+ * on trust.
+ */
 export const put = mutation({
-  args: { workId: v.id("spectraArtifacts"), hash: v.string(), storageId: v.id("_storage"), bytes: v.number(), mediaType: v.string() },
+  args: { workId: v.id("spectraArtifacts"), hash: v.string(), storageId: v.optional(v.id("_storage")), receipt: v.optional(v.string()), bytes: v.number(), mediaType: v.string() },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
@@ -90,11 +97,14 @@ export const put = mutation({
     await assertWorkPayloadWriteAllowed(ctx, actor.accountId, args.workId);
     assertHash(args.hash);
     if (!Number.isSafeInteger(args.bytes) || args.bytes < 0) throw new Error("PAYLOAD_BYTES_INVALID");
-    const metadata = await ctx.db.system.get(args.storageId);
+    if (args.receipt) return putFromReceipt(ctx, actor.accountId, args.receipt, args);
+    if (!args.storageId) throw new Error("PAYLOAD_STORAGE_REQUIRED");
+    const storageId = args.storageId;
+    const metadata = await ctx.db.system.get(storageId);
     if (!metadata || metadata.size !== args.bytes) throw new Error("PAYLOAD_SIZE_MISMATCH");
     if (normalizeSha256(metadata.sha256) !== args.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
     const existing = await ctx.db.query("payloadObjects").withIndex("by_account_hash", (q) => q.eq("accountId", actor.accountId).eq("hash", args.hash)).unique();
-    if (await storageHasOtherBinding(ctx, args.storageId,
+    if (await storageHasOtherBinding(ctx, storageId,
       { table: "payloadObjects", id: existing ? String(existing._id) : "" }))
       throw new Error("PAYLOAD_STORAGE_OWNERSHIP");
     if (existing) {
@@ -105,17 +115,18 @@ export const put = mutation({
       if (existing.state === "active") {
         // Legacy rows may predate storage digest verification. Never return a
         // corrupt hash slot as a successful retry of newly verified bytes.
-        const stored = existing.storageId === args.storageId
-          ? metadata
-          : await ctx.db.system.get(existing.storageId);
+        const stored = existing.storageId === storageId
+          ? { size: metadata.size, sha256: normalizeSha256(metadata.sha256) }
+          : await storedPayloadFacts(ctx, existing);
         if (!stored || stored.size !== existing.bytes || existing.bytes !== args.bytes)
           throw new Error("PAYLOAD_SIZE_MISMATCH");
-        if (normalizeSha256(stored.sha256) !== args.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
+        if (stored.sha256 !== args.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
         // A caller-supplied redundant storage ID is not proof of upload ownership.
         return { payloadRef: String(existing._id), deduplicated: true };
       }
       await ctx.db.patch(existing._id, {
-        storageId: args.storageId,
+        storageId,
+        blobKey: undefined,
         bytes: args.bytes,
         mediaType: args.mediaType.slice(0, 120),
         refCount: 0,
@@ -125,10 +136,43 @@ export const put = mutation({
       });
       return { payloadRef: String(existing._id), deduplicated: false };
     }
-    const id = await ctx.db.insert("payloadObjects", { accountId: actor.accountId, hash: args.hash, storageId: args.storageId, bytes: args.bytes, mediaType: args.mediaType.slice(0, 120), refCount: 0, state: "active", createdAt: Date.now(), verifiedAt: Date.now() });
+    const id = await ctx.db.insert("payloadObjects", { accountId: actor.accountId, hash: args.hash, storageId, bytes: args.bytes, mediaType: args.mediaType.slice(0, 120), refCount: 0, state: "active", createdAt: Date.now(), verifiedAt: Date.now() });
     return { payloadRef: String(id), deduplicated: false };
   },
 });
+
+async function putFromReceipt(
+  ctx: Parameters<typeof forgetPayloadBytes>[0],
+  accountId: Id<"accounts">,
+  token: string,
+  args: { hash: string; bytes: number; mediaType: string },
+) {
+  const receipt = await payloadReceipt(token, accountId);
+  const extra = async () => { await forgetPayloadBytes(ctx, { blobKey: receipt.key }); };
+  if (receipt.bytes !== args.bytes) { await extra(); throw new Error("PAYLOAD_SIZE_MISMATCH"); }
+  if (receipt.sha256 !== args.hash) { await extra(); throw new Error("PAYLOAD_HASH_MISMATCH"); }
+  // A key belongs to one row; a retry with the same receipt is that row's.
+  const bound = await ctx.db.query("payloadObjects").withIndex("by_blob_key", (q) => q.eq("blobKey", receipt.key)).first();
+  if (bound) {
+    if (bound.accountId !== accountId || bound.hash !== args.hash) throw new Error("PAYLOAD_STORAGE_OWNERSHIP");
+    return { payloadRef: String(bound._id), deduplicated: true };
+  }
+  const existing = await ctx.db.query("payloadObjects").withIndex("by_account_hash", (q) => q.eq("accountId", accountId).eq("hash", args.hash)).unique();
+  if (existing?.state === "quarantined") { await extra(); throw new Error("PAYLOAD_HASH_QUARANTINED"); }
+  if (existing?.state === "active") {
+    // The same bytes are already kept: the new copy is not needed.
+    await extra();
+    return { payloadRef: String(existing._id), deduplicated: true };
+  }
+  const now = Date.now();
+  const fields = { storageId: undefined, blobKey: receipt.key, bytes: args.bytes, mediaType: args.mediaType.slice(0, 120), refCount: 0, state: "active" as const, verifiedAt: now };
+  if (existing) {
+    await ctx.db.patch(existing._id, { ...fields, releasedAt: undefined });
+    return { payloadRef: String(existing._id), deduplicated: false };
+  }
+  const id = await ctx.db.insert("payloadObjects", { accountId, hash: args.hash, ...fields, createdAt: now });
+  return { payloadRef: String(id), deduplicated: false };
+}
 
 export const head = query({
   args: { hash: v.string() },
@@ -147,7 +191,7 @@ export const get = query({
       ? await payloadForWork(ctx, actor, workId, hash)
       : await ctx.db.query("payloadObjects").withIndex("by_account_hash", (q) => q.eq("accountId", actor.accountId).eq("hash", hash)).unique();
     if (!found || found.state !== "active") return null;
-    return { url: await ctx.storage.getUrl(found.storageId), bytes: found.bytes, mediaType: found.mediaType, hash: found.hash };
+    return { url: await payloadReadUrl(ctx, found), bytes: found.bytes, mediaType: found.mediaType, hash: found.hash };
   },
 });
 
@@ -158,6 +202,6 @@ export const issueUpload = mutation({
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     await requireArtifactCapabilityByAuthority(ctx, actor, workId, "modify");
     await assertWorkPayloadWriteAllowed(ctx, actor.accountId, workId);
-    return ctx.storage.generateUploadUrl();
+    return payloadUploadAddress(ctx, actor.accountId);
   },
 });

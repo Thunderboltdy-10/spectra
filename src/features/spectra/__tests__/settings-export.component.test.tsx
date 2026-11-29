@@ -19,6 +19,9 @@ vi.mock("@clerk/nextjs", () => ({
 vi.mock("convex/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("convex/react")>()),
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: false }),
+  // Signed out, Storage's queries are skipped: nothing to read.
+  useQuery: () => undefined,
+  useMutation: () => async () => null,
 }));
 vi.mock("../data/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../data/api")>()),
@@ -41,7 +44,7 @@ describe("Personal context export", () => {
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     render(
       <ThemeProvider>
-        <SettingsApplication initialSection="privacy" />
+        <SettingsApplication initialSection="storage" />
       </ThemeProvider>,
     );
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

@@ -24,10 +24,10 @@ import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /*
- * The rail's one account row (SHELL.md, "The rail"): the avatar and name,
- * opening a menu with the profile, notifications, settings, a quick theme
- * switch, help and sign out. The profile page holds all of these too, with
- * the passport and Spectra's notes.
+ * The rail's account row (01-map.md, "The shell"; SHELL.md, "The rail"): the
+ * avatar and name, opening Profile, Settings, Theme, Help and Sign out, and
+ * nothing else. Notifications open from the bell beside it; account details
+ * live in Profile › Account.
  */
 
 type Theme = "system" | "light" | "dark";
@@ -48,23 +48,19 @@ function MenuGlyph({ name }: { name?: IconName }) {
 export function AccountMenu({
   identity,
   collapsed,
-  unreadCount,
-  onOpenNotifications,
 }: {
   /** Undefined while it is still being read. */
   identity: AdministrationIdentity | null | undefined;
   collapsed: boolean;
-  unreadCount: number;
-  onOpenNotifications: () => void;
 }) {
   const router = useSpectraRouter();
-  const { openUserProfile, signOut } = useClerk();
+  const { signOut } = useClerk();
   const { setTheme } = useTheme();
   const { preferences, update } = useSpectraPreferences();
   const loading = identity === undefined;
+  const shortcut = typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K";
   const name = identity?.account.name ?? "Your account";
   const role = identity?.membership?.role.replace("_", " ") ?? "Signed in";
-  const shortcut = typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K";
 
   const applyTheme = (value: string) => {
     const theme = value as Theme;
@@ -79,7 +75,7 @@ export function AccountMenu({
           <button
             type="button"
             data-account-row
-            aria-label={`Account menu${unreadCount ? `, ${unreadCount} unread notifications` : ""}`}
+            aria-label="Account menu"
             className={cn(
               "flex h-10 w-full items-center gap-2.5 rounded-control px-1.5 text-left outline-none transition-colors",
               "hover:bg-[var(--bg-desk-hover)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] data-[state=open]:bg-[var(--bg-desk-hover)]",
@@ -96,7 +92,6 @@ export function AccountMenu({
                   initials(name)
                 )}
               </span>
-              {unreadCount ? <span aria-hidden className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-[var(--brand-primary)] ring-2 ring-[var(--bg-primary)]" /> : null}
             </span>
             {collapsed ? null : (
               <span data-sidebar-expanded="" className="min-w-0 flex-1">
@@ -124,18 +119,12 @@ export function AccountMenu({
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => router.push("/profile")}>
           <MenuGlyph name="person" />
-          Profile and memory
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onOpenNotifications}>
-          <MenuGlyph name="bell" />
-          <span className="flex-1">Notifications</span>
-          {unreadCount ? <span className="rounded-chip bg-[var(--brand-primary)] px-1.5 text-micro font-semibold leading-4 text-[var(--text-inverse)]">{unreadCount}</span> : null}
+          Profile
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => router.push("/settings")}>
           <MenuGlyph name="settings" />
           Settings
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
         <DropdownMenuDisclosure
           label={
             <span className="flex items-center gap-2.5">
@@ -153,41 +142,26 @@ export function AccountMenu({
             ))}
           </DropdownMenuRadioGroup>
         </DropdownMenuDisclosure>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => spectraBus.emit("shell.openCommandBar", {})}>
-          <MenuGlyph name="search" />
-          <span className="flex-1">Search and commands</span>
-          <kbd className="font-sans text-micro text-[var(--text-tertiary)]">{shortcut}</kbd>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => window.dispatchEvent(new Event(OPEN_SHORTCUTS_EVENT))}>
-          <MenuGlyph name="keyboard" />
-          Keyboard shortcuts
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => spectraBus.emit("tour.start", {})}>
-          <MenuGlyph name="help" />
-          Take the tour
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => router.push("/profile?tab=analytics")}>
-          <MenuGlyph name="analytics" />
-          Analytics
-        </DropdownMenuItem>
-        {identity?.membership?.role === "school_admin" ? (
-          <DropdownMenuItem onSelect={() => router.push("/admin")}>
-            <MenuGlyph name="school" />
-            School admin
+        <DropdownMenuDisclosure
+          label={
+            <span className="flex items-center gap-2.5">
+              <MenuGlyph name="help" />
+              Help
+            </span>
+          }
+        >
+          <DropdownMenuItem className="pl-[34px]" onSelect={() => spectraBus.emit("shell.openCommandBar", {})}>
+            <span className="flex-1">Find anything</span>
+            <kbd className="font-sans text-micro text-[var(--text-tertiary)]">{shortcut}</kbd>
           </DropdownMenuItem>
-        ) : null}
-        {identity?.account.platformOperator ? (
-          <DropdownMenuItem onSelect={() => router.push("/superadmin")}>
-            <MenuGlyph name="locked" />
-            Superadmin
+          <DropdownMenuItem className="pl-[34px]" onSelect={() => window.dispatchEvent(new Event(OPEN_SHORTCUTS_EVENT))}>
+            Keyboard shortcuts
           </DropdownMenuItem>
-        ) : null}
+          <DropdownMenuItem className="pl-[34px]" onSelect={() => spectraBus.emit("tour.start", {})}>
+            Take the tour
+          </DropdownMenuItem>
+        </DropdownMenuDisclosure>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => openUserProfile()}>
-          <MenuGlyph name="people" />
-          Manage account
-        </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void signOut({ redirectUrl: "/" })}>
           <MenuGlyph name="signOut" />
           Sign out

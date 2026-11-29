@@ -10,10 +10,14 @@ import { useEffect } from "react";
  * puts both back once its content has drawn, so the reader is where they left
  * off. A pane that keeps its own position (a thread following its answer, the
  * calendar's week) opts out with data-scroll-memory="off".
+ *
+ * The row the reader opened from a place (a folder, an artifact, a task) is
+ * kept too, and lights up briefly when they come back (01-map.md, "Moving
+ * around without getting lost").
  */
 
 /** `marks` says which row was at the top, so a page that comes back wider or narrower shows the same rows. */
-type Place = { panes: Record<string, number>; marks?: Record<string, { row: string; offset: number }>; focus?: string; at: number };
+type Place = { panes: Record<string, number>; marks?: Record<string, { row: string; offset: number }>; focus?: string; opened?: string; at: number };
 
 const STORE = "spectra:scroll-memory:v1";
 const MAX_PLACES = 80;
@@ -21,6 +25,16 @@ const MAX_PLACES = 80;
 const RESTORE_FOR_MS = 2_500;
 const LOCATION_EVENT = "spectra:location";
 const SHOWN_EVENT = "spectra:page-shown";
+/** How long the opened row stays lit on the way back. */
+const RETURNED_MS = 1_600;
+
+/** Lights the row a reader opened, now that they are back at its place. */
+export function lightReturnedRow(row: HTMLElement) {
+  row.dataset.returned = "";
+  window.setTimeout(() => {
+    delete row.dataset.returned;
+  }, RETURNED_MS);
+}
 
 /** A page drawn again at the same address (a tab over it closed) goes back to where it was. */
 export function pageShownAgain() {
@@ -184,13 +198,29 @@ export function ScrollMemory() {
       persist();
     };
 
-    const restore = (key: string) => {
+    const rememberOpened = (event: MouseEvent) => {
+      const root = surface();
+      const target = event.target;
+      if (!root || !(target instanceof Element) || !root.contains(target)) return;
+      const row = target.closest<HTMLElement>("[data-spectra-object]");
+      const id = row && objectIdOf(row);
+      if (!id || optedOut(row)) return;
+      const key = keyFor(row, current);
+      const place = memory().get(key) ?? { panes: {}, at: Date.now() };
+      place.opened = id;
+      place.at = Date.now();
+      memory().set(key, place);
+      persist();
+    };
+
+    const restore = (key: string, returning = true) => {
       restoring?.stop();
       restoring = null;
       const page = memory().get(pageKey(key));
       const work = pageKey(key) === key ? undefined : memory().get(key);
       if (!page && !work) return;
-      const place: Place = { panes: { ...page?.panes, ...work?.panes }, marks: { ...page?.marks, ...work?.marks }, focus: (work ?? page)?.focus, at: 0 };
+      const place: Place = { panes: { ...page?.panes, ...work?.panes }, marks: { ...page?.marks, ...work?.marks }, focus: (work ?? page)?.focus, opened: (work ?? page)?.opened, at: 0 };
+      let openedPending = returning ? place.opened : undefined;
       const started = performance.now();
       const pending = new Map(Object.entries(place.panes).filter(([, top]) => top > 0));
       let focusPending = place.focus;
@@ -234,7 +264,14 @@ export function ScrollMemory() {
             } else if (late || !free) focusPending = undefined;
           }
         }
-        if ((pending.size || focusPending) && !late) frame = window.requestAnimationFrame(step);
+        if (root && openedPending && !pending.size) {
+          const row = root.querySelector<HTMLElement>(objectSelector(openedPending));
+          if (row) {
+            lightReturnedRow(row);
+            openedPending = undefined;
+          } else if (late) openedPending = undefined;
+        }
+        if ((pending.size || focusPending || openedPending) && !late) frame = window.requestAnimationFrame(step);
         else stop();
       };
       restoring = { stop };
@@ -250,16 +287,18 @@ export function ScrollMemory() {
 
     const shown = () => restore(current);
     window.addEventListener(SHOWN_EVENT, shown);
+    document.addEventListener("click", rememberOpened, true);
     window.addEventListener("scroll", remember, { capture: true, passive: true });
     document.addEventListener("focusin", rememberFocus);
     window.addEventListener("popstate", moved);
     window.addEventListener(LOCATION_EVENT, moved);
-    // A reload lands back where it was too.
-    restore(current);
+    // A reload lands back where it was too, without lighting anything.
+    restore(current, false);
     return () => {
       restoring?.stop();
       window.removeEventListener("scroll", remember, true);
       document.removeEventListener("focusin", rememberFocus);
+      document.removeEventListener("click", rememberOpened, true);
       window.removeEventListener(SHOWN_EVENT, shown);
       window.removeEventListener("popstate", moved);
       window.removeEventListener(LOCATION_EVENT, moved);

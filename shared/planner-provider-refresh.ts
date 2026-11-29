@@ -121,6 +121,11 @@ function timestamp(value: unknown) {
  * advance; text the student rewrote stays theirs, and advances only while it
  * still equals the previous provider text.
  * Throws MANAGEBAC_PROJECTION_RELINKED for another source. */
+/** What a plan made for a school task is called. */
+export function taskPlanName(taskTitle: string) {
+  return `Your plan for ${taskTitle}`.slice(0, 240);
+}
+
 export function preparePlannerProviderValue(
   current: PlannerProviderValue, source: PlannerProviderSource, intent: PlannerProviderIntent,
 ): PlannerProviderValue {
@@ -150,5 +155,10 @@ export function preparePlannerProviderValue(
     },
   });
   if (!next) throw new Error("MANAGEBAC_PROJECTION_BASE_CONFLICT");
-  return { title: next.title, summary: next.summary, tags: next.tags, content: next.content };
+  // A plan still called after its task follows the task's new name.
+  const previousTitle = intent.mode === "keep_overlay" ? undefined : intent.previousText?.title;
+  const title = previousTitle !== undefined && current.title === taskPlanName(previousTitle)
+    ? taskPlanName(managebacText(normalized.title ?? normalized.name, 240, previousTitle))
+    : next.title;
+  return { title, summary: next.summary, tags: next.tags, content: next.content };
 }

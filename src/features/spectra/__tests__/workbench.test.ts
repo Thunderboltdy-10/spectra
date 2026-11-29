@@ -28,7 +28,7 @@ import {
   writeRouteSideSession,
   writeSharedWorkbenchSession,
 } from "../workbench/session/shared-workbench-session";
-import { canonicalSpectraPath, libraryWorkPath, workspacePath } from "../workbench/routes";
+import { libraryWorkPath, workspacePath } from "../workbench/routes";
 import { filterInspectorHistory, revealCommentTarget } from "../workbench/inspector/inspector-model";
 import { listWorkDefinitions } from "../work/registry";
 
@@ -108,11 +108,7 @@ describe("Workbench V2", () => {
     expect(collectWorkbenchTabs(transferred.openPanes!).map((tab) => tab.id)).toContain("work-7");
   });
 
-  it("canonicalizes legacy paths and preserves encoded identities", () => {
-    expect(canonicalSpectraPath("/artifacts")).toBe("/library");
-    expect(canonicalSpectraPath("/artifacts/a b")).toBe("/library/a b");
-    expect(canonicalSpectraPath("/timetable/day")).toBe("/calendar");
-    expect(canonicalSpectraPath("/memory")).toBe("/settings?section=privacy");
+  it("preserves encoded identities in paths", () => {
     expect(libraryWorkPath("a b")).toBe("/library/a%20b");
     expect(workspacePath("x/y")).toBe("/workspace/x%2Fy");
   });

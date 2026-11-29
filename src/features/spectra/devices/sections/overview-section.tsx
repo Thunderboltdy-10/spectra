@@ -14,6 +14,8 @@ import { useHub } from "../hub-context";
 import { deviceFlows, deviceItems, deviceKey, visibleDone, type DeviceFlow, type QueueItem } from "../hub-model";
 import { PairingPanel, THIS_COMPUTER_LIFE_KEY } from "../pairing-panel";
 import { useOfficeRecents } from "../use-office-recents";
+import { useRouter } from "next/navigation";
+import { actionHref, useNeedsYou, type NeedsYouItem } from "../../sync/needs-you";
 import { inkStyle, QueueButtons, QueueGlyph, shortWhen } from "./queue-ui";
 
 const NO_FLOW: DeviceFlow = { up: 0, down: 0, waiting: 0, stuck: 0, moving: false };
@@ -35,6 +37,9 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
     [hub.local.status],
   );
   const devices = useMemo(() => [...(here ? [here] : []), ...model.others], [here, model.others]);
+  // Needs you across Spectra (clashes, stopped writes, lost access), less what this hub already shows for a file.
+  const needsYou = useNeedsYou(NEEDS_SHOWN);
+  const entries = useMemo(() => withoutHubDuplicates(needsYou?.entries ?? [], queue.needs), [needsYou, queue.needs]);
 
   const computers: BandComputer[] = devices.map((device) => {
     const key = deviceKey(device);
@@ -113,7 +118,7 @@ export function OverviewSection({ permission, bridgeMissing }: { permission: str
       ) : null}
       <PairingPanel state={hub.pairing} onCancel={hub.cancelPairing} onRetry={hub.connect} />
 
-      <NeedsYou items={queue.needs} />
+      <NeedsYou items={queue.needs} entries={entries} />
 
       {devices.length ? (
         <section aria-labelledby="hub-computers" className="hub-computers">
@@ -259,8 +264,9 @@ function SetUp({ permission, bridgeMissing }: { permission: string; bridgeMissin
  * What needs a person, at most three, each one sentence and the button that
  * fixes it. A card answered folds away with a tick.
  */
-function NeedsYou({ items }: { items: QueueItem[] }) {
+function NeedsYou({ items, entries }: { items: QueueItem[]; entries: NeedsYouItem[] }) {
   const hub = useHub();
+  const router = useRouter();
   const [resolved, setResolved] = useState<ReadonlySet<string>>(new Set());
   // A card answered stays a moment after the queue lets it go, to fold away.
   const [leaving, setLeaving] = useState<QueueItem[]>([]);
@@ -275,16 +281,18 @@ function NeedsYou({ items }: { items: QueueItem[] }) {
   }, [items, resolved]);
   const open = items.filter((item) => !resolved.has(item.id));
   const shown = [...items.slice(0, NEEDS_SHOWN), ...leaving.filter((item) => !items.some((current) => current.id === item.id))];
-  if (!shown.length) return null;
+  const shownEntries = entries.slice(0, Math.max(0, NEEDS_SHOWN - shown.length));
+  const total = open.length + entries.length;
+  if (!shown.length && !shownEntries.length) return null;
   return (
     <section aria-labelledby="hub-needs" className="hub-needs">
       <div className="hub-needs-head">
         <h2 id="hub-needs" className="hub-heading">
           Needs you
         </h2>
-        {open.length > NEEDS_SHOWN ? (
+        {total > NEEDS_SHOWN ? (
           <button type="button" className="hub-link" onClick={() => hub.go("activity", { filter: "needs" })}>
-            See all {open.length}
+            See all {total}
           </button>
         ) : null}
       </div>
@@ -307,9 +315,39 @@ function NeedsYou({ items }: { items: QueueItem[] }) {
             </div>
           </li>
         ))}
+        {shownEntries.map((entry) => (
+          <li key={entry.id} className="hub-need" data-needs-you={entry.kind}>
+            <div className="hub-need-inner">
+              <Icon name="needsYou" size={18} accent="var(--warning)" />
+              <div className="min-w-0 flex-1">
+                <p className="hub-need-title">
+                  <span className="hub-need-name">{entry.title}</span>
+                </p>
+                {entry.detail ? <p className="hub-need-detail">{entry.detail}</p> : null}
+              </div>
+              <span className="hub-actions">
+                {entry.actions.map((action, index) => (
+                  <Button key={action.label} variant={index === 0 ? "primary" : "ghost"} size="sm" onClick={() => router.push(actionHref(action, entry))}>
+                    {action.label}
+                  </Button>
+                ))}
+              </span>
+            </div>
+          </li>
+        ))}
       </ul>
     </section>
   );
+}
+
+/** A clash this hub already shows for a file on a computer appears once, as the hub's card. */
+export function withoutHubDuplicates(entries: readonly NeedsYouItem[], needs: readonly QueueItem[]) {
+  const names = new Set(needs.map((item) => item.title));
+  return entries.filter((entry) => {
+    if (entry.kind !== "clash") return true;
+    const quoted = /^"([^"]+)"/.exec(entry.title)?.[1];
+    return !quoted || !names.has(quoted);
+  });
 }
 
 /*

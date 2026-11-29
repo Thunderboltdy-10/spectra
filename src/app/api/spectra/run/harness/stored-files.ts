@@ -88,16 +88,56 @@ export function asReadable(name: string, nativeFormat: string, mediaType: string
 
 export type StoredFileRead = { title: string; parts: HarnessContentPart[] } | { title: string; problem: string };
 
+/*
+ * A file's reading, by the hash of its bytes: a PDF's words are taken out once
+ * per version, not each time the AI opens it. Who may read is still asked of
+ * Convex first (the bytes come through a checked query), and the hash names
+ * the version, so a kept reading can never be another revision's.
+ */
+const KEPT_READING_CHARS = 24_000_000;
+const KEPT_READING_MS = 30 * 60_000;
+const keptReadings = new Map<string, { parts: HarnessContentPart[]; size: number; at: number }>();
+
+function partSize(parts: HarnessContentPart[]) {
+  return parts.reduce((sum, part) => sum + JSON.stringify(part).length, 0);
+}
+
+export function keptReading(hash: string) {
+  const kept = keptReadings.get(hash);
+  if (!kept || Date.now() - kept.at > KEPT_READING_MS) {
+    keptReadings.delete(hash);
+    return null;
+  }
+  keptReadings.delete(hash);
+  keptReadings.set(hash, { ...kept, at: Date.now() });
+  return kept.parts;
+}
+
+export function keepReading(hash: string, parts: HarnessContentPart[]) {
+  const size = partSize(parts);
+  if (size > KEPT_READING_CHARS / 4) return;
+  keptReadings.set(hash, { parts, size, at: Date.now() });
+  let total = 0;
+  for (const entry of keptReadings.values()) total += entry.size;
+  for (const [key, entry] of keptReadings) {
+    if (total <= KEPT_READING_CHARS) break;
+    total -= entry.size;
+    keptReadings.delete(key);
+  }
+}
+
 /** A Library file read from its own bytes. */
 export async function readStoredFile(artifactId: string, title: string, nativeFormat: string): Promise<StoredFileRead> {
   const workId = artifactId as Id<"spectraArtifacts">;
   let bytes: Uint8Array;
   let mediaType: string;
+  let hash: string;
   try {
     await ensureImportedNativePayload(workId).catch(() => undefined);
     const stored = await fetchVerifiedNativePayload(workId, "cloud");
     bytes = stored.payload;
     mediaType = stored.truth.mediaType;
+    hash = stored.truth.hash;
   } catch {
     return {
       title,
@@ -106,12 +146,16 @@ export async function readStoredFile(artifactId: string, title: string, nativeFo
         : "is listed, but the file itself hasn't reached Spectra yet. It comes when the computer that has it is on with Spectra running.",
     };
   }
+  const kept = keptReading(hash);
+  if (kept) return { title, parts: kept };
   const name = /\.\w{1,6}$/.test(title) ? title : `${title}.${nativeFormat}`;
   const readable = asReadable(name, nativeFormat, mediaType, bytes);
   if (!readable) return { title, problem: `is a ${nativeFormat.toUpperCase()} file, a kind Spectra keeps but can't read.` };
   try {
-    const parts = attachmentParts(await prepareAttachments([readable], { whole: true }), { whole: true });
-    return { title, parts: parts.map((part) => (part.type === "text" ? { ...part, text: part.text.replace(/^Attached (file|image)/, (_, kind: string) => (kind === "file" ? "File" : "Picture")) } : part)) };
+    const parts = attachmentParts(await prepareAttachments([readable], { whole: true }), { whole: true })
+      .map((part) => (part.type === "text" ? { ...part, text: part.text.replace(/^Attached (file|image)/, (_, kind: string) => (kind === "file" ? "File" : "Picture")) } : part));
+    keepReading(hash, parts);
+    return { title, parts };
   } catch {
     return { title, problem: `couldn't be read: ${bytes.byteLength > 8 * 1024 * 1024 ? "it is too large." : "the file may be damaged or protected."}` };
   }

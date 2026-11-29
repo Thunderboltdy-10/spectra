@@ -1,0 +1,19 @@
+{
+  // Spectra's file bytes (docs/workspace/06-data.md, "Bytes go to R2"). Convex
+  // signs short-lived addresses; this Worker checks them and reads or writes R2.
+  // `npm run dev` serves it locally over a local R2 bucket.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spectra-blobs",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "spectra-blobs" }],
+  "vars": { "ALLOWED_ORIGINS": "https://spectra.ink" },
+  "env": {
+    "staging": {
+      "name": "spectra-blobs-staging",
+      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "spectra-blobs-staging" }],
+      "vars": { "ALLOWED_ORIGINS": "https://staging.spectra.ink" }
+    }
+  }
+}

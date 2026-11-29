@@ -15,6 +15,11 @@ import { getSpectraArtifact, type SpectraArtifact } from "../../data/api";
  * it whole, for the rarer things (repeating, reminders, the work it is for).
  */
 
+const SchoolTaskBody = dynamic(
+  () => import("../../school/school-task-card").then((module) => module.SchoolTaskBody),
+  { ssr: false, loading: () => <PeekGhost /> },
+);
+
 const ArtifactStudio = dynamic(
   () => import("../../components/artifact-studio").then((module) => module.ArtifactStudio),
   { ssr: false, loading: () => <PeekGhost /> },
@@ -51,6 +56,7 @@ type Loaded = { artifact: SpectraArtifact } | { error: string } | null;
 
 export function TaskPeek({
   anchor,
+  schoolRecordId,
   resolveWork,
   onOpenFull,
   onSaved,
@@ -59,7 +65,9 @@ export function TaskPeek({
   onClose,
 }: {
   anchor: DOMRect;
-  /** The task work behind the block (made now, for a school task sync has not reached). */
+  /** A school task: an item, shown as its own card rather than as a work. */
+  schoolRecordId?: string;
+  /** The task work behind the block. */
   resolveWork: () => Promise<string | null>;
   onOpenFull: (workId: string) => void;
   /** A change to the task has been saved: its place on the calendar may have moved. */
@@ -98,6 +106,7 @@ export function TaskPeek({
   );
 
   useEffect(() => {
+    if (schoolRecordId) return;
     const request = new AbortController();
     void resolve
       .current()
@@ -112,7 +121,7 @@ export function TaskPeek({
         if (!request.signal.aborted) setLoaded({ error: describeFailure(error, { fallback: "This task could not be opened here." }).message });
       });
     return () => request.abort();
-  }, []);
+  }, [schoolRecordId]);
 
   // The card follows its own height, so a longer checklist never runs off the window.
   useLayoutEffect(() => {
@@ -157,7 +166,11 @@ export function TaskPeek({
         if (!cardRef.current?.contains(document.activeElement)) onPointerLeave();
       }}
     >
-      {loaded === null ? (
+      {schoolRecordId ? (
+        <div className="task-peek-body school-task-peek">
+          <SchoolTaskBody recordId={schoolRecordId} onOpenWork={onOpenFull} />
+        </div>
+      ) : loaded === null ? (
         <PeekGhost />
       ) : "error" in loaded ? (
         <p role="alert" className="task-peek-failure">

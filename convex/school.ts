@@ -10,10 +10,11 @@ import { mutation } from "./orgNodeMutation";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { diffSize, diffWords } from "../shared/school-change";
-import { managebacPortalOrigin } from "../shared/planner-provider-refresh";
+import { managebacPortalOrigin, taskPlanName } from "../shared/planner-provider-refresh";
 import { getAuthenticatedActor } from "./identityShared";
 import { createManagebacQueryVisibilityReader, createManagebacVisibilityReader } from "./managebacVisibility";
 import { ensurePlannerProjection, purgeSyncKindPage, submissionFiles } from "./managebac";
+import { upsertCalendarItemReadModel } from "./calendarReadModels";
 import { deleteStorageIfNoOtherBinding, storageHasOtherBinding } from "./durableStorageBindings";
 import { vSchoolSyncKind, vSchoolSyncMode } from "./schoolSyncSchema";
 import { createSchoolRecordListReader } from "./schoolRecordSummaries";
@@ -38,7 +39,7 @@ import {
 } from "../shared/school-sync";
 
 type Ctx = QueryCtx | MutationCtx;
-/** What sync makes task work for (managebac.ts, projectRecord). */
+/** What a plan can be made for (school.makeTaskPlan). */
 const TASK_RECORD_TYPES = new Set(["assignment", "deadline", "assessment"]);
 type Actor = NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>>;
 
@@ -543,54 +544,126 @@ export const tasks = query({
   },
 });
 
-/**
- * The planner work Spectra made for a task when it synced (SCHOOL.md, "A
- * task"). A deadline on Home or in the Calendar opens as that work, so the
- * student lands where they plan it; null when there is none to open.
+/*
+ * A school task is an item (docs/workspace/04, "Tasks are items"): the
+ * school's record, its deadline on the calendar and the person's own row
+ * beside it (calendarShared, the ":task" row), which holds what is theirs:
+ * done, their notes and the work they linked. A plan is an artifact made only
+ * when they ask for one, named for the task and filed in its class.
  */
-export const taskWork = query({
-  args: { recordId: v.id("externalRecords") },
-  handler: async (ctx, args) => {
-    const actor = await requireStudent(ctx);
-    const own = await ownRecord(ctx, actor, args.recordId);
-    if (!own) return null;
-    const projections = await ctx.db
-      .query("externalProjections")
-      .withIndex("by_account_record", (q) => q.eq("accountId", actor.accountId).eq("recordId", args.recordId))
-      .take(8);
-    const planner = projections.find((item) => item.projectionType === "planner_task" && item.state === "active" && item.schoolId === actor.schoolId);
-    if (!planner) return null;
-    const work = await ctx.db.get(planner.projectionId as Id<"spectraArtifacts">);
-    return work && work.status !== "deleted" && work.deletionRequestedAt === undefined ? work._id : null;
-  },
-});
 
-/**
- * A school task as Spectra task work: the one sync made, or made now. Every
- * ManageBac deadline opens as a task the student can add notes and steps to.
- */
-export const ensureTaskWork = mutation({
-  args: { recordId: v.id("externalRecords") },
-  handler: async (ctx, args) => {
-    const actor = await requireStudent(ctx);
-    // The work is the student's own once made, so it opens even while the link to ManageBac is down.
-    const made = await ctx.db
-      .query("externalProjections")
-      .withIndex("by_record_type", (q) => q.eq("recordId", args.recordId).eq("projectionType", "planner_task"))
-      .take(4);
-    const mine = made.find((row) => row.accountId === actor.accountId && row.schoolId === actor.schoolId && row.state === "active");
-    if (mine) return liveWork(ctx, mine.projectionId);
-    const own = await ownRecord(ctx, actor, args.recordId);
-    if (!own || !TASK_RECORD_TYPES.has(own.record.recordType) || own.record.tombstone) return null;
-    const { projection } = await ensurePlannerProjection(ctx, own.integration, actor.accountId, own.record);
-    return liveWork(ctx, projection.projectionId);
-  },
-});
+/** The person's own row for a school task. */
+export async function taskLayer(ctx: Ctx, accountId: Id<"accounts">, recordId: Id<"externalRecords">) {
+  const rows = await ctx.db.query("calendarItems").withIndex("by_source_record", (q) => q.eq("sourceRecordId", recordId)).take(16);
+  const mine = rows.filter((row) => row.ownerAccountId === accountId && row.status !== "removed");
+  return { layer: mine.find((row) => row.kind === "task") ?? null, deadline: mine.find((row) => row.kind === "official_deadline") ?? null };
+}
+
+/** The plan the person made for a task, while it is live. */
+async function planOf(ctx: Ctx, actor: Actor, recordId: Id<"externalRecords">) {
+  const projections = await ctx.db
+    .query("externalProjections")
+    .withIndex("by_account_record", (q) => q.eq("accountId", actor.accountId).eq("recordId", recordId))
+    .take(8);
+  const planner = projections.find((item) => item.projectionType === "planner_task" && item.state === "active" && item.schoolId === actor.schoolId);
+  return planner ? liveWork(ctx, planner.projectionId) : null;
+}
 
 async function liveWork(ctx: Ctx, projectionId: string) {
   const id = ctx.db.normalizeId("spectraArtifacts", projectionId);
   const work = id ? await ctx.db.get(id) : null;
-  return work && work.status !== "deleted" && work.deletionRequestedAt === undefined ? work._id : null;
+  return work && work.status === "active" && work.deletionRequestedAt === undefined ? work._id : null;
+}
+
+/** The plan the person made for a task, or null: what a task opens as on the AI's side. */
+export const taskWork = query({
+  args: { recordId: v.id("externalRecords") },
+  handler: async (ctx, args) => {
+    const actor = await requireStudent(ctx);
+    return (await ownRecord(ctx, actor, args.recordId)) ? planOf(ctx, actor, args.recordId) : null;
+  },
+});
+
+/** A school task as one item: what the school says, and what is the person's own. */
+export const taskItem = query({
+  args: { recordId: v.id("externalRecords") },
+  handler: async (ctx, args) => {
+    const actor = await requireStudent(ctx);
+    const detail = await readTask(ctx, actor, args.recordId);
+    if (!detail) return null;
+    const [{ layer, deadline }, planId] = await Promise.all([taskLayer(ctx, actor.accountId, args.recordId), planOf(ctx, actor, args.recordId)]);
+    const ids = [...new Set([...(planId ? [planId] : []), ...(layer?.linkedArtifactIds ?? [])])].slice(0, 12);
+    const works = await Promise.all(ids.map((id) => ctx.db.get(id)));
+    const linked = works
+      .filter((work): work is Doc<"spectraArtifacts"> => Boolean(work && work.status === "active" && work.ownerAccountId === actor.accountId))
+      .map((work) => ({ id: work._id, title: work.title, typeKey: work.blueprintKey, plan: work._id === planId }));
+    // The row starts with a copy of the brief; only what the person wrote is their notes.
+    const notes = layer?.notes !== undefined && layer.notes !== deadline?.notes ? layer.notes : "";
+    return { ...detail, done: layer?.status === "completed", notes, keepsOwn: layer !== null, linked, planId };
+  },
+});
+
+async function ownLayer(ctx: MutationCtx, recordId: Id<"externalRecords">) {
+  const actor = await requireStudent(ctx);
+  if (!(await ownRecord(ctx, actor, recordId))) throw new Error(NOT_FOUND);
+  const { layer } = await taskLayer(ctx, actor.accountId, recordId);
+  if (!layer) throw new Error("SCHOOL_TASK_NOT_READY: This task is still arriving from ManageBac. Try again in a moment.");
+  return layer;
+}
+
+async function patchLayer(ctx: MutationCtx, layer: Doc<"calendarItems">, patch: Partial<Doc<"calendarItems">>) {
+  await ctx.db.patch(layer._id, { ...patch, revision: layer.revision + 1, updatedAt: Date.now() });
+  await upsertCalendarItemReadModel(ctx, (await ctx.db.get(layer._id))!);
+}
+
+/** Done, or not done again. The school's own record is never changed. */
+export const setTaskDone = mutation({
+  args: { recordId: v.id("externalRecords"), done: v.boolean() },
+  handler: async (ctx, args) => {
+    const layer = await ownLayer(ctx, args.recordId);
+    const status = args.done ? "completed" : "active";
+    if (layer.status !== status) await patchLayer(ctx, layer, { status });
+    return { done: args.done };
+  },
+});
+
+/** The person's own notes on a school task. */
+export const setTaskNotes = mutation({
+  args: { recordId: v.id("externalRecords"), notes: v.string() },
+  handler: async (ctx, args) => {
+    const layer = await ownLayer(ctx, args.recordId);
+    const notes = args.notes.slice(0, 20_000);
+    if (layer.notes !== notes) await patchLayer(ctx, layer, { notes });
+    return { saved: true };
+  },
+});
+
+/**
+ * "Make a plan for this": a Plan artifact named for the task, in its class,
+ * linked to it. Asked again, it opens the plan already made.
+ */
+export const makeTaskPlan = mutation({
+  args: { recordId: v.id("externalRecords") },
+  handler: async (ctx, args) => {
+    const actor = await requireStudent(ctx);
+    const existing = await planOf(ctx, actor, args.recordId);
+    if (existing) return existing;
+    const own = await ownRecord(ctx, actor, args.recordId);
+    if (!own || !TASK_RECORD_TYPES.has(own.record.recordType) || own.record.tombstone) throw new Error(NOT_FOUND);
+    const title = taskSummary(own.record).title;
+    const { projection } = await ensurePlannerProjection(ctx, own.integration, actor.accountId, own.record, planName(title));
+    const planId = await liveWork(ctx, projection.projectionId);
+    if (!planId) throw new Error("SCHOOL_PLAN_UNAVAILABLE: The plan couldn't be made. Try again.");
+    const { layer } = await taskLayer(ctx, actor.accountId, args.recordId);
+    if (layer && !layer.linkedArtifactIds.includes(planId))
+      await patchLayer(ctx, layer, { linkedArtifactIds: [planId, ...layer.linkedArtifactIds].slice(0, 50) });
+    return planId;
+  },
+});
+
+/** What a plan made for a task is called. */
+export function planName(taskTitle: string) {
+  return taskPlanName(taskTitle);
 }
 
 /** One task with its brief, resources, the student's grade and feedback, and their submission. */

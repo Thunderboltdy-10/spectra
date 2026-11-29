@@ -28,6 +28,7 @@ import {
 } from "./spectraRunLifecycle";
 import {
   findPrimaryNode,
+  hideThreadTabs,
   syncSourceNodes,
 } from "./orgTreeShared";
 import { releaseClaimsForRun } from "./regionClaims";
@@ -2510,11 +2511,8 @@ export const hideTab = mutation({
       .first();
     if (!tab || tab.schoolId !== actor.schoolId)
       return { runId: args.runId, hidden: false };
-    await ctx.db.patch(tab._id, {
-      hiddenAt: Date.now(),
-      selected: false,
-      updatedAt: Date.now(),
-    });
+    // The whole thread leaves: hiding only this run's tab would bring an older run's tab back.
+    await hideThreadTabs(ctx, tab.threadId, Date.now());
     return { runId: args.runId };
   },
 });

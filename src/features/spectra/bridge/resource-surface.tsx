@@ -2,7 +2,7 @@
 import { downloadDocumentBlob } from "../components/artifact-studio-file-utils";
 import { StudioExit } from "../components/studio-exit";
 import { useWorkAvailability } from "../components/use-work-availability";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
@@ -11,6 +11,8 @@ import { api } from "../../../../convex/_generated/api";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { Download, ExternalLink, Eye, FileText, FolderOpen, Loader2, Settings, X } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { SpectraArtifact } from "../data/api";
 import { openNativeWork } from "./open-native";
 import { humanizePublicFailure } from "./humanize";
@@ -20,10 +22,13 @@ import { DEVICES_HREF, openBridgeFile, revealBridgeFile, type BridgeFile } from 
 import { ReconnectAction } from "./storage-toggle-group";
 import { FileStorageControls } from "./file-storage-controls";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
-import { FileViewer, type ViewedFile } from "../files/file-viewer";
+import { FileViewer, ViewerGhost, type ViewedFile } from "../files/file-viewer";
 import { fileViewKind, type OfficeViewKind } from "../files/file-kind";
 import { OfficeGhost } from "../files/office-ghost";
 import { isDocxExtension, isOneNoteFormat, isPresentationExtension, isSpreadsheetExtension } from "../../../../shared/native-formats";
+
+const PdfView = lazy(() => import("../files/pdf-view"));
+const ImageView = lazy(() => import("../files/image-view"));
 
 const DOCUMENT_LENS = { has: isDocxExtension };
 const OFFICE_LENS = { has: (format: string) => isSpreadsheetExtension(format) || isPresentationExtension(format) };
@@ -239,6 +244,64 @@ export function ResourceSurface({
       <section className="resource-surface relative" aria-label={artifact.title}>
         <OfficeGhost kind={nativeKind} filename={artifact.title} note={hasPayload || becoming ? undefined : onenoteNote} />
         <StudioExit />
+      </section>
+    );
+  }
+  // A PDF or a picture opens in the viewer itself, filling the page or the Side,
+  // never as a download (01-map.md). The file's actions sit in its header.
+  const inlineKind = hasPayload && !protectedPending && (previewKind === "pdf" || previewKind === "image") ? previewKind : null;
+  if (inlineKind) {
+    return (
+      <section className="resource-surface resource-viewer" aria-label={artifact.title} data-resource-viewer={inlineKind}>
+        <header className="resource-viewer-head">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-ui font-semibold text-[var(--text-primary)]">{artifact.title}</h1>
+            <button
+              type="button"
+              title={presentation.detail}
+              className="block max-w-full truncate text-micro text-[var(--text-tertiary)]"
+              onClick={presentation.action?.kind === "reconnect" ? () => router.push(DEVICES_HREF) : undefined}
+            >
+              {presentation.label}
+            </button>
+          </div>
+          {presentation.action?.kind === "reconnect" ? <ReconnectAction href={DEVICES_HREF} /> : null}
+          {onThisComputer ? (
+            <>
+              <IconButton icon="external" label="Open on this computer" tooltipSide="bottom" onClick={() => onComputer("open")} />
+              <IconButton icon="folder" label="Show in folder" tooltipSide="bottom" onClick={() => onComputer("reveal")} />
+            </>
+          ) : null}
+          <IconButton icon="download" label="Download" tooltipSide="bottom" disabled={fileAction !== null} aria-busy={fileAction === "download" || undefined} onClick={() => downloadCopy()} />
+          <Popover>
+            <PopoverTrigger asChild>
+              <IconButton icon="settings" label="File settings" tooltipSide="bottom" />
+            </PopoverTrigger>
+            <PopoverContent closable align="end" className="w-96 max-w-[calc(100vw-1rem)] p-0" aria-label="File settings">
+              <ul className="resource-surface-facts px-4 pt-4">
+                {presentation.disclosure.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              <FileStorageControls artifactId={artifact._id} artifactTitle={artifact.title} embedded />
+              <button type="button" className="resource-surface-link px-4 pb-4" onClick={() => router.push(DEVICES_HREF)}>
+                <Settings className="size-4" aria-hidden="true" />
+                Folder and sync settings are in Devices
+              </button>
+            </PopoverContent>
+          </Popover>
+          <IconButton icon="close" label="Close file" tooltipSide="bottom" onClick={onClose} />
+        </header>
+        {openError ? (
+          <p className="resource-surface-error mx-4 mb-2" role="alert">
+            {humanizePublicFailure(openError)} The file itself has not changed.
+          </p>
+        ) : null}
+        <div className="resource-viewer-stage">
+          <Suspense fallback={<ViewerGhost />}>
+            {inlineKind === "pdf" ? <PdfView url={nativeUrl} filename={artifact.title} /> : <ImageView url={nativeUrl} filename={artifact.title} />}
+          </Suspense>
+        </div>
       </section>
     );
   }

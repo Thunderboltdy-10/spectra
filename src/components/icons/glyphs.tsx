@@ -541,6 +541,43 @@ const link: Glyph = () => (
   </>
 );
 
+/* A link pulled apart: the other side refused or is gone (No access). */
+const unlinked: Glyph = () => (
+  <>
+    <path d="M8.2 11.8a3 3 0 0 0 1.4.75" strokeOpacity={0.6} />
+    <path d="M10.9 5.45l.5-.5a3 3 0 0 1 4.25 4.25l-2.1 2.1" />
+    <path d="M9.1 14.55l-.5.5a3 3 0 0 1-4.25-4.25l2.1-2.1" />
+    <AccentLine d="M12.9 14.4l1.6 1.6M14.6 12.9h2.1M7.1 5.6V3.5" width={1.35} />
+  </>
+);
+
+/* A filled dot: only the person can decide this (Needs you). */
+const needsYou: Glyph = () => <circle cx={10} cy={10} r={4} fill={ACCENT} stroke="none" />;
+
+/* Where a synced artifact comes from (01-map.md, "States"): muted marks beside the state. */
+const computer: Glyph = () => (
+  <>
+    <Sheet d={box(3.75, 4.75, 12.5, 8.5, 1.2)} />
+    <path d="M2.25 15.75h15.5" />
+    <AccentLine d="M8.5 15.75h3" width={1.35} />
+  </>
+);
+
+const drive: Glyph = () => (
+  <>
+    <Sheet d="M7.35 3.25h5.3l5.1 8.85-2.65 4.65H4.9L2.25 12.1z" />
+    <Fine d="M7.35 3.25l5.1 8.85H2.25M12.65 3.25 7.55 12.1l-2.65 4.65" opacity={0.55} />
+    <AccentLine d="M4.9 16.75h10.2" width={1.35} />
+  </>
+);
+
+const onedrive: Glyph = () => (
+  <>
+    <Sheet d="M5.6 15.25a3.1 3.1 0 0 1-.4-6.15 4.1 4.1 0 0 1 7.6-1.6 3.4 3.4 0 0 1 4.6 3.3 2.25 2.25 0 0 1-.3 4.45z" />
+    <AccentLine d="M8.2 12.6h5.4" width={1.35} />
+  </>
+);
+
 const bell: Glyph = () => (
   <>
     <g className="sg-ring">
@@ -1245,6 +1282,8 @@ export const GLYPHS = {
   trash,
   pause,
   link,
+  unlinked,
+  needsYou,
   bell,
   people,
   person,
@@ -1336,6 +1375,9 @@ export const GLYPHS = {
   googleDocs,
   googleSheets,
   googleSlides,
+  computer,
+  drive,
+  onedrive,
 } satisfies Record<string, Glyph>;
 
 export type IconName = keyof typeof GLYPHS;
@@ -1344,7 +1386,7 @@ export type IconName = keyof typeof GLYPHS;
 export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   { family: "Artifact types", names: ["document", "slides", "sheet", "quiz", "flashcards", "whiteboard", "code", "task", "timetable", "pdf", "folder", "agent", "conversations"] },
   { family: "Navigation", names: ["home", "library", "calendar", "conversations", "school", "agents", "devices", "settings"] },
-  { family: "Status", names: ["saved", "saving", "offline", "syncing", "locked", "readOnly", "versions", "problem", "info", "done", "working", "clock", "shield", "help"] },
+  { family: "Status", names: ["saved", "saving", "offline", "syncing", "locked", "readOnly", "versions", "problem", "info", "done", "working", "clock", "shield", "help", "unlinked", "needsYou"] },
   {
     family: "Actions",
     names: ["add", "share", "filter", "sort", "search", "attach", "send", "more", "close", "collapse", "expand", "pin", "undoSpectra", "openSide", "openFull", "external", "check", "chevronDown", "chevronRight", "trash", "pause", "link", "bell", "people", "person", "image", "star", "sidebar", "sidePanel", "mail", "chevronLeft", "chevronUp", "arrowRight", "retry", "remove", "shuffle", "erase", "bottomPanel", "play", "stop", "copy", "download", "edit", "eyedropper", "grip"],
@@ -1358,4 +1400,5 @@ export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   { family: "School and subjects", names: ["cas", "grade", "notebook", "atom", "calculator", "sprout"] },
   { family: "Office apps", names: ["word", "excel", "powerpoint", "onenote", "outlook"] },
   { family: "Notion and Google", names: ["notion", "googleDocs", "googleSheets", "googleSlides"] },
+  { family: "Sources", names: ["computer", "drive", "onedrive"] },
 ];

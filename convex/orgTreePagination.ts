@@ -1,7 +1,7 @@
 import type { PaginationOptions, PaginationResult } from "convex/server";
 
 /** Bind opaque database cursors to the account, scope and filters that made them. */
-export function treePagination(options: PaginationOptions, scope: unknown[]) {
+export function treePagination(options: PaginationOptions, scope: unknown[], largest = 50) {
   const key = JSON.stringify(scope);
   const decode = (cursor: string | null | undefined) => {
     if (cursor == null) return cursor;
@@ -16,10 +16,10 @@ export function treePagination(options: PaginationOptions, scope: unknown[]) {
   return {
     options: {
       ...options,
-      numItems: Math.max(1, Math.min(options.numItems, 50)),
+      numItems: Math.max(1, Math.min(options.numItems, largest)),
       cursor: decode(options.cursor) ?? null,
       ...(options.endCursor !== undefined ? { endCursor: decode(options.endCursor) } : {}),
-      maximumRowsRead: 50,
+      maximumRowsRead: largest,
     },
     result<T>(result: PaginationResult<T>): PaginationResult<T> {
       return {

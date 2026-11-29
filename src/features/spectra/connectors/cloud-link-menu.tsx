@@ -8,6 +8,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import { WorkbarMenuAction } from "../components/artifact-workbar";
 import { useAuthedArgs } from "../data/use-authed-args";
+import { cueFromBinding } from "../sync/states";
 import { CloudLinkDialog, type CloudLinkIntent } from "./cloud-link-dialog";
 import { KINDS_FOR_TYPE, KIND_NAME, bindingStatus, type CloudBinding, type CloudKind } from "./cloud-links";
 
@@ -58,7 +59,7 @@ export function useCloudLinks(work: Work, owner: boolean) {
           <ExternalLink className="h-4 w-4" />
           <span className="cloud-link-menu-label">
             Open in {KIND_NAME[binding.kind]}
-            <span className="cloud-link-menu-status" data-tone={binding.state === "parked" || binding.connectionState !== "active" ? "warning" : undefined}>
+            <span className="cloud-link-menu-status" data-sync-state={cueFromBinding(binding).state} data-tone={cueFromBinding(binding).state === "needs-you" || cueFromBinding(binding).state === "no-access" ? "warning" : undefined}>
               {bindingStatus(binding)}
             </span>
           </span>

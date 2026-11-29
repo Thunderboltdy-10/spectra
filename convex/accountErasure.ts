@@ -381,6 +381,9 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("calendarPlanTaskReadModels").withIndex("by_account_updated", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("calendarMigrations").withIndex("by_account_status", (q) => q.eq("ownerAccountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("calendarMigrationReadModels").withIndex("by_account_updated", (q) => q.eq("ownerAccountId", id)).take(n)),
+  // School tasks moving out of the Library, and what that changed.
+  drain((ctx, id, n) => ctx.db.query("taskMoveChanges").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("taskMoves").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   // ManageBac and other school-system imports.
   drain(
     (ctx, id, n) => ctx.db.query("externalSyncRuns").withIndex("by_account_created", (q) => q.eq("accountId", id)).take(n),
@@ -490,6 +493,7 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("deviceWorkMoves").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("deviceWorksAwaiting").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("accountActivity").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("needsYou").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("accountPreferences").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("artifactUserStates").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("agentFollows").withIndex("by_account_status", (q) => q.eq("accountId", id)).take(n)),

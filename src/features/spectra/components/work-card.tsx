@@ -63,9 +63,12 @@ export function WorkCard({
   className,
   ink,
   workId,
+  onMenu,
   ...content
 }: WorkCardContent & {
   href: string;
+  /** A right-click: the card's own menu. */
+  onMenu?: (event: React.MouseEvent<HTMLAnchorElement>) => void;
   /** Opens it beside the page; the address stays for a new tab. */
   onOpen?: () => void;
   className?: string;
@@ -74,7 +77,7 @@ export function WorkCard({
   workId?: string;
 }) {
   return (
-    <Link href={href} prefetch={false} onClick={onOpen ? sideClick(onOpen) : undefined} data-work-card={content.type} data-work-source={workId} style={workCardStyle(content.type, ink, content.title, content.nativeFormat)} className={cn("work-card group", className)}>
+    <Link href={href} prefetch={false} onClick={onOpen ? sideClick(onOpen) : undefined} onContextMenu={onMenu ? (event) => { event.preventDefault(); onMenu(event); } : undefined} data-work-card={content.type} data-work-source={workId} style={workCardStyle(content.type, ink, content.title, content.nativeFormat)} className={cn("work-card group", className)}>
       <WorkCardBody {...content} />
     </Link>
   );
@@ -237,6 +240,9 @@ function PreviewFace({ type, title, nativeFormat, preview, summary, live }: { ty
       // A data address drawn once from the file; the image optimizer has nothing to add.
       // eslint-disable-next-line @next/next/no-img-element
       return <img src={preview.image} alt="" className="work-preview-page" />;
+    case "picture":
+      // eslint-disable-next-line @next/next/no-img-element
+      return <img src={preview.image} alt="" className="work-preview-picture" />;
     case "task":
       return <TaskFace task={preview} />;
     case "exchange":

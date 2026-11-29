@@ -41,6 +41,8 @@ export type SpectraCommands = {
   "comments.open": { artifactId: string };
   "comments.add": { artifactId: string; body: string; regionId?: string };
   "library.import": { kind: "file" | "workspace" };
+  /** Open the Add sheet in the Library on the page (a source's key, or this device). */
+  "library.add": { sourceKey?: string };
   "run.stopRequested": { runId?: string };
   "follow.stopRequested": Record<string, never>;
   "navigation.show": NavigationShow;
@@ -55,6 +57,8 @@ export type SpectraCommands = {
    */
   "work.requestClose": { workId: string; instance?: string };
   "work.reveal": { workId: string; path?: string };
+  /** A school task's card, beside whatever page is open (docs/workspace/04, "Tasks are items"). */
+  "task.open": { recordId: string };
   "quiz.preview": { workId: string };
   "deck.study": { workId: string };
   "work.revealAnchor": { anchor: WorkAnchor; focus?: boolean };

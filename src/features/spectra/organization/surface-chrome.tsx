@@ -3,7 +3,7 @@
 import { commandTarget } from "@/components/ui/spectra-targets";
 import { SearchField } from "@/components/ui/search-field";
 import { useRef, type ReactNode } from "react";
-import { Loader2, FolderPlus, Laptop, Plus, SlidersHorizontal, X, ArrowDownUp, Columns3, Upload, Link2, MoreHorizontal, CheckSquare, CalendarCheck2, EyeOff } from "@/components/icons/glyph-icons";
+import { Loader2, FolderPlus, Plus, SlidersHorizontal, X, ArrowDownUp, Columns3, Upload, MoreHorizontal, CheckSquare, CalendarCheck2, EyeOff } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -286,36 +286,44 @@ export type BlueprintChoiceKey = Parameters<
 >[0];
 
 /**
+ * Bring things in (docs/workspace/01-map.md, New and Add): New makes, Add
+ * brings in. It opens the Add sheet; its arrow lifts on hover.
+ */
+export function SurfaceAddButton({ disabled, importing, onAdd }: { disabled?: boolean; importing?: boolean; onAdd: () => void }) {
+  return (
+    <button
+      type="button"
+      className={cn(controlClass, "surface-add font-semibold text-[var(--text-primary)]")}
+      disabled={disabled}
+      aria-busy={importing || undefined}
+      onClick={onAdd}
+      {...commandTarget("library.import")}
+    >
+      {importing ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5 surface-add-glyph" />}
+      Add
+    </button>
+  );
+}
+
+/**
  * Make something. One menu, wherever creation happens. The place is decided by
  * where the button lives, never by a second dialog (CANON D43).
  */
 export function SurfaceNewMenu({
   disabled,
   disabledTitle,
-  importing,
   onNewFolder,
   onNewWorkspace,
   onNewWork,
-  onImport,
-  onSyncFolder,
-  onSyncFiles,
-  onBringIn,
   label = "New",
   align = "end",
 }: {
   disabled?: boolean;
   /** Why the control is inactive — visible status text plus title / aria. */
   disabledTitle?: string;
-  importing?: boolean;
   onNewFolder?: () => void;
   onNewWorkspace?: () => void;
   onNewWork: (key: BlueprintChoiceKey) => void;
-  onImport?: () => void;
-  /** Syncing a folder from this computer through Bridge, and what the row says. */
-  onSyncFolder?: { label: string; run: () => void };
-  onSyncFiles?: { label: string; run: () => void };
-  /** A Notion page or a Google file, brought in as a linked work. */
-  onBringIn?: () => void;
   label?: string;
   align?: "start" | "end";
 }) {
@@ -360,7 +368,6 @@ export function SurfaceNewMenu({
       <span
         className="inline-flex"
         title={disabled ? disabledTitle : undefined}
-        {...commandTarget(onImport ? "library.import" : undefined)}
       >
         <DropdownMenuTrigger disabled={disabled}>
           {triggerNode}
@@ -396,40 +403,8 @@ export function SurfaceNewMenu({
             New workspace
           </DropdownMenuItem>
         ) : null}
-        {onImport ? (
-          <DropdownMenuItem command="library.import" onSelect={onImport} disabled={importing}>
-            {importing ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Upload className="size-3.5 text-[var(--text-tertiary)]" />
-            )}
-            Import a file
-          </DropdownMenuItem>
-        ) : null}
-        {onBringIn ? (
-          <DropdownMenuItem onSelect={onBringIn}>
-            <Link2 className="size-3.5 text-[var(--text-tertiary)]" />
-            Bring in from Notion or Google
-          </DropdownMenuItem>
-        ) : null}
-        {onSyncFolder ? (
-          <DropdownMenuItem onSelect={onSyncFolder.run}>
-            <Laptop className="size-3.5 text-[var(--text-tertiary)]" />
-            {onSyncFolder.label}
-          </DropdownMenuItem>
-        ) : null}
-        {onSyncFiles ? (
-          <DropdownMenuItem onSelect={onSyncFiles.run}>
-            <Laptop className="size-3.5 text-[var(--text-tertiary)]" />
-            {onSyncFiles.label}
-          </DropdownMenuItem>
-        ) : null}
-        {onNewFolder || onNewWorkspace || onImport || onBringIn || onSyncFolder || onSyncFiles ? (
-          <DropdownMenuSeparator />
-        ) : null}
-        {onNewFolder || onNewWorkspace || onImport || onBringIn || onSyncFolder || onSyncFiles ? (
-          <DropdownMenuLabel>Create here</DropdownMenuLabel>
-        ) : null}
+        {onNewFolder || onNewWorkspace ? <DropdownMenuSeparator /> : null}
+        {onNewFolder || onNewWorkspace ? <DropdownMenuLabel>Create here</DropdownMenuLabel> : null}
         {blueprintChoices.map((choice) => (
           <DropdownMenuItem
             key={choice.key}
@@ -502,6 +477,7 @@ export function SurfaceMoreMenu({
   onSortKeyChange,
   onDirectionChange,
   onEmptyTrash,
+  onSelectAll,
 }: {
   view?: "shelf" | "list";
   onViewChange?: (next: "shelf" | "list") => void;
@@ -512,6 +488,8 @@ export function SurfaceMoreMenu({
   onSortKeyChange: (next: "manual" | SortKey) => void;
   onDirectionChange: (next: SortDirection) => void;
   onEmptyTrash?: () => void;
+  /** Chooses everything in view, the way Ctrl+A does. */
+  onSelectAll?: () => void;
 }) {
   const narrowed = hidden.length > 0 || sortKey !== "manual";
   return (
@@ -524,6 +502,16 @@ export function SurfaceMoreMenu({
         <MoreHorizontal className="size-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[230px]">
+        {onSelectAll ? (
+          <>
+            <DropdownMenuItem onSelect={onSelectAll}>
+              <CheckSquare className="size-3.5 text-[var(--text-tertiary)]" />
+              Select all
+              <span className="ml-auto text-micro text-[var(--text-tertiary)]">Ctrl A</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         {view && onViewChange ? (
           <>
             <DropdownMenuRadioGroup value={view} onValueChange={(next) => onViewChange(next as "shelf" | "list")}>

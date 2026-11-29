@@ -8,16 +8,14 @@ import { toast } from "@/components/ui/toast";
 import type { MemoryChange, MemoryHead, MemoryTopicEntry } from "../../../../shared/memory-files";
 import { getSpectraMemoryFiles, getSpectraMemoryTopic, getSpectraProfile, updateSpectraMemoryFile, type SpectraProfile } from "../data/api";
 import { spectraBus } from "../events";
-import { AccountSection } from "./account-section";
 import { MemoryNotes } from "./memory-notes";
 import { PassportImport } from "./passport-import";
 import { PassportSpread } from "./passport-spread";
 
 /*
- * The profile's General page: the passport (who the person is and every note
- * Spectra keeps, drawn as one), the ways to bring what another AI knows, the
- * notes open to change, and the account beside them. The island here starts
- * with the Memory agent.
+ * Profile › Passport: the passport (who the person is and every note Spectra
+ * keeps, drawn as one), the ways to bring what another AI knows, and the notes
+ * open to change. The island here starts with the Memory agent.
  */
 
 export function ProfileShell() {
@@ -120,7 +118,6 @@ export function ProfileShell() {
   };
 
   return (
-        <div className="profile-columns">
           <div className="profile-main">
             {failed && !head ? (
               <ProblemState
@@ -172,9 +169,5 @@ export function ProfileShell() {
               </>
             )}
           </div>
-          <aside className="profile-aside">
-            <AccountSection />
-          </aside>
-        </div>
   );
 }

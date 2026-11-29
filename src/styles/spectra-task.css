@@ -1164,3 +1164,379 @@
     animation: none;
   }
 }
+
+/* --------------------------------------------------------------------------
+   A school task as an item (school-task-card.tsx, docs/workspace/04): a card
+   beside the page, inked in the colour of its class. The school's words sit
+   in a pinned slip; what is the student's own (done, notes, work) is plain.
+   -------------------------------------------------------------------------- */
+
+.school-task-card {
+  position: fixed;
+  top: 72px;
+  right: 20px;
+  z-index: calc(var(--z-dropdown) - 1);
+  display: flex;
+  width: min(440px, calc(100vw - 40px));
+  max-height: calc(100vh - 200px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--card-border);
+  border-radius: 16px;
+  background: var(--card-paper);
+  box-shadow: var(--shadow-lg);
+  outline: none;
+}
+.school-task-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 20px 20px;
+}
+.school-task-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: var(--control-radius);
+  color: var(--text-tertiary);
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.school-task-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.school-task-close:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.school-task {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.school-task-class {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-right: 36px;
+  color: color-mix(in oklab, var(--class-ink) 70%, var(--text-secondary));
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.school-task-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--class-ink);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--class-ink) 18%, transparent);
+}
+.school-task-top {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+}
+.school-task-check {
+  position: relative;
+  margin-top: 3px;
+  font-size: inherit;
+}
+.school-task-check:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.school-task-tick {
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  transition: stroke-dashoffset 260ms var(--ease-out-expo) 60ms;
+}
+.school-task-check[aria-checked="true"] .school-task-tick {
+  stroke-dashoffset: 0;
+}
+.school-task-check[aria-checked="true"] {
+  animation: school-task-pop var(--motion-spring) var(--ease-spring);
+}
+@keyframes school-task-pop {
+  40% {
+    transform: scale(1.18);
+  }
+}
+.school-task-burst {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  pointer-events: none;
+}
+.school-task-burst i {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px;
+  border-radius: var(--radius-pill);
+  background: var(--hue-violet);
+  transform: rotate(var(--turn)) translateY(0);
+  animation: school-task-burst 520ms var(--ease-out-expo) forwards;
+}
+.school-task-burst i:nth-child(3n + 1) {
+  background: var(--hue-blue);
+}
+.school-task-burst i:nth-child(3n + 2) {
+  background: var(--success);
+}
+@keyframes school-task-burst {
+  to {
+    opacity: 0;
+    transform: rotate(var(--turn)) translateY(-24px) scale(0.4);
+  }
+}
+.school-task-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-metric);
+  font-weight: 400;
+  line-height: 1.2;
+}
+/* Done draws a line through the title, left to right. */
+.school-task-title span {
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 58% / 0 1.5px;
+  transition:
+    background-size 360ms var(--ease-out-expo),
+    color var(--motion-base) var(--ease-standard);
+}
+.school-task[data-done] .school-task-title span {
+  color: var(--text-tertiary);
+  background-size: 100% 1.5px;
+}
+.school-task-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: -6px 0 0 40px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+.school-task-away {
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--task-ink) 12%, transparent);
+  color: color-mix(in oklab, var(--task-ink) 78%, var(--text-primary));
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+.school-task-away[data-late] {
+  background: color-mix(in oklab, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+.school-task-away[data-done] {
+  background: color-mix(in oklab, var(--success) 13%, transparent);
+  color: color-mix(in oklab, var(--success) 80%, var(--text-primary));
+}
+.school-task .school-task-brief {
+  margin-left: 0;
+}
+.school-task-brief .task-brief-text {
+  max-height: 18em;
+  overflow: auto;
+}
+
+.school-task-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.school-task-saved {
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--ease-standard);
+}
+.school-task-saved[data-state="saving"],
+.school-task-saved[data-state="saved"] {
+  opacity: 1;
+}
+.school-task-saved[data-state="saved"] {
+  color: color-mix(in oklab, var(--success) 75%, var(--text-secondary));
+}
+.school-task-notes {
+  display: block;
+}
+.school-task-notes textarea {
+  display: block;
+  width: 100%;
+  min-height: 72px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  field-sizing: content;
+  outline: none;
+  transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard);
+}
+.school-task-notes textarea::placeholder {
+  color: var(--text-placeholder);
+}
+.school-task-notes textarea:focus {
+  border-color: color-mix(in oklab, var(--task-ink) 50%, var(--card-border));
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--task-ink) 14%, transparent);
+}
+
+.school-task-work ul {
+  display: grid;
+  gap: 2px;
+  margin: 0 -8px 6px;
+}
+.school-task-work li[data-fresh] {
+  animation: school-task-arrive 520ms var(--ease-spring) both;
+}
+@keyframes school-task-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+}
+.school-task-work-row {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  border-radius: var(--control-radius);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.school-task-work-row:hover {
+  background: var(--bg-hover);
+}
+.school-task-work-tile {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+}
+.school-task-work-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.school-task-work-go {
+  color: var(--text-tertiary);
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
+}
+.school-task-work-row:hover .school-task-work-go,
+.school-task-work-row:focus-visible .school-task-work-go {
+  opacity: 1;
+  transform: none;
+}
+.school-task-plan {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 11px;
+  border: 1px dashed color-mix(in oklab, var(--task-ink) 45%, var(--border-default));
+  border-radius: 10px;
+  color: color-mix(in oklab, var(--task-ink) 70%, var(--text-primary));
+  font-size: var(--text-ui);
+  font-weight: 550;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+.school-task-plan:hover:not(:disabled) {
+  border-style: solid;
+  background: color-mix(in oklab, var(--task-ink) 8%, transparent);
+}
+.school-task-plan:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.school-task-plan:disabled {
+  cursor: progress;
+}
+.school-task-work-row:focus-visible,
+.school-task-plan:focus-visible,
+.school-task-source:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+.school-task > .sheet-section {
+  margin: 0;
+}
+.school-task-source {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 7px;
+  margin-left: -8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.school-task-source:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.school-task-ghost {
+  display: grid;
+  gap: 10px;
+  padding: 2px 0;
+}
+.school-task-gone {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 28px 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+  text-align: center;
+}
+.school-task-peek {
+  padding: 16px 18px;
+}
+.school-task-peek .school-task-class {
+  padding-right: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .school-task-tick,
+  .school-task-title span {
+    transition: none;
+  }
+  .school-task-check[aria-checked="true"],
+  .school-task-work li[data-fresh] {
+    animation: none;
+  }
+  .school-task-burst {
+    display: none;
+  }
+}

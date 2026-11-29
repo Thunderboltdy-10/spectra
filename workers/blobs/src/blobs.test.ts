@@ -1,0 +1,70 @@
+import { describe, expect, it } from "vitest";
+import { handle, type Env } from "./index";
+import { blobAddress, readBlobReceipt } from "../../../shared/blob-signing";
+
+const SECRET = "test-signing-key";
+const ORIGIN = "https://blobs.test";
+const KEY = "p/account1/0f8e7d6c-5b4a-4321-9876-abcdefabcdef";
+const now = Date.UTC(2026, 10, 29, 12);
+
+function bucket() {
+  const kept = new Map<string, { bytes: Uint8Array; contentType?: string }>();
+  const object = (key: string) => {
+    const row = kept.get(key);
+    return row ? { key, size: row.bytes.length, httpEtag: `"${key}"`, httpMetadata: { contentType: row.contentType } } : null;
+  };
+  const BLOBS = {
+    async head(key: string) { return object(key); },
+    async get(key: string) {
+      const row = kept.get(key);
+      return row ? { ...object(key)!, body: new Blob([row.bytes as BlobPart]).stream() } : null;
+    },
+    async put(key: string, body: ArrayBuffer, options?: { httpMetadata?: { contentType?: string } }) {
+      kept.set(key, { bytes: new Uint8Array(body), contentType: options?.httpMetadata?.contentType });
+      return object(key);
+    },
+    async delete(key: string) { kept.delete(key); },
+  } as unknown as Env["BLOBS"];
+  return { kept, env: { BLOBS, BLOB_SIGNING_KEY: SECRET } as Env };
+}
+
+const address = (method: "PUT" | "GET" | "DELETE", expires = now + 60_000, key = KEY) => blobAddress(ORIGIN, SECRET, method, key, expires);
+
+describe("the blob Worker", () => {
+  it("stores an upload once and signs what it measured", async () => {
+    const { env, kept } = bucket();
+    const put = await handle(new Request(await address("PUT"), { method: "POST", body: "hello", headers: { "Content-Type": "text/plain" } }), env, now);
+    expect(put.status).toBe(200);
+    const { receipt } = (await put.json()) as { receipt: string };
+    expect(await readBlobReceipt(SECRET, receipt)).toEqual({
+      key: KEY, bytes: 5, mediaType: "text/plain",
+      sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    });
+    expect(kept.size).toBe(1);
+    const again = await handle(new Request(await address("PUT"), { method: "PUT", body: "other" }), env, now);
+    expect(again.status).toBe(409);
+  });
+
+  it("reads and deletes only with an address made for that", async () => {
+    const { env } = bucket();
+    await handle(new Request(await address("PUT"), { method: "PUT", body: "hello" }), env, now);
+    const read = await handle(new Request(await address("GET")), env, now);
+    expect(read.status).toBe(200);
+    expect(await read.text()).toBe("hello");
+    // An upload address does not read, and a delete address does not write.
+    expect((await handle(new Request(await address("PUT")), env, now)).status).toBe(403);
+    expect((await handle(new Request(await address("DELETE"), { method: "PUT", body: "x" }), env, now)).status).toBe(403);
+    expect((await handle(new Request(await address("DELETE"), { method: "DELETE" }), env, now)).status).toBe(204);
+    expect((await handle(new Request(await address("GET")), env, now)).status).toBe(404);
+  });
+
+  it("refuses an expired, altered or foreign address", async () => {
+    const { env } = bucket();
+    expect((await handle(new Request(await address("GET", now - 1)), env, now)).status).toBe(403);
+    const other = (await address("GET")).replace(KEY, "p/account2/0f8e7d6c-5b4a-4321-9876-abcdefabcdef");
+    expect((await handle(new Request(other), env, now)).status).toBe(403);
+    const forged = await blobAddress(ORIGIN, "not-the-key", "GET", KEY, now + 60_000);
+    expect((await handle(new Request(forged), env, now)).status).toBe(403);
+    expect((await handle(new Request(`${ORIGIN}/b/..%2Fescape?e=1&s=x`), env, now)).status).toBe(404);
+  });
+});

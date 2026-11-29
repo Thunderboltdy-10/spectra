@@ -23,6 +23,8 @@ export const maxDuration = 120;
 
 type Body = {
   mode?: "import" | "export";
+  /** Copy instead of Sync: Spectra's own document, linked to nothing. */
+  copy?: boolean;
   connectionId?: string;
   pageId?: string;
   workId?: string;
@@ -44,7 +46,8 @@ export async function POST(request: NextRequest) {
 
     if (body.mode === "import") {
       const pageId = pageIdOf(body.pageId);
-      const { reuse } = await priorLink({ connectionId: connection._id, externalId: pageId });
+      const copy = body.copy === true;
+      const { reuse } = copy ? { reuse: null } : await priorLink({ connectionId: connection._id, externalId: pageId });
       if (reuse) return NextResponse.json({ ok: true, workId: reuse.workId, bindingId: reuse.bindingId, reused: true });
       const page = await client.page(pageId).catch(remoteError);
       if (page.in_trash || page.archived) throw new Error("REMOTE_GONE: That Notion page is in the trash.");
@@ -55,11 +58,12 @@ export async function POST(request: NextRequest) {
         blueprintKey: "document",
         title: title.slice(0, 300),
         content: { tiptap: doc, blocks: documentBlocksFromJson(doc as never) },
-        tags: ["notion"],
+        tags: copy ? ["notion", "copied"] : ["notion"],
         source: "manual",
-        contextSummary: "Imported from a Notion page the student linked.",
+        contextSummary: copy ? "Copied from a Notion page." : "Imported from a Notion page the student linked.",
         ...(typeof body.parentNodeId === "string" && body.parentNodeId ? { parentNodeId: body.parentNodeId } : {}),
       });
+      if (copy) return NextResponse.json({ ok: true, workId: created.artifactId });
       let bindingId: string;
       try {
         bindingId = await convexMutation<Record<string, unknown>, string>("cloudConnections:link", {

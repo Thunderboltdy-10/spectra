@@ -10,13 +10,16 @@ import { OfficeGhost } from "./office-ghost";
 /*
  * One viewer for every file Spectra shows in place: school files, Library
  * resources, Bridge files and the originals behind imported works. Photos
- * and PDFs are drawn by the browser; Word, PowerPoint and Excel files are
+ * and PDFs are drawn by Spectra's own viewers (zoom, pages, find); Word,
+ * PowerPoint and Excel files are
  * read by Spectra's own Office lenses, read-only. Whatever cannot show here
  * says so in one line, and the way out (a new tab, or the caller's own next
  * step such as Copy into Library) is always in the footer.
  */
 
 const OfficeView = lazy(() => import("./office-view"));
+const PdfView = lazy(() => import("./pdf-view"));
+const ImageView = lazy(() => import("./image-view"));
 
 /** The file being shown. `url` is missing while its bytes are fetched; `bytes` is its size when known. */
 export type ViewedFile = { key: string; filename: string; kind: FileViewKind; url?: string; bytes?: number };
@@ -42,10 +45,11 @@ function ViewerBody({ file, actions }: { file: ViewedFile; actions?: ReactNode }
   const [failed, setFailed] = useState(false);
   // Grown to the whole window; a picture can also be seen at its own size.
   const [wide, setWide] = useState(false);
-  const [actual, setActual] = useState(false);
   const office = isOfficeViewKind(file.kind) ? file.kind : null;
   return (
     <DialogContent
+      // A file opened from inside another dialog (feedback, an admin sheet) shows above it.
+      layer="composer-dock"
       className={
         wide
           ? "flex h-[100dvh] w-screen max-w-none flex-col gap-3 rounded-none p-4"
@@ -58,7 +62,7 @@ function ViewerBody({ file, actions }: { file: ViewedFile; actions?: ReactNode }
         <DialogTitle className="truncate text-ui">{file.filename}</DialogTitle>
         <DialogDescription className="sr-only">{DESCRIPTIONS[file.kind]}</DialogDescription>
       </div>
-      <div className={`relative flex min-h-0 flex-1 rounded-card ${actual ? "items-start justify-start overflow-auto" : "items-center justify-center overflow-hidden"} border border-[var(--border-default)] bg-[var(--bg-secondary)]`}>
+      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-card bg-[var(--bg-secondary)]">
         {file.kind === "legacy" ? (
           // No reader for the pre-2007 binary formats: say so, with no viewer.
           <EmptyState
@@ -75,19 +79,14 @@ function ViewerBody({ file, actions }: { file: ViewedFile; actions?: ReactNode }
           <Suspense fallback={<OfficeGhost kind={office} filename={file.filename} />}>
             <OfficeView kind={office} url={file.url} filename={file.filename} bytes={file.bytes} />
           </Suspense>
-        ) : file.kind === "image" ? (
-          // A kept copy at a storage address: the image optimizer has nothing to add.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={file.url}
-            alt={file.filename}
-            className={actual ? "m-auto max-w-none cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in object-contain"}
-            title={actual ? "Fit to the window" : "See it at its own size"}
-            onClick={() => setActual((value) => !value)}
-            onError={() => setFailed(true)}
-          />
         ) : (
-          <iframe title={file.filename} src={file.url} className="h-full w-full border-0 bg-[var(--bg-primary)]" />
+          <Suspense fallback={<ViewerGhost />}>
+            {file.kind === "image" ? (
+              <ImageView url={file.url} filename={file.filename} onFailed={() => setFailed(true)} />
+            ) : (
+              <PdfView url={file.url} filename={file.filename} onFailed={() => setFailed(true)} />
+            )}
+          </Suspense>
         )}
       </div>
       <DialogFooter className="flex-wrap">
@@ -104,5 +103,14 @@ function ViewerBody({ file, actions }: { file: ViewedFile; actions?: ReactNode }
         ) : null}
       </DialogFooter>
     </DialogContent>
+  );
+}
+
+/** While the viewer's code arrives: a sheet breathing where the file will be. */
+export function ViewerGhost() {
+  return (
+    <div className="grid h-full w-full place-items-center">
+      <div data-life-ghost="" className="pdf-page pdf-page-ghost" style={{ width: "min(520px, 70%)", aspectRatio: "1 / 1.3" }} />
+    </div>
   );
 }

@@ -7,6 +7,10 @@ import { richDocumentFromProseMirror } from "../../rich-content/prosemirror";
 import { FileViewer } from "../file-viewer";
 import { fileViewKind, officeSizeRefusal } from "../file-kind";
 import type { OfficePreview } from "../office-preview";
+import { fakePdfjs, stubViewerBrowser } from "./fake-pdfjs";
+
+const pdf = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@/lib/pdfjs", () => ({ loadPdfjs: async () => pdf.current }));
 
 const life = vi.hoisted(() => ({ launchFrom: vi.fn(), useLifeLanding: vi.fn() }));
 vi.mock("../../life/use-life", async (original) => ({
@@ -24,9 +28,11 @@ vi.mock("../office-preview-client", async (original) => ({
 // The Office views load lazily in the app; warm the module so a test waits
 // for the file, not for the transform.
 beforeAll(async () => {
-  await import("../office-view");
+  await Promise.all([import("../office-view"), import("../pdf-view"), import("../image-view")]);
 }, 30_000);
 beforeEach(() => {
+  stubViewerBrowser();
+  pdf.current = fakePdfjs([["Essay"]]);
   reader.load.mockReset();
   life.launchFrom.mockReset();
   life.useLifeLanding.mockReset();
@@ -60,22 +66,23 @@ describe("fileViewKind", () => {
 });
 
 describe("FileViewer: photos and PDFs", () => {
-  it("holds a ghost until the kept copy is ready, then shows the PDF in Spectra", () => {
+  it("holds a ghost until the kept copy is ready, then shows the PDF in Spectra's viewer", async () => {
     const { rerender } = render(<FileViewer file={{ key: "f1", filename: "essay.pdf", kind: "pdf" }} onClose={() => {}} />);
     const ghost = screen.getByRole("status", { name: "Opening essay.pdf" });
     expect(ghost.hasAttribute("data-life-ghost")).toBe(true);
     expect(screen.queryByRole("link", { name: "Open in a new tab" })).toBeNull();
 
     rerender(<FileViewer file={{ key: "f1", filename: "essay.pdf", kind: "pdf", url: "https://files.example/essay" }} onClose={() => {}} />);
-    expect(screen.getByTitle("essay.pdf").getAttribute("src")).toBe("https://files.example/essay");
+    expect(await screen.findByRole("toolbar", { name: "PDF controls" })).toBeTruthy();
+    expect((pdf.current as ReturnType<typeof fakePdfjs>).getDocument).toHaveBeenCalledWith({ url: "https://files.example/essay" });
     const link = screen.getByRole("link", { name: "Open in a new tab" });
     expect(link.getAttribute("href")).toBe("https://files.example/essay");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
-  it("shows a photo, and says so in one line when it can't", () => {
+  it("shows a photo, and says so in one line when it can't", async () => {
     render(<FileViewer file={{ key: "f2", filename: "garden.jpg", kind: "image", url: "https://files.example/garden" }} onClose={() => {}} />);
-    const photo = screen.getByRole("img", { name: "garden.jpg" });
+    const photo = await screen.findByRole("img", { name: "garden.jpg" });
     fireEvent.error(photo);
     expect(screen.getByRole("alert").textContent).toContain("garden.jpg didn't show here.");
   });

@@ -1,0 +1,172 @@
+import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { query } from "./functions";
+import { getAuthenticatedAccount } from "./identityShared";
+
+/*
+ * Needs you (docs/workspace/02-sync.md, 01-map.md "Toasts, Needs you and
+ * activity"): one list across Spectra of the decisions only the person can
+ * make. Rows are raised and cleared by the triggers on their causes
+ * (orgNodeMutation.ts), never by a page, so the list is truth while a
+ * decision is open and empty once it is settled or its cause goes away.
+ */
+
+type Writer = Pick<MutationCtx, "db">;
+export type NeedsYouEntry = Pick<Doc<"needsYou">, "kind" | "title" | "detail" | "workId" | "actions">;
+
+/** The list never reads more than this many rows; the bell says "50+" beyond it. */
+export const NEEDS_YOU_READ_CAP = 50;
+
+function rowFor(ctx: Writer, accountId: Id<"accounts">, causeKey: string) {
+  return ctx.db
+    .query("needsYou")
+    .withIndex("by_account_cause", (q) => q.eq("accountId", accountId).eq("causeKey", causeKey))
+    .unique();
+}
+
+/** Opens (or refreshes) the decision for this cause. Writes only when something the person sees changed. */
+export async function raiseNeedsYou(ctx: Writer, accountId: Id<"accounts">, causeKey: string, entry: NeedsYouEntry) {
+  const now = Date.now();
+  const row = await rowFor(ctx, accountId, causeKey);
+  if (!row) {
+    await ctx.db.insert("needsYou", { accountId, causeKey, ...entry, createdAt: now, updatedAt: now });
+    return;
+  }
+  const same =
+    row.kind === entry.kind &&
+    row.title === entry.title &&
+    row.detail === entry.detail &&
+    row.workId === entry.workId &&
+    JSON.stringify(row.actions) === JSON.stringify(entry.actions);
+  if (!same) await ctx.db.patch(row._id, { ...entry, updatedAt: now });
+}
+
+/** The cause was settled or went away. */
+export async function settleNeedsYou(ctx: Writer, accountId: Id<"accounts">, causeKey: string) {
+  const row = await rowFor(ctx, accountId, causeKey);
+  if (row) await ctx.db.delete(row._id);
+}
+
+const NO_ACCESS_ERRORS = ["CONNECTION_REVOKED", "REMOTE_GONE", "REMOTE_FORBIDDEN"];
+
+async function workTitle(ctx: Writer, workId: Id<"spectraArtifacts">) {
+  const work = await ctx.db.get(workId);
+  return work?.title?.trim() || "Untitled";
+}
+
+/** A clash between Spectra and a source is open while its row is `open`. */
+export async function needsYouForConflict(
+  ctx: Writer,
+  id: Id<"syncConflicts">,
+  oldDoc: Doc<"syncConflicts"> | null,
+  newDoc: Doc<"syncConflicts"> | null,
+) {
+  const wasOpen = oldDoc?.state === "open";
+  const isOpen = newDoc?.state === "open";
+  if (wasOpen === isOpen) return;
+  const doc = (newDoc ?? oldDoc)!;
+  const causeKey = `conflict:${id}`;
+  if (!isOpen) return settleNeedsYou(ctx, doc.accountId, causeKey);
+  await raiseNeedsYou(ctx, doc.accountId, causeKey, {
+    kind: "clash",
+    title: `"${await workTitle(ctx, doc.workId)}" was edited in both places`,
+    detail: "Pick which version to keep, or keep both.",
+    workId: doc.workId,
+    actions: [{ label: "Review", to: "work" }],
+  });
+}
+
+/** A write to Notion or Google that stopped: lost access is reconnecting, anything else a failed write. */
+export async function needsYouForCloudBinding(
+  ctx: Writer,
+  id: Id<"cloudBindings">,
+  oldDoc: Doc<"cloudBindings"> | null,
+  newDoc: Doc<"cloudBindings"> | null,
+) {
+  const wasParked = oldDoc?.state === "parked";
+  const isParked = newDoc?.state === "parked";
+  if (wasParked === isParked && (!isParked || oldDoc?.lastError === newDoc?.lastError)) return;
+  const doc = (newDoc ?? oldDoc)!;
+  const causeKey = `cloud:${id}`;
+  if (!isParked) return settleNeedsYou(ctx, doc.accountId, causeKey);
+  const provider = doc.provider === "notion" ? "Notion" : "Google";
+  const lostAccess = NO_ACCESS_ERRORS.some((code) => (doc.lastError ?? "").startsWith(code));
+  const title = await workTitle(ctx, doc.workId);
+  await raiseNeedsYou(
+    ctx,
+    doc.accountId,
+    causeKey,
+    lostAccess
+      ? {
+          kind: "reconnect",
+          title: `Spectra can't reach "${title}" in ${provider}`,
+          detail: "Reconnect the account, or stop syncing it and keep Spectra's copy.",
+          workId: doc.workId,
+          actions: [{ label: "Reconnect", to: "connections" }],
+        }
+      : {
+          kind: "failed_write",
+          title: `Couldn't send "${title}" to ${provider}`,
+          detail: "Your edit is kept in Spectra. Open it to try again.",
+          workId: doc.workId,
+          actions: [{ label: "Open", to: "work" }],
+        },
+  );
+}
+
+/** An Office file that couldn't be written on the computer. */
+export async function needsYouForNativeOutbox(
+  ctx: Writer,
+  id: Id<"nativeOutbox">,
+  oldDoc: Doc<"nativeOutbox"> | null,
+  newDoc: Doc<"nativeOutbox"> | null,
+) {
+  const wasParked = oldDoc?.state === "parked";
+  const isParked = newDoc?.state === "parked";
+  if (wasParked === isParked) return;
+  const doc = (newDoc ?? oldDoc)!;
+  const causeKey = `native:${id}`;
+  if (!isParked) return settleNeedsYou(ctx, doc.accountId, causeKey);
+  await raiseNeedsYou(ctx, doc.accountId, causeKey, {
+    kind: "failed_write",
+    title: `Couldn't save "${await workTitle(ctx, doc.workId)}" on your computer`,
+    detail: "Your edit is kept in Spectra. Check the computer in Connections.",
+    workId: doc.workId,
+    actions: [{ label: "Open Connections", to: "devices" }],
+  });
+}
+
+/**
+ * The open decisions, newest first. `limit` is how many entries the place
+ * shows (three on Connections › Overview); `count` is the bell's number, read
+ * no further than the cap.
+ */
+export const list = query({
+  args: { limit: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    // Asked before sign-in settles (the bell, Home): an empty list, never an error.
+    if (!(await ctx.auth.getUserIdentity())) return { entries: [], count: 0, more: false };
+    const account = await getAuthenticatedAccount(ctx).catch(() => null);
+    if (!account) return { entries: [], count: 0, more: false };
+    const limit = Math.max(1, Math.min(args.limit ?? 3, NEEDS_YOU_READ_CAP));
+    const rows = await ctx.db
+      .query("needsYou")
+      .withIndex("by_account_updated", (q) => q.eq("accountId", account._id))
+      .order("desc")
+      .take(NEEDS_YOU_READ_CAP + 1);
+    return {
+      entries: rows.slice(0, limit).map((row) => ({
+        id: row._id,
+        kind: row.kind,
+        title: row.title,
+        detail: row.detail,
+        workId: row.workId,
+        actions: row.actions,
+        updatedAt: row.updatedAt,
+      })),
+      count: Math.min(rows.length, NEEDS_YOU_READ_CAP),
+      more: rows.length > NEEDS_YOU_READ_CAP,
+    };
+  },
+});

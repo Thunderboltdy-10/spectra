@@ -93,6 +93,7 @@ export async function calendarFixture(modules: Record<string, () => Promise<unkn
   const editPlan = (artifactId: Id<"spectraArtifacts">, patch: Partial<Doc<"spectraArtifacts">>) =>
     t.mutation(makeFunctionReference<"mutation">("schoolCalendarFixture:editPlan"), { artifactId, patch });
   let sequence = 0;
+  let planned = false;
   const FULL_ROUTE_PAGE = { binding: "", page: 1, bindingDone: true, capabilityDone: true, classIds: [], yearGroupIds: [] };
   const sync = async (normalized = initialSource, sourceHash = "v1", academicPeriodKey = "2026-27", recordNumber = 1) => {
     const records = [{
@@ -107,10 +108,17 @@ export async function calendarFixture(modules: Record<string, () => Promise<unkn
     const signature = createHmac("sha256", bridgeKey).update([
       "sync-page", identity.subject, seed.integrationId, seed.syncRunId, timestamp, nonce, payloadDigest,
     ].join("|")).digest("base64url");
-    return user.mutation(api.managebac.commitNormalizedPage, {
+    const result = await user.mutation(api.managebac.commitNormalizedPage, {
       integrationId: seed.integrationId, syncRunId: seed.syncRunId, capabilityId: seed.capabilityId,
       records, pageNumber: sequence, progress, timestamp, nonce, payloadDigest, signature,
     });
+    // A sync makes no plan: the student makes one from the task, once, as these tests' student did.
+    if (!planned && recordNumber === 1) {
+      planned = true;
+      const record = await t.run(ctx => ctx.db.query("externalRecords").withIndex("by_integration_key", q => q.eq("integrationId", seed.integrationId).eq("providerRecordKey", "assignment:1")).first());
+      if (record) await user.mutation(api.school.makeTaskPlan, { recordId: record._id });
+    }
+    return result;
   };
   /**
    * Signed full reconciliation, as if a fresh pass had just read only

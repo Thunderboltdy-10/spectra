@@ -10,7 +10,8 @@ import { workspaceInk } from "./node-identity";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { startOfDay, type SchoolTask } from "../school/school-model";
 import { inkStyle, type ClassBook } from "../school/use-class-book";
-import { DueTask, TaskLink, useTaskPicking, type TaskOpen } from "./due-task";
+import { DueTask, TaskLink, type TaskOpen } from "./due-task";
+import { schoolTaskHref, useOpenSchoolTask } from "../school/open-school-task";
 import type { WorkPicking } from "./library-note";
 import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
 import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
@@ -161,14 +162,9 @@ export function ClassShelf({
   const late = ahead.filter(isLate).length;
   const todo = hideLate ? ahead.filter((task) => !isLate(task)) : ahead;
   const shownAhead = allAhead ? todo : todo.slice(0, AHEAD_SHOWN);
-  // Each ManageBac task has a planner work Spectra made for it; a task opens as that work.
-  const plannerOf = usePlannerWorks(planners);
-  const taskPicking = useTaskPicking(picking);
-  const open = (task: SchoolTask): TaskOpen => {
-    if (taskPicking) return taskPicking.open(task);
-    const planner = plannerOf(task);
-    return planner ? { onClick: () => onOpen(planner) } : { href: `/school?task=${encodeURIComponent(task.recordId)}` };
-  };
+  // A school task is an item: its card opens beside the class (docs/workspace/04).
+  const { onTaskClick } = useOpenSchoolTask();
+  const open = (task: SchoolTask): TaskOpen => ({ href: schoolTaskHref(task.recordId), onClick: onTaskClick(task.recordId) });
   const shownMonths = allMonths ? months : months.slice(0, MONTHS_SHOWN);
   const pastCount = months.reduce((sum, month) => sum + month.tasks.length, 0);
   return (
@@ -204,7 +200,7 @@ export function ClassShelf({
               <ol className="class-due">
                 {shownAhead.map((task) => (
                   <li key={task.recordId}>
-                    <DueTask task={task} now={now} open={open(task)} picked={taskPicking?.picked(task)} />
+                    <DueTask task={task} now={now} open={open(task)} />
                   </li>
                 ))}
               </ol>
@@ -270,7 +266,6 @@ export function ClassShelf({
                       <li key={task.recordId}>
                         <TaskLink
                           open={task.school ? open(task.school) : { onClick: () => task.planner && onOpen(task.planner) }}
-                          picked={task.school ? taskPicking?.picked(task.school) : undefined}
                           className="class-past-task"
                         >
                           <span className="min-w-0 flex-1 truncate">{task.title}</span>
@@ -295,22 +290,6 @@ export function ClassShelf({
       </div>
     </div>
   );
-}
-
-/**
- * The planner work Spectra made for each ManageBac task, found by title among
- * the class's works when no other planner work there shares that title.
- */
-function usePlannerWorks(nodes: readonly TreeNode[]) {
-  return useMemo(() => {
-    const byTitle = new Map<string, TreeNode | null>();
-    for (const node of nodes) {
-      if (node.source?.blueprintKey !== "planner_task") continue;
-      const title = node.name.trim();
-      byTitle.set(title, byTitle.has(title) ? null : node);
-    }
-    return (task: SchoolTask) => byTitle.get(task.title.trim()) ?? null;
-  }, [nodes]);
 }
 
 /** What each planner work is (due when, made for a school task, done), by its work id. */

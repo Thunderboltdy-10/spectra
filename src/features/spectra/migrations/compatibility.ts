@@ -9,17 +9,6 @@ import { SPECTRA_PROTOCOL_VERSIONS } from "./protocol";
 
 type JsonRecord = Record<string, unknown>;
 
-export function resolveLegacySpectraRoute(pathname: string) {
-  if (pathname === "/artifacts") return "/library";
-  if (pathname.startsWith("/artifacts/"))
-    return `/library/${pathname.slice("/artifacts/".length)}`;
-  if (pathname === "/timetable" || pathname.startsWith("/timetable/"))
-    return "/calendar";
-  if (pathname === "/memory" || pathname.startsWith("/memory/"))
-    return "/settings?section=privacy";
-  return null;
-}
-
 export class LegacyArtifactTransportAdapter
   implements ArtifactCollaborationTransport
 {

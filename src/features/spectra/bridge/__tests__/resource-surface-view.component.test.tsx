@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpectraArtifact } from "../../data/api";
+import { fakePdfjs, stubViewerBrowser } from "../../files/__tests__/fake-pdfjs";
+
+const pdf = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock("@/lib/pdfjs", () => ({ loadPdfjs: async () => pdf.current }));
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), fetch: vi.fn(), replicas: [] as Array<Record<string, unknown>> }));
 
@@ -28,9 +32,11 @@ function artifact(title: string, nativeFormat: string) {
 }
 
 beforeAll(async () => {
-  await import("../../files/office-view");
+  await Promise.all([import("../../files/office-view"), import("../../files/pdf-view"), import("../../files/image-view")]);
 }, 30_000);
 beforeEach(() => {
+  stubViewerBrowser();
+  pdf.current = fakePdfjs([["Syllabus"]]);
   mocks.load.mockReset();
   mocks.fetch.mockReset();
   mocks.replicas = [{ kind: "cloud", state: "current", payloadRef: "blob-1" }];
@@ -42,11 +48,20 @@ afterEach(() => {
 });
 
 describe("A Library file's read-only view", () => {
-  it("shows a PDF in the shared viewer instead of an icon alone", async () => {
+  it("opens a PDF in Spectra's viewer right on the page, never as a download", async () => {
     render(<ResourceSurface artifact={artifact("Syllabus.pdf", "pdf")} onClose={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: "View" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByTitle("Syllabus.pdf").getAttribute("src")).toBe("/api/spectra/native?artifactId=work-pdf");
+    expect(await screen.findByRole("toolbar", { name: "PDF controls" })).toBeTruthy();
+    expect((pdf.current as ReturnType<typeof fakePdfjs>).getDocument).toHaveBeenCalledWith({ url: "/api/spectra/native?artifactId=work-pdf" });
+    expect(screen.queryByRole("button", { name: "View" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Download" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "File settings" })).toBeTruthy();
+  });
+
+  it("opens a picture in the viewer too", async () => {
+    render(<ResourceSurface artifact={artifact("Garden.png", "png")} onClose={() => {}} />);
+    const picture = await screen.findByRole("img", { name: "Garden.png" });
+    expect(picture.getAttribute("src")).toBe("/api/spectra/native?artifactId=work-png");
+    expect(document.querySelector("[data-resource-viewer='image']")).toBeTruthy();
   });
 
   it("still reads an Office file when it can't open as editable artifact", async () => {

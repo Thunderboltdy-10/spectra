@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectedSection, type ConnectedSource } from "./connected-section";
 import { useTypeHidden } from "./hidden-types";
 import { FolderIssueMark } from "../bridge/folder-issues";
 import { ShelfSection } from "./shelf-fold";
@@ -20,7 +21,7 @@ import { useAuthedArgs } from "../data/use-authed-args";
 import { schoolTaskHref, useOpenSchoolTask } from "../school/open-school-task";
 import { startOfDay } from "../school/school-model";
 import { classWorkspaceIdentity, isClassWorkspace } from "./class-shelf";
-import { DueTask, useTaskPicking } from "./due-task";
+import { DueTask } from "./due-task";
 import { LibraryShelfSkeleton } from "./library-shelf-skeleton";
 import { PlaceRow, type WorkPicking } from "./library-note";
 import { relativeTime, workspaceInk } from "./node-identity";
@@ -31,6 +32,7 @@ import { applyOrder, useDragReorder } from "@/components/ui/use-drag-reorder";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { isPlaceNode, useTreeQuickView, useWorkspaceTallies, type TreeNode, nodeObjectAttrs } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
+import { shelfSelectFor, useShelfSelection } from "./shelf-selection";
 
 /*
  * The top of the Library as a shelf rather than a list (LIBRARY.md, "The
@@ -97,6 +99,7 @@ export function LibraryShelf({
   onMenu,
   onNewWorkspace,
   picking,
+  onOpenSource,
 }: {
   /** The top level of the Library, as the list would show it. */
   nodes: readonly TreeNode[];
@@ -107,15 +110,17 @@ export function LibraryShelf({
   onMenu: (event: React.MouseEvent, node: TreeNode) => void;
   onNewWorkspace?: () => void;
   picking?: WorkPicking;
+  /** Opens a connected computer or account in the Library. */
+  onOpenSource?: (source: ConnectedSource) => void;
 }) {
   const book = useClassBook();
+  const shelfSelection = useShelfSelection();
   // A task coming up opens as its planner work beside the shelf.
   const { onTaskClick } = useOpenSchoolTask();
   const recent = useTreeQuickView("recent", ["work"]);
   const mark = useLoadOnApproach(recent.status, recent.loadMore);
   const comingUp = useComingUp(now);
   const tasksHidden = useTypeHidden("planner_task");
-  const taskPicking = useTaskPicking(picking);
   const [allWorkspaces, setAllWorkspaces] = useState(false);
   const [allLoose, setAllLoose] = useState(false);
   const { preferences, update: updatePreferences } = useSpectraPreferences();
@@ -156,15 +161,20 @@ export function LibraryShelf({
     return book.named(workspace) ?? workspaces.find((place) => place.node.name === workspace)?.identity ?? null;
   };
 
-  const tile = ({ node, identity }: Place) => (
+  const tile = ({ node, identity }: Place) => {
+    const shelfPick = shelfSelectFor(shelfSelection, node);
+    return (
     <button
       key={node.nodeId}
       type="button"
       {...tileOrder.itemProps(node.nodeId)}
       {...nodeObjectAttrs(node)}
+      {...shelfPick.attrs}
+      data-picked={shelfPick.selected || undefined}
+      aria-pressed={shelfPick.selected || undefined}
       data-shelf-place={node.nodeId}
       data-life-launch
-      onClick={() => onOpen(node)}
+      onClick={(event) => shelfPick.click(event) || onOpen(node)}
       onContextMenu={(event) => onMenu(event, node)}
       title={identity.code ?? undefined}
       style={inkStyle(identity)}
@@ -182,7 +192,8 @@ export function LibraryShelf({
         </span>
       </span>
     </button>
-  );
+    );
+  };
 
   if (loading || recent.status === "LoadingFirstPage") return <LibraryShelfSkeleton />;
 
@@ -228,8 +239,7 @@ export function LibraryShelf({
                     task={task}
                     now={now}
                     place={identity?.name ?? task.className}
-                    open={taskPicking ? taskPicking.open(task) : { href: schoolTaskHref(task.recordId), onClick: onTaskClick(task.recordId) }}
-                    picked={taskPicking?.picked(task)}
+                    open={{ href: schoolTaskHref(task.recordId), onClick: onTaskClick(task.recordId) }}
                   />
                 </li>
                 );
@@ -243,8 +253,14 @@ export function LibraryShelf({
 
       </div>
 
-      {loose.length ? (
+      {loose.length || onOpenSource ? (
         <aside aria-label={looseTitle} className="library-shelf-side">
+          {onOpenSource ? (
+            <ShelfSection foldKey="library:connected" id="shelf-connected" title="Connected">
+              <ConnectedSection bare activeKey={null} onOpen={onOpenSource} />
+            </ShelfSection>
+          ) : null}
+          {loose.length ? (
           <ShelfSection foldKey="library:loose" id="shelf-loose" title={looseTitle}>
             <ul className="library-loose">
               {shownLoose.map((node) => (
@@ -271,6 +287,7 @@ export function LibraryShelf({
               </button>
             ) : null}
           </ShelfSection>
+          ) : null}
         </aside>
       ) : null}
 

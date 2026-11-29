@@ -10,6 +10,7 @@ import type { CommandEffectKind, CommandExecutionResult } from "./types";
 import { aiSyncPurpose } from "../../../../shared/school-sync";
 import { expectLanding } from "../anchors/open-anchor";
 import { HOME_PATH, threadHref } from "../chat/home-routes";
+import { findPlace } from "../find/find-places";
 
 export type ApplicationCommandDispatcher = (
   commandId: string,
@@ -175,6 +176,14 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
           const readiness = readinessFrom(await host.openRoute(DEVICES_HREF));
           return completed(commandId, "navigate", "Devices opened.", readiness);
         }
+        if (destination === "place") {
+          // The same places Ctrl+K lists, so the AI and a person go the same way.
+          const place = targetId ? findPlace(targetId) : undefined;
+          if (!place) throw new Error("APPLICATION_COMMAND_INVALID_PARAMS: app.navigate needs a place id Ctrl+K lists");
+          if (!host.openRoute) throw new Error("APPLICATION_COMMAND_HANDLER_UNAVAILABLE: app.navigate");
+          const readiness = readinessFrom(await host.openRoute(place.href));
+          return completed(commandId, "navigate", `${place.title} opened.`, readiness, { href: place.href });
+        }
         if (destination === "artifact") {
           if (!targetId) throw new Error("APPLICATION_COMMAND_INVALID_PARAMS: app.navigate requires targetId for artifacts");
           const readiness = readinessFrom(await host.openArtifact(targetId, "panel"));
@@ -205,6 +214,8 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
       case "app.page.school":
       case "app.page.analytics":
       case "app.page.profile":
+      case "app.page.profile.account":
+      case "app.page.profile.connections":
       case "app.chat.new":
       case "app.devices.open": {
         const href = routeFor(commandId);
@@ -394,8 +405,9 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
         }, "ManageBac resource import requested.");
       }
       case "app.settings.manage-account": {
-        const readiness = readinessFrom(await host.navigate("settings", "account"));
-        return completed(commandId, "navigate", "Account settings opened.", readiness);
+        if (!host.openRoute) throw new Error(`APPLICATION_COMMAND_HANDLER_UNAVAILABLE: ${commandId}`);
+        const readiness = readinessFrom(await host.openRoute("/profile/account"));
+        return completed(commandId, "navigate", "Profile › Account opened.", readiness, { href: "/profile/account" });
       }
       case "app.settings.clear-compute-cache": {
         return dispatchSemantic(commandId, "mutate", "settings.clearLocalComputeCache", {}, "Local compute cache clear requested.");

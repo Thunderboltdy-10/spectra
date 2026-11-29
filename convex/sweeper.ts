@@ -8,6 +8,9 @@ import { releaseSnapshotObject } from "./artifactSnapshots";
 import { reconcileDurablePayloadOwners } from "./durablePayloadOwnership";
 import { purgeExpiredTrash } from "./orgTree";
 import { platformStopped } from "./platformControls";
+import { TRASH_KEEP_MS } from "../shared/trash";
+import { LIBRARY_REMOVAL_KEEP_MS } from "./libraryIndexShared";
+import { settleTaskMoves } from "./taskMoves";
 
 /*
  * One nightly sweeper (docs/workspace/06-data.md, "How long things stay").
@@ -23,7 +26,7 @@ const WEEK = 7 * DAY;
 /** Runs keep their full trace this long (Trace). */
 export const RUN_TRACE_KEEP_MS = 7 * DAY;
 /** Trash empties itself after this long (Truth). */
-export const TRASH_KEEP_MS = 30 * DAY;
+export { TRASH_KEEP_MS };
 /** A claim whose lease ran out this long ago was left behind by its client. */
 export const CLAIM_LEFT_BEHIND_MS = DAY;
 /** The sweeper's own records. */
@@ -267,7 +270,7 @@ export function monthsBefore(now: number, months: number) {
   return date.toISOString().slice(0, 7);
 }
 
-/** Model prices past their 400 days, AI usage months and legacy meter rows past 13 months, the sweeper's own old records. */
+/** Model prices past their 400 days, AI usage months and legacy meter rows past 13 months, the sweeper's own old records, Library removal markers past 30 days. */
 async function expireRecords(ctx: MutationCtx, now: number): Promise<PassResult> {
   const removed: Counts = {};
   const prices = await ctx.db
@@ -295,10 +298,16 @@ async function expireRecords(ctx: MutationCtx, now: number): Promise<PassResult>
     .take(SMALL_BATCH);
   for (const row of nights) await ctx.db.delete(row._id);
   add(removed, "sweeperNights", nights.length);
+  const markers = await ctx.db
+    .query("libraryRemovals")
+    .withIndex("by_removed", (q) => q.lt("removedAt", now - LIBRARY_REMOVAL_KEEP_MS))
+    .take(SMALL_BATCH);
+  for (const row of markers) await ctx.db.delete(row._id);
+  add(removed, "libraryRemovals", markers.length);
   return {
     removed,
     compacted: {},
-    more: [prices, months, meters, nights].some((rows) => rows.length === SMALL_BATCH),
+    more: [prices, months, meters, nights, markers].some((rows) => rows.length === SMALL_BATCH),
   };
 }
 
@@ -319,6 +328,7 @@ export const SWEEPER_TASKS = {
   claims: retireClaims,
   records: expireRecords,
   maintenance: kickMaintenance,
+  taskMoves: settleTaskMoves,
 } satisfies Record<string, Task>;
 
 export type SweeperTask = keyof typeof SWEEPER_TASKS;

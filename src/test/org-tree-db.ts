@@ -49,6 +49,9 @@ const INDEXES: Record<string, Record<string, string[]>> = {
   spectraMessages: {
     by_thread: ["threadId"],
   },
+  spectraRunTabs: {
+    by_thread: ["threadId"],
+  },
   spectraWorkspaces: {
     by_account_starter: ["ownerAccountId", "starterKey"],
     by_account_status: ["ownerAccountId", "status"],

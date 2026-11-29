@@ -262,7 +262,7 @@ describe("AI UI events", () => {
       });
       expect(routes).toEqual(["settings"]);
       // The app-wide navigator moves the page with the client router.
-      expect(router.push).toHaveBeenCalledWith("/settings?section=appearance");
+      expect(router.push).toHaveBeenCalledWith("/settings/appearance");
       expect(container.querySelector("[data-spectra-follow-ai-viewport='true']")?.textContent)
         .toContain("Changing the theme");
       const cursor = container.querySelector<SVGElement>("[data-spectra-follow-ai-cursor='true']");

@@ -103,6 +103,9 @@ Added by this plan:
 9. **Fetch only what is on screen, then only what changed.** Pages read the rows on screen; everything else comes
    from the device's cache and a changes-since query (below).
 10. **No telemetry writes in Convex.** Usage is a log line, not a row.
+11. **A poll that fails waits longer each time.** Every client poll and every retry doubles its wait after a failure,
+    up to five minutes, and starts over after a success. A run the server couldn't read once drew a poll every four
+    seconds from one client: 57 errors in a few minutes on `/api/spectra`.
 
 ## The hot spots to fix first
 
@@ -123,6 +126,15 @@ File bytes move from Convex's file storage to Cloudflare R2, behind the existing
 which is already the one place that stores and releases bytes. Convex keeps metadata, hashes and references; uploads
 and downloads use short-lived signed R2 addresses, made by a Worker. New bytes go to R2 from the day it ships; a
 budgeted mover copies existing files across and deletes them from Convex.
+
+How it works (`convex/blobStore.ts`, `convex/blobMover.ts`, `workers/blobs`): a payload row holds an R2 key or, until
+the mover reaches it, a Convex storage id, and every read, check and release goes through one module that knows which.
+An upload address is signed for one key, one method and 15 minutes; the Worker measures what arrives and answers with
+a signed receipt of its size and hash, which is the only proof Convex accepts. Read addresses last at least an hour
+and end on ten-minute steps, so a cached query hands out one that works. Keys are written once. The mover runs every
+15 minutes, at most 20 files and 64 MB a run, smallest first, and a row takes its R2 key only when the receipt matches
+it. The Bridge still sends its uploads to Convex storage until its next release, and the mover takes them across within
+the quarter hour. Without the Worker's two settings (a local instance) bytes stay in Convex storage.
 
 **Snapshots** of synced files (02) live in R2: one compressed snapshot per synced artifact, replaced when a new
 version is agreed with the source. It is the merge base, the first thing an idle artifact opens from, what Trash

@@ -17,3 +17,12 @@ describe("a stored file as something to read", () => {
     expect(asReadable("a.dat", "dat", "x/y", new Uint8Array(200).fill(0xff))).toBeNull();
   });
 });
+
+describe("a file's reading kept by version", () => {
+  it("reads a version once and keeps it apart from the next", async () => {
+    const { keepReading, keptReading } = await import("./stored-files");
+    keepReading("v1", [{ type: "text", text: "File cells.pdf, page 1: Mitosis" }]);
+    expect(keptReading("v1")).toEqual([{ type: "text", text: "File cells.pdf, page 1: Mitosis" }]);
+    expect(keptReading("v2")).toBeNull();
+  });
+});

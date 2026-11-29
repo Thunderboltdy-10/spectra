@@ -113,6 +113,20 @@ Each status glyph uses its state hue on the accent.
 | Clock | A face whose accent hand moves on when hovered |
 | Shield | A shield with an accent tick: verified, permitted |
 | Help | A circle with an accent question mark |
+| Needs you | A filled dot: only the person can decide this |
+| No access | A link pulled apart, with three short accent breaks |
+
+The six states a synced thing is in (Synced, Syncing, Waiting, Needs you, Paused, No access) each use one of these: Synced draws nothing, Syncing the turning arrows, Waiting the clock, Paused the pause bars. `src/features/spectra/sync/states.ts` holds the mapping.
+
+### Sources
+
+Muted, beside a synced thing's state. Copies and Spectra-only artifacts have none.
+
+| Glyph | Telling detail |
+| --- | --- |
+| Computer | A laptop with an accent hinge |
+| Drive | A three-sided fold with an accent base |
+| OneDrive | A cloud with an accent line across it |
 
 ### Actions outside workbars
 

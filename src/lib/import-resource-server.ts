@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { convexMutation } from "@/lib/convex-server";
+import { sendPayload } from "@/lib/payload-upload-server";
 import { nativeMediaType } from "../../shared/native-formats";
 import type { Id } from "../../convex/_generated/dataModel";
 
@@ -57,21 +58,7 @@ export async function importResource(input: {
   });
   const workId = created.artifactId as Id<"spectraArtifacts">;
   try {
-    const uploadUrl = await convexMutation<{ workId: Id<"spectraArtifacts"> }, string>("payloads:issueUpload", { workId });
-    const uploaded = await fetch(uploadUrl, {
-      method: "POST",
-      headers: { "Content-Type": input.mimeType },
-      body: new Uint8Array(input.bytes) as unknown as BodyInit,
-    });
-    const stored = (await uploaded.json().catch(() => null)) as { storageId?: string } | null;
-    if (!uploaded.ok || !stored?.storageId) throw new Error("RESOURCE_PAYLOAD_UPLOAD_FAILED");
-    const payload = await convexMutation<Record<string, unknown>, { payloadRef: string }>("payloads:put", {
-      workId,
-      hash: sha256,
-      storageId: stored.storageId as Id<"_storage">,
-      bytes: input.bytes.byteLength,
-      mediaType: input.mimeType.slice(0, 120),
-    });
+    const payload = await sendPayload({ workId, bytes: input.bytes, mediaType: input.mimeType, hash: sha256, failure: "RESOURCE_PAYLOAD_UPLOAD_FAILED" });
     await convexMutation("replicas:attachPortablePayload", { workId, payloadRef: payload.payloadRef, contentHash: sha256, nativeFormat });
     return { artifactId: created.artifactId, nodeId: created.nodeId, nativeFormat, bytes: input.bytes.byteLength, sha256 };
   } catch (error) {

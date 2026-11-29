@@ -9,15 +9,19 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { useConvex, useMutation } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { SelectField } from "@/components/ui/select";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
-import { Search, X } from "@/components/icons/glyph-icons";
+import { Icon } from "@/components/icons";
+import { SpectraMark } from "@/components/spectra-mark";
 import { toast } from "@/components/ui/toast";
-import { cn } from "@/lib/utils";
 import { useFollowAi } from "../collaboration/follow-ai";
 import { appSurfaceFromPathname } from "../collaboration/app-choreography";
 import { spectraBus } from "../events";
@@ -28,10 +32,7 @@ import {
   buildKBarEntries,
   commandContextForKBar,
   KBAR_SEMANTIC_KINDS,
-  mergeKBarResults,
-  searchKBarWorkspaces,
   semanticKBarResults,
-  type KBarSearchResult,
   type KBarContext,
   type KBarEntry,
 } from "../commands";
@@ -40,6 +41,34 @@ import { useSemanticSearch } from "../semantic/use-semantic";
 import { requestViewportAction, type ViewportView } from "../viewport-readiness";
 import { isHomePath, threadHref } from "../chat/home-routes";
 import { workspaceHref } from "../pages/shell-location";
+import { settingsHref } from "../app-map";
+import { readIdentity } from "../administration/identity";
+import { libraryIndex, useIndexAnswer } from "../library-index/library-index";
+import type { IndexRequest } from "../library-index/index-query";
+import type { TreeNode } from "../organization/tree-client";
+import { useTreeActions } from "../organization/tree-client";
+import { blueprintChoices } from "./artifact-blueprint-sheet";
+import { useSpectraMotion } from "../motion/motion-level";
+import { presentNode } from "../artifacts/presentation";
+import { FIND_PLACES, matchedRange, placesFor, type FindPlace } from "../find/find-places";
+import {
+  destinationRows,
+  findGroups,
+  flatRows,
+  scopedGroups,
+  type FindAction,
+  type FindGroup,
+  type FindRow,
+  type Glyph,
+} from "../find/find-rows";
+import { useOutsideFinds } from "../find/use-outside-finds";
+
+/*
+ * Ctrl+K (docs/workspace/01-map.md, "Ctrl+K: find, open and do"). One box,
+ * anywhere: places, things in the Library, things to do, what a connected
+ * account has that the Library doesn't yet, and when nothing matches, asking
+ * Spectra. Arrows move, Enter opens or runs, Tab fills in.
+ */
 
 function routeTarget(href: string): { view: ViewportView; targetId: string } {
   const url = new URL(href, "http://spectra.local");
@@ -61,19 +90,19 @@ function routeTarget(href: string): { view: ViewportView; targetId: string } {
       ? { view: "artifact", targetId: decodeURIComponent(artifactId) }
       : { view: "library", targetId: "library" };
   }
-  return { view: appSurfaceFromPathname(url.pathname, url.search) as ViewportView, targetId: url.pathname };
+  return { view: appSurfaceFromPathname(url.pathname) as ViewportView, targetId: url.pathname };
 }
 
 function commandFailureMessage(error: unknown, label: string) {
   const raw = error instanceof Error ? error.message : "";
   if (raw.startsWith("APPLICATION_COMMAND_INVALID_PARAMS"))
-    return `${label} needs one more valid detail.`;
+    return `${label} needs one more detail.`;
   if (raw.startsWith("APPLICATION_COMMAND_HANDLER_UNAVAILABLE"))
-    return `${label} is not available on this surface yet.`;
+    return `${label} isn't available on this page.`;
   if (raw.includes("TARGET_NOT_FOUND") || raw === "RUN_THREAD_NOT_FOUND")
-    return "That item is no longer available.";
+    return "That's no longer there.";
   if (raw.includes("could not") || raw.includes("Could not")) return raw;
-  return `${label} could not be completed. Try again when the target surface is ready.`;
+  return `${label} didn't work. Try again.`;
 }
 
 function initialContext(pathname: string, searchParams: URLSearchParams, activeRunIds: readonly string[], followingAi: boolean, continueCurrentConversation: boolean, mountedArtifactId?: string, mountedArtifactType?: string): KBarContext {
@@ -94,27 +123,59 @@ function initialContext(pathname: string, searchParams: URLSearchParams, activeR
   };
 }
 
+/** Commands Ctrl+K lists as places instead: opening a page is going to it. */
+const OPENS_A_PLACE = new Set(["app.devices.open", "app.calendar.open", "app.navigate", "app.work.open", "app.thread.open"]);
+const opensAPlace = (entry: KBarEntry) => entry.command.id.startsWith("app.page.") || OPENS_A_PLACE.has(entry.command.id);
+
+const NEW_LABELS: Record<string, string> = { sheets: "spreadsheet", flashcard_deck: "flashcard deck", planner_task: "task" };
+
+/** What the box can make: one "New …" per kind of artifact, and a folder. */
+const NEW_ACTIONS: readonly FindAction[] = [
+  ...blueprintChoices.map((choice): FindAction => ({
+    id: `new:${choice.key}`,
+    label: `New ${NEW_LABELS[choice.key] ?? choice.label.toLowerCase()}`,
+    glyph: presentNode(choice.key).glyph,
+    tint: presentNode(choice.key).color,
+    words: ["create", "make", `new ${choice.label.toLowerCase()}`, choice.label],
+    within: "Library",
+  })),
+  { id: "new:folder", label: "New folder", glyph: "folder", words: ["create folder", "make a folder"], within: "Library" },
+];
+
+/** Where the box has been narrowed to, by Tab. */
+type Scope =
+  | { kind: "inside"; nodeId: string; name: string }
+  | { kind: "move"; nodeIds: string[]; name: string };
+
+const THINGS: readonly TreeNode["kind"][] = ["folder", "workspace", "work", "thread"];
+const PLACES_ONLY: readonly TreeNode["kind"][] = ["folder", "workspace"];
+
 export function UniversalKBar() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
+  const convex = useConvex();
   const { following } = useFollowAi();
   const { preferences, replace: replacePreferences } = useSpectraPreferences();
+  const motionLevel = useSpectraMotion();
   const [open, setOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [query, setQuery] = useState("");
-  const [workspaceResults, setWorkspaceResults] = useState<KBarSearchResult[]>([]);
-  const [searchingWorkspaces, setSearchingWorkspaces] = useState(false);
+  const [scope, setScope] = useState<Scope | null>(null);
   const [selected, setSelected] = useState(0);
   const [parametersFor, setParametersFor] = useState<KBarEntry | null>(null);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [confirming, setConfirming] = useState<KBarEntry | null>(null);
   const [running, setRunning] = useState(false);
   const [resultMessage, setResultMessage] = useState<string | null>(null);
+  const [person, setPerson] = useState({ schoolAdmin: false, operator: false });
   const [activeRunIds, setActiveRunIds] = useState<readonly string[]>(
     () => spectraBus.getQuery("run.active")?.runIds ?? [],
   );
   const inputRef = useRef<HTMLInputElement>(null);
-  const searchAbortRef = useRef<AbortController | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const treeActions = useTreeActions();
+  const syncNow = useMutation(api.bridge.syncNow);
   useEffect(() => spectraBus.subscribe("run.active", ({ runIds }) => {
     setActiveRunIds(runIds);
   }), []);
@@ -155,11 +216,13 @@ export function UniversalKBar() {
     setConfirming(null);
     setResultMessage(null);
     setQuery("");
+    setScope(null);
     setSelected(0);
   }, []);
 
-  const closeKBar = useCallback(() => {
-    searchAbortRef.current?.abort();
+  /** `leaving`: the box is opening another page, so it goes at once instead of fading over it. */
+  const closeKBar = useCallback((leaving = false) => {
+    setLeaving(leaving);
     setOpen(false);
     setParametersFor(null);
     setConfirming(null);
@@ -181,6 +244,24 @@ export function UniversalKBar() {
     return () => window.removeEventListener("keydown", onShortcut);
   }, [open, openKBar]);
 
+  // Opening reads the device's index and asks once what changed; who is
+  // signed in decides which admin pages are places.
+  useEffect(() => {
+    if (!open) return;
+    void libraryIndex.open().then(() => libraryIndex.catchUp(convex)).catch(() => undefined);
+    let live = true;
+    void readIdentity()
+      .then((identity) => {
+        if (!live) return;
+        const next = { schoolAdmin: identity?.membership?.role === "school_admin", operator: identity?.account.platformOperator === true };
+        setPerson((current) => (current.schoolAdmin === next.schoolAdmin && current.operator === next.operator ? current : next));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [convex, open]);
+
   // The search box takes focus for the list only. A parameter step focuses its
   // own first field (autoFocus); refocusing the read-only search box here took
   // the cursor away from the value the command had just asked for.
@@ -189,58 +270,74 @@ export function UniversalKBar() {
     inputRef.current?.focus();
   }, [open, parametersFor, confirming]);
 
-  useEffect(() => {
-    if (!open || parametersFor || confirming) return;
-    const controller = new AbortController();
-    searchAbortRef.current?.abort();
-    searchAbortRef.current = controller;
-    const timer = window.setTimeout(() => {
-      const trimmed = query.trim();
-      if (!trimmed) {
-        setWorkspaceResults([]);
-        setSearchingWorkspaces(false);
-        return;
-      }
-      setSearchingWorkspaces(true);
-      void searchKBarWorkspaces(trimmed, controller.signal)
-        .then((next) => {
-          if (!controller.signal.aborted) {
-            setWorkspaceResults(next);
-            setSelected(0);
-          }
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted) {
-            setWorkspaceResults([]);
-            setResultMessage(error instanceof Error ? error.message : "Search could not be completed.");
-          }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearchingWorkspaces(false);
-        });
-    }, 160);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [confirming, open, parametersFor, query]);
+  const listing = open && !parametersFor && !confirming;
+  const term = query.trim();
 
-  // Work and chats come from the semantic layer, by meaning and words; what is open ranks first.
+  // Things, from the Library index on this device (a worker once it is large).
+  const indexRequest: IndexRequest | null = !listing
+    ? null
+    : scope?.kind === "move"
+      ? term ? { kind: "search", term, kinds: PLACES_ONLY } : { kind: "quick", view: "recent", kinds: PLACES_ONLY }
+      : term
+        ? { kind: "search", term, kinds: THINGS, ...(scope ? { scopeNodeId: scope.nodeId } : {}) }
+        : scope
+          ? { kind: "children", parentId: scope.nodeId, withoutThreads: true }
+          : { kind: "quick", view: "recent", kinds: ["folder", "workspace", "work"] };
+  const indexAnswer = useIndexAnswer(indexRequest, 40);
+  const indexRows = useMemo(() => indexAnswer ?? [], [indexAnswer]);
+
+  // Artifacts by their words and chats by meaning, from the semantic layer.
   const semantic = useSemanticSearch(query, {
     kinds: [...KBAR_SEMANTIC_KINDS],
-    limit: 20,
-    enabled: open && !parametersFor && !confirming,
+    limit: 12,
+    enabled: listing && !scope && term.length > 1,
     openItemIds: [context.activeArtifactId, context.activeThreadId].filter((id): id is string => Boolean(id)),
   });
-  const results = useMemo(
-    () => mergeKBarResults(semanticKBarResults(semantic.results), workspaceResults),
-    [semantic.results, workspaceResults],
+  const outside = useOutsideFinds(scope ? "" : query, listing);
+
+  const places = useMemo<FindPlace[]>(() => placesFor(person), [person]);
+  const commands = useMemo(
+    () => buildKBarEntries(APP_COMMANDS, context, query, []).filter((entry) => !opensAPlace(entry)),
+    [context, query],
   );
-  const searching = searchingWorkspaces || (semantic.status === "loading" && !semantic.results.length);
-  const entries = useMemo(
-    () => buildKBarEntries(APP_COMMANDS, context, query, results),
-    [context, query, results],
-  );
+  const openWork = context.activeArtifactId ? libraryIndex.workNode(context.activeArtifactId) : undefined;
+  const actions = useMemo<FindAction[]>(() => {
+    const list: FindAction[] = [...NEW_ACTIONS];
+    if (outside.hasComputer) list.push({ id: "sync-now", label: "Sync now", glyph: "syncing", words: ["refresh", "sync computers", "update files"], within: "Your computers" });
+    if (openWork) list.push({ id: "move", label: "Move to…", glyph: "folderTree", words: ["move", "file in", "put in"], within: openWork.name, asksWhere: true });
+    return list;
+  }, [openWork, outside.hasComputer]);
+
+  const groups = useMemo<FindGroup[]>(() => {
+    if (scope?.kind === "move") {
+      const rows = destinationRows(indexRows, term, new Set(scope.nodeIds));
+      return rows.length ? [{ key: "places", title: "Move to", rows }] : [];
+    }
+    if (scope) return scopedGroups(indexRows, term);
+    return findGroups({
+      query,
+      places,
+      commands,
+      actions,
+      indexRows: term ? indexRows : [],
+      semantic: semanticKBarResults(semantic.results),
+      recent: term ? [] : indexRows,
+      outside: outside.finds,
+      looks: outside.looks,
+      whereIs: (workId) => libraryIndex.workNode(workId),
+    });
+  }, [actions, commands, indexRows, outside.finds, outside.looks, places, query, scope, semantic.results, term]);
+  const rows = useMemo(() => flatRows(groups), [groups]);
+  const searching = listing && term.length > 1 && (outside.searching || (semantic.status === "loading" && !semantic.results.length));
+
+  // A new answer puts the cursor back on the best match.
+  useEffect(() => setSelected(0), [query, scope]);
+  const current = rows[Math.min(selected, rows.length - 1)];
+  const currentId = current?.id;
+  useEffect(() => {
+    if (!currentId) return;
+    document.getElementById(`find-${currentId}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [currentId]);
 
   const openRoute = useCallback((href: string) => {
     const target = routeTarget(href);
@@ -276,7 +373,7 @@ export function UniversalKBar() {
       : destination === "workspace"
         ? workspaceHref(targetId)
         : destination === "settings"
-          ? targetId ? `/settings?section=${encodeURIComponent(targetId)}` : "/settings"
+          ? settingsHref(targetId)
           : "/calendar";
     return openRoute(href);
   }, [openRoute]);
@@ -318,7 +415,7 @@ export function UniversalKBar() {
       if (targetField) {
         const rankedTarget = params[targetField];
         if (!currentTarget || rankedTarget !== currentTarget) {
-          setResultMessage("The active target changed. Close this command and open it again for the current artifact.");
+          setResultMessage("What's open changed. Close this and try again.");
           return;
         }
         params = { ...params, [targetField]: currentTarget };
@@ -326,7 +423,7 @@ export function UniversalKBar() {
       const currentCommandContext = commandContextForKBar(currentContext, dispatch);
       const value = await entry.command.execute(currentCommandContext, params);
       if (value === false) {
-        setResultMessage("No changes were made.");
+        setResultMessage("Nothing changed.");
         return;
       }
       if (value && typeof value === "object" && value.status !== "completed") {
@@ -335,14 +432,14 @@ export function UniversalKBar() {
       }
       const message = value && typeof value === "object"
         ? value.message
-        : `${entry.label} completed.`;
+        : `${entry.label} done.`;
       const effect = value && typeof value === "object"
         ? value.effect
         : entry.command.effect?.kind;
       setResultMessage(message);
       setParametersFor(null);
       setConfirming(null);
-      closeKBar();
+      closeKBar(effect !== "toggle" && effect !== "mutate");
       // The bar closes on success, so its status line is never read. A
       // change with nothing new on screen (a setting, a saved edit) says what
       // happened in a toast; navigation and opening show their own result.
@@ -357,7 +454,7 @@ export function UniversalKBar() {
   const startEntry = useCallback((entry: KBarEntry) => {
     const availability = entry.command.availability(commandContext);
     if (availability.state !== "enabled") {
-      setResultMessage(availability.state === "disabled" ? availability.reason : "This action is not available here.");
+      setResultMessage(availability.state === "disabled" ? availability.reason : "This isn't available here.");
       return;
     }
     const seeded = { ...(entry.params ?? {}) };
@@ -386,7 +483,7 @@ export function UniversalKBar() {
       parameter.required && (draft[parameter.name] === undefined || draft[parameter.name] === ""),
     );
     if (missing) {
-      setResultMessage(`${missing.label} is required.`);
+      setResultMessage(`${missing.label} is needed.`);
       return;
     }
     if (parametersFor.command.effect?.confirmation && parametersFor.command.effect.confirmation !== "none") {
@@ -396,22 +493,131 @@ export function UniversalKBar() {
     void executeEntry(parametersFor, draft);
   }, [draft, executeEntry, parametersFor]);
 
+  /** Tab: narrow to a folder or a destination, or put the row's name in the box. */
+  const fillIn = useCallback((row: FindRow) => {
+    if (row.kind === "action" && row.action.asksWhere && openWork) {
+      setScope({ kind: "move", nodeIds: [openWork.nodeId], name: openWork.name });
+      setQuery("");
+      return true;
+    }
+    if (row.kind === "thing" && row.container && (row.thing.type === "folder" || row.thing.type === "workspace")) {
+      const nodeId = row.thing.type === "folder" ? row.thing.nodeId : row.thing.nodeId;
+      if (nodeId) {
+        setScope({ kind: "inside", nodeId, name: row.label });
+        setQuery("");
+        return true;
+      }
+    }
+    if (row.kind === "ask" || row.label === query) return false;
+    setQuery(row.label);
+    return true;
+  }, [openWork, query]);
+
+  const addOutside = useCallback(async (row: Extract<FindRow, { kind: "outside" }>) => {
+    if (row.outside.state === "added") {
+      if (row.outside.workId) {
+        closeKBar();
+        void openArtifact(row.outside.workId);
+      }
+      return;
+    }
+    if (row.outside.state === "adding") return;
+    try {
+      const workId = await outside.add(row.outside);
+      toast.success(`${row.label} is in your Library.`, { action: { label: "Open", onClick: () => void openArtifact(workId) } });
+    } catch (error) {
+      setResultMessage(error instanceof Error ? error.message : "That couldn't be added. Try again.");
+    }
+  }, [closeKBar, openArtifact, outside]);
+
+  const runRow = useCallback((row: FindRow) => {
+    switch (row.kind) {
+      case "command":
+        startEntry(row.entry);
+        return;
+      case "outside":
+        void addOutside(row);
+        return;
+      case "action":
+        if (row.action.asksWhere) {
+          fillIn(row);
+          return;
+        }
+        closeKBar(row.action.id.startsWith("new:"));
+        if (row.action.id.startsWith("new:")) {
+          router.push(`/library?new=${encodeURIComponent(row.action.id.slice(4))}`);
+        } else if (row.action.id === "sync-now") {
+          void syncNow({})
+            .then((answer) => toast.success((answer as { throttled?: boolean }).throttled ? "Already syncing. It'll be done in a moment." : "Syncing your computers now."))
+            .catch(() => toast.error("Syncing didn't start. Try again."));
+        }
+        return;
+      case "destination": {
+        if (scope?.kind !== "move") return;
+        const name = row.label;
+        closeKBar();
+        void treeActions
+          .move(scope.nodeIds, row.nodeId)
+          .then(() => toast.success(`Moved to ${name}.`))
+          .catch(() => toast.error(`${scope.name} couldn't be moved there.`));
+        return;
+      }
+      case "ask":
+        closeKBar();
+        // The island sends it from the page in view, so Spectra knows where the question was asked.
+        spectraBus.emit("island.compose", { text: row.text, send: true });
+        return;
+      default:
+        break;
+    }
+    // A work opens beside the page; everything else opens a page.
+    closeKBar(!(row.kind === "thing" && row.thing.type === "work"));
+    if (row.kind === "place") void openRoute(row.href);
+    else if (row.kind === "look") void openRoute(`/library?add=${encodeURIComponent(row.sourceKey)}`);
+    else if (row.kind === "thing") {
+      const thing = row.thing;
+      if (thing.type === "work")
+        void Promise.resolve(dispatch("app.work.open", { workId: thing.workId, surface: "panel", ...(thing.region ? { region: thing.region } : {}) })).catch(() => openArtifact(thing.workId));
+      else if (thing.type === "folder") void openRoute(`/library?nodeId=${encodeURIComponent(thing.nodeId)}`);
+      else if (thing.type === "workspace") void openRoute(workspaceHref(thing.workspaceId));
+      else void openRoute(threadHref(thing.threadId));
+    }
+  }, [addOutside, closeKBar, dispatch, fillIn, openArtifact, openRoute, router, scope, startEntry, syncNow, treeActions]);
+
   const onDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Keys from a portalled list (an open Select) bubble through React but
     // belong to that list: its Escape closes the list, not this step.
     if (!event.currentTarget.contains(event.target as Node)) return;
-    if (parametersFor || confirming || !entries.length) return;
+    if (parametersFor || confirming) return;
+    if (event.key === "Backspace" && scope && !query) {
+      event.preventDefault();
+      setScope(null);
+      return;
+    }
+    if (!rows.length) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setSelected((value) => (value + 1) % entries.length);
+      setSelected((value) => (value + 1) % rows.length);
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setSelected((value) => (value - 1 + entries.length) % entries.length);
+      setSelected((value) => (value - 1 + rows.length) % rows.length);
+    } else if (event.key === "Tab" && !event.shiftKey && current) {
+      if (fillIn(current)) event.preventDefault();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      startEntry(entries[selected] ?? entries[0]!);
+      if (current) runRow(current);
     }
   };
+
+  const placeholder = parametersFor
+    ? "Enter a value…"
+    : confirming
+      ? "Check this first"
+      : scope?.kind === "move"
+        ? "Which folder?"
+        : scope
+          ? `Find in ${scope.name}`
+          : "Find anything, or ask Spectra";
 
   return (
     <Dialog
@@ -428,6 +634,7 @@ export function UniversalKBar() {
           // Escape steps back one level; only the list closes the bar.
           if (confirming) setConfirming(null);
           else if (parametersFor) setParametersFor(null);
+          else if (scope) setScope(null);
           else return;
           event.preventDefault();
         }}
@@ -435,11 +642,30 @@ export function UniversalKBar() {
           event.preventDefault();
           inputRef.current?.focus();
         }}
-        className="top-[12vh] max-w-2xl translate-y-0 gap-0 overflow-hidden p-0"
+        overlayClassName={leaving ? "find-leaving" : undefined}
+        className={`find-box top-[12vh] max-w-[680px] translate-y-0 gap-0 overflow-hidden p-0${leaving ? " find-leaving" : ""}`}
       >
-        <DialogTitle className="sr-only">Spectra command bar</DialogTitle>
-        <div className="flex items-center gap-3 border-b border-[var(--border-default)] px-4">
-          <Search className="h-4 w-4 shrink-0 text-[var(--text-tertiary)]" aria-hidden="true" />
+        <DialogTitle className="sr-only">Find anything</DialogTitle>
+        <div className="find-head">
+          <Icon name="search" size={18} className="find-head-glyph" />
+          <AnimatePresence initial={false}>
+            {scope && !parametersFor && !confirming ? (
+              <motion.button
+                key={scope.kind + scope.name}
+                type="button"
+                className="find-scope"
+                initial={motionLevel.reduced ? false : { opacity: 0, scale: 0.86, x: -6 }}
+                animate={{ opacity: 1, scale: 1, x: 0 }}
+                exit={{ opacity: 0, scale: 0.86 }}
+                transition={{ type: "spring", stiffness: 520, damping: 32 }}
+                onClick={() => setScope(null)}
+                aria-label={scope.kind === "move" ? `Moving ${scope.name}. Press to stop` : `Only in ${scope.name}. Press to look everywhere`}
+              >
+                {scope.kind === "move" ? <>Move <span className="find-scope-name">{scope.name}</span> to</> : <>In <span className="find-scope-name">{scope.name}</span></>}
+                <Icon name="chevronRight" size={12} />
+              </motion.button>
+            ) : null}
+          </AnimatePresence>
           <input
             ref={inputRef}
             value={parametersFor || confirming ? "" : query}
@@ -447,13 +673,19 @@ export function UniversalKBar() {
               setQuery(event.target.value);
               setResultMessage(null);
             }}
-            placeholder={parametersFor ? "Enter a value…" : confirming ? "Review this action" : "Search commands, artifact, workspaces, conversations…"}
+            placeholder={placeholder}
+            aria-label="Find anything, or ask Spectra"
+            aria-controls="find-list"
+            aria-activedescendant={current ? `find-${current.id}` : undefined}
+            role="combobox"
+            aria-expanded={listing}
             readOnly={Boolean(parametersFor || confirming)}
-            className="h-14 min-w-0 flex-1 border-0 bg-transparent text-body outline-none ring-0 placeholder:text-[var(--text-tertiary)] focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none"
+            className="find-input"
           />
-          <button type="button" aria-label="Close command bar" onClick={closeKBar} className="rounded-chip p-1.5 text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
-            <X className="h-4 w-4" />
+          <button type="button" aria-label="Close" onClick={() => closeKBar()} className="find-close">
+            <Icon name="close" size={16} />
           </button>
+          <span className="find-searching" data-on={searching || undefined} aria-hidden="true" />
         </div>
         {parametersFor ? (
           <form onSubmit={submitParameters} className="space-y-4 p-4">
@@ -488,50 +720,55 @@ export function UniversalKBar() {
             {resultMessage ? <p role="status" className="text-caption text-[var(--text-secondary)]">{resultMessage}</p> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" size="sm" onClick={() => setParametersFor(null)}>Back</Button>
-              <Button type="submit" variant="primary" size="sm" disabled={running}>{running ? "Running…" : "Continue"}</Button>
+              <Button type="submit" variant="primary" size="sm" disabled={running}>{running ? "Working…" : "Continue"}</Button>
             </div>
           </form>
         ) : confirming ? (
           <div className="space-y-4 p-4">
             <div>
-              <p className="text-caption font-semibold text-[var(--text-primary)]">Confirm {confirming.label}</p>
+              <p className="text-caption font-semibold text-[var(--text-primary)]">{confirming.label}?</p>
               <p className="mt-1 text-caption text-[var(--text-secondary)]">{confirming.command.effect?.outcome ?? confirming.description}</p>
             </div>
             {resultMessage ? <p role="status" className="text-caption text-[var(--text-secondary)]">{resultMessage}</p> : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(null)}>Cancel</Button>
-              <Button type="button" variant="primary" size="sm" disabled={running} onClick={() => executeEntry(confirming, draft)}>{running ? "Running…" : "Confirm"}</Button>
+              <Button type="button" variant="primary" size="sm" disabled={running} onClick={() => executeEntry(confirming, draft)}>{running ? "Working…" : confirming.label}</Button>
             </div>
           </div>
         ) : (
           <>
-            <div className="max-h-[min(60vh,520px)] overflow-y-auto p-2">
-              {searching ? <p className="px-3 py-4 text-caption text-[var(--text-tertiary)]">Searching…</p> : null}
-              {semantic.degraded && semantic.degraded !== "index_partial" && query.trim() ? <p role="status" className="px-3 py-1 text-caption text-[var(--text-tertiary)]">Matching exact words only right now.</p> : null}
-              {!searching && !entries.length ? <p className="px-3 py-8 text-center text-caption text-[var(--text-tertiary)]">Nothing matches “{query.trim()}”.</p> : null}
-              {entries.map((entry, index) => (
-                <button
-                  type="button"
-                  key={entry.id}
-                  aria-label={entry.label}
-                  onMouseEnter={() => setSelected(index)}
-                  onClick={() => startEntry(entry)}
-                  className={cn("flex w-full items-start gap-3 rounded-chip px-3 py-2.5 text-left transition-colors", index === selected ? "bg-[var(--bg-hover)]" : "hover:bg-[var(--bg-hover)]")}
-                >
-                  <entry.command.icon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-secondary)]" aria-hidden="true" />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2 text-caption font-semibold text-[var(--text-primary)]">
-                      {entry.label}
-                      {entry.contextLabel ? <span className="rounded border border-[var(--border-default)] px-1.5 py-0.5 text-micro font-medium text-[var(--text-tertiary)]">{entry.contextLabel}</span> : null}
-                    </span>
-                    <span className="mt-0.5 block truncate text-micro text-[var(--text-secondary)]">{entry.description}</span>
-                  </span>
-                </button>
+            <div ref={listRef} id="find-list" role="listbox" aria-label="Results" className="find-list">
+              {groups.map((group) => (
+                <div key={group.key} role="group" aria-label={group.title ?? "Ask Spectra"} className="find-group" data-group={group.key}>
+                  {group.title ? <p className="find-group-title" aria-hidden="true">{group.title}</p> : null}
+                  {group.rows.map((row) => {
+                    const index = rows.indexOf(row);
+                    const active = row === current;
+                    return (
+                      <FindRowView
+                        key={row.id}
+                        row={row}
+                        query={term}
+                        active={active}
+                        reduced={motionLevel.reduced}
+                        onHover={() => setSelected(index)}
+                        onRun={() => runRow(row)}
+                        onTab={() => fillIn(row)}
+                      />
+                    );
+                  })}
+                </div>
               ))}
+              {!rows.length && scope ? <p className="find-quiet">{scope.kind === "move" ? "No folder by that name." : `Nothing in ${scope.name} by that name.`}</p> : null}
             </div>
-            <div className="flex items-center justify-between border-t border-[var(--border-default)] px-4 py-2 text-micro text-[var(--text-tertiary)]">
-              <span>↑↓ navigate · Enter open · Esc close</span>
-              {resultMessage ? <span role="status" className="max-w-[55%] truncate text-[var(--text-secondary)]">{resultMessage}</span> : null}
+            <div className="find-foot">
+              <span className="find-keys" aria-hidden="true">
+                <Key>↑</Key><Key>↓</Key><span>Move</span>
+                <Key>Enter</Key><span>{current?.kind === "ask" ? "Ask" : current?.kind === "outside" ? "Add" : "Open"}</span>
+                {current && canFill(current, query) ? <><Key>Tab</Key><span>{(current.kind === "thing" && current.container) || (current.kind === "action" && current.action.asksWhere) ? "Narrow" : "Fill in"}</span></> : null}
+                <Key>Esc</Key><span>{scope ? "Back" : "Close"}</span>
+              </span>
+              {resultMessage ? <span role="status" className="find-status">{resultMessage}</span> : null}
             </div>
           </>
         )}
@@ -539,3 +776,107 @@ export function UniversalKBar() {
     </Dialog>
   );
 }
+
+function canFill(row: FindRow, query: string) {
+  if (row.kind === "ask") return false;
+  if (row.kind === "thing" && row.container) return true;
+  if (row.kind === "action" && row.action.asksWhere) return true;
+  return row.label !== query;
+}
+
+function Key({ children }: { children: ReactNode }) {
+  return <kbd className="find-key">{children}</kbd>;
+}
+
+function GlyphView({ glyph }: { glyph: Glyph }) {
+  if (typeof glyph === "string") return <Icon name={glyph} size={16} />;
+  const Component = glyph;
+  return <Component className="h-4 w-4" />;
+}
+
+/** The typed letters, drawn a little stronger where the name holds them. */
+function Marked({ text, query }: { text: string; query: string }) {
+  const range = matchedRange(text, query);
+  if (!range) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, range[0])}
+      <mark className="find-mark">{text.slice(range[0], range[1])}</mark>
+      {text.slice(range[1])}
+    </>
+  );
+}
+
+function FindRowView({ row, query, active, reduced, onHover, onRun, onTab }: { row: FindRow; query: string; active: boolean; reduced: boolean; onHover: () => void; onRun: () => void; onTab: () => void }) {
+  const ask = row.kind === "ask";
+  return (
+    <div
+      id={`find-${row.id}`}
+      role="option"
+      aria-selected={active}
+      aria-label={ask ? `Ask Spectra: ${row.label}` : row.within ? `${row.label}, ${row.within}` : row.label}
+      data-find-row={row.id}
+      data-kind={row.kind}
+      data-active={active || undefined}
+      className="find-row"
+      onMouseMove={onHover}
+      onClick={onRun}
+    >
+      {active ? (
+        <motion.span
+          layoutId="find-cursor"
+          className="find-cursor"
+          transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 700, damping: 44, mass: 0.6 }}
+          aria-hidden="true"
+        />
+      ) : null}
+      <span className="find-tile" data-kind={row.kind} style={row.tint ? { color: row.tint } : undefined} aria-hidden="true">
+        {ask ? <SpectraMark size={18} /> : <GlyphView glyph={row.glyph} />}
+      </span>
+      <span className="find-text">
+        {ask ? (
+          <span className="find-label">
+            <span className="find-ask-lead">Ask Spectra</span> <span className="find-ask-words">“{row.label}”</span>
+          </span>
+        ) : (
+          <span className="find-label">
+            <Marked text={row.label} query={query} />
+          </span>
+        )}
+        {row.within && !ask ? <span className="find-within">{row.within}</span> : null}
+      </span>
+      {row.kind === "outside" ? (
+        <button
+          type="button"
+          className="find-add"
+          data-state={row.outside.state}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRun();
+          }}
+          aria-label={row.outside.state === "added" ? `Open ${row.label}` : `Add ${row.label} to your Library`}
+        >
+          {row.outside.state === "adding" ? <span className="find-add-spin" aria-hidden="true" /> : row.outside.state === "added" ? <Icon name="check" size={14} /> : <Icon name="add" size={14} />}
+          <span>{row.outside.state === "added" ? "Added" : row.outside.state === "adding" ? "Adding" : "Add"}</span>
+        </button>
+      ) : active && (row.kind === "thing" && row.container) ? (
+        <button
+          type="button"
+          className="find-hint"
+          onClick={(event) => {
+            event.stopPropagation();
+            onTab();
+          }}
+          aria-label={`Look only in ${row.label}`}
+        >
+          <kbd className="find-key">Tab</kbd>
+        </button>
+      ) : active ? (
+        <Icon name={ask ? "send" : row.kind === "action" && row.action.asksWhere ? "chevronRight" : "arrowRight"} size={14} className="find-go" />
+      ) : null}
+    </div>
+  );
+}
+
+/** The places Ctrl+K and the AI's `app.navigate` open by id. */
+export { FIND_PLACES };

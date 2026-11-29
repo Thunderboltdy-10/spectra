@@ -4,12 +4,13 @@ import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
 import { PanelTabs } from "@/components/ui/side-panel";
-import { PROFILE_PAGES, profileHref, profilePageFromTab, type ProfilePage } from "./profile-pages";
+import { SubPage } from "@/components/ui/sub-page";
+import { PROFILE_PAGES, type ProfilePage } from "./profile-pages";
 
-/* The profile's frame: one header, its tabs, and the tab's page under them. */
+/* The profile's frame: one header, its sub-pages as tabs, and the sub-page under them. Each tab is an address. */
 export function ProfileFrame({ current, children }: { current: ProfilePage; children: ReactNode }) {
   const router = useRouter();
-  const page = PROFILE_PAGES.find((entry) => entry.id === current) ?? PROFILE_PAGES[0];
+  const page = PROFILE_PAGES.find((entry) => entry.id === current) ?? PROFILE_PAGES[0]!;
 
   return (
     <div className="spectra-wave-y spectra-page-scroll relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true">
@@ -20,14 +21,21 @@ export function ProfileFrame({ current, children }: { current: ProfilePage; chil
           tabs={PROFILE_PAGES}
           value={current}
           onChange={(id) => {
-            const next = profilePageFromTab(id);
-            if (next !== current) router.push(profileHref(next), { scroll: false });
+            const next = PROFILE_PAGES.find((entry) => entry.id === id);
+            if (next && next.id !== current) router.push(next.href, { scroll: false });
           }}
           className="profile-tabs"
         />
-        <div className="profile-sub" key={current} data-profile-page={current} data-spectra-section={current}>
+        <SubPage
+          group="profile"
+          id={current}
+          order={PROFILE_PAGES.indexOf(page)}
+          className="profile-sub"
+          data-profile-page={current}
+          data-spectra-section={current === "profile" ? "passport" : current.slice("profile.".length)}
+        >
           {children}
-        </div>
+        </SubPage>
       </PageBody>
     </div>
   );

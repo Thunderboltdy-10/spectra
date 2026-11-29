@@ -19,6 +19,7 @@ import { AiAllowanceNotice } from "@/features/spectra/settings/ui/ai-allowance-s
 import { PageTimings } from "@/features/spectra/telemetry/page-timings";
 import { AccountStorageBoundary } from "./account-storage-boundary";
 import { setKeptQueryClient } from "@/features/spectra/data/use-kept-query";
+import { LibraryIndexOpener } from "@/features/spectra/library-index/library-index-opener";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
@@ -28,7 +29,7 @@ setKeptQueryClient(convexClient);
 
 function LiveDataProvider({ children }: { children: React.ReactNode }) {
   if (!convexClient) throw new Error("NEXT_PUBLIC_CONVEX_URL is required.");
-  return <ConvexProviderWithClerk client={convexClient} useAuth={useRecoverableClerkAuth}><AccountStorageBoundary><SchoolLoginSync /><AiAllowanceNotice />{children}</AccountStorageBoundary></ConvexProviderWithClerk>;
+  return <ConvexProviderWithClerk client={convexClient} useAuth={useRecoverableClerkAuth}><AccountStorageBoundary><SchoolLoginSync /><LibraryIndexOpener /><AiAllowanceNotice />{children}</AccountStorageBoundary></ConvexProviderWithClerk>;
 }
 
 /** The life field under and over every page, except the landing page, which has its own. */

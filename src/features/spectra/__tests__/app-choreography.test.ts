@@ -63,7 +63,7 @@ describe("app choreography arbitration", () => {
     expect(appSurfaceFromPathname("/school/course-1")).toBe("school");
     expect(appSurfaceFromPathname("/library/wx1")).toBe("artifact");
     expect(appSurfaceFromPathname("/agents/tutor")).toBe("agents");
-    expect(appSurfaceFromPathname("/profile", "?tab=analytics")).toBe("analytics");
+    expect(appSurfaceFromPathname("/profile/activity")).toBe("analytics");
     expect(appSurfaceFromPathname("/profile")).toBe("profile");
   });
 });

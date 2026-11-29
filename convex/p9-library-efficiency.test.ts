@@ -433,3 +433,25 @@ describe("P9.I3 denormalized child counts", () => {
     expect(await count()).toBe(1);
   });
 });
+
+/* 01, "Where things land": a top-level artifact always lands in General. */
+describe("General, never the bare root", () => {
+  it("files an artifact made or moved to the top of the Library in General, and leaves folders at the top", async () => {
+    const t = setupTest();
+    await seedActor(t);
+    const asUser = t.withIdentity(identity);
+    const roots = await asUser.mutation(api.orgTree.ensureAccountRoots, {});
+    const made = await asUser.mutation(api.spectraArtifacts.create, { blueprintKey: "document", title: "Loose notes", parentNodeId: "root" });
+    const folder = await asUser.mutation(api.orgTree.createFolder, { name: "Top folder", parentId: null });
+    const inside = await asUser.mutation(api.spectraArtifacts.create, { blueprintKey: "document", title: "Filed", parentNodeId: folder.nodeId });
+    await asUser.mutation(api.orgTree.move, { nodeIds: [inside.nodeId], parentId: null });
+    const parents = await t.run(async (ctx) => ({
+      made: (await ctx.db.get(made.nodeId))?.parentId,
+      moved: (await ctx.db.get(inside.nodeId))?.parentId,
+      folder: (await ctx.db.get(folder.nodeId))?.parentId,
+    }));
+    expect(parents.made).toBe(roots.generalNodeId);
+    expect(parents.moved).toBe(roots.generalNodeId);
+    expect(parents.folder).toBeNull();
+  });
+});

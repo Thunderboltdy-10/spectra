@@ -3206,3 +3206,20 @@ button.hub-file-main:hover .hub-file-name {
     width: 50%;
   }
 }
+
+/* A PDF or a picture: the viewer fills the surface under a slim header with the file's actions. */
+.resource-viewer-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px 10px 20px;
+}
+
+.resource-viewer-stage {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  margin: 0 12px 12px;
+  overflow: hidden;
+  border-radius: 10px;
+}

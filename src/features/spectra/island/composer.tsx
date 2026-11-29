@@ -150,6 +150,16 @@ export const IslandComposer = forwardRef<
   // A new thread on a page with its own agent starts with it; a thread keeps its own.
   const fresh = draftKey === "new";
   const choice = picked !== undefined ? picked : fresh ? pageAgentId : undefined;
+  // A new thread sent with an agent goes on with it: the pick follows the message into the thread it started.
+  const sentFresh = useRef(false);
+  const lastKey = useRef(draftKey);
+  useEffect(() => {
+    const was = lastKey.current;
+    lastKey.current = draftKey;
+    if (was !== "new" || draftKey === "new") return;
+    if (sentFresh.current) setAgentPick((current) => (current?.key === "new" ? { key: draftKey, agentId: current.agentId } : current));
+    sentFresh.current = false;
+  }, [draftKey]);
   const [picker, setPicker] = useState<{ query: string; results: SpectraArtifact[]; active: number } | null>(null);
 
   useImperativeHandle(forwarded, () => ({
@@ -232,7 +242,10 @@ export const IslandComposer = forwardRef<
   // Files alone are a message too; one still being read is waited for.
   const canSend = !reading && Boolean(text.trim() || ready.length);
 
-  const agent = typeof choice === "string" ? agents.find((item) => item.agentId === choice) ?? null : null;
+  // Untouched, the switch shows who the thread is already with: going on in it keeps that agent.
+  const ownAgent = !fresh && choice === undefined && threadAgentId && !isSpectra(threadAgentId) ? threadAgentId : undefined;
+  const shown = choice !== undefined ? choice : ownAgent;
+  const agent = typeof shown === "string" ? agents.find((item) => item.agentId === shown) ?? null : null;
   const agentLabel = agent?.title ?? "Auto agent";
   // Who the next message goes to: the one picked, else the thread's own.
   const edgeAgent = choice === null ? null : agent?.agentId ?? (fresh ? null : threadAgentId ?? null);
@@ -252,6 +265,7 @@ export const IslandComposer = forwardRef<
     const field = fieldRef.current;
     const wordsRect = field?.getBoundingClientRect() ?? null;
     const lineCount = Math.max(1, Math.round((field?.scrollHeight ?? LINE) / LINE));
+    sentFresh.current = fresh;
     onSend({
       text: clean,
       attachments: attachmentsToSend(attachments),
@@ -387,7 +401,7 @@ export const IslandComposer = forwardRef<
         </div>
       ) : null}
       <div className="flex items-end gap-1.5 p-2">
-        <AgentSwitch label={agentLabel} agent={agent} chosen={choice ?? null} agents={agents} sends={sends} working={working} unread={unread} onChoose={setPicked} />
+        <AgentSwitch label={agentLabel} agent={agent} chosen={shown ?? null} agents={agents} sends={sends} working={working} unread={unread} onChoose={setPicked} />
         <div className="relative grid min-w-0 flex-1">
           {!text ? <PlaceholderLine text={placeholder} /> : null}
           <textarea
@@ -475,8 +489,6 @@ export const IslandComposer = forwardRef<
   );
 });
 
-const AGENTS_SHOWN = 3;
-
 function AgentOption({ item }: { item: AgentChoice }) {
   return (
     <DropdownMenuRadioItem value={item.agentId}>
@@ -529,12 +541,10 @@ function AgentSwitch({
     <PrismLoader size={24} optics={working ? "working" : "dormant"} interactive turns={sends} />
   );
   const value = chosen ?? "auto";
-  // Spectra's own always show; a long list of the user's folds, the chosen one always in view.
-  const own = agents.filter((item) => item.builtin);
+  // The list starts folded: Auto and the chosen agent stay in view, every other agent waits behind one row.
   const theirs = agents.filter((item) => !item.builtin);
-  const foldable = theirs.length > AGENTS_SHOWN + 1;
-  const shownAgents = [...own, ...(foldable ? theirs.filter((item, index) => index < AGENTS_SHOWN || item.agentId === chosen) : theirs)];
-  const foldedAgents = foldable ? theirs.filter((item) => !shownAgents.includes(item)) : [];
+  const shownAgents = agents.filter((item) => item.agentId === chosen);
+  const foldedAgents = agents.filter((item) => item.agentId !== chosen);
   // The mark is the switch: pressing it opens the agents to choose from, Auto first.
   return (
     <DropdownMenu>
@@ -568,7 +578,7 @@ function AgentSwitch({
             <AgentOption key={item.agentId} item={item} />
           ))}
           {foldedAgents.length ? (
-            <DropdownMenuDisclosure label={`${foldedAgents.length} more`}>
+            <DropdownMenuDisclosure label={shownAgents.length ? "Other agents" : "Agents"} hint={foldedAgents.length}>
               {foldedAgents.map((item) => (
                 <AgentOption key={item.agentId} item={item} />
               ))}

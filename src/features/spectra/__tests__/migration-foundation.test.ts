@@ -7,7 +7,6 @@ import {
   adaptLegacyRunEvent,
   adaptLegacySchoolRecord,
   adaptLegacyToolDefinition,
-  resolveLegacySpectraRoute,
   supportsProtocol,
 } from "@/features/spectra/migrations";
 
@@ -50,18 +49,6 @@ describe("definitive migration foundation", () => {
       versionPolicy: "live",
       displayPreferences: { regionIds: ["block-1"], view: "excerpt" },
     });
-  });
-
-  it("defines every legacy route migration without activating it", () => {
-    expect(resolveLegacySpectraRoute("/artifacts")).toBe("/library");
-    expect(resolveLegacySpectraRoute("/artifacts/work-1")).toBe(
-      "/library/work-1",
-    );
-    expect(resolveLegacySpectraRoute("/timetable")).toBe("/calendar");
-    expect(resolveLegacySpectraRoute("/memory")).toBe(
-      "/settings?section=privacy",
-    );
-    expect(resolveLegacySpectraRoute("/workspace")).toBeNull();
   });
 
   it("adapts tools, preferences, and school records truthfully", () => {

@@ -1,0 +1,511 @@
+/*
+ * Spectra's own PDF and picture viewers (files/pdf-view.tsx, image-view.tsx).
+ * The desk is the page tone; PDF pages are sheets of paper lying on it, and a
+ * picture sits on it alone. The controls float in one pill at the bottom.
+ */
+
+.pdf-view,
+.image-view {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-secondary);
+  isolation: isolate;
+  outline: none;
+}
+
+/* ── The dock ─────────────────────────────────────────────── */
+
+.viewer-dock {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--bg-elevated) 94%, transparent);
+  box-shadow: var(--shadow-soft), 0 0 0 1px var(--border-subtle);
+  transform: translateX(-50%);
+  animation: viewer-dock-rise var(--motion-slow) var(--ease-out-expo) both;
+}
+
+.viewer-dock .rounded-control {
+  border-radius: 999px;
+}
+
+.viewer-dock-gap {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--border-default);
+}
+
+.viewer-dock-zoom {
+  display: grid;
+  min-width: 56px;
+  height: 28px;
+  place-items: center;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+
+.viewer-dock-zoom:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.viewer-dock-zoom[data-fitted] {
+  cursor: default;
+}
+
+.viewer-dock-zoom[data-fitted]:hover {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.viewer-dock-zoom:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+
+/* The number rolls to its new value. */
+.viewer-dock-zoom-value {
+  animation: viewer-number-roll var(--motion-base) var(--ease-out-expo);
+}
+
+@keyframes viewer-dock-rise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px) scale(0.96);
+  }
+}
+
+@keyframes viewer-number-roll {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+/* ── PDF pages ────────────────────────────────────────────── */
+
+.pdf-scroller {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  outline: none;
+  overscroll-behavior: contain;
+}
+
+.pdf-column {
+  position: relative;
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 72px;
+}
+
+.pdf-page {
+  position: absolute;
+  left: 50%;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--card-paper);
+  box-shadow: var(--card-shadow);
+  transform: translateX(-50%);
+}
+
+.pdf-page-ghost {
+  position: relative;
+  left: auto;
+  transform: none;
+}
+
+/* The drawing stretches with the sheet while a zoom settles. */
+.pdf-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  filter: blur(6px);
+  transition: opacity var(--motion-slow) var(--ease-standard), filter var(--motion-slow) var(--ease-standard);
+}
+
+.pdf-page[data-drawn] .pdf-canvas {
+  opacity: 1;
+  filter: none;
+}
+
+/* The words over the drawing: invisible, selectable, where the drawing has them (pdf.js text layer). */
+.pdf-text {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: transparent;
+}
+
+.pdf-text :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+
+.pdf-text > :not(.markedContent),
+.pdf-text .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  z-index: 1;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.pdf-text .markedContent {
+  display: contents;
+}
+
+.pdf-text span[role="img"] {
+  cursor: default;
+  user-select: none;
+}
+
+.pdf-text ::selection {
+  background: color-mix(in srgb, var(--brand-primary) 30%, transparent);
+  color: transparent;
+}
+
+/* Found words: a wash on each, the current one in the brand colour, landing with a small pop. */
+.pdf-text mark.pdf-hit {
+  position: static;
+  margin: -1px;
+  padding: 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--warning) 34%, transparent);
+  color: transparent;
+}
+
+.pdf-text mark.pdf-hit[data-current] {
+  background: color-mix(in srgb, var(--brand-primary) 42%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-primary) 55%, transparent);
+  animation: pdf-hit-land var(--motion-spring) var(--ease-spring);
+}
+
+@keyframes pdf-hit-land {
+  from {
+    box-shadow: 0 0 0 9px color-mix(in srgb, var(--brand-primary) 0%, transparent);
+  }
+}
+
+/* ── The page rail ────────────────────────────────────────── */
+
+.pdf-rail {
+  display: flex;
+  width: 152px;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  overflow-y: auto;
+  padding: 18px 0 80px;
+  background: var(--bg-sidebar);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.pdf-thumb {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border-radius: 6px;
+  outline: none;
+}
+
+.pdf-thumb-sheet {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--card-paper);
+  box-shadow: var(--card-shadow), 0 0 0 0 transparent;
+  transition: box-shadow var(--motion-base) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
+}
+
+.pdf-thumb-sheet canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity var(--motion-base) var(--ease-standard);
+}
+
+.pdf-thumb-sheet[data-drawn] canvas {
+  opacity: 1;
+}
+
+.pdf-thumb:hover .pdf-thumb-sheet {
+  transform: translateY(-1px);
+}
+
+.pdf-thumb[data-current] .pdf-thumb-sheet {
+  box-shadow: var(--card-shadow), 0 0 0 2px var(--brand-primary);
+}
+
+.pdf-thumb:focus-visible .pdf-thumb-sheet {
+  box-shadow: var(--card-shadow), 0 0 0 2px var(--focus-ring-color);
+}
+
+.pdf-thumb-number {
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.pdf-thumb[data-current] .pdf-thumb-number {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* A page with found words carries a small dot. */
+.pdf-thumb[data-found]::after {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--bg-sidebar);
+  border-radius: 999px;
+  background: var(--warning);
+  content: "";
+  animation: viewer-dot-in var(--motion-spring) var(--ease-spring);
+}
+
+@keyframes viewer-dot-in {
+  from {
+    transform: scale(0);
+  }
+}
+
+/* ── Page number and find ─────────────────────────────────── */
+
+.pdf-page-field {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.pdf-page-input {
+  min-width: 2ch;
+  padding: 2px 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: center;
+  font: inherit;
+  outline: none;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.pdf-page-input:hover,
+.pdf-page-input:focus {
+  background: var(--bg-hover);
+}
+
+.pdf-page-count {
+  color: var(--text-tertiary);
+}
+
+.pdf-find {
+  position: absolute;
+  right: 50%;
+  bottom: 64px;
+  z-index: 3;
+  display: flex;
+  width: min(420px, calc(100% - 32px));
+  align-items: center;
+  gap: 2px;
+  overflow: hidden;
+  padding: 4px 4px 4px 14px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-soft), 0 0 0 1px var(--border-subtle);
+  translate: 50% 0;
+}
+
+.pdf-find-input {
+  min-width: 0;
+  flex: 1;
+  height: 28px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  outline: none;
+}
+
+.pdf-find-input::placeholder {
+  color: var(--text-placeholder);
+}
+
+.pdf-find-count {
+  padding: 0 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pdf-find-count[data-none] {
+  color: var(--text-tertiary);
+}
+
+/* Reading the pages' words the first time: a hairline fills along the bottom edge. */
+.pdf-find-reading {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--accent-cyan);
+  transform-origin: 0 50%;
+  transition: transform var(--motion-base) var(--ease-standard);
+}
+
+/* ── Pictures ─────────────────────────────────────────────── */
+
+.image-stage {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  cursor: zoom-in;
+  touch-action: none;
+  user-select: none;
+}
+
+.image-stage[data-zoomed] {
+  cursor: grab;
+}
+
+.image-stage[data-dragging] {
+  cursor: grabbing;
+}
+
+.image-picture {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 50% 50%;
+  will-change: transform;
+  opacity: 0;
+  image-rendering: auto;
+  box-shadow: var(--card-shadow);
+}
+
+.image-picture[data-ready] {
+  opacity: 1;
+  transition: opacity var(--motion-slow) var(--ease-standard);
+}
+
+/* Buttons, double clicks and turns glide; the wheel and a drag follow the hand at once. */
+.image-picture[data-glide] {
+  transition: transform var(--motion-slow) var(--ease-out-expo), opacity var(--motion-slow) var(--ease-standard);
+}
+
+.image-picture[data-pixelated] {
+  image-rendering: pixelated;
+}
+
+/* Where the view is, on a small copy of the whole picture, while zoomed in. */
+.image-map {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 2;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-soft), 0 0 0 1px var(--border-subtle);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity var(--motion-base) var(--ease-standard), transform var(--motion-base) var(--ease-out-expo);
+}
+
+.image-map[data-shown] {
+  opacity: 1;
+  transform: none;
+}
+
+.image-map img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.85;
+}
+
+.image-map-frame {
+  position: absolute;
+  border: 1.5px solid var(--brand-primary);
+  border-radius: 2px;
+  box-shadow: 0 0 0 999px color-mix(in srgb, var(--text-primary) 22%, transparent);
+}
+
+.image-turn {
+  transition: transform var(--motion-spring) var(--ease-spring);
+}
+
+.image-turn:active {
+  transform: rotate(40deg);
+}
+
+/* The turn glyph's arrow, drawn to go the way the picture turns: clockwise. */
+.image-turn svg {
+  transform: scaleX(-1);
+}
+
+/* With the page rail open, the dock and find sit over the pages, not the whole view. */
+.pdf-view[data-rail] .viewer-dock {
+  left: calc(50% + 76px);
+}
+
+.pdf-view[data-rail] .pdf-find {
+  right: calc(50% - 76px);
+}

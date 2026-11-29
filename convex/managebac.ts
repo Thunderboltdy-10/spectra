@@ -3011,6 +3011,8 @@ export async function ensurePlannerProjection(
   integration: Doc<"schoolIntegrations">,
   accountId: Id<"accounts">,
   source: Doc<"externalRecords">,
+  /** What the new plan is called; the task's own title when unnamed. */
+  name?: string,
 ) {
   const sourceKey = projectionSourceKey(source);
   const providerKey = `planner:${sourceKey}`;
@@ -3075,7 +3077,7 @@ export async function ensurePlannerProjection(
     sourceRefs: [`managebac:${sourceKey}`],
     personalOverlay: {},
   };
-  const title = text(
+  const title = name ?? text(
     normalized.title ?? normalized.name,
     240,
     "ManageBac task",
@@ -3137,7 +3139,7 @@ export async function ensurePlannerProjection(
   return { projection: (await ctx.db.get(projectionId))!, created: true };
 }
 
-async function ensureTimetableProjection(
+export async function ensureTimetableProjection(
   ctx: MutationCtx,
   integration: Doc<"schoolIntegrations">,
   accountId: Id<"accounts">,
@@ -3955,21 +3957,6 @@ async function projectionsForRecord(
   return { rows: [...(planners ?? []), ...others.flat()], fanout: planners === null };
 }
 
-/** Whether a school task's day is over. */
-function taskIsPast(source: Doc<"externalRecords">, now = Date.now()) {
-  const due = record(source.normalized).dueAt;
-  const at = typeof due === "number" ? due : typeof due === "string" ? Date.parse(due) : NaN;
-  return Number.isFinite(at) && at < now - DAY_MS;
-}
-
-async function hasPlanner(ctx: MutationCtx, accountId: Id<"accounts">, recordId: Id<"externalRecords">) {
-  const rows = await ctx.db
-    .query("externalProjections")
-    .withIndex("by_account_record", (q) => q.eq("accountId", accountId).eq("recordId", recordId))
-    .take(8);
-  return rows.some((row) => row.projectionType === "planner_task");
-}
-
 async function projectRecord(
   ctx: MutationCtx,
   integration: Doc<"schoolIntegrations">,
@@ -3983,20 +3970,16 @@ async function projectRecord(
     return { projected: false, created: false };
   }
   if (["assignment", "deadline", "assessment"].includes(source.recordType)) {
-    // A task already gone by needs no plan of its own: School shows it, and opening it makes one (school.ensureTaskWork).
-    const result = taskIsPast(source) && !(await hasPlanner(ctx, syncRun.accountId, source._id))
-      ? { created: false }
-      : await ensurePlannerProjection(ctx, integration, syncRun.accountId, source);
+    // A school task is an item (docs/workspace/04, "Tasks are items"): its record plus the
+    // deadline and the person's own row on the calendar. Nothing goes in the Library; a plan
+    // is made only when the person asks for one (school.makeTaskPlan).
     const calendar = await ensureTimetableProjection(
       ctx,
       integration,
       syncRun.accountId,
       source,
     );
-    return {
-      projected: true,
-      created: result.created || calendar.created,
-    };
+    return { projected: true, created: calendar.created };
   }
   const cycleDay = timetableCycleDay(source);
   if (cycleDay !== undefined) {
@@ -7111,33 +7094,6 @@ export const listMyClassCandidates = query({
   },
 });
 
-/**
- * File a projected school artifact in its class workspace. Returns whether this
- * call is what put it there, so the caller can report honest counts.
- */
-async function ensureClassWorkPlacement(
-  ctx: MutationCtx,
-  workspaceId: Id<"spectraWorkspaces">,
-  accountId: Id<"accounts">,
-  schoolId: Id<"schools">,
-  artifactId: Id<"spectraArtifacts">,
-) {
-  const artifact = await ctx.db.get(artifactId);
-  if (!artifact) return false;
-  const before = await findPrimaryNode(ctx, accountId, "work", artifactId);
-  await placeSourceNode(ctx, {
-    accountId,
-    schoolId,
-    kind: "work",
-    sourceId: artifactId,
-    name: artifact.title,
-    target: { workspaceId },
-    placedByAccountId: accountId,
-    mayShare: true,
-  });
-  return before === null || before.workspaceContextId !== workspaceId;
-}
-
 export const materializeClassWorkspaces = mutation({
   args: {
     recordIds: v.array(v.id("externalRecords")),
@@ -7280,31 +7236,8 @@ export const materializeClassWorkspaces = mutation({
               record.mappedAccountId === actor.accountId),
         );
       for (const relatedRecord of related) {
-        if (["assignment", "deadline", "assessment"].includes(relatedRecord.recordType)) {
-          if (taskIsPast(relatedRecord) && !(await hasPlanner(ctx, actor.accountId, relatedRecord._id))) continue;
-          const task = await ensurePlannerProjection(
-            ctx,
-            integration,
-            actor.accountId,
-            relatedRecord,
-          );
-          const taskId = ctx.db.normalizeId(
-            "spectraArtifacts",
-            task.projection.projectionId,
-          );
-          if (
-            taskId &&
-            (await ensureClassWorkPlacement(
-              ctx,
-              workspaceId,
-              actor.accountId,
-              integration.schoolId,
-              taskId,
-            ))
-          )
-            projected += 1;
-          continue;
-        }
+        // Tasks are items, never filed in a class (docs/workspace/04); the class shows them from School.
+        if (["assignment", "deadline", "assessment"].includes(relatedRecord.recordType)) continue;
         if (["resource", "file", "class_resource", "school_resource"].includes(relatedRecord.recordType)) {
           await ensureResourceProjection(
             ctx,

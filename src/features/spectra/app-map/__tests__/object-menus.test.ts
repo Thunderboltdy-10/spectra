@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { OBJECT_MENUS } from "../pages";
+import { menuBlocks, objectMenu } from "../index";
+
+describe("Object menus", () => {
+  it("every item has an id unique within its menu", () => {
+    for (const menu of OBJECT_MENUS) {
+      const ids = menu.items.map((item) => item.id);
+      expect(new Set(ids).size, menu.type).toBe(ids.length);
+    }
+  });
+
+  it("binds items in the map's order and leaves out the ones that don't apply", () => {
+    const blocks = menuBlocks("folder", (item) => (item.id === "colour" || item.id === "also-show-in" ? null : item.label));
+    const ids = blocks.flat().map(({ item }) => item.id);
+    expect(ids).not.toContain("colour");
+    expect(ids).not.toContain("also-show-in");
+    expect(ids[0]).toBe("open");
+    expect(ids.at(-1)).toBe("delete");
+  });
+
+  it("groups into blocks, dropping a block with nothing left in it", () => {
+    const onlyDanger = menuBlocks("trashed", (item) => (item.danger ? item.label : null));
+    expect(onlyDanger).toHaveLength(1);
+    expect(onlyDanger[0]![0]!.item.id).toBe("delete-forever");
+    const all = menuBlocks("artifact", (item) => item.label);
+    expect(all.length).toBeGreaterThan(2);
+    expect(all.at(-1)!.every(({ item }) => item.danger)).toBe(true);
+  });
+
+  it("a synced folder offers its Sync settings; a plain folder doesn't", () => {
+    expect(objectMenu("synced-folder")?.items.some((item) => item.id === "sync-settings")).toBe(true);
+    expect(objectMenu("folder")?.items.some((item) => item.id === "sync-settings")).toBe(false);
+  });
+});

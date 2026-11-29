@@ -16,7 +16,6 @@ import { ArtifactStatusControl } from "../components/artifact-status-control";
 import { syncSpectraManageBac } from "../data/api";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useLifeLanding } from "../life/use-life";
-import { openWorkInSide } from "../components/side-open";
 import { ClassDetails, ClassesSection } from "./school-classes";
 import { useOpenSchoolTask } from "./open-school-task";
 import { ago, groupCurrentTasks, hasSchoolTaskSnapshot, schoolStatus, sentenceOf, type SchoolSyncStatus } from "./school-model";
@@ -91,7 +90,7 @@ export function SchoolPage() {
   const [taskView, setTaskView] = useState<TaskView>("current");
   const [selection, setSelection] = useState<ClassSelection | null>(null);
   const [openedTask, setOpenedTask] = useState<string | null>(null);
-  const { workOf } = useOpenSchoolTask();
+  const { open: openTask } = useOpenSchoolTask();
   const [now, setNow] = useState(() => Date.now());
   const asked = useSyncInFlight();
   const [notice, setNotice] = useState<string>();
@@ -106,7 +105,7 @@ export function SchoolPage() {
     const query = new URLSearchParams(window.location.search);
     const section = query.get("section");
     if (isSection(section)) setSection(section);
-    // A link to a task opens its work; a class's page in the Library opens the class.
+    // A link to a task opens its card; a class's page in the Library opens the class.
     const task = query.get("task");
     const cls = query.get("class");
     if (task) openTaskRef.current(task);
@@ -173,13 +172,10 @@ export function SchoolPage() {
       setSelection({ kind: "class", id: next.id });
       return;
     }
-    // A task is one kind of work wherever it opens: its work, in the Side.
+    // A task opens as its card, beside the page, wherever it is pressed.
     setSelection(null);
     setOpenedTask(next.id);
-    void workOf(next.id).then((workId) => {
-      if (workId) openWorkInSide(workId);
-      else setNotice("This task can't open in Spectra any more. It may have been removed in ManageBac.");
-    });
+    openTask(next.id);
   };
   const openTaskRef = useRef((id: string) => select({ kind: "task", id }));
   openTaskRef.current = (id: string) => select({ kind: "task", id });

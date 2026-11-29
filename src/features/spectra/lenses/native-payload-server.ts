@@ -1,5 +1,6 @@
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
+import { sendPayload } from "@/lib/payload-upload-server";
 import { sha256Payload } from "./docx-lens";
 import { NATIVE_MEDIA_TYPES } from "../../../../shared/native-formats";
 
@@ -113,36 +114,7 @@ export async function uploadNativePayload(
   mediaTypeOverride?: string,
 ) {
   const mediaType = mediaTypeOverride ?? nativeMediaTypes[nativeFormat] ?? "application/octet-stream";
-  const uploadUrl = await convexMutation<{ workId: Id<"spectraArtifacts"> }, string>(
-    "payloads:issueUpload",
-    { workId },
-  );
-  const response = await fetch(uploadUrl, {
-    method: "POST",
-    headers: { "Content-Type": mediaType },
-    body: Buffer.from(payload),
-  });
-  const stored = (await response.json().catch(() => null)) as
-    | { storageId?: string }
-    | null;
-  if (!response.ok || !stored?.storageId)
-    throw new Error("NATIVE_PAYLOAD_UPLOAD_FAILED");
-  return convexMutation<
-    {
-      hash: string;
-      workId: Id<"spectraArtifacts">;
-      storageId: Id<"_storage">;
-      bytes: number;
-      mediaType: string;
-    },
-    { payloadRef: string; deduplicated: boolean }
-  >("payloads:put", {
-    workId,
-    hash,
-    storageId: stored.storageId as Id<"_storage">,
-    bytes: payload.byteLength,
-    mediaType,
-  });
+  return sendPayload({ workId, bytes: new Uint8Array(payload), mediaType, hash, failure: "NATIVE_PAYLOAD_UPLOAD_FAILED" });
 }
 
 /** Legacy Library imports kept their exact original but lacked a native replica.

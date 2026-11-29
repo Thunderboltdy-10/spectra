@@ -1,5 +1,5 @@
 import { APP_PAGES, OBJECT_MENUS } from "./pages";
-import type { AppRole, PageManifest } from "./types";
+import type { AppRole, ObjectMenu, ObjectMenuItem, PageManifest } from "./types";
 
 /*
  * What the App Map generates (07). Nothing else in Spectra keeps its own list
@@ -95,6 +95,29 @@ export function railFor(person: { schoolAdmin: boolean; operator: boolean }): Ra
   );
 }
 
+/* ---------- Sub-pages ---------- */
+
+export type SubPage = { id: string; label: string; href: string };
+
+/**
+ * The tabs under a page's title (01, "The shell"): its own sub-pages, or its
+ * parent's when it is one of them. Each is an address, so Back and the AI can
+ * name it.
+ */
+export function subPagesOf(id: string): SubPage[] {
+  const page = appPage(id);
+  const owner = page?.subPages ? page : page?.parent ? appPage(page.parent) : undefined;
+  return (owner?.subPages ?? []).flatMap((subId) => {
+    const sub = appPage(subId);
+    return sub ? [{ id: sub.id, label: sub.tab ?? sub.title, href: sub.route }] : [];
+  });
+}
+
+/** A settings section's address: `/settings/appearance`. */
+export function settingsHref(section?: string): string {
+  return section ? `/settings/${encodeURIComponent(section)}` : "/settings";
+}
+
 /* ---------- Where the AI may go ---------- */
 
 const followPages = APP_PAGES.filter((page) => page.follow);
@@ -124,7 +147,14 @@ export function followHref(key: string, target?: string): string {
   const follow = page.follow!;
   const base = follow.href ?? baseRoute(page.route);
   if (!target || !follow.target) return base;
-  if (follow.target === "path") return `${baseRoute(page.route)}/${segment(target)}`;
+  if (follow.target === "path") {
+    // A page with named sub-pages opens only those; anything else opens the page.
+    if (page.subPages) {
+      const sub = subPagesOf(page.id).find((entry) => entry.id === `${page.id}.${target}` || entry.href.endsWith(`/${target}`));
+      return sub?.href ?? base;
+    }
+    return `${baseRoute(page.route)}/${segment(target)}`;
+  }
   if ("flag" in follow.target) return target === follow.target.flag ? `${base}?${follow.target.flag}=1` : base;
   return `${follow.target.at ?? baseRoute(page.route)}?${follow.target.query}=${segment(target)}`;
 }
@@ -147,6 +177,16 @@ const TARGET_HINT = (page: PageManifest) => {
   return ` targetId: the ${target.query === "section" ? "section" : "id"} to show.`;
 };
 
+/**
+ * The open commands of a destination's sub-pages that the AI has no follow of
+ * their own for (Profile › Account): opening them is opening the destination.
+ */
+function subPageOpens(page: PageManifest): `app.${string}`[] {
+  return palettePages()
+    .filter((sub) => !sub.follow && sub.parent === page.id && openCommandOf(sub).startsWith("app.page."))
+    .map((sub) => openCommandOf(sub) as `app.${string}`);
+}
+
 /** The catalog's `navigation.open_*` actions: one per destination the AI may open. */
 export const FOLLOW_COMMANDS: readonly FollowCommand[] = followPages.map((page) => {
   const follow = page.follow!;
@@ -158,14 +198,13 @@ export const FOLLOW_COMMANDS: readonly FollowCommand[] = followPages.map((page) 
     title: `Open ${label}`,
     description: `${page.aiPurpose}${TARGET_HINT(page)}`,
     keywords: [...(follow.keywords ?? []), "go to"],
-    ui: [...(open.startsWith("app.") ? [open as `app.${string}`] : []), ...(follow.ui ?? [])],
+    ui: [...(open.startsWith("app.") ? [open as `app.${string}`] : []), ...subPageOpens(page), ...(follow.ui ?? [])],
     example: follow.example ? { targetId: follow.example } : ({} as Record<string, string>),
   };
 });
 
 /** The destination a pathname is part of, for choreography's surfaces. */
-export function followKeyForPath(pathname: string, search = ""): string | null {
-  if (pathname.startsWith("/profile") && new URLSearchParams(search).get("tab") === "analytics") return "analytics";
+export function followKeyForPath(pathname: string): string | null {
   let page = pageForPath(pathname);
   while (page && !page.follow && page.parent) page = appPage(page.parent);
   return page?.follow?.key ?? null;
@@ -288,6 +327,28 @@ export function describeApp(query: string, person: AppIndexPerson) {
   );
   if (placed.length) return { kind: "action" as const, command: query, placements: placed };
   return null;
+}
+
+/* ---------- Object menus ---------- */
+
+export function objectMenu(type: string): ObjectMenu | undefined {
+  return OBJECT_MENUS.find((menu) => menu.type === type);
+}
+
+/**
+ * A type's menu as the page can show it right now: the items the page bound
+ * (an item it can't do here is left out, never disabled), in the map's order,
+ * split into the map's groups with empty groups dropped.
+ */
+export function menuBlocks<T>(type: string, bind: (item: ObjectMenuItem) => T | null | undefined): { item: ObjectMenuItem; bound: T }[][] {
+  const blocks = new Map<number, { item: ObjectMenuItem; bound: T }[]>();
+  for (const item of objectMenu(type)?.items ?? []) {
+    const bound = bind(item);
+    if (bound === null || bound === undefined) continue;
+    const group = item.group ?? 0;
+    blocks.set(group, [...(blocks.get(group) ?? []), { item, bound }]);
+  }
+  return [...blocks.entries()].sort(([a], [b]) => a - b).map(([, entries]) => entries);
 }
 
 /* ---------- Placements, for the performer ---------- */

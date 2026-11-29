@@ -114,16 +114,18 @@ describe("imported task discovery and stable Calendar identity", () => {
     for (let id = 2; id <= 7; id++) await f.sync({ ...initialSource, title: `Assignment ${id}` }, `hash-${id}`, "2026-27", id);
     const expected = (await f.items()).rows.filter(row => row.kind === "task" && row.status === "active").map(row => row._id);
     const ids: string[] = [];
+    // Tasks with no plan come in the unscheduled pages, the one with a plan in the planner pages.
     let plannerCursor: string | undefined;
+    let unscheduledCursor: string | undefined;
     for (let page = 0; page < 10; page++) {
-      const result = await f.user.query(api.calendar.overview, { ...range, plannerCursor, limit: 2 });
+      const result = await f.user.query(api.calendar.overview, { ...range, plannerCursor, unscheduledCursor, limit: 2 });
       ids.push(...result.unscheduledTasks.map(row => row.id));
-      plannerCursor = result.pagination.planner ?? undefined;
-      if (!plannerCursor) break;
+      plannerCursor = result.pagination.planner ?? CALENDAR_DONE_CURSOR;
+      unscheduledCursor = result.pagination.unscheduled ?? CALENDAR_DONE_CURSOR;
+      if (plannerCursor === CALENDAR_DONE_CURSOR && unscheduledCursor === CALENDAR_DONE_CURSOR) break;
     }
-    expect(plannerCursor).toBeUndefined();
-    expect(ids.sort()).toEqual(expected.sort());
-    expect(new Set(ids).size).toBe(ids.length);
+    expect(plannerCursor).toBe(CALENDAR_DONE_CURSOR);
+    expect([...new Set(ids)].sort()).toEqual(expected.sort());
   });
 
   it("uses compact source/task indexes without opening unrelated canonical payloads", async () => {

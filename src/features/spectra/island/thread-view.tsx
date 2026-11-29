@@ -123,10 +123,12 @@ export const ThreadView = forwardRef<
     onReply: () => void;
     /** Puts the card away; the thread stays on the rail. */
     onMinimise: () => void;
+    /** Sends the chat to the Trash. */
+    onDelete?: () => void;
     onPointerEnter?: () => void;
     onPointerLeave?: () => void;
   }
->(function ThreadView({ tab, engine, visible, offset, onOpenSide, onOpenPage, onReply, onMinimise, onPointerEnter, onPointerLeave }, ref) {
+>(function ThreadView({ tab, engine, visible, offset, onOpenSide, onOpenPage, onReply, onMinimise, onDelete, onPointerEnter, onPointerLeave }, ref) {
   const live = engine?.liveExchange?.runId === tab.runId ? engine.liveExchange : null;
   const { size, startResize, reset } = useCardSize();
   const moving = tab.status === "working" || tab.state === "needs_input";
@@ -155,10 +157,11 @@ export const ThreadView = forwardRef<
       ...(moving && engine
         ? [{ id: "stop", icon: "stop", label: "Stop", onSelect: () => void engine.stop(tab.runId) } satisfies BarCommand]
         : []),
+      ...(!moving && onDelete ? [{ id: "delete", icon: "trash", label: "Delete chat", labelPolicy: "never", onSelect: onDelete } satisfies BarCommand] : []),
       // Undo lives once, under the reply beside the work it changed (ReplyWork), not here as well.
       { id: "minimise", icon: "close", label: "Minimise", labelPolicy: "never", onSelect: onMinimise },
     ],
-    [engine, followed, moving, onMinimise, onOpenPage, onOpenSide, tab.runId],
+    [engine, followed, moving, onDelete, onMinimise, onOpenPage, onOpenSide, tab.runId],
   );
 
   return (

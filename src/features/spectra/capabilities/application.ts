@@ -255,7 +255,7 @@ const APP_SPECS: readonly AppSpec[] = [
   },
   {
     id: "app.settings.manage-account",
-    description: "Open account management through the existing settings surface.",
+    description: "Open your sign-in details: name, email, password and sign-in methods.",
     risk: "safe",
     availability: "readable",
     choreography: { target: "settings-control", region: "account" },

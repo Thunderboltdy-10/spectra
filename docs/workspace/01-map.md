@@ -175,6 +175,17 @@ Items are hidden when they don't apply, never disabled without a reason.
 | Connection | Open · Sync now · Pause · Reconnect · Nickname · Colour · Disconnect |
 | Thread | Open · Rename · Pin · Move to workspace · Delete |
 
+Every card that stands for an object has its menu, wherever the card is: Home's "Pick up where you left off"
+included. A chat on the island's bar has its menu above the open thread card, never under it, and the thread card
+itself carries Delete chat, so deleting doesn't depend on finding a right-click. Deleting a chat takes all of its
+tabs off the bar, and a work sent to the Trash anywhere leaves every list it shows in at once.
+
+**Choosing several.** List and Overview choose the way a file explorer does: Ctrl (Cmd) adds or drops one, Shift
+takes the range in the order shown, Ctrl+A and "Select all" in the view menu take everything in view, a plain click
+opens and lets the choice go. With two or more chosen, a bar floats above the island with Move, Move to Trash, More
+(the menu for all of them), Select all and Clear. Every action, from the bar, the menu or a drag, applies to all
+of them.
+
 ### States: six words, shown only when needed
 Anything synced (an artifact, a synced folder, a calendar, a mailbox, a connection) is in one of six states. Synced
 shows nothing; the others show a small glyph on the row, the word on hover and in Details, and a sentence only when
@@ -238,6 +249,7 @@ Opening, say, "Notion · School notes" shows:
   assignments and events in the next 7 days for that place), recent artifacts, workspaces and classes as tiles, loose
   artifacts. A class's overview keeps To do, Your tasks, Past tasks and Results, read from items (04), and **Shared in
   this class** (11).
+- **Widths are remembered.** How wide a work and a thread sit beside a page is kept across pages and reloads.
 - **Counts** ("12 artifacts") count artifacts only. Tasks have their own counts where they matter ("4 due this
   week").
 

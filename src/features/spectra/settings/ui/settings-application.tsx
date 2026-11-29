@@ -5,7 +5,7 @@ import { TimeField } from "@/components/ui/when-fields";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/icons";
 import Link from "next/link";
-import { useClerk } from "@clerk/nextjs";
+import { useSearchParams } from "next/navigation";
 import { toast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { LifeKey } from "@/components/ui/life-moments";
@@ -15,6 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useSideHeld } from "@/components/ui/side-panel";
 import { SelectField } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { SubPage } from "@/components/ui/sub-page";
 import { IsolatedErrorBoundary } from "@/components/global-error-boundary";
 import { Input } from "@/components/ui/input";
 import { useTheme } from "@/components/theme-provider";
@@ -28,6 +29,7 @@ import { RuntimeSettings } from "./runtime-settings";
 import { AiAllowanceRow } from "./ai-allowance-settings";
 import { settingText, useSettingsMeaning } from "./settings-meaning";
 import { WorkHomeChoice } from "../../devices/work-home-choice";
+import { undoDay, useTaskMove } from "../../school/task-move";
 import { downloadDocumentBlob } from "../../components/artifact-studio-file-utils";
 import { COMMAND_TABS } from "../../commands";
 import { SMART_COMPLETION_TARGET } from "../../actions/protocol/semantic-action";
@@ -41,17 +43,15 @@ import {
   type AreaChoice,
 } from "../schema/ai-permissions";
 import { registerSettingsToggleControl } from "../../collaboration/settings-toggle-control";
+import { SETTINGS_SECTIONS, isSettingsSection, type SettingsSectionId } from "../settings-sections";
+import { settingsHref } from "../../app-map";
 
-const SECTIONS = [
-  { id: "ai", label: "Spectra AI", icon: "agent" },
-  { id: "subscriptions", label: "AI subscriptions", icon: "agents" },
-  { id: "storage", label: "Where artifacts are kept", icon: "devices" },
-  { id: "writing", label: "Writing", icon: "edit" },
-  { id: "day", label: "Your day", icon: "clock" },
-  { id: "appearance", label: "Appearance", icon: "theme" },
-  { id: "workbar", label: "Workbars", icon: "tool" },
-  { id: "privacy", label: "Privacy and data", icon: "locked" },
-] as const satisfies ReadonlyArray<{ id: string; label: string; icon: IconName }>;
+/*
+ * The six sections, each its own address: /settings/<id> (01, "Settings").
+ * Old addresses (?section=subscriptions, workbar, privacy) redirect to where
+ * their rows went; see settings-sections.ts.
+ */
+const SECTIONS = SETTINGS_SECTIONS satisfies ReadonlyArray<{ id: string; label: string; icon: IconName }>;
 
 const ISLAND_WAKE_OPTIONS = [
   { value: "prism", label: "Stays up" },
@@ -66,9 +66,8 @@ const RETENTION_OPTIONS = [
   { value: "240", label: "4 hours" },
 ] as const;
 
-type SectionId = (typeof SECTIONS)[number]["id"];
-const isSection = (value: string): value is SectionId =>
-  SECTIONS.some((section) => section.id === value);
+type SectionId = SettingsSectionId;
+const isSection = isSettingsSection;
 
 function SettingGroup({ title, description, children }: { title: string; description: string; children: ReactNode }) {
   return (
@@ -118,14 +117,21 @@ const ISLAND_CENTRE_OPTIONS = [
   { value: "screen", label: "Middle of the screen" },
 ];
 
-function ConversationSettings({ p, update }: SectionProps<"ai">) {
+function IslandSettings({ p, update }: SectionProps<"ai">) {
   return (
-    <SettingGroup title="Conversations and the island" description="How new messages continue, and how the island at the bottom of every page waits for you.">
-      <ToggleRow label="Continue the current conversation" description="When off, an unassigned send begins a new conversation. Explicitly selected conversations still continue." checked={p.continueCurrentConversation} onCheckedChange={(continueCurrentConversation) => update({ continueCurrentConversation })} />
-      <ToggleRow label="Open the thread when I send" description="When off, the answer rises from its tab when it is ready." checked={p.openConversationAfterSend} onCheckedChange={(openConversationAfterSend) => update({ openConversationAfterSend })} />
+    <SettingGroup title="The island" description="How the island at the bottom of every page waits for you.">
       <SettingRow label="The island when you aren't using it" description="The icon opens as the pointer comes near it. Hidden, the island comes up when the pointer reaches the bottom of the screen. Ctrl+J opens it either way." control={<SelectField ariaLabel="The island when you aren't using it" value={p.islandWake} onChange={(islandWake) => update({ islandWake: islandWake as "prism" | "icon" | "edge" })} options={ISLAND_WAKE_OPTIONS} />} />
       <SettingRow label="Where the island sits" description="The middle of the page moves as side columns open and close. The middle of the screen stays put." control={<SelectField ariaLabel="Where the island sits" value={p.islandCentre} onChange={(islandCentre) => update({ islandCentre: islandCentre as "page" | "screen" })} options={ISLAND_CENTRE_OPTIONS} />} />
       <ToggleRow label="Always show thread tabs" description="When off, quiet tabs tuck away until you point at the island." checked={p.islandTabsAlwaysShown} onCheckedChange={(islandTabsAlwaysShown) => update({ islandTabsAlwaysShown })} />
+    </SettingGroup>
+  );
+}
+
+function ConversationSettings({ p, update }: SectionProps<"ai">) {
+  return (
+    <SettingGroup title="Conversations" description="How new messages continue, and what stays open while Spectra works.">
+      <ToggleRow label="Continue the current conversation" description="When off, an unassigned send begins a new conversation. Explicitly selected conversations still continue." checked={p.continueCurrentConversation} onCheckedChange={(continueCurrentConversation) => update({ continueCurrentConversation })} />
+      <ToggleRow label="Open the thread when I send" description="When off, the answer rises from its tab when it is ready." checked={p.openConversationAfterSend} onCheckedChange={(openConversationAfterSend) => update({ openConversationAfterSend })} />
       <ToggleRow label="Open requests for input" description="Required questions expand automatically while the run waits for you." checked={p.expandRequiredInput} onCheckedChange={(expandRequiredInput) => update({ expandRequiredInput })} />
       <ToggleRow label="Keep completed runs nearby" checked={p.retainCompletedRunTabs} onCheckedChange={(retainCompletedRunTabs) => update({ retainCompletedRunTabs })} />
       {p.retainCompletedRunTabs ? <SettingRow label="Keep completed runs for" control={<SelectField ariaLabel="Keep completed runs for" value={String(p.completedRunRetentionMinutes)} onChange={(next) => update({ completedRunRetentionMinutes: Number(next) })} options={RETENTION_OPTIONS} />} /> : null}
@@ -206,9 +212,9 @@ function WritingSettings({ p, update, refreshConfirmedPreferences }: SectionProp
   );
 }
 
-function DaySettings({ p, update }: SectionProps<"notifications">) {
+function ReminderSettings({ p, update }: SectionProps<"notifications">) {
   return (
-    <SettingGroup title="Reminders and brief" description="When Spectra nudges you about the artifact you have dated, and the brief it writes each morning.">
+    <SettingGroup title="Reminders" description="When Spectra nudges you about the work you have dated.">
       <SettingRow
         label="Reminder time"
         description="A task with a day but no time reminds you at this time, on the day or the days before, as you choose on the task."
@@ -216,6 +222,13 @@ function DaySettings({ p, update }: SectionProps<"notifications">) {
           <TimeField label="Reminder time" className="w-[124px]" value={p.reminderTime} onChange={(time) => time && update({ reminderTime: time })} />
         }
       />
+    </SettingGroup>
+  );
+}
+
+function BriefSettings({ p, update }: SectionProps<"notifications">) {
+  return (
+    <SettingGroup title="Morning brief" description="The brief Spectra writes on Home each morning.">
       <ToggleRow
         label="Morning brief"
         description="When you wake, Home has yesterday in a few lines and what to do today, each one press away: artifact to make or pick up, tasks to open or add."
@@ -362,6 +375,22 @@ function WorkbarSettings({ p, update }: SectionProps<"workbar">) {
   );
 }
 
+/** For 30 days after school tasks left the Library, a way to put them back. */
+function SchoolTasksRow() {
+  const { move, undo, busy } = useTaskMove();
+  if (!move || (!move.canUndo && move.state !== "undoing")) return null;
+  const undoing = busy || move.state === "undoing";
+  return (
+    <SettingGroup title="School tasks" description="Your ManageBac tasks now live in School and on your calendar, not in the Library.">
+      <SettingRow
+        label="Put school tasks back in the Library"
+        description={move.undoUntil ? `You can do this until ${undoDay(move.undoUntil)}.` : undefined}
+        control={<Button size="sm" variant="secondary" disabled={undoing} onClick={() => void undo()}>{undoing ? "Putting back…" : "Put back"}</Button>}
+      />
+    </SettingGroup>
+  );
+}
+
 function PrivacySettings() {
   const [busy, setBusy] = useState<"clear" | "export" | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -406,37 +435,6 @@ function PrivacySettings() {
   );
 }
 
-/** The only place in Spectra to leave a device signed out. */
-function AccountSettings() {
-  const { openUserProfile, signOut } = useClerk();
-  const [signingOut, setSigningOut] = useState(false);
-  return (
-    <SettingGroup title="Account" description="Your sign-in details, and signing out of this device.">
-      <SettingRow label="Account details" description="Name, email, password and sign-in methods." control={<Button size="sm" variant="secondary" onClick={() => openUserProfile()}>Manage account</Button>} />
-      <SettingRow
-        label="Sign out of this device"
-        description="Your artifact stays in your account. Sign out on a shared or school computer."
-        control={
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={signingOut}
-            onClick={() => {
-              setSigningOut(true);
-              void signOut({ redirectUrl: "/" }).catch(() => {
-                setSigningOut(false);
-                toast.error("Spectra could not sign you out. Try again.");
-              });
-            }}
-          >
-            {signingOut ? "Signing out…" : "Sign out"}
-          </Button>
-        }
-      />
-    </SettingGroup>
-  );
-}
-
 export function SettingsApplication({ initialSection = "ai" }: { initialSection?: string }) {
   const [active, setActive] = useState<SectionId>(isSection(initialSection) ? initialSection : "ai");
   const { preferences, hydrated, saveError, saving, update, reset, refreshConfirmedPreferences } = useSpectraPreferences();
@@ -452,6 +450,32 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
   const [matches, setMatches] = useState(0);
   const meant = useSettingsMeaning(query, results);
   useEffect(() => { if (isSection(initialSection)) setActive(initialSection); }, [initialSection]);
+  // Back and Forward between sections: the address says which one is open.
+  useEffect(() => {
+    const follow = () => {
+      const id = window.location.pathname.split("/")[2] ?? "";
+      setActive(isSection(id) ? id : "ai");
+    };
+    window.addEventListener("popstate", follow);
+    return () => window.removeEventListener("popstate", follow);
+  }, []);
+  // Opened from Ctrl+K at one setting (`?setting=Theme`): that row comes into
+  // view and glows once, so the eye lands on it.
+  // Null outside the app router (tests, an embedded Settings).
+  const landing = useSearchParams()?.get("setting") ?? null;
+  useEffect(() => {
+    if (!landing || searching) return;
+    const frame = window.requestAnimationFrame(() => {
+      const row = [...document.querySelectorAll<HTMLElement>("[data-setting-row]")].find(
+        (element) => element.querySelector(".text-ui")?.textContent?.trim() === landing,
+      );
+      if (!row) return;
+      row.scrollIntoView({ block: "center", behavior: "smooth" });
+      row.dataset.arrived = "";
+      window.setTimeout(() => delete row.dataset.arrived, 1800);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [landing, active, hydrated, searching]);
   // Searching shows every section at once and hides what doesn't match: a
   // row by its own words, a group by its title (then all its rows show), a
   // section by its name or anything left in it.
@@ -502,31 +526,39 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
         </SettingGroup>
         <ConversationSettings p={preferences.ai} update={updateSection("ai")} />
         <PermissionSettings p={preferences.ai} update={updateSection("ai")} />
+        <RuntimeSettings />
       </div>
     ),
-    subscriptions: <RuntimeSettings />,
-    storage: <div className="max-w-xl"><WorkHomeChoice /></div>,
     writing: <WritingSettings p={preferences.writing} update={updateSection("writing")} refreshConfirmedPreferences={refreshConfirmedPreferences} />,
     day: (
       <div className="space-y-10">
         <StartSettings p={preferences.general} update={updateSection("general")} />
-        <DaySettings p={preferences.notifications} update={updateSection("notifications")} />
+        <BriefSettings p={preferences.notifications} update={updateSection("notifications")} />
       </div>
     ),
     appearance: (
       <div className="space-y-10">
         <AppearanceSettings p={preferences.appearance} update={updateSection("appearance")} />
+        <IslandSettings p={preferences.ai} update={updateSection("ai")} />
         <FocusSettings p={preferences.accessibility} update={updateSection("accessibility")} />
+        <WorkbarSettings p={preferences.workbar} update={updateSection("workbar")} />
       </div>
     ),
-    workbar: <WorkbarSettings p={preferences.workbar} update={updateSection("workbar")} />,
-    privacy: <div className="space-y-10"><AccountSettings /><PrivacySettings /></div>,
+    notifications: <ReminderSettings p={preferences.notifications} update={updateSection("notifications")} />,
+    storage: (
+      <div className="space-y-10">
+        <div className="max-w-xl"><WorkHomeChoice /></div>
+        <PrivacySettings />
+        <SchoolTasksRow />
+      </div>
+    ),
   };
   const current = SECTIONS.find((section) => section.id === active) ?? SECTIONS[0];
   const choose = (id: SectionId) => {
     setActive(id);
     setSectionsOpen(false);
-    window.history.replaceState(null, "", `/settings?section=${id}`);
+    // Each section is an address: Back returns to the one before.
+    if (window.location.pathname !== settingsHref(id)) window.history.pushState(null, "", settingsHref(id));
   };
   const commands: BarCommand[] = [
     { id: "reset", icon: "undo", label: "Restore defaults", labelPolicy: "never", onSelect: reset },
@@ -611,7 +643,9 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
                   ) : null}
                 </div>
               ) : (
-                body[active]
+                <SubPage group="settings" id={active} order={SECTIONS.findIndex((section) => section.id === active)}>
+                  {body[active]}
+                </SubPage>
               )}
             </IsolatedErrorBoundary>
           </section>

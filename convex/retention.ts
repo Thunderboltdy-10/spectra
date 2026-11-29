@@ -44,6 +44,7 @@ export const CRON_WORK: Record<string, { table: TableNames; due: string }> = {
   "dispatch-morning-briefs": { table: "briefSchedules", due: "by_next" },
   "refresh-model-prices": { table: "modelPrices", due: "by_day" },
   "nightly-sweeper": { table: "sweeperNights", due: "by_night_task" },
+  "move-bytes-to-r2": { table: "payloadObjects", due: "by_state_blob_bytes" },
 };
 
 export const RETENTION = {
@@ -183,6 +184,8 @@ export const RETENTION = {
   artifactSnapshotObjects: { class: "history", by: "cron:maintain-artifact-snapshots", due: "by_state_reference", owner: "artifactSnapshots.ts", rule: "Version snapshots; cold after 90 days, gone 30 days after the last version using them." },
   collaborationDurablePayloads: { class: "history", by: "with:spectraArtifacts", owner: "artifactContent.ts", rule: "Large collaboration payloads." },
   collaborationPayloadOwners: { class: "history", by: "with:collaborationDurablePayloads", owner: "durablePayloadOwnership.ts", rule: "What holds a collaboration payload." },
+  libraryRemovals: { class: "trace", by: "sweeper:records", due: "by_removed", owner: "libraryIndexShared.ts", rule: "Markers of removed Library rows, so device indexes drop them; 30 days." },
+  needsYou: { class: "truth", by: "with:accounts", owner: "needsYou.ts", rule: "Open while the decision is open; cleared when settled or when its cause goes away." },
   artifactLiveState: { class: "truth", by: "with:spectraArtifacts", owner: "artifactLiveState.ts", rule: "A work's hot fields, apart from its row." },
   collaborationRooms: { class: "truth", by: "with:spectraArtifacts", owner: "collaboration.ts", rule: "A work's collaboration room." },
   collaborationReceipts: { class: "ephemeral", by: "cron:sweep-collaboration-history", due: "by_created", owner: "collaborationGatewayStore.ts", rule: "Update receipts, 30 days." },
@@ -230,5 +233,7 @@ export const RETENTION = {
   syllabusGuides: { class: "cache", by: "kept", owner: "syllabusGuides.ts", rule: "Official syllabus guides, refreshed with the bundle." },
   syllabusGuideSegments: { class: "cache", by: "with:syllabusGuides", owner: "syllabusGuides.ts", rule: "Sections of a syllabus guide." },
   syllabusGuideCourses: { class: "cache", by: "with:syllabusGuides", owner: "syllabusGuides.ts", rule: "Courses of a syllabus guide." },
+  taskMoves: { class: "truth", by: "with:accounts", owner: "taskMoves.ts", rule: "One row per person, so school tasks move out of the Library once." },
+  taskMoveChanges: { class: "history", by: "sweeper:taskMoves", due: "by_move", owner: "taskMoves.ts", rule: "What the task move changed; forgotten 30 days later, when it can no longer be undone." },
   sweeperNights: { class: "telemetry", by: "sweeper:records", due: "by_started", owner: "sweeper.ts", rule: "The sweeper's own counts, 90 days." },
 } as const satisfies Record<TableNames, RetentionEntry>;

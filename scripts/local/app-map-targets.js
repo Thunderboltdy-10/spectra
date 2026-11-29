@@ -17,8 +17,8 @@ async (page) => {
     { route: "/school", any: ['[data-spectra-target="managebac.sync_now"]', '[data-spectra-section="overview"]'] },
     { route: "/agents", any: ['[data-spectra-target="work.create"]', '[data-spectra-section="list"]'] },
     { route: "/devices", any: ['[data-spectra-target="devices.pair"]', '[data-spectra-section="overview"]'] },
-    { route: "/profile", any: ['[data-spectra-target="memory.remember"]', '[data-spectra-section="general"]'] },
-    { route: "/settings?section=writing", any: ['[data-spectra-target="/settings/writing/smartCompletion"]', '[data-spectra-section="writing"]'] },
+    { route: "/profile", any: ['[data-spectra-target="memory.remember"]', '[data-spectra-section="passport"]'] },
+    { route: "/settings/writing", any: ['[data-spectra-target="/settings/writing/smartCompletion"]', '[data-spectra-section="writing"]'] },
   ];
   const results = [];
   // This check only looks: leave prompts (an artifact still syncing) are not

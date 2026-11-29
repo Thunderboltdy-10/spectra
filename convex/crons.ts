@@ -167,4 +167,11 @@ crons.daily(
   internal.costCanary.run,
   {},
 );
+// File bytes still in Convex storage go to R2 a budgeted few at a time (blobMover.ts).
+crons.interval(
+  "move-bytes-to-r2",
+  { minutes: 15 },
+  internal.blobMover.move,
+  {},
+);
 export default crons;

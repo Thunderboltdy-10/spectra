@@ -3,7 +3,7 @@
 import { useClosedNotice } from "@/components/ui/closed-notices";
 import Link from "next/link";
 import { useRef, useState, type CSSProperties } from "react";
-import { Icon, type IconName } from "@/components/icons";
+import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { AddMenu } from "./add-menu";
@@ -14,13 +14,16 @@ import { timeAgo, type DeviceTone, type DeviceView, type FolderView } from "./de
 import { EMPTY_BACKLOG, type FolderBacklog, type SyncBacklog } from "./sync-backlog";
 import { bridgeVersionOlder } from "../bridge/client";
 import { FOLDER_INKS, type HubPlace } from "./hub-model";
+import { SyncStateMark } from "../sync/sync-state-mark";
+import { SYNC_STATES, cueFromDeviceWord, type SyncState } from "../sync/states";
 
-export const TONE_GLYPH: Record<DeviceTone, IconName> = {
-  ok: "done",
+/** A device's or folder's tone in the six states (sync/states.ts); Synced draws nothing. */
+export const TONE_STATE: Record<DeviceTone, SyncState> = {
+  ok: "synced",
   busy: "syncing",
-  paused: "pause",
-  attention: "problem",
-  offline: "offline",
+  paused: "paused",
+  attention: "needs-you",
+  offline: "waiting",
 };
 
 const DEVICE_FIGURE = { bars: "[data-device-name], [data-device-meta]" };
@@ -113,7 +116,8 @@ export function DeviceCard({
             {device.name}
           </h3>
           <p data-device-meta className="device-card-meta">
-            <span className="font-medium text-[var(--text-primary)]">{device.label}.</span> {device.problem ?? device.detail}
+            <SyncStateMark cue={cueFromDeviceWord(device.label, device.problem ?? device.detail)} className="mr-1 align-[-2px]" />
+            <span className="font-medium text-[var(--text-primary)]">{SYNC_STATES[cueFromDeviceWord(device.label).state].word}.</span> {device.problem ?? device.detail}
           </p>
         </div>
         {device.isThisComputer ? <span className="device-card-here">This computer</span> : null}
@@ -252,7 +256,9 @@ function ink(device: DeviceView, folder: FolderView) {
 function FolderState({ folder, backlog, computer }: { folder: FolderView; backlog: FolderBacklog; computer: string }) {
   return (
     <span className="device-folder-state">
-      <Icon name={TONE_GLYPH[folder.tone]} size={13} />
+      {SYNC_STATES[TONE_STATE[folder.tone]].glyph ? (
+        <Icon name={SYNC_STATES[TONE_STATE[folder.tone]].glyph!} size={13} accent={SYNC_STATES[TONE_STATE[folder.tone]].accent} animate={folder.tone === "busy"} />
+      ) : null}
       <span className="min-w-0 truncate">{folderState(folder)}</span>
       <WaitingPills backlog={backlog} computer={computer} single={folder.kind === "file"} />
     </span>

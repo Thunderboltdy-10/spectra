@@ -6,7 +6,9 @@ import { FolderIssueMark } from "../bridge/folder-issues";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Check, MoreHorizontal, Star, Users } from "@/components/icons/glyph-icons";
 import { sharedLabel, workSourceOf } from "./library-note";
-import { StatusBadge, type StatusTone } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/ui/badge";
+import { SyncStateMark } from "@/features/spectra/sync/sync-state-mark";
+import type { SyncCue, SyncSource } from "@/features/spectra/sync/states";
 import { cn } from "@/lib/utils";
 import { aiWorking } from "../artifacts/ai-working";
 import { MOTION_DURATIONS, MOTION_EASINGS } from "../motion/tokens";
@@ -14,6 +16,7 @@ import { getSpectraMotionSnapshot } from "../motion/motion-level";
 import { useLifeArrival } from "../life/use-life";
 import type { TreeNode } from "./tree-client";
 import { nodeIdentity, relativeTime } from "./node-identity";
+import { trashGoesAt } from "../../../../shared/trash";
 
 export const ROW_HEIGHT = 42;
 
@@ -48,9 +51,10 @@ export const OrganizerRow = memo(function OrganizerRow({
   now,
   callbacks,
   picking = false,
-  syncLabel,
+  syncCue,
+  synced = false,
   searchMatch,
-  syncTone = "attention",
+  syncSource,
   ink,
 }: {
   node: TreeNode;
@@ -66,9 +70,13 @@ export const OrganizerRow = memo(function OrganizerRow({
   now: number;
   callbacks: RowCallbacks;
   picking?: boolean;
-  syncLabel?: string;
+  /** Its state in the six (sync/states.ts); Synced draws nothing. */
+  syncCue?: SyncCue;
+  /** A folder that stays in step with a source: its tile carries two small arrows. */
+  synced?: boolean;
   searchMatch?: "Exact title match" | "Partial match";
-  syncTone?: StatusTone;
+  /** Where it syncs from, muted beside the state. */
+  syncSource?: SyncSource;
   /** A class's ink (School), which a class workspace wears instead of its own colour. */
   ink?: string;
 }) {
@@ -190,7 +198,7 @@ export const OrganizerRow = memo(function OrganizerRow({
 
       <span
         aria-hidden
-        className="flex size-7 shrink-0 items-center justify-center rounded-chip"
+        className="relative flex size-7 shrink-0 items-center justify-center rounded-chip"
         style={{ backgroundColor: identity.soft }}
       >
         <Icon
@@ -198,6 +206,7 @@ export const OrganizerRow = memo(function OrganizerRow({
           style={{ color: identity.color }}
           strokeWidth={1.9}
         />
+        {synced ? <SyncedBadge /> : null}
       </span>
 
       {renaming ? (
@@ -239,14 +248,7 @@ export const OrganizerRow = memo(function OrganizerRow({
             />
           ) : null}
           {node.isContainer ? <FolderIssueMark nodeId={node.nodeId} className="ml-1 align-middle" /> : null}
-          {syncLabel ? (
-            <StatusBadge
-              tone={syncTone === "unknown" ? "neutral" : syncTone}
-              className="ml-1.5 align-middle"
-            >
-              {syncLabel}
-            </StatusBadge>
-          ) : null}
+          <SyncStateMark cue={syncCue} source={syncSource} className="ml-1.5 align-middle" />
         </span>
       )}
 
@@ -273,7 +275,7 @@ export const OrganizerRow = memo(function OrganizerRow({
       </span>
 
       <span className="hidden w-[76px] shrink-0 text-right text-caption text-[var(--text-tertiary)] tabular-nums @lg/rows:block">
-        {relativeTime(node.source?.updatedAt ?? node.updatedAt, now)}
+        {node.trashedAt !== undefined ? <TrashGoes trashedAt={node.trashedAt} now={now} /> : relativeTime(node.source?.updatedAt ?? node.updatedAt, now)}
       </span>
 
       <span className="flex w-[52px] shrink-0 items-center justify-end gap-0.5">
@@ -375,5 +377,23 @@ function RenameField({
       }}
       className="min-w-0 flex-1 rounded-chip border border-[var(--brand-primary)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-ui text-[var(--text-primary)] outline-none"
     />
+  );
+}
+
+/** In Trash, the date a row is deleted for good instead of when it changed (01, "Trash"). */
+function TrashGoes({ trashedAt, now }: { trashedAt: number; now: number }) {
+  const goes = trashGoesAt(trashedAt);
+  const days = Math.max(0, Math.ceil((goes - now) / 86_400_000));
+  const date = new Date(goes).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return <span title={`Deleted for good on ${date}`}>{days <= 1 ? "Goes today" : `Goes ${date}`}</span>;
+}
+
+/** Two small arrows on a folder's tile: it is a synced folder (01, "What a synced folder looks like"). */
+export function SyncedBadge() {
+  return (
+    <svg className="row-synced-badge" viewBox="0 0 12 12" width={12} height={12} aria-hidden>
+      <path d="M3 5.2a3 3 0 0 1 5.4-1.3M8.6 3.9V2.3M8.6 3.9H7" />
+      <path d="M9 6.8a3 3 0 0 1-5.4 1.3M3.4 8.1v1.6M3.4 8.1H5" />
+    </svg>
   );
 }

@@ -173,6 +173,7 @@ import { expectLanding, type WorkRegion } from "../anchors/open-anchor";
 import { useShareInvitations } from "./use-share-invitations";
 import { downloadDocumentBlob } from "../components/artifact-studio-file-utils";
 import { useConnectorReturn } from "../connectors/connections-section";
+import { settingsHref } from "../app-map";
 
 type OverviewLoadState =
   | { status: "loading" }
@@ -1029,7 +1030,7 @@ export function SpectraShell({
   } = useShareInvitations(invitationCollection);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   // Files another page handed over ("Copy into Library" on School) import here.
-  const importLibraryFileRef = useRef<((file: File, parentNodeId?: string | null) => Promise<void>) | null>(null);
+  const importLibraryFileRef = useRef<((file: File, parentNodeId?: string | null) => Promise<unknown>) | null>(null);
   useEffect(() => {
     importLibraryFileRef.current = importLibraryFile;
   });
@@ -1615,11 +1616,7 @@ export function SpectraShell({
         navigate: (destination, targetId) => {
           if (destination === "calendar") router.push("/calendar");
           else if (destination === "settings")
-            router.push(
-              targetId
-                ? `/settings?section=${encodeURIComponent(targetId)}`
-                : "/settings",
-            );
+            router.push(settingsHref(targetId));
           else if (destination === "workspace") {
             if (targetId) goToWorkspaceHub(targetId);
             else goToHomeHub();
@@ -1915,6 +1912,9 @@ export function SpectraShell({
       },
     );
     const removeImport = spectraBus.handle("library.import", ({ kind }) => {
+      // In the Library, adding is the Add sheet (docs/workspace/01-map.md, New and Add).
+      if (kind === "file" && spectraBus.command("library.add", {}))
+        return { status: "completed", message: "The Add sheet is open." } satisfies SpectraCommandOutcome;
       // The click must happen in this same task, while the command's key or
       // press still counts as the user's own gesture, or no picker opens.
       const input = kind === "file" ? importInputRef.current : workspaceImportInputRef.current;
@@ -3565,10 +3565,16 @@ export function SpectraShell({
    * types still project into editable studios, and the import always preserves
    * the uploaded bytes before anything is parsed out of them.
    */
+  /**
+   * One file into the Library as a copy. Nothing opens by itself
+   * (docs/workspace/01-map.md, New and Add): the toast offers Open. The Add
+   * sheet passes `quiet` and says once what all its files became.
+   */
   async function importLibraryFile(
     file: File,
     parentNodeId?: string | null,
-  ) {
+    options: { quiet?: boolean } = {},
+  ): Promise<string | null> {
     const classification = classifyLibraryImport(file);
     let importJobId: string | null = null;
     let pendingOfficeArtifactId: string | null = null;
@@ -3594,16 +3600,13 @@ export function SpectraShell({
         const resource = refreshed?.artifacts.find(
           (work) => work._id === imported.artifactId,
         );
-        if (resource) {
-          creation.land();
-          openArtifactPanel(resource);
-        }
-        toast.success(
-          selectedWorkspaceId
-            ? `${titleHint} imported as a file in this workspace.`
-            : `${titleHint} imported as a Library file.`,
-        );
-        return;
+        if (resource) creation.land();
+        if (!options.quiet)
+          toast.success(
+            selectedWorkspaceId ? `${titleHint} added to this workspace.` : `${titleHint} added to your Library.`,
+            resource ? { action: { label: "Open", onClick: () => openArtifactPanel(resource) } } : undefined,
+          );
+        return imported.artifactId;
       }
       const originalBuffer = await file.arrayBuffer();
       const portable =
@@ -3702,23 +3705,24 @@ export function SpectraShell({
       }
       await loadOverview(selectedWorkspaceId, true);
       creation.land();
-      // The overview is intentionally summary-only and does not carry the
-      // document body. Hydrate the committed artifact before mounting the
-      // collaborative editor, otherwise its empty/default document can be
-      // checkpointed over the just-imported rich snapshot.
-      await requestArtifactOpen(created.artifactId)
-        .catch(() => toast.error("The import was saved, but its editor could not be opened. Open it again from Library."));
+      // The overview is summary-only and carries no document body: opening
+      // goes through requestArtifactOpen, which hydrates the committed import
+      // before the editor mounts, so the editor never checkpoints an empty
+      // document over it.
+      const open = () =>
+        void requestArtifactOpen(created.artifactId)
+          .catch(() => toast.error("It was added, but couldn't be opened. Open it again from your Library."));
       if (completedImport.status === "awaiting_commit") {
         toast.warning(
-          `${title} is available in ${selectedWorkspaceId ? "this workspace" : "your Library"}; its import history is still being saved.`,
+          `${title} is in ${selectedWorkspaceId ? "this workspace" : "your Library"}; its history is still being saved.`,
         );
-      } else {
+      } else if (!options.quiet) {
         toast.success(
-          selectedWorkspaceId
-            ? `${title} imported into this workspace.`
-            : `${title} imported into your Library.`,
+          selectedWorkspaceId ? `${title} added to this workspace.` : `${title} added to your Library.`,
+          { action: { label: "Open", onClick: open } },
         );
       }
+      return created.artifactId;
     } catch (error) {
       if (pendingOfficeArtifactId)
         await postSpectra({ action: "deleteArtifact", artifactId: pendingOfficeArtifactId }).catch(() => undefined);
@@ -3744,6 +3748,7 @@ export function SpectraShell({
           : describeFailure(error, { fallback: "Could not import this file." })
               .message,
       );
+      return null;
     } finally {
       // Landed already, or nothing was made: its skeleton goes.
       creation.cancel();
@@ -4389,8 +4394,8 @@ export function SpectraShell({
                             activeWorkId={studio.activeArtifact?._id}
                             busy={Boolean(busyKey?.startsWith("artifact:"))}
                             importing={busyKey === "library:import"}
-                            onImportFile={(file, parentNodeId) =>
-                              void importLibraryFile(file, parentNodeId)
+                            onImportFile={(file, parentNodeId, options) =>
+                              importLibraryFile(file, parentNodeId, options)
                             }
                             onNewWorkspace={(parentNodeId) => {
                               setWorkspaceCreateParentNodeId(parentNodeId);

@@ -28,7 +28,7 @@ import { dateLabel, sentenceOf, sizeLabel, type SchoolTaskDetail } from "./schoo
  */
 
 /** What a teacher wrote, with its formatting and links. Its pictures and files open in ManageBac, which needs the student's sign-in. */
-function SchoolHtml({ html, portalOrigin }: { html: string; portalOrigin: string | null }) {
+export function SchoolHtml({ html, portalOrigin }: { html: string; portalOrigin: string | null }) {
   const ast = useMemo(() => schoolRichContent(html, portalOrigin), [html, portalOrigin]);
   return ast.blocks.length ? <SpectraRichContent ast={ast} className="task-brief-text" /> : null;
 }
@@ -82,17 +82,20 @@ type SubmittedFile = NonNullable<SchoolTaskDetail["submission"]>["files"][number
 
 const FILE_GLYPHS = { image: "image", pdf: "pdf", document: "document", slides: "slides", sheet: "sheet", legacy: "document" } as const satisfies Record<FileViewKind, IconName>;
 
-/** The ManageBac side of a school task's work; nothing for a task of the student's own. */
+/** The ManageBac side of a plan made for a school task; nothing for a task of the student's own. */
 export function SchoolTaskNotice({ artifactId }: { artifactId: string }) {
   const { isAuthenticated } = useConvexAuth();
   const task = useQuery(api.school.taskOfWork, isAuthenticated ? { artifactId: artifactId as Id<"spectraArtifacts"> } : "skip");
+  return task ? <SchoolTaskFacts task={task} /> : null;
+}
+
+/** What ManageBac holds for a task: its grade and feedback, what was handed in, its resources. */
+export function SchoolTaskFacts({ task, withLink = true }: { task: SchoolTaskDetail; withLink?: boolean }) {
   const convex = useConvex();
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [viewing, setViewing] = useState<ViewedFile | null>(null);
   const now = Date.now();
-
-  if (!task) return null;
   const submission = task.submission;
   const viewedFile = viewing ? submission?.files.find((file) => file.providerFileId === viewing.key) : undefined;
   const grade = task.grade;
@@ -164,7 +167,7 @@ export function SchoolTaskNotice({ artifactId }: { artifactId: string }) {
 
   return (
     <>
-      {task.provenanceUrl ? (
+      {withLink && task.provenanceUrl ? (
         <p className="task-school-notice">
           <a href={task.provenanceUrl} target="_blank" rel="noreferrer">
             Open in ManageBac

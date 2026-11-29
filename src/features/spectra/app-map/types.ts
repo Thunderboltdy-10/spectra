@@ -20,6 +20,8 @@ export type ActionPlacement = "header" | "section" | "row" | "object-menu" | "pa
 /** How a hidden section is brought into view before the performer can reach it. */
 export type SectionReveal =
   | { kind: "tab"; param: string; value: string }
+  /** A sub-page with its own address (01: sub-pages are path segments). */
+  | { kind: "path"; path: string }
   | { kind: "panel"; label: string };
 
 export type AppSection = {
@@ -29,6 +31,8 @@ export type AppSection = {
   /** One sentence, for people and the AI. */
   purpose: string;
   reveal?: SectionReveal;
+  /** Words people use for it, beyond its title ("bin" for Trash). Ctrl+K finds it by them. */
+  words?: readonly string[];
 };
 
 export type AppAction = {
@@ -68,6 +72,10 @@ export type PageManifest = {
   audience: "public" | { roles: readonly AppRole[]; abilities?: readonly AppAbility[]; flags?: readonly string[] };
   /** The parent page, for a page shown inside another (a profile tab, an open artifact). */
   parent?: string;
+  /** Its name as a tab among its parent's sub-pages, when that differs from the title. */
+  tab?: string;
+  /** Sub-pages shown as tabs under the title, in order, by id; the page itself may be the first. */
+  subPages?: readonly string[];
   /** In the rail, in this order, with this glyph. `key` keeps a saved rail order's older name. */
   rail?: { order: number; glyph: IconName; label?: string; key?: string };
   /**
@@ -101,5 +109,13 @@ export type PageManifest = {
   changed?: AppChange;
 };
 
+/**
+ * One item of an object's menu. `id` is how a page binds it to what it does;
+ * a page leaves out (never disables) an item that doesn't apply to what is
+ * under the pointer. `group` starts a new block after a separator; `danger`
+ * items are drawn in the danger tone.
+ */
+export type ObjectMenuItem = { id: string; command: string; label: string; group?: number; danger?: boolean; shortcut?: string };
+
 /** One menu per object type (01, "Object menus"); each item a declared command. */
-export type ObjectMenu = { type: string; title: string; items: readonly { command: string; label: string }[] };
+export type ObjectMenu = { type: string; title: string; items: readonly ObjectMenuItem[] };

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { useTreeContainers, type QuickViewKey, type TreeNode } from "./tree-client";
 import { nodeIdentity } from "./node-identity";
 import { FolderIssueMark } from "../bridge/folder-issues";
+import { ConnectedSection } from "./connected-section";
 
 /**
  * The navigation rail: containers only, one subscription per open branch, so an
@@ -19,7 +20,9 @@ import { FolderIssueMark } from "../bridge/folder-issues";
 export type OrganizerLocation =
   | { kind: "folder"; nodeId: string | null }
   | { kind: "quick"; view: QuickViewKey }
-  | { kind: "trash" };
+  | { kind: "trash" }
+  /** One connected computer or account (01, "A connected source's view"). */
+  | { kind: "source"; key: string; name: string };
 
 export type RailHandlers = {
   /** `trail` is the way down to a folder from the top, the folder last. */
@@ -113,6 +116,10 @@ export function OrganizerRail({
           expanded={expanded}
           dropNodeId={dropNodeId}
           handlers={handlers}
+        />
+        <ConnectedSection
+          activeKey={location.kind === "source" ? location.key : null}
+          onOpen={(source) => handlers.onNavigate({ kind: "source", key: source.key, name: source.name })}
         />
       </div>
 

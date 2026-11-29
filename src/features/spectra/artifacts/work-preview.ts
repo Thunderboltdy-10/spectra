@@ -41,7 +41,9 @@ export type WorkPreview =
   | { kind: "grid"; rows: string[][] }
   | { kind: "board"; pages: number; nodes: WhiteboardNode[]; edges: WhiteboardEdge[]; artifactId?: string }
   /** A file's first page, drawn small (a PDF). */
-  | { kind: "page"; image: string; pages: number };
+  | { kind: "page"; image: string; pages: number }
+  /** A picture file, drawn small. */
+  | { kind: "picture"; image: string };
 
 export type TaskStatus = "todo" | "doing" | "done";
 

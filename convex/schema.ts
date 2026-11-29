@@ -1662,6 +1662,39 @@ export default defineSchema({
     .index("by_account_change", ["accountId", "change.at"]),
 
   /**
+   * School tasks becoming items (taskMoves.ts): one row per person, so the
+   * move runs once, with what it did and until when it can be undone.
+   */
+  taskMoves: defineTable({
+    accountId: v.id("accounts"),
+    state: v.union(v.literal("running"), v.literal("done"), v.literal("undoing"), v.literal("undone"), v.literal("settled")),
+    startedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+    undoUntil: v.optional(v.number()),
+    removed: v.number(),
+    plans: v.number(),
+    noticedAt: v.optional(v.number()),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_state_undo", ["state", "undoUntil"]),
+
+  /** The saved list of what a task move changed, for 30 days of undo. */
+  taskMoveChanges: defineTable({
+    moveId: v.id("taskMoves"),
+    accountId: v.id("accounts"),
+    artifactId: v.id("spectraArtifacts"),
+    recordId: v.id("externalRecords"),
+    action: v.union(v.literal("removed"), v.literal("plan")),
+    oldTitle: v.string(),
+    oldNodeName: v.optional(v.string()),
+    oldParentId: v.optional(v.id("orgNodes")),
+    /** The projection a removed work had, put back on undo. */
+    projection: v.optional(v.any()),
+  })
+    .index("by_move", ["moveId"])
+    .index("by_account", ["accountId"]),
+
+  /**
    * Account-scoped receipt for an explicit provider-resource download. The
    * provider record id never comes from a URL, and a source revision is never
    * overwritten by a later import. This ledger is also the retry/replay seam.
@@ -3026,6 +3059,48 @@ export default defineSchema({
     .index("by_work_account_created", ["workId", "accountId", "createdAt"])
     .index("by_state_updated", ["state", "updatedAt"]),
 
+  /**
+   * Needs you (02, "Where it lives"): one row per open decision only the person can make, across Spectra. Raised
+   * and cleared by the triggers on its causes (orgNodeMutation.ts), so a row is truth while open and gone when
+   * settled or when its cause goes away. `causeKey` names the cause ("conflict:<id>", "cloud:<id>", ...).
+   */
+  // A Library row that was removed for good, kept 30 days so a device's index
+  // drops it on its next catch-up (06, "Loading fast").
+  libraryRemovals: defineTable({
+    accountId: v.id("accounts"),
+    nodeId: v.string(),
+    removedAt: v.number(),
+  })
+    .index("by_account_removed", ["accountId", "removedAt"])
+    .index("by_removed", ["removedAt"]),
+  needsYou: defineTable({
+    accountId: v.id("accounts"),
+    kind: v.union(
+      v.literal("clash"),
+      v.literal("held_batch"),
+      v.literal("missing_folder"),
+      v.literal("reconnect"),
+      v.literal("failed_write"),
+      v.literal("send_failed"),
+    ),
+    causeKey: v.string(),
+    /** One plain sentence: what needs deciding. */
+    title: v.string(),
+    detail: v.optional(v.string()),
+    workId: v.optional(v.id("spectraArtifacts")),
+    /** The buttons that settle it; each opens the place the decision is made. */
+    actions: v.array(
+      v.object({
+        label: v.string(),
+        to: v.union(v.literal("work"), v.literal("connections"), v.literal("devices")),
+      }),
+    ),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_account_updated", ["accountId", "updatedAt"])
+    .index("by_account_cause", ["accountId", "causeKey"]),
+
   syncConflicts: defineTable({
     accountId: v.id("accounts"),
     workId: v.id("spectraArtifacts"),
@@ -3190,7 +3265,10 @@ export default defineSchema({
   payloadObjects: defineTable({
     accountId: v.id("accounts"),
     hash: v.string(),
-    storageId: v.id("_storage"),
+    /** Bytes still in Convex storage, until the mover takes them to R2 (blobStore.ts). */
+    storageId: v.optional(v.id("_storage")),
+    /** Bytes in R2, under the owner's prefix. One of the two is always set. */
+    blobKey: v.optional(v.string()),
     bytes: v.number(),
     mediaType: v.string(),
     refCount: v.number(),
@@ -3206,7 +3284,10 @@ export default defineSchema({
     .index("by_account_hash", ["accountId", "hash"])
     .index("by_storage", ["storageId"])
     .index("by_storage_state", ["storageId", "state"])
-    .index("by_state_verified", ["state", "verifiedAt"]),
+    .index("by_state_verified", ["state", "verifiedAt"])
+    .index("by_blob_key", ["blobKey"])
+    // The mover's queue: live rows not yet in R2, smallest first.
+    .index("by_state_blob_bytes", ["state", "blobKey", "bytes"]),
 
   // A replica's projection base, kept off the replica row so replica reads stay small
   // (see replicaProjectionBase.ts).
@@ -5014,7 +5095,12 @@ export default defineSchema({
     bridgeFolder: v.optional(v.object({ mountId: v.id("bridgeMounts"), path: v.string() })),
     createdAt: v.number(),
     updatedAt: v.number(),
+    // When anything on the row last changed, stamped by a trigger on every
+    // write (orgNodeMutation.ts). Devices ask for what changed since their
+    // index's cursor (06, "Loading fast"). Absent on rows not written since.
+    indexedAt: v.optional(v.number()),
   })
+    .index("by_account_indexed", ["accountId", "indexedAt"])
     .index("by_account_stack", ["accountId", "stackId"])
     .index("by_bridge_folder", ["bridgeFolder.mountId", "bridgeFolder.path"])
     .index("by_account_parent_order", ["accountId", "parentId", "orderKey"])

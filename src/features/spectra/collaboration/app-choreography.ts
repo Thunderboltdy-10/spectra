@@ -276,6 +276,6 @@ export class AppChoreographyCoordinator {
 }
 
 /** The surface a pathname shows, from the App Map; anything else is the workspace. */
-export function appSurfaceFromPathname(pathname: string, search = ""): AppSurface {
-  return followKeyForPath(pathname, search) ?? "workspace";
+export function appSurfaceFromPathname(pathname: string): AppSurface {
+  return followKeyForPath(pathname) ?? "workspace";
 }

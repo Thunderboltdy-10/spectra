@@ -2,7 +2,7 @@
 
 import { objectAttrs } from "@/components/ui/spectra-targets";
 import { useHiddenTypes } from "./hidden-types";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useMutation, usePaginatedQuery } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import type { FunctionReference } from "convex/server";
@@ -13,14 +13,17 @@ import type { Id } from "../../../../convex/_generated/dataModel";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { identityFailureMessage } from "@/components/ui/truthful-state";
+import { libraryIndex, useIndexAnswer } from "../library-index/library-index";
+import type { IndexRequest } from "../library-index/index-query";
 
 /**
  * The tree's client. Every read here is a live Convex subscription, so a rename
  * or a move lands on every open surface without a refetch — which is what makes
  * identity feel single rather than copied (D40).
  *
- * Nothing in this module caches, polls or reconciles. If a row is wrong, the
- * server is wrong.
+ * While a live answer loads, lists draw from the Library index on the device
+ * (library-index/), and every live answer is written back to it. The live
+ * answer always wins: if a row is wrong, the server is wrong.
  */
 
 export type TreeNode = {
@@ -105,6 +108,46 @@ const EMPTY_LIVE_IDENTITIES: LiveIdentity[] = [];
 const ROOT = "root";
 const nodeArg = (parentId: string | null) => (parentId ?? ROOT) as string;
 
+type PageStatus = "LoadingFirstPage" | "CanLoadMore" | "LoadingMore" | "Exhausted";
+
+/**
+ * A live page with the device's index under it: until the first live page
+ * lands, the index's rows are shown and the page reads as loading more. Live
+ * rows are written back; a complete live list also drops what it no longer holds.
+ */
+function useIndexed<T extends TreeNode>(
+  live: { results: T[]; status: PageStatus },
+  request: IndexRequest | null,
+  pageSize: number,
+) {
+  const waiting = live.status === "LoadingFirstPage";
+  // As many rows as the live page will bring, so nothing jumps when it lands.
+  const fromIndex = useIndexAnswer(request && waiting ? request : null, pageSize);
+  const requestKey = request ? JSON.stringify(request) : null;
+  useEffect(() => {
+    if (!request || waiting) return;
+    libraryIndex.upsert(live.results);
+    // Only a whole folder can say what left it; searches and quick views only add.
+    if (request.kind !== "children" || live.status !== "Exhausted") return;
+    const seen = new Set(live.results.map((row) => row.nodeId));
+    libraryIndex.remove(
+      libraryIndex.answerNow(request, Number.MAX_SAFE_INTEGER).filter((row) => !seen.has(row.nodeId)).map((row) => row.nodeId),
+    );
+    // The request key stands for the request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live.results, live.status, requestKey, waiting]);
+  const showIndex = waiting && fromIndex !== null && fromIndex.length > 0;
+  useEffect(() => {
+    // Page timings (06) can tell a list drawn from the device from one that waited.
+    if (showIndex && typeof performance !== "undefined") performance.mark("spectra:library-from-device");
+  }, [showIndex]);
+  return {
+    nodes: (showIndex ? fromIndex : live.results) as T[],
+    status: (showIndex ? "LoadingMore" : live.status) as PageStatus,
+    fromDevice: showIndex,
+  };
+}
+
 /** How many artifacts and threads each workspace holds. */
 export function useWorkspaceTallies(workspaceIds: readonly string[]) {
   const key = [...workspaceIds].sort().join(",");
@@ -156,11 +199,27 @@ export function useTreeChildren(
     ),
     { initialNumItems: options?.pageSize ?? 50 },
   );
+  const indexed = useIndexed(
+    { results: result.results as unknown as TreeNode[], status: result.status },
+    enabled
+      ? {
+          kind: "children",
+          parentId,
+          sortKey: options?.sortKey,
+          direction: options?.direction,
+          typeFilter: options?.typeFilter,
+          hiddenTypes,
+          withoutThreads: options?.withoutThreads,
+        }
+      : null,
+    options?.pageSize ?? 50,
+  );
   return {
-    nodes: result.results as unknown as TreeNode[],
-    status: result.status,
+    nodes: indexed.nodes,
+    status: indexed.status,
     loadMore: result.loadMore,
-    isLoading: result.status === "LoadingFirstPage",
+    isLoading: indexed.status === "LoadingFirstPage",
+    fromDevice: indexed.fromDevice,
   };
 }
 
@@ -215,11 +274,17 @@ export function useTreeSearch(
     ),
     { initialNumItems: 50 },
   );
+  const indexed = useIndexed(
+    { results: result.results as unknown as TreeNode[], status: result.status },
+    trimmed.length >= 2 ? { kind: "search", term: trimmed, kinds, scopeNodeId, typeFilter, hiddenTypes } : null,
+    50,
+  );
   return {
     active: trimmed.length >= 2,
-    results: result.results as unknown as TreeNode[],
-    status: result.status,
+    results: indexed.nodes,
+    status: indexed.status,
     loadMore: result.loadMore,
+    fromDevice: indexed.fromDevice,
   };
 }
 
@@ -239,10 +304,16 @@ export function useTreeQuickView(
     ),
     { initialNumItems: 50 },
   );
+  const indexed = useIndexed(
+    { results: result.results as unknown as TreeNode[], status: result.status },
+    view ? { kind: "quick", view, kinds, scopeNodeId, typeFilter, hiddenTypes } : null,
+    50,
+  );
   return {
-    nodes: result.results as unknown as TreeNode[],
-    status: result.status,
+    nodes: indexed.nodes,
+    status: indexed.status,
     loadMore: result.loadMore,
+    fromDevice: indexed.fromDevice,
   };
 }
 

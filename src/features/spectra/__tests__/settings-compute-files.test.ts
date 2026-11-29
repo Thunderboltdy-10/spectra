@@ -113,10 +113,10 @@ describe("Phase 8 settings, compute, files and autocomplete", () => {
       "src/features/spectra/settings/ui/settings-application.tsx",
       "utf8",
     );
-    for (const section of ["Conversations", "Writing", "Appearance", "Privacy and data"]) {
+    for (const section of ["Conversations", "Writing", "Appearance", "What Spectra knows"]) {
       expect(app).toContain(section);
     }
-    for (const removed of ["Collaboration", "Local compute and files", "Notifications", "Integrations"]) {
+    for (const removed of ["Collaboration", "Local compute and files", "Integrations"]) {
       expect(app).not.toContain(removed);
     }
     expect(app).not.toContain("<details");

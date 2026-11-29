@@ -1,0 +1,905 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useConvex, useMutation, useQuery } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
+import { Icon } from "@/components/icons/icon";
+import type { IconName } from "@/components/icons/glyphs";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SearchField } from "@/components/ui/search-field";
+import { toast } from "@/components/ui/toast";
+import { SyncStateMark } from "../sync/sync-state-mark";
+import { runLocalDeviceAction, thisComputerId } from "../devices/device-actions";
+import { ContainerRows } from "../devices/place-in-menu";
+import { DEVICES_HREF, type BridgeFile, type BridgeFilesSelected } from "../bridge/client";
+import { placeWhenSynced } from "../bridge/place-synced";
+import { useBridgeHealth } from "../bridge/use-bridge";
+import {
+  importCloud,
+  importDriveFolder,
+  pickDriveItems,
+  searchNotionPages,
+  type DrivePick,
+  type NotionPageChoice,
+} from "../connectors/cloud-links";
+import { CONNECT_HREF, SOURCE_TINT, useConnectedSources, type ConnectedSource } from "./connected-section";
+import type { SourceData } from "./source-view";
+
+/*
+ * The Add sheet (docs/workspace/01-map.md, "New and Add"; 02-sync.md, "Sync
+ * and Copy"). Sources on the left, a browser for the chosen one on the right,
+ * and a footer that says what is ticked and where it goes, with two answers:
+ * Sync (both ways) and Copy (Spectra's own). Where only a copy is possible
+ * (files from this browser) the footer has one button, Add. Nothing opens
+ * when it is done; the toast offers Show.
+ */
+
+export type AddSheetRequest = {
+  /** The source to start on: "device" or a Connected key. */
+  sourceKey?: string;
+  /** Where things go unless the person picks another place. */
+  place: Place;
+  /** Asked from a folder's own menu: that folder wins over the place remembered for the source. */
+  fixedPlace?: boolean;
+};
+
+export type Place = { nodeId: string | null; name: string };
+
+type Mode = "sync" | "copy";
+type Outcome = { added: number; noun: string; note?: string; place?: Place };
+
+/** What a source's browser has ticked, as the footer needs it. */
+type Picked = {
+  /** "3 files, 1 folder". */
+  summary: string;
+  modes: readonly Mode[];
+  run: (mode: Mode, place: Place, progress: (done: number, total: number) => void) => Promise<Outcome | null>;
+};
+
+const DEVICE_KEY = "device";
+const HINTS_KEY = "spectra.add.hints";
+const HINT_TIMES = 3;
+const placeKey = (sourceKey: string) => `spectra.add.place.${sourceKey}`;
+
+function readStored<T>(key: string): T | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: unknown) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Remembering is a convenience; the sheet works without it.
+  }
+}
+
+export function count(amount: number, one: string, many = `${one}s`) {
+  return `${amount} ${amount === 1 ? one : many}`;
+}
+
+/** "3 files, 1 folder", leaving out what there is none of. */
+export function pickedSummary(parts: Array<[number, string, string?]>) {
+  return parts.filter(([amount]) => amount > 0).map(([amount, one, many]) => count(amount, one, many)).join(", ");
+}
+
+export function AddSheet({
+  request,
+  onClose,
+  onUpload,
+  onShow,
+}: {
+  request: AddSheetRequest | null;
+  onClose: () => void;
+  /** One file from this browser into the place, as a copy, quietly. Resolves with the new work, or null. */
+  onUpload: (file: File, parentNodeId: string | null) => Promise<string | null>;
+  /** The toast's Show: the place in the Library. */
+  onShow: (place: Place) => void;
+}) {
+  return (
+    <Dialog open={request !== null} onOpenChange={(open) => !open && onClose()}>
+      {request ? <AddSheetBody request={request} onClose={onClose} onUpload={onUpload} onShow={onShow} /> : null}
+    </Dialog>
+  );
+}
+
+function AddSheetBody({
+  request,
+  onClose,
+  onUpload,
+  onShow,
+}: {
+  request: AddSheetRequest;
+  onClose: () => void;
+  onUpload: (file: File, parentNodeId: string | null) => Promise<string | null>;
+  onShow: (place: Place) => void;
+}) {
+  const connected = useConnectedSources();
+  const sources = useMemo(() => (connected?.sources ?? []) as ConnectedSource[], [connected]);
+  const [sourceKey, setSourceKey] = useState(request.sourceKey ?? DEVICE_KEY);
+  const source = sources.find((entry) => entry.key === sourceKey) ?? null;
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const [placeChoice, setPlaceChoice] = useState<Record<string, Place>>({});
+  const remembered = useMemo(() => (request.fixedPlace ? null : readStored<Place>(placeKey(sourceKey))), [request.fixedPlace, sourceKey]);
+  const place = placeChoice[sourceKey] ?? remembered ?? request.place;
+  const [running, setRunning] = useState<{ mode: Mode; done: number; total: number } | null>(null);
+  const [hints] = useState(() => {
+    const seen = readStored<number>(HINTS_KEY) ?? 0;
+    writeStored(HINTS_KEY, seen + 1);
+    return seen < HINT_TIMES;
+  });
+
+  // Another source starts with nothing ticked.
+  const choose = (key: string) => {
+    if (running) return;
+    setPicked(null);
+    setSourceKey(key);
+  };
+
+  const run = async (mode: Mode) => {
+    if (!picked || running) return;
+    setRunning({ mode, done: 0, total: 0 });
+    try {
+      const outcome = await picked.run(mode, place, (done, total) => setRunning({ mode, done, total }));
+      if (!outcome) return;
+      writeStored(placeKey(sourceKey), place);
+      onClose();
+      const where = outcome.place ?? place;
+      if (!outcome.added) {
+        toast(outcome.note ?? "Nothing new was added.");
+        return;
+      }
+      toast.success(`${count(outcome.added, outcome.noun)} ${mode === "sync" ? "syncing" : "added"} in ${where.name}.`, {
+        description: outcome.note,
+        action: { label: "Show", onClick: () => onShow(where) },
+      });
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "That didn't work. Try again.");
+    } finally {
+      setRunning(null);
+    }
+  };
+
+  const tint = source ? SOURCE_TINT[source.kind] : "var(--text-secondary)";
+  // Files from this browser can only be copied: one button, Add, and no question.
+  const copyOnly = sourceKey === DEVICE_KEY || (picked !== null && !picked.modes.includes("sync"));
+
+  return (
+    <DialogContent className="add-sheet" aria-describedby="add-sheet-hint" onEscapeKeyDown={(event) => running && event.preventDefault()}>
+      <header className="add-sheet-head">
+        <DialogTitle className="text-heading font-semibold">Add to your Library</DialogTitle>
+        <DialogDescription id="add-sheet-hint" className="sr-only">
+          Pick a source, tick what to add, then choose Sync or Copy.
+        </DialogDescription>
+      </header>
+
+      <nav className="add-sheet-sources" aria-label="Add from">
+        <SourceButton
+          active={sourceKey === DEVICE_KEY}
+          glyph="upload"
+          tint="var(--text-secondary)"
+          name="From this device"
+          onClick={() => choose(DEVICE_KEY)}
+        />
+        {connected === undefined ? (
+          <div data-life-ghost className="add-sheet-source-ghost" aria-hidden />
+        ) : (
+          sources.map((entry) => (
+            <SourceButton
+              key={entry.key}
+              active={entry.key === sourceKey}
+              glyph={entry.glyph}
+              tint={SOURCE_TINT[entry.kind]}
+              name={entry.name}
+              mark={<SyncStateMark cue={{ state: entry.state, why: entry.why }} />}
+              onClick={() => choose(entry.key)}
+            />
+          ))
+        )}
+        <Link href={CONNECT_HREF} className="add-sheet-connect" onClick={onClose}>
+          <span className="connected-tile connected-tile--empty" aria-hidden>
+            <Icon name="add" size={13} />
+          </span>
+          Connect another
+        </Link>
+      </nav>
+
+      <section className="add-sheet-browser" aria-label={source?.name ?? "From this device"} key={sourceKey}>
+        {sourceKey === DEVICE_KEY ? (
+          <DevicePane onPicked={setPicked} onUpload={onUpload} />
+        ) : !source ? (
+          <p className="add-sheet-quiet">This isn&apos;t connected anymore.</p>
+        ) : source.kind === "computer" ? (
+          <ComputerPane source={source} onPicked={setPicked} onUpload={onUpload} onShow={(at) => { onClose(); onShow(at); }} />
+        ) : source.kind === "notion" ? (
+          <NotionPane source={source} onPicked={setPicked} />
+        ) : (
+          <DrivePane source={source} onPicked={setPicked} />
+        )}
+      </section>
+
+      <footer className="add-sheet-footer" data-ready={picked ? "true" : undefined} style={{ "--tile-tint": tint } as CSSProperties}>
+        <div className="add-sheet-route">
+          <span className="add-sheet-what">{picked ? picked.summary : "Tick what to add"}</span>
+          <RouteLine mode={running?.mode} />
+          <PlaceButton place={place} onPick={(next) => setPlaceChoice((current) => ({ ...current, [sourceKey]: next }))} disabled={Boolean(running)} />
+        </div>
+        <div className="add-sheet-actions">
+          {copyOnly ? (
+            <ActionButton mode="copy" label="Add" primary running={running} disabled={!picked} onRun={run} />
+          ) : (
+            <>
+              <ActionButton mode="copy" label="Copy" hint={hints ? "A separate copy in Spectra" : undefined} running={running} disabled={!picked?.modes.includes("copy")} onRun={run} />
+              <ActionButton mode="sync" label="Sync" primary hint={hints ? "Changes go both ways" : undefined} running={running} disabled={!picked?.modes.includes("sync")} onRun={run} />
+            </>
+          )}
+        </div>
+      </footer>
+    </DialogContent>
+  );
+}
+
+function SourceButton({
+  active,
+  glyph,
+  tint,
+  name,
+  mark,
+  onClick,
+}: {
+  active: boolean;
+  glyph: IconName;
+  tint: string;
+  name: string;
+  mark?: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" className="add-sheet-source group" aria-current={active ? "true" : undefined} onClick={onClick}>
+      <span aria-hidden className="connected-tile" style={{ "--tile-tint": tint } as CSSProperties}>
+        <Icon name={glyph} size={13} />
+      </span>
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      {mark}
+    </button>
+  );
+}
+
+/** Where things go: the place picker every "where does this go" moment shares. */
+function PlaceButton({ place, onPick, disabled }: { place: Place; onPick: (place: Place) => void; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" className="add-sheet-place" disabled={disabled} aria-label={`Goes to ${place.name}. Change`}>
+          <Icon name="folder" size={14} />
+          <span className="min-w-0 truncate first-letter:uppercase">{place.name}</span>
+          <Icon name="chevronDown" size={12} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" side="top" sideOffset={6} className="place-in-menu" layer="modal">
+        <p className="px-2 pb-1 pt-1.5 text-micro text-[var(--text-tertiary)]">Add to</p>
+        <div className="place-in-row">
+          <button type="button" className="place-in-choice" onClick={() => { onPick({ nodeId: null, name: "your Library" }); setOpen(false); }}>
+            <span className="min-w-0 truncate">Your Library</span>
+          </button>
+        </div>
+        <ContainerRows
+          parentId={null}
+          depth={0}
+          skip={new Set()}
+          here={place.nodeId ? new Set([place.nodeId]) : undefined}
+          onChoose={(node) => {
+            onPick({ nodeId: node.nodeId, name: node.name });
+            setOpen(false);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** The line between what is ticked and where it goes: still until pressed, then it flows (both ways for Sync). */
+function RouteLine({ mode }: { mode?: Mode }) {
+  return (
+    <svg className="add-sheet-line" data-mode={mode} viewBox="0 0 48 12" width="48" height="12" aria-hidden>
+      <path className="add-sheet-line-track" d="M2 6 H46" />
+      <path className="add-sheet-line-flow" d="M2 6 H46" />
+      <path className="add-sheet-line-head" d="M41 2.5 L46 6 L41 9.5" />
+      <path className="add-sheet-line-tail" d="M7 2.5 L2 6 L7 9.5" />
+    </svg>
+  );
+}
+
+function ActionButton({
+  mode,
+  label,
+  hint,
+  primary,
+  running,
+  disabled,
+  onRun,
+}: {
+  mode: Mode;
+  label: string;
+  hint?: string;
+  primary?: boolean;
+  running: { mode: Mode; done: number; total: number } | null;
+  disabled: boolean;
+  onRun: (mode: Mode) => void;
+}) {
+  const busy = running?.mode === mode;
+  return (
+    <div className="add-sheet-action" data-mode={mode}>
+      <Button
+        variant={primary ? "primary" : "secondary"}
+        disabled={disabled || Boolean(running)}
+        aria-busy={busy || undefined}
+        onClick={() => onRun(mode)}
+      >
+        <Icon name={busy ? "working" : mode === "sync" ? "syncing" : "copy"} size={15} animate={busy} />
+        {busy && running.total > 1 ? `${running.done} of ${running.total}` : label}
+      </Button>
+      {hint ? <span className="add-sheet-hint">{hint}</span> : null}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ Lists */
+
+type Row = { id: string; name: string; glyph: IconName; detail?: string; inLibrary?: string };
+
+/** A tickable list: click a row to tick it; rows already in the Library show where and can't be ticked. */
+function PickList({
+  rows,
+  ticked,
+  onToggle,
+  label,
+}: {
+  rows: Row[];
+  ticked: ReadonlySet<string>;
+  onToggle: (id: string) => void;
+  label: string;
+}) {
+  return (
+    <ul className="add-sheet-list" aria-label={label}>
+      {rows.map((row) => {
+        const on = ticked.has(row.id);
+        return (
+          <li key={row.id}>
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={row.inLibrary ? "mixed" : on}
+              disabled={Boolean(row.inLibrary)}
+              className="add-sheet-row"
+              data-on={on ? "true" : undefined}
+              onClick={() => onToggle(row.id)}
+            >
+              <span className="add-sheet-tick" aria-hidden>
+                <svg viewBox="0 0 12 12" width="10" height="10"><path d="M2.5 6.2 L5 8.6 L9.5 3.4" /></svg>
+              </span>
+              <Icon name={row.glyph} size={15} className="shrink-0 text-[var(--text-tertiary)]" />
+              <span className="min-w-0 flex-1 truncate">{row.name}</span>
+              {row.inLibrary ? (
+                <span className="add-sheet-where">In {row.inLibrary}</span>
+              ) : row.detail ? (
+                <span className="add-sheet-detail">{row.detail}</span>
+              ) : null}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function useTicks(initial: Iterable<string> = []) {
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set(initial));
+  const toggle = (id: string) =>
+    setTicked((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  return { ticked, setTicked, toggle };
+}
+
+/* ------------------------------------------------------------ This device */
+
+type Upload = { id: string; file: File; path: string };
+
+const sizeWord = (bytes: number) =>
+  bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+/**
+ * Copies files into the place. A folder's files keep its shape: a Library
+ * folder per folder, made once, under the place.
+ */
+function useUploadAll(onUpload: (file: File, parentNodeId: string | null) => Promise<string | null>) {
+  const createFolder = useMutation(api.orgTree.createFolder);
+  return async (uploads: Upload[], place: Place, progress: (done: number, total: number) => void) => {
+    const folders = new Map<string, string | null>([["", place.nodeId]]);
+    const folderFor = async (path: string): Promise<string | null> => {
+      const dir = path.split("/").slice(0, -1).join("/");
+      if (folders.has(dir)) return folders.get(dir)!;
+      const parent = await folderFor(dir);
+      const made = await createFolder({ name: dir.split("/").pop() || "Folder", parentId: parent });
+      folders.set(dir, made.nodeId);
+      return made.nodeId;
+    };
+    let added = 0;
+    progress(0, uploads.length);
+    for (const [index, upload] of uploads.entries()) {
+      if (await onUpload(upload.file, await folderFor(upload.path))) added += 1;
+      progress(index + 1, uploads.length);
+    }
+    const top = uploads[0]?.path.includes("/") ? uploads[0].path.split("/")[0]! : null;
+    const topId = top ? folders.get(top) : undefined;
+    return { added, place: top && topId ? { nodeId: topId, name: top } : place };
+  };
+}
+
+function filesOf(list: FileList | null, folder: boolean): Upload[] {
+  return [...(list ?? [])]
+    .filter((file) => !file.name.startsWith("."))
+    .slice(0, 200)
+    .map((file, index) => ({
+      id: `${index}:${file.name}:${file.size}`,
+      file,
+      path: folder ? (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name : file.name,
+    }));
+}
+
+function DevicePane({
+  onPicked,
+  onUpload,
+}: {
+  onPicked: (picked: Picked | null) => void;
+  onUpload: (file: File, parentNodeId: string | null) => Promise<string | null>;
+}) {
+  const [uploads, setUploads] = useState<Upload[]>([]);
+  const { ticked, setTicked, toggle } = useTicks();
+  const [over, setOver] = useState(false);
+  const filesRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
+  const uploadAll = useUploadAll(onUpload);
+
+  const take = (next: Upload[]) => {
+    if (!next.length) return;
+    setUploads(next);
+    setTicked(new Set(next.map((upload) => upload.id)));
+  };
+
+  const chosen = uploads.filter((upload) => ticked.has(upload.id));
+  const folders = new Set(chosen.map((upload) => upload.path.split("/").slice(0, -1).join("/")).filter(Boolean)).size;
+  useEffect(() => {
+    onPicked(
+      chosen.length
+        ? {
+            summary: pickedSummary([[chosen.length, "file"], [folders ? 1 : 0, "folder"]]),
+            modes: ["copy"],
+            run: async (_mode, place, progress) => {
+              const done = await uploadAll(chosen, place, progress);
+              return { added: done.added, noun: "file", place: done.place };
+            },
+          }
+        : null,
+    );
+    // The pick is rebuilt only when what is ticked changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uploads, ticked]);
+
+  return (
+    <div className="add-sheet-pane">
+      <div
+        className="add-sheet-drop"
+        data-over={over ? "true" : undefined}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setOver(false);
+          take(filesOf(event.dataTransfer.files, false));
+        }}
+      >
+        <DropDrawing />
+        <p className="text-ui font-medium text-[var(--text-primary)]">Drop files here</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => filesRef.current?.click()}>Choose files</Button>
+          <Button variant="ghost" size="sm" onClick={() => folderRef.current?.click()}>Choose a folder</Button>
+        </div>
+        <input ref={filesRef} type="file" multiple hidden onChange={(event) => take(filesOf(event.currentTarget.files, false))} />
+        <input
+          ref={folderRef}
+          type="file"
+          hidden
+          {...({ webkitdirectory: "" } as Record<string, string>)}
+          onChange={(event) => take(filesOf(event.currentTarget.files, true))}
+        />
+      </div>
+      {uploads.length ? (
+        <PickList
+          label="Chosen files"
+          rows={uploads.map((upload) => ({ id: upload.id, name: upload.path, glyph: "document", detail: sizeWord(upload.file.size) }))}
+          ticked={ticked}
+          onToggle={toggle}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** An upload tray with a sheet rising into it: drawn, so it reads before any words. */
+function DropDrawing() {
+  return (
+    <svg className="add-sheet-drop-drawing" viewBox="0 0 64 48" width="64" height="48" aria-hidden>
+      <path className="add-sheet-drop-tray" d="M8 30 V40 a3 3 0 0 0 3 3 H53 a3 3 0 0 0 3 -3 V30" />
+      <g className="add-sheet-drop-sheet">
+        <path d="M24 6 H36 L42 12 V34 H24 Z" />
+        <path d="M36 6 V12 H42" />
+      </g>
+    </svg>
+  );
+}
+
+/* ------------------------------------------------------------ A computer */
+
+type PickKind = "folder" | "files";
+
+function ComputerPane({
+  source,
+  onPicked,
+  onUpload,
+  onShow,
+}: {
+  source: ConnectedSource;
+  onPicked: (picked: Picked | null) => void;
+  onUpload: (file: File, parentNodeId: string | null) => Promise<string | null>;
+  onShow: (place: Place) => void;
+}) {
+  const data = useQuery(api.connections.source, { key: source.key }) as SourceData | null | undefined;
+  const resolveDiscovery = useMutation(api.bridgeSync.resolveDiscovery);
+  const bridge = useBridgeHealth();
+  const convex = useConvex();
+  const deviceId = source.key.slice("computer:".length);
+  const knownHere = thisComputerId();
+  const isThisComputer = knownHere === deviceId;
+  const here = bridge.state === "connected" && isThisComputer;
+  const [kind, setKind] = useState<PickKind | null>(null);
+  const copyFilesRef = useRef<HTMLInputElement>(null);
+  const copyFolderRef = useRef<HTMLInputElement>(null);
+  const copyWaiter = useRef<((uploads: Upload[]) => void) | null>(null);
+  const uploadAll = useUploadAll(onUpload);
+
+  useEffect(() => {
+    if (!kind || !here) return onPicked(null);
+    onPicked({
+      summary: kind === "folder" ? `A folder on ${source.name}` : `Files on ${source.name}`,
+      modes: ["copy", "sync"],
+      run: async (mode, place, progress) => {
+        if (mode === "copy") {
+          // The browser's own picker opens now, inside the press.
+          const chosen = new Promise<Upload[]>((resolve) => (copyWaiter.current = resolve));
+          (kind === "folder" ? copyFolderRef : copyFilesRef).current?.click();
+          const uploads = await chosen;
+          if (!uploads.length) return null;
+          const done = await uploadAll(uploads, place, progress);
+          return { added: done.added, noun: "file", place: done.place };
+        }
+        toast(kind === "folder" ? "Choose the folder in the window that opened on this computer." : "Choose the files in the window that opened on this computer.");
+        const outcome = await runLocalDeviceAction({ action: kind === "folder" ? "add_folder" : "add_files" });
+        if (outcome.status === "failed") throw new Error(outcome.message);
+        if (outcome.status !== "completed") return null;
+        if (kind === "folder") {
+          const chosen = outcome.data as { grantId: string; relativePath?: string; already?: boolean } | undefined;
+          if (!chosen || chosen.already) return { added: 0, noun: "folder", note: outcome.message };
+          if (place.nodeId) void placeWhenSynced(convex, [{ grantId: chosen.grantId, relativePath: chosen.relativePath ?? "" }], place.nodeId);
+          return { added: 1, noun: "folder", note: "Its files appear as they arrive." };
+        }
+        const files = outcome.data as BridgeFilesSelected | undefined;
+        const chosen: BridgeFile[] = files ? [...files.added, ...files.existing] : [];
+        if (place.nodeId && chosen.length) void placeWhenSynced(convex, chosen, place.nodeId);
+        return { added: chosen.length, noun: "file" };
+      },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind, here, source.key]);
+
+  const fresh = data?.fresh ?? [];
+  const addFresh = async (ids: string[]) => {
+    await resolveDiscovery({ requestIds: ids as Id<"syncDiscoveryRequests">[], action: "approve" });
+    toast.success(ids.length === 1 ? "Adding it to your Library." : `Adding ${ids.length} files to your Library.`);
+  };
+
+  return (
+    <div className="add-sheet-pane">
+      {here ? (
+        <div className="add-sheet-choices" role="radiogroup" aria-label={`Pick on ${source.name}`}>
+          <ChoiceTile on={kind === "folder"} glyph="folder" title="A folder" detail="Everything in it, and what you add later" onClick={() => setKind(kind === "folder" ? null : "folder")} />
+          <ChoiceTile on={kind === "files"} glyph="document" title="Some files" detail="Just the ones you pick" onClick={() => setKind(kind === "files" ? null : "files")} />
+          <input ref={copyFilesRef} type="file" multiple hidden onChange={(event) => { copyWaiter.current?.(filesOf(event.currentTarget.files, false)); event.currentTarget.value = ""; }} />
+          <input
+            ref={copyFolderRef}
+            type="file"
+            hidden
+            {...({ webkitdirectory: "" } as Record<string, string>)}
+            onChange={(event) => { copyWaiter.current?.(filesOf(event.currentTarget.files, true)); event.currentTarget.value = ""; }}
+          />
+        </div>
+      ) : (
+        <div className="add-sheet-elsewhere">
+          <span className="connected-tile" style={{ "--tile-tint": SOURCE_TINT.computer } as CSSProperties} aria-hidden>
+            <Icon name="computer" size={13} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-ui font-medium text-[var(--text-primary)]">
+              {isThisComputer ? "Open Spectra for desktop to pick folders here" : `Pick new folders on ${source.name} itself`}
+            </p>
+            <p className="add-sheet-quiet">
+              {isThisComputer ? "It isn't running on this computer right now." : "Open Spectra there and press Add."}
+            </p>
+          </div>
+          {isThisComputer || knownHere === null ? (
+            <Button variant="secondary" size="sm" asChild>
+              <Link href={`${DEVICES_HREF}?connect=1`}>{isThisComputer ? "Open Devices" : "This is it"}</Link>
+            </Button>
+          ) : null}
+        </div>
+      )}
+
+      {fresh.length ? (
+        <div className="add-sheet-block">
+          <div className="add-sheet-block-head">
+            <h3>New in your synced folders</h3>
+            {fresh.length > 1 ? <Button variant="ghost" size="sm" onClick={() => void addFresh(fresh.map((item) => item.id))}>Add all</Button> : null}
+          </div>
+          <ul className="add-sheet-list">
+            {fresh.map((item) => (
+              <li key={item.id} className="add-sheet-row add-sheet-row--static">
+                <Icon name="document" size={15} className="shrink-0 text-[var(--text-tertiary)]" />
+                <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                <span className="add-sheet-detail">{item.where}</span>
+                <Button variant="secondary" size="sm" onClick={() => void addFresh([item.id])}>Add</Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {data?.folders.length ? (
+        <div className="add-sheet-block">
+          <div className="add-sheet-block-head"><h3>Already syncing</h3></div>
+          <ul className="add-sheet-list">
+            {data.folders.map((folder) => (
+              <li key={folder.id}>
+                <button type="button" className="add-sheet-row" onClick={() => onShow({ nodeId: folder.nodeId, name: folder.name })}>
+                  <Icon name="folder" size={15} className="shrink-0 text-[var(--text-tertiary)]" />
+                  <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+                  <span className="add-sheet-where">In {folder.place === "Library" ? "your Library" : folder.place}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : data === undefined ? (
+        <div data-life-ghost className="add-sheet-ghost" aria-hidden />
+      ) : null}
+    </div>
+  );
+}
+
+function ChoiceTile({ on, glyph, title, detail, onClick }: { on: boolean; glyph: IconName; title: string; detail: string; onClick: () => void }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} className="add-sheet-choice" data-on={on ? "true" : undefined} onClick={onClick}>
+      <span className="add-sheet-choice-glyph" aria-hidden>
+        <Icon name={glyph} size={22} />
+      </span>
+      <span className="text-ui font-medium text-[var(--text-primary)]">{title}</span>
+      <span className="add-sheet-quiet">{detail}</span>
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------ Accounts */
+
+/** Where each already-synced thing sits, by work. */
+function placesByWork(data: SourceData | null | undefined) {
+  const places = new Map<string, string>();
+  for (const group of data?.library ?? []) for (const item of group.items) places.set(item.workId, group.placeName);
+  return places;
+}
+
+function useLinked(source: ConnectedSource) {
+  const data = useQuery(api.connections.source, { key: source.key }) as SourceData | null | undefined;
+  return useMemo(() => {
+    const places = placesByWork(data);
+    const linked = new Map<string, string>();
+    for (const link of data?.linked ?? []) linked.set(link.externalId, places.get(link.workId) ?? "your Library");
+    return linked;
+  }, [data]);
+}
+
+const connectionIdOf = (source: ConnectedSource) => source.key.slice("cloud:".length);
+
+async function each<T>(items: T[], progress: (done: number, total: number) => void, step: (item: T) => Promise<number>) {
+  let added = 0;
+  progress(0, items.length);
+  for (const [index, item] of items.entries()) {
+    try {
+      added += await step(item);
+    } catch (error) {
+      if (items.length === 1) throw error;
+    }
+    progress(index + 1, items.length);
+  }
+  return added;
+}
+
+function NotionPane({ source, onPicked }: { source: ConnectedSource; onPicked: (picked: Picked | null) => void }) {
+  const linked = useLinked(source);
+  const [query, setQuery] = useState("");
+  const [pages, setPages] = useState<NotionPageChoice[] | null>(null);
+  const [failed, setFailed] = useState("");
+  const { ticked, toggle } = useTicks();
+  const known = useRef(new Map<string, NotionPageChoice>());
+  const asked = useRef(0);
+
+  useEffect(() => {
+    const ask = ++asked.current;
+    const timer = setTimeout(() => {
+      setFailed("");
+      searchNotionPages(connectionIdOf(source), query)
+        .then((found) => {
+          if (ask !== asked.current) return;
+          for (const page of found.pages) known.current.set(page.id, page);
+          setPages(found.pages);
+        })
+        .catch((error: Error) => ask === asked.current && setFailed(error.message));
+    }, query ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [source, query]);
+
+  useEffect(() => {
+    const chosen = [...ticked].map((id) => known.current.get(id)).filter((page): page is NotionPageChoice => Boolean(page));
+    onPicked(
+      chosen.length
+        ? {
+            summary: count(chosen.length, "page"),
+            modes: ["copy", "sync"],
+            run: async (mode, place, progress) => ({
+              added: await each(chosen, progress, async (page) => {
+                await importCloud({ provider: "notion", connectionId: connectionIdOf(source), externalId: page.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+                return 1;
+              }),
+              noun: "page",
+            }),
+          }
+        : null,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticked, source]);
+
+  const pageKey = (id: string) => id.replace(/-/g, "").toLowerCase();
+  return (
+    <div className="add-sheet-pane">
+      <SearchField label="Find a Notion page" value={query} onChange={setQuery} autoFocus />
+      {failed ? (
+        <p className="add-sheet-problem" role="alert">{failed}</p>
+      ) : pages === null ? (
+        <div data-life-ghost className="add-sheet-ghost" aria-hidden />
+      ) : !pages.length ? (
+        <p className="add-sheet-quiet">
+          {query ? "No shared page has that title." : "No pages are shared with Spectra yet. In Notion, open a page's ··· menu, then Connections."}
+        </p>
+      ) : (
+        <PickList
+          label="Notion pages"
+          rows={pages.map((page) => ({ id: page.id, name: page.title || "Untitled", glyph: "notion", inLibrary: linked.get(pageKey(page.id)) }))}
+          ticked={ticked}
+          onToggle={toggle}
+        />
+      )}
+    </div>
+  );
+}
+
+function DrivePane({ source, onPicked }: { source: ConnectedSource; onPicked: (picked: Picked | null) => void }) {
+  const linked = useLinked(source);
+  const [items, setItems] = useState<DrivePick[]>([]);
+  const { ticked, setTicked, toggle } = useTicks();
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState("");
+
+  const choose = async () => {
+    setOpening(true);
+    setFailed("");
+    try {
+      const picked = await pickDriveItems(connectionIdOf(source));
+      if (!picked.length) return;
+      setItems((current) => [...current.filter((item) => !picked.some((next) => next.id === item.id)), ...picked]);
+      setTicked((current) => new Set([...current, ...picked.filter((item) => !linked.has(item.id)).map((item) => item.id)]));
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : "Drive didn't open. Try again.");
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  useEffect(() => {
+    const chosen = items.filter((item) => ticked.has(item.id));
+    const folders = chosen.filter((item) => item.folder);
+    const files = chosen.filter((item) => !item.folder);
+    onPicked(
+      chosen.length
+        ? {
+            summary: pickedSummary([[files.length, "file"], [folders.length, "folder"]]),
+            modes: ["copy", "sync"],
+            run: async (mode, place, progress) => {
+              let empty: string | null = null;
+              const added = await each(chosen, progress, async (item) => {
+                if (!item.folder) {
+                  await importCloud({ provider: "google", connectionId: connectionIdOf(source), externalId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+                  return 1;
+                }
+                const made = await importDriveFolder({ connectionId: connectionIdOf(source), folderId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+                if (!made.added) empty = item.name;
+                return made.added;
+              });
+              return {
+                added,
+                noun: "file",
+                note: empty ? `Drive didn't share what's in ${empty}. Pick the files inside it instead.` : undefined,
+              };
+            },
+          }
+        : null,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, ticked, source]);
+
+  return (
+    <div className="add-sheet-pane">
+      <div className="add-sheet-drive">
+        <span className="connected-tile add-sheet-drive-tile" style={{ "--tile-tint": SOURCE_TINT.google } as CSSProperties} aria-hidden>
+          <Icon name="drive" size={20} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-ui font-medium text-[var(--text-primary)]">Pick in Google Drive</p>
+          <p className="add-sheet-quiet">Docs, Sheets, Slides and folders. Spectra only sees what you pick.</p>
+        </div>
+        <Button variant={items.length ? "secondary" : "primary"} size="sm" disabled={opening} onClick={() => void choose()}>
+          {opening ? <Icon name="working" size={14} animate /> : null}
+          {items.length ? "Pick more" : "Open Drive"}
+        </Button>
+      </div>
+      {failed ? <p className="add-sheet-problem" role="alert">{failed}</p> : null}
+      {items.length ? (
+        <PickList
+          label="Picked in Drive"
+          rows={items.map((item) => ({
+            id: item.id,
+            name: item.name,
+            glyph: item.folder ? "folder" : item.kind === "google_sheet" ? "googleSheets" : item.kind === "google_slides" ? "googleSlides" : "googleDocs",
+            detail: item.folder ? "Its files, once" : undefined,
+            inLibrary: linked.get(item.id),
+          }))}
+          ticked={ticked}
+          onToggle={toggle}
+        />
+      ) : null}
+    </div>
+  );
+}

@@ -2723,6 +2723,12 @@ export default defineSchema({
     rootKey: v.optional(v.string()),
     /** A notebook whose folder was deleted in the Library: this grant stops syncing. */
     removedInSpectraAt: v.optional(v.number()),
+    /**
+     * The owner turned on "Sync folders and deletes too" (02-sync.md): a file
+     * deleted on the computer goes to Spectra's Trash, through the mass-change
+     * guard. Absent, a folder behaves as it did before.
+     */
+    syncDeletes: v.optional(v.boolean()),
     rootOrgNodeId: v.optional(v.id("orgNodes")),
     policyId: v.optional(v.id("syncPolicies")),
     state: v.union(
@@ -2885,6 +2891,15 @@ export default defineSchema({
       v.literal("disk-to-spectra"),
     ),
     action: v.union(v.literal("propagate"), v.literal("ignore")),
+    /**
+     * What the answer decides (02, "First-time questions"). Rows from before
+     * it was recorded decide moves and renames, as they always did.
+     */
+    operation: v.optional(v.union(v.literal("delete"), v.literal("move-out"), v.literal("move-in"))),
+    /** The answer as the person picked it ("keep-synced", "both"...); `action` is what the engine does with it. */
+    answer: v.optional(v.string()),
+    /** "Ask me each time": the question stays, and the answer isn't remembered. */
+    ask: v.optional(v.boolean()),
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_account_scope_direction", [
@@ -2892,6 +2907,7 @@ export default defineSchema({
     "scopeKind",
     "scopeId",
     "direction",
+    "operation",
   ]),
 
   syncDiscoveryRequests: defineTable({
@@ -3092,7 +3108,9 @@ export default defineSchema({
     actions: v.array(
       v.object({
         label: v.string(),
-        to: v.union(v.literal("work"), v.literal("connections"), v.literal("devices")),
+        to: v.union(v.literal("work"), v.literal("connections"), v.literal("devices"), v.literal("settle"), v.literal("show")),
+        /** For `settle`: the choice the button makes in place (a held batch). `show` lists what it holds, in place. */
+        settle: v.optional(v.union(v.literal("trash-held"), v.literal("keep-held"))),
       }),
     ),
     createdAt: v.number(),
@@ -3100,6 +3118,35 @@ export default defineSchema({
   })
     .index("by_account_updated", ["accountId", "updatedAt"])
     .index("by_account_cause", ["accountId", "causeKey"]),
+
+  /**
+   * Things deleted at their source (02-sync.md, "A delete at the source never
+   * takes the content"). Pending while the mass-change guard gathers its
+   * batch, held when the guard stops it, trashed once the artifact went to
+   * Spectra's Trash (the bell's notice), kept or restored when the person
+   * chose so. A held row never expires; the rest go 30 days after they settle.
+   */
+  sourceDeletes: defineTable({
+    accountId: v.id("accounts"),
+    /** `mount:<id>` or `connection:<id>`: one batch per source. */
+    sourceKey: v.string(),
+    workId: v.id("spectraArtifacts"),
+    /** "Ana's laptop", "Google Drive", "Notion". */
+    where: v.string(),
+    /** The synced folder, for the held batch's sentence. */
+    folder: v.optional(v.string()),
+    title: v.string(),
+    replicaId: v.optional(v.id("workReplicas")),
+    bindingId: v.optional(v.id("cloudBindings")),
+    state: v.union(v.literal("pending"), v.literal("held"), v.literal("trashed"), v.literal("kept"), v.literal("restored")),
+    readAt: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_source_state", ["sourceKey", "state"])
+    .index("by_account_state_updated", ["accountId", "state", "updatedAt"])
+    .index("by_work_state", ["workId", "state"])
+    .index("by_state_updated", ["state", "updatedAt"]),
 
   syncConflicts: defineTable({
     accountId: v.id("accounts"),
@@ -3191,6 +3238,8 @@ export default defineSchema({
     claimToken: v.optional(v.string()),
     retryAt: v.optional(v.number()),
     attemptCount: v.optional(v.number()),
+    /** Tries made while Office held the file; bounded per file (shared/sync-protocol.ts). */
+    lockedTries: v.optional(v.number()),
     expiresAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -3331,10 +3380,59 @@ export default defineSchema({
   // One row per link between a work and a page or file in a cloud provider.
   // Each is its own pair with Spectra (its own base, state and budget), so a
   // work linked to Word, Notion and Google is three independent pairs.
+  /**
+   * Synced folders from cloud accounts (02-sync.md, "Where the data lives"):
+   * a Notion page with its subpages, or a Drive folder. The Library folder it
+   * fills, what it holds, and whether new things at the source follow.
+   */
+  sourceMounts: defineTable({
+    accountId: v.id("accounts"),
+    connectionId: v.id("cloudConnections"),
+    provider: v.union(v.literal("notion"), v.literal("google")),
+    /** The Notion page or Drive folder at the top. */
+    rootExternalId: v.string(),
+    rootTitle: v.string(),
+    rootNodeId: v.id("orgNodes"),
+    state: v.union(v.literal("active"), v.literal("paused"), v.literal("stopped")),
+    /** New things at the source come in by themselves (a Notion tree). Drive only shares what was picked. */
+    followsNew: v.boolean(),
+    fileCount: v.number(),
+    folderCount: v.number(),
+    lastScanAt: v.optional(v.number()),
+    /** Something new appeared under it at the source; the next open of the Library brings it in. */
+    newSeenAt: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_connection_root", ["connectionId", "rootExternalId"])
+    .index("by_root_node", ["rootNodeId"]),
+
+  /**
+   * Folders inside a cloud synced folder: each Library folder's source id and
+   * path, so a rename or move is tracked by identity. Folders inside a
+   * computer's synced folder carry the same on their row (`orgNodes.bridgeFolder`).
+   */
+  syncedFolders: defineTable({
+    accountId: v.id("accounts"),
+    sourceMountId: v.id("sourceMounts"),
+    nodeId: v.id("orgNodes"),
+    externalId: v.string(),
+    /** Titles from the top, "/"-joined: what Details shows as its place at the source. */
+    path: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_mount_external", ["sourceMountId", "externalId"])
+    .index("by_node", ["nodeId"])
+    .index("by_account", ["accountId"]),
+
   cloudBindings: defineTable({
     workId: v.id("spectraArtifacts"),
     accountId: v.id("accounts"),
     connectionId: v.id("cloudConnections"),
+    /** The cloud synced folder it came in with, if any. */
+    sourceMountId: v.optional(v.id("sourceMounts")),
     provider: v.union(v.literal("notion"), v.literal("google")),
     kind: v.union(v.literal("notion_page"), v.literal("google_doc"), v.literal("google_sheet"), v.literal("google_slides")),
     /** Notion page id (no dashes, lower case), Drive file id. */
@@ -3376,7 +3474,8 @@ export default defineSchema({
     .index("by_connection", ["connectionId"])
     .index("by_connection_external", ["connectionId", "externalId"])
     .index("by_provider_external", ["provider", "externalId"])
-    .index("by_state_due", ["state", "dueAt"]),
+    .index("by_state_due", ["state", "dueAt"])
+    .index("by_source_mount", ["sourceMountId"]),
 
   // One row per Word, Excel, PowerPoint or OneNote work whose copy on a
   // computer is behind Spectra (or ahead of it). Overwritten, never appended:

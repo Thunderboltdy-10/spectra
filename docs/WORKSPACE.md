@@ -195,11 +195,15 @@ Change the file that owns the topic, then the decisions table above if a decisio
 another file changes both in the same edit. Agents who find the code disagreeing with this plan fix the code to match
 the plan, or, if the plan is wrong, change the plan and say why in the phase's commit.
 
-Pablo's bullet points sent while an agent is working are feedback he has run into, not new orders. The agent weighs each
-one against what this plan builds or redesigns. A point the plan already settles or replaces needs nothing. A point
+Pablo's bullet points sent while an agent is working are feedback he has run into, not new orders. They come from
+production, so the working tree may already fix or redesign some of them: the agent checks the current code first. The
+agent weighs each one against what this plan builds or redesigns. A point the plan already settles or replaces needs nothing. A point
 that fits goes into the phase that owns its topic, written into that file as a decision, and adapts the plan where it
 brings a better idea. A point that fits nowhere is fixed in the current phase if it is small, or added to the fix list
 in 10-sequence.md. The agent then carries on from where it was.
+
+The task list on Pablo's screen shows the current phase step by step, and every later phase as one line ("Phases
+4–10"). When a phase is committed, the next one opens into its steps and the line shrinks ("Phases 5–10").
 
 When Pablo says "handoff", the agent stops and updates `HANDOFF.md` in the repo root (gitignored, Pablo's own file)
 so another agent can carry on: the status, what is done and what comes next. Its rules on how to work stay as they

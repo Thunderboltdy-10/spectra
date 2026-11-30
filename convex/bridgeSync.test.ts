@@ -8,12 +8,15 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { BRIDGE_CLAIM_REDRIVE_MS, deriveSyncIdempotencyKey } from "../shared/replica-truth";
 import { syncRetryAt } from "../shared/sync-retry-policy";
+import { LOCKED_REST_MS, LOCKED_RETRY_MS, LOCKED_TRIES_PER_FILE, UNLOCKED_WRITE_WITHIN_MS } from "../shared/sync-protocol";
 import { nativeOperationId, type NativeSaveReceipt } from "../shared/native-office-contract";
 import { observeDatabase } from "../scripts/perf-read-ledger";
 import { enqueueStructureRequest } from "./bridgeStructure";
 import { detachGrant } from "./bridgeSync";
 import { findPrimaryNode } from "./orgTreeShared";
 import { readProjectionBase } from "./replicaProjectionBase";
+import { recordAnswer } from "./syncDecisions";
+import { policyForChoice } from "../shared/sync-protocol";
 
 /** A physical artifact delete as production makes it: the trigger drops the authority row too. */
 async function deleteArtifactRow(ctx: MutationCtx, artifactId: Id<"spectraArtifacts">) {
@@ -249,6 +252,36 @@ describe("individual file mounts", () => {
     const again = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId: newMountId, resources: [resource] })).registrations[0];
     expect(again).toHaveProperty("workId", workId);
     expect(await t.run(ctx => ctx.db.get(original.replicaId!))).toMatchObject({ mountId: newMountId, deviceId: newDeviceId });
+  });
+
+  it("asks before the first delete reaches the computer, then follows the folder's answer", async () => {
+    const t = setupTest();
+    const fixture = await seedBridge(t);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "School", grantId: "grant_d1", rootKey: "4".repeat(64),
+      scanId: crypto.randomUUID(), fileCount: 1, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    const resource = { localResourceId: "lr_" + "c".repeat(16), relativePath: "Essay.docx", size: 12, contentHash: "a".repeat(64), nativeFormat: "docx" };
+    const found = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [resource] })).registrations[0];
+    if (!("workId" in found) || !found.workId) throw new Error("Expected an artifact");
+    const workId = found.workId;
+    await t.run((ctx) => ctx.db.insert("syncPolicies", {
+      accountId: fixture.accountId, scopeKind: "mount", scopeId: String(mountId), ...policyForChoice("sync-folder"), createdAt: Date.now(), updatedAt: Date.now(),
+    }));
+    const stateFor = async (path: string) => {
+      const id = await t.run((ctx) => enqueueStructureRequest(ctx, fixture.accountId, workId, "delete", path));
+      return (await t.run((ctx) => ctx.db.get(id!)))?.state;
+    };
+    expect(await stateFor("Essay.docx")).toBe("approval-required");
+    await t.run((ctx) => recordAnswer(ctx, fixture.accountId, { kind: "mount", id: String(mountId) }, "delete", "both"));
+    expect(await stateFor("a/Essay.docx")).toBe("pending");
+    await t.run((ctx) => recordAnswer(ctx, fixture.accountId, { kind: "mount", id: String(mountId) }, "delete", "spectra-only"));
+    expect(await stateFor("b/Essay.docx")).toBe("ignored");
+    await t.run((ctx) => recordAnswer(ctx, fixture.accountId, { kind: "mount", id: String(mountId) }, "delete", "ask"));
+    expect(await stateFor("c/Essay.docx")).toBe("approval-required");
+    const rows = await t.run((ctx) => ctx.db.query("syncStructureDecisions").collect());
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ operation: "delete", answer: "ask", ask: true });
   });
 });
 
@@ -1840,6 +1873,38 @@ describe("Bridge incremental cloud seam", () => {
     expect(state.replica?.state).toBe("pending");
     expect(state.replica?.errorCode).toBeUndefined();
     expect(state.replica?.errorMessage).toBeUndefined();
+  });
+
+  it("backs a locked write off, keeps it bounded per file, and lets the unlock wake it", async () => {
+    const t = setupTest();
+    const fixture = await seedBridge(t);
+    const discovered = await t.mutation(api.bridgeSync.discoverResourcesPage, {
+      credential,
+      mountId: fixture.mountId,
+      resources: [{ localResourceId: "lr_ffffffffffffffff", relativePath: "Essay.docx", size: 42, contentHash: "a".repeat(64), nativeFormat: "docx" }],
+    });
+    const registration = discovered.registrations[0];
+    if (!("replicaId" in registration) || !registration.replicaId || !registration.workId) throw new Error("Expected a discovered replica");
+    const write = await seedOfficeLockedWrite(t, fixture, registration.workId, registration.replicaId, "claimed");
+    const locked = { credential, requestId: write.requestId, outcome: "waiting" as const, claimGeneration: 1, claimToken: "office-locked-claim", errorCode: "office-locked" };
+    await t.mutation(api.bridgeSync.completeWrite, locked);
+    const first = await t.run((ctx) => ctx.db.get(write.requestId));
+    expect(first?.lockedTries).toBe(1);
+    expect(first!.retryAt! - Date.now()).toBeGreaterThan(LOCKED_RETRY_MS[0] - 1_000);
+    // A file locked all day: past the bound it only looks every six hours.
+    await t.run((ctx) => ctx.db.patch(write.requestId, { state: "claimed", claimedAt: Date.now(), lockedTries: LOCKED_TRIES_PER_FILE }));
+    await t.mutation(api.bridgeSync.completeWrite, locked);
+    const resting = await t.run((ctx) => ctx.db.get(write.requestId));
+    expect(resting!.retryAt! - Date.now()).toBeGreaterThan(LOCKED_REST_MS - 1_000);
+    // Word closes: the computer reports the unlock and the write goes within a minute.
+    await t.mutation(api.bridgeSync.reportChanges, {
+      credential,
+      mountId: fixture.mountId,
+      changes: [{ journalId: `op_${"8".repeat(32)}`, resourceId: "lr_ffffffffffffffff", op: "unlocked" }],
+    });
+    const woken = await t.run((ctx) => ctx.db.get(write.requestId));
+    expect(woken?.lockedTries).toBeUndefined();
+    expect(woken!.retryAt! - Date.now()).toBeLessThan(UNLOCKED_WRITE_WITHIN_MS);
   });
 
   it("clears a stale Office lock from the operation when the native write verifies", async () => {

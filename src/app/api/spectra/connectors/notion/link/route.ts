@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
-import { convexMutation } from "@/lib/convex-server";
+import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { documentBlocksFromJson } from "@/features/spectra/lenses/document-projection";
 import { regionsToDocument } from "@/lib/connectors/document-lens";
 import { notionPageTitle, type NotionPage } from "@/lib/connectors/notion/api";
@@ -22,7 +22,7 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 type Body = {
-  mode?: "import" | "export";
+  mode?: "import" | "export" | "tree";
   /** Copy instead of Sync: Spectra's own document, linked to nothing. */
   copy?: boolean;
   connectionId?: string;
@@ -31,6 +31,35 @@ type Body = {
   parentPageId?: string;
   parentNodeId?: string;
   title?: string;
+  /** A tree import that goes on: where it was, from the last reply. */
+  sourceMountId?: string;
+  rootNodeId?: string;
+  queue?: unknown;
+  /** Walk a synced tree again for what's new, even if it has no subpages left. */
+  scan?: boolean;
+};
+
+type TreeItem = { pageId: string; title: string; container: string; nodeId: string; root: boolean };
+
+/** One request brings in about this much of a tree; the client asks again for the rest. */
+const TREE_BUDGET_MS = 70_000;
+const TREE_PAGES_PER_REQUEST = 40;
+const TREE_QUEUE_MAX = 500;
+
+const queueOf = (value: unknown): TreeItem[] | null => {
+  if (!Array.isArray(value)) return null;
+  return value.slice(0, TREE_QUEUE_MAX).flatMap((raw) => {
+    const item = raw as Partial<TreeItem>;
+    if (typeof item.pageId !== "string" || !/^[0-9a-f]{32}$/.test(item.pageId)) return [];
+    if (typeof item.container !== "string" || !/^[0-9a-f]{32}$/.test(item.container)) return [];
+    if (typeof item.nodeId !== "string" || !/^[A-Za-z0-9]{8,64}$/.test(item.nodeId)) return [];
+    return [{ pageId: item.pageId, title: typeof item.title === "string" ? item.title.slice(0, 200) : "Untitled", container: item.container, nodeId: item.nodeId, root: item.root === true }];
+  });
+};
+
+const childTitle = (block: Record<string, unknown>) => {
+  const title = (block.child_page as { title?: unknown } | undefined)?.title;
+  return typeof title === "string" && title.trim() ? title.trim() : "Untitled";
 };
 
 const pageIdOf = (value: unknown) => {
@@ -44,11 +73,10 @@ export async function POST(request: NextRequest) {
     const body = (await request.json().catch(() => ({}))) as Body;
     const { connection, client } = await ownNotionConnection(body.connectionId);
 
-    if (body.mode === "import") {
-      const pageId = pageIdOf(body.pageId);
-      const copy = body.copy === true;
-      const { reuse } = copy ? { reuse: null } : await priorLink({ connectionId: connection._id, externalId: pageId });
-      if (reuse) return NextResponse.json({ ok: true, workId: reuse.workId, bindingId: reuse.bindingId, reused: true });
+    /** One page in, as a document in `parentNodeId`: linked (part of `sourceMountId` when given), or a plain copy. */
+    const importPage = async (pageId: string, options: { copy: boolean; parentNodeId?: string; sourceMountId?: string }) => {
+      const { reuse } = options.copy ? { reuse: null } : await priorLink({ connectionId: connection._id, externalId: pageId });
+      if (reuse) return { workId: reuse.workId, bindingId: reuse.bindingId, reused: true };
       const page = await client.page(pageId).catch(remoteError);
       if (page.in_trash || page.archived) throw new Error("REMOTE_GONE: That Notion page is in the trash.");
       const regions = await readRegions(client, pageId, { mediaUrl: mediaUrl(connection._id) }).catch(remoteError);
@@ -58,23 +86,24 @@ export async function POST(request: NextRequest) {
         blueprintKey: "document",
         title: title.slice(0, 300),
         content: { tiptap: doc, blocks: documentBlocksFromJson(doc as never) },
-        tags: copy ? ["notion", "copied"] : ["notion"],
+        tags: options.copy ? ["notion", "copied"] : ["notion"],
         source: "manual",
-        contextSummary: copy ? "Copied from a Notion page." : "Imported from a Notion page the student linked.",
-        ...(typeof body.parentNodeId === "string" && body.parentNodeId ? { parentNodeId: body.parentNodeId } : {}),
+        contextSummary: options.copy ? "Copied from a Notion page." : "Imported from a Notion page the student linked.",
+        ...(options.parentNodeId ? { parentNodeId: options.parentNodeId } : {}),
       });
-      if (copy) return NextResponse.json({ ok: true, workId: created.artifactId });
+      if (options.copy) return { workId: created.artifactId };
       let bindingId: string;
       try {
         bindingId = await convexMutation<Record<string, unknown>, string>("cloudConnections:link", {
           workId: created.artifactId, connectionId: connection._id, kind: "notion_page", externalId: pageId,
           externalTitle: title, ...(page.url ? { externalUrl: page.url } : {}),
+          ...(options.sourceMountId ? { sourceMountId: options.sourceMountId } : {}),
         });
       } catch (error) {
         await discardWork(created.artifactId);
         // Another request linked this page first: its work is the one.
         const winner = alreadyLinked(error) ? await existingLink({ connectionId: connection._id, externalId: pageId }) : null;
-        if (winner) return NextResponse.json({ ok: true, workId: winner.workId, bindingId: winner.bindingId, reused: true });
+        if (winner) return { workId: winner.workId, bindingId: winner.bindingId, reused: true };
         throw error;
       }
       try {
@@ -84,7 +113,106 @@ export async function POST(request: NextRequest) {
         await discardWork(created.artifactId);
         throw error;
       }
-      return NextResponse.json({ ok: true, workId: created.artifactId, bindingId });
+      return { workId: created.artifactId, bindingId };
+    };
+    const parentNodeId = typeof body.parentNodeId === "string" && body.parentNodeId ? body.parentNodeId : undefined;
+
+    if (body.mode === "import") {
+      const pageId = pageIdOf(body.pageId);
+      return NextResponse.json({ ok: true, ...(await importPage(pageId, { copy: body.copy === true, parentNodeId })) });
+    }
+
+    /*
+     * A page with its subpages, synced like a folder (docs/workspace/02-sync.md;
+     * WORKSPACE.md decision 17). The page becomes a Library folder; each subpage
+     * a document in it, and a subpage with its own subpages a folder holding
+     * itself and them. Each page keeps its own link, so the person can rename
+     * and move anything in Spectra and it keeps syncing. Big trees come in over
+     * several requests: the reply's `next` goes back as `queue` until it's
+     * empty. Without `queue`, a tree already synced is walked again and only
+     * what's new comes in (a page added in Notion since).
+     */
+    if (body.mode === "tree") {
+      const copy = body.copy === true;
+      const started = Date.now();
+      const rootId = pageIdOf(body.pageId);
+      let sourceMountId = typeof body.sourceMountId === "string" && body.sourceMountId ? body.sourceMountId : undefined;
+      let rootNodeId = typeof body.rootNodeId === "string" && body.rootNodeId ? body.rootNodeId : undefined;
+      let queue = queueOf(body.queue);
+      if (!queue) {
+        const root = await client.page(rootId).catch(remoteError);
+        if (root.in_trash || root.archived) throw new Error("REMOTE_GONE: That Notion page is in the trash.");
+        const title = notionPageTitle(root) || "Untitled";
+        // A page without subpages is just a page.
+        const hasKids = body.scan === true || (await client.children(rootId).catch(remoteError)).some((block) => block.type === "child_page");
+        if (!hasKids && body.scan !== true) {
+          const one = await importPage(rootId, { copy, parentNodeId });
+          return NextResponse.json({ ok: true, ...one, folderNodeId: null, sourceMountId: null, added: one.reused ? 0 : 1, skipped: 0, folders: 0, next: null });
+        }
+        if (copy) {
+          rootNodeId = (await convexMutation<Record<string, unknown>, { nodeId: string }>("orgTree:createFolder", { name: title.slice(0, 200), parentId: parentNodeId ?? null })).nodeId;
+        } else {
+          const begun = await convexMutation<Record<string, unknown>, { sourceMountId: string; rootNodeId: string } | null>("sourceMounts:begin", {
+            connectionId: connection._id, provider: "notion", rootExternalId: rootId, title, followsNew: true,
+            ...(parentNodeId ? { parentNodeId } : {}),
+            ...(body.scan === true ? { onlyExisting: true } : {}),
+          });
+          // The person deleted the synced folder: nothing comes back by itself.
+          if (!begun) return NextResponse.json({ ok: true, folderNodeId: null, sourceMountId: null, added: 0, skipped: 0, folders: 0, next: null });
+          sourceMountId = begun.sourceMountId;
+          rootNodeId = begun.rootNodeId;
+        }
+        queue = [{ pageId: rootId, title, container: rootId, nodeId: rootNodeId, root: true }];
+      }
+      if (!rootNodeId) throw new Error("CONNECTOR_REQUEST_INVALID");
+      const linked = new Set<string>();
+      if (sourceMountId) {
+        const known = await convexQuery<Record<string, unknown>, { linked: string[] } | null>("sourceMounts:known", { sourceMountId });
+        if (!known) throw new Error("SOURCE_MOUNT_NOT_FOUND");
+        for (const id of known.linked) linked.add(id);
+      }
+      let added = 0;
+      let skipped = 0;
+      let folders = 0;
+      while (queue.length && Date.now() - started < TREE_BUDGET_MS && added < TREE_PAGES_PER_REQUEST) {
+        const item = queue.shift()!;
+        const kids = (await client.children(item.pageId).catch(remoteError))
+          .filter((block) => block.type === "child_page")
+          .map((block) => ({ pageId: block.id.replace(/-/g, "").toLowerCase(), title: childTitle(block) }));
+        let home = item.nodeId;
+        let container = item.container;
+        if (!item.root && kids.length) {
+          // A page with subpages: a folder holding it and them.
+          const folder = copy
+            ? await convexMutation<Record<string, unknown>, { nodeId: string }>("orgTree:createFolder", { name: item.title.slice(0, 200), parentId: item.nodeId })
+            : await convexMutation<Record<string, unknown>, { nodeId: string | null }>("sourceMounts:folderFor", {
+              sourceMountId, externalId: item.pageId, title: item.title, parentExternalId: item.container,
+            });
+          // A folder the person deleted in Spectra stays deleted, with what was in it.
+          if (!folder.nodeId) continue;
+          if (folder.nodeId !== item.nodeId) folders += 1;
+          home = folder.nodeId;
+          container = item.pageId;
+        }
+        if (!linked.has(item.pageId)) {
+          try {
+            await importPage(item.pageId, { copy, parentNodeId: home, ...(sourceMountId ? { sourceMountId } : {}) });
+            linked.add(item.pageId);
+            added += 1;
+          } catch {
+            // One page that can't come in never stops the rest.
+            skipped += 1;
+          }
+        }
+        for (const kid of kids) queue.push({ pageId: kid.pageId, title: kid.title, container, nodeId: home, root: false });
+        if (queue.length > TREE_QUEUE_MAX) queue.length = TREE_QUEUE_MAX;
+      }
+      if (!queue.length && sourceMountId)
+        await convexMutation("sourceMounts:finishScan", { sourceMountId, seenAt: started });
+      return NextResponse.json({
+        ok: true, folderNodeId: rootNodeId, sourceMountId: sourceMountId ?? null, rootNodeId,
+        added, skipped, folders, next: queue.length ? queue : null,
+      });
     }
 
     if (body.mode === "export") {

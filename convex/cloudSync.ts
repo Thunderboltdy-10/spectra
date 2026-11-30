@@ -12,6 +12,8 @@ import { commitChangeGroup, commitDirectHumanChange, commitHumanCheckpoint } fro
 import { buildArtifactTextIndex } from "./spectraShared";
 import { syncSourceNodes } from "./orgTreeShared";
 import { platformStopped } from "./platformControls";
+import { noteSourceDelete, sourceDeleteUndone } from "./sourceDeletes";
+import { noteNewAtSource } from "./sourceMountsShared";
 import { addConnectorSend } from "./costCanary";
 import {
   BINDINGS_PER_WORK, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
@@ -91,6 +93,24 @@ async function settle(ctx: Pick<MutationCtx, "db">, row: Doc<"cloudBindings">) {
 async function park(ctx: Pick<MutationCtx, "db">, row: Doc<"cloudBindings">, error: string) {
   const at = Date.now();
   await ctx.db.patch(row._id, { state: "parked", lastError: error.slice(0, 300), dueAt: at, updatedAt: at });
+}
+
+/**
+ * Deleted in Drive or Notion: the link rests (there is nothing to write to)
+ * and the artifact goes to Spectra's Trash with its content, through the guard.
+ */
+async function trashedAtSource(ctx: SyncCtx, connection: Doc<"cloudConnections">, binding: Doc<"cloudBindings">) {
+  if (binding.lastError?.startsWith("REMOTE_TRASHED")) return;
+  await park(ctx, binding, "REMOTE_TRASHED");
+  await noteSourceDelete(ctx, { kind: "connection", connection }, { workId: binding.workId, bindingId: binding._id });
+}
+
+/** Restored in Drive or Notion: the same artifact comes back, and catches up. */
+async function untrashedAtSource(ctx: SyncCtx & Pick<MutationCtx, "db">, binding: Doc<"cloudBindings">) {
+  await sourceDeleteUndone(ctx as MutationCtx, binding.workId);
+  await ctx.db.patch(binding._id, { state: "settled", lastError: undefined, updatedAt: Date.now() });
+  const fresh = await ctx.db.get(binding._id);
+  if (fresh) await flagBinding(ctx, fresh, "pull", { trigger: "watch", unstick: true });
 }
 
 async function wait(ctx: SyncCtx, row: Doc<"cloudBindings">, dueAt: number, patch: Partial<Doc<"cloudBindings">> = {}) {
@@ -510,11 +530,27 @@ export const notionEvent = internalMutation({
   args: {
     type: v.string(),
     pageId: v.string(),
+    parentId: v.optional(v.string()),
     workspaceId: v.string(),
     authors: v.array(v.object({ id: v.string(), type: v.string() })),
   },
   handler: async (ctx, args) => {
     const pageId = args.pageId.replace(/-/g, "").toLowerCase();
+    if (args.type === "page.created") {
+      // A new page under one a synced page tree holds: the tree takes it in on its next scan.
+      const parentId = args.parentId?.replace(/-/g, "").toLowerCase();
+      if (!parentId) return { flagged: 0 };
+      const parents = await ctx.db.query("cloudBindings")
+        .withIndex("by_provider_external", (q) => q.eq("provider", "notion").eq("externalId", parentId))
+        .take(20);
+      let marked = 0;
+      for (const parent of parents) {
+        const connection = await ctx.db.get(parent.connectionId);
+        if (!connection || connection.externalId !== args.workspaceId) continue;
+        if (await noteNewAtSource(ctx, parent)) marked += 1;
+      }
+      return { flagged: marked };
+    }
     const bindings = await ctx.db.query("cloudBindings")
       .withIndex("by_provider_external", (q) => q.eq("provider", "notion").eq("externalId", pageId))
       .take(20);
@@ -525,7 +561,13 @@ export const notionEvent = internalMutation({
       const ours = args.authors.length > 0 && args.authors.every((author) => author.type === "bot" && author.id === connection.botId);
       if (ours) continue;
       if (args.type === "page.deleted") {
-        if (binding.state !== "sending") await park(ctx, binding, "REMOTE_GONE");
+        await trashedAtSource(ctx, connection, binding);
+        continue;
+      }
+      if (args.type === "page.undeleted") {
+        if (binding.lastError?.startsWith("REMOTE_TRASHED")) await untrashedAtSource(ctx, binding);
+        else await flagBinding(ctx, binding, "pull", { trigger: "watch" });
+        flagged += 1;
         continue;
       }
       if (args.type === "page.moved" || args.type === "page.locked" || args.type === "page.unlocked") continue;
@@ -568,7 +610,7 @@ export const flagChanges = internalMutation({
   args: {
     connectionId: v.id("cloudConnections"),
     pageToken: v.string(),
-    changes: v.array(v.object({ fileId: v.string(), version: v.optional(v.string()), removed: v.optional(v.boolean()) })),
+    changes: v.array(v.object({ fileId: v.string(), version: v.optional(v.string()), removed: v.optional(v.boolean()), trashed: v.optional(v.boolean()) })),
   },
   handler: async (ctx, args) => {
     const connection = await ctx.db.get(args.connectionId);
@@ -582,6 +624,15 @@ export const flagChanges = internalMutation({
       if (!binding) continue;
       if (item.removed) {
         if (binding.state !== "sending") await park(ctx, binding, "REMOTE_GONE");
+        continue;
+      }
+      if (item.trashed) {
+        await trashedAtSource(ctx, connection, binding);
+        continue;
+      }
+      if (binding.lastError?.startsWith("REMOTE_TRASHED")) {
+        await untrashedAtSource(ctx, binding);
+        flagged += 1;
         continue;
       }
       if (item.version && (item.version === binding.pushedVersion || item.version === binding.remoteVersion)) continue;
@@ -673,7 +724,8 @@ export const daily = internalMutation({
       .take(100);
     let removed = 0;
     for (const row of parked) {
-      if (!row.lastError?.includes("REMOTE_GONE")) continue;
+      // Gone for good, or in the source's trash longer than Spectra's Trash keeps the artifact.
+      if (!row.lastError?.includes("REMOTE_GONE") && !row.lastError?.startsWith("REMOTE_TRASHED")) continue;
       await removeBinding(ctx, row);
       removed += 1;
     }

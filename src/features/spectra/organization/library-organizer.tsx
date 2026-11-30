@@ -67,7 +67,7 @@ import {
 } from "./tree-client";
 import {
   EMPTY_SELECTION,
-  clickIntent,
+  pickIntent,
   expandedAncestorsForPath,
   isOpenWorkNode,
   opensOnPlainClick,
@@ -80,6 +80,7 @@ import {
   sortRows,
   titleSearchMatch,
   windowRange,
+  pickRailRange,
   type SortDirection,
   type SortKey,
 } from "./tree-model";
@@ -87,6 +88,8 @@ import { IconButton } from "@/components/ui/icon-button";
 import { useOrganizerDrag } from "./organizer-drag";
 import { SourceView } from "./source-view";
 import { useConnectedSources } from "./connected-section";
+import { useFollowNewAtSource } from "../connectors/follow-new";
+import { SyncQuestions, SyncSettingsDialog } from "../sync/sync-settings";
 import { menuBlocks } from "../app-map";
 import { OrganizerRail, type OrganizerLocation } from "./organizer-rail";
 import { OrganizerRow, ROW_HEIGHT, type RowCallbacks } from "./organizer-row";
@@ -150,7 +153,7 @@ export type LibraryOrganizerProps = {
   /** Picks or unpicks a work; its name and type say what it is where the loaded work does not have it. */
   onToggleContext?: (artifactId: string, work: { title: string; type?: string }) => void;
   /** Replaces the composer's selected work with this set (list range-select). */
-  onSelectWork?: (artifactIds: string[]) => void;
+  onSelectWork?: (artifactIds: string[], named: ReadonlyMap<string, string>) => void;
   contextIds?: ReadonlySet<string>;
   /** One file in as a copy; `quiet` leaves the saying to the Add sheet. Resolves with the new work, or null. */
   onImportFile?: (file: File, parentNodeId?: string | null, options?: { quiet?: boolean }) => Promise<string | null>;
@@ -406,6 +409,7 @@ function LibraryOrganizerBody({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [selection, setSelection] = useState(EMPTY_SELECTION);
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [syncSettingsFor, setSyncSettingsFor] = useState<string | null>(null);
   const [term, setTerm] = useState("");
   /** Kinds of work put out of sight, kept on this device; `only` when one is left. */
   const [hidden, setHidden] = useHiddenTypesSetting();
@@ -446,6 +450,7 @@ function LibraryOrganizerBody({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const router = useRouter();
   const connected = useConnectedSources();
+  useFollowNewAtSource();
   // Each computer's synced folder, by its Library folder, with the computer's state.
   const syncedRoots = useMemo(
     () => new Map<string, SyncCue>((connected?.syncedRoots ?? []).map((root) => [root.nodeId, { state: root.state, why: root.why }])),
@@ -1010,6 +1015,7 @@ function LibraryOrganizerBody({
   /* Shelves draw work from across the Library, not only this listing's rows:
      a card chosen there is known by the card itself. */
   const shelfKnown = useRef(new Map<string, TreeNode>());
+  const railRef = useRef<HTMLElement>(null);
   const selectedNodes = useMemo(
     () =>
       [...selection.ids]
@@ -1061,7 +1067,11 @@ function LibraryOrganizerBody({
 
   const publishWorkSelection = useCallback(
     (next: typeof selection) => {
-      onSelectWork?.(selectedWorkSourceIds(next, rows));
+      const ids = selectedWorkSourceIds(next, rows);
+      const wanted = new Set(ids);
+      // Each pick's name, so work not loaded elsewhere still counts and reads right.
+      const named = new Map(rows.flatMap((row) => (row.sourceId && wanted.has(row.sourceId) ? [[row.sourceId, row.name] as const] : [])));
+      onSelectWork?.(ids, named);
     },
     [onSelectWork, rows],
   );
@@ -1069,6 +1079,15 @@ function LibraryOrganizerBody({
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
       if (renamingId) return;
+      // Shift+Tab from the list goes back to the rail, to the place you're in.
+      if (event.key === "Tab" && event.shiftKey) {
+        const stop = railRef.current?.querySelector<HTMLElement>('[data-rail-row][tabindex="0"]');
+        if (stop) {
+          event.preventDefault();
+          stop.focus();
+        }
+        return;
+      }
       const action = resolveKey(event.key, event, rows, selection);
       if (!action) return;
       event.preventDefault();
@@ -1153,7 +1172,7 @@ function LibraryOrganizerBody({
             current,
             rows,
             node.nodeId,
-            clickIntent(event),
+            pickIntent(event, selectionMode),
           );
           if (selectionMode) publishWorkSelection(next);
           return next;
@@ -1281,8 +1300,22 @@ function LibraryOrganizerBody({
       expanded={expanded}
       dropNodeId={railDropId}
       floorId={null}
+      picked={selection.ids}
       className="w-full border-0 bg-transparent"
       handlers={{
+        onPick: (node, intent, order) => {
+          setSelection((current) => {
+            const next = intent === "range" ? pickRailRange(current, order, node.nodeId) : selectRow(current, [], node.nodeId, "toggle");
+            // The bar names what it holds, so every folder picked here is known to it.
+            for (const id of next.ids) {
+              const known = id === node.nodeId ? node : seenRef.current.get(id);
+              if (known && !shelfKnown.current.has(id)) shelfKnown.current.set(id, known);
+            }
+            return next;
+          });
+        },
+        onClearPicks: () => setSelection(EMPTY_SELECTION),
+        onLeave: () => scrollRef.current?.focus(),
         onNavigate: goTo,
         onToggle: (nodeId) =>
           setExpanded((current) => {
@@ -1308,7 +1341,7 @@ function LibraryOrganizerBody({
 
   return (
     <ShelfSelectionProvider value={shelfSelection}>
-    <div className="flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-primary)]">
+    <div className="relative flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-primary)]">
       <IsolatedErrorBoundary>
         <ReplicaPresentationLoader onRows={setReplicaRows} />
       </IsolatedErrorBoundary>
@@ -1452,6 +1485,9 @@ function LibraryOrganizerBody({
         </div>
       ) : null}
 
+      <SyncQuestions onOpenSettings={setSyncSettingsFor} />
+      <SyncSettingsDialog nodeId={syncSettingsFor} onClose={() => setSyncSettingsFor(null)} />
+
       <div className="library-body relative flex min-h-0 flex-1">
 
         {location.kind === "source" && !searching ? (
@@ -1528,7 +1564,7 @@ function LibraryOrganizerBody({
         ) : (
           <>
           {showRail && paneOpen ? (
-            <aside className="library-quick-pane spectra-composer-clearance">{rail}</aside>
+            <aside ref={railRef} className="library-quick-pane spectra-composer-clearance">{rail}</aside>
           ) : null}
           <section className="@container/rows flex min-w-0 flex-1 flex-col" data-spectra-section="contents">
             <div className="flex h-7 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-4 pr-3.5 text-micro font-semibold text-[var(--text-tertiary)]">
@@ -1695,7 +1731,7 @@ function LibraryOrganizerBody({
               </span>
               {selection.ids.size > 0 ? (
                 <span className="text-[var(--text-secondary)]">
-                  {selection.ids.size} selected
+                  {selection.ids.size} {selectionMode ? "picked" : "selected"}
                 </span>
               ) : null}
               {hasMore ? (
@@ -1769,7 +1805,7 @@ function LibraryOrganizerBody({
           onNewFolder={createFolderHere}
           onNewWork={createWorkHere}
           onAddHere={onImportFile ? (node) => setAdding({ place: { nodeId: node.nodeId, name: node.name }, fixedPlace: true }) : undefined}
-          onSyncSettings={() => router.push("/devices")}
+          onSyncSettings={(node) => setSyncSettingsFor(node.nodeId)}
           onReveal={(node) => {
             setTerm("");
             navigate({ kind: "folder", nodeId: node.parentId });
@@ -1832,7 +1868,7 @@ function LibraryOrganizerBody({
           onConfirm={confirmPurge}
         />
       ) : null}
-      {selectedNodes.length > 1 && !menu && !movingTo ? (
+      {selectedNodes.length > 1 && !menu && !movingTo && !selectionMode ? (
         <SelectionBar
           count={selectedNodes.length}
           inTrash={location.kind === "trash"}

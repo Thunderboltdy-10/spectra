@@ -4,14 +4,16 @@ import type {
   SpectraPlannerReminderNotification,
   SpectraSchoolMessage,
   SpectraShareInvitation,
+  SpectraSourceDeleteNotice,
   SpectraTimetableReminderNotification,
 } from "@/features/spectra/data/api";
 
 export const SHARE_INVITATIONS_HREF = "/library?collection=invitations";
+export const TRASH_HREF = "/library?collection=trash";
 
 export type ShellNotification = {
   id: string;
-  kind: "comment" | "planner" | "timetable" | "share" | "message";
+  kind: "comment" | "planner" | "timetable" | "share" | "message" | "source-delete";
   artifactId: string;
   href?: string;
   title: string;
@@ -20,7 +22,14 @@ export type ShellNotification = {
   readAt?: number;
   /** A message's own words, read in full when it is opened. */
   message?: SpectraSchoolMessage;
+  /** It can be put back from the list itself. */
+  restorable?: boolean;
 };
+
+/** "28 December": the day Spectra's Trash lets something go. */
+export function formatTrashDay(timestamp: number, locale?: string) {
+  return new Intl.DateTimeFormat(locale, { day: "numeric", month: "long" }).format(timestamp);
+}
 
 /**
  * When a reminder is due, in the reader's own date and clock conventions.
@@ -41,6 +50,7 @@ export function buildShellNotifications(
     timetable: SpectraTimetableReminderNotification[];
     invitations: SpectraShareInvitation[];
     messages?: SpectraSchoolMessage[];
+    sourceDeletes?: SpectraSourceDeleteNotice[];
   },
   locale?: string,
 ): ShellNotification[] {
@@ -96,6 +106,17 @@ export function buildShellNotifications(
       createdAt: item.createdAt,
       readAt: item.readAt,
       message: item,
+    })),
+    ...(sources.sourceDeletes ?? []).map((item) => ({
+      id: item._id,
+      kind: "source-delete" as const,
+      artifactId: item.workId,
+      href: TRASH_HREF,
+      title: `"${item.title}" was deleted ${item.place}`,
+      detail: `It's in Spectra's Trash until ${formatTrashDay(item.until, locale)}`,
+      createdAt: item.createdAt,
+      readAt: item.readAt,
+      restorable: true,
     })),
   ].sort((a, b) => b.createdAt - a.createdAt);
 }

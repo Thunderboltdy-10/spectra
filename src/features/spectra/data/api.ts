@@ -827,6 +827,18 @@ export type SpectraPlannerReminderNotification = {
 };
 
 /** A message that reached this person: from their school's admins, or from Spectra. */
+/** Something deleted at its source, now in Spectra's Trash (02-sync.md). */
+export type SpectraSourceDeleteNotice = {
+  _id: string;
+  workId: string;
+  title: string;
+  /** "on Ana's laptop", "in Drive". */
+  place: string;
+  until: number;
+  createdAt: number;
+  readAt?: number;
+};
+
 export type SpectraSchoolMessage = {
   deliveryId: string;
   announcementId: string;
@@ -1846,6 +1858,7 @@ const notificationCenterRequests = new Map<
       timetable: SpectraTimetableReminderNotification[];
       invitations: SpectraShareInvitation[];
       messages?: SpectraSchoolMessage[];
+      sourceDeletes?: SpectraSourceDeleteNotice[];
     }>;
   }
 >();
@@ -1931,6 +1944,7 @@ export async function getSpectraNotificationCenter(
             timetable: SpectraTimetableReminderNotification[];
             invitations: SpectraShareInvitation[];
             messages?: SpectraSchoolMessage[];
+            sourceDeletes?: SpectraSourceDeleteNotice[];
           }>(response),
       ),
     { force: options.force },

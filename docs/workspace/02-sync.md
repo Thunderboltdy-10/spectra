@@ -63,9 +63,21 @@ current answer; the default is first.
    Ask me each time.
 4. **Where it's kept** (computers only): On this computer and in Spectra (works when the computer is off) · Only on
    this computer (other devices see it listed and open it while the computer is on).
+5. **When I move things here** (synced folders only): Move them at the source too · Only move them in Spectra (they
+   stay synced). The second lets the person bring a folder in tidy and then reorganise it freely in the Library: every
+   file keeps syncing its content and name with its original, wherever it is in Spectra, and the source's own folders
+   are left as they are. New files at the source still come into the folder.
 
 Sync settings also show **Skipped files**, Sync now, Pause and Stop syncing. Defaults for new synced folders live in
 Connections › Settings.
+
+Built (Phase 3): one dialog for every source (`syncSettings.forNode` and `change`, by the folder's Library node), opened
+from the folder's menu. A choice saves the moment it's pressed. Where a source decides an answer (Notion and Drive
+don't sync deletes or moves back), the row shows that answer with why, never other controls. Sync now, Pause and Stop
+syncing run on the computer that holds the folder, so other devices say where to find them; Notion offers "Check for
+new pages" instead. A computer folder from before this plan shows one offer to sync folders and deletes too. The
+first-time delete and move questions show as a card at the top of the Library (`syncSettings.questions`), and one
+answer settles everything waiting in that folder.
 
 ### How Sync and Copy map onto the engine
 
@@ -83,7 +95,8 @@ in `syncPolicies`, so changing a preset's defaults never changes a stored choice
 | Copy, anything else | no policy | | | | | | an ordinary artifact |
 
 - Sync settings overwrite single fields: When → `timing` (`continuous`, `manual`); New files → `discovery` (`auto`,
-  `ask`); Where it's kept → `cloudContent`; deleting → a delete decision in `syncStructureDecisions` (below). The
+  `ask`); Where it's kept → `cloudContent`; When I move things here → `structure` (`mirror-both`, `independent`);
+  deleting → a delete decision in `syncStructureDecisions` (below). The
   engine's `on-save-open` timing stays valid for choices stored before this plan and isn't offered.
 - The engine's direction names were written for computers. In this plan `disk` and `local` mean "the source",
   whatever it is; stored values are not renamed.
@@ -182,7 +195,7 @@ trash, OneDrive's recycle bin, or Notion's trash.
 | **Edit on both sides at once** | Parts changed on one side merge. A part changed on both: the source's version stays in the file, Spectra keeps its own beside it, and the artifact shows **Edited in two places** (below) | Same |
 | **Rename** a file or folder | Renamed at the source | Renamed in Spectra, unless the person renamed it in Spectra too: then the source's name wins and Spectra offers "Use 'Essay final' instead" for 7 days |
 | **Move inside the synced folder** | Moved at the source | Moved in Spectra |
-| **Move out** to a place in the Library outside this synced folder | First time per synced folder: "Move it out of School? It leaves School on Ana's laptop (to its Recycle Bin) and stays in Spectra" · **Move it** · Copy it instead · Cancel. Remembered | Spectra's artifact goes to Spectra's Trash with "Moved out of School on Ana's laptop", and "Keep a copy in Spectra" in the toast |
+| **Move out** to a place in the Library outside this synced folder | First time per synced folder: "Move 'Essay' out of School?" · **Only move it in Spectra** (it stays synced with the file in School on Ana's laptop) · Move it on Ana's laptop too (it leaves School there, to its Recycle Bin) · Copy it instead. Remembered. A thing kept synced this way behaves as a single synced file from then on | Spectra's artifact goes to Spectra's Trash with "Moved out of School on Ana's laptop", and "Keep a copy in Spectra" in the toast. A thing already reorganised in Spectra stays where the person put it |
 | **Move into another synced folder on the same source** | Moved there at the source; same artifact, same history | Moved there in Spectra; same artifact, same history |
 | **Move into a synced folder on a different source** | "Move 'Essay' to Drive? · **Copy it to Drive** · Move it (it leaves School on Ana's laptop, to its Recycle Bin)" | Seen as a delete in one folder and a new file in the other, matched back to the same artifact when the content is the same |
 | **Move in** from elsewhere in the Library | First time per synced folder: "Put it in School on Ana's laptop too? Spectra saves it there as a Word file" · **Put it there too** · Keep it only in Spectra. Remembered. Kept-only artifacts show "Only in Spectra" | A file appears: see **New** |
@@ -281,7 +294,7 @@ Connections › Settings.
 | Moment | Question | Recommended | Stored as |
 | --- | --- | --- | --- |
 | First delete in Spectra inside a synced folder | Delete it at the source too? | Delete in both places | A delete decision for that folder |
-| First move out of a synced folder | Move it out of the folder at the source? | Move it | A move-out decision for that folder |
+| First move out of a synced folder | Move it out of the folder at the source too? | Only move it in Spectra (it stays synced) | A move-out decision for that folder |
 | First move in, or first new artifact of a kind the source can't hold | Put it at the source too (as a Word file, a Spectra file, a link page)? | Put it there too | A move-in decision for that folder |
 | First time Spectra writes to a file on a computer | Save Spectra's changes to files on this computer? Always · Ask first · Never | Always inside synced folders | Per computer, as today |
 | A drive without a trash (network drives, some USB drives) | Asked every time: "This drive has no Recycle Bin; the file will be gone from it" | Only remove it from Spectra | Not stored |
@@ -402,7 +415,7 @@ replaces the "release" rule of the first version of this plan: content now moves
 | First-time answers | `syncStructureDecisions`, gaining the operation |
 | Synced folders from computers | `bridgeMounts` (as today) |
 | Synced folders from cloud accounts | `sourceMounts` (new): the account, the source's root id and path, the Library folder, the policy, state, counts, the cursor |
-| Folders inside synced folders | Library folders (`orgNodes`) plus `syncedFolders` (new): each Library folder's source id and path, so renames and moves are tracked by identity |
+| Folders inside synced folders | Library folders (`orgNodes`). Cloud: plus `syncedFolders` (new), each Library folder's source id and path, so renames and moves are tracked by identity. Computers: on the folder's own row (`orgNodes.bridgeFolder`: the synced folder and the path), which gains the file system's id with the rename detection below |
 | Each synced artifact | `workReplicas` for computers (as today), `cloudBindings` for cloud sources, gaining the synced folder, the parent's source id, the confirmed source version, and kinds for Office files, PDFs and images |
 | Snapshots and merge bases | R2, one per synced artifact, replaced when a new version is agreed; referenced from the binding (06) |
 | Unsent edits on the device | IndexedDB in the browser; the journal in Spectra for desktop |
@@ -422,15 +435,15 @@ shape, so no page knows which table a folder lives in.
 
 - Reported changes mark files unavailable without checking the folder's policy. They must go through the policy and
   the rules above.
-- Subfolders aren't registered as folders. Every folder inside a synced folder gets a Library folder and a
-  `syncedFolders` row.
+- Every folder inside a computer's synced folder now gets a Library folder, stamped with its path
+  (`orgNodes.bridgeFolder`). The stamp still needs the file system's id, so a rename keeps the folder (next item).
 - A folder rename arrives as "missing" plus "new". Renames and moves are detected by the file system's own id (NTFS
   file id, inode) and applied as renames and moves.
 - Folder changes made in Spectra (new folder, rename, move, delete) never reach the disk. They must.
 - Restoring from Spectra's Trash doesn't write the file again. It must: from the Recycle Bin when the file is there,
   otherwise from Spectra's snapshot.
-- There is no mass-change guard. Add it on both sides of the Bridge protocol (the Bridge holds a batch it detects; the
-  server holds a batch it would send).
+- The server holds a batch of source deletes (`sourceDeletes`, for computers, Drive and Notion). The Bridge still
+  needs its half: holding a batch it detects before it reports it, and a batch the server would send to the disk.
 - A missing root shows only "unavailable". It becomes the "Can't find School" card.
 - Deletes go to the computer's trash (Recycle Bin, Bin), never straight off the disk.
 - The desktop adapter implements `shared/sync-protocol.ts` through the Bridge protocol; older versions that don't know
@@ -439,13 +452,25 @@ shape, so no page knows which table a folder lives in.
 ### In the cloud connectors
 
 - Notion, Drive and OneDrive become adapters of `shared/sync-protocol.ts`; their special cases move into capabilities.
-- Folder trees: Notion subpages, Drive folders (when available, 03) and OneDrive folders become synced folders.
+- Folder trees become synced folders (`sourceMounts`, `syncedFolders`). Built: a Notion page with subpages comes in
+  as a folder, a subpage with its own subpages as a folder holding itself and them, each page linked on its own, so
+  anything can be renamed or moved in Spectra and keeps syncing. A subpage made in Notion later follows in the next
+  time the Library is open (Notion's `page.created` marks the synced folder). A Drive folder pick is a synced folder
+  that doesn't follow new files: `drive.file` can't see them (03, Stage B). OneDrive folders come with Phase 4.
+- The Notion child-page experiment: the "yes" branch is built, on Notion's documented rule that sharing a page with
+  an integration shares its subpages, later ones included. The weekly live run against the staging account checks
+  it; if it fails, new subpages go under "New" with "Share with Spectra" instead.
+- A page or folder deleted in Spectra stays deleted: a scan never makes it again, and deleting the whole synced
+  folder stops it following.
 - Pickers take many files and folders at once and keep folder structure.
 - Opening runs the version check instead of a full sync.
 - Writes are conditional on the base version, and the artifact is Synced only on the source's answer.
 - Merge bases move from Convex file storage to R2 snapshots.
 - The clash note becomes "Edited in two places".
-- Restoring takes the file out of the source's trash (Drive untrash, OneDrive restore, Notion `in_trash` off).
+- Restoring takes the file out of the source's trash (Drive untrash, OneDrive restore, Notion `in_trash` off). Today
+  Restore brings the artifact back in Spectra, and the link wakes when the source restores the file itself.
+- A delete at the source fetches the latest version first when the snapshot is older (it is still readable in the
+  source's trash). Today the artifact goes to Spectra's Trash with the last version Spectra pulled.
 - `policyAllowsTrigger` is enforced.
 
 ## Testing the protocol
@@ -480,6 +505,10 @@ failed write and a deleted original.
   reaches the source.
 - **Content Spectra can't read** (a corrupt .docx). Kept as a File artifact with "Spectra can't read this file"; never
   written back.
+- **A reorganised file whose original moves away at the source.** Inside the synced folder, Spectra only updates the
+  path in Details. Moved out of the synced folder altogether (where Spectra can no longer see it), it counts as moved
+  out at the source: Spectra's Trash with its content and "Keep a copy in Spectra"; a computer that still sees the file
+  elsewhere matches it back by its file system id.
 - **An artifact in Trash whose original changes.** The change is applied to the trashed artifact; restoring it brings
   the newest version.
 
@@ -491,6 +520,7 @@ failed write and a deleted original.
 | Sync settings live on the folder, never in Add | Principle 4 | None expected |
 | Every source is an adapter of one protocol with declared capabilities | One behaviour everywhere | A source that can't fit, documented here |
 | Synced folders mirror structure both ways by default (`mirror-both`) | OneDrive is what people understand | A false-delete rate above 1 in 1,000 synced folders a month |
+| Moving something out of a synced folder keeps it synced by default; "Only move them in Spectra" in Sync settings keeps every move in Spectra (`independent` structure) while content and names still sync | Pablo's feedback: bring folders in tidy, then reorganise freely without losing sync; nothing at the source is touched by a reorganisation | Many people asking for moves out to leave the source by default |
 | Deletes towards the source go to its trash, after one recorded answer per folder | Nothing lost; decide when it first matters | None expected |
 | The source wins same-moment name and place clashes; content merges by part; whole-file clashes keep both | The file outside Spectra must stay whole | None expected |
 | A synced artifact is Synced only when the source confirms the write; unsent edits are kept on the device | No work is ever lost | None expected |

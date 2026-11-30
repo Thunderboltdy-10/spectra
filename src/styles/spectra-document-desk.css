@@ -11,6 +11,11 @@
    themselves are the shared prose (spectra-prose.css).
    ========================================================================== */
 
+/* Body text is 12 points, as a new Word or Notion page. Set on the studio and
+   inherited, so a Word document's own base size (on its page) still wins. */
+.spectra-document-studio {
+  --prose-size: 12pt;
+}
 .spectra-document-studio > .spectra-editor-body {
   display: flex;
   min-height: 0;
@@ -805,7 +810,6 @@
   content: none;
 }
 .spectra-document-studio[data-compact][data-layout="continuous"] .document-page .ProseMirror {
-  --prose-size: var(--text-body);
   --prose-leading: 1.62;
   min-height: 320px;
   /* Room on the left for the block handles, which stand in the margin. */

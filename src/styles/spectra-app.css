@@ -586,13 +586,13 @@ body {
 .spectra-studio-split-panel {
   animation: spectra-studio-panel-in var(--motion-base) var(--ease-standard);
   min-width: 0 !important;
-  max-width: 880px;
+  max-width: 1280px;
 }
 
 /* The Side never runs past the screen: on a phone its slot is narrower than
    the panel's own width, and the panel takes the slot's. */
 [data-side-slot] > .spectra-studio-split-panel {
-  max-width: min(880px, 100%);
+  max-width: min(1280px, 100%);
 }
 
 /* Below the width where the library reserve and the studio's own floor both
@@ -2711,7 +2711,8 @@ html[data-spectra-motion="none"] *::after {
   from { opacity: 0; transform: translateX(-24px); }
   to { opacity: 1; transform: none; }
 }
-[data-spectra-object][data-returned] {
+[data-spectra-object][data-returned],
+.rail-notice[data-restored] {
   animation: spectra-row-returned 1.4s var(--ease-standard) forwards;
 }
 @keyframes spectra-row-returned {
@@ -2719,12 +2720,15 @@ html[data-spectra-motion="none"] *::after {
   100% { background-color: transparent; }
 }
 html[data-spectra-motion="reduced"] [data-spectra-object][data-returned],
-html[data-spectra-motion="none"] [data-spectra-object][data-returned] {
+html[data-spectra-motion="none"] [data-spectra-object][data-returned],
+html[data-spectra-motion="reduced"] .rail-notice[data-restored],
+html[data-spectra-motion="none"] .rail-notice[data-restored] {
   animation: none;
   background-color: color-mix(in srgb, var(--brand-primary) 10%, transparent);
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-spectra-object][data-returned] {
+  [data-spectra-object][data-returned],
+  .rail-notice[data-restored] {
     animation: none;
     background-color: color-mix(in srgb, var(--brand-primary) 10%, transparent);
   }
@@ -14760,3 +14764,22 @@ button.work-origin:hover {
 }
 .builtin-agent__link:hover { text-decoration: underline; }
 .builtin-agent__link:focus-visible { outline: 2px solid var(--builtin-ink); outline-offset: 2px; border-radius: 4px; }
+
+/* A held batch's list opens under its Needs you sentence, one row after another. */
+.needs-held-row {
+  animation: needs-held-in var(--motion-base) var(--ease-standard) both;
+}
+.needs-held-row + .needs-held-row {
+  border-top: 1px solid var(--border-subtle);
+}
+@keyframes needs-held-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+html[data-spectra-motion="reduced"] .needs-held-row,
+html[data-spectra-motion="none"] .needs-held-row {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .needs-held-row { animation: none; }
+}

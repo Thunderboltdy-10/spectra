@@ -8,6 +8,7 @@ import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
 import { BINDINGS_PER_WORK, OFFLINE_ERRORS, PUSH_IDLE_MS, flagBinding, removeBinding } from "./cloudSyncShared";
 import { ensureChannel } from "./cloudSync";
+import { countLink, removeMountsForConnection } from "./sourceMountsShared";
 
 /*
  * What a student sees and does with their cloud connections: Notion
@@ -186,11 +187,15 @@ export const link = mutation({
     externalId: v.string(),
     externalUrl: v.optional(v.string()),
     externalTitle: v.optional(v.string()),
+    /** Part of a synced folder (a Notion page tree, a Drive folder). */
+    sourceMountId: v.optional(v.id("sourceMounts")),
   },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     const [work, connection] = await Promise.all([ownWork(ctx, args.workId, actor.accountId), ctx.db.get(args.connectionId)]);
+    const mount = args.sourceMountId ? await ctx.db.get(args.sourceMountId) : null;
+    if (args.sourceMountId && (!mount || mount.accountId !== actor.accountId || mount.connectionId !== args.connectionId)) throw new Error("SOURCE_MOUNT_NOT_FOUND");
     if (!connection || connection.accountId !== actor.accountId || connection.state !== "active") throw new Error("CONNECTION_NOT_FOUND");
     if (connection.provider !== providerOf(args.kind)) throw new Error("CONNECTION_NOT_FOUND");
     if (!kindFitsWork(args.kind, work.blueprintKey)) throw new Error("WORK_TYPE_UNSUPPORTED");
@@ -213,8 +218,10 @@ export const link = mutation({
       externalUrl: args.externalUrl && /^https:\/\//.test(args.externalUrl) ? args.externalUrl.slice(0, 500) : undefined,
       externalTitle: args.externalTitle?.slice(0, 300),
       pull: false, push: false, state: "settled", generation: 1, changedAt: at, dueAt: at, attempts: 0,
+      ...(mount ? { sourceMountId: mount._id } : {}),
       createdAt: at, updatedAt: at,
     });
+    if (mount) await countLink(ctx, mount._id, 1);
     if (!work.cloudBound) await ctx.db.patch(work._id, { cloudBound: true });
     await ctx.db.patch(connection._id, { lastUsedAt: at });
     await ensureChannel(ctx, connection);
@@ -296,6 +303,7 @@ export const disconnect = mutation({
       await ctx.scheduler.runAfter(0, internal.cloudSync.finishDisconnect, { connectionId });
       return { removed: bindings.length };
     }
+    await removeMountsForConnection(ctx, connectionId);
     await ctx.db.delete(connectionId);
     await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: {
       kind: "revoke", provider: connection.provider, accountId: connection.accountId, token: connection.token,

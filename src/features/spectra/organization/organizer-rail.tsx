@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
-import { ChevronRight, Home, Star, Trash2, Users, Clock } from "@/components/icons/glyph-icons";
+import { useEffect, useRef } from "react";
+import { Check, ChevronRight, Home, Star, Trash2, Users, Clock } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import { useTreeContainers, type QuickViewKey, type TreeNode } from "./tree-client";
 import { nodeIdentity } from "./node-identity";
 import { FolderIssueMark } from "../bridge/folder-issues";
 import { ConnectedSection } from "./connected-section";
+import { clickIntent, type ClickIntent } from "./tree-model";
 
 /**
  * The navigation rail: containers only, one subscription per open branch, so an
@@ -31,7 +32,82 @@ export type RailHandlers = {
   onBeginDrag: (event: React.PointerEvent, node: TreeNode) => void;
   onContextMenu: (event: React.MouseEvent, node: TreeNode) => void;
   onNodesSeen: (nodes: readonly TreeNode[]) => void;
+  /** Ctrl or Shift on a folder, or Space on it: adds it to the selection. `order` is every folder the rail shows, top to bottom. */
+  onPick?: (node: TreeNode, intent: Exclude<ClickIntent, "replace">, order: readonly string[]) => void;
+  onClearPicks?: () => void;
+  /** Tab out of the rail: straight to the list beside it. */
+  onLeave?: () => void;
 };
+
+const ROW_FOCUS =
+  "outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--focus-ring-color)]";
+
+function railOrder(from: Element): string[] {
+  const nav = from.closest("nav");
+  return nav ? [...nav.querySelectorAll<HTMLElement>("[data-rail-node]")].map((row) => row.dataset.railNode!) : [];
+}
+
+/**
+ * The rail is one stop on Tab. Inside it the arrows move, Right opens a
+ * folder and Left closes it or climbs to its parent, Enter goes there and
+ * Space picks it. Tab goes on to the list.
+ */
+function onRailKey(event: React.KeyboardEvent<HTMLElement>, handlers: RailHandlers, nodesById: ReadonlyMap<string, TreeNode>) {
+  if (event.key === "Tab" && !event.shiftKey && handlers.onLeave) {
+    event.preventDefault();
+    handlers.onLeave();
+    return;
+  }
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-rail-row]")];
+  const at = rows.indexOf(document.activeElement as HTMLElement);
+  if (at < 0) return;
+  const row = rows[at]!;
+  const nodeId = row.dataset.railNode;
+  const node = nodeId ? nodesById.get(nodeId) : undefined;
+  const focus = (index: number) => rows[Math.max(0, Math.min(rows.length - 1, index))]?.focus();
+  const open = row.dataset.open === "true";
+  switch (event.key) {
+    case "ArrowDown":
+      focus(at + 1);
+      break;
+    case "ArrowUp":
+      focus(at - 1);
+      break;
+    case "Home":
+      focus(0);
+      break;
+    case "End":
+      focus(rows.length - 1);
+      break;
+    case "ArrowRight":
+      if (nodeId && row.dataset.branch === "true") {
+        if (open) focus(at + 1);
+        else handlers.onToggle(nodeId);
+      }
+      break;
+    case "ArrowLeft":
+      if (nodeId && open) handlers.onToggle(nodeId);
+      else
+        row.parentElement?.parentElement
+          ?.closest<HTMLElement>("[role=treeitem]")
+          ?.querySelector<HTMLElement>(":scope > [data-rail-row]")
+          ?.focus();
+      break;
+    case "Enter":
+      row.click();
+      break;
+    case " ":
+      if (node && handlers.onPick) handlers.onPick(node, event.shiftKey ? "range" : "toggle", railOrder(row));
+      break;
+    case "Escape":
+      if (!handlers.onClearPicks) return;
+      handlers.onClearPicks();
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+}
 
 const QUICK_VIEWS: Array<{
   view: QuickViewKey;
@@ -50,6 +126,7 @@ export function OrganizerRail({
   floorId = null,
   floorLabel = "Home",
   handlers,
+  picked,
   className,
 }: {
   location: OrganizerLocation;
@@ -60,19 +137,52 @@ export function OrganizerRail({
   floorId?: string | null;
   floorLabel?: string;
   handlers: RailHandlers;
+  /** Folders in the current selection, marked where the rail shows them. */
+  picked?: ReadonlySet<string>;
   className?: string;
 }) {
+  const navRef = useRef<HTMLElement>(null);
+  const known = useRef(new Map<string, TreeNode>());
+  const seen = handlers.onNodesSeen;
+  const railHandlers: RailHandlers = {
+    ...handlers,
+    onNodesSeen: (nodes) => {
+      for (const node of nodes) known.current.set(node.nodeId, node);
+      seen(nodes);
+    },
+  };
+  /* One Tab stop: the place you're in, or the top when that place is
+     folded away out of sight. */
+  const lentStop = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    const stops = nav.querySelectorAll('[data-rail-row][tabindex="0"]');
+    const lent = lentStop.current;
+    if (lent && (stops.length > 1 || !lent.isConnected)) {
+      // The place came into view, so the top hands its stop back.
+      lent.setAttribute("tabindex", "-1");
+      lentStop.current = null;
+    }
+    if (nav.querySelector('[data-rail-row][tabindex="0"]')) return;
+    const top = nav.querySelector<HTMLElement>("[data-rail-row]");
+    top?.setAttribute("tabindex", "0");
+    lentStop.current = top;
+  });
   const atFloor = location.kind === "folder" && location.nodeId === floorId;
   const row = (active: boolean) =>
     cn(
       "flex h-9 w-full shrink-0 items-center gap-2.5 rounded-chip px-2 text-left text-body transition-colors",
+      ROW_FOCUS,
       active
         ? "bg-[var(--bg-hover)] font-medium text-[var(--text-primary)]"
         : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
     );
   return (
     <nav
+      ref={navRef}
       aria-label="Quick access"
+      onKeyDown={(event) => onRailKey(event, railHandlers, known.current)}
       className={cn(
         "flex w-[248px] shrink-0 flex-col overflow-hidden px-2 py-3",
         className,
@@ -85,6 +195,8 @@ export function OrganizerRail({
         data-drop-node={floorId ?? "root"}
         data-drop-kind="container"
         data-life-receive
+        data-rail-row
+        tabIndex={atFloor ? 0 : -1}
         onClick={() => handlers.onNavigate({ kind: "folder", nodeId: floorId })}
         className={cn(row(atFloor), dropNodeId === (floorId ?? "root") && "ring-2 ring-brand")}
       >
@@ -95,6 +207,8 @@ export function OrganizerRail({
         <button
           key={view}
           type="button"
+          data-rail-row
+          tabIndex={location.kind === "quick" && location.view === view ? 0 : -1}
           onClick={() => handlers.onNavigate({ kind: "quick", view })}
           className={row(location.kind === "quick" && location.view === view)}
         >
@@ -115,7 +229,8 @@ export function OrganizerRail({
           location={location}
           expanded={expanded}
           dropNodeId={dropNodeId}
-          handlers={handlers}
+          handlers={railHandlers}
+          picked={picked}
         />
         <ConnectedSection
           activeKey={location.kind === "source" ? location.key : null}
@@ -125,6 +240,8 @@ export function OrganizerRail({
 
       <button
         type="button"
+        data-rail-row
+        tabIndex={location.kind === "trash" ? 0 : -1}
         onClick={() => handlers.onNavigate({ kind: "trash" })}
         className={cn(row(location.kind === "trash"), "mt-2")}
       >
@@ -143,6 +260,7 @@ function RailBranch({
   expanded,
   dropNodeId,
   handlers,
+  picked,
 }: {
   parentId: string | null;
   depth: number;
@@ -151,6 +269,7 @@ function RailBranch({
   expanded: ReadonlySet<string>;
   dropNodeId: string | null | undefined;
   handlers: RailHandlers;
+  picked?: ReadonlySet<string>;
 }) {
   /* This component only exists while its parent is open, so the subscription
      lives exactly as long as the branch the reader can see. */
@@ -180,6 +299,7 @@ function RailBranch({
         const identity = nodeIdentity(node, open);
         const Icon = identity.icon;
         const hasChildren = (node.childCount ?? 0) > 0;
+        const isPicked = picked?.has(node.nodeId) ?? false;
         return (
           <div
             key={node.nodeId}
@@ -191,14 +311,28 @@ function RailBranch({
               data-drop-node={node.nodeId}
               data-drop-kind="container"
               data-life-receive
+              data-rail-row
+              data-rail-node={node.nodeId}
+              data-open={open}
+              data-branch={hasChildren}
+              data-picked={isPicked || undefined}
+              tabIndex={selected ? 0 : -1}
               onPointerDown={(event) => handlers.onBeginDrag(event, node)}
               onContextMenu={(event) => handlers.onContextMenu(event, node)}
-              onClick={() =>
-                handlers.onNavigate({ kind: "folder", nodeId: node.nodeId }, [...trail, node])
-              }
+              onClick={(event) => {
+                const intent = clickIntent(event);
+                if (intent !== "replace" && handlers.onPick) {
+                  handlers.onPick(node, intent, railOrder(event.currentTarget));
+                  return;
+                }
+                handlers.onNavigate({ kind: "folder", nodeId: node.nodeId }, [...trail, node]);
+              }}
               className={cn(
-                "group flex h-9 cursor-default items-center gap-1.5 rounded-chip pr-1.5 text-body transition-colors",
-                selected
+                "rail-folder group flex h-9 cursor-default items-center gap-1.5 rounded-chip pr-1.5 text-body transition-colors",
+                ROW_FOCUS,
+                isPicked
+                  ? "bg-[color-mix(in_oklab,var(--brand-primary)_11%,var(--bg-elevated))] text-[var(--text-primary)]"
+                  : selected
                   ? "bg-[var(--bg-hover)] font-medium text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]",
                 dropNodeId === node.nodeId &&
@@ -231,14 +365,18 @@ function RailBranch({
               </button>
               <span
                 aria-hidden
-                className="flex size-[22px] shrink-0 items-center justify-center rounded-chip"
-                style={{ backgroundColor: identity.soft }}
+                className="rail-folder-chip flex size-[22px] shrink-0 items-center justify-center rounded-chip"
+                style={{ backgroundColor: isPicked ? "var(--brand-primary)" : identity.soft }}
               >
-                <Icon
-                  className="size-[14px]"
-                  style={{ color: identity.color }}
-                  strokeWidth={1.9}
-                />
+                {isPicked ? (
+                  <Check className="rail-folder-check size-[13px] text-[var(--bg-primary)]" strokeWidth={2.4} />
+                ) : (
+                  <Icon
+                    className="size-[14px]"
+                    style={{ color: identity.color }}
+                    strokeWidth={1.9}
+                  />
+                )}
               </span>
               <span className="min-w-0 flex-1 truncate">{node.name}</span>
               <FolderIssueMark nodeId={node.nodeId} className="shrink-0" />
@@ -257,6 +395,7 @@ function RailBranch({
                 expanded={expanded}
                 dropNodeId={dropNodeId}
                 handlers={handlers}
+                picked={picked}
               />
             ) : null}
           </div>

@@ -963,58 +963,90 @@ button.work-slip:focus-visible .work-slip-open {
 }
 
 /* What can be done with the picked work: a paper strip over the island, one primary action. */
-.selection-bar {
+/* Picking (Select): what can be done with the picked work, above the island.
+   Same pill as the Library's selection bar; the count pops on each pick. */
+.pick-bar {
   display: flex;
   align-items: center;
   gap: 2px;
-  border: 1px solid var(--card-border);
-  border-radius: 999px;
-  padding: 4px 4px 4px 14px;
-  background: var(--card-paper);
+  padding: 5px 6px 5px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
   color: var(--text-primary);
   box-shadow: var(--shadow-lg);
 }
 
-.selection-bar-count {
-  margin-inline-end: 8px;
-  font-size: var(--text-caption);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.selection-bar-action {
-  border-radius: 999px;
-  padding: 5px 12px;
+.pick-bar-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding-right: 8px;
   color: var(--text-secondary);
   font-size: var(--text-caption);
-  font-weight: 500;
   white-space: nowrap;
-  transition: background-color 150ms, color 150ms;
 }
 
-.selection-bar-action:hover,
-.selection-bar-action:focus-visible {
-  background: var(--bg-secondary);
+.pick-bar-number {
+  display: inline-block;
+  min-width: 1ch;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  animation: selection-bar-pop 260ms var(--ease-spring);
+}
+
+.pick-bar-action {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  border-radius: var(--radius-pill);
+  padding: 0 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
+}
+
+.pick-bar-action:hover,
+.pick-bar-action:focus-visible {
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.selection-bar-primary {
+.pick-bar-action:active {
+  transform: scale(0.96);
+}
+
+.pick-bar-action:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+
+.pick-bar-primary,
+.pick-bar-primary:hover,
+.pick-bar-primary:focus-visible {
   background: var(--brand-primary);
   color: var(--text-inverse);
 }
 
-.selection-bar-primary:hover,
-.selection-bar-primary:focus-visible {
-  background: color-mix(in oklab, var(--brand-primary) 88%, black);
-  color: var(--text-inverse);
+.pick-bar-primary:hover {
+  background: color-mix(in oklab, var(--brand-primary) 88%, var(--text-primary));
 }
 
-.selection-bar-rule {
+.pick-bar-rule {
   width: 1px;
-  height: 16px;
+  height: 18px;
   margin-inline: 4px;
-  background: var(--card-border);
+  background: var(--border-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pick-bar-number {
+    animation: none;
+  }
 }
 
 /* Works laid side by side: a grip at the top of each; drop one on another and they trade places. */

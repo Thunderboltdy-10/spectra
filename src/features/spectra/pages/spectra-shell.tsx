@@ -21,7 +21,7 @@ import {
 import { usePathname, useSearchParams } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import dynamic from "next/dynamic";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { toast } from "@/components/ui/toast";
 import { describeFailure } from "@/components/ui/truthful-state";
@@ -2566,10 +2566,30 @@ export function SpectraShell({
     },
     [artifactAccess, setHydratedArtifacts, setOverview],
   );
+  /* Work that is open is on screen, not the subject: a new conversation is
+     only tied to it when it was picked, or this conversation already is. */
+  const runArtifact =
+    commandFocusArtifact &&
+    (composerThread?.artifactId === commandFocusArtifact._id ||
+      selectedContextIds.has(commandFocusArtifact._id))
+      ? commandFocusArtifact
+      : undefined;
+  /* With nothing open, the place is the focus: "what's here" means this folder. */
+  const placePath = useQuery(
+    api.orgTree.path,
+    !commandFocusArtifact && currentLibraryNodeId ? { nodeId: currentLibraryNodeId } : "skip",
+  );
+  const placeView = commandFocusArtifact
+    ? undefined
+    : placePath?.node
+      ? `Library, in the folder "${placePath.node.name}" (folderId ${placePath.node.nodeId}), nothing open`
+      : !currentLibraryNodeId && !selectedWorkspaceId
+        ? "Library home, nothing open"
+        : undefined;
   const runEngine = useSpectraRun({
     surface: composerThread
       ? "workspace"
-      : commandFocusArtifact
+      : runArtifact
         ? "artifact"
         : "workspace",
     workspaceId: selectedWorkspaceId,
@@ -2578,9 +2598,10 @@ export function SpectraShell({
       requestedNodeId ??
       scopeNodeId ??
       undefined,
-    artifactId: commandFocusArtifact?._id,
+    artifactId: runArtifact?._id,
     threadId: composerThread?.id,
     open: openPointers,
+    ...(placeView ? { currentView: placeView } : {}),
     initialCards: initialResultCards,
     onThreadReady: (threadId) => {
       setComposerThread((current) =>
@@ -2589,9 +2610,7 @@ export function SpectraShell({
           : {
               id: threadId,
               title: "Current conversation",
-              ...(commandFocusArtifact
-                ? { artifactId: commandFocusArtifact._id }
-                : {}),
+              ...(runArtifact ? { artifactId: runArtifact._id } : {}),
             },
       );
       setActiveRunPanelId(null);
@@ -4424,9 +4443,9 @@ export function SpectraShell({
                               if (found) setArtifactShareTarget(found);
                             }}
                             onToggleContext={toggleContextArtifact}
-                            onSelectWork={(ids) => {
+                            onSelectWork={(ids, named) => {
                               setMultiSelectMode(true);
-                              setSelectedContextIds(new Set(ids));
+                              setSelectedContextIds(new Set(ids), named);
                             }}
                           />
                         </div>
@@ -4518,7 +4537,7 @@ export function SpectraShell({
               <div
                 className={cn(
                   // Centred like the island above it: on the page between the columns, or on the screen.
-                  "pointer-events-none fixed bottom-[var(--spectra-composer-safe-area,84px)] z-composer-dock flex justify-center px-4 transition-[left,right] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
+                  "pointer-events-none fixed bottom-[calc(var(--spectra-composer-safe-area,84px)+8px)] z-composer-dock flex justify-center px-4 transition-[left,right] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
                   preferences.ai.islandCentre === "screen"
                     ? "left-0 right-0"
                     : "left-[calc(var(--spectra-rail-width,0px)+var(--spectra-lead-width,0px))] right-[calc(var(--spectra-side-width,0px)+8px)]",

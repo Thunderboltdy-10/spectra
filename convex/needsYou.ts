@@ -89,7 +89,8 @@ export async function needsYouForCloudBinding(
   if (wasParked === isParked && (!isParked || oldDoc?.lastError === newDoc?.lastError)) return;
   const doc = (newDoc ?? oldDoc)!;
   const causeKey = `cloud:${id}`;
-  if (!isParked) return settleNeedsYou(ctx, doc.accountId, causeKey);
+  // Deleted at the source: the bell's notice says so, and the guard asks when it must.
+  if (!isParked || doc.lastError?.startsWith("REMOTE_TRASHED")) return settleNeedsYou(ctx, doc.accountId, causeKey);
   const provider = doc.provider === "notion" ? "Notion" : "Google";
   const lostAccess = NO_ACCESS_ERRORS.some((code) => (doc.lastError ?? "").startsWith(code));
   const title = await workTitle(ctx, doc.workId);

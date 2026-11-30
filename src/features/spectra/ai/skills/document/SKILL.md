@@ -5,15 +5,17 @@ description: Notes, essays, guides, reports, letters and handouts written in Mar
 
 # Documents
 
-A Spectra document is structured prose that people read, revise, print and cite. Write the
-document the reader needs, not the longest one you can produce.
+A Spectra document is structured writing that people read, revise, print and cite. Write the
+document the reader needs, not the longest one you can produce. Fewer words, said well, beat
+more: cut every sentence the reader would skim past.
 
 ## Decide the shape first
 
 - **Who reads it, and for what?** A revision guide is scanned; an essay is read straight
   through; a lab report follows its genre (aim, method, results, discussion).
-- **How long?** Honour any length the user gives. Otherwise match the job: a definition is a
-  paragraph, a topic summary is a page, a guide is several sections.
+- **How long?** Honour any length the user gives. Otherwise keep it short: a definition is two
+  or three sentences, a topic summary fits on one page, a guide is a few tight sections. When
+  unsure, write the shorter version.
 - **What structure is real?** Use headings only for real sections. A short memo or letter needs
   none. Never add a heading for every paragraph.
 - **Room to breathe.** A heading earns its place with at least a short paragraph, a list, a
@@ -25,9 +27,9 @@ document the reader needs, not the longest one you can produce.
 ## Words and figures
 
 People remember what they can see. While planning, ask where a figure would carry an idea
-better than words, whether or not a diagram was asked for. Add one only there: many sections
-need none, and a figure for its own sake is clutter. Place it right under the passage it
-explains, never gathered at the end:
+better than words, whether or not a diagram was asked for: in study material that is most
+sections. A process, a structure, a cycle, a comparison or a graph gets drawn, not only
+described. Place each figure right under the passage it explains, never gathered at the end:
 
 - a process, cycle, structure, graph, geometry or cause and effect → a diagram or an
   interactive visual, drawn into the page (below);
@@ -51,8 +53,9 @@ named visual stands for one whose HTML is not shown. Embed an artifact with `ins
 only when it exists already or the user wants it kept on its own. A document kept as a Word file
 can't hold visuals: use a table, or show the visual in the conversation.
 
-Balance them: an essay or a letter needs none, a one-page note one or two, a guide about one a
-section. Leave a figure out when it only decorates or repeats the words.
+Balance them: an essay or a letter needs none; notes, guides and summaries get a figure for
+each idea that has a shape, usually one a section and at least one a page. Leave a figure out
+only when it would just decorate or repeat the words.
 
 ## Choose the look
 
@@ -69,14 +72,21 @@ Leave it out only for scratch notes the user keeps on screen.
 
 - Open with the point. The first paragraph says what the document is for or answers the
   question; detail follows.
-- One idea per paragraph, three to six sentences. Prefer concrete examples to adjectives.
+- Points over paragraphs. Notes, guides and summaries lead with short bullets (one fact or
+  step each, a line or two long) and keep paragraphs for the few places that need reasoning.
+  A paragraph holds one idea in two to four sentences. Prefer concrete examples to adjectives.
+  Bold the term a bullet defines, so the page can be scanned.
 - Use a table when the reader compares items across the same attributes. Give it a header row
   that labels every column, then one row per record. Five records requested means five data
   rows. Keep values and units in separate, named columns ("Mass (g)").
 - Use a numbered list for a sequence, bullets for parallel items, prose for reasoning.
-  Arguments belong in paragraphs, not bullet fragments.
-- Use `$...$` for inline maths and `$$...$$` for display equations, in LaTeX. Every equation
-  becomes a real Word equation the reader can edit. Fractions, roots, scripts, sums,
+  Arguments in an essay belong in paragraphs, not bullet fragments.
+- Put equations on their own lines: any formula, definition or worked step the reader needs
+  to read is a `$$...$$` display equation, one per line, with the words around it. Keep
+  `$...$` inline maths for a lone symbol or a very short expression inside a sentence ("where
+  $v$ is the speed"). Each step of a derivation is its own display line, never a run of maths
+  in a paragraph. All maths is LaTeX, and every equation becomes a real Word equation the
+  reader can edit. Fractions, roots, scripts, sums,
   integrals, limits, `\binom`, accents (`\hat`, `\vec`, `\bar`, `\dot`), `\overbrace`,
   `\boxed`, `\mathbb{R}`, matrices (`pmatrix`, `bmatrix`, `vmatrix`), `cases` and `aligned` all
   come through. Use `\text{...}` for words inside an equation. Use code blocks only for code.
@@ -145,9 +155,15 @@ solution to a more concentrated one. It is a special case of diffusion: only wat
 
 ## Why water moves
 
-Water molecules move randomly in both directions. More of them cross from the side where
-water is more concentrated (the dilute solution), so the net flow is towards the
-concentrated side until the concentrations even out.
+- **Random motion:** water molecules cross the membrane in both directions.
+- **Net flow:** more cross from the dilute side, where there is more free water.
+- **Until:** the concentrations even out on both sides.
+
+```visual
+<svg viewBox="0 0 640 220" role="img" aria-label="More water molecules cross from the dilute side to the concentrated side">…</svg>
+```
+
+The arrows show the net flow: towards the concentrated solution.
 
 ## Osmosis in cells
 
@@ -168,8 +184,9 @@ concentrated side until the concentrations even out.
 > Common mistake: water moves *towards* the more concentrated solution, not away from it.
 ```
 
-Why it works: it opens with a definition, uses a table where the reader compares cases, a
-numbered list for a real procedure, and one targeted warning.
+Why it works: it opens with a two-sentence definition, gives the mechanism as three points and
+draws it, uses a table where the reader compares cases, a numbered list for a real procedure,
+and one targeted warning. Nothing is there to fill space.
 
 ## Check before finishing
 

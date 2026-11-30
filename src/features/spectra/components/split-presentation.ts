@@ -137,12 +137,18 @@ export function resolveWorkbenchPanes({
   return result;
 }
 
+/**
+ * The widest a side panel may be dragged. Wide enough to read a document page
+ * at full size beside the Library; the Library's own reserve still applies.
+ */
+export const PANEL_MAX_WIDTH = 1280;
+
 export interface WorkbenchPaneAllocation extends WorkbenchPaneSpec {
   /** The width the user chose (drag) or accepted (default). */
   intent: number;
   /** Larger means more recently dragged; explicit choices outrank priority. */
   recency: number;
-  /** The widest this panel grows; 960 unless it carries its own side pane. */
+  /** The widest this panel grows; `PANEL_MAX_WIDTH` unless it carries its own side pane. */
   cap?: number;
 }
 
@@ -187,7 +193,7 @@ export function allocateWorkbenchPanes({
   );
   for (const pane of order) {
     if (slack <= 0) break;
-    const want = Math.max(0, Math.min(pane.intent, pane.cap ?? 960) - pane.floor);
+    const want = Math.max(0, Math.min(pane.intent, pane.cap ?? PANEL_MAX_WIDTH) - pane.floor);
     const give = Math.min(want, slack);
     result[pane.id] += give;
     slack -= give;

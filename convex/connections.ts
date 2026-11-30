@@ -49,13 +49,63 @@ function accountGlyph(provider: Doc<"cloudConnections">["provider"]) {
 }
 
 async function loadSources(ctx: QueryCtx, accountId: Id<"accounts">) {
-  const [devices, mounts, accounts] = await Promise.all([
+  const [devices, mounts, accounts, cloudMounts] = await Promise.all([
     ctx.db.query("bridgeDevices").withIndex("by_account_state", (q) => q.eq("accountId", accountId).eq("state", "active")).take(CONNECTIONS_READ.devices),
     ctx.db.query("bridgeMounts").withIndex("by_account_state", (q) => q.eq("accountId", accountId).eq("state", "active")).take(CONNECTIONS_READ.mounts),
     ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", accountId)).take(CONNECTIONS_READ.accounts),
+    ctx.db.query("sourceMounts").withIndex("by_account", (q) => q.eq("accountId", accountId)).take(CONNECTIONS_READ.mounts),
   ]);
-  return { devices, mounts, accounts };
+  return { devices, mounts, accounts, cloudMounts };
 }
+
+export type SyncedFolder = {
+  /** The mount's id: a computer's folder or a cloud account's. */
+  id: string;
+  sourceKey: string;
+  kind: SourceKind;
+  nodeId: string;
+  files: number;
+  folders: number;
+} & Cue;
+
+/**
+ * Every synced folder in one shape (02-sync.md, "Where the data lives"), from
+ * computers (`bridgeMounts`) and cloud accounts (`sourceMounts`) alike, so no
+ * page knows which table a folder lives in.
+ */
+function syncedFoldersOf(sources: Awaited<ReturnType<typeof loadSources>>, now: number): SyncedFolder[] {
+  const deviceById = new Map(sources.devices.map((device) => [String(device._id), device]));
+  const accountById = new Map(sources.accounts.map((connection) => [String(connection._id), connection]));
+  return [
+    ...sources.mounts.flatMap((mount) => {
+      const device = deviceById.get(String(mount.deviceId));
+      if (!device || mount.selectedFile || !mount.rootOrgNodeId) return [];
+      return [{
+        id: String(mount._id), sourceKey: `computer:${device._id}`, kind: "computer" as SourceKind, nodeId: String(mount.rootOrgNodeId),
+        files: mount.fileCount, folders: 0, ...deviceCue(device, now),
+      }];
+    }),
+    ...sources.cloudMounts.flatMap((mount) => {
+      const connection = accountById.get(String(mount.connectionId));
+      if (!connection || mount.state === "stopped") return [];
+      const cue: Cue = mount.state === "paused" ? { state: "paused" } : accountCue(connection);
+      return [{
+        id: String(mount._id), sourceKey: `cloud:${connection._id}`, kind: connection.provider as SourceKind, nodeId: String(mount.rootNodeId),
+        files: mount.fileCount, folders: mount.folderCount, ...cue,
+      }];
+    }),
+  ];
+}
+
+/** The synced folders alone, for a page that only needs to know which folders sync. */
+export const syncedFolders = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await me(ctx);
+    if (!actor) return [];
+    return syncedFoldersOf(await loadSources(ctx, actor.accountId), Date.now());
+  },
+});
 
 /**
  * The Library's Connected section: each computer and each account with files,
@@ -68,8 +118,9 @@ export const list = query({
     const actor = await me(ctx);
     if (!actor) return { sources: [], syncedRoots: [] };
     const now = Date.now();
-    const { devices, mounts, accounts } = await loadSources(ctx, actor.accountId);
-    const deviceById = new Map(devices.map((device) => [String(device._id), device]));
+    const loaded = await loadSources(ctx, actor.accountId);
+    const { devices, mounts, accounts } = loaded;
+    const synced = syncedFoldersOf(loaded, now);
     const sources = [
       ...devices.map((device) => {
         const own = mounts.filter((mount) => mount.deviceId === device._id);
@@ -91,18 +142,26 @@ export const list = query({
           glyph: accountGlyph(connection.provider),
           name: connection.label,
           ...accountCue(connection),
-          folders: 0,
-          files: 0,
+          folders: synced.filter((folder) => folder.sourceKey === `cloud:${connection._id}`).length,
+          files: synced.filter((folder) => folder.sourceKey === `cloud:${connection._id}`).reduce((sum, folder) => sum + folder.files, 0),
         })),
     ];
-    const syncedRoots = mounts.flatMap((mount) => {
-      const device = deviceById.get(String(mount.deviceId));
-      if (!device || mount.selectedFile || !mount.rootOrgNodeId) return [];
-      return [{ nodeId: String(mount.rootOrgNodeId), sourceKey: `computer:${device._id}`, ...deviceCue(device, now) }];
-    });
+    const syncedRoots = synced.map((folder) => ({ nodeId: folder.nodeId, sourceKey: folder.sourceKey, state: folder.state, ...(folder.why ? { why: folder.why } : {}) }));
     return { sources, syncedRoots };
   },
 });
+
+/** A source's synced folders with where each sits in the Library. */
+async function placedFolders(ctx: QueryCtx, folders: SyncedFolder[]) {
+  const placed = [];
+  for (const folder of folders) {
+    const node = await ctx.db.get(ctx.db.normalizeId("orgNodes", folder.nodeId)!);
+    if (!node || node.deletedAt !== undefined) continue;
+    const parent = node.parentId ? await ctx.db.get(node.parentId) : null;
+    placed.push({ id: folder.id, nodeId: folder.nodeId, name: node.name, place: parent && parent.deletedAt === undefined ? parent.name : "Library", files: folder.files });
+  }
+  return placed;
+}
 
 type PlaceGroup = { placeId: string | null; placeName: string; items: { nodeId: string; name: string; workId: string }[] };
 
@@ -141,13 +200,7 @@ export const source = query({
       const device = deviceId ? await ctx.db.get(deviceId) : null;
       if (!device || device.accountId !== actor.accountId || device.state !== "active") return null;
       const mounts = await ctx.db.query("bridgeMounts").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "active")).take(CONNECTIONS_READ.mounts);
-      const folders = [];
-      for (const mount of mounts.filter((row) => !row.selectedFile && row.rootOrgNodeId)) {
-        const node = await ctx.db.get(mount.rootOrgNodeId!);
-        if (!node || node.deletedAt !== undefined) continue;
-        const parent = node.parentId ? await ctx.db.get(node.parentId) : null;
-        folders.push({ id: String(mount._id), nodeId: String(node._id), name: node.name, place: parent && parent.deletedAt === undefined ? parent.name : "Library", files: mount.fileCount });
-      }
+      const folders = await placedFolders(ctx, syncedFoldersOf({ devices: [device], mounts, accounts: [], cloudMounts: [] }, now));
       const replicas = await ctx.db.query("workReplicas").withIndex("by_device_resource", (q) => q.eq("deviceId", device._id)).take(SOURCE_READ.items);
       const fresh = [];
       for (const mount of mounts) {
@@ -174,7 +227,10 @@ export const source = query({
       const connectionId = ctx.db.normalizeId("cloudConnections", rawId ?? "");
       const connection = connectionId ? await ctx.db.get(connectionId) : null;
       if (!connection || connection.accountId !== actor.accountId) return null;
-      const bindings = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).take(SOURCE_READ.items);
+      const [bindings, cloudMounts] = await Promise.all([
+        ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).take(SOURCE_READ.items),
+        ctx.db.query("sourceMounts").withIndex("by_connection_root", (q) => q.eq("connectionId", connection._id)).take(CONNECTIONS_READ.mounts),
+      ]);
       return {
         key,
         kind: connection.provider as SourceKind,
@@ -182,7 +238,7 @@ export const source = query({
         name: connection.label,
         ...accountCue(connection),
         manage: "/profile/connections",
-        folders: [],
+        folders: await placedFolders(ctx, syncedFoldersOf({ devices: [], mounts: [], accounts: [connection], cloudMounts }, now)),
         library: await groupByPlace(ctx, actor.accountId, [...new Set(bindings.map((binding) => String(binding.workId)))]),
         more: bindings.length >= SOURCE_READ.items,
         fresh: [],

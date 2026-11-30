@@ -3,6 +3,8 @@ import {
   expandedAncestorsForPath,
   isOpenWorkNode,
   opensOnPlainClick,
+  pickIntent,
+  pickRailRange,
   resolveKey,
   selectRow,
   selectedWorkSourceIds,
@@ -69,6 +71,31 @@ describe("Library row interactions", () => {
         true,
       ),
     ).toBe(false);
+  });
+
+  it("picks folders in the rail one by one, or as a run in the rail's order", () => {
+    const order = ["f1", "f2", "f3", "f4"];
+    let picked = selectRow({ ids: new Set(), anchorId: null, cursorId: null }, [], "f2", "toggle");
+    picked = pickRailRange(picked, order, "f4");
+    expect([...picked.ids].sort()).toEqual(["f2", "f3", "f4"]);
+    // Nothing to run from: just that folder.
+    expect([...pickRailRange({ ids: new Set(), anchorId: null, cursorId: null }, order, "f3").ids]).toEqual(["f3"]);
+    // A run keeps what was already picked elsewhere.
+    const elsewhere = pickRailRange({ ids: new Set(["work1"]), anchorId: "f1", cursorId: "f1" }, order, "f2");
+    expect([...elsewhere.ids].sort()).toEqual(["f1", "f2", "work1"]);
+  });
+
+  it("adds each clicked row while picking, instead of replacing the pick", () => {
+    const plain = { shiftKey: false, metaKey: false, ctrlKey: false };
+    expect(pickIntent(plain, true)).toBe("toggle");
+    expect(pickIntent(plain, false)).toBe("replace");
+    expect(pickIntent({ ...plain, shiftKey: true }, true)).toBe("range");
+    const rows = [workRow("n1", "a"), workRow("n2", "b"), workRow("n3", "c")];
+    let picked = selectRow({ ids: new Set(), anchorId: null, cursorId: null }, rows, "n1", pickIntent(plain, true));
+    picked = selectRow(picked, rows, "n3", pickIntent(plain, true));
+    expect(selectedWorkSourceIds(picked, rows)).toEqual(["a", "c"]);
+    picked = selectRow(picked, rows, "n1", pickIntent(plain, true));
+    expect(selectedWorkSourceIds(picked, rows)).toEqual(["c"]);
   });
 
   it("publishes every selected artifact id, not only the last click", () => {

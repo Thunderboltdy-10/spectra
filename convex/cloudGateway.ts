@@ -124,6 +124,7 @@ export const exchange = action({
             fileId: String(item.fileId ?? ""),
             ...(typeof item.version === "string" ? { version: item.version } : {}),
             ...(item.removed === true ? { removed: true } : {}),
+            ...(item.trashed === true ? { trashed: true } : {}),
           };
         }),
       });

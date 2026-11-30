@@ -132,7 +132,8 @@ describe("cloud links keep a work and its Notion page or Google file together", 
     const { workId, bindingId } = await seed(t);
     const page = { pageId: "abcdef0123456789abcdef0123456789", workspaceId: "workspace-1", authors: [] };
     await t.mutation(internal.cloudSync.notionEvent, { ...page, type: "page.deleted" });
-    expect(await row(t, bindingId)).toMatchObject({ state: "parked", lastError: "REMOTE_GONE" });
+    // In Notion's trash: the link rests and the artifact goes to Spectra's Trash with its content.
+    expect(await row(t, bindingId)).toMatchObject({ state: "parked", lastError: "REMOTE_TRASHED" });
     await edit(t, workId);
     expect(await row(t, bindingId)).toMatchObject({ state: "parked", push: true });
     await t.mutation(internal.cloudSync.notionEvent, { ...page, type: "page.undeleted" });

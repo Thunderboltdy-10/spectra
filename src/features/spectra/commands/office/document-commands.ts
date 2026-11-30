@@ -2038,7 +2038,7 @@ export function documentStubHandlers(): DocumentCommandHandlers {
     format: {
       style: { options: DOCUMENT_STYLE_OPTIONS, value: "paragraph", set: noop },
       fontFamily: { value: undefined, set: noop },
-      fontSize: { value: 11, set: noop },
+      fontSize: { value: 12, set: noop },
       bold: { active: false, toggle: noop },
       italic: { active: false, toggle: noop },
       underline: { active: false, toggle: noop },

@@ -129,8 +129,13 @@ const opensAPlace = (entry: KBarEntry) => entry.command.id.startsWith("app.page.
 
 const NEW_LABELS: Record<string, string> = { sheets: "spreadsheet", flashcard_deck: "flashcard deck", planner_task: "task" };
 
-/** What the box can make: one "New …" per kind of artifact, and a folder. */
-const NEW_ACTIONS: readonly FindAction[] = [
+/**
+ * What the box can make: one "New …" per kind of artifact, and a folder.
+ * Built on first use, not at import: the type presentations load in a cycle
+ * with the shell, and calling into them while it loads finds them undefined.
+ */
+let newActions: readonly FindAction[] | null = null;
+const NEW_ACTIONS = () => (newActions ??= [
   ...blueprintChoices.map((choice): FindAction => ({
     id: `new:${choice.key}`,
     label: `New ${NEW_LABELS[choice.key] ?? choice.label.toLowerCase()}`,
@@ -140,7 +145,7 @@ const NEW_ACTIONS: readonly FindAction[] = [
     within: "Library",
   })),
   { id: "new:folder", label: "New folder", glyph: "folder", words: ["create folder", "make a folder"], within: "Library" },
-];
+]);
 
 /** Where the box has been narrowed to, by Tab. */
 type Scope =
@@ -302,7 +307,7 @@ export function UniversalKBar() {
   );
   const openWork = context.activeArtifactId ? libraryIndex.workNode(context.activeArtifactId) : undefined;
   const actions = useMemo<FindAction[]>(() => {
-    const list: FindAction[] = [...NEW_ACTIONS];
+    const list: FindAction[] = [...NEW_ACTIONS()];
     if (outside.hasComputer) list.push({ id: "sync-now", label: "Sync now", glyph: "syncing", words: ["refresh", "sync computers", "update files"], within: "Your computers" });
     if (openWork) list.push({ id: "move", label: "Move to…", glyph: "folderTree", words: ["move", "file in", "put in"], within: openWork.name, asksWhere: true });
     return list;

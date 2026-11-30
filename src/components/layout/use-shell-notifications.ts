@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMutation } from "convex/react";
+import { api } from "../../../convex/_generated/api";
+import type { Id } from "../../../convex/_generated/dataModel";
 import {
   getSpectraNotificationCenter,
   markSpectraArtifactCommentNotificationsRead,
@@ -10,13 +13,14 @@ import {
   type SpectraPlannerReminderNotification,
   type SpectraSchoolMessage,
   type SpectraShareInvitation,
+  type SpectraSourceDeleteNotice,
   type SpectraTimetableReminderNotification,
 } from "@/features/spectra/data/api";
 import { spectraBus } from "@/features/spectra/events";
 import { mutateAdministration } from "@/features/spectra/administration/api";
 import { buildShellNotifications, type ShellNotification } from "./shell-notifications";
 
-const TONE: Record<ShellNotification["kind"], "needs" | "info"> = { share: "info", comment: "info", planner: "needs", timetable: "needs", message: "info" };
+const TONE: Record<ShellNotification["kind"], "needs" | "info"> = { share: "info", comment: "info", planner: "needs", timetable: "needs", message: "info", "source-delete": "info" };
 
 /**
  * The account's notifications: shares, comments, planner and timetable
@@ -30,6 +34,9 @@ export function useShellNotifications() {
   const [timetable, setTimetable] = useState<SpectraTimetableReminderNotification[]>([]);
   const [invitations, setInvitations] = useState<SpectraShareInvitation[]>([]);
   const [messages, setMessages] = useState<SpectraSchoolMessage[]>([]);
+  const [sourceDeletes, setSourceDeletes] = useState<SpectraSourceDeleteNotice[]>([]);
+  const markSourceDeletesRead = useMutation(api.sourceDeletes.markRead);
+  const restoreSourceDelete = useMutation(api.sourceDeletes.restore);
   // What the user already knew of; anything new after the first load reaches them through the island.
   const known = useRef<Set<string> | null>(null);
 
@@ -42,6 +49,7 @@ export function useShellNotifications() {
       setTimetable(center.timetable);
       setInvitations(center.invitations);
       setMessages(center.messages ?? []);
+      setSourceDeletes(center.sourceDeletes ?? []);
       const fresh = buildShellNotifications(center);
       const before = known.current;
       if (before) {
@@ -79,8 +87,8 @@ export function useShellNotifications() {
   }, [refresh]);
 
   const items = useMemo(
-    () => buildShellNotifications({ comments, planner, timetable, invitations, messages }),
-    [comments, invitations, messages, planner, timetable],
+    () => buildShellNotifications({ comments, planner, timetable, invitations, messages, sourceDeletes }),
+    [comments, invitations, messages, planner, sourceDeletes, timetable],
   );
   // Pending share invitations are outstanding actions, not clearable unread
   // notifications: they stay listed with their Review link but never count.
@@ -90,26 +98,40 @@ export function useShellNotifications() {
     const unread = <T extends { _id: string; readAt?: number }>(rows: T[]) => rows.filter((item) => !item.readAt).map((item) => item._id);
     const [commentIds, plannerIds, timetableIds] = [unread(comments), unread(planner), unread(timetable)];
     const messageIds = messages.filter((item) => !item.readAt).map((item) => item.deliveryId);
+    const sourceDeleteIds = unread(sourceDeletes) as Id<"sourceDeletes">[];
     await Promise.all([
+      sourceDeleteIds.length ? markSourceDeletesRead({ ids: sourceDeleteIds }) : Promise.resolve(),
       messageIds.length ? mutateAdministration("markAnnouncementsRead", { deliveryIds: messageIds }) : Promise.resolve(),
       commentIds.length ? markSpectraArtifactCommentNotificationsRead(commentIds) : Promise.resolve(),
       plannerIds.length ? markSpectraPlannerReminderNotificationsRead(plannerIds) : Promise.resolve(),
       timetableIds.length ? markSpectraTimetableReminderNotificationsRead(timetableIds) : Promise.resolve(),
     ]);
     await refresh();
-  }, [comments, messages, planner, refresh, timetable]);
+  }, [comments, markSourceDeletesRead, messages, planner, refresh, sourceDeletes, timetable]);
 
   const markRead = useCallback(
     async (item: ShellNotification) => {
       if (item.readAt || item.kind === "share") return;
       if (item.kind === "message") await mutateAdministration("markAnnouncementRead", { deliveryId: item.id });
+      else if (item.kind === "source-delete") await markSourceDeletesRead({ ids: [item.id as Id<"sourceDeletes">] });
       else if (item.kind === "comment") await markSpectraArtifactCommentNotificationsRead([item.id]);
       else if (item.kind === "planner") await markSpectraPlannerReminderNotificationsRead([item.id]);
       else await markSpectraTimetableReminderNotificationsRead([item.id]);
       await refresh();
     },
-    [refresh],
+    [markSourceDeletesRead, refresh],
   );
 
-  return { items, unreadCount, loading, refresh, markAllRead, markRead };
+  /** Put back what a source deleted: in the Library, and on the computer it came from. */
+  const restore = useCallback(
+    async (item: ShellNotification) => {
+      if (item.kind !== "source-delete") return;
+      await restoreSourceDelete({ id: item.id as Id<"sourceDeletes"> });
+      // The row shows "Restored" for a moment before it leaves the list.
+      window.setTimeout(() => void refresh(), 1_400);
+    },
+    [refresh, restoreSourceDelete],
+  );
+
+  return { items, unreadCount, loading, refresh, markAllRead, markRead, restore };
 }

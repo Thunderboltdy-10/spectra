@@ -305,6 +305,7 @@ import { ContextSourceBoundary } from "./context-source-boundary";
 import { ThreadConversation } from "./conversation-surface";
 import { SandboxedArtifactRuntime } from "./sandboxed-artifact-runtime";
 import { canPublishAgentArtifact } from "./agent-publish-gates";
+import { useKeptScroll } from "./use-kept-scroll";
 import { requestSpectra } from "../data/request";
 import { threadHref } from "../chat/home-routes";
 import { firstTipMoment } from "../onboarding/first-tips";
@@ -4464,6 +4465,8 @@ function ArtifactStudioEditor({
     anchor?: NonNullable<CollaborationPresence["cursor"]>["anchor"];
   } | null>(null);
   const studioSurfaceRef = useRef<HTMLDivElement>(null);
+  // Back at the reader's place when this work is shown again (a tab, the panel).
+  useKeptScroll(studioSurfaceRef, instanceKey ? `${artifact._id}:${instanceKey}` : artifact._id);
   /* The last words of every right-click: what any place in any work can do. */
   const studioMenu = useStudioContextMenu(({ target, x, y, selection }) => {
     const link = target.closest("a[href]");
@@ -5578,6 +5581,14 @@ function ArtifactStudioEditor({
     Boolean(replicaTruth?.replicas.some((replica) => replica.kind === "local" && replica.state === "ahead" && !replica.errorCode &&
       (statusNow || Date.now()) - replica.updatedAt < 120_000));
   const statusIncoming = fileComingIn ? ("file" as const) : catchingUp ? ("spectra" as const) : undefined;
+  // The moment a save lands here: "Last saved" says now, not when the row last changed.
+  const [savedHereAt, setSavedHereAt] = useState<number | undefined>(undefined);
+  const savingHere = dirty || presentation.state === "saving" || presentation.state === "pending";
+  const wasSavingHere = useRef(savingHere);
+  useEffect(() => {
+    if (wasSavingHere.current && !savingHere) setSavedHereAt(Date.now());
+    wasSavingHere.current = savingHere;
+  }, [savingHere]);
   const artifactStatus = useMemo(
     () =>
       artifactStatusOf({
@@ -5608,7 +5619,7 @@ function ArtifactStudioEditor({
         nativeConflict: Boolean(nativeConflict),
         conflictParagraphs: allConflictsInPlace ? nativeConflict?.regionIds.length : undefined,
         draftReview: live.recovery.state === "review_required",
-        savedAt: dirty ? undefined : artifact.updatedAt,
+        savedAt: Math.max(artifact.updatedAt, savedHereAt ?? 0),
         now: statusNow || Date.now(),
         can: {
           retry: !readOnly,
@@ -5643,6 +5654,7 @@ function ArtifactStudioEditor({
       presentation,
       readOnly,
       replicaTruth?.replicas,
+      savedHereAt,
       statusFolderLabel,
       statusLocalFile,
       statusNow,

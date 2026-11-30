@@ -381,7 +381,8 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     description: "Change where items are stored and how they sync with the user's computer: preset, contentDirection, discovery, structure, cloudContent, timing, protectedOriginal, includeGlobs, excludeGlobs.",
     keywords: ["storage", "sync", "offline", "device", "mirror"],
     ui: ["app.sync.policy.change"],
-    server: ["syncPolicy:*"],
+    // Sync settings write the same stored choice, worded for one folder.
+    server: ["syncPolicy:*", "syncSettings:change", "syncSettings:bringKindsIn", "syncSettings:turnOnNewSync"],
     reach: tool("change_sync_policy", { appCommand: "change_sync_policy", example: { targetIds: ["n1"], patch: { timing: "manual" } } }),
   },
 
@@ -1075,7 +1076,15 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
  */
 const DEVICE_WORK_PLUMBING = "Moving and backing up work on this computer is the owner's own choice on the Devices page; the AI writes to device work through its normal artifact tools.";
 
+const SYNC_ANSWER_IS_THE_OWNERS =
+  "Whether a delete or move reaches someone's computer is asked of them once and answered only by them, never on their behalf.";
+
 export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
+  "syncSettings:answerQuestion": SYNC_ANSWER_IS_THE_OWNERS,
+  "syncDecisions:answer_": SYNC_ANSWER_IS_THE_OWNERS,
+  "sourceDeletes:*":
+    "A delete held from a synced source is settled by its owner in the Library's notice; the AI restores from Trash through the library commands.",
+  "sourceMounts:*": "Bookkeeping for a cloud folder the Add sheet's Sync brought in; what it does is that Sync command's.",
   "cloudConnections:opened": "Opening a linked work checks its Notion page or Google file once; it changes nothing by itself.",
   "cloudGateway:*": "The app server's signed door for connector syncs; nothing a person or the AI calls.",
   "activity:beat": "An open page saying it is in use, for the platform's counts of who uses Spectra.",

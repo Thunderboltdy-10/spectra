@@ -37,10 +37,11 @@ const fileIdOf = (value: unknown) => {
   return value;
 };
 
-async function link(input: { workId: string; connectionId: string; kind: GoogleKind; file: DriveFile }) {
+async function link(input: { workId: string; connectionId: string; kind: GoogleKind; file: DriveFile; sourceMountId?: string }) {
   return convexMutation<Record<string, unknown>, string>("cloudConnections:link", {
     workId: input.workId, connectionId: input.connectionId, kind: input.kind, externalId: input.file.id,
     externalTitle: input.file.name, ...(input.file.webViewLink ? { externalUrl: input.file.webViewLink } : {}),
+    ...(input.sourceMountId ? { sourceMountId: input.sourceMountId } : {}),
   });
 }
 
@@ -54,7 +55,7 @@ export async function POST(request: NextRequest) {
      * Spectra's own work from it and links nothing, so it can be copied again
      * even while another work syncs with it.
      */
-    const bringIn = async (file: DriveFile, parentNodeId: string | undefined, copy: boolean) => {
+    const bringIn = async (file: DriveFile, parentNodeId: string | undefined, copy: boolean, sourceMountId?: string) => {
       if (!copy) {
         const { reuse } = await priorLink({ connectionId: connection._id, externalId: file.id });
         if (reuse) return { workId: reuse.workId, bindingId: reuse.bindingId, reused: true };
@@ -74,7 +75,7 @@ export async function POST(request: NextRequest) {
       if (copy) return { workId: created.artifactId };
       let bindingId: string;
       try {
-        bindingId = await link({ workId: created.artifactId, connectionId: connection._id, kind, file });
+        bindingId = await link({ workId: created.artifactId, connectionId: connection._id, kind, file, ...(sourceMountId ? { sourceMountId } : {}) });
       } catch (error) {
         await discardWork(created.artifactId);
         // Another request linked this file first: its work is the one.
@@ -101,22 +102,28 @@ export async function POST(request: NextRequest) {
     /*
      * A Drive folder (docs/workspace/10-sequence.md, the folder-pick
      * experiment's "no" branch): its Docs, Sheets and Slides come in once,
-     * each synced on its own, inside a plain Library folder of the same name.
-     * New files added to it in Drive later don't follow.
+     * each synced on its own, inside a Library folder of the same name that
+     * counts as a synced folder (`sourceMounts`, not following new files: the
+     * drive.file permission can't see files added in Drive later). A Copy
+     * makes a plain folder.
      */
     if (body.mode === "folder") {
       const folder = await liveFile(client, fileIdOf(body.fileId));
       if (folder.mimeType !== GOOGLE_MIME.folder) throw new Error("REMOTE_INVALID: Pick a Drive folder.");
       const inside = (await client.children(folder.id)).filter((child) => kindOfMime(child.mimeType));
       if (!inside.length) return NextResponse.json({ ok: true, added: 0, folderNodeId: null });
-      const made = await convexMutation<Record<string, unknown>, { nodeId: string }>("orgTree:createFolder", {
-        name: (folder.name || "Drive folder").slice(0, 200),
-        parentId: parentNodeId ?? null,
-      });
+      const copy = body.copy === true;
+      const name = (folder.name || "Drive folder").slice(0, 200);
+      const made = copy
+        ? { ...(await convexMutation<Record<string, unknown>, { nodeId: string }>("orgTree:createFolder", { name, parentId: parentNodeId ?? null })), sourceMountId: undefined }
+        : await convexMutation<Record<string, unknown>, { rootNodeId: string; sourceMountId: string }>("sourceMounts:begin", {
+          connectionId: connection._id, provider: "google", rootExternalId: folder.id, title: name, followsNew: false,
+          ...(parentNodeId ? { parentNodeId } : {}),
+        }).then((begun) => ({ nodeId: begun.rootNodeId, sourceMountId: begun.sourceMountId }));
       let added = 0;
       for (const child of inside.slice(0, 50)) {
         try {
-          await bringIn(child, made.nodeId, body.copy === true);
+          await bringIn(child, made.nodeId, copy, made.sourceMountId);
           added += 1;
         } catch {
           // One file that can't come in never stops the rest.

@@ -138,7 +138,7 @@ export async function scanGoogleChanges(connectionId: string) {
     await connectorGateway("changes", { connectionId, pageToken: await client.startPageToken(), changes: [] });
     return { state: "started" };
   }
-  const found: Array<{ fileId: string; version?: string; removed?: boolean }> = [];
+  const found: Array<{ fileId: string; version?: string; removed?: boolean; trashed?: boolean }> = [];
   let caughtUp = false;
   for (let page = 0; page < 20 && token; page += 1) {
     const result = await client.changes(token);
@@ -147,7 +147,9 @@ export async function scanGoogleChanges(connectionId: string) {
       found.push({
         fileId: change.fileId,
         ...(change.file?.version ? { version: change.file.version } : {}),
-        ...(change.removed || change.file?.trashed ? { removed: true } : {}),
+        // Gone for good (or no longer shared) is not the same as in Drive's trash:
+        // a trashed file goes to Spectra's Trash too, and comes back if it is restored.
+        ...(change.removed ? { removed: true } : change.file?.trashed ? { trashed: true } : {}),
       });
     }
     if (result.newStartPageToken) {

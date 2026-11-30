@@ -39,6 +39,8 @@ import {
   localMaterializationTarget,
 } from "../shared/replica-truth";
 import { syncRetryAt } from "../shared/sync-retry-policy";
+import { lockedRetryAt } from "../shared/sync-protocol";
+import { noteSourceDelete, sourceDeleteUndone } from "./sourceDeletes";
 import {
   retireSupersededExternalOperations,
   verifyReconciledExternalOperations,
@@ -690,6 +692,13 @@ async function markReplicaMissing(
   replica: Doc<"workReplicas">,
 ) {
     if (!(await hasArtifactModify(ctx, actor, replica.workId))) return "skipped" as const;
+    const mount = await ctx.db.get(mountId);
+    if (mount?.syncDeletes) {
+      // Deleted on the computer: to Spectra's Trash with its content, through the guard (02).
+      await ctx.db.patch(replica._id, { state: "unavailable", unavailableReason: "missing-on-disk", updatedAt: Date.now() });
+      await noteSourceDelete(ctx, { kind: "mount", mount }, { workId: replica.workId, replicaId: replica._id });
+      return "unavailable" as const;
+    }
     const policy = await computeEffectivePolicy(ctx, actor.accountId, { account: String(actor.accountId), mount: String(mountId), item: String(replica.workId) });
     const cloud = await ctx.db.query("workReplicas")
       .withIndex("by_work_kind", (q) => q.eq("workId", replica.workId).eq("kind", "cloud"))
@@ -747,7 +756,7 @@ async function bringBack(ctx: MutationCtx, node: Doc<"orgNodes">) {
 /** Writes Spectra's copy back to where a local file was. False when there is nothing to write. */
 async function queueRestoreToDisk(
   ctx: MutationCtx,
-  actor: BridgeActor,
+  actor: Pick<BridgeActor, "accountId">,
   replica: Doc<"workReplicas">,
   cloud: Doc<"workReplicas"> | null,
 ) {
@@ -819,7 +828,20 @@ async function queueRestoreToDisk(
     }
 }
 
-const MISSING_REASONS = new Set(["missing-on-disk", "missing-awaiting-decision"]);
+const MISSING_REASONS = new Set(["missing-on-disk", "missing-awaiting-decision", "deleted-at-source"]);
+
+/** Restored from the bell: the file is written back where it was on the computer. */
+export const putBackDeleted = internalMutation({
+  args: { replicaId: v.id("workReplicas") },
+  handler: async (ctx, { replicaId }) => {
+    const replica = await ctx.db.get(replicaId);
+    if (!replica || replica.state !== "unavailable" || !MISSING_REASONS.has(replica.unavailableReason ?? "")) return { putBack: false };
+    const cloud = await ctx.db.query("workReplicas")
+      .withIndex("by_work_kind", (q) => q.eq("workId", replica.workId).eq("kind", "cloud"))
+      .unique();
+    return { putBack: await queueRestoreToDisk(ctx, { accountId: replica.accountId }, replica, cloud) };
+  },
+});
 
 /** The person's one action for a file deleted outside Spectra: write it back. */
 export const putBackFile = mutation({
@@ -1213,6 +1235,8 @@ async function discoverResourceForMount(
         lastVerifiedAt: input.contentHash ? verifiedAt : existingReplica.lastVerifiedAt,
         updatedAt: verifiedAt,
       });
+      // Back on the computer after a delete there: the same artifact comes back.
+      if (existingReplica.state === "unavailable") await sourceDeleteUndone(ctx, existingReplica.workId);
       // Spectra's version is newer and nothing is on its way to the file: send it.
       if (!unchanged && nextState === "behind") await enqueueNativeOutbox(ctx, existingReplica.workId, "materialize");
       if (
@@ -2443,13 +2467,17 @@ export const completeWrite = mutation({
         request.officeUnlockedAt !== undefined &&
         request.claimedAt !== undefined &&
         request.officeUnlockedAt > request.claimedAt;
-      const retryAt = syncRetryAt(
-        now,
-        officeUnlockedDuringClaim ? 1 : (request.attemptCount ?? 1),
-        String(request.idempotencyKey),
-      );
+      // Office still holds the file: tries back off and stay bounded, and the
+      // computer's unlock report wakes the write at once (shared/sync-protocol.ts).
+      const lockedTries = officeUnlockedDuringClaim ? 0 : (request.lockedTries ?? 0) + (errorCode === "office-locked" ? 1 : 0);
+      const retryAt = officeUnlockedDuringClaim
+        ? syncRetryAt(now, 1, String(request.idempotencyKey))
+        : errorCode === "office-locked"
+          ? lockedRetryAt(now, lockedTries - 1)
+          : syncRetryAt(now, request.attemptCount ?? 1, String(request.idempotencyKey));
       await ctx.db.patch(request._id, {
         state: "pending",
+        lockedTries: lockedTries || undefined,
         officeUnlockedAt: undefined,
         nativeReceipt: validatedReceipt
           ? { ...validatedReceipt, state: "pending" }
@@ -3048,6 +3076,7 @@ export const reportChanges = mutation({
             await ctx.db.patch(request._id, {
               errorCode: undefined,
               errorMessage: undefined,
+              lockedTries: undefined,
               retryAt,
               updatedAt: now,
             });

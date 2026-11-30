@@ -11,7 +11,7 @@ export type ThreadTitleRequest = {
   runtime?: ModelRequest["runtime"];
   /** The user's workspaces, offered for an unfiled thread. */
   places?: Array<{ id: string; title: string }>;
-  /** The title of the work in focus when the conversation started. */
+  /** The title of the work open on screen when the conversation started: a hint, not the subject. */
   focus?: string;
   /** The titles of the user's other conversations, as the rail shows them. */
   others?: string[];
@@ -24,13 +24,13 @@ export type ThreadTitleWriter = (request: ThreadTitleRequest, signal: AbortSigna
 const SYSTEM = `You name a conversation in Spectra, a study and teaching workspace.
 
 Reply with JSON only: {"thread_title": "...", "thread_place": "..."}.
-- thread_title: a 2-6 word name for the conversation, sentence case, no full stop, no quotes, in the user's language. Lead with the subject, not the kind of request. When an artifact is in focus, start from its name. Differ from the listed titles of their other conversations. For a greeting or small talk with no subject yet, omit it, and a later message names the conversation.
+- thread_title: a 2-6 word name for the conversation, sentence case, no full stop, no quotes, in the user's language. Lead with the subject, not the kind of request. The subject is what the message is about. Work open on screen is the subject only when the message is about it ("this", "here", changing or asking about it): then start from its name. A message on a topic of its own is named for that topic, whatever is open. Differ from the listed titles of their other conversations. For a greeting or small talk with no subject yet, omit it, and a later message names the conversation.
 - thread_place: only when the user's workspaces are listed. The id of the one workspace (a class or project) the conversation is clearly about. When it is general or could be several, omit it.`;
 
 function describe(request: ThreadTitleRequest) {
   return [
     `The user's first message: ${request.prompt.slice(0, 1_200)}`,
-    request.focus ? `In focus: ${request.focus.slice(0, 200)}` : "",
+    request.focus ? `Open on screen (may be unrelated): ${request.focus.slice(0, 200)}` : "",
     request.others?.length
       ? `Their other conversations:\n${request.others.slice(0, 12).map((title) => `- ${title.slice(0, 80)}`).join("\n")}`
       : "",

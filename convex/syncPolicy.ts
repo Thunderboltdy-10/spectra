@@ -9,6 +9,7 @@ import {
   addNewBridgeExclusionDefaults,
   isUnchosenWriteback,
   NEVER_WRITES_KEY,
+  ownGlobCount,
   resolveEffectivePolicy,
   type EffectiveSyncPolicy,
   type ScopedSyncPolicy,
@@ -223,7 +224,7 @@ async function policyAt(ctx: MutationCtx, accountId: Id<"accounts">, kind: Scope
 }
 
 /** Set a scope's own policy, recording the change once per idempotency key. */
-async function writeOverride(
+export async function writeOverride(
   ctx: MutationCtx,
   accountId: Id<"accounts">,
   args: { scopeKind: ScopeKind; scopeId: string; values: PolicyValues; idempotencyKey: string; actorKind?: "user" | "ai" },
@@ -245,7 +246,7 @@ async function writeOverride(
     includeGlobs: [...new Set(args.values.includeGlobs.map((glob) => glob.trim()).filter(Boolean))],
     excludeGlobs: [...new Set(args.values.excludeGlobs.map((glob) => glob.trim()).filter(Boolean))],
   };
-  if (next.includeGlobs.length > 100 || next.excludeGlobs.length > 100)
+  if (next.includeGlobs.length > 100 || ownGlobCount(next.excludeGlobs) > 100)
     throw new Error("SYNC_POLICY_FILTER_LIMIT");
   const policyId = existing
     ? (await ctx.db.patch(existing._id, { ...next, updatedAt: now }), existing._id)
@@ -428,7 +429,7 @@ export const patchItems = mutation({
         includeGlobs: [...new Set((args.patch.includeGlobs ?? effective.includeGlobs).map((glob) => glob.trim()).filter(Boolean))],
         excludeGlobs: [...new Set((args.patch.excludeGlobs ?? effective.excludeGlobs).map((glob) => glob.trim()).filter(Boolean))],
       };
-      if (next.includeGlobs.length > 100 || next.excludeGlobs.length > 100)
+      if (next.includeGlobs.length > 100 || ownGlobCount(next.excludeGlobs) > 100)
         throw new Error("SYNC_POLICY_FILTER_LIMIT");
       const now = Date.now();
       const policyId = existing

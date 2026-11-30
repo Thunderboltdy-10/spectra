@@ -234,6 +234,9 @@ function documentMarkdown(json: JSONContent) {
 }
 
 /** Points, from whatever unit the font-size mark stored. */
+/** A document's body text, in points: `--prose-size` on the studio (spectra-document-desk.css). */
+const DOCUMENT_BODY_POINTS = 12;
+
 function pointsFromCssSize(value: unknown) {
   if (typeof value !== "string") return null;
   const match = /^(-?[\d.]+)\s*(px|pt|rem|em)?$/.exec(value.trim());
@@ -2843,15 +2846,13 @@ export function DocumentStudio({
               : editor!.chain().focus().unsetFontFamily().run(),
           ),
       },
+      // Sizes are points, as in Word and Notion: what the picker says is what an
+      // import of the same text says, and 12 is the body text's own size.
       fontSize: {
-        value:
-          typeof textStyleAttrs.fontSize === "string" &&
-          Number.parseFloat(textStyleAttrs.fontSize)
-            ? Number.parseFloat(textStyleAttrs.fontSize)
-            : 11,
+        value: pointsFromCssSize(textStyleAttrs.fontSize) ?? wordCatalogue?.paragraph[wordCatalogue.defaultStyleId]?.fontSizePoints ?? DOCUMENT_BODY_POINTS,
         set: (size) =>
           withEdit(() =>
-            editor!.chain().focus().setFontSize(`${size}px`).run(),
+            editor!.chain().focus().setFontSize(`${size}pt`).run(),
           ),
       },
       bold: {

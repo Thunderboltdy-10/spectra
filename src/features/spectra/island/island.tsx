@@ -1064,11 +1064,12 @@ export function Island() {
       }
     };
     // A press anywhere off the island puts the open card away, whether it was
-    // chosen or only shown on hover.
+    // chosen or only shown on hover. Work open beside it is part of reading the
+    // thread: pressing into an artifact keeps the card up.
     const onDown = (event: PointerEvent) => {
       if (!view) return;
       const target = event.target as Element | null;
-      if (target?.closest?.("[data-island], [role='menu']")) return;
+      if (target?.closest?.("[data-island], [role='menu'], [data-studio-panel], .spectra-artifact-studio")) return;
       closeView();
     };
     window.addEventListener("keydown", onKey);

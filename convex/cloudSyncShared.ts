@@ -1,6 +1,7 @@
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
+import { countLink } from "./sourceMountsShared";
 import { policyAllowsTrigger, type SyncTiming, type SyncTrigger } from "../shared/sync-policy";
 
 /*
@@ -32,7 +33,7 @@ export const BINDINGS_PER_WORK = 8;
 /** Nothing is owed any more. */
 export const DROPPED_ERRORS = ["WORK_NOT_FOUND", "BINDING_NOT_FOUND"];
 /** Trying again soon won't help; something has to change first. */
-export const PARKED_ERRORS = ["CONNECTION_REVOKED", "CONNECTOR_UNCONFIGURED", "REMOTE_GONE", "REMOTE_FORBIDDEN", "WORK_TOO_LARGE", "WORK_TYPE_UNSUPPORTED", "BINDING_UNSEEDED", "REMOTE_REFUSED", "DEVICE_WORK_MISSING"];
+export const PARKED_ERRORS = ["REMOTE_TRASHED", "CONNECTION_REVOKED", "CONNECTOR_UNCONFIGURED", "REMOTE_GONE", "REMOTE_FORBIDDEN", "WORK_TOO_LARGE", "WORK_TYPE_UNSUPPORTED", "BINDING_UNSEEDED", "REMOTE_REFUSED", "DEVICE_WORK_MISSING"];
 /** The computer that keeps the work is off: the link waits for it without using up its tries. */
 export const OFFLINE_ERRORS = ["DEVICE_WORK_OFFLINE", "DEVICE_STORE_UNAVAILABLE"];
 /** How often a link owed to a computer that is off looks again: one small hub probe. */
@@ -40,7 +41,7 @@ export const OFFLINE_RETRY_MS = 15 * 60_000;
 /** After this long off, the link rests until an edit on that computer or a Sync now. */
 export const OFFLINE_PARK_AFTER_MS = 3 * DAY_MS;
 /** Parks that a Spectra edit can't undo: only the remote or the student can. */
-export const STICKY_PARKS = ["CONNECTION_REVOKED", "REMOTE_GONE", "REMOTE_FORBIDDEN"];
+export const STICKY_PARKS = ["CONNECTION_REVOKED", "REMOTE_GONE", "REMOTE_FORBIDDEN", "REMOTE_TRASHED"];
 
 export type Side = "pull" | "push";
 
@@ -109,6 +110,12 @@ export async function flagBinding(
   options: { unstick?: boolean; trigger: SyncTrigger },
 ) {
   if (!policyAllowsTrigger(await storedTiming(ctx, binding), options.trigger)) return;
+  // Deleted at the source: only its coming back there (or the person) wakes the
+  // link. What is owed is remembered, so an edit made meanwhile goes out then.
+  if (binding.state === "parked" && binding.lastError?.startsWith("REMOTE_TRASHED") && !options.unstick) {
+    if (!binding[side]) await ctx.db.patch(binding._id, { [side]: true, updatedAt: Date.now() });
+    return;
+  }
   const now = Date.now();
   if (binding.state === "waiting" && binding[side] && now - binding.changedAt < COALESCE_MS) return;
   // A page that is gone or a connection that ended stays parked until the remote side or the student moves.
@@ -144,6 +151,7 @@ export async function noteCloudChange(ctx: SyncCtx, workId: Id<"spectraArtifacts
 export async function removeBinding(ctx: Pick<MutationCtx, "db" | "storage">, row: Doc<"cloudBindings">) {
   if (row.baseStorageId) await ctx.storage.delete(row.baseStorageId).catch(() => undefined);
   await ctx.db.delete(row._id);
+  if (row.sourceMountId) await countLink(ctx, row.sourceMountId, -1);
   const others = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", row.workId)).first();
   if (!others) {
     const work = await ctx.db.get(row.workId);

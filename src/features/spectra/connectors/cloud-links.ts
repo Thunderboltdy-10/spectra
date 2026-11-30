@@ -125,7 +125,52 @@ export function importCloud(input: { provider: CloudProvider; connectionId: stri
   );
 }
 
-/** A Drive folder's Docs, Sheets and Slides, once, into a plain Library folder of its name. */
+type TreeStep = {
+  added: number;
+  skipped: number;
+  folders: number;
+  folderNodeId: string | null;
+  sourceMountId: string | null;
+  rootNodeId?: string;
+  next: unknown[] | null;
+};
+
+/**
+ * A Notion page with its subpages, as a synced folder (a page without any is
+ * just a page). Big trees take several requests; `onStep` hears each one, so
+ * the sheet can count up while it works.
+ */
+export async function importNotionTree(
+  /** `scan`: a tree already synced, walked again for what's new. */
+  input: { connectionId: string; pageId: string; parentNodeId?: string | null; copy?: boolean; scan?: boolean },
+  onStep?: (added: number) => void,
+) {
+  let added = 0;
+  let skipped = 0;
+  let step = null as TreeStep | null;
+  for (let round = 0; round < 40; round += 1) {
+    step = await post<TreeStep>(
+      "/api/spectra/connectors/notion/link",
+      {
+        mode: "tree",
+        connectionId: input.connectionId,
+        pageId: input.pageId,
+        ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
+        ...(input.copy ? { copy: true } : {}),
+        ...(input.scan ? { scan: true } : {}),
+        ...(step?.next ? { queue: step.next, sourceMountId: step.sourceMountId ?? undefined, rootNodeId: step.rootNodeId } : {}),
+      },
+      "That page couldn't be brought in. Try again.",
+    );
+    added += step.added;
+    skipped += step.skipped;
+    onStep?.(added);
+    if (!step.next) break;
+  }
+  return { added, skipped, folderNodeId: step?.folderNodeId ?? null, more: Boolean(step?.next) };
+}
+
+/** A Drive folder's Docs, Sheets and Slides, once, into a Library folder of its name. */
 export function importDriveFolder(input: { connectionId: string; folderId: string; parentNodeId?: string | null; copy?: boolean }) {
   return post<{ added: number; folderNodeId: string | null; skipped?: number }>(
     "/api/spectra/connectors/google/link",

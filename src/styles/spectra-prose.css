@@ -57,7 +57,7 @@
   /* -- Headings ------------------------------------------------------------ */
 
   .spectra-prose :where(h1, h2, h3, h4, h5, h6) {
-    margin: 1.6em 0 0.55em;
+    margin: 1.9em 0 0.8em;
     color: var(--text-primary);
     font-family: var(--prose-heading-font);
     font-weight: 600;
@@ -67,8 +67,11 @@
 
   /* A thread is read top to bottom as replies: a little more air between
      paragraphs and before each section than in a dense document. */
+  /* Thread text reads at 12 points, as a document does: one step above the
+     interface's body size, and it grows with "Large" interface text. */
   .spectra-conversation .spectra-prose {
     --prose-gap: 1em;
+    --prose-size: calc(var(--text-body) + 1px);
   }
 
   .spectra-prose :where(h1) {

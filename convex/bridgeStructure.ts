@@ -16,6 +16,7 @@ import { BRIDGE_CLAIM_REDRIVE_MS } from "../shared/replica-truth";
 import { artifactLifecycle, evaluateArtifactWriteAuthority } from "./authorityShared";
 import { syncRetryAt } from "../shared/sync-retry-policy";
 import { patchReplica } from "./replicaProjectionBase";
+import { recordAnswer, recordedAnswer } from "./syncDecisions";
 
 async function requireDevice(ctx: Parameters<typeof getActorForAccountId>[0], credential: string) {
   const device = await activeDevice(ctx, credential);
@@ -80,8 +81,9 @@ async function rememberedDecision(
     ["account", String(accountId)] as const,
   ];
   for (const [scopeKind, scopeId] of scopes) {
+    // Rows without an operation are the moves-and-renames answers recorded before first-time questions.
     const decision = await ctx.db.query("syncStructureDecisions")
-      .withIndex("by_account_scope_direction", (q) => q.eq("accountId", accountId).eq("scopeKind", scopeKind).eq("scopeId", scopeId).eq("direction", direction))
+      .withIndex("by_account_scope_direction", (q) => q.eq("accountId", accountId).eq("scopeKind", scopeKind).eq("scopeId", scopeId).eq("direction", direction).eq("operation", undefined))
       .unique();
     if (decision) return decision;
   }
@@ -113,11 +115,14 @@ export async function enqueueStructureRequest(
   const existing = await ctx.db.query("bridgeFsRequests").withIndex("by_account_key", (q) => q.eq("accountId", accountId).eq("idempotencyKey", idempotencyKey)).unique();
   if (existing) return existing._id;
   const now = Date.now();
-  const state = initialStructureRequestState(
-    decision,
-    "spectra-to-disk",
-    kind,
-  );
+  // A delete towards the computer needs the folder's recorded answer (02): "Delete in both places" sends it to the
+  // Recycle Bin, "Only remove it from Spectra" leaves the file, and no answer (or "Ask me each time") asks.
+  const deleteAnswer = kind === "delete" && decision === "propagate"
+    ? await recordedAnswer(ctx, accountId, [{ kind: "mount", id: String(mount._id) }], "delete")
+    : null;
+  const state = deleteAnswer === "both" ? "pending"
+    : deleteAnswer === "spectra-only" ? "ignored"
+    : initialStructureRequestState(decision, "spectra-to-disk", kind);
   return ctx.db.insert("bridgeFsRequests", {
     accountId, workId, replicaId: replica._id, deviceId: device._id, mountId: mount._id, nodeId,
     localResourceId: replica.localResourceId, direction: "spectra-to-disk", kind,
@@ -127,7 +132,11 @@ export async function enqueueStructureRequest(
     baseRevision: replica.revision,
     state,
     explanation:
-      state === "ignored"
+      deleteAnswer === "spectra-only"
+        ? "Removed from Spectra only. The file stays on the computer."
+        : deleteAnswer === "both"
+          ? "Going to the Recycle Bin on the computer too, as you chose for this folder."
+          : state === "ignored"
         ? mount.selectedFile
           ? "This file was selected on its own. Its name and location on disk stay the same."
           : "This policy keeps Spectra organization independent from the folder on disk."
@@ -214,11 +223,13 @@ export const approve = mutation({
     if (!request || request.accountId !== actor.accountId || request.state !== "approval-required") throw new Error("STRUCTURE_REQUEST_NOT_APPROVABLE");
     const now = Date.now();
     await ctx.db.patch(request._id, { state: "pending", updatedAt: now });
-    if (args.alwaysHere) {
+    if (args.alwaysHere && request.kind === "delete") {
+      await recordAnswer(ctx, actor.accountId, { kind: "mount", id: String(request.mountId) }, "delete", "both");
+    } else if (args.alwaysHere) {
       const policyScope = request.nodeId ? "folder" : "item";
       const scopeId = request.nodeId ? String(request.nodeId) : String(request.workId);
       const existing = await ctx.db.query("syncStructureDecisions")
-        .withIndex("by_account_scope_direction", (q) => q.eq("accountId", actor.accountId).eq("scopeKind", policyScope).eq("scopeId", scopeId).eq("direction", request.direction))
+        .withIndex("by_account_scope_direction", (q) => q.eq("accountId", actor.accountId).eq("scopeKind", policyScope).eq("scopeId", scopeId).eq("direction", request.direction).eq("operation", undefined))
         .unique();
       if (existing) await ctx.db.patch(existing._id, { action: "propagate", updatedAt: now });
       else await ctx.db.insert("syncStructureDecisions", { accountId: actor.accountId, scopeKind: policyScope, scopeId, direction: request.direction, action: "propagate", createdAt: now, updatedAt: now });

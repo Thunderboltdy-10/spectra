@@ -53,6 +53,7 @@ import { applySemanticTrigger, SEMANTIC_TRIGGERS } from "./semanticSources";
 import { syncSchoolRecordSummary } from "./schoolRecordSummaries";
 import { syncExternalRecordHead, unsettleForProjection } from "./externalRecordHeads";
 import { needsYouForCloudBinding, needsYouForConflict, needsYouForNativeOutbox } from "./needsYou";
+import { sourceDeleteRestored } from "./sourceDeletesShared";
 import { stampLibraryChange } from "./libraryIndexShared";
 
 const triggers = new Triggers<DataModel>();
@@ -122,6 +123,14 @@ orgNodeAggregates.forEach((aggregate, index) =>
 // device's index catches up with one query (libraryIndex.ts).
 triggers.register("orgNodes", async (ctx, change) => {
   await stampLibraryChange({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
+});
+
+// A work restored from the Trash settles the notice that said its source deleted it.
+triggers.register("orgNodes", async (ctx, change) => {
+  const node = change.newDoc;
+  if (node?.kind !== "work" || !node.sourceId || change.oldDoc?.deletedAt === undefined || node.deletedAt !== undefined) return;
+  const id = ctx.innerDb.normalizeId("spectraArtifacts", node.sourceId);
+  if (id) await sourceDeleteRestored({ db: ctx.innerDb }, id);
 });
 
 // Trashing or restoring a task's place takes its calendar entry with it.

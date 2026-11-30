@@ -106,6 +106,24 @@ describe("the status control", () => {
     expect(control.querySelector('[data-icon="saved"]')).not.toBeNull();
   });
 
+  it("stays Saved through a quick save while typing, and says Saving only once one takes a while", () => {
+    const { rerender } = render(<ArtifactStatusControl status={SAVED} onAction={() => {}} />);
+    rerender(<ArtifactStatusControl status={SAVING} onAction={() => {}} />);
+    expect(screen.getByRole("button", { name: "Status: Saved" })).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    rerender(<ArtifactStatusControl status={SAVED} onAction={() => {}} />);
+    expect(document.querySelector(".spectra-status-words")).toBeNull();
+    expect(field.pulse).not.toHaveBeenCalled();
+
+    rerender(<ArtifactStatusControl status={SAVING} onAction={() => {}} />);
+    act(() => {
+      vi.advanceTimersByTime(3_600);
+    });
+    expect(screen.getByRole("button", { name: "Status: Saving" }).querySelector(".spectra-status-words")?.textContent).toBe("Saving");
+  });
+
   it("announces what is happening, and stays quiet when saved", () => {
     const { rerender } = render(<ArtifactStatusControl status={SAVING} onAction={() => {}} />);
     expect(screen.getByRole("status").textContent).toBe("Saving");

@@ -245,7 +245,9 @@ export function artifactStatusOf(input: ArtifactStatusInput): ArtifactStatus {
   const verified = input.replicas
     .map((replica) => replica.lastVerifiedAt)
     .filter((value): value is number => typeof value === "number");
-  const savedAt = verified.length ? Math.max(...verified) : input.savedAt;
+  // Spectra's own save is the latest one; a file checked later counts too.
+  const times = input.savedAt === undefined ? verified : [...verified, input.savedAt];
+  const savedAt = times.length ? Math.max(...times) : undefined;
   const ago = savedAt === undefined ? undefined : savedAgo(savedAt, input.now);
   const computer = onThisComputer ? "this computer" : "your other computer";
   const where = local ? (trail ? `on ${computer} in ${trail}` : `on ${computer}`) : undefined;

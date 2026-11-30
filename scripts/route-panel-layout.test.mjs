@@ -30,7 +30,7 @@ suite("production split-panel layout", () => {
     const html = '<!doctype html><link rel="stylesheet" href="'+css+'"><body style="margin:0">'+
       '<div class="spectra-wave-y" style="display:flex;width:360px">'+pane("route360",360)+'</div>'+
       '<div class="spectra-wave-y" style="display:flex;width:520px">'+pane("route520",520)+'</div>'+
-      '<div class="spectra-wave-y" style="display:flex;width:1000px">'+pane("routeWide",1000)+'</div>'+
+      '<div class="spectra-wave-y" style="display:flex;width:1400px">'+pane("routeWide",1400)+'</div>'+
       '<div class="spectra-workbench-frame" style="display:flex;width:1000px">'+pane("workbench",880)+'</div>'+
       '<div class="spectra-workbench-frame" style="display:flex;width:600px">'+pane("overlay",600,"spectra-studio-split-panel--overlay")+'</div>'+
       '<pre id="layout-result"></pre><script>document.getElementById("layout-result").textContent=JSON.stringify(Object.fromEntries(["route360","route520","routeWide","workbench","overlay"].map(id=>[id,document.getElementById(id).getBoundingClientRect().width])));</script>';
@@ -42,7 +42,7 @@ suite("production split-panel layout", () => {
   },35_000);
   it("keeps a route preview at its requested 360px width", () => { expect(widths.route360).toBe(360); });
   it("keeps a wider route preview at its requested 520px width", () => { expect(widths.route520).toBe(520); });
-  it("retains the shared upper bound on standalone previews", () => { expect(widths.routeWide).toBe(880); });
+  it("retains the shared upper bound on standalone previews", () => { expect(widths.routeWide).toBe(1280); });
   it("still reserves main-canvas space on the actual workbench row", () => { expect(widths.workbench).toBe(720); });
   it("lets an overlay fill its host without reserving a second canvas", () => { expect(widths.overlay).toBe(600); });
 });

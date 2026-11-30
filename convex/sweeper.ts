@@ -304,10 +304,19 @@ async function expireRecords(ctx: MutationCtx, now: number): Promise<PassResult>
     .take(SMALL_BATCH);
   for (const row of markers) await ctx.db.delete(row._id);
   add(removed, "libraryRemovals", markers.length);
+  // Notices of source deletes outlive the Trash entry they point at by nothing; held ones never expire.
+  const notices = [];
+  for (const state of ["trashed", "kept", "restored"] as const)
+    notices.push(...(await ctx.db
+      .query("sourceDeletes")
+      .withIndex("by_state_updated", (q) => q.eq("state", state).lt("updatedAt", now - TRASH_KEEP_MS))
+      .take(SMALL_BATCH)));
+  for (const row of notices) await ctx.db.delete(row._id);
+  add(removed, "sourceDeletes", notices.length);
   return {
     removed,
     compacted: {},
-    more: [prices, months, meters, nights, markers].some((rows) => rows.length === SMALL_BATCH),
+    more: [prices, months, meters, nights, markers].some((rows) => rows.length === SMALL_BATCH) || notices.length >= SMALL_BATCH,
   };
 }
 

@@ -35,7 +35,7 @@ import {
 import { projectLegacyWorkSession } from "../work/session/session-controller";
 import { spectraBus } from "../events";
 import { presentArtifact } from "../artifacts/presentation";
-import { resolveSplitOverlay } from "./split-presentation";
+import { PANEL_MAX_WIDTH, resolveSplitOverlay } from "./split-presentation";
 
 export type StudioMode = "closed" | "split" | "tab";
 export type StudioTab = { artifactId: string; openedAt: number };
@@ -567,7 +567,7 @@ export function StudioSplitShell({
       const hostWidth = splitSizingBounds(host).width;
       const maximum = Math.max(
         floor,
-        Math.min(880, hostWidth - siblingWidth - reserve),
+        Math.min(PANEL_MAX_WIDTH, hostWidth - siblingWidth - reserve),
       );
       const fairCap =
         siblingCount > 0
@@ -689,7 +689,7 @@ export function StudioSplitShell({
               floor,
               Math.min(
                 Math.round(hostRight - event.clientX - rightSiblingWidth),
-                960,
+                PANEL_MAX_WIDTH,
               ),
             )
           : (() => {
@@ -711,7 +711,7 @@ export function StudioSplitShell({
                 floor,
                 Math.min(
                   Math.round(hostRight - event.clientX - rightSiblingWidth),
-                  Math.min(960, available, fairCap, responsiveCap),
+                  Math.min(PANEL_MAX_WIDTH, available, fairCap, responsiveCap),
                 ),
               );
             })();
@@ -759,7 +759,7 @@ export function StudioSplitShell({
               minWidth: 0,
               // A work carrying its own pane is allotted more than the usual
               // cap; the row allocation already keeps the page's reserve.
-              maxWidth: width > 880 ? `${width}px` : undefined,
+              maxWidth: width > PANEL_MAX_WIDTH ? `${width}px` : undefined,
               contain: "inline-size",
               containerType: "inline-size",
             }

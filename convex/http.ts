@@ -64,9 +64,13 @@ http.route({
       .map((author) => author as { id?: unknown; type?: unknown })
       .filter((author) => typeof author.id === "string" && typeof author.type === "string")
       .map((author) => ({ id: author.id as string, type: author.type as string }));
+    // A new page says where it was made, so one under a synced page tree can follow it in.
+    const data = event.data as { parent?: { id?: unknown; type?: unknown } } | undefined;
+    const parentId = data?.parent?.type === "page" && typeof data.parent.id === "string" ? data.parent.id : undefined;
     await ctx.runMutation(internal.cloudSync.notionEvent, {
       type,
       pageId: entity.id,
+      ...(parentId ? { parentId } : {}),
       workspaceId: typeof event.workspace_id === "string" ? event.workspace_id : "",
       authors,
     });

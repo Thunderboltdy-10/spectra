@@ -38,9 +38,14 @@ const STATE_NAME: Record<ArtifactStatusState, string> = {
 /** How long a glyph plays its change, and how long words take to slide back. */
 const CHANGE_MS = 900;
 const WORDS_OUT_MS = 200;
+/**
+ * A save that lands within this long is not worth showing, nor the desktop
+ * file catching up with it: typing stays calm.
+ */
+const QUIET_SAVE_MS = 3_500;
 
 export function ArtifactStatusControl({
-  status,
+  status: given,
   onAction,
   busy = false,
   details,
@@ -52,6 +57,7 @@ export function ArtifactStatusControl({
   /** Extra detail for the popover, such as the two versions side by side. */
   details?: ReactNode;
 }) {
+  const status = useQuietSaves(given);
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const descriptionId = useId();
@@ -138,6 +144,27 @@ export function ArtifactStatusControl({
       </PopoverContent>
     </Popover>
   );
+}
+
+/**
+ * Each keypress saves, and a desktop copy follows, within a few seconds.
+ * Showing that for every one would flicker and contradict "Last saved": it
+ * shows only once it takes a while. Until then the status stays Saved.
+ */
+function useQuietSaves(status: ArtifactStatus): ArtifactStatus {
+  const saving = status.state === "saving" || status.state === "syncing";
+  const [calm, setCalm] = useState<ArtifactStatus | null>(saving ? null : status);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!saving) setCalm(status);
+  }, [saving, status]);
+  useEffect(() => {
+    setSlow(false);
+    if (!saving) return;
+    const timer = window.setTimeout(() => setSlow(true), QUIET_SAVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [saving]);
+  return saving && !slow && calm?.state === "saved" ? calm : status;
 }
 
 /** True for a moment after the state changes, so the glyph plays its change once. */

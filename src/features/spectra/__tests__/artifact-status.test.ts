@@ -69,6 +69,12 @@ describe("the status control's states", () => {
     expect(saved.actions.map((action) => action.kind)).toEqual(["open-in-office", "show-in-folder", "history"]);
   });
 
+  it("says Last saved from Spectra's own latest save, not the file's older check", () => {
+    const saved = status({ replicas: [LOCAL] }, { savedAt: NOW - 5_000, officeApplication: "Word" });
+    expect(saved.facts[0]).toEqual({ label: "Last saved", value: expect.not.stringContaining("min") });
+    expect(saved.sentence.startsWith("Saved 2 min")).toBe(false);
+  });
+
   it("says which way a sync goes while a save runs, and the glyph keeps filling", () => {
     const saving = status({ dirty: true });
     expect(saving.state).toBe("saving");

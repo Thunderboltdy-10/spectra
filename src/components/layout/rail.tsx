@@ -5,7 +5,7 @@ import { pagePlace } from "@/features/spectra/components/page-sides";
 import { openWorkInSide, sideClick } from "@/features/spectra/components/side-open";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { presentNode } from "@/features/spectra/artifacts/presentation";
 import { PrismLoader } from "@/components/spectra-prism-optic";
@@ -510,6 +510,7 @@ export function Rail() {
           loading={notifications.loading}
           unreadCount={notifications.unreadCount}
           onMarkAllRead={() => void notifications.markAllRead()}
+          onRestore={notifications.restore}
           onChoose={(item) => {
             setNotificationsOpen(false);
             if (item.kind === "message") setReading(item.message ?? null);
@@ -700,12 +701,51 @@ function PinnedWorks() {
   );
 }
 
+/**
+ * A notice with its own Restore. The press shows at once (a turning mark),
+ * and the row lights up as the work lands back in the Library before the
+ * notice leaves the list.
+ */
+function RestorableNotice({ item, onRestore, children }: { item: ShellNotification; onRestore: (item: ShellNotification) => Promise<void>; children: ReactNode }) {
+  const [state, setState] = useState<"idle" | "working" | "done" | "failed">("idle");
+  const restore = async () => {
+    setState("working");
+    try {
+      await onRestore(item);
+      setState("done");
+    } catch {
+      setState("failed");
+    }
+  };
+  return (
+    <div className="rail-notice flex w-full items-start gap-2 rounded-control px-2.5 py-2 hover:bg-[var(--bg-hover)]" data-restored={state === "done" || undefined} data-source-delete>
+      {children}
+      <button
+        type="button"
+        onClick={() => void restore()}
+        disabled={state === "working" || state === "done"}
+        aria-live="polite"
+        className={cn(
+          "inline-flex h-7 shrink-0 items-center gap-1 rounded-chip border px-2.5 text-micro font-medium transition-colors",
+          state === "done"
+            ? "border-transparent text-[var(--brand-primary)]"
+            : "border-[var(--border-default)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]",
+        )}
+      >
+        {state === "working" ? <WorkingMark className="size-3" /> : <Icon name={state === "done" ? "check" : "undo"} size={12} />}
+        {state === "done" ? "Restored" : state === "failed" ? "Try again" : "Restore"}
+      </button>
+    </div>
+  );
+}
+
 function NotificationsPanel({
   needsYou,
   items,
   loading,
   unreadCount,
   onMarkAllRead,
+  onRestore,
   onChoose,
   onClose,
 }: {
@@ -714,6 +754,7 @@ function NotificationsPanel({
   loading: boolean;
   unreadCount: number;
   onMarkAllRead: () => void;
+  onRestore: (item: ShellNotification) => Promise<void>;
   onChoose: (item: ShellNotification) => void;
   onClose: () => void;
 }) {
@@ -778,6 +819,20 @@ function NotificationsPanel({
             </>
           );
           const row = "flex w-full gap-2.5 rounded-control px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]";
+          // Deleted at its source: Restore sits on the row, so putting it back is one click.
+          if (item.restorable)
+            return (
+              <RestorableNotice key={`${item.kind}:${item.id}`} item={item} onRestore={onRestore}>
+                <Link
+                  href={item.href ?? `/library/${encodeURIComponent(item.artifactId)}`}
+                  prefetch={false}
+                  onClick={() => onChoose(item)}
+                  className="flex min-w-0 flex-1 gap-2.5"
+                >
+                  {face}
+                </Link>
+              </RestorableNotice>
+            );
           // A message opens where it is read, not on a page of its own.
           return item.kind === "message" ? (
             <button key={`${item.kind}:${item.id}`} type="button" onClick={() => onChoose(item)} className={row}>

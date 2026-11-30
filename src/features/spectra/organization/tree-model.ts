@@ -46,6 +46,37 @@ export function clickIntent(event: {
   return "replace";
 }
 
+/**
+ * While picking (Select), a plain click adds or removes that row, like a
+ * checkbox; Shift still picks a range.
+ */
+export function pickIntent(
+  event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean },
+  picking: boolean,
+): ClickIntent {
+  const intent = clickIntent(event);
+  return picking && intent === "replace" ? "toggle" : intent;
+}
+
+/**
+ * A Shift pick in the rail runs in the order the rail shows its folders, from
+ * the last one touched to this one. With nothing to run from, it adds just
+ * this one.
+ */
+export function pickRailRange(
+  selection: RowSelection,
+  order: readonly string[],
+  nodeId: string,
+): RowSelection {
+  const from = selection.anchorId ? order.indexOf(selection.anchorId) : -1;
+  const to = order.indexOf(nodeId);
+  if (from < 0 || to < 0) return selectRow(selection, [], nodeId, "toggle");
+  const [low, high] = from <= to ? [from, to] : [to, from];
+  const ids = new Set(selection.ids);
+  for (const id of order.slice(low, high + 1)) ids.add(id);
+  return { ids, anchorId: selection.anchorId, cursorId: nodeId };
+}
+
 export function opensOnPlainClick(
   event: {
     shiftKey: boolean;

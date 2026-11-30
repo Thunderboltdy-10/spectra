@@ -105,36 +105,39 @@ export function SelectionActionBar({
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 10, scale: 0.97 }}
           transition={{ type: "spring", stiffness: 520, damping: 34 }}
-          className="selection-bar"
+          className="pick-bar"
         >
-          <motion.span key={count} initial={{ y: -6, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className="selection-bar-count">
-            {count} picked
-          </motion.span>
+          <span className="pick-bar-count">
+            <span key={count} className="pick-bar-number">
+              {count}
+            </span>
+            picked
+          </span>
           {onAsk ? (
-            <button type="button" onClick={onAsk} className="selection-bar-action selection-bar-primary">
+            <button type="button" onClick={onAsk} className="pick-bar-action pick-bar-primary">
               Ask Spectra
             </button>
           ) : null}
           {onTile ? (
-            <button type="button" onClick={onTile} className="selection-bar-action">
+            <button type="button" onClick={onTile} className="pick-bar-action">
               Side by side
             </button>
           ) : null}
           {onShare ? (
             <>
-              <button type="button" onClick={() => onShare(true)} className="selection-bar-action" title="Show these to the people of the workspace they are in">
+              <button type="button" onClick={() => onShare(true)} className="pick-bar-action" title="Show these to the people of the workspace they are in">
                 Share
               </button>
-              <button type="button" onClick={() => onShare(false)} className="selection-bar-action" title="Only you see these">
+              <button type="button" onClick={() => onShare(false)} className="pick-bar-action" title="Only you see these">
                 Private
               </button>
             </>
           ) : null}
-          <button type="button" onClick={onClear} className="selection-bar-action">
+          <button type="button" onClick={onClear} className="pick-bar-action">
             Clear
           </button>
-          <span aria-hidden className="selection-bar-rule" />
-          <button type="button" onClick={onExit} className="selection-bar-action">
+          <span aria-hidden className="pick-bar-rule" />
+          <button type="button" onClick={onExit} className="pick-bar-action">
             Done
           </button>
         </motion.div>

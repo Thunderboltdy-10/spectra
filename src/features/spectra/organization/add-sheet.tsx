@@ -21,6 +21,7 @@ import { useBridgeHealth } from "../bridge/use-bridge";
 import {
   importCloud,
   importDriveFolder,
+  importNotionTree,
   pickDriveItems,
   searchNotionPages,
   type DrivePick,
@@ -346,7 +347,11 @@ function ActionButton({
         onClick={() => onRun(mode)}
       >
         <Icon name={busy ? "working" : mode === "sync" ? "syncing" : "copy"} size={15} animate={busy} />
-        {busy && running.total > 1 ? `${running.done} of ${running.total}` : label}
+        {busy && running.total > 1
+          ? `${running.done} of ${running.total}`
+          : busy && running.total < 0 && running.done > 0
+            ? `Brought in ${running.done}`
+            : label}
       </Button>
       {hint ? <span className="add-sheet-hint">{hint}</span> : null}
     </div>
@@ -779,13 +784,18 @@ function NotionPane({ source, onPicked }: { source: ConnectedSource; onPicked: (
         ? {
             summary: count(chosen.length, "page"),
             modes: ["copy", "sync"],
-            run: async (mode, place, progress) => ({
-              added: await each(chosen, progress, async (page) => {
-                await importCloud({ provider: "notion", connectionId: connectionIdOf(source), externalId: page.id, parentNodeId: place.nodeId, copy: mode === "copy" });
-                return 1;
-              }),
-              noun: "page",
-            }),
+            run: async (mode, place, progress) => {
+              // One page counts up as its subpages come in; several count by page.
+              const live = chosen.length === 1;
+              const added = await each(chosen, live ? () => undefined : progress, async (page) => {
+                const done = await importNotionTree(
+                  { connectionId: connectionIdOf(source), pageId: page.id, parentNodeId: place.nodeId, copy: mode === "copy" },
+                  live ? (count) => progress(count, -1) : undefined,
+                );
+                return done.added;
+              });
+              return { added, noun: "page" };
+            },
           }
         : null,
     );
@@ -796,6 +806,9 @@ function NotionPane({ source, onPicked }: { source: ConnectedSource; onPicked: (
   return (
     <div className="add-sheet-pane">
       <SearchField label="Find a Notion page" value={query} onChange={setQuery} autoFocus />
+      <p className="add-sheet-quiet add-sheet-note">
+        <Icon name="folder" size={13} />A page with subpages comes in as a folder, and new subpages follow.
+      </p>
       {failed ? (
         <p className="add-sheet-problem" role="alert">{failed}</p>
       ) : pages === null ? (

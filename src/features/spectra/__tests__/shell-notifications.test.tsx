@@ -76,3 +76,23 @@ describe("Review on a share notification", () => {
     expect(getInvitations).not.toHaveBeenCalled();
   });
 });
+
+describe("a delete at the source", () => {
+  it("says where it went, until when, and can be put back from the list", () => {
+    const until = Date.UTC(2026, 11, 28, 12, 0);
+    const [item] = buildShellNotifications(
+      {
+        comments: [], planner: [], timetable: [], invitations: [],
+        sourceDeletes: [{ _id: "d1", workId: "w1", title: "Essay", place: "on Ana's laptop", until, createdAt: middayUtc }],
+      },
+      "en-GB",
+    );
+    expect(item).toMatchObject({
+      kind: "source-delete",
+      title: `"Essay" was deleted on Ana's laptop`,
+      detail: "It's in Spectra's Trash until 28 December",
+      href: "/library?collection=trash",
+      restorable: true,
+    });
+  });
+});

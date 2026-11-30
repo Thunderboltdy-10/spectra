@@ -7,6 +7,7 @@ import { useShellNotifications } from "./use-shell-notifications";
 const center = vi.hoisted(() => ({
   planner: [] as Array<Record<string, unknown>>,
 }));
+vi.mock("convex/react", () => ({ useMutation: () => async () => null, useQuery: () => undefined }));
 vi.mock("@/features/spectra/data/api", () => ({
   getSpectraNotificationCenter: async () => ({ comments: [], planner: center.planner, timetable: [], invitations: [] }),
   markSpectraArtifactCommentNotificationsRead: vi.fn(),

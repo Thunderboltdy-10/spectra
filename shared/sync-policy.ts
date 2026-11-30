@@ -59,7 +59,42 @@ export const BRIDGE_EXCLUSION_CHOICES = [
 export const bridgeExclusionGlobs = (extensions: readonly string[]) =>
   extensions.flatMap((extension) => [`*.${extension}`, `**/*.${extension}`]);
 
+export type BridgeExclusionChoice = (typeof BRIDGE_EXCLUSION_CHOICES)[number]["id"];
+
+/*
+ * Folders without a stored choice keep skipping every kind, so nothing
+ * changes under them silently. New folders get NEW_FOLDER_EXCLUDES
+ * (sync-protocol.ts), which lets PDFs and images in; an older folder brings
+ * them in from its Sync settings.
+ */
 const DEFAULT_EXCLUDE_GLOBS = BRIDGE_EXCLUSION_CHOICES.flatMap(({ extensions }) => bridgeExclusionGlobs(extensions));
+
+const KNOWN_EXCLUDE_GLOBS = new Set(DEFAULT_EXCLUDE_GLOBS);
+
+/** The kinds a folder's filters leave out, by Spectra's own choices. */
+export function skippedKinds(globs: readonly string[]): BridgeExclusionChoice[] {
+  const set = new Set(globs);
+  return BRIDGE_EXCLUSION_CHOICES.filter(({ extensions }) => bridgeExclusionGlobs(extensions).some((glob) => set.has(glob))).map(({ id }) => id);
+}
+
+/** The filters without those kinds: they come in from now on. */
+export function withKindsIn(globs: readonly string[], kinds: readonly BridgeExclusionChoice[]): string[] {
+  const out = new Set(BRIDGE_EXCLUSION_CHOICES.filter(({ id }) => kinds.includes(id)).flatMap(({ extensions }) => bridgeExclusionGlobs(extensions)));
+  return globs.filter((glob) => !out.has(glob));
+}
+
+/** Which of Spectra's kinds a file is, by its name. */
+export function kindOfPath(path: string): BridgeExclusionChoice | null {
+  const extension = path.split(".").pop()?.toLowerCase() ?? "";
+  return BRIDGE_EXCLUSION_CHOICES.find(({ extensions }) => (extensions as readonly string[]).includes(extension))?.id ?? null;
+}
+
+/**
+ * How many filters the person wrote themselves. The cap of 100 is for those:
+ * Spectra's own skip choices never count, so an older folder whose stored
+ * defaults gained the newer ones can still be saved.
+ */
+export const ownGlobCount = (globs: readonly string[]) => globs.filter((glob) => !KNOWN_EXCLUDE_GLOBS.has(glob)).length;
 
 export function addNewBridgeExclusionDefaults(globs: string[]) {
   const newChoices = BRIDGE_EXCLUSION_CHOICES.filter(({ id }) => id === "pdf" || id === "image" || id === "audio");

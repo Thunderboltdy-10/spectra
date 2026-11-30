@@ -11,6 +11,7 @@ import { scheduleDeletion } from "./spectraArtifactDeletion";
 import { enqueueSemanticItem } from "./semanticQueue";
 import { deleteReplica } from "./replicaProjectionBase";
 import { forgetBase, hasBase } from "./cloudSyncShared";
+import { eraseCalendarLayers } from "./calendarLayers";
 
 /**
  * Erasure of one account after its identity was deleted at the IdP.
@@ -554,6 +555,8 @@ const ACCOUNT_TABLES: TableStep[] = [
     },
   ),
   drain((ctx, id, n) => ctx.db.query("providerChannels").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  // Outside calendars and task lists with their cached items, attachments and the feed link, before the connections they came through.
+  async (ctx, job) => ({ done: !(await eraseCalendarLayers(ctx, job.accountId)), counts: NONE }),
   drain((ctx, id, n) => ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", id)).take(n), async (ctx, row) => {
     await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: {
       kind: "revoke", provider: row.provider, accountId: row.accountId, token: row.token,

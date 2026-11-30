@@ -24,6 +24,7 @@ const operation = v.union(
   v.literal("changes"),
   v.literal("channel"),
   v.literal("refreshLease"),
+  v.literal("calendar"),
 );
 
 /** A base is a list of regions; a work past this is too large to sync anyway. */
@@ -116,6 +117,78 @@ function bytesOf(encoded: unknown) {
   return bytes.buffer;
 }
 
+/** Calendars and task lists (convex/calendarLayers.ts): the layers of a connection, what it found, and what changed. */
+async function calendarExchange(ctx: ActionCtx, payload: Record<string, unknown>) {
+  // A person's subscribe link, served on Spectra's own address (/api/spectra/public/calendar).
+  if (payload.action === "feed") return ctx.runQuery(internal.calendarLayers.feedItems, { token: String(payload.token ?? "").slice(0, 80) });
+  const connectionId = payload.connectionId as Id<"cloudConnections">;
+  const kind = payload.kind === "tasks" ? "tasks" as const : "calendar" as const;
+  if (payload.action === "layers") return ctx.runQuery(internal.calendarLayers.forConnection, { connectionId });
+  if (payload.action === "found")
+    return ctx.runMutation(internal.calendarLayers.foundLayers, {
+      connectionId,
+      kind,
+      found: (Array.isArray(payload.found) ? payload.found : []).slice(0, 50).map((entry) => {
+        const item = record(entry, "CALENDAR");
+        return {
+          providerId: String(item.providerId ?? "").slice(0, 300),
+          name: String(item.name ?? "").slice(0, 200),
+          writable: item.writable === true,
+          ...(item.primary === true ? { primary: true } : {}),
+          ...(item.owned === true ? { owned: true } : {}),
+        };
+      }),
+    });
+  const layerId = payload.layerId as Id<"calendarLayers">;
+  const rows = (Array.isArray(payload.events) ? payload.events : []).slice(0, 2_000).map((entry) => eventRowOf(record(entry, "EVENT")));
+  const rowKind = kind === "tasks" ? "task" as const : "event" as const;
+  if (payload.action === "replace")
+    return ctx.runMutation(internal.calendarLayers.replaceItems, {
+      layerId, events: rows, kind: rowKind, tooBig: payload.tooBig === true,
+      ...(typeof payload.cursor === "string" ? { cursor: payload.cursor } : {}),
+    });
+  if (payload.action === "apply")
+    return ctx.runMutation(internal.calendarLayers.applyChanges, {
+      layerId, upserts: rows, kind: rowKind, done: payload.done === true,
+      removed: (Array.isArray(payload.removed) ? payload.removed : []).slice(0, 500).map((id) => String(id).slice(0, 300)),
+      ...(typeof payload.cursor === "string" ? { cursor: payload.cursor } : {}),
+    });
+  if (payload.action === "failed")
+    return ctx.runMutation(internal.calendarLayers.linkFailed, { layerId, code: String(payload.code ?? "FAILED").slice(0, 60) });
+  throw new Error("CONNECTOR_GATEWAY_CALENDAR_INVALID");
+}
+
+const finite = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+
+/** One event or task as the gateway accepts it: every field checked, long text cut. */
+function eventRowOf(item: Record<string, unknown>) {
+  const status: "confirmed" | "tentative" | "cancelled" | undefined =
+    item.status === "tentative" || item.status === "cancelled" || item.status === "confirmed" ? item.status : undefined;
+  const text = (value: unknown, max: number) => (typeof value === "string" && value ? value.slice(0, max) : undefined);
+  const row = {
+    providerId: String(item.providerId ?? "").slice(0, 300),
+    icalUid: text(item.icalUid, 300),
+    title: String(item.title ?? "").slice(0, 300),
+    startAt: finite(item.startAt),
+    endAt: finite(item.endAt),
+    allDay: item.allDay === true,
+    timezone: text(item.timezone, 80),
+    location: text(item.location, 300),
+    description: text(item.description, 1_500),
+    status,
+    declined: item.declined === true ? true : undefined,
+    dueAt: finite(item.dueAt),
+    doneAt: finite(item.doneAt),
+    rule: text(item.rule, 500),
+    exdates: Array.isArray(item.exdates) ? item.exdates.filter((at): at is number => typeof at === "number").slice(0, 200) : undefined,
+    seriesId: text(item.seriesId, 300),
+    originalStartAt: finite(item.originalStartAt),
+    webUrl: text(item.webUrl, 1_000),
+    version: text(item.version, 200),
+  };
+  return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined)) as typeof row;
+}
+
 export const exchange = action({
   args: { operation, payloadJson: v.string(), timestamp: v.number(), nonce: v.string(), signature: v.string() },
   handler: async (ctx, args): Promise<unknown> => {
@@ -155,6 +228,8 @@ export const exchange = action({
           };
         }),
       });
+
+    if (args.operation === "calendar") return calendarExchange(ctx, payload);
 
     if (args.operation === "channel")
       return ctx.runMutation(internal.cloudSync.storeChannel, {

@@ -15,6 +15,8 @@ export type ConnectorJob =
   | { kind: "binding"; bindingId: string; generation: number; provider?: string }
   | { kind: "changes"; connectionId: string; provider?: string }
   | { kind: "channel"; connectionId: string; provider?: string }
+  | { kind: "calendar"; connectionId: string; provider?: string; layerId?: string }
+  | { kind: "taskDone"; connectionId: string; provider?: string; itemId: string; listId: string; taskId: string; done: boolean }
   | { kind: "revoke"; provider: "notion" | "google" | "microsoft"; accountId: string; token: TokenEnvelope; channelId?: string; channelResourceId?: string };
 
 const PROVIDERS = new Set(["notion", "google", "microsoft"]);
@@ -24,7 +26,10 @@ export function parseJob(raw: string): ConnectorJob | null {
     const value = JSON.parse(raw) as Record<string, unknown>;
     if (value.kind === "binding" && typeof value.bindingId === "string" && typeof value.generation === "number")
       return value as ConnectorJob;
-    if ((value.kind === "changes" || value.kind === "channel") && typeof value.connectionId === "string") return value as ConnectorJob;
+    if ((value.kind === "changes" || value.kind === "channel" || value.kind === "calendar") && typeof value.connectionId === "string") return value as ConnectorJob;
+    if (value.kind === "taskDone" && typeof value.connectionId === "string" && typeof value.listId === "string" &&
+        typeof value.taskId === "string" && typeof value.done === "boolean")
+      return value as ConnectorJob;
     if (value.kind === "revoke" && PROVIDERS.has(String(value.provider)) && typeof value.accountId === "string" &&
         value.token && typeof value.token === "object")
       return value as ConnectorJob;
@@ -61,6 +66,10 @@ export async function runJob(job: ConnectorJob): Promise<{ state: string }> {
     case "channel":
       if (job.provider === "microsoft") return (await microsoft()).renewMicrosoftChannel(job.connectionId);
       return (await google()).renewGoogleChannel(job.connectionId);
+    case "calendar":
+      return (await import("./calendar")).syncCalendars(job.connectionId, job.layerId);
+    case "taskDone":
+      return (await import("./calendar")).setOutsideTaskDone(job.connectionId, job.listId, job.taskId, job.done);
     case "revoke": {
       let tokens;
       try {

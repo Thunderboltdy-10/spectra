@@ -247,8 +247,9 @@ function refuseElapsedStart(args: Record<string, unknown>, timeZone: string, now
 
 /* Devices: Bridge on the user's computers (docs/product/DEVICES.md). */
 
-const CALENDAR_ACTIONS = ["add_event", "schedule_task", "move_block", "resize_block", "complete_block", "remove_event"] as const;
+const CALENDAR_ACTIONS = ["add_event", "add_task", "schedule_task", "move_block", "resize_block", "complete_block", "remove_event"] as const;
 const CALENDAR_WORDS: Record<string, [string, string]> = {
+  add_task: ["Adding to your tasks", "Added to your tasks"],
   schedule_task: ["Booking time in your calendar", "Booked time in your calendar"],
   move_block: ["Moving something in your calendar", "Moved something in your calendar"],
   resize_block: ["Changing how long something takes", "Changed how long something takes"],
@@ -436,7 +437,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     }),
     commandTool(session, {
       name: "calendar",
-      description: `Change the user's calendar. Everything on it that the user adds is one kind of thing, a task, which opens beside the conversation: action add_event {title, start, end?, allDay?, notes?} makes one. Give only a day (start YYYY-MM-DD, allDay true) when there is no set time: it sits at the top of that day. Give start alone for a deadline at a time ("hand in by 15:00"). Give start and end for something that fills those hours (an appointment, a match, a study session). notes is its description; a list in it breaks the task into parts. A task already open or found with search is changed with update_artifact, not added again. A lesson or anything else that repeats takes repeat {everyWeeks, until (YYYY-MM-DD), except? (dates it does not happen)} on one add_event, instead of one call per date: a timetable lives here, not in a document. In a two-week cycle give each lesson everyWeeks 2 and start it in its own week, and say which week in notes. action schedule_task: a work block for a planner task {taskId (the task's artifact id), start, end}. When the user names a task, find it first and use it; make a new task only if none matches. action move_block {itemId, start, end?, expectedRevision} and resize_block {itemId, end, expectedRevision} for work blocks from read_calendar. complete_block {itemId, expectedRevision} marks a work block done; remove_event {itemId, andFollowing?} takes a personal event or work block off the calendar; andFollowing also takes every later event of its repeating lesson. To change one date of a repeating lesson, remove that event and add its replacement. Times are YYYY-MM-DDTHH:mm in the user's time zone (${timeZone}). A start that has already passed is refused; set alreadyHappened only when the user is logging something that already happened. Official school deadlines cannot be moved.`,
+      description: `Change the user's calendar. Everything on it that the user adds is one kind of thing, a task, which opens beside the conversation: action add_event {title, start, end?, allDay?, notes?} makes one. action add_task {title, start?, allDay?, notes?} puts a plain to-do on the Tasks list instead, with start as when it's due (leave it out for no date); use it when the user says "remind me to", "I need to" or "add a task". Give only a day (start YYYY-MM-DD, allDay true) when there is no set time: it sits at the top of that day. Give start alone for a deadline at a time ("hand in by 15:00"). Give start and end for something that fills those hours (an appointment, a match, a study session). notes is its description; a list in it breaks the task into parts. A task already open or found with search is changed with update_artifact, not added again. A lesson or anything else that repeats takes repeat {everyWeeks, until (YYYY-MM-DD), except? (dates it does not happen)} on one add_event, instead of one call per date: a timetable lives here, not in a document. In a two-week cycle give each lesson everyWeeks 2 and start it in its own week, and say which week in notes. action schedule_task: a work block for a planner task {taskId (the task's artifact id), start, end}. When the user names a task, find it first and use it; make a new task only if none matches. action move_block {itemId, start, end?, expectedRevision} and resize_block {itemId, end, expectedRevision} for work blocks from read_calendar. complete_block {itemId, expectedRevision} marks a work block done; remove_event {itemId, andFollowing?} takes a personal event or work block off the calendar; andFollowing also takes every later event of its repeating lesson. To change one date of a repeating lesson, remove that event and add its replacement. Times are YYYY-MM-DDTHH:mm in the user's time zone (${timeZone}). A start that has already passed is refused; set alreadyHappened only when the user is logging something that already happened. Official school deadlines cannot be moved.`,
       parameters: {
         type: "object",
         properties: {
@@ -493,6 +494,10 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
             ...repeatOf(raw),
             ...logged,
           };
+        if (action === "add_task") {
+          const start = localTime(raw, "start", false);
+          return { action, title: requireString(raw, "title", 500), ...(start ? { start } : {}), allDay: raw.allDay === true || (typeof raw.start === "string" && raw.start.length === 10), notes: optionalString(raw, "notes") };
+        }
         if (action === "schedule_task")
           return { action, taskId: requireString(raw, "taskId", 200), start: localTime(raw, "start", true), end: localTime(raw, "end", true), ...logged };
         const expectedRevision = optionalNumber(raw, "expectedRevision");
@@ -520,6 +525,18 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
               ...(args.notes ? { notes: args.notes } : {}),
               ...(args.alsoAtLocal ? { alsoAtLocal: args.alsoAtLocal } : {}),
               ...logged,
+            },
+          };
+        if (action === "add_task")
+          return {
+            command: "create_calendar_personal_event",
+            args: {
+              kind: "task",
+              title: args.title,
+              ...(args.start ? { startLocal: args.start } : {}),
+              timezone: timeZone,
+              ...(args.start && args.allDay ? { allDay: true } : {}),
+              ...(args.notes ? { notes: args.notes } : {}),
             },
           };
         if (action === "schedule_task")

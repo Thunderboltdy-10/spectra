@@ -6,6 +6,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthenticatedActor } from "./identityShared";
 import { createTaskWork, isTaskProjection, patchTaskWork, taskTimePatch, trashTaskWork } from "./calendarTaskWork";
 import { CALENDAR_DONE_CURSOR } from "../shared/calendar-pagination";
+import { lessonWiresBetween } from "./lessons";
+import { taskPlanName } from "../shared/planner-provider-refresh";
 import {
   CALENDAR_RANGE_BUCKET_MS,
   CALENDAR_RANGE_BUCKET_LIMIT,
@@ -747,8 +749,15 @@ export const overview = query({
     }
     const visibleItems = visiblePage.rows.flatMap((row) => {
       const wire = calendarReadModelWire(row);
-      return wire ? [wire] : [];
+      // Lessons stored per date before the expander are left to retire; the expander's come below.
+      return wire && !wire.seriesId?.startsWith("lessons:") ? [wire] : [];
     });
+    // Lessons are worked out from the timetable for the range, once, with the
+    // first page of the range phase (convex/lessons.ts), however it was asked for.
+    const visibleCursor = decodeCursor(args.cursor);
+    const firstRangePage = !visibleCursor || (visibleCursor.kind === "visible" && (visibleCursor.phase ?? "range") === "range" && !visibleCursor.cursor);
+    if (firstRangePage)
+      visibleItems.push(...((await lessonWiresBetween(ctx, actor.schoolId, actor.accountId, args.from, args.to)) as unknown as typeof visibleItems));
     const unscheduledTasks = unscheduledPage.rows.flatMap((row) => {
       const wire = calendarReadModelWire(row);
       return wire ? [wire] : [];
@@ -874,25 +883,8 @@ export const createPersonalItem = mutation({
       if (previous.status === "removed") throw new Error("CALENDAR_IDEMPOTENCY_REPLAY_REMOVED: This event is no longer active.");
       return itemWire(previous);
     }
-    // Everything one adds is a task (CALENDAR.md, "Tasks"); lessons and imports stay plain entries.
-    // An all-day stretch of several days (a trip, a holiday) stays a plain entry: a task is one day or some hours.
-    const severalDays = args.allDay === true && args.startAt !== undefined && args.endAt !== undefined && args.endAt - args.startAt > 86_400_000;
-    if (!previous && !args.plain && !severalDays && !args.alsoAt?.length && args.startAt !== undefined && (args.kind === "personal_event" || args.kind === "task")) {
-      const { item } = await createTaskWork(ctx, actor, {
-        title: args.title,
-        notes: args.notes,
-        startAt: args.startAt,
-        endAt: args.endAt,
-        allDay: args.allDay,
-        timezone: args.timezone,
-        linkedArtifactIds: args.linkedArtifactIds,
-        workspaceId: args.workspaceId,
-        createdBy: args.actorKind === "ai" ? "ai" : "human",
-      });
-      if (!item) throw new Error("CALENDAR_TASK_UNAVAILABLE: The task was made but has no day on the calendar.");
-      if (idempotencyKey) await ctx.db.patch(item._id, { idempotencyKey });
-      return itemWire((await ctx.db.get(item._id))!);
-    }
+    // What a person adds is a row of its own (docs/workspace/04, "Tasks are items"): it never
+    // becomes an artifact. "Make a plan for this" makes the Plan beside it when it needs one.
     if (previous) {
       const same = previous.kind === args.kind && previous.title === (text(args.title) || "Untitled item") &&
         previous.notes === (text(args.notes, 20_000) || undefined) && previous.startAt === args.startAt &&
@@ -1188,6 +1180,7 @@ export const completeWorkBlock = mutation({
     if (isTaskProjection(item)) return itemWire(await patchTaskWork(ctx, item, { status: args.done === false ? "todo" : "done" }));
     await ctx.db.patch(item._id, {
       status: args.done === false ? "active" : "completed",
+      completedAt: args.done === false ? undefined : Date.now(),
       revision: item.revision + 1,
       updatedAt: Date.now(),
     });
@@ -1456,36 +1449,118 @@ export const backfillArtifactReadModels = internalMutation({
  * into its task now, when it is first opened, so it opens like the rest.
  * Lessons (a repeating series) and school entries stay as they are.
  */
-export const adoptAsTask = mutation({
+/** A row the person added themselves, and may change: not a school record, an import, a lesson or a task work. */
+async function ownRow(ctx: MutationCtx, accountId: Id<"accounts">, itemId: Id<"calendarItems">) {
+  const item = await ctx.db.get(itemId);
+  if (!item || item.ownerAccountId !== accountId || item.status === "removed")
+    throw new Error("CALENDAR_ITEM_NOT_FOUND: This item is not on your Calendar any more. Refresh Calendar.");
+  if (item.sourceLocked || item.sourceProvider || item.plain || isTaskProjection(item))
+    throw new Error("CALENDAR_SOURCE_LOCKED: This one is changed where it comes from.");
+  return item;
+}
+
+/** Changes the title, notes or linked artifacts of an event or task the person added. */
+export const editPersonalItem = mutation({
+  args: {
+    itemId: v.id("calendarItems"),
+    title: v.optional(v.string()),
+    notes: v.optional(v.string()),
+    linkedArtifactIds: v.optional(v.array(v.id("spectraArtifacts"))),
+  },
+  handler: async (ctx, args) => {
+    const actor = await actorOrThrow(ctx);
+    const item = await ownRow(ctx, actor.accountId, args.itemId);
+    const patch: Partial<Doc<"calendarItems">> = {};
+    if (args.title !== undefined) patch.title = text(args.title) || item.title;
+    if (args.notes !== undefined) patch.notes = text(args.notes, 20_000) || undefined;
+    if (args.linkedArtifactIds !== undefined) {
+      const ids = [...new Set(args.linkedArtifactIds)].slice(0, 50);
+      // Links point at work that is still there.
+      for (const id of ids) {
+        const artifact = await ctx.db.get(id);
+        if (!artifact || artifact.status === "deleted" || artifact.deletionRequestedAt !== undefined)
+          throw new Error("CALENDAR_LINK_NOT_FOUND: That artifact isn't there any more.");
+      }
+      patch.linkedArtifactIds = ids;
+    }
+    const changed = (Object.keys(patch) as (keyof typeof patch)[]).some((key) => JSON.stringify(patch[key]) !== JSON.stringify(item[key]));
+    if (!changed) return itemWire(item);
+    await ctx.db.patch(item._id, { ...patch, revision: item.revision + 1, updatedAt: Date.now() });
+    return itemWire((await ctx.db.get(item._id))!);
+  },
+});
+
+/**
+ * "Make a plan for this" on an event or task the person added: a Plan named
+ * for it, linked from it, opened in the Side. Asked again, the same plan.
+ */
+export const makePlanFor = mutation({
   args: { itemId: v.id("calendarItems") },
   handler: async (ctx, args) => {
     const actor = await actorOrThrow(ctx);
-    const item = await ctx.db.get(args.itemId);
-    if (!item || item.ownerAccountId !== actor.accountId || item.status === "removed")
-      throw new Error("CALENDAR_ITEM_NOT_FOUND: This item is not on your Calendar any more. Refresh Calendar.");
-    if (isTaskProjection(item)) return { artifactId: item.planArtifactId! };
-    const adoptable =
-      (item.kind === "personal_event" || item.kind === "task" || item.kind === "milestone" || item.kind === "reminder") &&
-      !item.sourceLocked && !item.sourceProvider && !item.seriesId && !item.planArtifactId && !item.plain &&
-      item.startAt !== undefined &&
-      !(item.allDay && item.endAt !== undefined && item.endAt - item.startAt > 86_400_000);
-    if (!adoptable) return null;
-    const { artifactId } = await createTaskWork(ctx, actor, {
-      title: item.title,
-      notes: item.notes,
-      startAt: item.startAt,
-      endAt: item.endAt,
-      allDay: item.allDay,
-      timezone: item.timezone,
-      linkedArtifactIds: item.linkedArtifactIds,
-      createdBy: item.createdBy === "ai" ? "ai" : "human",
-    });
-    if (item.status === "completed") {
-      const artifact = (await ctx.db.get(artifactId))!;
-      await ctx.db.patch(artifactId, { content: { ...object(artifact.content), status: "done" }, updatedAt: Date.now() });
+    const item = await ownRow(ctx, actor.accountId, args.itemId);
+    const name = taskPlanName(item.title);
+    for (const id of item.linkedArtifactIds) {
+      const linked = await ctx.db.get(id);
+      if (linked && linked.ownerAccountId === actor.accountId && linked.status === "active" && linked.title === name) return { artifactId: linked._id };
     }
-    // The task's own item takes its place.
-    await ctx.db.patch(item._id, { status: "removed", revision: item.revision + 1, updatedAt: Date.now() });
+    // No day of its own: the plan sits in the Library, and the task stays the one on the calendar.
+    const { artifactId } = await createTaskWork(ctx, actor, {
+      title: name,
+      notes: item.notes,
+      timezone: item.timezone,
+      createdBy: "human",
+    });
+    await ctx.db.patch(item._id, {
+      linkedArtifactIds: [artifactId, ...item.linkedArtifactIds].slice(0, 50),
+      revision: item.revision + 1,
+      updatedAt: Date.now(),
+    });
     return { artifactId };
+  },
+});
+
+// ------------------------------------------------------------------ the Tasks page
+
+/** A person's tasks list holds at most this many rows. */
+export const TASK_LIST_CAP = 600;
+const TASK_DONE_KEEP_MS = 30 * 86_400_000;
+
+/**
+ * The Tasks page (docs/workspace/04, "Tasks"): Spectra's own tasks and the
+ * school's, undone ones and those done in the last 30 days. A school task's
+ * due date lives on its deadline row, read here. Outside lists come from
+ * `calendarLayers.tasks`.
+ */
+export const taskList = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return [];
+    const rows = await ctx.db
+      .query("calendarItems")
+      .withIndex("by_account_kind", (q) => q.eq("ownerAccountId", actor.accountId).eq("kind", "task"))
+      .take(TASK_LIST_CAP);
+    const since = Date.now() - TASK_DONE_KEEP_MS;
+    const kept = rows.filter((row) => row.status === "active" || (row.status === "completed" && (row.completedAt ?? row.updatedAt) >= since));
+    return Promise.all(
+      kept.map(async (row) => {
+        const deadline = row.startAt === undefined && row.officialDeadlineItemId ? await ctx.db.get(row.officialDeadlineItemId) : null;
+        const dueAt = row.startAt ?? deadline?.endAt ?? deadline?.startAt;
+        // A school task's class is on its school record. The school stops
+        // listing a task some time after it is due; then it can't be opened there.
+        const record = row.status === "active" && row.sourceRecordId ? await ctx.db.get(row.sourceRecordId) : null;
+        const classId = row.classId ?? record?.providerClassId;
+        return {
+          ...itemWire(row),
+          ...(classId ? { classId } : {}),
+          ...(row.sourceRecordId && row.status === "active" && !record ? { schoolGone: true } : {}),
+          createdAt: row.createdAt,
+          ...(dueAt !== undefined ? { dueAt } : {}),
+          ...(deadline ? { dueAllDay: deadline.allDay } : {}),
+          ...(row.completedAt ? { completedAt: row.completedAt } : {}),
+        };
+      }),
+    );
   },
 });

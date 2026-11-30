@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 // Linking marks the work (`cloudBound`); that write must run the artifact triggers.
 import { mutation } from "./orgNodeMutation";
@@ -11,6 +11,7 @@ import { LAST_COPY_WAIT_MS, ensureChannel } from "./cloudSync";
 import { countLink } from "./sourceMountsShared";
 import { trashNode } from "./orgTreeShared";
 import { PROVIDER_NAME, ability as abilityValue, abilityStates, connectorProvider, defaultNickname, isConnectionColour, nextColour, offeredAbilities } from "./connectionsShared";
+import { dropConnectionLayers } from "./calendarLayers";
 
 /*
  * What a student sees and does with their cloud connections: Notion
@@ -190,16 +191,19 @@ export const save = mutation({
       // Reconnected: whatever waited on the old token goes again.
       const parked = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", existing._id)).take(100);
       for (const binding of parked) if (binding.state === "parked") await flagBinding(ctx, binding, "pull", { unstick: true, trigger: "manual" });
+      await findCalendars(ctx, existing._id, args.provider, args.abilities);
       return existing._id;
     }
     const count = await ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(CONNECTIONS_LISTED);
     if (count.length >= CONNECTIONS_LISTED) throw new Error("CONNECTION_LIMIT: Disconnect one first.");
-    return ctx.db.insert("cloudConnections", {
+    const connectionId = await ctx.db.insert("cloudConnections", {
       accountId: actor.accountId, provider: args.provider, externalId: args.externalId, ...fields, createdAt: at,
       nickname: defaultNickname(args.provider, args.email, fields.label),
       colour: nextColour(count.map((row) => row.colour)),
       abilities: args.abilities ?? { files: "on" },
     });
+    await findCalendars(ctx, connectionId, args.provider, args.abilities);
+    return connectionId;
   },
 });
 
@@ -506,6 +510,12 @@ export const setColour = mutation({
  * or asks for it on. On needs the provider's consent unless it was already
  * granted, so the answer says whether the app should send the person there.
  */
+/** Calendar or tasks just granted: the account's calendars and lists are found and fetched. */
+async function findCalendars(ctx: MutationCtx, connectionId: Id<"cloudConnections">, provider: string, abilities: { calendar?: "on"; tasks?: "on" } | undefined) {
+  if (provider === "notion" || (!abilities?.calendar && !abilities?.tasks)) return;
+  await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "calendar", connectionId, provider: provider as "google" | "microsoft" } });
+}
+
 export const setAbility = mutation({
   args: { connectionId: v.id("cloudConnections"), ability: abilityValue, on: v.boolean() },
   handler: async (ctx, args) => {
@@ -517,6 +527,8 @@ export const setAbility = mutation({
     if (!args.on) {
       delete abilities[args.ability];
       await ctx.db.patch(connection._id, { abilities, updatedAt: Date.now() });
+      // Calendars and lists leave Spectra with the ability; they stay in the account.
+      if (args.ability === "calendar" || args.ability === "tasks") await dropConnectionLayers(ctx, connection._id, args.ability);
       return { status: "off" as const };
     }
     if (states[args.ability] === "on") return { status: "on" as const };

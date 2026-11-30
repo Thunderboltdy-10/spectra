@@ -20,6 +20,7 @@ import { raiseNeedsYou } from "./needsYou";
 import { blobStoreConfig } from "./blobStore";
 import { blobAddress, blobReadExpiry } from "../shared/blob-signing";
 import { addConnectorSend, connectorSendsToday } from "./costCanary";
+import { dropConnectionLayers } from "./calendarLayers";
 import {
   BINDINGS_PER_WORK, DAY_MS, PERSON_SENDS_PER_DAY, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
   REMOTE_GONE_KEEP_MS, RETRY_DELAYS_MS, SCAN_DELAY_MS, SEND_STALE_MS, budgetOpensAt, flagBinding, idleFor,
@@ -92,6 +93,7 @@ export const finishDisconnect = internalMutation({
     }
     await removeMountsForConnection(ctx, connectionId);
     await removeChannels(ctx, connectionId);
+    await dropConnectionLayers(ctx, connectionId);
     await ctx.db.delete(connectionId);
     await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: {
       kind: "revoke", provider: connection.provider, accountId: connection.accountId, token: connection.token,
@@ -241,6 +243,13 @@ const job = v.union(
     provider: v.optional(connectorProvider) }),
   v.object({ kind: v.literal("changes"), connectionId: v.id("cloudConnections"), round: v.optional(v.number()), provider: v.optional(connectorProvider) }),
   v.object({ kind: v.literal("channel"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider) }),
+  // Calendars and task lists (convex/calendarLayers.ts): find them, then fetch one layer or every shown one.
+  v.object({ kind: v.literal("calendar"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider), layerId: v.optional(v.id("calendarLayers")) }),
+  // An outside task marked done (or not) in Spectra, told to its list.
+  v.object({
+    kind: v.literal("taskDone"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider),
+    itemId: v.id("outsideItems"), listId: v.string(), taskId: v.string(), done: v.boolean(),
+  }),
   v.object({
     kind: v.literal("revoke"),
     provider: connectorProvider,
@@ -284,6 +293,8 @@ export const send = internalAction({
     } else if (!outcome.ok) {
       console.warn(`[connectors] ${work.kind} failed: ${outcome.error}`);
       if (work.kind === "changes") await ctx.runMutation(internal.cloudSync.scanFailed, { connectionId: work.connectionId });
+      if (work.kind === "calendar") await ctx.runMutation(internal.calendarLayers.syncFailed, { connectionId: work.connectionId, layerId: work.layerId, code: outcome.error.slice(0, 60) });
+      if (work.kind === "taskDone") await ctx.runMutation(internal.calendarLayers.taskDoneFailed, { itemId: work.itemId, done: work.done, code: outcome.error.slice(0, 60) });
     } else if (work.kind === "changes" && outcome.state === "more" && (work.round ?? 0) + 1 < SCAN_ROUNDS) {
       // A long run of Drive changes: the next round starts where this one stopped.
       await ctx.scheduler.runAfter(2_000, internal.cloudSync.send, {
@@ -420,6 +431,7 @@ export const connection = internalQuery({
       _id: row._id, provider: row.provider, externalId: row.externalId, accountId: row.accountId, state: row.state,
       token: row.token, channelId: row.channelId, channelResourceId: row.channelResourceId,
       channelExpiresAt: row.channelExpiresAt, changesPageToken: row.changesPageToken,
+      abilities: { calendar: row.abilities?.calendar, tasks: row.abilities?.tasks },
     };
   },
 });

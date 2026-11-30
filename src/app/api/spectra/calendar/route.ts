@@ -80,8 +80,19 @@ export async function POST(request: NextRequest) {
         }),
       });
     }
-    if (action === "adoptAsTask")
-      return ok({ data: await convexMutation("calendar:adoptAsTask", { itemId: text(body.itemId, 180) }) });
+    if (action === "makePlanFor")
+      return ok({ data: await convexMutation("calendar:makePlanFor", { itemId: text(body.itemId, 180) }) });
+    if (action === "editPersonalItem")
+      return ok({
+        data: await convexMutation("calendar:editPersonalItem", {
+          itemId: text(body.itemId, 180),
+          ...(typeof body.title === "string" ? { title: text(body.title, 500) } : {}),
+          ...(typeof body.notes === "string" ? { notes: String(body.notes).slice(0, 20_000) } : {}),
+          ...(Array.isArray(body.linkedArtifactIds)
+            ? { linkedArtifactIds: body.linkedArtifactIds.filter((id): id is string => typeof id === "string").slice(0, 50) }
+            : {}),
+        }),
+      });
     if (action === "scheduleTask") {
       const startAt = finite(body.startAt);
       const endAt = finite(body.endAt);

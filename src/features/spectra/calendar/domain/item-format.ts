@@ -18,6 +18,7 @@ export function formatDay(value: number, timezone: string) {
 }
 
 export function layerFor(item: CalendarItem): CalendarLayerKey {
+  if (item.outside) return "outside";
   if (item.kind === "official_event") return "classes";
   if (item.kind === "official_deadline") return "deadlines";
   if (item.kind === "scheduled_work_block") return "work";

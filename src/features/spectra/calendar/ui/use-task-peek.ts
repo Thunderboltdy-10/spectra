@@ -27,23 +27,6 @@ export function isPeekable(item: CalendarItem) {
   return Boolean(planWorkId(item) || schoolRecordOf(item) || item.officialDeadlineItemId);
 }
 
-/**
- * Something added before everything on the calendar was a task: it becomes
- * one when pressed (calendar:adoptAsTask). Lessons and school entries do not.
- */
-export function isAdoptable(item: CalendarItem) {
-  return (
-    ["personal_event", "task", "milestone", "reminder"].includes(item.kind) &&
-    !item.sourceLocked &&
-    !item.source &&
-    !item.seriesId &&
-    !planWorkId(item) &&
-    // Mirrors calendar:adoptAsTask: it needs a day, and a several-day stretch stays an entry.
-    item.startAt !== undefined &&
-    !(item.allDay && item.endAt !== undefined && item.endAt - item.startAt > 86_400_000)
-  );
-}
-
 export function useTaskPeek() {
   const [peek, setPeek] = useState<TaskPeekState | null>(null);
   const timer = useRef<number | undefined>(undefined);

@@ -29,47 +29,40 @@ left, scrolled to the same spot.
 
 ## Panes and tabs
 
-Two panes, two rows of tabs, and nothing else to learn:
+Two panes, and a row of tabs only where it earns its place (changed after Phase 4 from Pablo's review):
 
-- **Main** has a row of tabs along its top. A tab holds a page (Library, Calendar), an artifact or a thread. The rail
-  opens its page in the current tab; Ctrl+click, a middle click or "Open in new tab" in the object menu opens a new one.
-- **Side** (the right panel) has its own row of tabs at its top, the same tabs in a narrower pane. Closing its last tab
-  closes the panel.
-- **Drag anything anywhere.** A tab drags within its row to reorder and across to the other row to move panes. A thread
-  card on the island, an artifact chip in a thread and a Library row all drag onto either row and become a tab where
-  they drop. While dragging, the row under the pointer opens a gap where the tab will land, and the other pane glows
-  faintly so it reads as a place to drop. Dropping on the open middle of Side opens it there as a new tab.
-- **A thread in Main is the full-size thread view.** There is no separate "full screen thread" page: dragging the
-  island's thread into Main, or pressing its expand button, grows the card into the pane (one shared-element
-  transition, MOTION.md) while the rail and the tabs stay put. The address changes without a reload and without the
-  page blinking. The same is true of an artifact: Main shows it full size, Side shows it beside the page. Moving a tab
-  between panes never reloads what is in it; a thread keeps its scroll and its draft, an artifact keeps its caret.
-- **The tab shows what it holds**: the object's glyph and name, a dot while the AI is working in it, and its synced
-  state only when it isn't Synced. A row with more tabs than fit scrolls; tabs narrow to their glyph before that.
-- **Keys**: Ctrl+W closes the tab, Ctrl+Tab and Ctrl+Shift+Tab move between tabs of the pane in focus, and
-  Ctrl+Alt+→ / ← moves the tab to the other pane.
-- **Kept per device**: each pane's tabs and their order come back after a reload (device storage), and Back and
-  Forward work across tabs as they do across pages (below).
-- Narrow screens: one pane; the Side row folds into Main's (329).
+- **Main** is the page. The rail opens its page in place; Ctrl+click and a middle click are the browser's own (a new
+  browser tab). Only the **Library** and a **workspace** have a row along the top: their open works, as tabs, with a
+  "+" for a new one. Every other page keeps the whole height for itself.
+- **Side** (the right panel) holds one artifact or any number of threads. Its row of tabs shows **only while a thread
+  is in front**, and lists only threads. An artifact beside keeps its own header (its place, expand, synced state,
+  menu, close) and is never held as a tab; a page beside (an account) has a header of its own too. Closing the
+  artifact brings back the thread it covered; closing the last thread closes the panel.
+- The thread panel keeps its own header and actions (Follow AI while it works, Open as page, Close); its tab already
+  names it, so the title in that header is hidden while the row shows.
+- **Drag onto the Side.** A thread card on the island, an artifact chip in a thread and a Library row all drag onto
+  the Side and open there; with no Side open, the right edge offers "Open beside" while something is dragged. Thread
+  tabs drag within the Side's row to reorder. Ctrl+Shift+click on a thread or artifact link opens it beside.
+- **The tab shows what it holds**: the thread's glyph and name and a dot while the AI is working in it.
+- **Keys**: with the Side in focus, Ctrl+W closes its thread and Ctrl+Tab and Ctrl+Shift+Tab move between its threads.
+  Ctrl+Alt+→ moves what Main shows beside; Ctrl+Alt+← opens what the Side shows full size.
+- **Kept per device**: the Side's threads and their order come back after a reload (device storage).
+- Narrow screens: one pane; the Side opens over the page (329).
 
 How it is built (`src/features/spectra/panes/`):
 
 - `pane-model.ts` is pure: following an address, opening, closing, moving and cycling tabs, and reading kept tabs.
-  A Main tab follows the address like a browser tab; a sub-page (Connections' Computers) stays in its page's tab, and
-  a place another tab already shows brings that tab forward instead. Main keeps 12 tabs, Side 6; past that the oldest
-  goes. One store (`pane-store.ts`, `spectra.panes.v1`, cleared on sign-out) serves both rows, the Side host and every
-  drag.
-- The Library and a workspace unfold, in their tab's place in Main's row, into their own open works (the shell's tab
-  slot), so their works are tabs in the same row rather than a second row.
-- Side is one per device, not per page: the same tabs come back on every page that has a Side. Home, the Library and
-  Agents keep their own side panels for now; dropping there opens Main instead. One artifact at a time beside, any
-  number of threads (each kept mounted, so switching keeps scroll and draft). Pages that can sit beside: an account
-  (`side:account:<id>`, from Connections' "Open beside"); "Open full size" on its row moves it to Main.
-- Tabs drag with the browser's own drag; the island's cards lift out (drag upward past the island) and land with
-  `spotAt`. With no Side open, the right edge offers "Open beside" while something is dragged.
-- The tab row sits outside `#main-content`, so "Skip to content" passes it.
-- A browser keeps Ctrl+W and Ctrl+Tab for itself; they work in Spectra's desktop window. Ctrl+Alt+arrows work
-  everywhere.
+  Main still follows the address underneath (no row shows it), so moving a thread or an artifact between the panes
+  works the same on every page. Main keeps 12 entries, Side 6; past that the oldest goes. One store
+  (`pane-store.ts`, `spectra.panes.v1`, cleared on sign-out) serves the Library row, the Side host and every drag.
+- The Library's and a workspace's own open works render in the shell's tab slot, the only thing in the top row.
+- Side is one per device, not per page: the same threads come back on every page that has a Side. Home, the Library
+  and Agents keep their own side panels for now. One artifact at a time beside, any number of threads (each kept
+  mounted, so switching keeps scroll and draft). Pages that can sit beside: an account (`side:account:<id>`, from
+  Connections' "Open beside"); "Open full size" in its header moves it to Main.
+- The top row sits outside `#main-content`, so "Skip to content" passes it.
+- Focus comes back to where it was only when it was reached by keyboard (`scroll-memory.tsx`); a click's focus is not
+  restored, so no stray focus ring shows on return.
 
 ## Moving around without getting lost
 

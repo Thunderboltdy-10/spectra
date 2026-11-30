@@ -87,7 +87,8 @@ export async function syncTaskWorkProjection(ctx: Pick<MutationCtx, "db">, artif
     const same = (Object.keys(value) as (keyof typeof value)[]).every((field) => existing[field] === value[field]) &&
       JSON.stringify(existing.linkedArtifactIds) === JSON.stringify(linkedArtifactIds);
     if (same) return true;
-    await ctx.db.patch(existing._id, { ...value, linkedArtifactIds, revision: existing.revision + 1, updatedAt: now });
+    const completedAt = done ? existing.completedAt ?? now : undefined;
+    await ctx.db.patch(existing._id, { ...value, completedAt, linkedArtifactIds, revision: existing.revision + 1, updatedAt: now });
     await upsertCalendarItemReadModel(ctx, (await ctx.db.get(existing._id))!);
     return true;
   }

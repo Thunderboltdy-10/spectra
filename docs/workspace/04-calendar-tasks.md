@@ -38,8 +38,11 @@ the Library list, and done tasks disappear 30 days after they were done.
   class, list.
 - Quick add at the top: typing "Bio essay Friday" makes a task due Friday in the default list (Spectra's own unless
   changed). The date is read in the browser.
-- Each row: done circle, title, due, source glyph, class chip. Opening shows the side panel: notes, due and start,
-  list, linked artifacts, "Make a plan for this", "Open in its source" for outside tasks.
+- Each row: done circle, title, due, source glyph, class chip. Opening a row unfolds it in place. A task the person
+  added is written right there: the title and notes are fields that save when left (a short mint sweep says it
+  saved, and pressing elsewhere to close the row saves too), linked artifacts, "Show in Calendar", "Make a plan for
+  this" (which becomes "Open the plan" once the plan is linked) and Delete. School tasks open their school record;
+  outside tasks show "Open in its source". The Calendar card of the same task has the same fields.
 - **Assignments** (11) are tasks with an artifact attached: the row shows the artifact's glyph and its hand-in state
   (Not started, Started, Handed in, Returned). Opening it opens the person's copy of the artifact with **Hand in** in
   its header.
@@ -155,8 +158,10 @@ start, a status, its source and list, its class or place, and linked artifacts.
 | Google Tasks, To Do | `outsideItems` (below) | Two-way per list |
 
 **Plans stay artifacts.** A Plan (a board or timeline of many tasks) is an artifact in the Library. Its tasks appear in
-Tasks like any other. "Make a plan for this" on a task creates a Plan artifact in the task's class or place, linked to
-the task, using today's adopt-as-task path.
+Tasks like any other. "Make a plan for this" on a task (`calendar:makePlanFor`) creates "Your plan for <task>", a
+Plan artifact carrying the task's notes, links it first on the task and opens it in the Side; pressing it again opens
+the same plan. A task's own title, notes and links change through `calendar:editPersonalItem`; the old adopt-as-task
+path is gone, and adding a task or an event never makes an artifact.
 
 **ManageBac stops creating an artifact per task.** Today every ManageBac task becomes a planner artifact and a Library
 node, which floods the Library. From now on a ManageBac task is its school record plus one deadline row with the
@@ -222,6 +227,10 @@ outside calendars keep their own reminders, so nothing is reminded twice.
   `outsideItemLinks`.
 - The migration runs per person, in batches, with a count before and after; it is undoable for 30 days from a saved
   list of what it changed.
+- As shipped (Phase 5): two rounds in `taskMoves`, the school round and the **hand** round (`round: "hand"`). The hand
+  round turns each untouched hand-made task work into its row again (notes from the work's description, links kept)
+  and archives the work; a work with subtasks, attachments, a progress note, personal overlay, more than one task or
+  planned time stays a work and opens from its row ("Open task"). Settings lists one "Put back" per round under Tasks.
 
 ## Decisions
 

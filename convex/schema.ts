@@ -1678,6 +1678,8 @@ export default defineSchema({
     removed: v.number(),
     plans: v.number(),
     noticedAt: v.optional(v.number()),
+    /** Which move: school tasks (none), or tasks the person made by hand ("hand"). */
+    round: v.optional(v.literal("hand")),
   })
     .index("by_account", ["accountId"])
     .index("by_state_undo", ["state", "undoUntil"]),
@@ -1687,8 +1689,11 @@ export default defineSchema({
     moveId: v.id("taskMoves"),
     accountId: v.id("accounts"),
     artifactId: v.id("spectraArtifacts"),
-    recordId: v.id("externalRecords"),
-    action: v.union(v.literal("removed"), v.literal("plan")),
+    /** The school task, for school tasks. */
+    recordId: v.optional(v.id("externalRecords")),
+    /** The calendar row a hand-made task became ("row"). */
+    itemId: v.optional(v.id("calendarItems")),
+    action: v.union(v.literal("removed"), v.literal("plan"), v.literal("row")),
     oldTitle: v.string(),
     oldNodeName: v.optional(v.string()),
     oldParentId: v.optional(v.id("orgNodes")),
@@ -1907,6 +1912,8 @@ export default defineSchema({
     seriesId: v.optional(v.string()),
     legacyArtifactId: v.optional(v.id("spectraArtifacts")),
     legacyEventId: v.optional(v.string()),
+    /** When a task was done: 30 days later the sweeper removes it (04, "How long things stay"). */
+    completedAt: v.optional(v.number()),
     /** Caller-owned identity for retrying one scheduled work-block request. */
     idempotencyKey: v.optional(v.string()),
     /** Original request and source identity; canonical targets remain on the block. */
@@ -1934,7 +1941,8 @@ export default defineSchema({
     .index("by_task_item", ["taskItemId"])
     .index("by_legacy_event", ["legacyArtifactId", "legacyEventId"])
     .index("by_schedule_idempotency", ["ownerAccountId", "idempotencyKey"])
-    .index("by_account_series", ["ownerAccountId", "seriesId"]),
+    .index("by_account_series", ["ownerAccountId", "seriesId"])
+    .index("by_status_completed", ["status", "completedAt"]),
 
   // Calendar discovery never needs the payload-bearing planner/timetable
   // artifact or the canonical calendar row. These two compact tables are
@@ -2161,6 +2169,132 @@ export default defineSchema({
   })
     .index("by_school_period", ["schoolId", "periodKey"])
     .index("by_school_updated", ["schoolId", "updatedAt"]),
+
+  /*
+   * Calendars and task lists from outside Spectra, shown side by side as
+   * layers (docs/workspace/04-calendar-tasks.md). A person's own: a Google or
+   * Outlook calendar, a task list, or a calendar link. A school's: a link the
+   * school admin adds, read by every member. Nothing is copied between them.
+   */
+  calendarLayers: defineTable({
+    accountId: v.optional(v.id("accounts")),
+    schoolId: v.optional(v.id("schools")),
+    connectionId: v.optional(v.id("cloudConnections")),
+    source: v.union(v.literal("google"), v.literal("microsoft"), v.literal("link")),
+    kind: v.union(v.literal("calendar"), v.literal("tasks")),
+    /** The provider's calendar or list id; for a link, a hash of its address. */
+    providerId: v.string(),
+    /** A calendar link's address. Never sent to the page whole. */
+    url: v.optional(v.string()),
+    name: v.string(),
+    colour: v.string(),
+    writable: v.boolean(),
+    shown: v.boolean(),
+    primary: v.optional(v.boolean()),
+    hideDuplicates: v.optional(v.boolean()),
+    showDeclined: v.optional(v.boolean()),
+    /** Google's sync token or Graph's delta link: only what changed is fetched next. */
+    cursor: v.optional(v.string()),
+    fetchedAt: v.optional(v.number()),
+    checkedAt: v.optional(v.number()),
+    /** Set by a push or Sync now; the next fetch clears it. */
+    changedAt: v.optional(v.number()),
+    state: v.union(v.literal("ready"), v.literal("syncing"), v.literal("no_access"), v.literal("too_big"), v.literal("failed")),
+    error: v.optional(v.string()),
+    itemCount: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_account", ["accountId", "createdAt"])
+    .index("by_school", ["schoolId", "createdAt"])
+    .index("by_connection", ["connectionId", "kind"])
+    .index("by_source_checked", ["source", "checkedAt"]),
+
+  /*
+   * A cache of outside events and tasks inside the window (30 days back, 180
+   * ahead). Lean on purpose: no read models, no triggers. The page reads it by
+   * layer and date and merges it with Spectra's own items in the browser.
+   */
+  outsideItems: defineTable({
+    layerId: v.id("calendarLayers"),
+    kind: v.union(v.literal("event"), v.literal("task")),
+    providerId: v.string(),
+    icalUid: v.optional(v.string()),
+    title: v.string(),
+    /** Events: start and end. All-day ones run from UTC midnight to UTC midnight. Tasks: none. */
+    startAt: v.optional(v.number()),
+    endAt: v.optional(v.number()),
+    allDay: v.boolean(),
+    timezone: v.optional(v.string()),
+    location: v.optional(v.string()),
+    description: v.optional(v.string()),
+    status: v.optional(v.union(v.literal("confirmed"), v.literal("tentative"), v.literal("cancelled"))),
+    declined: v.optional(v.boolean()),
+    dueAt: v.optional(v.number()),
+    doneAt: v.optional(v.number()),
+    /** A repeating series, kept once; the browser expands it. */
+    rule: v.optional(v.string()),
+    exdates: v.optional(v.array(v.number())),
+    seriesId: v.optional(v.string()),
+    originalStartAt: v.optional(v.number()),
+    repeats: v.boolean(),
+    webUrl: v.optional(v.string()),
+    version: v.optional(v.string()),
+    /** After this (plus 30 days) the sweeper removes the row: an event's end, a series' last day, a done task's done time. */
+    keepUntil: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_keep", ["keepUntil"])
+    .index("by_layer_start", ["layerId", "startAt"])
+    .index("by_layer_provider", ["layerId", "providerId"])
+    .index("by_layer_repeats", ["layerId", "repeats"])
+    .index("by_layer_due", ["layerId", "dueAt"])
+    .index("by_layer_done", ["layerId", "doneAt"]),
+
+  /*
+   * What a person attaches to an outside event, task or a lesson: keyed by
+   * the provider's identity (or the lesson's slot and date), so it outlives
+   * the cached row leaving the window.
+   */
+  outsideItemLinks: defineTable({
+    accountId: v.id("accounts"),
+    key: v.string(),
+    title: v.string(),
+    workIds: v.array(v.id("spectraArtifacts")),
+    note: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_account_key", ["accountId", "key"]),
+
+  /*
+   * One small row per school and academic year: the term dates, days off, the
+   * break rule and the admin's "This week is Week 2". Cycle days count school
+   * days only; lessons are worked out from this and the timetable, never
+   * stored per date.
+   */
+  schoolDays: defineTable({
+    schoolId: v.id("schools"),
+    yearStartsOn: v.string(),
+    yearEndsOn: v.string(),
+    terms: v.array(v.object({ startsOn: v.string(), endsOn: v.string() })),
+    daysOff: v.array(v.object({ startsOn: v.string(), endsOn: v.optional(v.string()), name: v.optional(v.string()), from: v.union(v.literal("admin"), v.literal("calendar")) })),
+    cycleLength: v.number(),
+    breakRule: v.union(v.literal("continue"), v.literal("restart")),
+    corrections: v.array(v.object({ weekOf: v.string(), week: v.number(), at: v.number() })),
+    /** When the timetable, terms and days off were last read. */
+    readAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_school_year", ["schoolId", "yearStartsOn"]),
+
+  /** The secret link that shows a person's Spectra events in another calendar. Reset makes a new one. */
+  calendarFeeds: defineTable({
+    accountId: v.id("accounts"),
+    token: v.string(),
+    createdAt: v.number(),
+    readAt: v.optional(v.number()),
+  })
+    .index("by_token", ["token"])
+    .index("by_account", ["accountId"]),
 
   calendarMigrations: defineTable({
     ownerAccountId: v.id("accounts"),

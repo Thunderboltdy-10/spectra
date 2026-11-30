@@ -326,6 +326,8 @@ const COMMANDS: Record<string, ApplicationCommand> = {
   },
   create_calendar_personal_event: {
     input: z.object({
+      /** A plain to-do on the Tasks list instead of an event. */
+      kind: z.enum(["personal_event", "task"]).optional(),
       title: z.string().min(1).max(500),
       ...calendarTime,
       timezone: z.string(),

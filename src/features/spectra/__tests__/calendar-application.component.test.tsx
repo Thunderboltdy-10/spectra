@@ -22,6 +22,7 @@ vi.mock("sonner", () => ({
 }));
 
 // A school task opens through the router and Convex; here it only needs to exist.
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/calendar", useSearchParams: () => new URLSearchParams() }));
 vi.mock("../school/open-school-task", () => ({
   schoolTaskHref: (recordId: string) => `/school?task=${recordId}`,
   useOpenSchoolTask: () => ({ open: vi.fn(), onTaskClick: () => vi.fn(), workOf: () => Promise.resolve(null) }),
@@ -163,10 +164,10 @@ describe("Calendar application", () => {
       return json(200, payload);
     });
     act(() => spectraBus.emit("calendar.changed", {}));
-    await screen.findByRole("button", { name: "Load more" });
+    await screen.findByRole("button", { name: "Show it" });
     expect(page).toBe(8);
     expect(screen.queryByTitle(blockTitled("Essay draft"))).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show it" }));
     await screen.findByTitle(blockTitled("Fresh 9"));
     expect(screen.getByTitle(blockTitled("Fresh 1"))).toBeTruthy();
     expect(screen.queryByTitle(blockTitled("Essay draft"))).toBeNull();
@@ -178,7 +179,7 @@ describe("Calendar application", () => {
     installFetch(() => undefined);
     const { container } = render(<CalendarApplication />);
     await waitFor(() => expect(container.querySelector(".spectra-calendar-week-caption")?.textContent).toBe("Oct"));
-    fireEvent.click(screen.getByRole("button", { name: "Next range" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Next (week|day|month)/ }));
     await waitFor(() => expect(container.querySelector(".spectra-calendar-week-caption")?.textContent).toBe("Nov"));
   });
 

@@ -11,6 +11,7 @@ import { bumpPolicyVersion } from "./authorityShared";
 import { releaseClaimsForAccount } from "./regionClaims";
 import { releasePayloadIfUnreferenced } from "./payloadLifecycle";
 import { deleteStorageIfNoOtherBinding } from "./durableStorageBindings";
+import { dropLayer } from "./calendarLayers";
 import { limitUsage, schoolStorageRow } from "./metering";
 import { platformAiMonth, schoolAiMonth } from "./aiCost";
 
@@ -4205,6 +4206,9 @@ export const PURGE_SCHOOL_TABLES = [
   "spectraWorkspaces",
   // Personal calendars, ManageBac selections/imports and read-model/job rows
   // all carry the school partition but were missing from the purge.
+  // A school's calendar links go with their cached events; its year with it.
+  "calendarLayers",
+  "schoolDays",
   "calendarItems",
   "calendarMigrations",
   "calendarPeriodMaps",
@@ -4274,6 +4278,8 @@ export const PURGE_SCHOOL_INDEXES: Partial<
   spectraArtifacts: "by_school_status",
   spectraWorkspaces: "by_school_status",
   calendarPeriodMaps: "by_school_updated",
+  calendarLayers: "by_school",
+  schoolDays: "by_school_year",
   managebacResourceImports: "by_school_updated",
   semanticIndexQueue: "by_school",
   semanticChunks: "by_school",
@@ -4477,6 +4483,11 @@ async function purgeSchoolRows(
     // would orphan the student's built code in storage.
     const storageId = (row as unknown as { storageId?: Id<"_storage"> })
       .storageId;
+    if (table === "calendarLayers") {
+      // A layer leaves with its cached events, in batches of its own.
+      await dropLayer(ctx, row._id as unknown as Id<"calendarLayers">);
+      continue;
+    }
     if (
       (table === "spectraRuntimeBuilds" || table === "schoolFiles") &&
       storageId &&

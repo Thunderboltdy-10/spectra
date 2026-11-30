@@ -106,8 +106,8 @@ function AppShellContent({ children }: { children: ReactNode }) {
           noScroll && "overflow-hidden",
         )}
       >
-        {/* Main's row of tabs (01, "Panes and tabs"), outside the content so "Skip to content" passes it. */}
-        <header className="spectra-shell-tab-header pane-main-header shrink-0">
+        {/* The Library's row of open works (01, "Panes and tabs"), outside the content so "Skip to content" passes it. */}
+        <header className="spectra-shell-tab-header pane-main-header shrink-0" hidden={!workTabs}>
           <Suspense fallback={<div id="spectra-shell-tab-slot" hidden />}>
             <MainTabRow />
           </Suspense>

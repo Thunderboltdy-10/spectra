@@ -6,7 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { interpretCalendarMutationResult } from "../src/features/spectra/calendar/domain/command";
-import { syncTaskWorkProjection } from "./calendarTaskWork";
+import { createTaskWork, syncTaskWorkProjection } from "./calendarTaskWork";
 
 const modules = import.meta.glob("./**/*.ts");
 const identity = {
@@ -278,6 +278,20 @@ describe("Calendar overview range-bounded reads", () => {
 });
 
 
+/** A task work from before hand-added tasks became rows, with its calendar entry. */
+async function taskWorkOnCalendar(
+  t: ReturnType<typeof setupTest>,
+  seeded: { accountId: Id<"accounts">; schoolId: Id<"schools"> },
+  draft: { title: string; startAt: number; allDay: boolean },
+) {
+  const item = await t.run(async (ctx) => {
+    const { artifactId } = await createTaskWork(ctx, seeded, { ...draft, timezone: "Europe/Madrid", createdBy: "human" });
+    await syncTaskWorkProjection(ctx, (await ctx.db.get(artifactId))!);
+    return ctx.db.query("calendarItems").filter((q) => q.eq(q.field("planArtifactId"), artifactId)).first();
+  });
+  return { ...item!, id: item!._id };
+}
+
 describe("Calendar personal events", () => {
   it("can be moved and resized like the owner's own work blocks", async () => {
     const t = setupTest();
@@ -294,7 +308,7 @@ describe("Calendar personal events", () => {
     expect(moved).toMatchObject({ startAt: 1_790_337_600_000, endAt: 1_790_341_200_000 });
     expect(interpretCalendarMutationResult({
       type: "calendar.move_work_block", itemId, startAt: moved.startAt!, endAt: moved.endAt!, expectedRevision: created.revision,
-    }, moved).postcondition).toMatchObject({ kind: "personal_event", linkedTask: true });
+    }, moved).postcondition).toMatchObject({ kind: "personal_event", linkedTask: false });
     const resized = await user.mutation(api.calendar.resizeWorkBlock, {
       itemId, endAt: 1_790_343_000_000, expectedRevision: moved.revision,
     });
@@ -304,17 +318,13 @@ describe("Calendar personal events", () => {
     }, resized).postcondition).toMatchObject({ kind: "personal_event", startAt: moved.startAt, endAt: resized.endAt });
   });
 
-  it("is one task: what is added opens as a task artifact, and the calendar and the artifact move together", async () => {
+  it("keeps an older task work and its calendar entry moving together", async () => {
     const t = setupTest();
-    await seedCalendarTask(t);
+    const seeded = await seedCalendarTask(t);
     const user = t.withIdentity(identity);
     const day = 1_790_380_740_000;
-    const created = await user.mutation(api.calendar.createPersonalItem, {
-      kind: "personal_event", title: "Hand in the essay", startAt: day, endAt: day + 86_400_000, allDay: true, timezone: "Europe/Madrid", actorKind: "ai",
-    });
+    const created = await taskWorkOnCalendar(t, seeded, { title: "Hand in the essay", startAt: day, allDay: true });
     expect(created).toMatchObject({ kind: "task", allDay: true, startAt: day, endAt: day });
-    expect(interpretCalendarMutationResult({ type: "calendar.create_personal_event", title: "Hand in the essay", startAt: day, endAt: day + 86_400_000, allDay: true, timezone: "Europe/Madrid" }, created).postcondition)
-      .toMatchObject({ kind: "task", startAt: day, endAt: day, linkedTask: true });
     const workId = created.planArtifactId as Id<"spectraArtifacts">;
     const work = () => t.run((ctx) => ctx.db.get(workId));
     expect(await work()).toMatchObject({ blueprintKey: "planner_task", content: { taskTitle: "Hand in the essay", dueAt: day, allDay: true } });
@@ -340,11 +350,9 @@ describe("Calendar personal events", () => {
 
   it("takes a task's calendar entry into the Trash with it and back", async () => {
     const t = setupTest();
-    await seedCalendarTask(t);
+    const seeded = await seedCalendarTask(t);
     const user = t.withIdentity(identity);
-    const created = await user.mutation(api.calendar.createPersonalItem, {
-      kind: "task", title: "Buy boots", startAt: 1_790_380_740_000, allDay: true, timezone: "Europe/Madrid", actorKind: "ai",
-    });
+    const created = await taskWorkOnCalendar(t, seeded, { title: "Buy boots", startAt: 1_790_380_740_000, allDay: true });
     const node = await t.run((ctx) => ctx.db.query("orgNodes").withIndex("by_kind_source", (q) => q.eq("kind", "work").eq("sourceId", created.planArtifactId!)).first());
     const status = async () => (await t.run((ctx) => ctx.db.get(created.id as Id<"calendarItems">)))!.status;
     await user.mutation(api.orgTree.trash, { nodeIds: [node!._id] });
@@ -381,6 +389,37 @@ describe("Calendar personal events", () => {
   });
 });
 
+describe("What a person adds is a row", () => {
+  it("keeps a dated task and an event as rows, edits them, and makes one plan for them on request", async () => {
+    const t = setupTest();
+    const seeded = await seedCalendarTask(t);
+    const user = t.withIdentity(identity);
+    const before = (await t.run((ctx) => ctx.db.query("spectraArtifacts").collect())).length;
+    const task = await user.mutation(api.calendar.createPersonalItem, {
+      kind: "task", title: "Bio essay", startAt: 1_790_294_400_000, allDay: true, timezone: "Europe/Madrid",
+    });
+    const event = await user.mutation(api.calendar.createPersonalItem, {
+      kind: "personal_event", title: "Dentist", startAt: 1_790_330_400_000, endAt: 1_790_334_000_000, timezone: "Europe/Madrid",
+    });
+    for (const created of [task, event]) expect((await t.run((ctx) => ctx.db.get(created.id as Id<"calendarItems">)))?.planArtifactId).toBeUndefined();
+    expect(await t.run((ctx) => ctx.db.query("spectraArtifacts").collect())).toHaveLength(before);
+    expect(await t.run((ctx) => ctx.db.query("orgNodes").filter((q) => q.eq(q.field("accountId"), seeded.accountId)).collect()).then((nodes) => nodes.filter((node) => node.kind === "work" && node.name === "Bio essay"))).toHaveLength(0);
+
+    const taskId = task.id as Id<"calendarItems">;
+    await user.mutation(api.calendar.editPersonalItem, { itemId: taskId, title: "Bio essay draft", notes: "Two pages" });
+    expect(await t.run((ctx) => ctx.db.get(taskId))).toMatchObject({ title: "Bio essay draft", notes: "Two pages", revision: 2 });
+
+    const { artifactId } = await user.mutation(api.calendar.makePlanFor, { itemId: taskId });
+    expect(await user.mutation(api.calendar.makePlanFor, { itemId: taskId })).toEqual({ artifactId });
+    const plan = await t.run((ctx) => ctx.db.get(artifactId));
+    expect(plan?.title).toBe("Your plan for Bio essay draft");
+    expect((await t.run((ctx) => ctx.db.get(taskId)))?.linkedArtifactIds).toEqual([artifactId]);
+    // The plan has no day of its own: the task stays the only thing on the calendar.
+    const items = await t.run((ctx) => ctx.db.query("calendarItems").filter((q) => q.eq(q.field("planArtifactId"), artifactId)).collect());
+    expect(items).toHaveLength(0);
+  });
+});
+
 describe("Calendar entries that stay entries", () => {
   it("keeps imported events and several-day stretches as plain entries, never made into tasks", async () => {
     const t = setupTest();
@@ -398,9 +437,9 @@ describe("Calendar entries that stay entries", () => {
     for (const created of [imported, trip]) {
       const item = await t.run((ctx) => ctx.db.get(created.id as Id<"calendarItems">));
       expect(item?.planArtifactId).toBeUndefined();
-      expect(await user.mutation(api.calendar.adoptAsTask, { itemId: created.id as Id<"calendarItems"> })).toBeNull();
-      expect((await t.run((ctx) => ctx.db.get(created.id as Id<"calendarItems">)))?.status).toBe("active");
+      expect(item?.status).toBe("active");
     }
+    await expect(user.mutation(api.calendar.makePlanFor, { itemId: imported.id as Id<"calendarItems"> })).rejects.toThrow(/CALENDAR_SOURCE_LOCKED/);
     const trips = await t.run((ctx) => ctx.db.get(trip.id as Id<"calendarItems">));
     expect(trips?.endAt).toBe(1_790_294_400_000 + 3 * day);
     const tasks = await t.run((ctx) => ctx.db.query("spectraArtifacts").collect());

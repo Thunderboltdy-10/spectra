@@ -7,11 +7,13 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { ensurePlannerProjection, ensureTimetableProjection } from "./managebac";
-import { contentWasUsed, settleTaskMoves, step, TASK_MOVE_PAGE, TASK_MOVE_UNDO_MS } from "./taskMoves";
+import { contentWasUsed, handStep, settleTaskMoves, step, TASK_MOVE_PAGE, TASK_MOVE_UNDO_MS } from "./taskMoves";
+import { createTaskWork, syncTaskWorkProjection } from "./calendarTaskWork";
 import { observeDatabase } from "../scripts/perf-read-ledger";
 
 const modules = import.meta.glob("./**/*.ts");
 const identity = { subject: "task-moves", email: "tasks@example.test", emailVerified: true as const };
+const handStepHandler = Reflect.get(handStep, "_handler") as (ctx: MutationCtx, args: { moveId: Id<"taskMoves">; cursor: string | null }) => Promise<null>;
 const stepHandler = Reflect.get(step, "_handler") as (ctx: MutationCtx, args: { moveId: Id<"taskMoves">; cursor: string | null }) => Promise<null>;
 
 async function fixture() {
@@ -149,7 +151,8 @@ describe("School tasks moving out of the Library", () => {
     const again = await f.student.mutation(api.taskMoves.begin, {});
     await f.t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(again).toMatchObject({ state: "done", removed: 1 });
-    expect(await f.t.run((ctx) => ctx.db.query("taskMoves").collect())).toHaveLength(1);
+    // One move for school tasks and one for hand-made ones, each made once.
+    expect(await f.t.run((ctx) => ctx.db.query("taskMoves").collect())).toHaveLength(2);
   });
 
   it("puts everything back as it was within 30 days", async () => {
@@ -213,5 +216,78 @@ describe("School tasks moving out of the Library", () => {
     const projections = reads.filter((row) => row.table === "externalProjections").reduce((sum, row) => sum + row.documentsReturned, 0);
     // A page, and the one row past it that says whether there is more.
     expect(projections).toBeLessThanOrEqual(TASK_MOVE_PAGE + 1);
+  });
+});
+
+/** A task added by hand before tasks were rows: a task work with its calendar entry. */
+async function handTask(f: Fixture, title: string, extra: Record<string, unknown> = {}) {
+  return f.t.run(async (ctx) => {
+    const { artifactId } = await createTaskWork(ctx, f, { title, notes: `Notes for ${title}`, startAt: Date.UTC(2099, 0, 5), allDay: true, timezone: "UTC", createdBy: "human" });
+    if (Object.keys(extra).length) {
+      const artifact = (await ctx.db.get(artifactId))!;
+      await ctx.db.patch(artifactId, { content: { ...(artifact.content as object), ...extra } });
+    }
+    await syncTaskWorkProjection(ctx, (await ctx.db.get(artifactId))!);
+    const item = (await ctx.db.query("calendarItems").filter((q) => q.eq(q.field("planArtifactId"), artifactId)).first())!;
+    return { artifactId, itemId: item._id };
+  });
+}
+
+describe("Hand-made tasks becoming rows", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("makes an untouched task its calendar row, with its notes, and leaves the Library", async () => {
+    const f = await fixture();
+    const plain = await handTask(f, "Buy boots");
+    const used = await handTask(f, "Essay", { subtasks: [{ id: "s1", title: "Outline" }] });
+    await runMove(f);
+    expect(await f.student.query(api.taskMoves.mine, { round: "hand" })).toMatchObject({ state: "done", removed: 1, canUndo: true });
+    const row = await f.t.run((ctx) => ctx.db.get(plain.itemId));
+    expect(row).toMatchObject({ status: "active", title: "Buy boots", notes: "Notes for Buy boots" });
+    expect(row?.planArtifactId).toBeUndefined();
+    expect(row?.sourceKey).toBeUndefined();
+    expect(await f.t.run((ctx) => ctx.db.get(plain.artifactId))).toMatchObject({ status: "archived" });
+    expect((await nodesOf(f, plain.artifactId)).filter((node) => node.deletedAt === undefined)).toHaveLength(0);
+    // Steps written into it: it stays a task work.
+    expect(await f.t.run((ctx) => ctx.db.get(used.artifactId))).toMatchObject({ status: "active" });
+    expect((await f.t.run((ctx) => ctx.db.get(used.itemId)))?.planArtifactId).toBe(used.artifactId);
+  });
+
+  it("puts a row back as its task work, with what was written on it since", async () => {
+    const f = await fixture();
+    const task = await handTask(f, "Buy boots");
+    await runMove(f);
+    await f.student.mutation(api.calendar.editPersonalItem, { itemId: task.itemId, title: "Buy winter boots", notes: "Size 42" });
+    await f.student.mutation(api.taskMoves.undo, { round: "hand" });
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    const work = await f.t.run((ctx) => ctx.db.get(task.artifactId));
+    expect(work).toMatchObject({ status: "active", title: "Buy winter boots", content: { taskTitle: "Buy winter boots", description: "Size 42" } });
+    expect((await nodesOf(f, task.artifactId)).filter((node) => node.deletedAt === undefined)).toHaveLength(1);
+    expect((await f.t.run((ctx) => ctx.db.get(task.itemId)))?.planArtifactId).toBe(task.artifactId);
+    // The school round was not touched.
+    expect(await f.student.query(api.taskMoves.mine, {})).toMatchObject({ state: "done" });
+  });
+
+  it("reads one page of calendar rows a step", async () => {
+    const f = await fixture();
+    for (let i = 0; i < 3; i += 1) await handTask(f, `Task ${i}`);
+    const moveId = await f.t.run(async (ctx) => {
+      const now = Date.now();
+      return ctx.db.insert("taskMoves", { accountId: f.accountId, state: "running", startedAt: now, removed: 0, plans: 0, round: "hand" });
+    });
+    const reads = await f.t.run(async (ctx) => {
+      const observer = observeDatabase(ctx.db);
+      await handStepHandler({ ...ctx, db: observer.db } as MutationCtx, { moveId, cursor: null });
+      return observer.snapshot().reads;
+    });
+    const rows = reads.filter((row) => row.table === "calendarItems").reduce((sum, row) => sum + row.documentsReturned, 0);
+    // The page and the row past it, and the time given to tasks, read once.
+    expect(rows).toBeLessThanOrEqual(TASK_MOVE_PAGE + 1 + 400);
+    expect(await f.t.run((ctx) => ctx.db.get(moveId))).toMatchObject({ state: "done", removed: 3 });
   });
 });

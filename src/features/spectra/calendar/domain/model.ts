@@ -47,6 +47,27 @@ export type CalendarItem = {
   officialDeadlineItemId?: string;
   linkedWorkIds: string[];
   revision: number;
+  /** A lesson's place in the cycle: its cycle day and period. */
+  cycleDay?: number;
+  periodKey?: string;
+  periodLabel?: string;
+  /** From an outside calendar (Google, Outlook, a link): read here, kept there. */
+  outside?: OutsideMark;
+};
+
+export type OutsideMark = {
+  layerId: string;
+  layerName: string;
+  /** The calendar's colour, as a CSS colour. */
+  ink: string;
+  provider?: "google" | "microsoft";
+  accountName?: string;
+  webUrl?: string;
+  description?: string;
+  /** The same event in other shown calendars, stacked under this one. */
+  also: Array<{ layerName: string; ink: string }>;
+  /** What notes and artifacts attach to (`outsideItemLinks`). */
+  linkKey: string;
 };
 
 export type CalendarLayerKey =
@@ -55,7 +76,8 @@ export type CalendarLayerKey =
   | "tasks"
   | "work"
   | "personal"
-  | "shared";
+  | "shared"
+  | "outside";
 
 export const CALENDAR_LAYERS: ReadonlyArray<{
   key: CalendarLayerKey;
@@ -65,35 +87,36 @@ export const CALENDAR_LAYERS: ReadonlyArray<{
 }> = [
   {
     key: "classes",
-    label: "Classes",
+    label: "Lessons",
     itemKinds: ["official_event"],
     color: "var(--accent-mint)",
   },
   {
     key: "deadlines",
-    label: "Official deadlines",
+    label: "Deadlines",
     itemKinds: ["official_deadline"],
     color: "var(--accent-coral)",
   },
   {
     key: "tasks",
-    label: "Plans",
+    label: "Tasks",
     itemKinds: ["task", "milestone", "reminder"],
     color: "var(--accent-gold)",
   },
   {
     key: "work",
-    label: "Scheduled work",
+    label: "Planned work",
     itemKinds: ["scheduled_work_block"],
     color: "var(--accent-violet)",
   },
   {
     key: "personal",
-    label: "Personal",
+    label: "Events",
     itemKinds: ["personal_event"],
     color: "var(--text-tertiary)",
   },
   { key: "shared", label: "Shared", itemKinds: [], color: "var(--accent-cyan)" },
+  { key: "outside", label: "Other calendars", itemKinds: [], color: "var(--hue-blue)" },
 ] as const;
 
 export type CalendarOverview = {
@@ -185,6 +208,9 @@ export function calendarItemFromWire(value: unknown): CalendarItem {
         )
       : [],
     revision: Number.isFinite(row.revision) ? Number(row.revision) : 0,
+    ...(Number.isInteger(row.cycleDay) ? { cycleDay: Number(row.cycleDay) } : {}),
+    ...(typeof row.periodKey === "string" ? { periodKey: row.periodKey } : {}),
+    ...(typeof row.periodLabel === "string" ? { periodLabel: row.periodLabel } : {}),
   };
 }
 

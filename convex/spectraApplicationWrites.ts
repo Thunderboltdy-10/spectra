@@ -210,7 +210,7 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
     case "create_calendar_personal_event": {
       const time = normalizeCalendarTimeInput(args);
       return { name: "calendar:createPersonalItem", args: {
-        kind: "personal_event", title: args.title, ...(typeof args.notes === "string" ? { notes: args.notes } : {}),
+        kind: args.kind === "task" ? "task" : "personal_event", title: args.title, ...(typeof args.notes === "string" ? { notes: args.notes } : {}),
         ...(Array.isArray(args.alsoAtLocal) ? { alsoAt: args.alsoAtLocal.map((at: { startLocal: string; endLocal?: string }) => {
           const later = normalizeCalendarTimeInput({ ...at, timezone: args.timezone });
           return { startAt: later.startAt as number, ...(later.endAt !== undefined ? { endAt: later.endAt as number } : {}) };

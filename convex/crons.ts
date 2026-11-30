@@ -181,4 +181,11 @@ crons.interval(
   internal.providerChannels.renew,
   {},
 );
+// Calendar links (webcal and .ics) are fetched again every 6 hours for people still around (04, "Layers").
+crons.interval(
+  "refresh-calendar-links",
+  { minutes: 30 },
+  internal.calendarLayers.refreshLinks,
+  {},
+);
 export default crons;

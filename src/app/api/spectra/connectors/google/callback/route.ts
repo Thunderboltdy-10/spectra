@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAccount } from "@/lib/auth-server";
 import { convexMutation } from "@/lib/convex-server";
 import { sealTokens } from "@/lib/connectors/crypto";
-import { exchangeGoogleCode, grantIdentity, tokensOf } from "@/lib/connectors/google/api";
+import { exchangeGoogleCode, googleAbilitiesOfScope, grantIdentity, tokensOf } from "@/lib/connectors/google/api";
 import { STATE_COOKIE, readState } from "@/lib/connectors/oauth-state";
 
 /** Google's answer: the code becomes an encrypted token pair, saved as one connection per Google account. */
@@ -26,7 +26,10 @@ export async function GET(request: NextRequest) {
   if (params.get("error") || !params.get("code")) return back(request, state.returnTo, "google-cancelled");
   try {
     const grant = await exchangeGoogleCode(params.get("code")!, `${request.nextUrl.origin}/api/spectra/connectors/google/callback`);
-    if (!grant.scope?.includes("https://www.googleapis.com/auth/drive.file")) return back(request, state.returnTo, "google-scope");
+    // Each ability is on only if Google granted all of it; the person may untick a box on Google's screen.
+    const granted = googleAbilitiesOfScope(grant.scope);
+    const asked = state.abilities.length ? state.abilities : ["files"];
+    if (!asked.some((ability) => (granted as string[]).includes(ability))) return back(request, state.returnTo, "google-scope");
     const identity = grantIdentity(grant);
     const connectionId = await convexMutation<Record<string, unknown>, string>("cloudConnections:save", {
       provider: "google",
@@ -35,7 +38,7 @@ export async function GET(request: NextRequest) {
       ...(identity.picture && /^https:\/\//.test(identity.picture) ? { iconUrl: identity.picture } : {}),
       ...(identity.email ? { email: identity.email } : {}),
       scopes: (grant.scope ?? "").split(" ").filter(Boolean),
-      abilities: { files: "on" },
+      abilities: Object.fromEntries(granted.map((ability) => [ability, "on"])),
       token: sealTokens(tokensOf(grant), account.accountId, "google"),
     });
     return back(request, state.returnTo, "google-connected", connectionId);

@@ -2,6 +2,7 @@ import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { parseBatch, verifyBatch } from "../shared/provider-events";
+import { writeIcs } from "../shared/outside-calendar";
 
 /*
  * Webhooks from cloud providers (docs/connectors/README.md). Each one is
@@ -110,6 +111,25 @@ http.route({
     if (!batch) return new Response("Bad request", { status: 400 });
     const answer = await ctx.runMutation(internal.providerChannels.batch, { events: batch.events, pings: batch.pings });
     return Response.json(answer);
+  }),
+});
+
+/**
+ * A person's Spectra events for another calendar app (04, "Spectra's events
+ * elsewhere"): /calendar/<secret>.ics. The secret is the only key; resetting
+ * it in Spectra stops the old link.
+ */
+http.route({
+  pathPrefix: "/calendar/",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const token = new URL(request.url).pathname.slice("/calendar/".length).replace(/\.ics$/, "");
+    if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return new Response("Not found", { status: 404 });
+    const events = await ctx.runQuery(internal.calendarLayers.feedItems, { token });
+    if (!events) return new Response("Not found", { status: 404 });
+    return new Response(writeIcs("Spectra", events.map((event) => ({ ...event, id: String(event.id) }))), {
+      headers: { "content-type": "text/calendar; charset=utf-8", "cache-control": "private, max-age=900" },
+    });
   }),
 });
 

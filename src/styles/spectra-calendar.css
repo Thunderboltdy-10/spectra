@@ -1,0 +1,2482 @@
+/*
+ * Calendar (04): the calendars on the paper at the left, the days on a lifted
+ * sheet beside them. One moment of motion per change: the title and the page
+ * slide the way you stepped; a new view settles in cell by cell; resting on a
+ * calendar lights its events and quiets the rest.
+ */
+
+/* ------------------------------------------------------------------ frame */
+
+.cal-page {
+  container: cal-page / inline-size;
+}
+
+.cal-head {
+  flex-shrink: 0;
+  padding: 20px 32px 12px;
+}
+
+.cal-tabs {
+  margin-top: 12px;
+}
+
+.cal-body {
+  --cal-side-w: 252px;
+  position: relative;
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: var(--cal-side-w) minmax(0, 1fr);
+  padding: 0 24px 18px 16px;
+  transition: grid-template-columns var(--motion-slow, 420ms) var(--ease-out-expo);
+}
+
+.cal-body[data-side="closed"] {
+  --cal-side-w: 0px;
+}
+
+.cal-body[data-side="none"] {
+  grid-template-columns: minmax(0, 1fr);
+  padding-left: 24px;
+}
+
+.cal-side-shell {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ------------------------------------------------------------------ sidebar */
+
+.cal-side {
+  display: flex;
+  width: 240px;
+  height: 100%;
+  flex-direction: column;
+  gap: 20px;
+  overflow-y: auto;
+  padding: 2px 14px 12px 6px;
+  scrollbar-width: thin;
+  transition:
+    opacity var(--motion-base) var(--ease-standard),
+    transform var(--motion-slow, 420ms) var(--ease-out-expo);
+}
+
+.cal-body[data-side="closed"] .cal-side {
+  opacity: 0;
+  transform: translateX(-18px);
+}
+
+.cal-mini-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0 8px 6px;
+}
+
+.cal-mini-title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.cal-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 2px;
+}
+
+.cal-mini-weekday {
+  padding: 0 0 4px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.cal-mini-day {
+  position: relative;
+  display: grid;
+  height: 28px;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-mini-day span {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-mini-day:hover span {
+  background: var(--bg-hover);
+}
+
+.cal-mini-day[data-out] {
+  color: var(--text-tertiary);
+}
+
+/* The days on screen: one band, round at its ends and at each week's edge. */
+.cal-mini-day[data-in-range] {
+  background: color-mix(in oklab, var(--brand-primary) 9%, transparent);
+}
+.cal-mini-day[data-range-start] {
+  border-top-left-radius: var(--radius-pill);
+  border-bottom-left-radius: var(--radius-pill);
+}
+.cal-mini-day[data-range-end] {
+  border-top-right-radius: var(--radius-pill);
+  border-bottom-right-radius: var(--radius-pill);
+}
+
+.cal-mini-day[data-today] span {
+  background: var(--brand-primary);
+  color: var(--card-paper);
+  font-weight: 700;
+}
+
+.cal-mini-day i {
+  position: absolute;
+  bottom: 1px;
+  width: 3px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text-primary) 38%, transparent);
+}
+
+.cal-mini-day[data-today] i {
+  background: var(--brand-primary);
+}
+
+.cal-group-head {
+  display: flex;
+  min-height: 26px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 4px 8px;
+}
+
+.cal-group-stripe {
+  width: 3px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--group-ink);
+}
+
+.cal-group-mark {
+  flex-shrink: 0;
+}
+
+.cal-group-head h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+.cal-group-action {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-group-action:hover,
+.cal-group-action[data-state="open"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.cal-layers {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cal-layer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 2px;
+  border-radius: var(--radius-control);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-layer:hover {
+  background: var(--bg-hover);
+}
+
+.cal-layer-toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px 6px 9px;
+  border-radius: var(--radius-control);
+  text-align: left;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.cal-layer-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
+/* The dot is the switch: full while the layer shows, a ring while it doesn't. */
+.cal-layer-dot {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 2px var(--layer-ink);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-out-expo);
+}
+
+.cal-layer[data-shown] .cal-layer-dot {
+  background: var(--layer-ink);
+}
+
+.cal-layer-toggle:active .cal-layer-dot {
+  transform: scale(0.72);
+}
+
+.cal-layer-dot[data-busy]::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid color-mix(in oklab, var(--layer-ink) 70%, transparent);
+  border-right-color: transparent;
+  animation: cal-spin 900ms linear infinite;
+}
+
+.cal-layer-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-layer:not([data-shown]) .cal-layer-name {
+  color: var(--text-tertiary);
+}
+
+.cal-layer-lock {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.cal-layer-more {
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.cal-layer:hover .cal-layer-more,
+.cal-layer:focus-within .cal-layer-more,
+.cal-layer-more[data-state="open"] {
+  opacity: 1;
+}
+
+.cal-side-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.cal-add,
+.cal-show-all {
+  display: flex;
+  height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-add {
+  border: 1px dashed var(--border-default);
+}
+
+.cal-add:hover,
+.cal-add[data-open] {
+  border-color: color-mix(in oklab, var(--brand-primary) 55%, transparent);
+  background: color-mix(in oklab, var(--brand-primary) 6%, transparent);
+  color: var(--brand-primary);
+}
+
+.cal-show-all:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Popovers from the sidebar: add a calendar, and Spectra's own link. */
+.cal-add-sheet,
+.cal-feed {
+  display: flex;
+  width: 330px;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.cal-feed-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.cal-feed-detail {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.cal-feed-link,
+.cal-add-link > div {
+  display: flex;
+  gap: 6px;
+}
+
+.cal-feed-link input,
+.cal-add-link input {
+  height: 32px;
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+  padding: 0 9px;
+  font-size: 13px;
+  color: var(--text-primary);
+  outline: none;
+  transition: border-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-feed-link input {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.cal-feed-link input:focus,
+.cal-add-link input:focus {
+  border-color: var(--brand-primary);
+}
+
+.cal-feed-actions {
+  display: flex;
+  gap: 14px;
+}
+
+.cal-feed-actions button {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.cal-feed-actions button:hover {
+  color: var(--text-primary);
+}
+
+.cal-add-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cal-add-section + .cal-add-section {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.cal-add-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: var(--radius-control);
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-add-option:hover {
+  background: var(--bg-hover);
+}
+
+.cal-add-option span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.cal-add-option strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cal-add-option small {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.cal-add-link {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 12px;
+}
+
+.cal-add-link label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+/* ------------------------------------------------------------------ the sheet */
+
+.cal-sheet {
+  --cal-sheet: var(--bg-elevated);
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--cal-sheet);
+  box-shadow: var(--shadow-soft);
+}
+
+.cal-toolbar {
+  display: flex;
+  min-width: 0;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cal-side-toggle[data-open] {
+  color: var(--text-primary);
+}
+
+/* Today is quiet while today is on screen, and asks to be pressed when it isn't. */
+.cal-today {
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0 13px;
+  border: 1px solid color-mix(in oklab, var(--brand-primary) 45%, var(--border-default));
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-primary) 7%, var(--cal-sheet));
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand-primary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-base) var(--ease-standard),
+    color var(--motion-base) var(--ease-standard);
+}
+
+.cal-today:hover {
+  background: color-mix(in oklab, var(--brand-primary) 13%, var(--cal-sheet));
+}
+
+.cal-today[data-here] {
+  border-color: var(--border-default);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.cal-today[data-here]:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.cal-today:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.cal-steps {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.cal-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.cal-title[data-dir="1"] {
+  --cal-dir: 1;
+}
+.cal-title[data-dir="-1"] {
+  --cal-dir: -1;
+}
+
+.cal-range {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-range:hover,
+.cal-range[data-state="open"] {
+  background: var(--bg-hover);
+}
+
+.cal-range-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  animation: cal-title-in 380ms var(--ease-out-expo) both;
+}
+
+.cal-range-caret {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.cal-range:hover .cal-range-caret,
+.cal-range:focus-visible .cal-range-caret,
+.cal-range[data-state="open"] .cal-range-caret {
+  opacity: 1;
+}
+
+.cal-week-chip {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-primary) 10%, transparent);
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--brand-primary);
+  animation: cal-pop-in 420ms var(--ease-out-expo) both;
+}
+
+.cal-toolbar-gap {
+  flex: 1;
+}
+
+/* Updating: a small turning prism, not a word. */
+.cal-refreshing {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: conic-gradient(var(--hue-red), var(--hue-orange), var(--hue-yellow), var(--hue-green), var(--hue-blue), var(--hue-violet), var(--hue-red));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  animation: cal-spin 900ms linear infinite;
+}
+
+.cal-views {
+  flex-shrink: 0;
+}
+
+.cal-more {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.cal-stage {
+  display: flex;
+  flex-direction: column;
+}
+
+.cal-stage > * {
+  min-height: 0;
+  flex: 1;
+}
+
+/* Resting on a calendar in the sidebar: its events lift, the rest step back. */
+.cal-stage [data-layer] {
+  transition:
+    opacity var(--motion-base) var(--ease-standard),
+    filter var(--motion-base) var(--ease-standard),
+    transform var(--motion-base) var(--ease-out-expo),
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.cal-stage[data-spotlight] [data-layer]:not([data-lit]) {
+  opacity: 0.2;
+  filter: saturate(0.25);
+}
+
+.cal-stage[data-spotlight] [data-layer][data-lit] {
+  transform: translateY(-1px);
+}
+
+/* Moving between days, weeks and months: the page slides the way you stepped. */
+.cal-page-in {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.cal-page-in[data-dir="1"] {
+  --cal-dir: 1;
+}
+.cal-page-in[data-dir="-1"] {
+  --cal-dir: -1;
+}
+
+.cal-page-in[data-dir] {
+  animation: cal-page-slide 420ms var(--ease-out-expo) both;
+}
+
+/* ------------------------------------------------------------------ week and day */
+
+.cal-sheet .spectra-calendar-scroll {
+  height: auto;
+  flex: 1;
+  padding: 0 0 12px;
+}
+
+.cal-sheet .spectra-calendar-grid {
+  border-top: 0;
+}
+
+.cal-sheet .spectra-calendar-gutter,
+.cal-sheet .spectra-calendar-day-head,
+.cal-sheet .spectra-calendar-allday-cell {
+  background: var(--cal-sheet);
+}
+
+.cal-sheet .spectra-calendar-gutter {
+  box-shadow: none;
+}
+
+.cal-sheet .spectra-calendar-day-head {
+  gap: 1px;
+  padding-top: 9px;
+}
+
+.cal-sheet .spectra-calendar-day-head strong {
+  font-size: 17px;
+  font-weight: 500;
+  width: 32px;
+  height: 32px;
+  transition: background-color var(--motion-base) var(--ease-standard);
+}
+
+.cal-sheet .spectra-calendar-day-head[data-past]:not(.is-today) strong,
+.cal-sheet .spectra-calendar-day-head[data-past]:not(.is-today) span {
+  color: var(--text-tertiary);
+}
+
+.cal-sheet .spectra-calendar-day-head.is-today strong {
+  box-shadow: 0 4px 12px -4px color-mix(in oklab, var(--brand-primary) 70%, transparent);
+}
+
+.cal-sheet [data-weekend].spectra-calendar-allday-cell,
+.cal-day-column[data-weekend] {
+  background-color: color-mix(in oklab, var(--text-primary) 2.4%, var(--cal-sheet));
+}
+
+.cal-day-column[data-today] {
+  background-color: color-mix(in oklab, var(--brand-primary) 3.5%, var(--cal-sheet));
+}
+
+/* The time now, in the hours column beside its line. */
+.cal-now-pill {
+  position: absolute;
+  right: 4px;
+  z-index: 2;
+  padding: 3px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-coral);
+  box-shadow: 0 0 0 2px var(--cal-sheet, var(--bg-primary));
+  transform: translateY(-50%);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--card-paper);
+}
+
+.cal-sheet .spectra-calendar-now {
+  box-shadow: 0 0 8px color-mix(in oklab, var(--accent-coral) 55%, transparent);
+}
+
+.cal-sheet .spectra-calendar-now::before {
+  animation: cal-now-breathe 2.8s var(--ease-standard) infinite;
+}
+
+.cal-sheet .spectra-calendar-block {
+  background: color-mix(in oklab, var(--block-ink) 12%, var(--cal-sheet));
+}
+
+.cal-sheet .spectra-calendar-block:hover {
+  background: color-mix(in oklab, var(--block-ink) 19%, var(--cal-sheet));
+  box-shadow:
+    inset 3px 0 0 var(--block-ink),
+    0 0 0 1px color-mix(in oklab, var(--block-ink) 26%, transparent),
+    0 8px 18px -10px color-mix(in oklab, var(--block-ink) 70%, transparent);
+}
+
+.cal-sheet .spectra-calendar-block[data-due]:hover {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--block-ink) 40%, transparent),
+    0 8px 18px -10px color-mix(in oklab, var(--block-ink) 70%, transparent);
+}
+
+/* From another calendar: lighter paper and a thinner edge, read here, changed there. */
+.cal-sheet .spectra-calendar-block[data-outside] {
+  background: color-mix(in oklab, var(--block-ink) 8%, var(--cal-sheet));
+  box-shadow:
+    inset 2px 0 0 var(--block-ink),
+    0 0 0 1px color-mix(in oklab, var(--block-ink) 20%, transparent);
+}
+
+.cal-sheet .spectra-calendar-block[data-outside]:hover {
+  background: color-mix(in oklab, var(--block-ink) 14%, var(--cal-sheet));
+}
+
+.cal-sheet .spectra-calendar-block[data-done] .spectra-calendar-block-title {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklab, var(--block-ink) 60%, transparent);
+  color: var(--text-tertiary);
+}
+
+.cal-block-source {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  opacity: 0.9;
+}
+
+.cal-stack-mark {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  min-width: 16px;
+  height: 16px;
+  place-items: center;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--block-ink, var(--entry-ink));
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--card-paper);
+}
+
+.cal-month-entry .cal-stack-mark {
+  position: static;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.cal-sheet .spectra-calendar-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--block-ink, var(--text-tertiary)) 15%, var(--cal-sheet));
+  box-shadow: inset 3px 0 0 var(--block-ink, var(--text-tertiary));
+  padding: 3px 7px 3px 9px;
+  font-size: 12px;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-sheet .spectra-calendar-chip:hover {
+  background: color-mix(in oklab, var(--block-ink, var(--text-tertiary)) 24%, var(--cal-sheet));
+}
+
+/* A stretch over several days reads as one bar running on. */
+.cal-sheet .spectra-calendar-chip[data-continues] {
+  margin-left: -5px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  box-shadow: none;
+}
+
+.cal-chip-source {
+  flex-shrink: 0;
+}
+
+/* ------------------------------------------------------------------ month */
+
+.cal-month {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.cal-month-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cal-month-weekdays span {
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.cal-month-days {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--month-rows, 6), minmax(112px, 1fr));
+}
+
+.cal-month-day {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 4px 5px 6px;
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-month-day:nth-child(7n) {
+  border-right: 0;
+}
+
+.cal-month-day:nth-last-child(-n + 7) {
+  border-bottom: 0;
+}
+
+.cal-month-day[data-weekend] {
+  background: color-mix(in oklab, var(--text-primary) 2.4%, var(--cal-sheet));
+}
+
+.cal-month-day[data-today] {
+  background: color-mix(in oklab, var(--brand-primary) 5%, var(--cal-sheet));
+}
+
+.cal-month-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 3px;
+}
+
+.cal-month-date {
+  display: grid;
+  min-width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-month-date:hover {
+  background: var(--bg-hover);
+}
+
+.cal-month-day[data-out] .cal-month-date,
+.cal-month-day[data-past]:not([data-today]) .cal-month-date {
+  color: var(--text-tertiary);
+}
+
+.cal-month-day[data-today] .cal-month-date {
+  background: var(--brand-primary);
+  color: var(--card-paper);
+  box-shadow: 0 4px 12px -4px color-mix(in oklab, var(--brand-primary) 70%, transparent);
+}
+
+.cal-month-add {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-out-expo),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-month-day:hover .cal-month-add,
+.cal-month-add:focus-visible {
+  opacity: 1;
+  transform: none;
+}
+
+.cal-month-add:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.cal-month-items {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cal-month-day[data-out] .cal-month-items {
+  opacity: 0.6;
+}
+
+.cal-month-entry {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.cal-month-entry:hover {
+  background: color-mix(in oklab, var(--entry-ink) 11%, transparent);
+}
+
+.cal-month-entry.is-timed::before,
+.cal-month-entry.is-due::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--entry-ink);
+}
+
+/* Due is a moment: a ring, where a timed event is a dot. */
+.cal-month-entry.is-due::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--entry-ink);
+}
+
+.cal-month-entry.is-all-day {
+  background: color-mix(in oklab, var(--entry-ink) 15%, var(--cal-sheet));
+  box-shadow: inset 3px 0 0 var(--entry-ink);
+  padding-left: 8px;
+}
+
+.cal-month-entry.is-all-day:hover {
+  background: color-mix(in oklab, var(--entry-ink) 24%, var(--cal-sheet));
+}
+
+.cal-month-entry.is-all-day[data-continues] {
+  margin-left: -5px;
+  width: calc(100% + 5px);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  box-shadow: none;
+}
+
+.cal-month-entry[data-done] .cal-month-entry-title {
+  text-decoration: line-through;
+  color: var(--text-tertiary);
+}
+
+.cal-month-entry-time {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.cal-month-entry-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.cal-month-more {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-month-more:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* The day's lessons, folded: a dot per lesson in its class colour. */
+.cal-month-lessons {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-month-lessons:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.cal-month-lesson-dots {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.cal-month-lesson-dots i {
+  width: 8px;
+  height: 8px;
+  margin-left: -2px;
+  border: 1.5px solid var(--cal-sheet);
+  border-radius: 50%;
+  background: var(--entry-ink);
+  transition: margin var(--motion-base) var(--ease-out-expo);
+}
+
+.cal-month-lesson-dots i:first-child {
+  margin-left: 0;
+}
+
+.cal-month-lessons:hover .cal-month-lesson-dots i {
+  margin-left: 1px;
+}
+
+.cal-month-lessons:hover .cal-month-lesson-dots i:first-child {
+  margin-left: 0;
+}
+
+/* A new view settles in cell by cell, once. */
+.cal-page-in:not([data-dir]) .cal-month-day {
+  animation: cal-cell-in 460ms var(--ease-out-expo) both;
+  animation-delay: calc(var(--cell-index, 0) * 7ms);
+}
+
+/* ------------------------------------------------------------------ timetable */
+
+.cal-timetable-scroll {
+  overflow: auto;
+  padding: 0 0 16px;
+}
+
+.cal-timetable {
+  display: grid;
+  width: 100%;
+  min-width: calc(128px + var(--tt-days, 5) * 150px);
+  grid-template-columns: 128px repeat(var(--tt-days, 5), minmax(0, 1fr));
+}
+
+.cal-tt-corner,
+.cal-tt-day {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--cal-sheet);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cal-tt-corner {
+  left: 0;
+  z-index: 3;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.cal-tt-day {
+  display: grid;
+  justify-content: start;
+  grid-template-columns: auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 10px 12px 9px;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.cal-tt-day:last-child {
+  border-right: 0;
+}
+
+.cal-tt-day strong {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.cal-tt-weekday,
+.cal-tt-cycle {
+  grid-column: 2;
+}
+
+.cal-tt-weekday {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.cal-tt-cycle {
+  justify-self: start;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-primary) 9%, transparent);
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--brand-primary);
+}
+
+.cal-tt-cycle.is-off {
+  background: transparent;
+  padding-left: 0;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+.cal-tt-day[data-today] strong {
+  background: var(--brand-primary);
+  color: var(--card-paper);
+  box-shadow: 0 4px 12px -4px color-mix(in oklab, var(--brand-primary) 70%, transparent);
+}
+
+.cal-tt-period {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 14px;
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--cal-sheet);
+}
+
+.cal-tt-period span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cal-tt-period small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.cal-tt-cell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 76px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.cal-tt-period.is-loose,
+.cal-tt-cell.is-loose {
+  min-height: 0;
+  background: color-mix(in oklab, var(--text-primary) 2%, var(--cal-sheet));
+}
+
+.cal-tt-period.is-loose {
+  padding-block: 6px;
+}
+
+.cal-tt-cell[data-past] {
+  background: color-mix(in oklab, var(--text-primary) 1.6%, var(--cal-sheet));
+}
+
+.cal-tt-cell[data-past] .cal-tt-lesson {
+  filter: saturate(0.55);
+  opacity: 0.8;
+}
+
+/* The lesson on now. */
+.cal-tt-cell[data-live] .cal-tt-lesson {
+  box-shadow:
+    inset 3px 0 0 var(--lesson-ink),
+    0 0 0 2px color-mix(in oklab, var(--lesson-ink) 55%, transparent),
+    0 10px 22px -12px color-mix(in oklab, var(--lesson-ink) 80%, transparent);
+}
+
+.cal-tt-lesson {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 62px;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--lesson-ink) 13%, var(--cal-sheet));
+  box-shadow:
+    inset 3px 0 0 var(--lesson-ink),
+    0 0 0 1px color-mix(in oklab, var(--lesson-ink) 16%, transparent);
+  text-align: left;
+  transition:
+    transform var(--motion-base) var(--ease-out-expo),
+    box-shadow var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-tt-lesson:hover {
+  transform: translateY(-1px);
+  background: color-mix(in oklab, var(--lesson-ink) 19%, var(--cal-sheet));
+  box-shadow:
+    inset 3px 0 0 var(--lesson-ink),
+    0 0 0 1px color-mix(in oklab, var(--lesson-ink) 26%, transparent),
+    0 10px 20px -12px color-mix(in oklab, var(--lesson-ink) 75%, transparent);
+}
+
+.cal-tt-lesson:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.cal-tt-lesson-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.cal-tt-lesson-room {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.cal-tt-lesson-kept {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--lesson-ink);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--card-paper);
+}
+
+.cal-tt-chip {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--entry-ink) 11%, var(--cal-sheet));
+  text-align: left;
+  font-size: 12px;
+  color: var(--text-primary);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-tt-chip::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background: var(--entry-ink);
+}
+
+.cal-tt-chip.is-due::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--entry-ink);
+}
+
+.cal-tt-chip:hover {
+  background: color-mix(in oklab, var(--entry-ink) 20%, var(--cal-sheet));
+}
+
+.cal-tt-chip[data-done] .cal-month-entry-title {
+  text-decoration: line-through;
+  color: var(--text-tertiary);
+}
+
+/* A free period: an add button that appears where the pointer is. */
+.cal-tt-free {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  border: 1px dashed transparent;
+  border-radius: 10px;
+  color: var(--text-tertiary);
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.cal-tt-cell:hover .cal-tt-free,
+.cal-tt-free:focus-visible {
+  opacity: 1;
+  border-color: var(--border-default);
+}
+
+.cal-tt-free:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.cal-page-in:not([data-dir]) .cal-tt-cell {
+  animation: cal-cell-in 460ms var(--ease-out-expo) both;
+  animation-delay: var(--tt-delay, 0ms);
+}
+
+.cal-timetable-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--text-tertiary);
+}
+
+.cal-timetable-empty p {
+  margin: 8px 0 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.cal-timetable-empty span {
+  max-width: 34ch;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* ------------------------------------------------------------------ event card */
+
+.calendar-card-kept {
+  margin-top: 10px;
+}
+
+.calendar-card-also {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.calendar-card-also span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.calendar-card-also i {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+}
+
+.calendar-card-description {
+  max-height: 168px;
+  margin: 8px 0 0;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.calendar-card-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.calendar-card-open:hover {
+  background: var(--bg-hover);
+}
+
+/* ------------------------------------------------------------------ narrow */
+
+@container cal-page (max-width: 1040px) {
+  .cal-head {
+    padding-inline: 20px;
+  }
+
+  .cal-body,
+  .cal-body[data-side="closed"] {
+    --cal-side-w: 0px;
+    padding-inline: 12px;
+  }
+
+  /* The calendars float over the sheet instead of pushing it. */
+  .cal-body[data-side="open"] .cal-side-shell {
+    position: absolute;
+    top: 0;
+    bottom: 18px;
+    left: 12px;
+    z-index: var(--z-dropdown);
+    width: 256px;
+    padding-top: 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-surface);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-lg);
+    animation: cal-drawer-in 320ms var(--ease-out-expo) both;
+  }
+
+  .cal-range-text {
+    font-size: 20px;
+  }
+}
+
+/* ------------------------------------------------------------------ motion */
+
+@keyframes cal-title-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--cal-dir, 0) * 14px)) translateY(calc((1 - var(--cal-dir, 0) * var(--cal-dir, 0)) * 4px));
+  }
+}
+
+@keyframes cal-page-slide {
+  from {
+    opacity: 0.2;
+    transform: translateX(calc(var(--cal-dir, 0) * 28px));
+  }
+}
+
+@keyframes cal-cell-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+
+@keyframes cal-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+
+@keyframes cal-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+
+@keyframes cal-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cal-now-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent-coral) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in oklab, var(--accent-coral) 0%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cal-range-text,
+  .cal-week-chip,
+  .cal-page-in[data-dir],
+  .cal-page-in .cal-month-day,
+  .cal-page-in .cal-tt-cell,
+  .cal-sheet .spectra-calendar-now::before,
+  .cal-refreshing,
+  .cal-layer-dot[data-busy]::after {
+    animation: none;
+  }
+
+  .cal-body,
+  .cal-side {
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------------------------ kit: one thumb for a segmented choice */
+
+.spectra-segmented-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--radius-chip);
+  background: var(--bg-elevated);
+  box-shadow:
+    0 0 0 1px var(--border-default),
+    0 1px 3px color-mix(in oklab, var(--text-primary) 8%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 380ms var(--ease-out-expo),
+    width 380ms var(--ease-out-expo),
+    opacity var(--motion-fast) var(--ease-standard);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spectra-segmented-thumb {
+    transition: none;
+  }
+}
+
+/* ------------------------------------------------------------------ tasks (/calendar/tasks) */
+
+.tasks-side {
+  gap: 18px;
+}
+
+.tasks-filter {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  text-align: left;
+  font-size: 13px;
+  color: var(--text-secondary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.tasks-filter:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tasks-filter[data-on] {
+  background: color-mix(in oklab, var(--filter-ink) 11%, transparent);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.tasks-filter-dot {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border: 2px solid var(--filter-ink);
+  border-radius: 50%;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.tasks-filter[data-on] .tasks-filter-dot {
+  background: var(--filter-ink);
+}
+
+.tasks-filter-icon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.tasks-filter[data-on] .tasks-filter-icon {
+  color: var(--brand-primary);
+}
+
+.tasks-filter-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tasks-filter-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.tasks-side-connect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  color: var(--text-tertiary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.tasks-side-connect:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tasks-sheet {
+  padding: 22px 0 0;
+}
+
+.tasks-add,
+.tasks-group,
+.tasks-empty,
+.tasks-ghost {
+  width: calc(100% - 56px);
+  max-width: 940px;
+  margin-inline: auto;
+}
+
+/* Quick add: one line; the date it reads shows beside it as you type. */
+.tasks-add {
+  position: relative;
+  display: flex;
+  height: 50px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px 0 15px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-primary);
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-base) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+.tasks-add:focus-within {
+  border-color: color-mix(in oklab, var(--brand-primary) 55%, var(--border-default));
+  background: var(--card-paper);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--brand-primary) 12%, transparent);
+}
+
+.tasks-add-mark {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1.5px dashed var(--text-tertiary);
+  border-radius: 50%;
+  color: var(--text-tertiary);
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-out-expo);
+}
+
+.tasks-add-mark svg {
+  width: 12px;
+  height: 12px;
+}
+
+.tasks-add[data-typed] .tasks-add-mark {
+  border-style: solid;
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+  transform: rotate(90deg);
+}
+
+.tasks-add input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.tasks-add input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.tasks-add-due {
+  display: inline-flex;
+  height: 28px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px 0 9px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-primary) 11%, transparent);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--brand-primary);
+  animation: tasks-chip-in 360ms var(--ease-out-expo) both;
+}
+
+.tasks-add-go {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--brand-primary);
+  color: var(--card-paper);
+  box-shadow: 0 6px 14px -6px color-mix(in oklab, var(--brand-primary) 80%, transparent);
+  transition:
+    opacity var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-out-expo);
+}
+
+.tasks-add-go:disabled {
+  opacity: 0;
+  transform: scale(0.6);
+  pointer-events: none;
+}
+
+.tasks-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0 120px;
+  scrollbar-width: thin;
+  /* Rows fade out under the add line instead of being cut by it. */
+  mask-image: linear-gradient(to bottom, transparent, #000 20px);
+}
+
+.tasks-group {
+  padding-top: 22px;
+}
+
+.tasks-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 0 6px 2px;
+}
+
+.tasks-group-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.tasks-group[data-group="overdue"] .tasks-group-head h2 {
+  color: var(--accent-coral);
+}
+
+.tasks-group-count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-secondary);
+  text-align: center;
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.tasks-group[data-group="overdue"] .tasks-group-count {
+  background: color-mix(in oklab, var(--accent-coral) 14%, transparent);
+  color: var(--accent-coral);
+}
+
+.tasks-group-count.is-bump {
+  animation: tasks-bump 520ms var(--ease-out-expo);
+}
+
+.tasks-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row: the circle, what it is, where it is from and when it is due. */
+.tasks-row {
+  display: grid;
+  grid-template-rows: 1fr;
+  border-bottom: 1px solid color-mix(in oklab, var(--border-subtle) 70%, transparent);
+}
+
+.tasks-row:last-child {
+  border-bottom: 0;
+}
+
+.tasks-row-inner {
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.tasks-row:hover .tasks-row-inner,
+.tasks-row[data-open] .tasks-row-inner {
+  background: var(--bg-hover);
+}
+
+.tasks-row-line {
+  display: flex;
+  min-height: 46px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px 0 8px;
+}
+
+.tasks-check {
+  position: relative;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1.75px solid color-mix(in oklab, var(--task-ink) 75%, transparent);
+  border-radius: 50%;
+  color: transparent;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-out-expo);
+}
+
+.tasks-check:hover {
+  background: color-mix(in oklab, var(--task-ink) 13%, transparent);
+  color: color-mix(in oklab, var(--task-ink) 70%, transparent);
+}
+
+.tasks-check:active {
+  transform: scale(0.86);
+}
+
+.tasks-row[data-done] .tasks-check {
+  border-color: var(--task-ink);
+  background: var(--task-ink);
+  color: var(--card-paper);
+}
+
+.tasks-row[data-leaving] .tasks-check {
+  animation: tasks-check-pop 520ms var(--ease-out-expo);
+}
+
+/* The ring the tick leaves behind. */
+.tasks-row[data-leaving] .tasks-check::after {
+  position: absolute;
+  inset: -2px;
+  border: 2px solid var(--task-ink);
+  border-radius: 50%;
+  content: "";
+  animation: tasks-ring 620ms var(--ease-out-expo) both;
+}
+
+.tasks-row-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.tasks-row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-bottom: 1px;
+  background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 0 1.5px;
+  font-size: 15px;
+  color: var(--text-primary);
+  transition:
+    background-size 420ms var(--ease-out-expo),
+    color var(--motion-base) var(--ease-standard);
+}
+
+.tasks-row[data-done] .tasks-row-title {
+  background-size: 100% 1.5px;
+  color: var(--text-tertiary);
+}
+
+.tasks-row-place {
+  display: inline-flex;
+  max-width: 36%;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.tasks-row-place i {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--task-ink);
+}
+
+.tasks-due {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.tasks-due[data-late] {
+  font-weight: 600;
+  color: var(--accent-coral);
+}
+
+.tasks-row-mark {
+  display: grid;
+  width: 14px;
+  flex-shrink: 0;
+  place-items: center;
+  color: var(--text-tertiary);
+}
+
+.tasks-row[data-leaving] {
+  animation: tasks-leave 900ms var(--ease-standard) both;
+}
+
+.tasks-row[data-arrived] .tasks-row-inner {
+  animation: tasks-arrive 1400ms var(--ease-out-expo) both;
+}
+
+.tasks-detail {
+  padding: 0 14px 14px 50px;
+  animation: tasks-detail-in 280ms var(--ease-out-expo) both;
+}
+
+.tasks-notes {
+  max-height: 220px;
+  margin: 0 0 12px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.tasks-notes.is-empty {
+  color: var(--text-tertiary);
+}
+
+.tasks-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tasks-action {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--card-paper);
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-out-expo);
+}
+
+.tasks-action:hover {
+  transform: translateY(-1px);
+}
+
+.tasks-action.is-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.tasks-action.is-quiet:hover {
+  color: var(--accent-coral);
+}
+
+.tasks-fold-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 2px;
+  border-radius: var(--radius-control);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.tasks-fold-head:hover {
+  color: var(--text-primary);
+}
+
+.tasks-fold-caret {
+  transition: transform var(--motion-base) var(--ease-out-expo);
+}
+
+.tasks-fold-head[aria-expanded="true"] .tasks-fold-caret {
+  transform: rotate(90deg);
+}
+
+.tasks-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 96px 0 0;
+  text-align: center;
+}
+
+.tasks-empty-mark {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  margin-bottom: 8px;
+  border: 2px solid color-mix(in oklab, var(--accent-mint) 70%, transparent);
+  border-radius: 50%;
+  color: var(--accent-mint);
+  animation: tasks-check-pop 700ms var(--ease-out-expo) both;
+}
+
+.tasks-empty p {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  color: var(--text-primary);
+}
+
+.tasks-empty span:last-child {
+  max-width: 360px;
+  font-size: 14px;
+  color: var(--text-tertiary);
+}
+
+.tasks-ghost {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 30px;
+}
+
+.tasks-ghost span {
+  width: calc(78% - var(--row-index) * 7%);
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--bg-secondary), var(--bg-hover), var(--bg-secondary)) 0 0 / 200% 100%;
+  animation: tasks-shimmer 1.4s linear infinite;
+  animation-delay: calc(var(--row-index) * 90ms);
+}
+
+@container cal-page (max-width: 1040px) {
+  .tasks-side-shell {
+    display: none;
+  }
+
+  .tasks-add,
+  .tasks-group,
+  .tasks-empty,
+  .tasks-ghost {
+    width: calc(100% - 32px);
+    margin-inline: 16px;
+  }
+}
+
+@keyframes tasks-chip-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px) scale(0.92);
+  }
+}
+
+@keyframes tasks-check-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  55% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes tasks-ring {
+  from {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+@keyframes tasks-leave {
+  0%,
+  58% {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  100% {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@keyframes tasks-arrive {
+  from {
+    background: color-mix(in oklab, var(--brand-primary) 14%, transparent);
+    transform: translateY(-4px);
+  }
+  to {
+    background: transparent;
+    transform: none;
+  }
+}
+
+@keyframes tasks-detail-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes tasks-bump {
+  40% {
+    transform: scale(1.25);
+    background: color-mix(in oklab, var(--accent-mint) 22%, transparent);
+    color: var(--accent-mint);
+  }
+}
+
+@keyframes tasks-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tasks-row[data-leaving],
+  .tasks-row[data-arrived] .tasks-row-inner,
+  .tasks-row[data-leaving] .tasks-check,
+  .tasks-row[data-leaving] .tasks-check::after,
+  .tasks-add-due,
+  .tasks-detail,
+  .tasks-group-count.is-bump,
+  .tasks-empty-mark,
+  .tasks-ghost span {
+    animation: none;
+  }
+}
+
+/* Header Add: a ring sweeps out from the add line, so the eye lands where typing goes. */
+.tasks-add-flash {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 0 color-mix(in oklab, var(--brand-primary) 45%, transparent);
+  animation: tasks-add-call 720ms var(--ease-standard) both;
+}
+
+@keyframes tasks-add-call {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--brand-primary) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 14px color-mix(in oklab, var(--brand-primary) 0%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tasks-add-flash {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------- what a person added */
+/* Its title and notes are written in place; a glow runs along a field once it saved. */
+
+.own-field {
+  display: block;
+  width: calc(100% + 12px);
+  margin-inline: -6px;
+  padding: 2px 6px;
+  resize: none;
+  overflow: hidden;
+  border-radius: 8px;
+  background: transparent no-repeat;
+  color: inherit;
+  outline: none;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.own-field:hover {
+  background-color: var(--bg-hover);
+}
+
+.own-field:focus {
+  background-color: color-mix(in oklab, var(--brand-primary) 5%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--brand-primary) 45%, transparent);
+}
+
+.own-field::placeholder {
+  color: var(--text-tertiary);
+}
+
+.own-field[data-saved] {
+  background-image: linear-gradient(90deg, transparent, color-mix(in oklab, var(--accent-mint) 26%, transparent), transparent);
+  background-size: 45% 100%;
+  animation: own-saved 820ms var(--ease-standard) both;
+}
+
+@keyframes own-saved {
+  0% {
+    background-position: -60% 0;
+    box-shadow: inset 0 -2px 0 0 transparent;
+  }
+  35% {
+    box-shadow: inset 0 -2px 0 0 color-mix(in oklab, var(--accent-mint) 70%, transparent);
+  }
+  100% {
+    background-position: 160% 0;
+    box-shadow: inset 0 -2px 0 0 transparent;
+  }
+}
+
+.own-title {
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.own-title.is-done {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+
+.own-notes {
+  min-height: 26px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.own-notes:focus {
+  overflow-y: auto;
+  color: var(--text-primary);
+}
+
+.calendar-card-own {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.own-plan {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.own-plan:hover {
+  color: var(--brand-primary);
+}
+
+.own-plan svg {
+  transition: transform var(--motion-base, 220ms) var(--ease-standard);
+}
+
+.own-plan:hover svg {
+  transform: translateY(-1px) rotate(-6deg);
+}
+
+.own-plan[data-busy] {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .own-field[data-saved] {
+    animation: none;
+    background-image: none;
+  }
+  .own-plan svg {
+    transition: none;
+  }
+}
+
+/* The same fields on a task's row: its title in the row's own type, notes and links under it. */
+.tasks-row-main.is-writing {
+  padding-block: 4px;
+}
+
+.own-title.tasks-row-title-field {
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.own-notes.tasks-notes-field {
+  margin-bottom: 10px;
+  line-height: 1.55;
+}
+
+.tasks-links {
+  margin-bottom: 12px;
+}
+
+.own-plan.tasks-action {
+  align-self: auto;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+
+.own-plan.tasks-action:hover {
+  border-color: color-mix(in oklab, var(--brand-primary) 45%, var(--border-default));
+  color: var(--brand-primary);
+}

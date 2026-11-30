@@ -28,6 +28,7 @@ import {
   defaultArtifactSchemaVersion,
 } from "./spectraShared";
 import { upsertSourceCalendarItem } from "./calendarShared";
+import { retireLessonRows } from "./lessons";
 import { managebacPlainText as plainText, managebacPortalOrigin, managebacText as text } from "../shared/planner-provider-refresh";
 import { classIdentity } from "../shared/class-identity";
 import {
@@ -3255,12 +3256,9 @@ export async function ensureTimetableProjection(
 
 /*
  * ManageBac's timetable names a cycle day and a period, never a date or a clock
- * time. Each slot becomes its lessons around today: cycle days run over school
- * weekdays from the first Monday of the academic year (a two-week rotation is
- * days 1 to 10), and the school's verified period map gives each lesson its
- * time. Every sync moves the window, so the calendar always has the weeks ahead.
+ * time. A slot is kept as it is; its lessons are worked out when the calendar
+ * is read (convex/lessons.ts), from the school's days and its period map.
  */
-const LESSON_DAYS_BEFORE = 14;
 const LESSON_DAYS_AFTER = 56;
 /** A slot's window is only extended once it has this few days left beyond the usual reach. */
 const LESSON_WINDOW_SLACK_DAYS = 7;
@@ -3348,40 +3346,6 @@ async function timetableContext(
   byAccount.set(accountId, context);
   return context;
 }
-
-/** The dates in the window a slot meets on. */
-function lessonDates(
-  normalized: Record<string, unknown>,
-  cycleDay: number,
-  cycleLength: number,
-  weekdays: number[],
-  now: number,
-) {
-  const parse = (value: unknown) => {
-    const date = typeof value === "string" ? value.slice(0, 10) : "";
-    return /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00.000Z`) : undefined;
-  };
-  const yearStart = parse(normalized.academicYearStartsOn);
-  if (yearStart === undefined) return [];
-  const yearEnd = parse(normalized.academicYearEndsOn) ?? yearStart + 366 * DAY_MS;
-  // Day 1 of the cycle is the first Monday of the academic year.
-  const firstMonday = yearStart + ((8 - new Date(yearStart).getUTCDay()) % 7) * DAY_MS;
-  const today = Math.floor(now / DAY_MS) * DAY_MS;
-  const from = Math.max(firstMonday, today - LESSON_DAYS_BEFORE * DAY_MS);
-  const to = Math.min(yearEnd, today + LESSON_DAYS_AFTER * DAY_MS);
-  const dates: string[] = [];
-  for (let day = from; day <= to; day += DAY_MS) {
-    const weekday = new Date(day).getUTCDay();
-    if (weekday === 0 || weekday === 6) continue;
-    if (weekdays.length && !weekdays.includes(weekday)) continue;
-    const weeks = Math.floor((day - firstMonday) / (7 * DAY_MS));
-    const schoolDay = weeks * 5 + (weekday - 1);
-    if ((schoolDay % cycleLength) + 1 === cycleDay)
-      dates.push(new Date(day).toISOString().slice(0, 10));
-  }
-  return dates;
-}
-
 function slotLessons(ctx: MutationCtx, sourceId: Id<"externalRecords">) {
   return ctx.db
     .query("calendarItems")
@@ -3455,52 +3419,11 @@ async function ensureTimetableLessons(
   )
     return { projection: existing, created: false };
 
-  const dates = period
-    ? lessonDates(normalized, cycleDay, cycleLength, period.weekdays, now)
-    : [];
-  const lessonWindow = { hash: sourceHash, through: lessonDate(today + LESSON_DAYS_AFTER * DAY_MS) };
-  const seriesId = `lessons:${source._id}`;
-  const lessonsNow = await slotLessons(ctx, source._id);
-  const lessonByKey = new Map(lessonsNow.map((item) => [item.sourceKey, item]));
-  const keys = new Set<string>();
-  let firstItemId: Id<"calendarItems"> | undefined;
-  let created = false;
-  for (const date of dates) {
-    const key = `${sourceKey}:${date}:official_event`.slice(0, 500);
-    keys.add(key);
-    const known = lessonByKey.get(key);
-    // Keep personal removals; lessons retired by a period change may return.
-    if (known?.sourceHash === sourceHash &&
-      !(known.sourceLocked && known.status === "removed" && known.sourceCapabilityState === "stale")) {
-      firstItemId ??= known._id;
-      continue;
-    }
-    const lesson = await upsertSourceCalendarItem(ctx, {
-      ownerAccountId: accountId,
-      schoolId: integration.schoolId,
-      sourceRecordId: source._id,
-      sourceKey: `${sourceKey}:${date}`,
-      sourceHash,
-      sourceUrl: source.provenanceUrl,
-      fetchedAt: source.fetchedAt,
-      recordType: source.recordType,
-      seriesId,
-      normalized: {
-        title,
-        date,
-        periodKey,
-        location: normalized.location,
-        classId: source.providerClassId,
-      },
-    });
-    firstItemId ??= lesson.itemId;
-    created ||= lesson.created;
-  }
-  await retireLessons(ctx, source._id, accountId, {
-    keys,
-    from: today - LESSON_DAYS_BEFORE * DAY_MS,
-    items: lessonsNow,
-  });
+  // Lessons are worked out when read (convex/lessons.ts); rows stored per date before that go now.
+  const lessonWindow = { hash: sourceHash, through: "9999-12-31" };
+  await retireLessonRows(ctx, source._id);
+  const firstItemId: Id<"calendarItems"> | undefined = undefined;
+  const created = false;
 
   if (existing) {
     await ctx.db.patch(existing._id, {

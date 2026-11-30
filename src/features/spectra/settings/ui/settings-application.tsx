@@ -375,18 +375,28 @@ function WorkbarSettings({ p, update }: SectionProps<"workbar">) {
   );
 }
 
-/** For 30 days after school tasks left the Library, a way to put them back. */
+/** For 30 days after tasks left the Library, a way to put them back. */
 function SchoolTasksRow() {
-  const { move, undo, busy } = useTaskMove();
-  if (!move || (!move.canUndo && move.state !== "undoing")) return null;
-  const undoing = busy || move.state === "undoing";
+  const school = useTaskMove();
+  const hand = useTaskMove("hand");
+  const rows = [
+    { move: school, label: "Put school tasks back in the Library" },
+    { move: hand, label: "Put the tasks you added back in the Library" },
+  ].filter(({ move: { move } }) => move && (move.canUndo || move.state === "undoing"));
+  if (!rows.length) return null;
   return (
-    <SettingGroup title="School tasks" description="Your ManageBac tasks now live in School and on your calendar, not in the Library.">
-      <SettingRow
-        label="Put school tasks back in the Library"
-        description={move.undoUntil ? `You can do this until ${undoDay(move.undoUntil)}.` : undefined}
-        control={<Button size="sm" variant="secondary" disabled={undoing} onClick={() => void undo()}>{undoing ? "Putting back…" : "Put back"}</Button>}
-      />
+    <SettingGroup title="Tasks" description="Tasks now live on Tasks, in School and on your calendar, not in the Library.">
+      {rows.map(({ move: { move, undo, busy }, label }) => {
+        const undoing = busy || move!.state === "undoing";
+        return (
+          <SettingRow
+            key={label}
+            label={label}
+            description={move!.undoUntil ? `You can do this until ${undoDay(move!.undoUntil)}.` : undefined}
+            control={<Button size="sm" variant="secondary" disabled={undoing} onClick={() => void undo()}>{undoing ? "Putting back…" : "Put back"}</Button>}
+          />
+        );
+      })}
     </SettingGroup>
   );
 }

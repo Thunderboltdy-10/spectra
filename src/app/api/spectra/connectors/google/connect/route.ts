@@ -1,13 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAccount } from "@/lib/auth-server";
-import { GOOGLE_SCOPES, googleCredentials } from "@/lib/connectors/google/api";
+import { GOOGLE_ABILITY_SCOPES, googleCredentials, googleScopes, type GoogleAbility } from "@/lib/connectors/google/api";
 import { STATE_COOKIE, createState, safeReturn } from "@/lib/connectors/oauth-state";
 
 /**
- * Starts connecting Google. Spectra asks only for drive.file: it can open the
- * files the student picks or that Spectra made, nothing else in their Drive.
+ * Starts connecting Google, or adds an ability to an account already
+ * connected. Spectra asks only for what was switched on: drive.file for files
+ * (the ones the student picks or Spectra made, nothing else in their Drive),
+ * Calendar, Tasks. Google keeps what was granted before (incremental consent).
  */
 export const runtime = "nodejs";
+
+function abilitiesOf(value: string | null): GoogleAbility[] {
+  const asked = (value ?? "files").split(",").filter((entry): entry is GoogleAbility => entry in GOOGLE_ABILITY_SCOPES);
+  return asked.length ? [...new Set(asked)] : ["files"];
+}
 
 export async function GET(request: NextRequest) {
   const account = await requireAccount().catch(() => null);
@@ -19,11 +26,12 @@ export async function GET(request: NextRequest) {
   } catch {
     return NextResponse.redirect(new URL(`${returnTo}${returnTo.includes("?") ? "&" : "?"}connector=google-unavailable`, request.nextUrl.origin));
   }
-  const { state, nonce } = createState({ accountId: account.accountId, provider: "google", returnTo });
+  const abilities = abilitiesOf(request.nextUrl.searchParams.get("abilities"));
+  const { state, nonce } = createState({ accountId: account.accountId, provider: "google", returnTo, abilities });
   const authorize = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   authorize.searchParams.set("client_id", clientId);
   authorize.searchParams.set("response_type", "code");
-  authorize.searchParams.set("scope", GOOGLE_SCOPES.join(" "));
+  authorize.searchParams.set("scope", googleScopes(abilities).join(" "));
   authorize.searchParams.set("access_type", "offline");
   // Choose the account each time (a second one can be added), and consent, so Google sends the refresh token a lasting link needs.
   authorize.searchParams.set("prompt", "select_account consent");

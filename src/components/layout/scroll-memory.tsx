@@ -188,10 +188,25 @@ export function ScrollMemory() {
       const root = surface();
       const target = event.target;
       if (!root || !(target instanceof HTMLElement) || !root.contains(target) || optedOut(target)) return;
-      const description = describe(target, root);
-      if (!description) return;
       const key = keyFor(target, current);
       const place = memory().get(key) ?? { panes: {}, at: Date.now() };
+      // Only focus reached by keyboard comes back; a click's focus would return as a stray ring.
+      const keyed = (() => {
+        try {
+          return target.matches(":focus-visible") || target.matches("input, textarea, [contenteditable='true']");
+        } catch {
+          return true;
+        }
+      })();
+      const description = keyed ? describe(target, root) : undefined;
+      if (!description) {
+        if (place.focus) {
+          delete place.focus;
+          memory().set(key, place);
+          persist();
+        }
+        return;
+      }
       place.focus = description;
       place.at = Date.now();
       memory().set(key, place);

@@ -48,13 +48,23 @@ import { useClassBook } from "../../school/use-class-book";
 import { useDeadlineClasses, type DeadlineClass } from "../../school/use-deadline-classes";
 import { planWorkId } from "./calendar-plans";
 import { TaskPeek } from "./task-peek";
-import { isAdoptable, isPeekable, schoolRecordOf, useTaskPeek } from "./use-task-peek";
+import { isPeekable, schoolRecordOf, useTaskPeek } from "./use-task-peek";
 import { CalendarSchoolChanges } from "../../school/school-change";
 import { useOpenSchoolTask } from "../../school/open-school-task";
 import { formatTime, isDeadline, isReschedulable, layerFor } from "../domain/item-format";
 import { CalendarItemCard, type OpenedCalendarItem } from "./calendar-item-card";
 import { CalendarComposer, type CalendarDraft, type ComposerPlace } from "./calendar-composer";
 import { firstTipMoment } from "../../onboarding/first-tips";
+import type { CalendarView } from "../domain/views";
+import { Icon } from "@/components/icons";
+import { Segmented } from "@/components/ui/segmented";
+import { useQuery } from "../../data/use-kept-query";
+import { useAuthedArgs } from "../../data/use-authed-args";
+import { api } from "../../../../../convex/_generated/api";
+import { CalendarSidebar } from "./calendar-sidebar";
+import { MonthGrid, TimetableGrid } from "./calendar-views";
+import { CalendarTabs } from "./calendar-frame";
+import { useCalendarLayers, useOutsideItems } from "../data/use-calendar-layers";
 
 const HOUR = 60 * 60_000;
 // Tall enough that a school day, 07:00 to about 20:00, fills the grid and a lesson has room for its title.
@@ -102,19 +112,66 @@ function daysAround(center: number) {
   return localDaysAround(center, EXTEND_DAYS, EXTEND_DAYS * 2);
 }
 
-function formatRange(rangeStart: number, span: number) {
-  const start = new Date(rangeStart);
-  const end = new Date(addLocalDays(rangeStart, span - 1));
-  if (span === 1) {
-    return new Intl.DateTimeFormat("en-GB", {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    }).format(start);
+
+type CalendarMode = "grid" | "month" | "timetable";
+
+/** The 35 or 42 days a month's page shows, Monday first. */
+function monthDaysOf(anchor: number) {
+  const date = new Date(anchor);
+  const firstOfMonth = new Date(date.getFullYear(), date.getMonth(), 1).getTime();
+  const start = startOfLocalWeek(firstOfMonth);
+  const nextMonth = new Date(date.getFullYear(), date.getMonth() + 1, 1).getTime();
+  const rows = addLocalDays(start, 35) >= nextMonth ? 5 : 6;
+  return Array.from({ length: rows * 7 }, (_, index) => addLocalDays(start, index));
+}
+
+function firstOfMonth(anchor: number) {
+  const date = new Date(anchor);
+  return new Date(date.getFullYear(), date.getMonth(), 1).getTime();
+}
+
+/** What the page is looking at, said once: "November 2026", "Nov – Dec 2026", "Monday 30 November". */
+function rangeTitle(mode: CalendarMode, start: number, span: number) {
+  const first = new Date(start);
+  const thisYear = first.getFullYear() === new Date().getFullYear();
+  if (mode === "month") return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(first);
+  if (mode === "grid" && span === 1)
+    return new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", ...(thisYear ? {} : { year: "numeric" }) }).format(first);
+  const last = new Date(addLocalDays(start, (mode === "timetable" ? 5 : span) - 1));
+  if (first.getMonth() === last.getMonth()) return new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(first);
+  return new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" }).formatRange(first, last);
+}
+
+/* Layers hidden on this device: Spectra's own, the school's, and the school's
+   calendar links, which are shared and so hidden per person, here. */
+const HIDDEN_LAYERS = "spectra:calendar-hidden:v1";
+const SIDE_OPEN = "spectra:calendar-side:v1";
+
+function readStored(key: string) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
   }
-  // "12–18 Oct 2026", "29 Sept – 5 Oct 2026": the range names what the two ends share once.
-  return new Intl.DateTimeFormat("en-GB", { month: "short", day: "numeric", year: "numeric" }).formatRange(start, end);
+}
+function writeStored(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Blocked storage: the choice lasts this visit.
+  }
+}
+
+/** The view in the address (?view=), so a link or a reload opens the same one. */
+function writeViewToAddress(view: CalendarView) {
+  try {
+    const url = new URL(window.location.href);
+    if (view === "week") url.searchParams.delete("view");
+    else url.searchParams.set("view", view);
+    window.history.replaceState(window.history.state, "", url);
+  } catch {
+    // Without history the view still changes.
+  }
 }
 
 function monthCells(year: number, month: number) {
@@ -164,13 +221,11 @@ function CalendarDatePicker({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          className="spectra-calendar-week-label max-w-[16rem] rounded-control px-2 py-1 text-left hover:bg-[var(--bg-hover)]"
-          aria-label="Choose a date"
-          title="Choose a date"
-        >
-          {label}
+        <button type="button" className="cal-range" aria-label={`${label}. Choose a date`} title="Choose a date">
+          <span key={label} className="cal-range-text">
+            {label}
+          </span>
+          <Icon name="chevronDown" size={14} className="cal-range-caret" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-[280px] p-3">
@@ -526,11 +581,52 @@ function staleSyncIsDue() {
   return true;
 }
 
-export function CalendarApplication({ startAt, focusAt, still = false }: { startAt?: number; focusAt?: number; still?: boolean } = {}) {
-  const initialStart = startAt ?? startOfLocalWeek(focusAt ?? Date.now());
-  const [daySpan, setDaySpanState] = useState(7);
-  const [days, setDays] = useState(() => daysAround(initialStart));
+export function CalendarApplication({
+  startAt,
+  focusAt,
+  still = false,
+  view: firstView = "week",
+}: { startAt?: number; focusAt?: number; still?: boolean; view?: CalendarView } = {}) {
+  const firstMode: CalendarMode = firstView === "day" || firstView === "week" ? "grid" : firstView;
+  const initialStart =
+    startAt ??
+    (firstMode === "month"
+      ? firstOfMonth(focusAt ?? Date.now())
+      : firstView === "day"
+        ? startOfLocalDay(focusAt ?? Date.now())
+        : startOfLocalWeek(focusAt ?? Date.now()));
+  const [mode, setMode] = useState<CalendarMode>(firstMode);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const [daySpan, setDaySpanState] = useState(firstView === "day" ? 1 : 7);
+  const [days, setDays] = useState(() => (firstMode === "month" ? monthDaysOf(initialStart) : daysAround(initialStart)));
   const [focusedStart, setFocusedStart] = useState(initialStart);
+  /** Which way the last step went, so the title and the page slide that way. */
+  const [stepDir, setStepDir] = useState<-1 | 0 | 1>(0);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const [sideOpen, setSideOpen] = useState(true);
+  const [spotlight, setSpotlight] = useState<string | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Read after the first paint, so the server's page and the first render agree.
+    try {
+      const stored = JSON.parse(readStored(HIDDEN_LAYERS) ?? "[]") as unknown;
+      if (Array.isArray(stored)) setHidden(new Set(stored.filter((key): key is string => typeof key === "string")));
+    } catch {
+      // A broken value shows everything.
+    }
+    const side = readStored(SIDE_OPEN);
+    setSideOpen(side === null ? window.innerWidth >= 1180 : side === "1");
+  }, []);
+  const keepHidden = (next: Set<string>) => {
+    setHidden(next);
+    writeStored(HIDDEN_LAYERS, JSON.stringify([...next]));
+  };
+  const toggleSide = () =>
+    setSideOpen((open) => {
+      writeStored(SIDE_OPEN, open ? "0" : "1");
+      return !open;
+    });
   const [overview, setOverview] = useState<CalendarOverview | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [continuation, setContinuation] = useState<CalendarContinuation | null>(null);
@@ -554,17 +650,13 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
           layer: composerDraft.kind === "personal_event" ? "personal" : "tasks",
         }
       : null;
-  const [visibleLayers, setVisibleLayers] = useState<Set<CalendarLayerKey>>(
-    () => new Set(CALENDAR_LAYERS.map((layer) => layer.key)),
-  );
-  const [layersOpen, setLayersOpen] = useState(false);
   const [gesturePreview, setGesturePreview] = useState<GesturePreview | null>(null);
   const [resizeGesture, setResizeGesture] = useState<ResizeGesture | null>(null);
   const [pendingItemIds, setPendingItemIds] = useState<Set<string>>(() => new Set());
   const dragRef = useRef<DragPayload | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const loadLockRef = useRef(false);
-  const scrollWeekRef = useRef<number | null>(initialStart);
+  const scrollWeekRef = useRef<number | null>(firstMode === "month" ? null : initialStart);
   const staleSyncRef = useRef(false);
   const ignoreScrollRef = useRef(true);
   const zoomAccumRef = useRef(0);
@@ -774,7 +866,7 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
     window.requestAnimationFrame(() => {
       ignoreScrollRef.current = false;
     });
-  }, [days, overview, daySpan]);
+  }, [days, overview, daySpan, mode]);
 
   const overviewUnavailable = overview === null;
   useEffect(() => {
@@ -798,7 +890,7 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
     const observer = new ResizeObserver(measure);
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, [daySpan, days.length, error, overviewUnavailable]);
+  }, [daySpan, days.length, error, overviewUnavailable, mode]);
 
   // The grid opens on working hours (SHELL.md): 07:00 just under the day heads,
   // before its first paint, so it never shows the night while the week loads.
@@ -815,27 +907,35 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
     const pinned = (head?.offsetHeight ?? 0) + (undated?.offsetHeight ?? 0);
     const hoursTop = hours.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     scroller.scrollTop = Math.max(0, hoursTop + WORKDAY_START_HOUR * HOUR_PX - pinned - 8);
-  }, [overview, error]);
+  }, [overview, error, mode]);
 
   // The grid's columns, drops and resizes are all in the browser's zone, so
   // every time on it is too. The overview's zone is only a guess from stored
   // rows (UTC for a student without school data), and rendering in it put an
   // 11:00 Madrid event at 09:00.
   const timezone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone, []);
-  const timedItems = useMemo(
+  // Other calendars lie beside Spectra's own, each in its layer's colour (04, "Layers and their truth").
+  const layers = useCalendarLayers();
+  const outsideItems = useOutsideItems(visibleRange.from, visibleRange.to, still ? undefined : layers.state?.layers);
+  const shownItems = useMemo(
     () =>
-      (overview?.items ?? []).filter(
-        (item) => isTimedItem(item) && visibleLayers.has(layerFor(item)),
+      [...(overview?.items ?? []), ...outsideItems].filter((item) =>
+        item.outside ? !hidden.has(item.outside.layerId) : !hidden.has(layerFor(item)),
       ),
-    [overview?.items, visibleLayers],
+    [overview?.items, outsideItems, hidden],
   );
-  const dayItems = useMemo(
-    () =>
-      (overview?.items ?? []).filter(
-        (item) => isDayItem(item) && visibleLayers.has(layerFor(item)),
-      ),
-    [overview?.items, visibleLayers],
-  );
+  const timedItems = useMemo(() => shownItems.filter(isTimedItem), [shownItems]);
+  const dayItems = useMemo(() => shownItems.filter(isDayItem), [shownItems]);
+  const busyDays = useMemo(() => new Set(shownItems.flatMap((item) => (item.startAt === undefined ? [] : [startOfLocalDay(item.startAt)]))), [shownItems]);
+  // "Week 2": the school's rhythm for the week on screen, when it has one.
+  const lessonsWeek = useQuery(api.lessons.week, useAuthedArgs(still ? "skip" : { date: localDayKey(mode === "month" ? Date.now() : focusedStart) }, "account"));
+  const hasSchool = Boolean(lessonsWeek) || (overview?.items ?? []).some((item) => item.kind === "official_deadline" || item.id.startsWith("lesson:")) || Boolean(layers.state?.layers.some((layer) => layer.school));
+  // Resting on a layer in the sidebar lights its events and quiets the rest.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    for (const element of stage.querySelectorAll<HTMLElement>("[data-layer]")) element.toggleAttribute("data-lit", spotlight !== null && element.dataset.layer === spotlight);
+  }, [spotlight, shownItems, mode]);
   // A deadline, and time given to one, wears its class's ink; so does a lesson.
   const classOf = useDeadlineClasses();
   const book = useClassBook();
@@ -955,6 +1055,18 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
     if (item.kind === "scheduled_work_block")
       void load("merge", visibleRange.from, visibleRange.to);
     return true;
+  }
+
+  /** "Make a plan for this": the Plan opens in the Side, and the item links to it. */
+  async function makePlan(item: CalendarItem) {
+    try {
+      const made = (await calendarPost({ action: "makePlanFor", itemId: item.id })) as { artifactId?: string } | null;
+      if (!made?.artifactId) return;
+      openWork(made.artifactId);
+      void load("merge", visibleRange.from, visibleRange.to, true);
+    } catch (nextError) {
+      toast.error(nextError instanceof Error ? nextError.message.replace(/^[A-Z_]+: /, "") : "The plan wasn't made. Try again.");
+    }
   }
 
   /** Time given to a deadline goes back into it: the block is taken off. */
@@ -1197,10 +1309,15 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
 
   function openItem(item: CalendarItem, from?: HTMLElement) {
     openedOn.current = item.startAt;
+    if (item.outside) {
+      taskPeek.close();
+      showDetails(item, from);
+      return;
+    }
     // Everything one added, school deadlines and time given to a task open
     // as the task sheet beside the block (CALENDAR.md, "Tasks"); "Open full"
     // there takes it to the Side. Lessons keep their own card.
-    if (from && (isPeekable(item) || isAdoptable(item))) {
+    if (from && isPeekable(item)) {
       setOpened(null);
       taskPeek.open(item, from);
       return;
@@ -1233,6 +1350,96 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
     void load("replace", nextDays[0]!, endOfLocalDay(nextDays[nextDays.length - 1]!));
   }
 
+  function goToMonth(anchor: number) {
+    const monthDays = monthDaysOf(anchor);
+    scrollWeekRef.current = null;
+    setDays(monthDays);
+    setFocusedStart(firstOfMonth(anchor));
+    void load("replace", monthDays[0]!, endOfLocalDay(monthDays[monthDays.length - 1]!));
+  }
+
+  const shownView: CalendarView = mode === "grid" ? (daySpan === 1 ? "day" : "week") : mode;
+
+  /** Day, Week, Month or Timetable, kept on the day being looked at. */
+  function changeView(next: CalendarView) {
+    if (next === shownView) return;
+    writeViewToAddress(next);
+    setStepDir(0);
+    setOpened(null);
+    const today = startOfLocalDay(Date.now());
+    // From a month, the week or day of today when it's in that month; else the month's first.
+    const anchor =
+      mode === "month"
+        ? new Date(today).getMonth() === new Date(focusedStart).getMonth() && new Date(today).getFullYear() === new Date(focusedStart).getFullYear()
+          ? today
+          : focusedStart
+        : shownView === "week" && today >= focusedStart && today < addLocalDays(focusedStart, daySpan)
+          ? today
+          : focusedStart;
+    if (next === "month") {
+      setMode("month");
+      goToMonth(anchor);
+      return;
+    }
+    if (next === "timetable") {
+      setMode("timetable");
+      jumpTo(new Date(startOfLocalWeek(anchor)));
+      return;
+    }
+    const span = next === "day" ? 1 : 7;
+    if (mode !== "grid") {
+      // The grid comes back: it opens again on working hours, at this span.
+      openedOnHoursRef.current = false;
+      daySpanRef.current = span;
+      setDaySpanState(span);
+      setMode("grid");
+      jumpTo(new Date(span === 7 ? startOfLocalWeek(anchor) : anchor));
+      return;
+    }
+    changeDaySpan(span, anchor);
+  }
+
+  /** The previous or next day, week or month. */
+  function step(by: -1 | 1) {
+    setStepDir(by);
+    if (mode === "month") {
+      const date = new Date(focusedStart);
+      goToMonth(new Date(date.getFullYear(), date.getMonth() + by, 1).getTime());
+      return;
+    }
+    if (mode === "timetable") {
+      jumpTo(new Date(addLocalDays(startOfLocalWeek(focusedStart), 7 * by)));
+      return;
+    }
+    jumpTo(new Date(addLocalDays(focusedStart, daySpan * by)));
+  }
+
+  function goTo(day: number) {
+    setStepDir(day < focusedStart ? -1 : day > focusedStart ? 1 : 0);
+    if (mode === "month") goToMonth(day);
+    else if (mode === "timetable" || daySpan === 7) jumpTo(new Date(startOfLocalWeek(day)));
+    else jumpTo(new Date(day));
+  }
+
+  const showsToday = (() => {
+    const today = startOfLocalDay(Date.now());
+    if (mode === "month") return days.includes(today) && new Date(today).getMonth() === new Date(focusedStart).getMonth();
+    const first = mode === "timetable" ? startOfLocalWeek(focusedStart) : focusedStart;
+    return today >= first && today < addLocalDays(first, mode === "timetable" ? 7 : daySpan);
+  })();
+
+  function createAt(day: Date, minutes: number | null) {
+    taskPeek.close();
+    setComposerAt({
+      day: localDayKey(day.getTime()) as ComposerPlace["day"],
+      time: minutes === null ? undefined : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`,
+    });
+    setComposerOpen(true);
+  }
+
+  const inkOf = (item: CalendarItem) =>
+    item.outside?.ink ?? schoolClassOf(item)?.identity?.ink ?? lessonInkOf(item) ?? CALENDAR_LAYERS.find((layer) => layer.key === layerFor(item))?.color ?? "var(--text-tertiary)";
+
   /** Sets how many days show; `around` keeps that day in view, one day in from the left. */
   const changeDaySpan = useCallback((next: number, around?: number) => {
     const span = Math.max(MIN_DAYS, Math.min(MAX_DAYS, next));
@@ -1241,7 +1448,9 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
     const scroller = scrollerRef.current;
     const anchor = around === undefined ? -1 : daysRef.current.indexOf(startOfLocalDay(around));
     const near = anchor >= 0 ? Math.max(0, anchor - (span > 1 ? 1 : 0)) : daysRef.current.findIndex((day) => day === focusedStartRef.current);
-    const monday = span === 7 && near >= 0 ? daysRef.current.indexOf(startOfLocalWeek(daysRef.current[near]!)) : -1;
+    // A whole week is the week of the day kept in view, never the one before it.
+    const weekOf = anchor >= 0 ? anchor : near;
+    const monday = span === 7 && weekOf >= 0 ? daysRef.current.indexOf(startOfLocalWeek(daysRef.current[weekOf]!)) : -1;
     const index = monday >= 0 ? monday : near;
     // The resize that follows realigns on the focused day, so it must already be the new one.
     const start = daysRef.current[index];
@@ -1260,6 +1469,8 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
   useEffect(
     () =>
       spectraBus.subscribe("side.open", () => {
+        // Only the hours grid narrows; a month or a timetable keeps its shape.
+        if (modeRef.current !== "grid") return;
         const open = Boolean(spectraBus.getQuery("side.open"));
         if (open && wideSpan.current === null && daySpanRef.current > BESIDE_SIDE_DAYS) {
           // Narrow around what was opened here; something opened from
@@ -1282,7 +1493,11 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
             }),
           );
         } else if (!open && wideSpan.current !== null) {
-          changeDaySpan(wideSpan.current);
+          // Widening keeps today when it was in view, else the day in from the left.
+          const today = startOfLocalDay(Date.now());
+          const first = focusedStartRef.current;
+          const todayShows = today >= first && today < addLocalDays(first, daySpanRef.current);
+          changeDaySpan(wideSpan.current, todayShows ? today : addLocalDays(first, daySpanRef.current > 1 ? 1 : 0));
           wideSpan.current = null;
         }
       }),
@@ -1369,7 +1584,7 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
       scroller.removeEventListener("wheel", onWheel);
       stopPinch();
     };
-  }, [changeDaySpan, error, overview, still]);
+  }, [changeDaySpan, error, overview, still, mode]);
 
   const importCalendar = async (file: File) => {
     const toastId = toast(`Bringing in ${file.name}`);
@@ -1398,13 +1613,6 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
 
   const commands: BarCommand[] = [
     { id: "add", command: "calendar.add_event", icon: "add", label: "Add", pinned: true, onSelect: () => { setComposerAt(null); setComposerOpen(true); } },
-    {
-      id: "layers",
-      icon: "layers",
-      label: "Layers",
-      active: layersOpen,
-      onSelect: () => setLayersOpen((open) => !open),
-    },
     { id: "import", icon: "upload", label: "Import", onSelect: () => importInputRef.current?.click() },
     { id: "export", icon: "download", label: "Export", onSelect: () => void exportCalendar() },
     {
@@ -1417,74 +1625,90 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
     },
   ];
 
+  const viewOptions = [
+    { value: "day" as const, label: "Day" },
+    { value: "week" as const, label: "Week" },
+    { value: "month" as const, label: "Month" },
+    // The timetable is offered when the school has one (or it was asked for by address).
+    ...(lessonsWeek || mode === "timetable" ? [{ value: "timetable" as const, label: "Timetable" }] : []),
+  ];
+  const monthItems = mode === "month" ? shownItems.filter((item) => item.startAt !== undefined && item.status !== "removed") : [];
+  const timetableDays = mode === "timetable" ? Array.from({ length: 7 }, (_, index) => addLocalDays(startOfLocalWeek(focusedStart), index)) : [];
+  const timetableItems =
+    mode === "timetable" ? shownItems.filter((item) => item.startAt !== undefined && item.startAt >= timetableDays[0]! && item.startAt < addLocalDays(timetableDays[0]!, 7)) : [];
+  const title = rangeTitle(mode, mode === "timetable" ? startOfLocalWeek(focusedStart) : focusedStart, daySpan);
+
   return (
     <div className="spectra-wave-y relative flex h-full min-h-0 overflow-hidden text-[var(--text-primary)]">
-      <div className="spectra-calendar-page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-spectra-app-surface="true">
-        <div className="shrink-0 px-4 pb-3 pt-5 sm:px-6 lg:px-8 page-title-lane">
+      <div className="cal-page spectra-calendar-page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-spectra-app-surface="true">
+        <div className="cal-head page-title-lane">
           <PageHeader title="Calendar" commands={commands} plan={CALENDAR_BAR_PLAN} barLabel="Calendar commands" />
-          <div className="spectra-calendar-toolbar mt-4">
-            <div className="spectra-calendar-week-nav">
-              <IconButton icon="chevronLeft" label="Previous range" onClick={() => jumpTo(new Date(addLocalDays(focusedStart, -daySpan)))} />
-              <CalendarDatePicker value={focusedStart} label={formatRange(focusedStart, daySpan)} onChange={(date) => jumpTo(date)} />
-              <IconButton icon="chevronRight" label="Next range" onClick={() => jumpTo(new Date(addLocalDays(focusedStart, daySpan)))} />
-              <Button variant="ghost" size="sm" onClick={() => jumpTo(new Date())}>
-                Today
-              </Button>
-            </div>
-            <div className="spectra-calendar-zoom">
-              <IconButton icon="zoomOut" label="Show more days" disabled={daySpan >= MAX_DAYS} onClick={() => changeDaySpan(daySpan + 1)} />
-              <span className="spectra-calendar-zoom-label">
-                {daySpan} {daySpan === 1 ? "day" : "days"}
-              </span>
-              <IconButton icon="zoomIn" label="Show fewer days" disabled={daySpan <= MIN_DAYS} onClick={() => changeDaySpan(daySpan - 1)} />
-            </div>
-          </div>
-          <CalendarSchoolChanges timeZone={timezone} onOpen={openWork} />
-          {continuation && !error ? (
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-caption text-[var(--text-secondary)]" role="status">
-              <span>More of this range can be loaded.</span>
-              <Button variant="secondary" size="sm" disabled={refreshing} onClick={() => load("merge", continuation.from, continuation.to, true, continuation)}>
-                {refreshing ? "Loading more…" : "Load more"}
-              </Button>
-            </div>
-          ) : null}
+          {still ? null : <CalendarTabs current="calendar" />}
         </div>
 
-        <section className="relative min-h-0 min-w-0 flex-1" data-scroll-memory="off">
-          {layersOpen ? (
-            <aside
-              className="absolute right-4 top-1 z-dropdown w-[240px] rounded-card border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2 shadow-[var(--shadow-lg)] sm:right-6 lg:right-8"
-              aria-label="Calendar layers"
-            >
-              <div className="flex items-center justify-between gap-2 pb-1 pl-2">
-                <span className="text-caption font-medium text-[var(--text-secondary)]">Layers</span>
-                <IconButton icon="close" label="Close layers" size="compact" onClick={() => setLayersOpen(false)} />
-              </div>
-              {CALENDAR_LAYERS.filter((layer) => layer.key !== "shared").map((layer) => (
-                <label
-                  key={layer.key}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-control px-2 py-1.5 text-caption hover:bg-[var(--bg-hover)]"
-                >
-                  <input
-                    type="checkbox"
-                    className="accent-[var(--text-primary)]"
-                    checked={visibleLayers.has(layer.key)}
-                    onChange={() =>
-                      setVisibleLayers((current) => {
-                        const next = new Set(current);
-                        if (next.has(layer.key)) next.delete(layer.key);
-                        else next.add(layer.key);
-                        return next;
-                      })
-                    }
-                  />
-                  <span className="h-3 w-[3px] rounded-full" style={{ background: layer.color }} />
-                  <span className="flex-1">{layer.label}</span>
-                </label>
-              ))}
-            </aside>
-          ) : null}
+        <div className="cal-body" data-side={still ? "none" : sideOpen ? "open" : "closed"}>
+          {still ? null : (
+            <div className="cal-side-shell" aria-hidden={!sideOpen || undefined} inert={!sideOpen || undefined} data-spectra-section="layers">
+              <CalendarSidebar
+                focusedStart={mode === "timetable" ? startOfLocalWeek(focusedStart) : mode === "month" ? days[0]! : focusedStart}
+                span={mode === "month" ? days.length : mode === "timetable" ? 7 : daySpan}
+                busyDays={busyDays}
+                onJump={goTo}
+                hidden={hidden}
+                onToggleLocal={(key) => {
+                  const next = new Set(hidden);
+                  if (next.has(key)) next.delete(key);
+                  else next.add(key);
+                  keepHidden(next);
+                }}
+                onOnlyLocal={(key) => {
+                  const all = ["personal", "tasks", "work", "classes", "deadlines", ...(layers.state?.layers ?? []).filter((layer) => layer.school).map((layer) => String(layer.id))];
+                  keepHidden(new Set(all.filter((entry) => entry !== key)));
+                }}
+                onShowAll={() => keepHidden(new Set())}
+                layers={layers}
+                onSpotlight={setSpotlight}
+                feedUrl={(token) => `${window.location.origin}/api/spectra/public/calendar/${token}.ics`}
+                hasSchool={hasSchool}
+              />
+            </div>
+          )}
 
+          <section className="cal-sheet" aria-label={title}>
+            <div className="cal-toolbar">
+              {still ? null : (
+                <IconButton icon="sidebar" size="compact" label={sideOpen ? "Hide calendars" : "Show calendars"} onClick={toggleSide} className="cal-side-toggle" data-open={sideOpen || undefined} />
+              )}
+              <button type="button" className="cal-today" data-here={showsToday || undefined} onClick={() => goTo(mode === "month" ? firstOfMonth(Date.now()) : startOfLocalDay(Date.now()))}>
+                Today
+              </button>
+              <div className="cal-steps">
+                <IconButton icon="chevronLeft" size="compact" label={`Previous ${shownView === "timetable" ? "week" : shownView}`} onClick={() => step(-1)} />
+                <IconButton icon="chevronRight" size="compact" label={`Next ${shownView === "timetable" ? "week" : shownView}`} onClick={() => step(1)} />
+              </div>
+              <div className="cal-title" data-dir={stepDir || undefined}>
+                <CalendarDatePicker value={focusedStart} label={title} onChange={(date) => goTo(startOfLocalDay(date))} />
+                {lessonsWeek?.label && mode !== "month" ? (
+                  <span className="cal-week-chip" title={lessonsWeek.cycleDay ? `Day ${lessonsWeek.cycleDay} of ${lessonsWeek.cycleLength}` : undefined}>
+                    {lessonsWeek.label}
+                  </span>
+                ) : null}
+              </div>
+              <span className="cal-toolbar-gap" />
+              {refreshing ? <span className="cal-refreshing" role="status" aria-label="Updating" /> : null}
+              <Segmented value={shownView} onChange={changeView} options={viewOptions} label="View" className="cal-views" />
+            </div>
+            <CalendarSchoolChanges timeZone={timezone} onOpen={openWork} />
+            {continuation && !error ? (
+              <div className="cal-more" role="status">
+                <span>There&apos;s more in this range.</span>
+                <Button variant="secondary" size="sm" disabled={refreshing} onClick={() => load("merge", continuation.from, continuation.to, true, continuation)}>
+                  {refreshing ? "Loading…" : "Show it"}
+                </Button>
+              </div>
+            ) : null}
+
+            <div ref={stageRef} className="cal-stage relative min-h-0 min-w-0 flex-1" data-scroll-memory="off" data-view={shownView} data-spotlight={spotlight ? "" : undefined}>
           {error && needsSchool ? (
             <div className="p-4">
               <ProductEmptyState
@@ -1510,6 +1734,51 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
                 }
               />
             </div>
+          ) : mode === "month" ? (
+            <div key={`month:${focusedStart}`} className="cal-page-in" data-dir={stepDir || undefined}>
+              <MonthGrid
+                days={days}
+                month={new Date(focusedStart).getMonth()}
+                items={monthItems}
+                timezone={timezone}
+                inkOf={inkOf}
+                onOpen={openItem}
+                onDetails={(item, from) => {
+                  taskPeek.close();
+                  showDetails(item, from);
+                }}
+                onCreateAt={createAt}
+                onOpenDay={(day) => {
+                  writeViewToAddress("day");
+                  openedOnHoursRef.current = false;
+                  daySpanRef.current = 1;
+                  setDaySpanState(1);
+                  setMode("grid");
+                  setStepDir(0);
+                  jumpTo(new Date(day));
+                }}
+              />
+            </div>
+          ) : mode === "timetable" ? (
+            <div key={`tt:${timetableDays[0]}`} className="cal-page-in cal-timetable-scroll" data-dir={stepDir || undefined}>
+              {overview ? (
+                <TimetableGrid
+                  days={timetableDays}
+                  items={timetableItems}
+                  timezone={timezone}
+                  inkOf={inkOf}
+                  lessonInkOf={lessonInkOf}
+                  onOpen={openItem}
+                  onDetails={(item, from) => {
+                    taskPeek.close();
+                    showDetails(item, from);
+                  }}
+                  onCreateAt={createAt}
+                />
+              ) : (
+                <CalendarWeekGhost span={5} />
+              )}
+            </div>
           ) : (
             <div ref={scrollerRef} className="spectra-calendar-scroll" onScroll={onScrollerScroll}>
               {/* The week appears with what is in it, never empty first and filled after. */}
@@ -1526,24 +1795,18 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
                   onPreview={previewDrop}
                   onDrop={dropOnDay}
                   onDropAllDay={dropOnAllDay}
-                  onCreateAt={(day, minutes) => {
-                    taskPeek.close();
-                    setComposerAt({
-                      day: localDayKey(day.getTime()) as ComposerPlace["day"],
-                      time: minutes === null ? undefined : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`,
-                    });
-                    setComposerOpen(true);
-                  }}
+                  onCreateAt={createAt}
                   onOpen={openItem}
                   onDetails={(item, from) => {
                     taskPeek.close();
                     showDetails(item, from);
                   }}
-                  onRest={taskPeek.rest}
+                  onRest={(item, element) => (item.outside ? undefined : taskPeek.rest(item, element))}
                   merge={mergeTarget}
                   planOf={planOfDeadline}
                   schoolClassOf={schoolClassOf}
                   lessonInkOf={lessonInkOf}
+                  inkOf={inkOf}
                   onPlanDragStart={beginPlanDrag}
                   onBlockDragStart={(item, offset) => {
                     dragRef.current = { type: "block", item, grabOffsetMinutes: offset };
@@ -1559,7 +1822,9 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
               )}
             </div>
           )}
-        </section>
+            </div>
+          </section>
+        </div>
 
         <input
           ref={importInputRef}
@@ -1602,15 +1867,6 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
             const recordId = recordOf(item);
             if (workId) return Promise.resolve(workId);
             if (recordId) return Promise.resolve(null);
-            // Added before everything here was a task: it becomes one now, in its place.
-            if (isAdoptable(item))
-              return calendarPost({ action: "adoptAsTask", itemId: item.id }).then((made) => {
-                const artifactId = (made as { artifactId?: string } | null)?.artifactId ?? null;
-                if (artifactId) void load("merge", visibleRange.from, visibleRange.to, true);
-                // Not something to do after all (a lesson): its own card.
-                else setOpened({ item, anchor: taskPeek.peek!.anchor });
-                return artifactId;
-              });
             return Promise.resolve(null);
           }}
           onOpenFull={(workId) => {
@@ -1630,13 +1886,14 @@ export function CalendarApplication({ startAt, focusAt, still = false }: { start
         onCommit={commit}
         onRemove={removeItem}
         onMerge={mergeBack}
+        onPlan={makePlan}
         onClose={() => setOpened(null)}
       />
     </div>
   );
 }
 
-const CALENDAR_BAR_PLAN = [{ toMenu: "export" }, { toMenu: "import" }, { hideLabel: "layers" }, { toMenu: "refresh" }, { toMenu: "layers" }] as const;
+const CALENDAR_BAR_PLAN = [{ toMenu: "export" }, { toMenu: "import" }, { toMenu: "refresh" }] as const;
 
 /**
  * A deadline the block of time dragged out of it can be dropped back on: the
@@ -1686,6 +1943,7 @@ function WeekGrid({
   planOf,
   schoolClassOf,
   lessonInkOf,
+  inkOf,
   onPlanDragStart,
   onBlockDragStart,
   onBlockDragEnd,
@@ -1716,6 +1974,8 @@ function WeekGrid({
   planOf: (item: CalendarItem) => CalendarItem | undefined;
   schoolClassOf: (item: CalendarItem) => DeadlineClass | null;
   lessonInkOf: (item: CalendarItem) => string | undefined;
+  /** The colour an item is drawn in: its calendar, its class, or its layer. */
+  inkOf: (item: CalendarItem) => string;
   onPlanDragStart: (plan: CalendarItem) => void;
   onBlockDragStart: (item: CalendarItem, grabOffsetMinutes: number) => void;
   onBlockDragEnd: () => void;
@@ -1726,7 +1986,13 @@ function WeekGrid({
   ) => void;
 }) {
   const dayDates = days.map((stamp) => new Date(stamp));
-  const now = Date.now();
+  // The now line moves with the minute.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const todayShown = days.includes(startOfLocalDay(now));
   // Each day's timed blocks, grouped once rather than filtered per day.
   const timedByDay = useMemo(() => {
     const groups = new Map<string, CalendarItem[]>();
@@ -1754,10 +2020,13 @@ function WeekGrid({
         </div>
         {dayDates.map((day) => {
           const today = localDayKey(day.getTime()) === zonedDayKey(now, timezone);
+          const weekend = day.getDay() === 0 || day.getDay() === 6;
           return (
             <div
               key={day.toISOString()}
               className={cn("spectra-calendar-day-head", today && "is-today")}
+              data-weekend={weekend || undefined}
+              data-past={day.getTime() < startOfLocalDay(now) || undefined}
             >
               <span>{new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(day)}</span>
               <strong>{day.getDate()}</strong>
@@ -1775,6 +2044,7 @@ function WeekGrid({
             <div
               key={`${day.toISOString()}-allday`}
               className="spectra-calendar-allday-cell"
+              data-weekend={day.getDay() === 0 || day.getDay() === 6 || undefined}
               data-life-receive
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => onDropAllDay(event, day)}
@@ -1785,12 +2055,14 @@ function WeekGrid({
               }}
             >
               {items.map((item) => {
-                const layer = CALENDAR_LAYERS.find((candidate) => candidate.key === layerFor(item))!;
+                const continues = item.allDay && item.startAt !== undefined && zonedDayKey(item.startAt, timezone) < localDayKey(day.getTime());
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    title={item.title}
+                    title={item.outside ? `${item.title} (${item.outside.layerName})` : item.title}
+                    data-layer={item.outside?.layerId ?? layerFor(item)}
+                    data-continues={continues || undefined}
                     data-life-launch
                     {...objectAttrs("event", item.id)}
                     onClick={(event) => onOpen(item, event.currentTarget)}
@@ -1805,9 +2077,10 @@ function WeekGrid({
                     onDragStart={() => onBlockDragStart(item, 0)}
                     onDragEnd={onBlockDragEnd}
                     className="spectra-calendar-chip"
-                    style={{ boxShadow: `inset 3px 0 0 ${layer.color}` }}
+                    style={{ ["--block-ink" as string]: inkOf(item) }}
                   >
-                    {item.title}
+                    {item.outside?.provider ? <Icon name={item.outside.provider === "google" ? "google" : "outlook"} size={11} className="cal-chip-source" /> : null}
+                    <span className="truncate">{item.title}</span>
                   </button>
                 );
               })}
@@ -1815,6 +2088,11 @@ function WeekGrid({
           );
         })}
         <div className="spectra-calendar-gutter relative" style={{ height: hoursHeight }} data-calendar-hours>
+          {todayShown ? (
+            <span className="cal-now-pill" style={{ top: (minutesOnDay(now, timezone) / 60) * HOUR_PX }} aria-hidden>
+              {formatTime(now, timezone)}
+            </span>
+          ) : null}
           {Array.from({ length: HOURS }, (_, hour) =>
             hour === 0 ? null : (
               <span
@@ -1867,8 +2145,10 @@ function WeekGrid({
                 onCreateAt(day, Math.max(0, Math.min(HOURS * 60 - 15, minutes)));
               }}
               data-life-receive
+              data-today={today || undefined}
+              data-weekend={day.getDay() === 0 || day.getDay() === 6 || undefined}
               // Its own stacking context: blocks layer within their day and pass under the hour gutter.
-              className="relative isolate border-r border-[var(--border-subtle)] last:border-r-0"
+              className="cal-day-column relative isolate border-r border-[var(--border-subtle)] last:border-r-0"
               style={{ height: hoursHeight }}
             >
               {Array.from({ length: HOURS }, (_, hour) => (
@@ -1892,8 +2172,7 @@ function WeekGrid({
                   <TimedBlock
                     key={item.id}
                     item={item}
-                    schoolClass={schoolClassOf(item)}
-                    lessonInk={lessonInkOf(item)}
+                    ink={inkOf(item)}
                     lane={lanes.get(inLesson.get(item.id)?.lesson.id ?? item.id) ?? { lane: 0, lanes: 1 }}
                     inLesson={inLesson.get(item.id)}
                     holds={held.get(item.id)?.length ?? 0}
@@ -1993,8 +2272,7 @@ function useSpectraPlacement(ref: React.RefObject<HTMLElement | null>, itemId: s
 
 function TimedBlock({
   item,
-  schoolClass,
-  lessonInk,
+  ink,
   lane,
   inLesson,
   holds,
@@ -2012,10 +2290,8 @@ function TimedBlock({
   onResizeStart,
 }: {
   item: CalendarItem;
-  /** The class a deadline, or time given to it, belongs to, when School knows it. */
-  schoolClass: DeadlineClass | null;
-  /** The ink of the class a lesson is for. */
-  lessonInk?: string;
+  /** Its colour: its calendar's, its class's, or its layer's. */
+  ink: string;
   lane: TimedLane;
   /** The lesson a deadline falls in, and its place among what is due there. */
   inLesson?: { lesson: CalendarItem; index: number; of: number };
@@ -2038,7 +2314,6 @@ function TimedBlock({
     edge: "start" | "end",
   ) => void;
 }) {
-  const layer = CALENDAR_LAYERS.find((candidate) => candidate.key === layerFor(item))!;
   const ref = useRef<HTMLButtonElement>(null);
   const placed = !item.id.startsWith("pending:");
   // A new event forms where it was placed; a removed one parts there.
@@ -2050,7 +2325,6 @@ function TimedBlock({
   const height = Math.max(24, (duration / HOUR) * HOUR_PX);
   // Blocks sharing time sit side by side, so each one stays clickable.
   const laneWidth = 100 / lane.lanes;
-  const ink = schoolClass?.identity?.ink ?? lessonInk ?? layer.color;
   /* A deadline is a moment, so it is a pin: when it is due and what, on one
      line in its class's ink. A short block keeps its title on one line too. */
   const due = isDeadline(item);
@@ -2100,6 +2374,9 @@ function TimedBlock({
       onPointerLeave={() => onRest(null)}
       data-due={due || undefined}
       data-holds={holds || undefined}
+      data-layer={item.outside?.layerId ?? layerFor(item)}
+      data-outside={item.outside ? "" : undefined}
+      data-done={item.status === "completed" || undefined}
       className={cn(
         "spectra-calendar-block group absolute z-chrome overflow-hidden text-left",
         short && "spectra-calendar-block--short",
@@ -2122,9 +2399,11 @@ function TimedBlock({
       <span className="spectra-calendar-block-time">
         {formatTime(item.startAt!, timezone)}
         {item.endAt && !due && !short ? <span className="spectra-calendar-block-until"> – {formatTime(item.endAt, timezone)}</span> : null}
-        {item.sourceLocked && !short ? <LockKeyhole className="ml-1 inline size-2.5" /> : null}
+        {item.sourceLocked && !short && !item.outside ? <LockKeyhole className="ml-1 inline size-2.5" /> : null}
       </span>
       <span className="spectra-calendar-block-title">{item.title}</span>
+      {item.outside?.provider && !short ? <Icon name={item.outside.provider === "google" ? "google" : "outlook"} size={11} className="cal-block-source" /> : null}
+      {item.outside?.also.length ? <span className="cal-stack-mark" title={`Also in ${item.outside.also.map((other) => other.layerName).join(", ")}`}>{item.outside.also.length + 1}</span> : null}
       {canMove && !due ? (
         <span
           role="presentation"

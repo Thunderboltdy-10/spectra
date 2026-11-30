@@ -21,8 +21,8 @@ export type AbilityState = "off" | "on" | "needs_permission" | "not_yet";
  * until its phase). Google's mail is sending only (03, "Google", Stage A).
  */
 export const PROVIDER_ABILITIES: Record<ConnectorProvider, Partial<Record<Ability, "ready" | "not_yet">>> = {
-  google: { files: "ready", calendar: "not_yet", tasks: "not_yet", mail: "not_yet" },
-  microsoft: { files: "ready", calendar: "not_yet", mail: "not_yet", tasks: "not_yet" },
+  google: { files: "ready", calendar: "ready", tasks: "ready", mail: "not_yet" },
+  microsoft: { files: "ready", calendar: "ready", mail: "not_yet", tasks: "ready" },
   notion: { files: "ready" },
 };
 

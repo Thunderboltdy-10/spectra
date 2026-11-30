@@ -256,7 +256,8 @@ Files: 03; 02 (the access-lost rule).
 - **Disconnect and reconnect** (03), with "Remove from Spectra too" as a choice when a connection or a link goes.
 - **Panes and tabs** (01): Main and Side with their tab rows, dragging between them and from the island, the thread
   as Main's full-size view without a reload, and the tabs kept per device. The Connections page is the first to open
-  computers and accounts in Side tabs.
+  computers and accounts in Side tabs. Trimmed in Phase 5 after review: the top row is the Library's alone, and the
+  Side's row shows only its threads (01).
 
 Experiment: the Microsoft tenant (WORKSPACE).
 
@@ -275,6 +276,17 @@ Files: 04; 03 (calendar abilities).
   undoable migration Phase 2 ran for ManageBac tasks.
 - **The Timetable view**; Spectra's events seen elsewhere (the secret link, or a "Spectra" calendar); the AI's
   calendar tool.
+
+As shipped:
+
+- The Calendar page redesigned (week, day, month, Timetable; layers in the sidebar with colour and "Only show this";
+  "Add calendar" for links and accounts), Tasks at `/calendar/tasks`, and the AI's `add_task`.
+- Hand-made tasks are rows written in place on Tasks and in the Calendar card (`editPersonalItem`), with "Make a plan
+  for this" (`makePlanFor`); the hand round of `taskMoves` turns untouched old task works back into rows, undoable.
+- Lessons respect the classes a student chose in ManageBac; calendar links refresh by cron
+  (`refresh-calendar-links`); erasure and the sweeper cover the new tables.
+- Left for later, by rule (no new writes to someone's outside calendar unasked): choosing which calendar new events
+  go to, and writing events into outside calendars. Spectra's events reach them through the secret link.
 
 Acceptance: 04's "Done when".
 

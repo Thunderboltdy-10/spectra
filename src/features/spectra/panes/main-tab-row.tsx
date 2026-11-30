@@ -3,7 +3,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Icon } from "@/components/icons";
-import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { spectraBus } from "../events";
@@ -13,12 +12,14 @@ import { threadName } from "../threads/threads-model";
 import { isActiveRunStatus, useRunTabs } from "../island/run-tabs";
 import { cycle, seedForAddress, type PaneName, type PaneTab } from "./pane-model";
 import { usePanes } from "./pane-store";
-import { TAB_MIME, closePaneTab, dropIndexAt, goTo, land, openBeside, openInMain, setPaneNavigator } from "./pane-drop";
+import { TAB_MIME, closePaneTab, dropIndexAt, land, openBeside, setPaneNavigator } from "./pane-drop";
 
 /*
- * Main's row of tabs (01, "Panes and tabs"), along the top of the page. The
- * tab in front follows the address; the Library and a workspace unfold, in
- * their tab's place, into their own open works (the shell slot).
+ * The row along the top of the page (01, "Panes and tabs"). Only the Library
+ * and a workspace have one: their open works, as tabs (the shell slot). Other
+ * pages are reached from the rail and keep the whole height. Main still
+ * follows the address underneath, so moving a thread beside and back works
+ * the same everywhere.
  */
 
 const TABBED = ["/library", "/workspace"];
@@ -28,10 +29,9 @@ export function MainTabRow() {
   const pathname = usePathname();
   const search = useSearchParams();
   const router = useSpectraRouter();
-  const { main, mainActive, hydrated, drag, over } = usePanes();
+  const { main, hydrated, drag, over } = usePanes();
   const rowRef = useRef<HTMLDivElement>(null);
   const tabbed = under(pathname, TABBED);
-  const running = useRunningThreads();
 
   useEffect(() => {
     setPaneNavigator((href) => void router.push(href));
@@ -48,7 +48,6 @@ export function MainTabRow() {
   usePaneKeys();
   useNewTabClicks();
 
-  const activeIndex = main.findIndex((tab) => tab.id === mainActive);
   const dragging = Boolean(drag);
   const gap = over?.pane === "main" ? over.index : null;
 
@@ -79,42 +78,10 @@ export function MainTabRow() {
       }}
       onDrop={onDrop}
     >
-      <div ref={rowRef} className="pane-row-tabs" data-pane-row role="tablist" aria-label="Open tabs">
-        {main.map((tab, index) => {
-          const unfolded = tabbed && index === activeIndex;
-          return (
-            <PaneTabChip
-              key={tab.id}
-              pane="main"
-              tab={tab}
-              active={tab.id === mainActive}
-              working={tab.kind === "thread" && running.has(tab.ref)}
-              hidden={unfolded}
-              style={{ order: index * 2 }}
-              onActivate={() => {
-                usePanes.getState().activate("main", tab.id);
-                goTo(tab.href);
-              }}
-              onClose={() => closePaneTab("main", tab.id)}
-            />
-          );
-        })}
-        {gap !== null ? <span aria-hidden className="pane-gap" style={{ order: gap * 2 - 1 }} /> : null}
-        {/* The Library's and a workspace's own tabs (StudioTabRail) unfold here, in their tab's place. */}
-        <div
-          id="spectra-shell-tab-slot"
-          data-main-row=""
-          className="pane-slot"
-          hidden={!tabbed}
-          style={{ order: Math.max(0, activeIndex) * 2 } as CSSProperties}
-        />
-        <span className="flex" style={{ order: 9999 }}>
-          <Tooltip label="New tab" side="bottom">
-            <button type="button" aria-label="New tab" className="pane-new" onClick={() => openInMain(seedForAddress("/home"))}>
-              <Icon name="add" size={14} />
-            </button>
-          </Tooltip>
-        </span>
+      <div ref={rowRef} className="pane-row-tabs" data-pane-row>
+        {/* The Library's and a workspace's own tabs (StudioTabRail) render here. */}
+        <div id="spectra-shell-tab-slot" data-main-row="" className="pane-slot" hidden={!tabbed} />
+        {gap !== null ? <span aria-hidden className="pane-gap" /> : null}
       </div>
     </div>
   );
@@ -229,19 +196,18 @@ function usePaneKeys() {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       const state = usePanes.getState();
-      const pane = state.focus === "side" && state.side.length ? "side" : "main";
-      const activeId = pane === "main" ? state.mainActive : state.sideActive;
-      if (event.key === "Tab") {
-        const next = cycle(state, pane, event.shiftKey ? -1 : 1);
+      // Only the Side shows a row of tabs (its threads); the top row is the Library's own.
+      const sideThreads = state.focus === "side" && state.side.some((tab) => tab.kind === "thread");
+      if (sideThreads && event.key === "Tab") {
+        const next = cycle(state, "side", event.shiftKey ? -1 : 1);
         if (!next) return;
         event.preventDefault();
-        state.activate(pane, next.id);
-        if (pane === "main") goTo(next.href);
+        state.activate("side", next.id);
         return;
       }
-      if ((event.key === "w" || event.key === "W") && !event.shiftKey && !event.altKey && activeId) {
+      if (sideThreads && (event.key === "w" || event.key === "W") && !event.shiftKey && !event.altKey && state.sideActive) {
         event.preventDefault();
-        closePaneTab(pane, activeId);
+        closePaneTab("side", state.sideActive);
         return;
       }
       if (event.altKey && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
@@ -265,22 +231,22 @@ function usePaneKeys() {
 }
 
 /**
- * Ctrl+click or a middle click on a rail destination or thread opens it in a
- * new tab; a Shift+click on a thread or artifact link opens it beside.
+ * Ctrl+Shift+click on a thread or artifact link opens it beside. A plain
+ * Ctrl+click or middle click stays the browser's own (a new browser tab).
  */
 function useNewTabClicks() {
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
-      const opening = (event.type === "click" && (event.ctrlKey || event.metaKey)) || (event.type === "auxclick" && event.button === 1);
+      const opening = event.type === "click" && (event.ctrlKey || event.metaKey) && event.shiftKey;
       if (!opening || event.defaultPrevented) return;
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>(".spectra-shell-sidebar a[href], [data-pane-link] a[href], a[data-pane-link]") : null;
       const href = link?.getAttribute("href");
       if (!href || !href.startsWith("/")) return;
+      const seed = seedForAddress(href);
+      if (seed.kind === "page") return;
       event.preventDefault();
       event.stopPropagation();
-      const seed = seedForAddress(href);
-      if (event.shiftKey && seed.kind !== "page" && openBeside(seed)) return;
-      openInMain(seed);
+      openBeside(seed);
     };
     document.addEventListener("click", onClick, true);
     document.addEventListener("auxclick", onClick, true);

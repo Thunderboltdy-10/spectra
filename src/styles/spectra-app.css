@@ -8634,29 +8634,7 @@ button[data-spectra-context-trigger="true"]::after {
   gap: 10px;
 }
 
-.spectra-calendar-week-nav {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-}
-
-.spectra-calendar-week-label {
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: 1.2;
-  color: var(--text-primary);
-}
-
-.spectra-calendar-week-step,
-.spectra-calendar-icon {
+.spectra-calendar-week-step {
   display: grid;
   width: 32px;
   height: 32px;
@@ -8665,14 +8643,7 @@ button[data-spectra-context-trigger="true"]::after {
   color: var(--text-secondary);
 }
 
-.spectra-calendar-week-step:hover,
-.spectra-calendar-icon:hover,
-.spectra-calendar-today:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.spectra-calendar-icon[data-active] {
+.spectra-calendar-week-step:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -8709,38 +8680,6 @@ button[data-spectra-context-trigger="true"]::after {
 .spectra-calendar-date-cell.is-muted {
   color: var(--text-tertiary);
   font-weight: 500;
-}
-
-.spectra-calendar-zoom {
-  display: flex;
-  margin-left: auto;
-  align-items: center;
-  gap: 4px;
-}
-
-.spectra-calendar-zoom-label {
-  min-width: 4.5rem;
-  text-align: center;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.spectra-calendar-today {
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--control-radius);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.spectra-calendar-body {
-  min-height: 0;
-}
-
-.spectra-calendar-body > :not(.spectra-item-rail) {
-  overflow: hidden;
 }
 
 .spectra-calendar-scroll {
@@ -13667,7 +13606,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 .calendar-card-title h2 {
   min-width: 0;
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: 20px;
   font-weight: 500;
   line-height: 1.25;
   color: var(--text-primary);

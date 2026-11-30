@@ -19,6 +19,24 @@ export const GOOGLE_SCOPES = [
   "profile",
   "https://www.googleapis.com/auth/drive.file",
 ];
+/** What each ability asks Google for, on top of the sign-in scopes (03, "An account's abilities"). */
+export const GOOGLE_ABILITY_SCOPES = {
+  files: ["https://www.googleapis.com/auth/drive.file"],
+  calendar: ["https://www.googleapis.com/auth/calendar"],
+  tasks: ["https://www.googleapis.com/auth/tasks"],
+} as const;
+export type GoogleAbility = keyof typeof GOOGLE_ABILITY_SCOPES;
+
+export function googleScopes(abilities: readonly GoogleAbility[]) {
+  return [...new Set([...GOOGLE_SCOPES.slice(0, 3), ...abilities.flatMap((ability) => GOOGLE_ABILITY_SCOPES[ability])])];
+}
+
+/** Which abilities Google's granted scopes switch on. */
+export function googleAbilitiesOfScope(scope: string | undefined): GoogleAbility[] {
+  const granted = new Set((scope ?? "").split(/\s+/));
+  return (Object.keys(GOOGLE_ABILITY_SCOPES) as GoogleAbility[]).filter((ability) => GOOGLE_ABILITY_SCOPES[ability].every((name) => granted.has(name)));
+}
+
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const SPACING_MS = 120;
 const TIMEOUT_MS = 25_000;

@@ -10,9 +10,10 @@ import { TAB_MIME, closePaneTab, dropIndexAt, land } from "./pane-drop";
 import { PaneTabChip, useRunningThreads } from "./main-tab-row";
 
 /*
- * Side's row of tabs (01): the same tabs as Main's, in the narrower pane.
- * Closing the last one closes the panel. A drag over the Side opens a gap in
- * this row; a drop anywhere on the Side's open middle lands at the end.
+ * Side's row of tabs (01): the threads open beside, shown only while a thread
+ * is in front. An artifact or a page beside brings its own header instead.
+ * Closing the last thread closes the panel. A drag over the Side opens a gap
+ * in this row; a drop anywhere on the Side's open middle lands at the end.
  */
 
 function useSideDrop(rowRef: React.RefObject<HTMLDivElement | null>) {
@@ -61,46 +62,49 @@ export function SideTabRow() {
   });
 
   const gap = over?.pane === "side" ? over.index : null;
-  // Only a page beside has no header of its own; a thread or an artifact brings its own expand.
-  const active = side.find((tab) => tab.id === sideActive && tab.kind === "page");
+  const threads = side.filter((tab) => tab.kind === "thread");
+  const showing = side.find((tab) => tab.id === sideActive)?.kind === "thread";
   return (
-    <div className="pane-row pane-row--side" data-dropping={drag ? "" : undefined} data-over={gap !== null || undefined}>
-      <div ref={rowRef} className="pane-row-tabs" data-pane-row role="tablist" aria-label="Tabs beside the page">
-        {side.map((tab, index) => (
+    <div className="pane-row pane-row--side" hidden={!showing} data-dropping={drag ? "" : undefined} data-over={gap !== null || undefined}>
+      <div ref={rowRef} className="pane-row-tabs" data-pane-row role="tablist" aria-label="Threads beside the page">
+        {threads.map((tab) => (
           <PaneTabChip
             key={tab.id}
             pane="side"
             tab={tab}
             active={tab.id === sideActive}
             working={tab.kind === "thread" && running.has(tab.ref)}
-            style={{ order: index * 2 }}
+            style={{ order: side.indexOf(tab) * 2 }}
             onActivate={() => usePanes.getState().activate("side", tab.id)}
             onClose={() => closePaneTab("side", tab.id)}
           />
         ))}
         {gap !== null ? <span aria-hidden className="pane-gap" style={{ order: gap * 2 - 1 }} /> : null}
       </div>
-      {active ? (
+    </div>
+  );
+}
+
+/** A page that sits beside: an account from Connections, for now. It has a header of its own. */
+export function SidePagePanel({ tab, width }: { tab: PaneTab; width: number; onWidthChange: (width: number) => void }) {
+  const [, kind, id] = tab.ref.split(":");
+  return (
+    <section className="pane-side-page" style={{ width: Math.max(380, Math.min(width, 560)) } as CSSProperties} aria-label={tab.title}>
+      <header className="pane-side-page-head">
+        <Icon name={tab.glyph} size={14} />
+        <span className="pane-side-page-title">{tab.title}</span>
         <IconButton
           icon="openFull"
           label="Open full size"
           size="compact"
           tooltipSide="bottom"
           onClick={() => {
-            const { kind, ref, href, title, glyph } = active;
-            land({ seed: { kind, ref, href, title, glyph }, from: { pane: "side", id: active.id } }, { pane: "main", index: usePanes.getState().main.length });
+            const { kind: what, ref, href, title, glyph } = tab;
+            land({ seed: { kind: what, ref, href, title, glyph }, from: { pane: "side", id: tab.id } }, { pane: "main", index: usePanes.getState().main.length });
           }}
         />
-      ) : null}
-    </div>
-  );
-}
-
-/** A page that sits beside: an account from Connections, for now. Its tab is its header. */
-export function SidePagePanel({ tab, width }: { tab: PaneTab; width: number; onWidthChange: (width: number) => void }) {
-  const [, kind, id] = tab.ref.split(":");
-  return (
-    <section className="pane-side-page" style={{ width: Math.max(380, Math.min(width, 560)) } as CSSProperties} aria-label={tab.title}>
+        <IconButton icon="close" label="Close" size="compact" tooltipSide="bottom" onClick={() => closePaneTab("side", tab.id)} />
+      </header>
       <div className="pane-side-page-body">{kind === "account" && id ? <AccountPage connectionId={id} /> : null}</div>
     </section>
   );

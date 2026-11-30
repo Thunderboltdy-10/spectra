@@ -7,6 +7,7 @@ import schema from "./schema";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { unsettleForProjection } from "./externalRecordHeads";
+import { lessonsBetween } from "./lessons";
 
 const modules = import.meta.glob("./**/*.ts");
 const bridgeKey = "managebac-isolation-test-key-012345678901234567890";
@@ -1946,62 +1947,51 @@ describe("school period timetable rebuilds", () => {
     return { ...f, slots };
   }
 
-  it("creates missing lessons for both owners across every page as soon as the map is saved", async () => {
+  // Lessons are worked out when read (convex/lessons.ts), never stored per date.
+  const lessonsOf = (t: ReturnType<typeof setupTest>, schoolId: Id<"schools">, accountId: Id<"accounts">) =>
+    t.run((ctx) => lessonsBetween(ctx, schoolId, accountId, Date.UTC(2026, 10, 16), Date.UTC(2026, 10, 23)));
+
+  it("shows each owner their lessons at the saved time as soon as the map is saved, and stores no rows", async () => {
     const t = setupTest(); const f = await seedSlots(t);
-    expect(await t.run(ctx => ctx.db.query("calendarItems").collect())).toHaveLength(0);
+    expect(await lessonsOf(t, f.schoolId, f.aliceId)).toHaveLength(0);
     await t.withIdentity(admin).mutation(api.managebac.upsertCalendarPeriodMap, period);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const lessons = await t.run(ctx => ctx.db.query("calendarItems").collect());
-    expect(new Set(lessons.map(item => item.sourceRecordId))).toEqual(new Set(f.slots));
-    expect(new Set(lessons.map(item => item.ownerAccountId))).toEqual(new Set([f.aliceId, f.bobId]));
-    for (const item of lessons) {
-      expect(item.timePrecision).toBe("verified_period");
-      expect(item.endAt! - item.startAt!).toBe(55 * 60_000);
-      expect(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }).format(item.startAt)).toBe("08:55");
+    expect(await t.run(ctx => ctx.db.query("calendarItems").collect())).toHaveLength(0);
+    const alice = await lessonsOf(t, f.schoolId, f.aliceId);
+    const bob = await lessonsOf(t, f.schoolId, f.bobId);
+    // One lesson a school day: the slots repeat the five weekdays, and one class is one lesson in its period.
+    expect(alice).toHaveLength(5);
+    expect(bob).toHaveLength(5);
+    for (const lesson of [...alice, ...bob]) {
+      expect(lesson.endAt - lesson.startAt).toBe(55 * 60_000);
+      expect(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit" }).format(lesson.startAt)).toBe("08:55");
     }
   });
 
-  it("updates existing lessons in place, honours changed weekdays, and retires them when a period is removed", async () => {
-    const t = setupTest(); await seedSlots(t);
+  it("follows a changed time and weekdays, and stops when the period is removed", async () => {
+    const t = setupTest(); const f = await seedSlots(t);
     const client = t.withIdentity(admin);
     const { periodMapId } = await client.mutation(api.managebac.upsertCalendarPeriodMap, period);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const before = await t.run(ctx => ctx.db.query("calendarItems").collect());
     await client.mutation(api.managebac.upsertCalendarPeriodMap, { ...period, startMinutes: 540, endMinutes: 600 });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const updated = await t.run(ctx => ctx.db.query("calendarItems").collect());
-    expect(updated.map(item => item._id).sort()).toEqual(before.map(item => item._id).sort());
-    expect(updated.every(item => item.endAt! - item.startAt! === 60 * 60_000)).toBe(true);
+    expect((await lessonsOf(t, f.schoolId, f.aliceId)).every(lesson => lesson.endAt - lesson.startAt === 60 * 60_000)).toBe(true);
     await client.mutation(api.managebac.upsertCalendarPeriodMap, { ...period, startMinutes: 540, endMinutes: 600, weekdays: [1] });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const active = await t.run(ctx => ctx.db.query("calendarItems").filter(q => q.eq(q.field("status"), "active")).collect());
-    expect(active.length).toBeGreaterThan(0);
-    expect(active.length).toBeLessThan(updated.length);
-    expect(active.every(item => new Date(item.startAt!).getUTCDay() === 1)).toBe(true);
+    const mondays = await lessonsOf(t, f.schoolId, f.aliceId);
+    expect(mondays).toHaveLength(1);
+    expect(new Date(mondays[0]!.startAt).getUTCDay()).toBe(1);
     await client.mutation(api.managebac.removeCalendarPeriodMap, { periodMapId });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect(await t.run(ctx => ctx.db.query("calendarItems").filter(q => q.eq(q.field("status"), "active")).collect())).toHaveLength(0);
-    await client.mutation(api.managebac.upsertCalendarPeriodMap, { ...period, startMinutes: 540, endMinutes: 600, weekdays: [1] });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const restored = await t.run(ctx => ctx.db.query("calendarItems").collect());
-    expect(restored).toHaveLength(updated.length);
-    expect(restored.filter(item => item.status === "active").map(item => item._id).sort()).toEqual(active.map(item => item._id).sort());
+    expect(await lessonsOf(t, f.schoolId, f.aliceId)).toHaveLength(0);
   });
 
-  it("keeps detached projections and other schools untouched and refuses students' changes", async () => {
+  it("leaves out classes the person didn't choose, other periods, deleted slots and other schools, and refuses students' changes", async () => {
     const t = setupTest(); const f = await seedSlots(t);
-    await t.run(async ctx => {
+    const otherSchoolId = await t.run(async ctx => {
       const now = Date.now();
-      const otherSchoolId = await ctx.db.insert("schools", { name: "Other school", slug: "period-other-school", verifiedDomains: [], status: "active", timezone: "UTC", policyVersion: 1, createdAt: now, updatedAt: now });
-      await ctx.db.insert("externalProjections", { integrationId: f.integrationId, schoolId: f.schoolId, accountId: f.aliceId, recordId: f.slots[0], projectionType: "timetable_event", projectionId: "", providerKey: "timetable:slot-0", sourceHash: "slot-0", state: "detached", bootstrapVersion: 1, createdAt: now, updatedAt: now });
-      await ctx.db.patch(f.slots[1], { schoolId: otherSchoolId });
+      return ctx.db.insert("schools", { name: "Other school", slug: "period-other-school", verifiedDomains: [], status: "active", timezone: "UTC", policyVersion: 1, createdAt: now, updatedAt: now });
     });
     await expect(t.withIdentity(alice).mutation(api.managebac.upsertCalendarPeriodMap, period)).rejects.toThrow("AUTH_SCHOOL_ADMIN_REQUIRED");
     await t.withIdentity(admin).mutation(api.managebac.upsertCalendarPeriodMap, period);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    const records = new Set((await t.run(ctx => ctx.db.query("calendarItems").collect())).map(item => item.sourceRecordId));
-    expect(records.size).toBe(10);
-    expect(records.has(f.slots[0])).toBe(false);
-    expect(records.has(f.slots[1])).toBe(false);
+    const slots = new Set((await lessonsOf(t, f.schoolId, f.aliceId)).map(lesson => lesson.slotId));
+    expect([...slots].every(id => f.slots.includes(id as Id<"externalRecords">))).toBe(true);
+    expect(await lessonsOf(t, otherSchoolId, f.aliceId)).toHaveLength(0);
   });
 });

@@ -11,6 +11,7 @@ import { platformStopped } from "./platformControls";
 import { TRASH_KEEP_MS } from "../shared/trash";
 import { LIBRARY_REMOVAL_KEEP_MS } from "./libraryIndexShared";
 import { settleTaskMoves } from "./taskMoves";
+import { sweepCalendar } from "./calendarLayers";
 
 /*
  * One nightly sweeper (docs/workspace/06-data.md, "How long things stay").
@@ -347,6 +348,10 @@ export const SWEEPER_TASKS = {
   records: expireRecords,
   maintenance: kickMaintenance,
   taskMoves: settleTaskMoves,
+  calendar: async (ctx, now) => {
+    const { removed, more } = await sweepCalendar(ctx, now, ROWS_PER_PASS);
+    return { removed, compacted: {}, more };
+  },
 } satisfies Record<string, Task>;
 
 export type SweeperTask = keyof typeof SWEEPER_TASKS;

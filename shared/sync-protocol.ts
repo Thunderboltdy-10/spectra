@@ -575,6 +575,8 @@ export function decideRootEvent(event: RootEvent): RootDecision {
 // ---------------------------------------------------------------- The mass-change guard
 
 export const MASS_WINDOW_MS = 2 * 60_000;
+/** Deletes queued this long before the computer picks them up are a catch-up, which the guard looks at. */
+export const CATCH_UP_AFTER_MS = 60 * 60_000;
 export const MASS_HOLD_OVER = 20;
 export const MASS_SHARE_ITEMS = 5;
 export const MASS_SHARE = 0.1;
@@ -597,9 +599,15 @@ export function massChangeHeld(batch: readonly BatchItem[], folderItems: number,
   return items >= MASS_SHARE_ITEMS && folderItems > 0 && items / folderItems > MASS_SHARE;
 }
 
-/** "Ana's laptop removed 143 files from School" */
-export function heldBatchTitle(where: string, items: number, folder: string) {
-  return `${where} removed ${items.toLocaleString("en-GB")} ${items === 1 ? "file" : "files"} from ${folder}`;
+/**
+ * "Ana's laptop removed 143 files from School". Files rewritten into something
+ * that can't be opened count too: "Ana's laptop removed or broke 143 files in School".
+ */
+export function heldBatchTitle(where: string, items: number, folder: string, broken: "none" | "some" | "all" = "none") {
+  const files = `${items.toLocaleString("en-GB")} ${items === 1 ? "file" : "files"}`;
+  if (broken === "all") return `${where} changed ${files} in ${folder} so they can't be opened`;
+  if (broken === "some") return `${where} removed or broke ${files} in ${folder}`;
+  return `${where} removed ${files} from ${folder}`;
 }
 
 // ---------------------------------------------------------------- Names
@@ -704,6 +712,16 @@ export const FLAP_WINDOW_MS = 10 * 60_000;
 export function isFlapping(changeTimes: readonly number[], now: number, typing: boolean) {
   if (typing) return false;
   return changeTimes.filter((at) => now - at <= FLAP_WINDOW_MS).length > FLAP_LIMIT;
+}
+
+/** Tries towards a source, then Needs you (02, "Budgets and breakers"). */
+export const SOURCE_RETRY_MS = [30_000, 2 * 60_000, 10 * 60_000, 60 * 60_000, 6 * 60 * 60_000] as const;
+
+/** When the next try is due after `attempts` failed ones, or null once they're used up. */
+export function sourceRetryAt(now: number, attempts: number): number | null {
+  if (attempts < 1) return now;
+  const delay = SOURCE_RETRY_MS[attempts - 1];
+  return delay === undefined ? null : now + delay;
 }
 
 /** A write that fails this many times stops and goes to Needs you, the edit kept. */

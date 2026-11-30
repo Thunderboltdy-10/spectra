@@ -366,11 +366,16 @@ export function mergeDocxProjections(
     base.nativeBinding.identityStable !== true &&
     changedRegions(base, current).length > 0 &&
     changedRegions(base, external).length > 0
-  )
+  ) {
+    // Without anchors in the file its paragraphs can't be matched safely, but
+    // keeping one whole version needs no matching: "Keep Word" and "Keep
+    // Spectra" always work.
+    if (resolution === "word" || resolution === "spectra") return wholeDocxVersion(base, current, external, resolution);
     throw new DocxLensError(
       "DOCX_IDENTITY_UNSTABLE",
       "This Word file did not yet have persisted native anchors when both Word and Spectra changed it. Open the latest version and save again before merging.",
     );
+  }
   const merged = mergeThreeWay({
     base: base.blocks,
     ours: current.blocks,
@@ -406,6 +411,23 @@ export function mergeDocxProjections(
     conflicts: merged.conflicts,
     spectraChanged: merged.changedByOurs,
     externalChanged: merged.changedByTheirs,
+  };
+}
+
+/** One side's whole document, for a choice made without matching paragraphs. */
+function wholeDocxVersion(base: DocxProjection, current: DocxProjection, external: DocxProjection, side: "word" | "spectra") {
+  const kept = side === "word" ? external : current;
+  return {
+    projection: {
+      ...kept,
+      nativeBinding: {
+        ...external.nativeBinding,
+        externalTransaction: { label: "Edited in Word", occurredAt: Date.now() },
+      },
+    } as DocxProjection,
+    conflicts: [] as MergeConflict<DocxProjection["blocks"][number]>[],
+    spectraChanged: changedRegions(base, current),
+    externalChanged: changedRegions(base, external),
   };
 }
 
@@ -464,12 +486,12 @@ async function commitDocxNative(
     ...(keepWord ? { resolution: "local" as const } : {}),
     merge: currentContent => {
       const current = contentProjection(currentContent, base.projection);
-      const merged = mergeDocxProjections(base.projection, current, external.projection, undefined, true);
+      const merged = mergeDocxProjections(base.projection, current, external.projection, keepWord ? "word" : undefined, true);
       const projection = bindDocxProjectionSource(keepWord ? external.projection : merged.projection,
         String(workId), local.truth.hash);
       return { content: compactDocxProjectionForStorage(projection), regionIds: merged.externalChanged,
         conflictRegionIds: keepWord ? [] : conflictIds(merged.conflicts),
-        previews: conflictDetails(merged.conflicts as MergeConflict<DocxProjection["blocks"][number]>[]) };
+        previews: keepWord ? [] : conflictDetails(merged.conflicts as MergeConflict<DocxProjection["blocks"][number]>[]) };
     },
   });
 }
@@ -642,7 +664,8 @@ async function handlePost(request: Request) {
     const diff = await docxLens.diffExternal(baseOpened.preservedCarry.payload, local.payload);
     if (input.resolution === "spectra" || typeof input.resolution === "object") {
       const current = contentProjection(artifact.content, baseOpened.projection);
-      const mergedResult = mergeDocxProjections(baseOpened.projection, current, externalOpened.projection, undefined, true);
+      const mergedResult = mergeDocxProjections(baseOpened.projection, current, externalOpened.projection,
+        typeof input.resolution === "string" ? input.resolution : undefined, true);
       const spectraChanged = new Set(mergedResult.spectraChanged);
       const conflictRegionIds = conflictIds(mergedResult.conflicts);
       const resolved = mergeDocxProjections(baseOpened.projection, current, externalOpened.projection, input.resolution, true);

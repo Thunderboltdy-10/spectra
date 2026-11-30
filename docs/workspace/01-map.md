@@ -18,12 +18,39 @@ left, scrolled to the same spot.
 - **Page header**: title, sub-page tabs, "?" help, up to two primary actions. Sub-pages are path segments
   (`/calendar/tasks`, `/connections/<connection>`), so each has an address the AI and the App Map can name. Today's
   `?tab=` and `?section=` addresses redirect.
-- **Side** (right panel, as today): opened artifacts, item details, the help panel.
+- **Main** and **Side**: two panes, each with its own row of tabs (below, "Panes and tabs"). Main holds the page and
+  whatever is opened full size; Side (the right panel, as today) holds opened artifacts, threads, item details and the
+  help panel.
 - **Island** (as today): the composer and threads.
 - **Ctrl+K**: one box to find, open and do anything (below).
 - **Account menu** (from the account row): Profile, Settings, Theme, Help, Sign out. Nothing else; the other entries it
   has today move to their homes (table below). This is what `docs/design/SHELL.md` already asks for.
 - **Notifications** open from the bell, not from the account menu.
+
+## Panes and tabs
+
+Two panes, two rows of tabs, and nothing else to learn:
+
+- **Main** has a row of tabs along its top. A tab holds a page (Library, Calendar), an artifact or a thread. The rail
+  opens its page in the current tab; Ctrl+click, a middle click or "Open in new tab" in the object menu opens a new one.
+- **Side** (the right panel) has its own row of tabs at its top, the same tabs in a narrower pane. Closing its last tab
+  closes the panel.
+- **Drag anything anywhere.** A tab drags within its row to reorder and across to the other row to move panes. A thread
+  card on the island, an artifact chip in a thread and a Library row all drag onto either row and become a tab where
+  they drop. While dragging, the row under the pointer opens a gap where the tab will land, and the other pane glows
+  faintly so it reads as a place to drop. Dropping on the open middle of Side opens it there as a new tab.
+- **A thread in Main is the full-size thread view.** There is no separate "full screen thread" page: dragging the
+  island's thread into Main, or pressing its expand button, grows the card into the pane (one shared-element
+  transition, MOTION.md) while the rail and the tabs stay put. The address changes without a reload and without the
+  page blinking. The same is true of an artifact: Main shows it full size, Side shows it beside the page. Moving a tab
+  between panes never reloads what is in it; a thread keeps its scroll and its draft, an artifact keeps its caret.
+- **The tab shows what it holds**: the object's glyph and name, a dot while the AI is working in it, and its synced
+  state only when it isn't Synced. A row with more tabs than fit scrolls; tabs narrow to their glyph before that.
+- **Keys**: Ctrl+W closes the tab, Ctrl+Tab and Ctrl+Shift+Tab move between tabs of the pane in focus, and
+  Ctrl+Alt+→ / ← moves the tab to the other pane.
+- **Kept per device**: each pane's tabs and their order come back after a reload (device storage), and Back and
+  Forward work across tabs as they do across pages (below).
+- Narrow screens: one pane; the Side row folds into Main's (329).
 
 ## Moving around without getting lost
 

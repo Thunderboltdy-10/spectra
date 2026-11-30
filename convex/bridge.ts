@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { bridgeHold } from "./bridgeGate";
-import { addBridgeCalls } from "./costCanary";
+import { addBridgeCalls, liftUploads, uploadsHeld } from "./costCanary";
 import { activeDevice, digest } from "./bridgeAuth";
 import { internalMutation, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
@@ -268,7 +268,9 @@ export const overview = query({ args: {}, handler: async (ctx) => {
   if (!actor) return null;
   const devices = await ctx.db.query("bridgeDevices").withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active")).take(50);
   const mounts = await ctx.db.query("bridgeMounts").withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId)).filter((q) => q.neq(q.field("state"), "revoked")).take(200);
-  const holds = await Promise.all(devices.map((device) => bridgeHold(ctx, device)));
+  const now = Date.now();
+  const holds = await Promise.all(devices.map(async (device) =>
+    (await bridgeHold(ctx, device)) ?? ((await uploadsHeld(ctx, device._id, now)) ? ("uploads" as const) : null)));
   return { devices: devices.map(({ credentialHash: _credentialHash, ...device }, index) => ({ ...device, hold: holds[index] ?? null })), mounts };
 } });
 
@@ -397,6 +399,8 @@ export const syncNow = mutation({
       let sent = 0;
       for (const device of devices) {
         await ctx.db.patch(device._id, { syncNowAt: now });
+        // Sync now is the person asking: a computer past its day's uploads sends the rest today.
+        await liftUploads(ctx, device._id, now);
         sent += await releaseHeldWrites(ctx, device._id, now);
         sent += await catchUpFiles(ctx, device._id, "manual");
       }

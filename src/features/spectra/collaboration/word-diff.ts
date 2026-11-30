@@ -37,3 +37,35 @@ export function foldUnchanged(segments: readonly WordDiffSegment[], keep = 80): 
     return { kind: "same", text: `${head}${head || tail ? " … " : "…"}${tail}`.trim() || "…" };
   });
 }
+
+export type TextSpan = { start: number; end: number };
+
+/**
+ * Where the changes sit in each text, as character ranges: removed words in
+ * `before`, added words in `after`. Edges are trimmed so a tint never starts
+ * or ends on a space.
+ */
+export function changedRanges(segments: readonly WordDiffSegment[]): { before: TextSpan[]; after: TextSpan[] } {
+  const before: TextSpan[] = [];
+  const after: TextSpan[] = [];
+  let atBefore = 0;
+  let atAfter = 0;
+  const mark = (spans: TextSpan[], at: number, text: string) => {
+    const start = at + (text.length - text.trimStart().length);
+    const end = at + text.trimEnd().length;
+    if (end > start) spans.push({ start, end });
+  };
+  for (const segment of segments) {
+    if (segment.kind === "same") {
+      atBefore += segment.text.length;
+      atAfter += segment.text.length;
+    } else if (segment.kind === "removed") {
+      mark(before, atBefore, segment.text);
+      atBefore += segment.text.length;
+    } else {
+      mark(after, atAfter, segment.text);
+      atAfter += segment.text.length;
+    }
+  }
+  return { before, after };
+}

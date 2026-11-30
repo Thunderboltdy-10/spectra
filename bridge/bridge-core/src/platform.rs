@@ -10,6 +10,25 @@ pub struct OsFileIdentity {
     pub file_index: u128,
 }
 
+/// A handle to a folder (or a file) that is good enough to ask the file system
+/// for its identity. Windows only opens a folder with backup semantics, which
+/// reads nothing and shares everything, so a rename at that moment still works.
+pub fn open_for_identity(path: &Path) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+    }
+    #[cfg(not(windows))]
+    {
+        File::open(path)
+    }
+}
+
 #[async_trait]
 pub trait Platform: Send + Sync {
     fn file_identity(&self, file: &File) -> io::Result<OsFileIdentity>;

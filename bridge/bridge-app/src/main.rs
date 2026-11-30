@@ -32,7 +32,8 @@ use spectra_bridge_core::sync::{
     Backoff, ClaimPrecondition, ClaimedFsRequest, ClaimedPayloadUpload, ClaimedWrite, CloudRefused,
     DeliveredChange, DeviceHealthReport, DiscoveredRegistration, DiscoveredResource,
     MAX_NATIVE_PAYLOAD_BYTES, QueuedChangeEnvelope, ReplicaMigrationPage, ReportedChange,
-    WriteCompletion, claim_fs_request, claim_pending_payload_upload, claim_write,
+    ClaimedFolderOp, ReportedFolder, WriteCompletion, claim_fs_request, claim_folder_op,
+    claim_pending_payload_upload, claim_write, complete_folder_op, report_folders,
     complete_fs_request_with_claim, complete_write_with_claim, detach_mount,
     disconnect_self, discover_resources_page, drain_cloud_queue_holding, exchange_pairing, inspect_write_target,
     migrate_cloud_replica_page, refresh_structure_claim, refresh_write_claim, register_mount,
@@ -2693,7 +2694,12 @@ async fn finish_delivered_change(
         // The cloud said no to these exact bytes; asking again gets the same
         // answer. The file stays on disk and its next change is a new upload.
         Err(error) if error.downcast_ref::<CloudRefused>().is_some() => {
-            tell("error", relative_path, &format!("Couldn't send {relative_path}: Spectra did not accept this version. Saving the file again sends the new one."));
+            let unreadable = !spectra_bridge_core::sync::bytes_open_as(media_type(format), &bytes);
+            if unreadable {
+                tell("error", relative_path, &format!("{relative_path} can't be opened any more, so Spectra kept the last version that opens."));
+            } else {
+                tell("error", relative_path, &format!("Couldn't send {relative_path}: Spectra did not accept this version. Saving the file again sends the new one."));
+            }
             journal.fail_queue(
                 &delivery.item,
                 "upload-refused",
@@ -2746,6 +2752,8 @@ struct LocalScan {
     saw_entries: bool,
     /// New files a cloud drive made as conflict copies, left out until renamed.
     conflict_copies: Vec<String>,
+    /// Every folder the walk found, with its file system id.
+    folders: Vec<ReportedFolder>,
 }
 
 /// The recorded hash of a file that has not moved since it was hashed: same
@@ -2862,6 +2870,12 @@ fn scan_local_files(
         .collect::<HashMap<_, _>>();
     for entry in scan.entries {
         if entry.is_directory {
+            if local.folders.len() < MAX_REPORTED_FOLDERS {
+                local.folders.push(ReportedFolder {
+                    path: entry.relative_path.replace('\\', "/"),
+                    folder_id: entry.local_resource_id,
+                });
+            }
             continue;
         }
         let native_format = native_format(std::path::Path::new(&entry.relative_path));
@@ -2962,6 +2976,187 @@ const CHANGES_AT_ONCE: usize = 4;
 const SENT_LISTED: usize = 12;
 
 const FULL_VERIFY_EVERY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// Folders told to Spectra per synced folder; the rest come in with their files.
+const MAX_REPORTED_FOLDERS: usize = 5_000;
+
+/// Tells Spectra the folders in a synced folder when they changed since the
+/// last time, so a folder renamed or moved here stays the same folder there.
+/// A server from before this has no `bridgeFolders`: files still come in, and
+/// a renamed folder arrives as a new one, as it always did.
+async fn report_folders_if_changed(
+    journal: &Journal,
+    grant: &Grant,
+    deployment: &str,
+    credential: &str,
+    mount_id: &str,
+    folders: &[ReportedFolder],
+    complete: bool,
+) {
+    use sha2::Digest;
+    let mut digest = sha2::Sha256::new();
+    digest.update(mount_id.as_bytes());
+    digest.update([u8::from(complete)]);
+    for folder in folders {
+        digest.update(folder.path.as_bytes());
+        digest.update([0]);
+        digest.update(folder.folder_id.as_bytes());
+        digest.update([0]);
+    }
+    let fingerprint = hex::encode(digest.finalize());
+    let key = format!("folders_reported:{}", grant.id);
+    if journal.config(&key).ok().flatten().as_deref() == Some(fingerprint.as_str()) {
+        return;
+    }
+    // `again` means Spectra kept a gone folder because files are still in it;
+    // the next report retries once those files have been dealt with.
+    if let Ok(answer) = report_folders(deployment, credential, mount_id, folders, complete).await {
+        if answer.get("again").and_then(serde_json::Value::as_bool) != Some(true) {
+            let _ = journal.set_config(&key, &fingerprint);
+        }
+    }
+}
+
+/// Whether an error means "try again soon" rather than "this can't be done":
+/// something has the folder open, or the disk said no for a moment.
+fn folder_error_is_transient(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+    ) || matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+fn folder_id_at(path: &std::path::Path) -> Option<String> {
+    let handle = spectra_bridge_core::platform::open_for_identity(path).ok()?;
+    let identity = HostPlatform.file_identity(&handle).ok()?;
+    Some(format!("dir_{}", &local_resource_id(&identity)[3..]))
+}
+
+/// A free name for a folder: "Unit 1.2" stays whole, so a taken name becomes
+/// "Unit 1.2 (Spectra 2)" rather than splitting at the dot as a file would.
+fn folder_collision_path(root: &std::path::Path, requested: &std::path::Path) -> std::path::PathBuf {
+    if !root.join(requested).exists() {
+        return requested.to_owned();
+    }
+    let parent = requested.parent().unwrap_or_else(|| std::path::Path::new(""));
+    let name = requested.file_name().and_then(|name| name.to_str()).unwrap_or("Folder");
+    for index in 2..10_000 {
+        let candidate = parent.join(format!("{name} (Spectra {index})"));
+        if !root.join(&candidate).exists() {
+            return candidate;
+        }
+    }
+    requested.to_owned()
+}
+
+enum FolderOpResult {
+    Done { actual: Option<String>, folder_id: Option<String> },
+    Waiting(String),
+    Failed(String),
+}
+
+/// Makes one folder change from Spectra on this computer: a new folder, a
+/// rename, a move inside the synced folder, or a folder sent to the Recycle
+/// Bin. Nothing is ever deleted outright, and a name that is taken gets
+/// "(Spectra 2)" rather than replacing what is there.
+fn apply_folder_op(grants: &GrantRegistry, root: &std::path::Path, op: &ClaimedFolderOp) -> FolderOpResult {
+    let relative = std::path::Path::new(&op.path);
+    let source = match grants.resolve(&op.grant_id, relative) {
+        Ok(path) => path,
+        Err(error) => return FolderOpResult::Failed(error.to_string()),
+    };
+    let io = |error: std::io::Error| {
+        if folder_error_is_transient(&error) {
+            FolderOpResult::Waiting(error.to_string())
+        } else {
+            FolderOpResult::Failed(error.to_string())
+        }
+    };
+    match op.kind.as_str() {
+        "create" => {
+            if let Err(error) = std::fs::create_dir_all(&source) {
+                return io(error);
+            }
+            FolderOpResult::Done { actual: Some(op.path.clone()), folder_id: folder_id_at(&source) }
+        }
+        "trash" => {
+            if !source.exists() {
+                return FolderOpResult::Done { actual: None, folder_id: None };
+            }
+            match HostPlatform.recycle(&source) {
+                Ok(()) => FolderOpResult::Done { actual: None, folder_id: None },
+                Err(error) => FolderOpResult::Waiting(error.to_string()),
+            }
+        }
+        "rename" | "move" => {
+            let Some(target) = op.target_path.as_deref() else {
+                return FolderOpResult::Failed("The new place is missing.".into());
+            };
+            if let Err(error) = grants.resolve(&op.grant_id, std::path::Path::new(target)) {
+                return FolderOpResult::Failed(error.to_string());
+            }
+            if !source.is_dir() {
+                // Done already (a retry after the answer was lost), or gone.
+                return if root.join(target).is_dir() {
+                    FolderOpResult::Done { actual: Some(target.to_owned()), folder_id: folder_id_at(&root.join(target)) }
+                } else {
+                    FolderOpResult::Failed("The folder isn't on this computer any more.".into())
+                };
+            }
+            let actual = folder_collision_path(root, std::path::Path::new(target));
+            let destination = root.join(&actual);
+            if let Some(parent) = destination.parent() {
+                if let Err(error) = std::fs::create_dir_all(parent) {
+                    return io(error);
+                }
+            }
+            match std::fs::rename(&source, &destination) {
+                Ok(()) => FolderOpResult::Done {
+                    actual: Some(actual.to_string_lossy().replace('\\', "/")),
+                    folder_id: folder_id_at(&destination),
+                },
+                Err(error) => io(error),
+            }
+        }
+        _ => FolderOpResult::Failed("Spectra asked for something this version can't do.".into()),
+    }
+}
+
+async fn drain_folder_ops(
+    grants: &Arc<GrantRegistry>,
+    deployment: &str,
+    credential: &str,
+    paused_grants: &HashSet<String>,
+) -> anyhow::Result<usize> {
+    let mut handled = 0;
+    for _ in 0..20 {
+        let op = match claim_folder_op(deployment, credential).await {
+            Ok(Some(op)) => op,
+            Ok(None) => break,
+            // A server from before this has no folder changes to hand out.
+            Err(error) if error.to_string().contains("Could not find") => break,
+            Err(error) => return Err(error),
+        };
+        let grant = grants.device_grants().into_iter().find(|grant| grant.id == op.grant_id);
+        let result = match grant {
+            _ if paused_grants.contains(&op.grant_id) => FolderOpResult::Waiting("This folder is paused on this computer.".into()),
+            None => FolderOpResult::Failed("The synced folder isn't on this computer any more.".into()),
+            Some(grant) => apply_folder_op(grants, grant.device_root(), &op),
+        };
+        match result {
+            FolderOpResult::Done { actual, folder_id } => {
+                complete_folder_op(deployment, credential, &op, "done", actual.as_deref(), folder_id.as_deref(), None).await?
+            }
+            FolderOpResult::Waiting(message) => {
+                complete_folder_op(deployment, credential, &op, "waiting", None, None, Some(&message)).await?
+            }
+            FolderOpResult::Failed(message) => {
+                complete_folder_op(deployment, credential, &op, "failed", None, None, Some(&message)).await?
+            }
+        }
+        handled += 1;
+    }
+    Ok(handled)
+}
 
 /// How a pass treats a file the cloud declined to register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3171,6 +3366,7 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
         reported,
         saw_entries,
         conflict_copies,
+        folders,
         ..
     } = scan_local_files(grant, journal, generation)?;
     let mut pass = MountPass {
@@ -3213,6 +3409,9 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
     journal
         .set_config(&format!("cloud_mount:{}", grant.id), &mount_id)
         .map_err(|error| error.to_string())?;
+    if grant.selected_file().is_none() {
+        report_folders_if_changed(journal, grant, &deployment, &credential, &mount_id, &folders, complete).await;
+    }
     // An unchanged file costs the cloud nothing. Once a week everything is sent
     // anyway, so a difference that crept in some other way still gets repaired.
     let verified_key = format!("mount_verified_at:{}", grant.id);
@@ -5054,71 +5253,6 @@ const UPDATE_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(3
 const UPDATE_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// A window coming to the front checks early, at most this often.
 const UPDATE_NUDGE_SPACING: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-/// After "Not now", the same version is asked about again this much later.
-const UPDATE_ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
-
-/// The version last put off with "Not now" and when (Unix seconds), kept in the
-/// journal so a restart doesn't ask again at once.
-const UPDATE_PUT_OFF_KEY: &str = "update_put_off";
-
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(0)
-}
-
-fn read_put_off(app: &tauri::AppHandle) -> Option<(String, u64)> {
-    let runtime = app.try_state::<BridgeRuntime>()?;
-    let held = runtime.journal.config(UPDATE_PUT_OFF_KEY).ok()??;
-    let (version, at) = held.split_once(' ')?;
-    Some((version.to_owned(), at.parse().ok()?))
-}
-
-fn write_put_off(app: &tauri::AppHandle, put_off: Option<(&str, u64)>) {
-    let Some(runtime) = app.try_state::<BridgeRuntime>() else {
-        return;
-    };
-    let _ = match put_off {
-        Some((version, at)) => runtime.journal.set_config(UPDATE_PUT_OFF_KEY, &format!("{version} {at}")),
-        None => runtime.journal.delete_config(UPDATE_PUT_OFF_KEY),
-    };
-}
-
-/// Whether an update found on its own is asked about now: always, unless that
-/// same version was put off within the last day. A clock set back counts as a day gone.
-fn ask_about_update(version: &str, put_off: Option<&(String, u64)>, now: u64) -> bool {
-    match put_off {
-        Some((seen, at)) if seen == version => now < *at || now - at >= UPDATE_ASK_AGAIN.as_secs(),
-        _ => true,
-    }
-}
-
-/// An update found on its own is offered in a dialog on this computer; nothing
-/// installs until the person says so. "Not now" asks again a day later, and
-/// the Devices page keeps an Update button meanwhile.
-async fn offer_update(app: &tauri::AppHandle, update: tauri_plugin_updater::Update) {
-    let version = update.version.clone();
-    let now = unix_now();
-    let put_off = read_put_off(app);
-    if !ask_about_update(&version, put_off.as_ref(), now) {
-        return;
-    }
-    let words = format!(
-        "Spectra for desktop {version} is ready to install. You are on {}.\n\nSpectra restarts once the work in progress finishes; nothing open is lost.",
-        env!("CARGO_PKG_VERSION")
-    );
-    if agreed(app, words, "Update Spectra", "Update now").await {
-        write_put_off(app, None);
-        install_when_idle(app.clone(), update).await;
-    } else {
-        write_put_off(app, Some((&version, now)));
-        note_update(
-            app,
-            Some(format!("Spectra for desktop {version} is out. Choose Update when you're ready.")),
-        );
-    }
-}
 
 /// A run or a sync is never interrupted. Open works are waited for, then saved.
 fn update_gate(activity: BridgeActivity, waited: std::time::Duration) -> UpdateGate {
@@ -5370,8 +5504,8 @@ async fn request_bridge_update(app: &tauri::AppHandle) -> Result<String, String>
 }
 
 /// A look every half hour, sooner after waking from sleep or when a
-/// window comes to the front; what it finds is offered, not installed
-/// unasked. Work in progress and source builds are left alone.
+/// window comes to the front. What it finds downloads and installs quietly
+/// when nothing is in progress and no window is open. Source builds are left alone.
 fn start_update_checks(app: tauri::AppHandle) {
     if spectra_bridge_core::development_build() {
         return;
@@ -5382,8 +5516,10 @@ fn start_update_checks(app: tauri::AppHandle) {
             let checked_at = std::time::Instant::now();
             let reached = match app.updater() {
                 Ok(updater) => match updater.check().await {
+                    // Updates install by themselves, once nothing would be cut
+                    // off by the restart; there is nothing to ask the person.
                     Ok(Some(update)) => {
-                        offer_update(&app, update).await;
+                        tauri::async_runtime::spawn(install_when_idle(app.clone(), update));
                         true
                     }
                     Ok(None) => {
@@ -5424,23 +5560,9 @@ fn start_update_checks(app: tauri::AppHandle) {
 #[cfg(test)]
 mod update_tests {
     use super::{
-        BridgeActivity, UPDATE_ASK_AGAIN, UPDATE_OPEN_WORK_WAIT, UpdateGate, ask_about_update,
-        update_gate,
+        BridgeActivity, UPDATE_OPEN_WORK_WAIT, UpdateGate, update_gate,
     };
     use std::time::Duration;
-
-    #[test]
-    fn a_found_update_is_asked_about_and_not_now_waits_a_day() {
-        let now = 1_800_000_000;
-        assert!(ask_about_update("0.2.4", None, now));
-        let put_off = ("0.2.4".to_owned(), now);
-        assert!(!ask_about_update("0.2.4", Some(&put_off), now + 60));
-        assert!(ask_about_update("0.2.4", Some(&put_off), now + UPDATE_ASK_AGAIN.as_secs()));
-        // A newer version than the one put off is asked about at once.
-        assert!(ask_about_update("0.2.5", Some(&put_off), now + 60));
-        // A clock moved backwards doesn't hold the update off forever.
-        assert!(ask_about_update("0.2.4", Some(&put_off), now - 60));
-    }
 
     fn activity(runs: usize, syncs: usize, open_works: usize) -> BridgeActivity {
         BridgeActivity {
@@ -6672,6 +6794,13 @@ async fn run_sync_iteration(
                 0
             }
         };
+    let folders_handled = match drain_folder_ops(grants, deployment, &credential, &paused_grants).await {
+        Ok(handled) => {
+            cloud_request_succeeded |= handled > 0;
+            handled
+        }
+        Err(_) => 0,
+    };
     let payload_handled = match drain_pending_payload_uploads(
         grants,
         journal,
@@ -6745,7 +6874,7 @@ async fn run_sync_iteration(
     }
     if failed {
         PollResult::FailedRequest
-    } else if native_ack_handled + structure_handled + payload_handled + write_handled > 0 {
+    } else if native_ack_handled + structure_handled + folders_handled + payload_handled + write_handled > 0 {
         PollResult::WorkCompleted
     } else {
         PollResult::SuccessfulIdle
@@ -8542,5 +8671,81 @@ mod tests {
             assert_eq!(status["synced"], 7);
             assert_eq!(status["total"], 8);
         }
+    }
+}
+
+#[cfg(test)]
+mod folder_op_tests {
+    use super::{FolderOpResult, apply_folder_op, folder_id_at};
+    use spectra_bridge_core::fs::GrantRegistry;
+    use spectra_bridge_core::sync::ClaimedFolderOp;
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("spectra-folder-ops-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn op(grant_id: &str, kind: &str, path: &str, target: Option<&str>) -> ClaimedFolderOp {
+        ClaimedFolderOp {
+            op_id: "op".into(),
+            grant_id: grant_id.into(),
+            kind: kind.into(),
+            path: path.into(),
+            target_path: target.map(str::to_owned),
+            claim_token: "t".into(),
+        }
+    }
+
+    #[test]
+    fn a_folder_keeps_its_id_through_a_rename_and_a_move() {
+        let root = folder("identity");
+        let grants = GrantRegistry::default();
+        let grant = grants.add_native_selection("School".into(), &root).unwrap();
+        let root = grant.device_root().to_owned();
+        std::fs::create_dir_all(root.join("Biology")).unwrap();
+        let before = folder_id_at(&root.join("Biology")).unwrap();
+        assert!(before.starts_with("dir_"));
+
+        let renamed = apply_folder_op(&grants, &root, &op(&grant.id, "rename", "Biology", Some("Bio HL")));
+        assert!(matches!(renamed, FolderOpResult::Done { ref folder_id, .. } if folder_id.as_deref() == Some(before.as_str())));
+        let moved = apply_folder_op(&grants, &root, &op(&grant.id, "move", "Bio HL", Some("Year 2/Bio HL")));
+        let FolderOpResult::Done { actual, folder_id } = moved else { panic!("move failed") };
+        assert_eq!(actual.as_deref(), Some("Year 2/Bio HL"));
+        assert_eq!(folder_id.as_deref(), Some(before.as_str()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_taken_name_gets_a_spectra_number_and_nothing_is_replaced() {
+        let root = folder("collision");
+        let grants = GrantRegistry::default();
+        let grant = grants.add_native_selection("School".into(), &root).unwrap();
+        let root = grant.device_root().to_owned();
+        std::fs::create_dir_all(root.join("Unit 1.2")).unwrap();
+        std::fs::create_dir_all(root.join("Notes")).unwrap();
+        std::fs::write(root.join("Notes/keep.txt"), b"mine").unwrap();
+        let result = apply_folder_op(&grants, &root, &op(&grant.id, "rename", "Unit 1.2", Some("Notes")));
+        let FolderOpResult::Done { actual, .. } = result else { panic!("rename failed") };
+        assert_eq!(actual.as_deref(), Some("Notes (Spectra 2)"));
+        assert_eq!(std::fs::read(root.join("Notes/keep.txt")).unwrap(), b"mine");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_folder_is_made_and_an_escape_is_refused() {
+        let root = folder("create");
+        let grants = GrantRegistry::default();
+        let grant = grants.add_native_selection("School".into(), &root).unwrap();
+        let root = grant.device_root().to_owned();
+        let made = apply_folder_op(&grants, &root, &op(&grant.id, "create", "Physics/Labs", None));
+        assert!(matches!(made, FolderOpResult::Done { .. }));
+        assert!(root.join("Physics/Labs").is_dir());
+        let escaped = apply_folder_op(&grants, &root, &op(&grant.id, "create", "../outside", None));
+        assert!(matches!(escaped, FolderOpResult::Failed(_)));
+        // Already gone: a trash that finds nothing is done, not failed.
+        let gone = apply_folder_op(&grants, &root, &op(&grant.id, "trash", "Nowhere", None));
+        assert!(matches!(gone, FolderOpResult::Done { .. }));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

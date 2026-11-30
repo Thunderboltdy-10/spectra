@@ -152,6 +152,8 @@ describe("a Notion page with subpages", () => {
     expect(source?.folders).toEqual([expect.objectContaining({ nodeId: String(rootNodeId), name: "Biology", place: "Library" })]);
 
     await world.me.mutation(api.cloudConnections.disconnect, { connectionId: world.connectionId });
+    // The connection goes once its links have had their last read.
+    await t.mutation(internal.cloudSync.finishDisconnect, { connectionId: world.connectionId, force: true });
     const left = await t.run(async (ctx) => ({
       mounts: await ctx.db.query("sourceMounts").collect(),
       folders: await ctx.db.query("syncedFolders").collect(),

@@ -100,7 +100,7 @@ export function NeedsYouRow({ entry, onChoose, className }: { entry: NeedsYouIte
 function SettleButton({ needsYouId, label, choice, working, onWorking }: {
   needsYouId: string;
   label: string;
-  choice: "trash-held" | "keep-held";
+  choice: "trash-held" | "keep-held" | "retry";
   working: string | null;
   onWorking: (choice: string | null) => void;
 }) {

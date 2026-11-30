@@ -2,7 +2,7 @@
 
 ## What the person sees
 
-Anyone can share anything with anyone: a classmate, a teacher, a class, a club, someone at another school. Sharing
+Anyone can share anything with anyone at their school: a classmate, a teacher, a class, a club. Sharing
 asks one question, like Add does: **Send a copy** (the default) or **Edit together**. A copy is theirs to keep and
 change; editing together means one artifact, the owner's, that everyone invited works in. Things people send arrive
 in **Shared with me**, and things sent to a class or group arrive in that workspace's overview under **Shared in
@@ -16,8 +16,9 @@ or a quiz, that each member opens, does, and hands in.
 
 **Share** (the artifact's header, its menu, or the selection bar for many) opens one sheet:
 
-- **To**: people (by name, for people in Spectra; by email for anyone else), classes and groups the person belongs to.
-  Suggestions come from the person's classes and recent shares.
+- **To**: people at the person's school (by name, or by school email for someone who hasn't joined Spectra yet),
+  classes and groups the person belongs to. Suggestions come from the person's classes and recent shares. Someone
+  at another school isn't offered; sharing stays inside one school.
 - **How**: **Send a copy** · **Edit together**. With Edit together, each person gets **Can edit**, **Can comment** or
   **Can view**.
 - An optional message.
@@ -148,7 +149,7 @@ yet**. Leaders never see whether a member has started or what is in an unhanded 
 | What | Where |
 | --- | --- |
 | Edit together | `accessGrants` (as today) with `comment` and `read` capabilities for Can comment and Can view |
-| Invitations | `shareInvitations` (as today), its school becoming optional so anyone can share with anyone |
+| Invitations | `shareInvitations` (as today), always inside the sharer's school |
 | A sent copy | `sentCopies` (new): the artifact, the sender, the R2 snapshot, the version, the message, the time, and either a workspace or a list of people |
 | Who received a copy | `sentCopyRecipients` (new): one row per named person, so Shared with me reads by recipient; a send to a workspace has no rows, members read it through their membership |
 | Copies made from a sent copy | The new artifact's "copied from" field |
@@ -162,13 +163,14 @@ A share to a class of 30 is one `sentCopies` row and one snapshot. An assignment
 
 ## Edge cases
 
-- **Sharing with someone not on Spectra**: they get an email with the link; signing up opens it. A copy waits for
-  them for 30 days.
+- **Sharing with someone at the school who isn't on Spectra yet**: they get an email with the link; signing up opens
+  it. A copy waits for them for 30 days. An address outside the school's domains is refused with "Sharing stays inside
+  your school."
 - **A member leaves a class**: their copies and hand-ins stay theirs; they leave the assignment's list with "Left the
   class".
 - **A leader leaves**: the workspace keeps its other leaders; a group with none goes to the school admin's Needs you.
-- **The owner of an edit-together artifact leaves the school**: the artifact stays theirs; sharing continues, since
-  anyone can share with anyone.
+- **The owner of an edit-together artifact leaves the school**: the artifact stays theirs, and the people at the
+  school keep a copy of where it stood, made theirs (no work is ever lost); editing together ends.
 - **A sent copy's original is deleted**: the snapshot stays for 30 days; recipients can still open it and make it
   theirs.
 - **Storage full**: the sender's sends still go out (the snapshot is counted when it fits; when it doesn't, recipients
@@ -181,7 +183,7 @@ A share to a class of 30 is one `sentCopies` row and one snapshot. An assignment
 | Decision | Rule | What would change it |
 | --- | --- | --- |
 | Send a copy is the default; Edit together is the other choice | WORKSPACE decision 31; the same question as Add | None expected |
-| Anyone can share with anyone | No rules for people (principle 13) | None expected |
+| Anyone can share with anyone at their school; never across schools | No rules for people inside a school (principle 13); a school is the boundary its admin answers for | None expected |
 | The owner's artifact is the truth; only the owner deletes; others are offered a copy | No work is ever lost | None expected |
 | Received things are shown, not filed; editing makes them yours | Nothing appears in your folders that you didn't put there | None expected |
 | Leaders see only "Handed in" and "Not handed in yet" | Nobody watches anyone | None expected |

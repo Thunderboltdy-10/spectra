@@ -155,8 +155,12 @@ export function applyHeldFormat(editor: Editor, held: HeldFormat, { lists = true
 }
 
 export type FormatPainterOptions = {
-  /** Whether a change may be made here at all, and whether a list may change. */
-  allowed: { current: { edit: boolean; lists: boolean } };
+  /**
+   * Whether a change may be made here at all, and whether a list may change. A
+   * function, read each time: Tiptap deep-copies plain objects in configure(),
+   * so a ref handed in would never see later changes.
+   */
+  allowed: () => { edit: boolean; lists: boolean };
 };
 
 declare module "@tiptap/core" {
@@ -174,7 +178,7 @@ export const FormatPainter = Extension.create<FormatPainterOptions>({
   priority: 120,
 
   addOptions() {
-    return { allowed: { current: { edit: true, lists: true } } };
+    return { allowed: () => ({ edit: true, lists: true }) };
   },
 
   addCommands() {
@@ -203,8 +207,9 @@ export const FormatPainter = Extension.create<FormatPainterOptions>({
       "Mod-Alt-c": () => this.editor.commands.holdFormat(true),
       "Mod-Alt-v": () => {
         const held = heldFormat(this.editor.state);
-        if (!held || !this.options.allowed.current.edit) return false;
-        return applyHeldFormat(this.editor, held, { lists: this.options.allowed.current.lists });
+        const allowed = this.options.allowed();
+        if (!held || !allowed.edit) return false;
+        return applyHeldFormat(this.editor, held, { lists: allowed.lists });
       },
       Escape: () => this.editor.commands.dropFormat(),
     };
@@ -235,8 +240,9 @@ export const FormatPainter = Extension.create<FormatPainterOptions>({
                   window.setTimeout(() => {
                     if (view.isDestroyed) return;
                     const held = heldFormat(view.state);
-                    if (!held || !allowed.current.edit) return;
-                    applyHeldFormat(editor, held, { lists: allowed.current.lists });
+                    const now = allowed();
+                    if (!held || !now.edit) return;
+                    applyHeldFormat(editor, held, { lists: now.lists });
                     if (!held.sticky) editor.commands.dropFormat();
                   }, 0),
                 { once: true },

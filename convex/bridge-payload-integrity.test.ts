@@ -63,6 +63,19 @@ describe("Bridge payload security", () => {
     expect(await t.run(ctx => ctx.db.system.get(storageId))).not.toBeNull();
   });
 
+  it("holds a computer's new uploads past 2 GB a day until Sync now", async () => {
+    const { t, args, ids, actor } = await fixture();
+    const day = new Date().toISOString().slice(0, 10);
+    await t.run(ctx => ctx.db.insert("bridgeDailyCalls", {
+      deviceId: ids.deviceId, accountId: ids.accountId, day, calls: 0, uploadBytes: 2 * 1024 * 1024 * 1024,
+    }));
+    await expect(t.mutation(api.bridgeSync.beginPayloadUpload, args)).rejects.toThrow("UPLOAD_BUDGET");
+    expect((await actor.query(api.bridge.overview, {}))?.devices[0]).toMatchObject({ hold: "uploads" });
+    await actor.mutation(api.bridge.syncNow, {});
+    expect(await t.mutation(api.bridgeSync.beginPayloadUpload, args)).toMatchObject({ deduplicated: false });
+    expect((await actor.query(api.bridge.overview, {}))?.devices[0]).toMatchObject({ hold: null });
+  });
+
   it("rejects a poisoned existing hash slot before issuing a deduplicated begin result", async () => {
     const f = await fixture();
     await poisonedSlot(f);

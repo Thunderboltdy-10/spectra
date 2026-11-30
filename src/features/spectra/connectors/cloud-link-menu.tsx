@@ -97,7 +97,7 @@ export function useCloudLinks(work: Work, owner: boolean) {
         title={leaving ? `Stop syncing with ${KIND_NAME[leaving.kind]}?` : ""}
         detail={
           leaving
-            ? `Both copies stay as they are now. Changes in one stop reaching the other${leaving.externalTitle ? `, and “${leaving.externalTitle}” is left in ${KIND_NAME[leaving.kind]}` : ""}.`
+            ? `Spectra keeps its copy, with the latest from ${KIND_NAME[leaving.kind]}${leaving.externalTitle ? `, and “${leaving.externalTitle}” stays in ${KIND_NAME[leaving.kind]}` : ""}. Changes stop going between them.`
             : ""
         }
         confirmLabel="Stop syncing"
@@ -106,7 +106,7 @@ export function useCloudLinks(work: Work, owner: boolean) {
         onConfirm={() => {
           if (!leaving) return;
           setPending(true);
-          void unlink({ bindingId: leaving._id as never })
+          void unlink({ bindingId: leaving._id as never, lastCopy: true })
             .then(() => toast.success(`Stopped syncing with ${KIND_NAME[leaving.kind]}.`))
             .catch(() => toast.error("That didn't work. Try again."))
             .finally(() => {

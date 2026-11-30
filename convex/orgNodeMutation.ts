@@ -52,7 +52,7 @@ import {
 import { applySemanticTrigger, SEMANTIC_TRIGGERS } from "./semanticSources";
 import { syncSchoolRecordSummary } from "./schoolRecordSummaries";
 import { syncExternalRecordHead, unsettleForProjection } from "./externalRecordHeads";
-import { needsYouForCloudBinding, needsYouForConflict, needsYouForNativeOutbox } from "./needsYou";
+import { needsYouForBridgeWrite, needsYouForCloudBinding, needsYouForConflict, needsYouForFolderOp, needsYouForNativeOutbox } from "./needsYou";
 import { sourceDeleteRestored } from "./sourceDeletesShared";
 import { stampLibraryChange } from "./libraryIndexShared";
 
@@ -77,8 +77,14 @@ triggers.register("syncConflicts", async (ctx, change) => {
 triggers.register("cloudBindings", async (ctx, change) => {
   await needsYouForCloudBinding({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
 });
+triggers.register("bridgeFolderOps", async (ctx, change) => {
+  await needsYouForFolderOp({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
+});
 triggers.register("nativeOutbox", async (ctx, change) => {
   await needsYouForNativeOutbox({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
+});
+triggers.register("bridgeWriteRequests", async (ctx, change) => {
+  await needsYouForBridgeWrite({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
 });
 const orgNodeCountKinds = [
   "type",

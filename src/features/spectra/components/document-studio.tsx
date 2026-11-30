@@ -1126,6 +1126,8 @@ export function DocumentStudio({
   useEffect(() => {
     wordConflictChoose.current = onWordConflictChoose ?? null;
   }, [onWordConflictChoose, wordConflictChoose]);
+  // Selected text, so the status rail counts what is selected instead of the whole document.
+  const [selectedText, setSelectedText] = useState<string | null>(null);
   const editor = useEditor(
     {
       extensions: [
@@ -1151,8 +1153,8 @@ export function DocumentStudio({
         PageFlow,
         AiRegionDecoration,
         AiSpeculationDecoration,
-        WordConflictDecoration.configure({ choose: wordConflictChoose }),
-        FormatPainter.configure({ allowed: formatPainterAllowed }),
+        WordConflictDecoration.configure({ choose: (regionId, choice) => wordConflictChoose.current?.(regionId, choice) }),
+        FormatPainter.configure({ allowed: () => formatPainterAllowed.current }),
         AiTextResolve,
         SpectraTiptapAutocomplete.configure({
           enabled:
@@ -1313,6 +1315,7 @@ export function DocumentStudio({
       },
       onSelectionUpdate: ({ editor }) => {
         const { from, to, empty } = editor.state.selection;
+        setSelectedText(empty ? null : editor.state.doc.textBetween(Math.min(from, to), Math.max(from, to), "\n"));
         const ranges: Array<{
           blockId: string;
           startOffset: number;
@@ -1838,6 +1841,9 @@ export function DocumentStudio({
     ? editorText.trim().split(/\s+/).length
     : 0;
   const characterCount = editorText.replace(/\n/g, "").length;
+  const selectedCounts = selectedText?.trim()
+    ? { words: selectedText.trim().split(/\s+/).length, characters: selectedText.replace(/\n/g, "").length }
+    : null;
   const outlineEntries = (() => {
     if (!outlineOpen && !sourcesOpen) return [] as DocumentOutlineEntry[];
     const entries: DocumentOutlineEntry[] = [];
@@ -4364,8 +4370,9 @@ export function DocumentStudio({
           setCanvas={setPageLayout}
           spreadReason={mode === "split" ? "Open the document full to lay its pages side by side" : undefined}
           pages={pageLayout === "page" ? pageCount : pageLayout === "spread" ? { total: spread.pages } : null}
-          words={wordCount}
-          characters={characterCount}
+          words={selectedCounts?.words ?? wordCount}
+          characters={selectedCounts?.characters ?? characterCount}
+          selected={Boolean(selectedCounts)}
           zoom={zoom}
           shownZoom={sheetScale}
           setZoom={setZoom}

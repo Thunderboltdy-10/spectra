@@ -6,9 +6,9 @@ import { query } from "./functions";
 // Linking marks the work (`cloudBound`); that write must run the artifact triggers.
 import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
-import { BINDINGS_PER_WORK, OFFLINE_ERRORS, PUSH_IDLE_MS, flagBinding, removeBinding } from "./cloudSyncShared";
-import { ensureChannel } from "./cloudSync";
-import { countLink, removeMountsForConnection } from "./sourceMountsShared";
+import { BINDINGS_PER_WORK, OFFLINE_ERRORS, PUSH_IDLE_MS, connectionOpensAt, cutWithLastCopy, flagBinding, hasBase, removeBinding } from "./cloudSyncShared";
+import { LAST_COPY_WAIT_MS, ensureChannel } from "./cloudSync";
+import { countLink } from "./sourceMountsShared";
 
 /*
  * What a student sees and does with their cloud connections: Notion
@@ -53,6 +53,8 @@ function publicConnection(connection: Doc<"cloudConnections">) {
     iconUrl: connection.iconUrl,
     state: connection.state,
     errorCode: connection.errorCode,
+    /** Past its daily budget: automatic syncs carry on at this time. */
+    waitingUntil: connectionOpensAt(connection, Date.now()) > Date.now() ? connectionOpensAt(connection, Date.now()) : undefined,
     createdAt: connection.createdAt,
   };
 }
@@ -63,7 +65,8 @@ export const mine = query({
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) return [];
     const rows = await ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(CONNECTIONS_LISTED);
-    return rows.map(publicConnection);
+    // One being disconnected is already gone for the person; it only finishes its last reads.
+    return rows.filter((row) => row.errorCode !== "DISCONNECTING").map(publicConnection);
   },
 });
 
@@ -87,7 +90,7 @@ export const overview = query({
     const counted = links.slice(0, LINKS_COUNTED);
     return {
       more: links.length > LINKS_COUNTED,
-      connections: rows.map((connection) => {
+      connections: rows.filter((row) => row.errorCode !== "DISCONNECTING").map((connection) => {
         const own = counted.filter((link) => link.connectionId === connection._id);
         return {
           ...publicConnection(connection),
@@ -196,7 +199,8 @@ export const link = mutation({
     const [work, connection] = await Promise.all([ownWork(ctx, args.workId, actor.accountId), ctx.db.get(args.connectionId)]);
     const mount = args.sourceMountId ? await ctx.db.get(args.sourceMountId) : null;
     if (args.sourceMountId && (!mount || mount.accountId !== actor.accountId || mount.connectionId !== args.connectionId)) throw new Error("SOURCE_MOUNT_NOT_FOUND");
-    if (!connection || connection.accountId !== actor.accountId || connection.state !== "active") throw new Error("CONNECTION_NOT_FOUND");
+    if (!connection || connection.accountId !== actor.accountId || connection.state !== "active" || connection.errorCode === "DISCONNECTING")
+      throw new Error("CONNECTION_NOT_FOUND");
     if (connection.provider !== providerOf(args.kind)) throw new Error("CONNECTION_NOT_FOUND");
     if (!kindFitsWork(args.kind, work.blueprintKey)) throw new Error("WORK_TYPE_UNSUPPORTED");
     const externalId = args.kind === "notion_page" ? args.externalId.replace(/-/g, "").toLowerCase() : args.externalId;
@@ -265,28 +269,36 @@ export const existingLink = query({
       connectionId: binding.connectionId,
       externalId: binding.externalId,
       externalUrl: binding.externalUrl,
-      seeded: Boolean(binding.baseStorageId),
+      seeded: hasBase(binding),
       createdAt: binding.createdAt,
       workLive: Boolean(work && (work.status === "active" || work.status === "draft")),
     };
   },
 });
 
+/**
+ * Ends one link. Stop syncing (`lastCopy`) reads the source once more first, so
+ * the copy Spectra keeps has its newest words; cleaning up a link that never
+ * took goes at once.
+ */
 export const unlink = mutation({
-  args: { bindingId: v.id("cloudBindings") },
-  handler: async (ctx, { bindingId }) => {
+  args: { bindingId: v.id("cloudBindings"), lastCopy: v.optional(v.boolean()) },
+  handler: async (ctx, { bindingId, lastCopy }) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     const binding = await ctx.db.get(bindingId);
     if (!binding || binding.accountId !== actor.accountId) return { removed: false };
-    await removeBinding(ctx, binding);
+    if (lastCopy) await cutWithLastCopy(ctx, await ctx.db.get(binding.connectionId), binding);
+    else await removeBinding(ctx, binding);
     return { removed: true };
   },
 });
 
 /**
- * Ends a connection: its links go now, and the app revokes the token and stops
- * Google's channel afterwards (it gets the envelope, which is all it needs).
+ * Ends a connection. Every artifact stays in Spectra as a copy: each link is
+ * read one last time (writing nothing), then goes; when the last one has, the
+ * connection goes and the app revokes the token and stops Google's channel.
+ * Reads that don't come back in ten minutes are let go as they are.
  */
 export const disconnect = mutation({
   args: { connectionId: v.id("cloudConnections") },
@@ -296,19 +308,11 @@ export const disconnect = mutation({
     const connection = await ctx.db.get(connectionId);
     if (!connection || connection.accountId !== actor.accountId) return { removed: 0 };
     const bindings = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).take(200);
-    for (const binding of bindings) await removeBinding(ctx, binding);
-    if (bindings.length === 200) {
-      // A student with more links than one transaction holds: the rest go next, then the connection.
-      await ctx.db.patch(connectionId, { state: "revoked", errorCode: "DISCONNECTING", updatedAt: Date.now() });
-      await ctx.scheduler.runAfter(0, internal.cloudSync.finishDisconnect, { connectionId });
-      return { removed: bindings.length };
-    }
-    await removeMountsForConnection(ctx, connectionId);
-    await ctx.db.delete(connectionId);
-    await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: {
-      kind: "revoke", provider: connection.provider, accountId: connection.accountId, token: connection.token,
-      channelId: connection.channelId, channelResourceId: connection.channelResourceId,
-    } });
+    for (const binding of bindings) await cutWithLastCopy(ctx, connection, binding);
+    // Still "active" so the last reads can use it; nothing new starts on a connection being ended.
+    await ctx.db.patch(connectionId, { errorCode: "DISCONNECTING", updatedAt: Date.now() });
+    await ctx.scheduler.runAfter(0, internal.cloudSync.finishDisconnect, { connectionId });
+    await ctx.scheduler.runAfter(LAST_COPY_WAIT_MS, internal.cloudSync.finishDisconnect, { connectionId, force: true });
     return { removed: bindings.length };
   },
 });
@@ -326,7 +330,8 @@ export const syncNow = mutation({
       const sending = binding.state === "sending";
       await ctx.db.patch(binding._id, {
         pull: true, push: true, generation: binding.generation + 1, changedAt: at - PUSH_IDLE_MS, updatedAt: at,
-        ...(sending ? {} : { state: "waiting", dueAt: at, attempts: 0, lastError: undefined }),
+        // Sync now is also Resume for a link the flap breaker paused.
+        ...(sending ? {} : { state: "waiting", dueAt: at, attempts: 0, lastError: undefined, flaps: 0, flapAt: undefined }),
       });
       if (!sending) await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
     }

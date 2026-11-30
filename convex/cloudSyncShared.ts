@@ -1,4 +1,6 @@
 import { internal } from "./_generated/api";
+import { CONNECTION_SYNCS_PER_DAY, FLAP_LIMIT, FLAP_WINDOW_MS, PERSON_SYNCS_PER_DAY } from "../shared/sync-protocol";
+import { forgetPayloadBytes } from "./blobStore";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { countLink } from "./sourceMountsShared";
@@ -20,6 +22,15 @@ export const HOUR_MS = 60 * 60_000;
 export const DAY_MS = 24 * HOUR_MS;
 export const CLOUD_SENDS_PER_HOUR = 30;
 export const CLOUD_SENDS_PER_DAY = 240;
+/** Automatic syncs a day through one connection, and for one person across all of theirs (shared/sync-protocol.ts). */
+export const CONNECTION_SENDS_PER_DAY = CONNECTION_SYNCS_PER_DAY;
+export const PERSON_SENDS_PER_DAY = PERSON_SYNCS_PER_DAY;
+/** A link that turns between the two sides more than this often in the window is paused. */
+export { FLAP_LIMIT, FLAP_WINDOW_MS };
+/** Waiting on a budget: automatic work carries on by itself when the window opens. */
+export const SYNC_BUDGET = "SYNC_BUDGET";
+/** Paused by the flap breaker until the person resumes it. */
+export const FLAPPING = "FLAPPING";
 /** Google pings for one person arrive in bursts; one scan covers them all. */
 export const SCAN_DELAY_MS = 10_000;
 /** A page deleted in Notion can come back from its trash for 30 days. */
@@ -29,6 +40,57 @@ export const CHANNEL_RENEW_AHEAD_MS = 36 * HOUR_MS;
 export const CHANNEL_USED_WITHIN_MS = 7 * DAY_MS;
 /** Bindings a work may have: one per provider, and a little room. */
 export const BINDINGS_PER_WORK = 8;
+
+/** A link deleted at the source whose artifact was restored in Spectra: it is taken out of the source's trash first. */
+export const UNTRASH = "REMOTE_TRASHED_RESTORING";
+
+/**
+ * Stop syncing or Disconnect: the link is read one last time, writing nothing,
+ * so an edit made at the source just before is in the copy Spectra keeps. Then
+ * the link goes and the artifact stays as a plain copy.
+ */
+export const LAST_COPY = "REMOTE_LAST_COPY";
+
+/** Cut a link the person ended. Returns whether a last read is on its way first. */
+export async function cutWithLastCopy(
+  ctx: Pick<MutationCtx, "db" | "storage" | "scheduler">,
+  connection: Doc<"cloudConnections"> | null,
+  binding: Doc<"cloudBindings">,
+) {
+  if (binding.lastError === LAST_COPY) return true;
+  if (!hasBase(binding) || connection?.state !== "active") {
+    await removeBinding(ctx, binding);
+    return false;
+  }
+  const at = Date.now();
+  await ctx.db.patch(binding._id, {
+    state: "waiting", lastError: LAST_COPY, pull: true, push: false, check: undefined, attempts: 0,
+    generation: binding.generation + 1, changedAt: 0, dueAt: at, updatedAt: at,
+  });
+  await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
+  return true;
+}
+
+/**
+ * Restored from Spectra's Trash: a Drive file or Notion page that was deleted
+ * there comes back out of that trash too, then catches up both ways (an edit
+ * made in Spectra meanwhile was remembered and goes out).
+ */
+export async function untrashAtSource(ctx: Pick<MutationCtx, "db" | "scheduler">, workId: Id<"spectraArtifacts">) {
+  const bindings = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", workId)).take(BINDINGS_PER_WORK);
+  let restored = 0;
+  for (const binding of bindings) {
+    if (binding.state !== "parked" || !binding.lastError?.startsWith("REMOTE_TRASHED")) continue;
+    const at = Date.now();
+    await ctx.db.patch(binding._id, {
+      state: "waiting", lastError: UNTRASH, pull: true, check: undefined, attempts: 0,
+      generation: binding.generation + 1, dueAt: at, updatedAt: at,
+    });
+    await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
+    restored += 1;
+  }
+  return restored;
+}
 
 /** Nothing is owed any more. */
 export const DROPPED_ERRORS = ["WORK_NOT_FOUND", "BINDING_NOT_FOUND"];
@@ -41,6 +103,8 @@ export const OFFLINE_RETRY_MS = 15 * 60_000;
 /** After this long off, the link rests until an edit on that computer or a Sync now. */
 export const OFFLINE_PARK_AFTER_MS = 3 * DAY_MS;
 /** Parks that a Spectra edit can't undo: only the remote or the student can. */
+/** A link resting because Spectra can't reach the account or the file. */
+export const LOST_ACCESS_ERRORS = ["CONNECTION_REVOKED", "REMOTE_FORBIDDEN"];
 export const STICKY_PARKS = ["CONNECTION_REVOKED", "REMOTE_GONE", "REMOTE_FORBIDDEN", "REMOTE_TRASHED"];
 
 export type Side = "pull" | "push";
@@ -62,6 +126,29 @@ export function budgetOpensAt(row: Doc<"cloudBindings">, now: number) {
   if (row.dayAt !== undefined && now - row.dayAt < DAY_MS && (row.daySends ?? 0) >= CLOUD_SENDS_PER_DAY) return row.dayAt + DAY_MS;
   if (row.hourAt !== undefined && now - row.hourAt < HOUR_MS && (row.hourSends ?? 0) >= CLOUD_SENDS_PER_HOUR) return row.hourAt + HOUR_MS;
   return now;
+}
+
+/** When a connection's own daily budget opens again. */
+export function connectionOpensAt(connection: Pick<Doc<"cloudConnections">, "dayAt" | "daySends">, now: number) {
+  return connection.dayAt !== undefined && now - connection.dayAt < DAY_MS && (connection.daySends ?? 0) >= CONNECTION_SENDS_PER_DAY
+    ? connection.dayAt + DAY_MS
+    : now;
+}
+
+export function spendConnection(connection: Pick<Doc<"cloudConnections">, "dayAt" | "daySends">, now: number) {
+  const newDay = connection.dayAt === undefined || now - connection.dayAt >= DAY_MS;
+  return { dayAt: newDay ? now : connection.dayAt, daySends: (newDay ? 0 : connection.daySends ?? 0) + 1 };
+}
+
+/** The flap counter after a sync that moved content one way. */
+export function turned(row: Pick<Doc<"cloudBindings">, "lastSide" | "flapAt" | "flaps">, side: Side, now: number) {
+  if (!row.lastSide || row.lastSide === side) return { lastSide: side };
+  const fresh = row.flapAt === undefined || now - row.flapAt >= FLAP_WINDOW_MS;
+  return { lastSide: side, flapAt: fresh ? now : row.flapAt, flaps: (fresh ? 0 : row.flaps ?? 0) + 1 };
+}
+
+export function flapping(row: Pick<Doc<"cloudBindings">, "flapAt" | "flaps">, now: number) {
+  return row.flapAt !== undefined && now - row.flapAt < FLAP_WINDOW_MS && (row.flaps ?? 0) > FLAP_LIMIT;
 }
 
 export function spend(row: Doc<"cloudBindings">, now: number) {
@@ -147,9 +234,23 @@ export async function noteCloudChange(ctx: SyncCtx, workId: Id<"spectraArtifacts
   for (const binding of bindings) await flagBinding(ctx, binding, "push", { trigger: "save" });
 }
 
+/** Whether the link has a snapshot both sides agreed on (it was seeded). */
+export function hasBase(binding: Pick<Doc<"cloudBindings">, "baseStorageId" | "baseBlobKey">) {
+  return Boolean(binding.baseStorageId || binding.baseBlobKey);
+}
+
+/** Lets a snapshot go, wherever it is kept. */
+export async function forgetBase(
+  ctx: Pick<MutationCtx, "storage" | "scheduler">,
+  base: Pick<Doc<"cloudBindings">, "baseStorageId" | "baseBlobKey">,
+) {
+  if (base.baseStorageId) await ctx.storage.delete(base.baseStorageId).catch(() => undefined);
+  if (base.baseBlobKey) await forgetPayloadBytes(ctx as MutationCtx, { blobKey: base.baseBlobKey });
+}
+
 /** Removes a link and its base. The last link of a work clears its mark. */
-export async function removeBinding(ctx: Pick<MutationCtx, "db" | "storage">, row: Doc<"cloudBindings">) {
-  if (row.baseStorageId) await ctx.storage.delete(row.baseStorageId).catch(() => undefined);
+export async function removeBinding(ctx: Pick<MutationCtx, "db" | "storage" | "scheduler">, row: Doc<"cloudBindings">) {
+  await forgetBase(ctx, row);
   await ctx.db.delete(row._id);
   if (row.sourceMountId) await countLink(ctx, row.sourceMountId, -1);
   const others = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", row.workId)).first();

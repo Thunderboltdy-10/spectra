@@ -40,8 +40,8 @@ export type CloudDevice = {
   lastSeenAt: number;
   state: string;
   health?: CloudDeviceHealth;
-  /** Spectra holds its syncing: everything stopped for a moment, or this version must update. */
-  hold?: "stopped" | "update" | null;
+  /** Spectra holds its syncing: everything stopped for a moment, this version must update, or it sent its day's uploads. */
+  hold?: "stopped" | "update" | "uploads" | null;
 };
 
 export type CloudMount = {
@@ -123,6 +123,8 @@ export type DeviceView = {
   syncLog: BridgeSyncLogEntry[];
   /** What the last update attempt said, when it needs saying. */
   updateNote?: string;
+  /** It sent its day's 2 GB: the rest waits for tomorrow, or for Sync now. */
+  uploadsHeld?: boolean;
 };
 
 export type DevicesModel = {
@@ -232,6 +234,8 @@ function remoteFolder(mount: CloudMount, actionable: boolean, offlineLabel: stri
 
 /** The platform's background stop is on: Spectra for desktop holds its syncing. */
 const HELD_DETAIL = "Spectra has paused syncing for a moment. Changes on the computer wait there and go when it resumes.";
+/** Past the day's uploads: edits still come down, new bytes go up tomorrow. */
+const UPLOADS_DETAIL = "It sent 2 GB today. The rest goes up tomorrow.";
 
 function isOutOfDate(protocolVersion: string | undefined) {
   return Boolean(protocolVersion) && protocolMajor(protocolVersion!) !== protocolMajor(BRIDGE_PROTOCOL_VERSION);
@@ -294,6 +298,7 @@ function thisComputerView(local: LocalBridge, cloud: CloudDevice | undefined, mo
   }
   if (allPaused) return { ...common, tone: "paused", label: "Paused", detail: "Syncing is paused on this computer." };
   if (cloud?.hold === "stopped") return { ...common, tone: "paused", label: "Waiting", detail: HELD_DETAIL };
+  if (cloud?.hold === "uploads") return { ...common, tone: "paused", label: "Waiting", detail: UPLOADS_DETAIL, uploadsHeld: true };
   if (problemFolder)
     return { ...common, tone: "attention", label: "Needs attention", detail: problemFolder.detail ?? "A folder needs attention.", problem: problemFolder.detail };
   if (folders.some((folder) => folder.tone === "busy"))
@@ -332,6 +337,7 @@ function otherDeviceView(device: CloudDevice, mounts: CloudMount[], now: number)
   if (updateRequired) return { ...base, tone: "attention", label: "Out of date", detail: "Update Spectra for desktop on that computer." };
   if (health?.paused) return { ...base, tone: "paused", label: "Paused", detail: "Syncing is paused on that computer." };
   if (device.hold === "stopped") return { ...base, tone: "paused", label: "Waiting", detail: HELD_DETAIL };
+  if (device.hold === "uploads") return { ...base, tone: "paused", label: "Waiting", detail: UPLOADS_DETAIL, uploadsHeld: true };
   if (problem) return { ...base, tone: "attention", label: "Needs attention", detail: problem, problem };
   return { ...base, tone: "ok", label: "Connected", detail: seen };
 }

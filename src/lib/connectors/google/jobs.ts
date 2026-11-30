@@ -6,7 +6,7 @@ import { connectorGateway } from "../gateway";
 import { baseHash, type RegionBase } from "../regions";
 import { readSpectraHead, type SyncContext } from "../spectra-head";
 import { documentContent, loadBaseJson, withFreshRetries } from "../sync-shared";
-import { googleClient, liveFile, revokeGoogleToken, type DriveFile, type GoogleClient, type GoogleConnection, type GoogleKind } from "./api";
+import { googleClient, googleRemoteError, liveFile, revokeGoogleToken, type DriveFile, type GoogleClient, type GoogleConnection, type GoogleKind } from "./api";
 import { googleMediaUrl, readDocRegions, syncGoogleDoc } from "./docs";
 import { docsPalette } from "./docs-lens";
 import { readSheets, sheetsBaseHash, syncGoogleSheet } from "./sheets";
@@ -43,6 +43,7 @@ async function syncOnce(job: { bindingId: string; generation: number }) {
   if (BLUEPRINT[kind] !== context.work.blueprintKey) throw new Error("WORK_TYPE_UNSUPPORTED");
   if (context.connection.state !== "active") throw new Error("CONNECTION_REVOKED");
   const client = googleClient(context.connection as GoogleConnection);
+  if (context.binding.untrash) await client.untrashFile(context.binding.externalId).catch(googleRemoteError);
   // An open's check (02): Drive's version says whether the file moved; only then is it read.
   if (context.binding.check && context.binding.remoteVersion) {
     const file = await liveFile(client, context.binding.externalId);

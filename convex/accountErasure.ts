@@ -10,6 +10,7 @@ import { releasePayloadIfUnreferenced } from "./payloadLifecycle";
 import { scheduleDeletion } from "./spectraArtifactDeletion";
 import { enqueueSemanticItem } from "./semanticQueue";
 import { deleteReplica } from "./replicaProjectionBase";
+import { forgetBase, hasBase } from "./cloudSyncShared";
 
 /**
  * Erasure of one account after its identity was deleted at the IdP.
@@ -547,8 +548,8 @@ const ACCOUNT_TABLES: TableStep[] = [
     (ctx, id, n) => ctx.db.query("cloudBindings").withIndex("by_account", (q) => q.eq("accountId", id)).take(n),
     undefined,
     async (ctx, row) => {
-      if (!row.baseStorageId) return 0;
-      await ctx.storage.delete(row.baseStorageId).catch(() => undefined);
+      if (!hasBase(row)) return 0;
+      await forgetBase(ctx, row);
       return 1;
     },
   ),

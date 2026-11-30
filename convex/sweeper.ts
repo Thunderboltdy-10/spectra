@@ -313,10 +313,19 @@ async function expireRecords(ctx: MutationCtx, now: number): Promise<PassResult>
       .take(SMALL_BATCH)));
   for (const row of notices) await ctx.db.delete(row._id);
   add(removed, "sourceDeletes", notices.length);
+  // Folder changes a computer settled, or the person let go of.
+  const folderOps = [];
+  for (const state of ["done", "dropped", "failed"] as const)
+    folderOps.push(...(await ctx.db
+      .query("bridgeFolderOps")
+      .withIndex("by_state_updated", (q) => q.eq("state", state).lt("updatedAt", now - TRASH_KEEP_MS))
+      .take(SMALL_BATCH)));
+  for (const row of folderOps) await ctx.db.delete(row._id);
+  add(removed, "bridgeFolderOps", folderOps.length);
   return {
     removed,
     compacted: {},
-    more: [prices, months, meters, nights, markers].some((rows) => rows.length === SMALL_BATCH) || notices.length >= SMALL_BATCH,
+    more: [prices, months, meters, nights, markers].some((rows) => rows.length === SMALL_BATCH) || notices.length >= SMALL_BATCH || folderOps.length >= SMALL_BATCH,
   };
 }
 

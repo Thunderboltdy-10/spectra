@@ -17,6 +17,8 @@ import { artifactLifecycle, evaluateArtifactWriteAuthority } from "./authoritySh
 import { syncRetryAt } from "../shared/sync-retry-policy";
 import { patchReplica } from "./replicaProjectionBase";
 import { recordAnswer, recordedAnswer } from "./syncDecisions";
+import { raiseNeedsYou } from "./needsYou";
+import { CATCH_UP_AFTER_MS, massChangeHeld } from "../shared/sync-protocol";
 
 async function requireDevice(ctx: Parameters<typeof getActorForAccountId>[0], credential: string) {
   const device = await activeDevice(ctx, credential);
@@ -255,6 +257,55 @@ function matchesStructureClaim(request: Doc<"bridgeFsRequests">, args: { claimGe
   return request.state === "claimed" && request.claimGeneration === args.claimGeneration && request.claimToken === args.claimToken;
 }
 
+const HELD_OUT_CAP = 1_000;
+
+/**
+ * A computer back after a long time finds many deletes from Spectra waiting.
+ * They are held, not sent, when they pass the mass-change guard (02): one
+ * Needs you entry asks before anything goes to that computer's Recycle Bin.
+ */
+async function holdCatchUpDeletes(ctx: MutationCtx, device: Doc<"bridgeDevices">, mountId: Id<"bridgeMounts">, now: number) {
+  const stale = (await ctx.db.query("bridgeFsRequests")
+    .withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending"))
+    .take(HELD_OUT_CAP))
+    .filter((row) => row.kind === "delete" && row.mountId === mountId && now - row.createdAt > CATCH_UP_AFTER_MS);
+  const mount = await ctx.db.get(mountId);
+  if (!mount || !massChangeHeld(stale.map(() => ({ count: 1, kind: "delete" as const })), mount.fileCount ?? 0, "catch-up")) return false;
+  for (const row of stale) {
+    await ctx.db.patch(row._id, { state: "held", explanation: "Waiting for your answer before it goes to the Recycle Bin.", updatedAt: now });
+  }
+  const where = device.name?.trim() || "your computer";
+  const files = `${stale.length.toLocaleString("en-GB")} ${stale.length === 1 ? "file" : "files"}`;
+  await raiseNeedsYou(ctx, mount.accountId, `held-out:${mountId}`, {
+    kind: "held_batch",
+    title: `${files} deleted in Spectra a while ago are waiting to leave ${where}`,
+    detail: `Nothing is deleted from ${mount.rootLabel} until you choose.`,
+    actions: [
+      { label: `Delete them on ${where}`, to: "settle", settle: "trash-held" },
+      { label: "Keep the files", to: "settle", settle: "keep-held" },
+    ],
+  });
+  return true;
+}
+
+/** The answer to held catch-up deletes, a page at a time: sent on, or left on the computer. */
+export async function settleHeldOut(ctx: MutationCtx, mountId: Id<"bridgeMounts">, choice: "trash-held" | "keep-held") {
+  const mount = await ctx.db.get(mountId);
+  if (!mount) return 0;
+  const held = (await ctx.db.query("bridgeFsRequests")
+    .withIndex("by_device_state", (q) => q.eq("deviceId", mount.deviceId).eq("state", "held"))
+    .take(HELD_OUT_CAP))
+    .filter((row) => row.mountId === mountId);
+  const now = Date.now();
+  for (const row of held) {
+    await ctx.db.patch(row._id, choice === "trash-held"
+      // Released now: it is no longer a catch-up.
+      ? { state: "pending", createdAt: now, retryAt: now, explanation: "Going to the Recycle Bin on the computer, as you chose.", updatedAt: now }
+      : { state: "ignored", explanation: "Removed from Spectra only. The file stays on the computer.", updatedAt: now });
+  }
+  return held.length;
+}
+
 export const claim = mutation({
   args: { credential: v.string(), supportsFencing: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
@@ -268,6 +319,8 @@ export const claim = mutation({
       .take(20);
     const request = [...pending, ...abandoned].sort((a, b) => a.createdAt - b.createdAt)[0];
     if (!request) return { request: null };
+    if (request.kind === "delete" && request.state === "pending" && now - request.createdAt > CATCH_UP_AFTER_MS &&
+        await holdCatchUpDeletes(ctx, device, request.mountId, now)) return { request: null };
     const work = await artifactLifecycle(ctx, request.workId);
     if (!work || work.status === "deleted") {
       await failDeletedStructureRequest(ctx, request, now);

@@ -61,7 +61,7 @@ export function ConnectionsSection() {
         title={ending ? `Disconnect ${PROVIDER_NAME[ending.provider]}?` : ""}
         detail={
           ending
-            ? `${ending.linked ? `${ending.linked === 1 ? "The work" : `The ${ending.linked} works`} linked through ${ending.label} stop syncing. ` : ""}Your works and the ${ending.provider === "notion" ? "pages" : "files"} in ${PROVIDER_NAME[ending.provider]} stay as they are now.`
+            ? `${ending.linked ? `${ending.linked === 1 ? "The work" : `The ${ending.linked} works`} linked through ${ending.label} stop syncing. Spectra keeps ${ending.linked === 1 ? "it" : "them"}, with the latest from ${PROVIDER_NAME[ending.provider]}. ` : ""}Nothing changes in ${PROVIDER_NAME[ending.provider]}.`
             : ""
         }
         confirmLabel="Disconnect"
@@ -127,7 +127,7 @@ function Place({
               <li key={connection._id} className="cloud-place-account">
                 <span className="cloud-place-account-text">
                   <span className="cloud-place-account-label">{connection.label}</span>
-                  <span className="cloud-place-account-detail" data-tone={connection.paused ? "warning" : undefined}>
+                  <span className="cloud-place-account-detail" data-tone={connection.paused || connection.waitingUntil ? "warning" : undefined}>
                     {accountLine(connection)}
                   </span>
                 </span>
@@ -199,8 +199,14 @@ function accountLine(connection: PlaceConnection) {
   if (!connection.linked) return "Connected, nothing linked yet";
   const works = `${connection.linked} ${connection.linked === 1 ? "work" : "works"} linked`;
   if (connection.paused) return `${works}, ${connection.paused} paused`;
+  if (connection.waitingUntil) return `${works}, the rest syncs ${until(connection.waitingUntil)}`;
   if (connection.syncing) return `${works}, syncing now`;
   return connection.syncedAt ? `${works}, synced ${since(connection.syncedAt)}` : works;
+}
+
+function until(at: number) {
+  const time = new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return new Date(at).toDateString() === new Date().toDateString() ? `at ${time}` : `tomorrow at ${time}`;
 }
 
 function since(at: number) {

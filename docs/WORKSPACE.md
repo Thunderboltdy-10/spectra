@@ -122,6 +122,9 @@ Ana is a student at a school that uses Spectra and ManageBac. She has a laptop a
 | 33 | Storage default stays as FOUNDATION decided: things Spectra makes are kept on the computer with a backup when Spectra for desktop is installed, online otherwise | Decided in the feedback run | Away states blocking more than 2% of opens |
 | 34 | Each phase ends with one commit; nothing is pushed, and nothing is ever deployed to the production Convex deployment during this plan | Pablo's brief | Pablo asking for a release |
 | 35 | **Reuse what works.** What already works stays as it is: the artifact preview cards, the Home page, most of the Devices page. New and changed pages are built from the same components, imported from one place, and keep existing elements even in a redesign | Pablo's brief | None expected |
+| 36 | **Two panes, two tab rows**: Main and Side each have tabs; anything drags between them and from the island. A thread in Main is the full-size thread view, reached without a reload | Pablo's brief: no detached full-screen pages | People losing tabs they opened (measured by reopen-closed-tab use) |
+| 37 | Replies draw inline: SVG that renders while it streams for pictures, HTML widgets only for things to play with, and pills, cards and steps to lay out ideas | Pablo's brief; a picture beside the words explains faster | None expected |
+| 38 | Every warning comes with the button or two that fix it; fixes that need no permission run by themselves | Pablo's rule: a problem a button can't fix is a wrong implementation | None expected |
 
 ## Words
 

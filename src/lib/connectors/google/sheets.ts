@@ -66,7 +66,9 @@ export async function syncGoogleSheet(
   head: SpectraHead, base: SheetsBase,
 ): Promise<Outcome> {
   const fileId = context.binding.externalId;
-  const file = await liveFile(client, fileId);
+  // The last read before a delete at the source: what Drive holds comes in, nothing goes out.
+  const final = context.binding.final === true;
+  const file = await liveFile(client, fileId, final);
   const local = localSheets(head.value.content, base);
   const fresh = await readSheets(client, fileId, base, local);
   const remote = fresh.sheets;
@@ -74,13 +76,13 @@ export async function syncGoogleSheet(
 
   const remoteTitle = file.name;
   const localTitle = head.value.title.trim();
-  const titleToGoogle = !!localTitle && localTitle !== base.title && remoteTitle === base.title && localTitle !== remoteTitle;
+  const titleToGoogle = !final && !!localTitle && localTitle !== base.title && remoteTitle === base.title && localTitle !== remoteTitle;
   const title = remoteTitle !== base.title && remoteTitle ? remoteTitle : localTitle;
 
   let calls = 0;
   let after = merged.sheets;
   let nextSheets = remote;
-  if (merged.localChanged) {
+  if (merged.localChanged && !final) {
     const { requests, pairing } = sheetsRequests(fresh.sheets, merged.sheets, gridOf(fresh.spreadsheet));
     if (requests.length) {
       // Sheets has no revision check: a Drive version that moved since the read means someone typed. Start over.

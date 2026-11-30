@@ -97,6 +97,9 @@ export function cueFromBinding(
     if (NO_ACCESS_ERRORS.some((known) => code.startsWith(known))) return { state: "no-access", why: binding.note };
     return { state: "needs-you", why: binding.note };
   }
+  if (binding.state === "waiting" && binding.lastError === "SYNC_BUDGET") {
+    return { state: "waiting", why: "A lot has synced today, so this carries on a little later by itself." };
+  }
   if (binding.state === "waiting" || binding.state === "sending") {
     return options.heldByBudget ? { state: "waiting", why: binding.note } : { state: "syncing" };
   }

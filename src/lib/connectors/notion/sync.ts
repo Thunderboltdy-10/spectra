@@ -28,9 +28,9 @@ export function remoteError(error: unknown): never {
   throw error;
 }
 
-async function readPage(client: NotionClient, pageId: string) {
+async function readPage(client: NotionClient, pageId: string, trashedToo = false) {
   const page = await client.page(pageId).catch(remoteError);
-  if (page.in_trash || page.archived) throw new Error("REMOTE_GONE: The Notion page is in the trash.");
+  if ((page.in_trash || page.archived) && !trashedToo) throw new Error("REMOTE_GONE: The Notion page is in the trash.");
   return page;
 }
 
@@ -55,11 +55,14 @@ async function syncOnce(job: { bindingId: string; generation: number }): Promise
   const client = notionClient(context.connection);
   const pageId = context.binding.externalId;
   const options = { mediaUrl: mediaUrl(context.connection._id) };
+  // The last read before a delete at the source: what Notion holds comes in, nothing goes out.
+  const final = context.binding.final === true;
+  if (context.binding.untrash) await client.updatePage(pageId, { in_trash: false }).catch(remoteError);
 
   // The head may hold a live connection to the computer: it is let go even when the page or base can't be read.
   const heading = readSpectraHead(context);
   const [page, base, head] = await Promise.all([
-    readPage(client, pageId),
+    readPage(client, pageId, final),
     loadBase(context.binding.baseUrl),
     heading,
   ]).catch(async (error) => {
@@ -75,7 +78,9 @@ async function syncOnce(job: { bindingId: string; generation: number }): Promise
     const remoteMoved = (context.binding.pull && !context.binding.check) || page.last_edited_time !== context.binding.remoteVersion;
     const before = documentToRegions(editorDocument(head.value.content), notionPalette, hintsFrom(base.regions, base.regions));
     const localMoved = remoteMoved || mergeRegions(base.regions, notionShape(before.regions), base.regions).localChanged;
-    const remote = localMoved ? await readRegions(client, pageId, options).catch(remoteError) : base.regions;
+    const read = localMoved ? await readRegions(client, pageId, options).catch(remoteError) : base.regions;
+    // A page in the trash may list no blocks at all: that is never taken as "everything was deleted".
+    const remote = final && read.length === 0 ? base.regions : read;
     const hints = hintsFrom(base.regions, remote);
     const current = remote === base.regions ? before : documentToRegions(editorDocument(head.value.content), notionPalette, hints);
     const local = notionShape(current.regions);
@@ -83,14 +88,14 @@ async function syncOnce(job: { bindingId: string; generation: number }): Promise
 
     const remoteTitle = notionPageTitle(page);
     const localTitle = head.value.title.trim();
-    const titleToNotion = localTitle !== base.title && remoteTitle === base.title && localTitle !== remoteTitle;
+    const titleToNotion = !final && localTitle !== base.title && remoteTitle === base.title && localTitle !== remoteTitle;
     const title = remoteTitle !== base.title && remoteTitle ? remoteTitle : localTitle;
 
     const stats: WriteStats = { calls: 0, ids: new Map() };
     let after: Region[] = merged.regions;
     let nextBase: RegionBase = { version: 1, title: titleToNotion ? localTitle : remoteTitle, regions: remote };
     let latest: NotionPage = page;
-    if (merged.localChanged) {
+    if (merged.localChanged && !final) {
       await writeChildren(client, pageId, remote, providerRegions(merged.regions), stats).catch(remoteError);
     }
     if (titleToNotion) {

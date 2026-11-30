@@ -53,6 +53,38 @@ export const adopt = internalMutation({
   },
 });
 
+/** Snapshots of cloud links still in Convex storage (docs/workspace/02-sync.md, "Moving existing folders and links over"). */
+export const dueBases = internalQuery({
+  args: { limit: v.number() },
+  handler: async (ctx, { limit }) => {
+    if (await platformStopped(ctx, "background")) return [];
+    const rows = await ctx.db
+      .query("cloudBindings")
+      .withIndex("by_base_blob_storage", (q) => q.eq("baseBlobKey", undefined).gte("baseStorageId", "" as Id<"_storage">))
+      .take(Math.min(limit, MOVER_FILES_PER_RUN));
+    return rows.flatMap((row) => (row.baseStorageId ? [{ bindingId: row._id, storageId: row.baseStorageId }] : []));
+  },
+});
+
+/** The link takes its R2 snapshot when it still has the base that was copied. */
+export const adoptBase = internalMutation({
+  args: { bindingId: v.id("cloudBindings"), storageId: v.id("_storage"), key: v.string(), receipt: v.string() },
+  handler: async (ctx, { bindingId, storageId, key, receipt: token }) => {
+    const config = blobStoreConfig();
+    const receipt = config ? await readBlobReceipt(config.secret, token) : null;
+    if (!receipt || receipt.key !== key) return "refused" as const;
+    const row = await ctx.db.get(bindingId);
+    if (!row || row.baseStorageId !== storageId || row.baseBlobKey) {
+      // A sync replaced the base while it was copied; the copy is not needed.
+      await forgetPayloadBytes(ctx, { blobKey: key });
+      return "changed" as const;
+    }
+    await ctx.db.patch(bindingId, { baseBlobKey: key, baseStorageId: undefined });
+    await ctx.storage.delete(storageId).catch(() => undefined);
+    return "moved" as const;
+  },
+});
+
 export const move = internalAction({
   args: {},
   handler: async (ctx) => {
@@ -75,6 +107,26 @@ export const move = internalAction({
       if (outcome === "moved") {
         moved += 1;
         bytes += row.bytes;
+      }
+    }
+    // Link snapshots go after files, in what is left of the run's budget.
+    if (moved < MOVER_FILES_PER_RUN) {
+      const bases: Array<{ bindingId: Id<"cloudBindings">; storageId: Id<"_storage"> }> =
+        await ctx.runQuery(internal.blobMover.dueBases, { limit: MOVER_FILES_PER_RUN - moved });
+      for (const base of bases) {
+        if (bytes >= MOVER_BYTES_PER_RUN) break;
+        const blob = await ctx.storage.get(base.storageId);
+        if (!blob) continue;
+        const key = `s/${base.bindingId}/${crypto.randomUUID()}`;
+        const address = await blobAddress(config.origin, config.secret, "PUT", key, Date.now() + BLOB_UPLOAD_TTL_MS);
+        const response = await fetch(address, { method: "PUT", headers: { "Content-Type": "application/json" }, body: blob }).catch(() => null);
+        const sent = response?.ok ? ((await response.json().catch(() => null)) as { receipt?: string } | null) : null;
+        if (!sent?.receipt) break;
+        const outcome = await ctx.runMutation(internal.blobMover.adoptBase, { bindingId: base.bindingId, storageId: base.storageId, key, receipt: sent.receipt });
+        if (outcome === "moved") {
+          moved += 1;
+          bytes += blob.size;
+        }
       }
     }
     if (moved) console.info("blob-mover", { moved, bytes });

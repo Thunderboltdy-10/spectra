@@ -253,7 +253,10 @@ Files: 03; 02 (the access-lost rule).
   - Office files read and written in the browser with the desktop app's reader.
 
   Its calendar and mail abilities show "Not available yet" until Phases 5 and 6.
-- **Disconnect and reconnect** (03).
+- **Disconnect and reconnect** (03), with "Remove from Spectra too" as a choice when a connection or a link goes.
+- **Panes and tabs** (01): Main and Side with their tab rows, dragging between them and from the island, the thread
+  as Main's full-size view without a reload, and the tabs kept per device. The Connections page is the first to open
+  computers and accounts in Side tabs.
 
 Experiment: the Microsoft tenant (WORKSPACE).
 
@@ -294,11 +297,17 @@ Files: 11; 02 (edits by other people); 04 (assignments in Tasks).
 
 - The Share sheet with **Send a copy** and **Edit together**; Shared with me; "Shared in this class".
 - `sentCopies` and `sentCopyRecipients`; snapshots in R2; the copy made on first edit.
-- `shareInvitations` with an optional school, so anyone can share with anyone.
+- `shareInvitations` stays inside the sharer's school: anyone can share with anyone there, never across schools.
 - Leaders and members in workspaces; groups with leaders made by the school admin; `schoolGroupMembers.role` becomes
   `leader` or `member`.
 - **Assignments**: `assignments` and `handIns`, answer boxes and the lock, quiz hand-ins, Return with feedback, Take
   back, Remind, Export.
+- **Writing** (from production feedback): export one or many artifacts to PDF or Office at once (one file, or a zip);
+  equations found while typing (`$…$` and common forms), written inline and left with →; the embedded graph drawn
+  once, with no double overlay or twitch; autocomplete only if it is free, runs in the browser, answers within 100 ms
+  and stays out of the way while the person is plainly not waiting for it (fast typing, lists, code, after a
+  dismissal). Already done in Phase 3: word and character counts follow the selection, and the stock endings
+  ("because the available evidence…") are gone, so only the person's own phrases are offered until then.
 
 Acceptance: 11's "Done when", tested with the superadmin account as a student and Andrew Freeman as the teacher.
 
@@ -336,9 +345,14 @@ Files: 09; 06 ("What everything costs, measured", "Limits").
 
 Acceptance: 09's "Done when".
 
-## Phase 10 · Runtime switching (beside the others)
+## Phase 10 · Runtime switching and replies (beside the others)
 
-Files: 07 ("Switching runtime").
+Files: 07 ("Switching runtime", "Replies that show", "Remembering past chats", "Fix it, don't explain it").
+
+- **Replies that show**: inline SVG that renders as it streams, idea pills, cards, steps and key lines, the
+  sanitiser, Open full size and Add to Library.
+- **Past chats**: `search_threads` and `read_thread`, with the thread linked in the reply.
+- **Agents fix themselves**: a stalled release restarts once, then Retry and Open logs.
 
 - The runtime is chosen per thread, with a divider when it changes.
 - The handoff packet carries attachments and `read_attachment`, and `runtimeHandoffs` holds it.

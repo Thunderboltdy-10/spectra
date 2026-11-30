@@ -43,6 +43,9 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhDM0VEQjczNDM0Q0IwNzAKUldSd3NFeERjOXMrakdhUnRGL0pIQTFXYnd0K0FvTlVLVCtYblQwOWxJQUtCemRzY3ZpVDZ3MVoK",
+      "windows": {
+        "installMode": "quiet"
+      },
       "endpoints": [
         "https://github.com/Thunderboltdy-10/spectra-desktop/releases/latest/download/latest.json",
         "https://github.com/Thunderboltdy-10/spectra-bridge/releases/latest/download/latest.json"

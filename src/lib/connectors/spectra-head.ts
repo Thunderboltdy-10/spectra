@@ -28,6 +28,10 @@ export type SyncContext = {
     remoteVersion?: string; pushedVersion?: string; baseHash?: string; pull: boolean; push: boolean;
     /** Only an open's version check: read the content only when the remote's version moved. */
     check?: boolean;
+    /** Deleted at the source: read it one last time into Spectra, write nothing back. */
+    final?: boolean;
+    /** Restored in Spectra: take it out of the source's trash first. */
+    untrash?: boolean;
     generation: number; sentGeneration?: number; accountId: string; baseUrl: string | null;
   };
   connection: { _id: string; provider: string; externalId: string; botId?: string; state: string;

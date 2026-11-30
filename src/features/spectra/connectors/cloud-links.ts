@@ -19,6 +19,8 @@ export type CloudConnection = {
   iconUrl?: string;
   state: "active" | "revoked";
   errorCode?: string;
+  /** Past its daily budget: automatic syncs carry on at this time. */
+  waitingUntil?: number;
   createdAt: number;
 };
 

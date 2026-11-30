@@ -843,6 +843,16 @@ pub async fn stage_payload(
     Ok(staged)
 }
 
+/// Whether bytes can be what their media type says. Office files and Spectra
+/// packages are zip archives, so anything else (as ransomware leaves them)
+/// can't be opened. An empty file is a new one Windows just made.
+pub fn bytes_open_as(media_type: &str, bytes: &[u8]) -> bool {
+    let zipped = media_type.starts_with("application/vnd.openxmlformats-officedocument.")
+        || media_type.starts_with("application/vnd.ms-")
+        || media_type.ends_with("+zip");
+    !zipped || bytes.is_empty() || bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06")
+}
+
 pub async fn upload_resource_payload(
     deployment_url: &str,
     credential: &str,
@@ -851,6 +861,20 @@ pub async fn upload_resource_payload(
     hash: &str,
     media_type: &str,
 ) -> anyhow::Result<String> {
+    if !bytes_open_as(media_type, bytes) {
+        // Spectra keeps the version that opens; telling it lets many at once be
+        // held and said. A server from before this simply isn't told.
+        let _ = mutation::<serde_json::Value>(
+            deployment_url,
+            "bridgeSync:noteUnreadable",
+            serde_json::json!({ "credential": credential, "replicaId": replica_id, "hash": hash }),
+        )
+        .await;
+        return Err(CloudRefused(
+            "This version of the file can't be opened, so Spectra kept the last one that opens.".into(),
+        )
+        .into());
+    }
     let staged = stage_payload(deployment_url, credential, replica_id, bytes, hash, media_type).await?;
     let mut args = serde_json::json!({
         "credential": credential,
@@ -1424,6 +1448,16 @@ pub async fn drain_cloud_queue_holding(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn office_bytes_that_are_not_a_zip_do_not_open() {
+        let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        assert!(bytes_open_as(docx, b"PK\x03\x04rest"));
+        assert!(bytes_open_as(docx, b""), "a new empty file is fine");
+        assert!(!bytes_open_as(docx, b"\x8f\x12encrypted"));
+        assert!(!bytes_open_as("application/vnd.spectra.package+zip", b"garbage"));
+        assert!(bytes_open_as("application/pdf", b"anything"), "other types aren't checked");
+    }
+
     use super::*;
 
     #[tokio::test]
@@ -1803,4 +1837,98 @@ mod tests {
             Some("change-superseded")
         );
     }
+}
+
+/// One folder inside a synced folder, as the file system knows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportedFolder {
+    pub path: String,
+    pub folder_id: String,
+}
+
+/// Tells Spectra the folders inside a synced folder, each with its file system
+/// id, so a folder renamed or moved on disk stays the same folder in Spectra.
+/// `complete` says the walk saw everything: only then can a folder that is
+/// gone be treated as deleted. A server from before this has no such
+/// function; the caller ignores that error and files still come in.
+pub async fn report_folders(
+    deployment_url: &str,
+    credential: &str,
+    mount_id: &str,
+    folders: &[ReportedFolder],
+    complete: bool,
+) -> anyhow::Result<serde_json::Value> {
+    mutation(
+        deployment_url,
+        "bridgeFolders:report",
+        serde_json::json!({
+            "credential": credential,
+            "mountId": mount_id,
+            "folders": folders,
+            "complete": complete,
+        }),
+    )
+    .await
+}
+
+/// A folder change made in Spectra, to be made on this computer.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimedFolderOp {
+    pub op_id: String,
+    pub grant_id: String,
+    /// `create`, `rename`, `move` or `trash`.
+    pub kind: String,
+    pub path: String,
+    #[serde(default)]
+    pub target_path: Option<String>,
+    pub claim_token: String,
+}
+
+pub async fn claim_folder_op(
+    deployment_url: &str,
+    credential: &str,
+) -> anyhow::Result<Option<ClaimedFolderOp>> {
+    #[derive(Deserialize)]
+    struct Response {
+        op: Option<ClaimedFolderOp>,
+    }
+    let response: Response = mutation(
+        deployment_url,
+        "bridgeFolders:claim",
+        serde_json::json!({ "credential": credential }),
+    )
+    .await?;
+    Ok(response.op)
+}
+
+/// `outcome` is `done`, `waiting` (try again later) or `failed`.
+pub async fn complete_folder_op(
+    deployment_url: &str,
+    credential: &str,
+    op: &ClaimedFolderOp,
+    outcome: &str,
+    actual_path: Option<&str>,
+    folder_id: Option<&str>,
+    error: Option<&str>,
+) -> anyhow::Result<()> {
+    let mut args = serde_json::json!({
+        "credential": credential,
+        "opId": op.op_id,
+        "claimToken": op.claim_token,
+        "outcome": outcome,
+    });
+    let object = args.as_object_mut().expect("args are an object");
+    if let Some(path) = actual_path {
+        object.insert("actualPath".into(), path.into());
+    }
+    if let Some(id) = folder_id {
+        object.insert("folderId".into(), id.into());
+    }
+    if let Some(message) = error {
+        object.insert("error".into(), message.chars().take(300).collect::<String>().into());
+    }
+    let _: serde_json::Value = mutation(deployment_url, "bridgeFolders:complete", args).await?;
+    Ok(())
 }

@@ -7,6 +7,8 @@ import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedAccount } from "./identityShared";
 import { findNodesForSource, restoreTrashedNode, trashNode } from "./orgTreeShared";
 import { raiseNeedsYou, settleNeedsYou } from "./needsYou";
+import { retryBridgeWrite, retryFolderOp } from "./bridgeFolders";
+import { settleHeldOut } from "./bridgeStructure";
 import { MASS_WINDOW_MS, heldBatchTitle, massChangeHeld } from "../shared/sync-protocol";
 import { trashGoesAt } from "../shared/trash";
 
@@ -30,6 +32,8 @@ export type DeleteSource =
 const BATCH_PAGE = 100;
 /** The held batch's sentence counts this far. */
 const HELD_COUNT_CAP = 1_000;
+/** A broken file reported again within this long is the same one. */
+const UNREADABLE_SEEN_MS = 24 * 60 * 60_000;
 /** The bell lists the newest notices; it never reads further. */
 export const SOURCE_DELETE_NOTICES = 30;
 
@@ -60,12 +64,19 @@ async function workTitle(ctx: Reader, workId: Id<"spectraArtifacts">) {
 export async function noteSourceDelete(
   ctx: Writer,
   source: DeleteSource,
-  item: { workId: Id<"spectraArtifacts">; replicaId?: Id<"workReplicas">; bindingId?: Id<"cloudBindings"> },
+  item: { workId: Id<"spectraArtifacts">; replicaId?: Id<"workReplicas">; bindingId?: Id<"cloudBindings">; reason?: "unreadable" },
 ) {
   const sourceKey = sourceKeyOf(source);
   const accountId = source.kind === "mount" ? source.mount.accountId : source.connection.accountId;
   const open = await ctx.db.query("sourceDeletes").withIndex("by_work_state", (q) => q.eq("workId", item.workId).eq("state", "pending")).first();
   if (open) return;
+  if (item.reason === "unreadable") {
+    // The same broken file seen again: it is already counted.
+    for (const state of ["held", "kept"] as const) {
+      const seen = await ctx.db.query("sourceDeletes").withIndex("by_work_state", (q) => q.eq("workId", item.workId).eq("state", state)).order("desc").first();
+      if (seen?.reason === "unreadable" && Date.now() - seen.updatedAt < UNREADABLE_SEEN_MS) return;
+    }
+  }
   const first = !(await ctx.db.query("sourceDeletes").withIndex("by_source_state", (q) => q.eq("sourceKey", sourceKey).eq("state", "pending")).first());
   const now = Date.now();
   await ctx.db.insert("sourceDeletes", {
@@ -77,6 +88,7 @@ export async function noteSourceDelete(
     title: await workTitle(ctx, item.workId),
     replicaId: item.replicaId,
     bindingId: item.bindingId,
+    ...(item.reason ? { reason: item.reason } : {}),
     state: "pending",
     createdAt: now,
     updatedAt: now,
@@ -97,6 +109,11 @@ async function folderSize(ctx: Reader, sourceKey: string) {
 
 /** Every place the work is filed goes to the Trash; each node keeps its own way back. */
 async function trashWork(ctx: MutationCtx, row: Doc<"sourceDeletes">) {
+  // A file that can't be opened any more isn't gone: Spectra's version simply stays.
+  if (row.reason === "unreadable") {
+    await ctx.db.patch(row._id, { state: "kept", readAt: Date.now(), updatedAt: Date.now() });
+    return;
+  }
   const nodes = await findNodesForSource(ctx, "work", String(row.workId));
   for (const node of nodes) if (node.accountId === row.accountId && node.deletedAt === undefined) await trashNode(ctx, node);
   if (row.replicaId) {
@@ -128,19 +145,29 @@ export const settleBatch = internalMutation({
       for (const row of pending.slice(0, BATCH_PAGE)) await ctx.db.patch(row._id, { state: "held", updatedAt: now });
       if (pending.length > BATCH_PAGE) await ctx.scheduler.runAfter(0, internal.sourceDeletes.settleBatch, { sourceKey });
       const first = pending[0]!;
-      const items = (await ctx.db.query("sourceDeletes").withIndex("by_source_state", (q) => q.eq("sourceKey", sourceKey).eq("state", "held")).take(HELD_COUNT_CAP)).length;
+      const heldRows = await ctx.db.query("sourceDeletes").withIndex("by_source_state", (q) => q.eq("sourceKey", sourceKey).eq("state", "held")).take(HELD_COUNT_CAP);
+      const items = heldRows.length;
+      const brokenCount = heldRows.filter((row) => row.reason === "unreadable").length;
+      const broken = brokenCount === 0 ? "none" : brokenCount === items ? "all" : "some";
       const title = first.folder
-        ? heldBatchTitle(first.where, items, first.folder)
+        ? heldBatchTitle(first.where, items, first.folder, broken)
         : `${first.where} removed ${items.toLocaleString("en-GB")} synced ${items === 1 ? "file" : "files"}`;
       await raiseNeedsYou(ctx, first.accountId, heldCause(sourceKey), {
         kind: "held_batch",
         title,
-        detail: "Nothing is deleted in Spectra until you choose.",
-        actions: [
-          { label: "Delete them in Spectra too", to: "settle", settle: "trash-held" },
-          { label: "Keep them", to: "settle", settle: "keep-held" },
-          { label: "Show me", to: "show" },
-        ],
+        detail: broken === "none"
+          ? "Nothing is deleted in Spectra until you choose."
+          : "Spectra kept the versions that open. Check that computer before you change anything there.",
+        actions: broken === "all"
+          ? [
+              { label: "Keep Spectra's versions", to: "settle", settle: "keep-held" },
+              { label: "Show me", to: "show" },
+            ]
+          : [
+              { label: "Delete them in Spectra too", to: "settle", settle: "trash-held" },
+              { label: "Keep them", to: "settle", settle: "keep-held" },
+              { label: "Show me", to: "show" },
+            ],
       });
       return { held: Math.min(pending.length, BATCH_PAGE), trashed: 0 };
     }
@@ -163,13 +190,36 @@ export const settleHeldPage = internalMutation({
   },
 });
 
-/** The person's answer to a held batch, from Needs you. */
+/**
+ * The person's answer from Needs you, made in place: a held batch to the
+ * Trash or kept, or something that stopped tried again at once.
+ */
 export const settleHeld = mutation({
-  args: { needsYouId: v.id("needsYou"), choice: v.union(v.literal("trash-held"), v.literal("keep-held")) },
+  args: { needsYouId: v.id("needsYou"), choice: v.union(v.literal("trash-held"), v.literal("keep-held"), v.literal("retry")) },
   handler: async (ctx, { needsYouId, choice }) => {
     const account = await me(ctx);
     const entry = await ctx.db.get(needsYouId);
-    if (!entry || entry.accountId !== account._id || !entry.causeKey.startsWith("held:")) throw new Error("NEEDS_YOU_NOT_FOUND");
+    if (!entry || entry.accountId !== account._id) throw new Error("NEEDS_YOU_NOT_FOUND");
+    if (choice === "retry") {
+      const retried = entry.causeKey.startsWith("folder:") ? await retryFolderOp(ctx, account._id, entry.causeKey)
+        : entry.causeKey.startsWith("write:") ? await retryBridgeWrite(ctx, account._id, entry.causeKey)
+          : false;
+      if (!retried) throw new Error("NEEDS_YOU_NOT_FOUND");
+      return { settled: true };
+    }
+    // A notice with nothing left to decide: read, and gone.
+    if (entry.causeKey.startsWith("copied:")) {
+      await settleNeedsYou(ctx, account._id, entry.causeKey);
+      return { settled: true };
+    }
+    if (entry.causeKey.startsWith("held-out:")) {
+      const mountId = ctx.db.normalizeId("bridgeMounts", entry.causeKey.slice("held-out:".length));
+      if (!mountId) throw new Error("NEEDS_YOU_NOT_FOUND");
+      await settleHeldOut(ctx, mountId, choice);
+      await settleNeedsYou(ctx, account._id, entry.causeKey);
+      return { settled: true };
+    }
+    if (!entry.causeKey.startsWith("held:")) throw new Error("NEEDS_YOU_NOT_FOUND");
     const sourceKey = entry.causeKey.slice("held:".length);
     await settleNeedsYou(ctx, account._id, entry.causeKey);
     await ctx.scheduler.runAfter(0, internal.sourceDeletes.settleHeldPage, { sourceKey, choice });
@@ -264,7 +314,12 @@ export const held = query({
     if (!account || !entry || entry.accountId !== account._id || !entry.causeKey.startsWith("held:")) return [];
     const sourceKey = entry.causeKey.slice("held:".length);
     const rows = await ctx.db.query("sourceDeletes").withIndex("by_source_state", (q) => q.eq("sourceKey", sourceKey).eq("state", "held")).take(BATCH_PAGE);
-    return rows.map((row) => ({ _id: row._id, workId: row.workId, title: row.title, canPutBack: Boolean(row.replicaId) }));
+    return rows.map((row) => ({
+      _id: row._id, workId: row.workId, title: row.title,
+      // A broken file is still on the computer; putting Spectra's back over it is the person's call there.
+      canPutBack: Boolean(row.replicaId) && row.reason !== "unreadable",
+      ...(row.reason ? { reason: row.reason } : {}),
+    }));
   },
 });
 

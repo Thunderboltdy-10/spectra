@@ -373,10 +373,16 @@ pub fn scan_selection<P: Platform>(
         let mut size = if is_directory { 0 } else { metadata.len() };
         let mut modified_ns = None;
         let resource_id = if is_directory {
-            format!(
-                "dir_{}",
-                &hex::encode(sha2::Sha256::digest(relative.as_bytes()))[..24]
-            )
+            // The file system's own id, so a folder renamed or moved on disk
+            // is still the same folder in Spectra. A folder that can't be
+            // opened falls back to its path, as before.
+            match crate::platform::open_for_identity(path).and_then(|handle| platform.file_identity(&handle)) {
+                Ok(identity) => format!("dir_{}", &local_resource_id(&identity)[3..]),
+                Err(_) => format!(
+                    "dir_{}",
+                    &hex::encode(sha2::Sha256::digest(relative.as_bytes()))[..24]
+                ),
+            }
         } else {
             let file = match File::open(path) {
                 Ok(file) => file,

@@ -2,6 +2,9 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action } from "./functions";
+import type { ActionCtx } from "./_generated/server";
+import { blobStoreConfig } from "./blobStore";
+import { BLOB_UPLOAD_TTL_MS, blobAddress, readBlobReceipt } from "../shared/blob-signing";
 
 /*
  * The app's signed door into connector state (docs/connectors/README.md). A
@@ -26,6 +29,30 @@ const operation = v.union(
 /** A base is a list of regions; a work past this is too large to sync anyway. */
 const MAX_PAYLOAD_CHARS = 12_000_000;
 const SKEW_MS = 30_000;
+
+/**
+ * Keeps a link's new snapshot: in R2 when the blob Worker is configured, in
+ * Convex storage otherwise (docs/workspace/02-sync.md, "Snapshots"). An R2
+ * snapshot counts only on the Worker's receipt for the exact key asked for.
+ */
+async function keepBase(ctx: ActionCtx, bindingId: Id<"cloudBindings">, base: string) {
+  const config = blobStoreConfig();
+  if (config) {
+    const key = `s/${bindingId}/${crypto.randomUUID()}`;
+    const address = await blobAddress(config.origin, config.secret, "PUT", key, Date.now() + BLOB_UPLOAD_TTL_MS);
+    const response = await fetch(address, { method: "PUT", headers: { "Content-Type": "application/json" }, body: base }).catch(() => null);
+    const sent = response?.ok ? ((await response.json().catch(() => null)) as { receipt?: string } | null) : null;
+    const receipt = sent?.receipt ? await readBlobReceipt(config.secret, sent.receipt) : null;
+    if (receipt?.key === key) return { blobKey: key };
+    // R2 didn't take it: Convex storage keeps it, and the mover takes it across later.
+  }
+  return { storageId: await ctx.storage.store(new Blob([base], { type: "application/json" })) };
+}
+
+async function dropBase(ctx: ActionCtx, kept: { storageId?: Id<"_storage">; blobKey?: string }) {
+  if (kept.storageId) await ctx.storage.delete(kept.storageId);
+  if (kept.blobKey) await ctx.runAction(internal.blobStore.deleteBlob, { key: kept.blobKey, attempt: 0 });
+}
 const encoder = new TextEncoder();
 
 function base64url(bytes: ArrayBuffer) {
@@ -177,24 +204,26 @@ export const exchange = action({
               tags: Array.isArray(changeValue.tags) ? changeValue.tags.map(String).slice(0, 80) : [],
             }
           : undefined;
-    const baseStorageId = base ? await ctx.storage.store(new Blob([base], { type: "application/json" })) : undefined;
+    const kept = base ? await keepBase(ctx, payload.bindingId as Id<"cloudBindings">, base) : undefined;
+    const baseStorageId = kept?.storageId;
+    const baseBlobKey = kept?.blobKey;
     try {
       const result = await ctx.runMutation(internal.cloudSync.commit, {
         bindingId: payload.bindingId as Id<"cloudBindings">,
         generation: Number(payload.generation ?? 0),
         seed: args.operation === "seed",
         ...(change ? { change } : {}),
-        ...(baseStorageId ? { baseStorageId, baseHash: optionalString(payload.baseHash, 120) } : {}),
+        ...(baseStorageId || baseBlobKey ? { baseStorageId, baseBlobKey, baseHash: optionalString(payload.baseHash, 120) } : {}),
         ...(typeof payload.remoteVersion === "string" ? { remoteVersion: payload.remoteVersion } : {}),
         ...(typeof payload.pushedVersion === "string" ? { pushedVersion: payload.pushedVersion } : {}),
         ...(typeof payload.externalTitle === "string" ? { externalTitle: payload.externalTitle } : {}),
         ...(typeof payload.externalUrl === "string" ? { externalUrl: payload.externalUrl } : {}),
         ...(typeof payload.note === "string" ? { note: payload.note } : {}),
       });
-      if (result.status !== "committed" && baseStorageId) await ctx.storage.delete(baseStorageId);
+      if (result.status !== "committed" && kept) await dropBase(ctx, kept);
       return result;
     } catch (error) {
-      if (baseStorageId) await ctx.storage.delete(baseStorageId).catch(() => undefined);
+      if (kept) await dropBase(ctx, kept).catch(() => undefined);
       throw error;
     }
   },

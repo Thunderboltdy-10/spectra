@@ -146,6 +146,7 @@ export const RETENTION = {
   syncConflicts: { class: "truth", by: "cron:sweep-replica-truth", due: "by_state_updated", owner: "replicas.ts", rule: "Sync conflicts waiting for the person." },
   bridgeWriteRequests: { class: "ephemeral", by: "cron:sweep-replica-truth", due: "by_state_updated", owner: "bridgeWriteBase.ts", rule: "Writes waiting for a computer." },
   bridgeWriteBases: { class: "ephemeral", by: "cron:free-finished-bridge-write-bases", due: "by_created", owner: "bridgeWriteBase.ts", rule: "The base of a write, until it lands." },
+  bridgeFolderOps: { class: "ephemeral", by: "sweeper:records", due: "by_state_updated", owner: "bridgeFolders.ts", rule: "Library folder changes waiting for a computer; settled ones go after 30 days, a failed one when the person has seen it there as long." },
   bridgeFsRequests: { class: "ephemeral", by: "cron:sweep-stale-bridge-work", due: "by_state_updated", owner: "bridgeStructure.ts", rule: "Folder changes waiting for a computer." },
   payloadObjects: { class: "cache", by: "cron:sweep-replica-truth", due: "by_state_verified", owner: "bridgeSync.ts", rule: "File contents held for sync." },
   cloudConnections: { class: "truth", by: "with:accounts", owner: "cloudConnections.ts", rule: "A person's cloud connections." },

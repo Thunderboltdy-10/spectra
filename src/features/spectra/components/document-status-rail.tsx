@@ -174,6 +174,7 @@ export function DocumentStatusRail({
   pages,
   words,
   characters,
+  selected = false,
   zoom,
   shownZoom,
   setZoom,
@@ -185,6 +186,8 @@ export function DocumentStatusRail({
   pages: DocumentPageCount | null;
   words: number;
   characters: number;
+  /** The counts are of the selected text, not the whole document. */
+  selected?: boolean;
   /** The zoom chosen here, and the scale the sheet is drawn at once fitted to the desk. */
   zoom: number;
   shownZoom: number;
@@ -193,14 +196,15 @@ export function DocumentStatusRail({
   const minutes = Math.round(words / 200);
   return (
     <footer className="document-rail" aria-label="Document status">
-      <p className="document-rail-counts" aria-live="polite">
-        {pages ? (
+      <p className="document-rail-counts" aria-live="polite" data-selected={selected || undefined}>
+        {pages && !selected ? (
           <span data-page-total={pages.total}>
             {pages.current ? `Page ${pages.current} of ${pages.total}` : `${pages.total} ${pages.total === 1 ? "page" : "pages"}`}
           </span>
         ) : null}
-        <span title={minutes >= 1 ? `About ${minutes} min to read` : undefined}>
+        <span key={selected ? "selected" : "all"} title={!selected && minutes >= 1 ? `About ${minutes} min to read` : undefined}>
           {words.toLocaleString()} {words === 1 ? "word" : "words"}
+          {selected ? " selected" : ""}
         </span>
         <span data-count="characters">
           {characters.toLocaleString()} {characters === 1 ? "character" : "characters"}

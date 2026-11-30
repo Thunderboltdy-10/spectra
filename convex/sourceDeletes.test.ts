@@ -247,3 +247,68 @@ describe("a delete in Drive or Notion", () => {
     expect(await t.run((ctx) => ctx.db.query("sourceDeletes").collect())).toEqual([]);
   });
 });
+
+describe("files that can't be opened any more, and deletes from a while ago", () => {
+  it("keeps Spectra's version of a broken file, and holds many at once with a plain warning", async () => {
+    const t = setupTest();
+    const world = await seed(t, 40);
+    const replicas = await t.run(async (ctx) => {
+      const rows = await ctx.db.query("workReplicas").collect();
+      const local = rows.filter((row) => row.kind === "local");
+      for (const row of local) await ctx.db.patch(row._id, { payloadRef: "kept-copy" });
+      return local;
+    });
+    const broken = (count: number) => Promise.all(replicas.slice(0, count).map((replica) =>
+      t.mutation(api.bridgeSync.noteUnreadable, { credential, replicaId: replica._id, hash: hash(999) })));
+
+    await broken(1);
+    await world.settle();
+    // One broken file: nothing goes to the Trash, nothing to answer.
+    expect(await world.live(replicas[0]!.workId)).toBe(true);
+    expect((await world.rows())[0]).toMatchObject({ state: "kept", reason: "unreadable" });
+    expect(await world.needsYou()).toEqual([]);
+    // Seen again: already counted.
+    await broken(1);
+    expect((await world.rows()).length).toBe(1);
+
+    await broken(MASS_HOLD_OVER + 5);
+    await world.settle();
+    const [entry] = await world.needsYou();
+    expect(entry?.title).toBe(`Ana's laptop changed ${MASS_HOLD_OVER + 4} files in School so they can't be opened`);
+    expect(entry?.actions.map((action) => action.label)).toEqual(["Keep Spectra's versions", "Show me"]);
+    const items = await world.me.query(api.sourceDeletes.held, { needsYouId: entry!._id });
+    expect(items.every((item) => !item.canPutBack)).toBe(true);
+    for (const replica of replicas.slice(0, MASS_HOLD_OVER + 5)) expect(await world.live(replica.workId)).toBe(true);
+  });
+
+  it("holds many deletes from Spectra that waited for a computer that was off, until the person answers", async () => {
+    vi.useFakeTimers();
+    const t = setupTest();
+    const world = await seed(t, 40);
+    const { deviceId } = await t.run(async (ctx) => ctx.db.get(world.mountId).then((mount) => ({ deviceId: mount!.deviceId })));
+    await t.run(async (ctx) => {
+      const local = (await ctx.db.query("workReplicas").collect()).filter((row) => row.kind === "local");
+      for (const replica of local.slice(0, MASS_HOLD_OVER + 3)) {
+        await ctx.db.insert("bridgeFsRequests", {
+          accountId: world.accountId, workId: replica.workId, replicaId: replica._id, deviceId, mountId: world.mountId,
+          localResourceId: replica.localResourceId!, direction: "spectra-to-disk", kind: "delete", sourceRelativePath: replica.relativePath!,
+          idempotencyKey: `delete:${replica._id}`, baseRevision: replica.revision, state: "pending", explanation: "Going to the Recycle Bin.",
+          createdAt: Date.now(), updatedAt: Date.now(),
+        });
+      }
+    });
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+    expect(await t.mutation(api.bridgeStructure.claim, { credential, supportsFencing: true })).toEqual({ request: null });
+    const states = async () => (await t.run((ctx) => ctx.db.query("bridgeFsRequests").collect())).map((row) => row.state);
+    expect(new Set(await states())).toEqual(new Set(["held"]));
+    const [entry] = await world.needsYou();
+    expect(entry?.title).toBe(`${MASS_HOLD_OVER + 3} files deleted in Spectra a while ago are waiting to leave Ana's laptop`);
+
+    await world.me.mutation(api.sourceDeletes.settleHeld, { needsYouId: entry!._id, choice: "trash-held" });
+    expect(new Set(await states())).toEqual(new Set(["pending"]));
+    expect(await world.needsYou()).toEqual([]);
+    // Released now: the next claim sends them on.
+    const next = await t.mutation(api.bridgeStructure.claim, { credential, supportsFencing: true });
+    expect(next.request).toBeTruthy();
+  });
+});

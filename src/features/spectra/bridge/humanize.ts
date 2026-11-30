@@ -260,6 +260,8 @@ export function humanizeUnavailableReason(reason: string | undefined): string {
 
 /** A fault inside Spectra itself: nothing the student did, and nothing lost. */
 const INTERNAL_FAILURE = "Something went wrong in Spectra. Your work here is safe; try again.";
+/** What a production server says when it keeps the reason to itself. */
+const REDACTED = /^(\[[^\]]*\]\s*)*(server error|internal server error)\.?(\s+called by client)?$/i;
 
 /**
  * Turns any thrown value, stored error code, or dock failure string into a
@@ -271,6 +273,8 @@ export function humanizePublicFailure(
 ): string {
   const raw = rawText(error).trim();
   const app = application.trim() || "Office";
+  // A failure the server hid from us has no words worth showing.
+  if (REDACTED.test(raw)) return INTERNAL_FAILURE;
   for (const entry of CODE_MESSAGES) {
     if (entry.test.test(raw)) return entry.message(app);
   }
@@ -305,6 +309,7 @@ export function humanizePublicFailure(
 export function humanizeNativeError(error: unknown, application = "Office"): string {
   const raw = rawText(error);
   if (
+    REDACTED.test(raw.trim()) ||
     /LOCAL_REPLICA|NATIVE_PAYLOAD|PPTX_NOTES_PART|PRESERVATION|preserved part/i.test(
       raw,
     ) ||

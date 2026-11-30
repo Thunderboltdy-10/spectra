@@ -438,6 +438,10 @@ export default defineSchema({
     accountId: v.id("accounts"),
     day: v.string(),
     calls: v.number(),
+    /** Bytes this computer sent up today, against its daily budget (docs/workspace/02-sync.md). */
+    uploadBytes: v.optional(v.number()),
+    /** The person sent the rest today anyway (Sync now). */
+    uploadsLifted: v.optional(v.boolean()),
   })
     .index("by_device_day", ["deviceId", "day"])
     .index("by_day", ["day"])
@@ -3110,7 +3114,7 @@ export default defineSchema({
         label: v.string(),
         to: v.union(v.literal("work"), v.literal("connections"), v.literal("devices"), v.literal("settle"), v.literal("show")),
         /** For `settle`: the choice the button makes in place (a held batch). `show` lists what it holds, in place. */
-        settle: v.optional(v.union(v.literal("trash-held"), v.literal("keep-held"))),
+        settle: v.optional(v.union(v.literal("trash-held"), v.literal("keep-held"), v.literal("retry"))),
       }),
     ),
     createdAt: v.number(),
@@ -3138,6 +3142,8 @@ export default defineSchema({
     title: v.string(),
     replicaId: v.optional(v.id("workReplicas")),
     bindingId: v.optional(v.id("cloudBindings")),
+    /** Not deleted but rewritten into something that can't be opened (as ransomware does): Spectra kept its own version. */
+    reason: v.optional(v.literal("unreadable")),
     state: v.union(v.literal("pending"), v.literal("held"), v.literal("trashed"), v.literal("kept"), v.literal("restored")),
     readAt: v.optional(v.number()),
     createdAt: v.number(),
@@ -3289,6 +3295,8 @@ export default defineSchema({
       v.literal("failed"),
       v.literal("conflicted"),
       v.literal("ignored"),
+      /** Many deletes from a while ago, waiting for the person (the mass-change guard). */
+      v.literal("held"),
     ),
     explanation: v.string(),
     claimedAt: v.optional(v.number()),
@@ -3309,6 +3317,41 @@ export default defineSchema({
     .index("by_device_state_retry", ["deviceId", "state", "retryAt"])
     .index("by_account_key", ["accountId", "idempotencyKey"])
     .index("by_work_created", ["workId", "createdAt"])
+    .index("by_state_updated", ["state", "updatedAt"]),
+
+  /**
+   * A folder change made in the Library (new folder, rename, move, delete,
+   * restore) waiting to be made on the computer that holds the synced folder
+   * (bridgeFolders.ts). Older Bridges never claim these, so they wait.
+   */
+  bridgeFolderOps: defineTable({
+    accountId: v.id("accounts"),
+    deviceId: v.id("bridgeDevices"),
+    mountId: v.id("bridgeMounts"),
+    nodeId: v.id("orgNodes"),
+    kind: v.union(v.literal("create"), v.literal("rename"), v.literal("move"), v.literal("trash")),
+    /** Inside the synced folder, `/`-separated. */
+    path: v.string(),
+    targetPath: v.optional(v.string()),
+    state: v.union(
+      v.literal("approval-required"),
+      v.literal("pending"),
+      v.literal("claimed"),
+      v.literal("done"),
+      v.literal("failed"),
+      v.literal("dropped"),
+    ),
+    attempts: v.number(),
+    retryAt: v.number(),
+    claimToken: v.optional(v.string()),
+    claimedAt: v.optional(v.number()),
+    error: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_device_state_retry", ["deviceId", "state", "retryAt"])
+    .index("by_node_state", ["nodeId", "state"])
+    .index("by_account_state", ["accountId", "state"])
     .index("by_state_updated", ["state", "updatedAt"]),
 
   payloadObjects: defineTable({
@@ -3351,6 +3394,9 @@ export default defineSchema({
     iconUrl: v.optional(v.string()),
     /** Notion's bot for this connection: its own edits come back as webhooks and are dropped. */
     botId: v.optional(v.string()),
+    /** Automatic syncs through this connection in the current day window (docs/workspace/02-sync.md, "Budgets and breakers"). */
+    dayAt: v.optional(v.number()),
+    daySends: v.optional(v.number()),
     token: v.object({
       ciphertext: v.string(),
       nonce: v.string(),
@@ -3443,8 +3489,13 @@ export default defineSchema({
     remoteVersion: v.optional(v.string()),
     /** The remote version Spectra's own last write produced: a ping for it is our echo. */
     pushedVersion: v.optional(v.string()),
-    /** What both sides last agreed on, as regions (file storage, replaced on every sync). */
+    /**
+     * What both sides last agreed on, as regions: the snapshot, replaced on
+     * every sync. In R2 (`baseBlobKey`) when the blob Worker is configured; in
+     * Convex storage before that, until the mover takes it across.
+     */
     baseStorageId: v.optional(v.id("_storage")),
+    baseBlobKey: v.optional(v.string()),
     baseHash: v.optional(v.string()),
     /** The remote changed / Spectra changed. */
     pull: v.boolean(),
@@ -3463,6 +3514,10 @@ export default defineSchema({
     hourSends: v.optional(v.number()),
     dayAt: v.optional(v.number()),
     daySends: v.optional(v.number()),
+    /** The flap breaker: which way the last sync moved content, and how often it turned in this window. */
+    lastSide: v.optional(v.union(v.literal("pull"), v.literal("push"))),
+    flapAt: v.optional(v.number()),
+    flaps: v.optional(v.number()),
     syncedAt: v.optional(v.number()),
     /** What the last sync wants the student to know (a block both sides changed). */
     note: v.optional(v.string()),
@@ -3475,7 +3530,8 @@ export default defineSchema({
     .index("by_connection_external", ["connectionId", "externalId"])
     .index("by_provider_external", ["provider", "externalId"])
     .index("by_state_due", ["state", "dueAt"])
-    .index("by_source_mount", ["sourceMountId"]),
+    .index("by_source_mount", ["sourceMountId"])
+    .index("by_base_blob_storage", ["baseBlobKey", "baseStorageId"]),
 
   // One row per Word, Excel, PowerPoint or OneNote work whose copy on a
   // computer is behind Spectra (or ahead of it). Overwritten, never appended:
@@ -5191,7 +5247,9 @@ export default defineSchema({
     stackId: v.optional(v.string()),
     // The folder on a computer this Library folder stands for. Its files keep
     // coming here wherever it is moved or whatever it is renamed to.
-    bridgeFolder: v.optional(v.object({ mountId: v.id("bridgeMounts"), path: v.string() })),
+    // `fsId` is the file system's own id for it (NTFS file id, inode), so a
+    // folder renamed or moved on the computer stays this folder (bridgeFolders.ts).
+    bridgeFolder: v.optional(v.object({ mountId: v.id("bridgeMounts"), path: v.string(), fsId: v.optional(v.string()) })),
     createdAt: v.number(),
     updatedAt: v.number(),
     // When anything on the row last changed, stamped by a trigger on every
@@ -5202,6 +5260,7 @@ export default defineSchema({
     .index("by_account_indexed", ["accountId", "indexedAt"])
     .index("by_account_stack", ["accountId", "stackId"])
     .index("by_bridge_folder", ["bridgeFolder.mountId", "bridgeFolder.path"])
+    .index("by_bridge_folder_fs", ["bridgeFolder.mountId", "bridgeFolder.fsId"])
     .index("by_account_parent_order", ["accountId", "parentId", "orderKey"])
     .index("by_account_parent_live_order", [
       "accountId",

@@ -148,6 +148,18 @@ describe("individual file mounts", () => {
     expect((await t.run(ctx => ctx.db.get(b)))?.state).toBe("active");
     expect((await t.run(ctx => ctx.db.get(a)))?.state).toBe("detached");
   });
+  it("keeps a folder's Library folder when the computer stops syncing it", async () => {
+    const t = setupTest();
+    await seedBridge(t);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Biology", grantId: "grant_c1", rootKey: "c".repeat(64),
+      scanId: crypto.randomUUID(), fileCount: 0, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    const root = (await t.run((ctx) => ctx.db.get(mountId)))!.rootOrgNodeId!;
+    await t.mutation(api.bridgeSync.detachGrant, { credential, grantId: "grant_c1" });
+    expect((await t.run((ctx) => ctx.db.get(mountId)))?.state).toBe("detached");
+    expect((await t.run((ctx) => ctx.db.get(root)))?.deletedAt).toBeUndefined();
+  });
   it("rejects sibling discovery, invalid basenames and attempts to widen a persisted grant", async () => {
     const t = setupTest();
     await seedBridge(t);
@@ -946,6 +958,27 @@ describe("Bridge write acknowledgement after native observation", () => {
     expect(await f.t.mutation(api.bridgeSync.completeWrite, {
       ...f.firstClaim, outcome: "verified", actualRevision: f.targetHash,
     })).toEqual({ state: "verified" });
+  });
+
+  it("stops a save that keeps failing after three tries, keeps it in Needs you, and tries again from there", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    const f = await seedWrite("upload");
+    let claim = f.firstClaim;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const result = await f.t.mutation(api.bridgeSync.completeWrite, { ...claim, outcome: "waiting", errorCode: "access-denied", errorMessage: "Access is denied" });
+      if (attempt < 3) {
+        expect(result).toMatchObject({ state: "pending" });
+        clock.mockReturnValue(Date.now() + 7 * 60 * 60_000);
+        claim = await f.claim();
+      } else expect(result).toEqual({ state: "failed", errorCode: "writer-stopped" });
+    }
+    const entry = await f.t.run(ctx => ctx.db.query("needsYou").filter(q => q.eq(q.field("causeKey"), `write:${f.replicaId}`)).first());
+    expect(entry).toMatchObject({ kind: "failed_write", detail: expect.stringContaining("Access is denied") });
+    const account = await f.t.run(ctx => ctx.db.get(f.accountId));
+    const asUser = f.t.withIdentity({ subject: account!.clerkId, email: account!.email, emailVerified: true });
+    expect(await asUser.mutation(api.sourceDeletes.settleHeld, { needsYouId: entry!._id, choice: "retry" })).toEqual({ settled: true });
+    expect(await f.t.run(ctx => ctx.db.get(f.requestId))).toMatchObject({ state: "pending", attemptCount: 0 });
+    expect(await f.t.run(ctx => ctx.db.query("needsYou").filter(q => q.eq(q.field("causeKey"), `write:${f.replicaId}`)).first())).toBeNull();
   });
 
   it("redrives a lost native receipt after observation while rejecting the expired claim", async () => {

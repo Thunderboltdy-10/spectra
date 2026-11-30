@@ -48,6 +48,7 @@ import {
 import { hydrateNodes, type OrgNodeView } from "./orgTreeViews";
 import { orgNodeCountByWorkspace } from "./orgNodeAggregates";
 import { enqueueStructureRequest } from "./bridgeStructure";
+import { diskPlaceOf, folderCreated, folderMoved, folderRenamed, folderRestored, folderTrashed } from "./bridgeFolders";
 import { treePagination } from "./orgTreePagination";
 
 /**
@@ -780,6 +781,7 @@ export const createFolder = mutation({
       name: args.name,
       parentId,
     });
+    await folderCreated(ctx, actor.accountId, node);
     return { nodeId: node._id, name: node.name, parentId: node.parentId };
   },
 });
@@ -790,6 +792,7 @@ export const rename = mutation({
     const actor = await requireSpectraActor(ctx);
     const node = await requireOwnNode(ctx, args.nodeId, actor.accountId);
     const renamed = await renameNode(ctx, node, args.name);
+    if (renamed.kind === "folder") await folderRenamed(ctx, actor.accountId, renamed);
     if (renamed.kind === "work" && renamed.sourceId) {
       const replica = (await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", ctx.db.normalizeId("spectraArtifacts", renamed.sourceId!)!).eq("kind", "local")).take(1))[0];
       const target = replica?.relativePath ? mirroredReplicaPath(replica.relativePath, renamed.name) : null;
@@ -872,12 +875,20 @@ export const move = mutation({
           }
         : { parentId: home });
       moved.push(result._id);
+      if (result.kind === "folder") await folderMoved(ctx, actor.accountId, result);
       if (result.kind === "work" && result.sourceId) {
         const workId = ctx.db.normalizeId("spectraArtifacts", result.sourceId);
         const replica = workId ? (await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "local")).take(1))[0] : null;
-        /* A Library move keeps the file in its folder on disk; it only
-           mirrors a name that differs from the file's. */
-        const target = replica?.relativePath ? mirroredReplicaPath(replica.relativePath, result.name) : null;
+        /* Moved into another folder of the same synced folder, the file moves
+           there on disk too. Moved anywhere else, it stays where it is on disk
+           and keeps syncing (the answer to "Move it out?"); only a name that
+           differs from the file's is mirrored. */
+        const into = replica?.mountId && result.parentId ? await diskPlaceOf(ctx, actor.accountId, (await ctx.db.get(result.parentId))!) : null;
+        const fileName = replica?.relativePath ? replica.relativePath.split("/").pop()! : null;
+        const sameFolder = into && replica?.mountId === into.mount._id && fileName;
+        const placed = sameFolder ? (into.path ? `${into.path}/${fileName}` : fileName) : null;
+        const named = placed ? (mirroredReplicaPath(placed, result.name) ?? placed) : replica?.relativePath ? mirroredReplicaPath(replica.relativePath, result.name) : null;
+        const target = named && named !== replica?.relativePath ? named : null;
         if (workId && replica?.relativePath && target)
           await enqueueStructureRequest(ctx, actor.accountId, workId, "move", replica.relativePath, target, result._id);
       }
@@ -930,6 +941,7 @@ export const trash = mutation({
       const sourcePath = replica?.relativePath;
       const trashed = await trashNode(ctx, node);
       if (node.kind === "folder" && trashed.trashed > 0) stoppedGrants.push(...await stopNotebooksRootedAt(ctx, actor.accountId, node._id));
+      if (node.kind === "folder" && trashed.trashed > 0 && !args.leaveFiles) await folderTrashed(ctx, actor.accountId, node);
       /* Only a work that just entered Trash asks for its file: trashing one
          already there (a stale second tab, a retried request) changes
          nothing, so it must not queue another deletion of the file. */
@@ -979,6 +991,9 @@ export const restore = mutation({
       const node = await requireOwnNode(ctx, nodeId, actor.accountId);
       results.push(await restoreTrashedNode(ctx, node));
       await withdrawFileDeletion(ctx, node);
+      // Back on the computer too: the folder made again, its files written back.
+      await folderRestored(ctx, actor.accountId, node);
+      await ctx.scheduler.runAfter(0, internal.bridgeSync.putBackRestored, { nodeId: node._id });
     }
     return { restored: results };
   },

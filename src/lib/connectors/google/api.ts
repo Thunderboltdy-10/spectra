@@ -251,6 +251,8 @@ export function googleClient(connection: GoogleConnection) {
         "GET",
         `${DRIVE}/files?q=${encodeURIComponent(`'${folderId.replace(/'/g, "")}' in parents and trashed = false`)}&fields=${encodeURIComponent(`files(${FILE_FIELDS})`)}&pageSize=${Math.min(limit, 100)}&supportsAllDrives=true&includeItemsFromAllDrives=true`,
       )).files ?? [],
+    untrashFile: (fileId: string) =>
+      request("PATCH", `${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { trashed: false }),
     trashFile: (fileId: string) =>
       request("PATCH", `${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { trashed: true }),
     rename: (fileId: string, name: string) =>
@@ -288,9 +290,9 @@ export function googleRemoteError(error: unknown): never {
   throw error;
 }
 
-/** The file, checked: in the trash counts as gone. */
-export async function liveFile(client: GoogleClient, fileId: string) {
+/** The file, checked: in the trash counts as gone, except for the last read before Spectra lets it rest. */
+export async function liveFile(client: GoogleClient, fileId: string, trashedToo = false) {
   const file = await client.file(fileId).catch(googleRemoteError);
-  if (file.trashed) throw new Error("REMOTE_GONE: The Google file is in the trash.");
+  if (file.trashed && !trashedToo) throw new Error("REMOTE_GONE: The Google file is in the trash.");
   return file;
 }

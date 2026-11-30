@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { X } from "@/components/icons/glyph-icons";
 import { closeNotice, useClosedNotice, type NoticeKeep } from "@/components/ui/closed-notices";
 import { IssueEntry, IssueMark, type IssueTone } from "@/components/ui/issue-mark";
+import { foldUnchanged, wordDiff, type WordDiffSegment } from "../collaboration/word-diff";
 
 /*
  * What an editor has to tell you. A note floats over the work for a moment
@@ -190,29 +191,75 @@ export function StudioNote({
   return slot ? createPortal(note, slot) : note;
 }
 
-/** Both versions of what clashed, whole enough to choose between. */
+export type VersionPart = "spectra" | "word" | "both";
+
+function DiffText({ segments, shown }: { segments: readonly WordDiffSegment[]; shown: "added" | "removed" }) {
+  const parts = segments.filter((segment) => segment.kind === "same" || segment.kind === shown);
+  if (!parts.some((segment) => segment.text.trim())) return <em>Empty</em>;
+  return parts.map((segment, index) => (segment.kind === "same" ? <span key={index}>{segment.text}</span> : <mark key={index}>{segment.text}</mark>));
+}
+
+/**
+ * Both versions of each part that clashed, one above the other, with the
+ * words they don't share tinted. With `onChoose` every part gets its own
+ * choice and a pip in the row at the top; without it the parts are shown and
+ * the whole-document buttons decide.
+ */
 export function VersionPreviews({
   previews,
   application,
+  chosen,
+  onChoose,
 }: {
   previews: ReadonlyArray<{ regionId: string; spectra?: string | null; external?: string | null }>;
   application: string;
+  chosen?: Readonly<Record<string, VersionPart>>;
+  onChoose?: (regionId: string, part: VersionPart) => void;
 }) {
+  const shown = onChoose ? previews : previews.slice(0, 3);
+  const done = previews.filter((preview) => chosen?.[preview.regionId]).length;
   return (
     <div className="version-previews">
-      {previews.slice(0, 3).map((preview) => (
-        <dl key={preview.regionId}>
-          <div>
-            <dt>Spectra</dt>
-            <dd>{preview.spectra || "Empty"}</dd>
-          </div>
-          <div>
-            <dt>{application}</dt>
-            <dd>{preview.external || "Empty"}</dd>
-          </div>
-        </dl>
-      ))}
-      {previews.length > 3 ? <p>And {previews.length - 3} more.</p> : null}
+      {onChoose && previews.length > 1 ? (
+        <ol className="version-pips" aria-label={`${done} of ${previews.length} chosen`}>
+          {previews.map((preview) => (
+            <li key={preview.regionId} data-chosen={chosen?.[preview.regionId]} />
+          ))}
+        </ol>
+      ) : null}
+      {shown.map((preview) => {
+        const segments = foldUnchanged(wordDiff(preview.external ?? "", preview.spectra ?? ""));
+        const choice = chosen?.[preview.regionId];
+        return (
+          <section key={preview.regionId} className="version-pair" data-chosen={choice}>
+            <div className="version-side" data-side="spectra">
+              <span className="version-side-name">Spectra</span>
+              <p><DiffText segments={segments} shown="added" /></p>
+            </div>
+            <div className="version-side" data-side="word">
+              <span className="version-side-name">{application}</span>
+              <p><DiffText segments={segments} shown="removed" /></p>
+            </div>
+            {onChoose ? (
+              <div className="version-pair-choices" role="radiogroup" aria-label="Which to keep">
+                {(["spectra", "word", "both"] as const).map((part) => (
+                  <button
+                    key={part}
+                    type="button"
+                    role="radio"
+                    aria-checked={choice === part}
+                    data-part={part}
+                    onClick={() => onChoose(preview.regionId, part)}
+                  >
+                    {part === "both" ? "Keep both" : part === "spectra" ? "Use Spectra's" : `Use ${application}'s`}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </section>
+        );
+      })}
+      {shown.length < previews.length ? <p>And {previews.length - shown.length} more.</p> : null}
     </div>
   );
 }

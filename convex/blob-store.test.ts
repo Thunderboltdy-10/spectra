@@ -110,6 +110,35 @@ describe("payload bytes in R2", () => {
     expect(await t.action(internal.blobMover.move, {})).toEqual({ moved: 0, bytes: 0 });
   });
 
+  it("moves a cloud link's snapshot to R2, and lets it go with the link", async () => {
+    const { t, accountId, workId } = await fixture();
+    const { bindingId, storageId } = await t.run(async (ctx) => {
+      const now = Date.now();
+      const storageId = await ctx.storage.store(new Blob(['[{"id":"a","text":"Hi"}]'], { type: "application/json" }));
+      const connectionId = await ctx.db.insert("cloudConnections", { accountId, provider: "notion", externalId: "w", label: "Notion",
+        token: { ciphertext: "x", nonce: "x", authTag: "x", keyVersion: 1 }, state: "active", lastUsedAt: now, createdAt: now, updatedAt: now });
+      const bindingId = await ctx.db.insert("cloudBindings", {
+        workId, accountId, connectionId, provider: "notion", kind: "notion_page", externalId: "page", baseStorageId: storageId,
+        pull: false, push: false, state: "settled", generation: 1, changedAt: 0, dueAt: now, attempts: 0, createdAt: now, updatedAt: now,
+      });
+      return { bindingId, storageId };
+    });
+    expect((await t.action(internal.blobMover.move, {})).moved).toBe(1);
+    const row = await t.run((ctx) => ctx.db.get(bindingId));
+    expect(row?.baseStorageId).toBeUndefined();
+    expect(row?.baseBlobKey?.startsWith(`s/${bindingId}/`)).toBe(true);
+    expect(await t.run((ctx) => ctx.db.system.get(storageId))).toBeNull();
+    expect(new TextDecoder().decode(store.kept.get(row!.baseBlobKey!))).toContain("Hi");
+    vi.useFakeTimers();
+    await t.run(async (ctx) => {
+      const { removeBinding } = await import("./cloudSyncShared");
+      await removeBinding(ctx, (await ctx.db.get(bindingId))!);
+    });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    vi.useRealTimers();
+    expect(store.kept.has(row!.baseBlobKey!)).toBe(false);
+  });
+
   it("reads a bounded page of rows to move", async () => {
     const { t, accountId } = await fixture();
     await t.run(async (ctx) => {

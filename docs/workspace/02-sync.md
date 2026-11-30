@@ -332,6 +332,10 @@ sides changed the same part:
 Today's clash note on cloud links (`cloudBindings.note`) is never shown; it becomes this view. Clashes from every
 source are rows of `syncConflicts`, which gains the resolution of each part.
 
+Built (Phase 3): each clashing part shows both versions side by side with the words that differ highlighted in that
+side's colour, and its own three buttons; once chosen, the version that lost steps back. A pip per part fills with the
+colour of what was kept, and the clash closes when the last part is chosen.
+
 ## The mass-change guard
 
 A batch of deletes or moves out from one side, gathered over 2 minutes, is **held** when it has more than 20 items, or
@@ -398,6 +402,12 @@ cost canary (06) is told. The superadmin can change every number for everyone, a
 | Provider spacing | Notion 340 ms between calls (about 3 a second), Google 120 ms, Microsoft 100 ms; every Retry-After is honoured | Calls queue |
 | Retries | 30 s, 2 min, 10 min, 1 h, 6 h | Then Needs you (or No access for lost access) |
 | Flap breaker | A link that changes back and forth more than 10 times in 10 minutes with nobody typing | Paused, with "This kept changing on both sides" and Resume |
+| A failing save to a computer | 3 tries for a reason other than Office holding the file | Stopped, in Needs you with what the computer said, Try again and Open Connections; the edit stays in Spectra |
+
+Built (Phase 3): every row above except Microsoft's spacing, which comes with OneDrive in Phase 4. Cloud links count their own, their connection's and their person's syncs
+(`cloudBindings`, `cloudConnections.daySends`, `connectorDailySends`); Sync now, a restore, a delete's last read and a
+cut's last copy never wait. The computer's bytes are counted in `bridgeDailyCalls.uploadBytes`; past 2 GB new uploads
+wait and the computer card shows "Send the rest today", which is Sync now. Sync now is also Resume for a paused link.
 
 ## Idle content leaves the database
 
@@ -440,6 +450,10 @@ shape, so no page knows which table a folder lives in.
 - A folder rename arrives as "missing" plus "new". Renames and moves are detected by the file system's own id (NTFS
   file id, inode) and applied as renames and moves.
 - Folder changes made in Spectra (new folder, rename, move, delete) never reach the disk. They must.
+  Built (Phase 3): the computer reports its folders with their file system ids (`bridgeFolders`), so a folder renamed
+  or moved on disk stays the same Library folder; Spectra's new folders, renames, moves and deletes go to the disk as
+  folder operations with retries and a Needs you entry when they stop. Names the computer refuses are made safe on
+  disk ("Plans." becomes "Plans") while Spectra keeps its own.
 - Restoring from Spectra's Trash doesn't write the file again. It must: from the Recycle Bin when the file is there,
   otherwise from Spectra's snapshot.
 - The server holds a batch of source deletes (`sourceDeletes`, for computers, Drive and Notion). The Bridge still
@@ -448,6 +462,11 @@ shape, so no page knows which table a folder lives in.
 - Deletes go to the computer's trash (Recycle Bin, Bin), never straight off the disk.
 - The desktop adapter implements `shared/sync-protocol.ts` through the Bridge protocol; older versions that don't know
   the new messages keep today's behaviour.
+- Updates install by themselves (built, Phase 3): a new version downloads in the background and installs quietly once
+  no run, sync or window is open, then restarts into the tray. There is no dialog to answer; Update on the computer's
+  card still installs at once.
+- A file rewritten into something that no longer opens (built): the computer says "can't be opened any more, so
+  Spectra kept the last version that opens", and the readable version stays.
 
 ### In the cloud connectors
 
@@ -465,13 +484,16 @@ shape, so no page knows which table a folder lives in.
 - Pickers take many files and folders at once and keep folder structure.
 - Opening runs the version check instead of a full sync.
 - Writes are conditional on the base version, and the artifact is Synced only on the source's answer.
-- Merge bases move from Convex file storage to R2 snapshots.
+- Merge bases move from Convex file storage to R2 snapshots. Built (Phase 3): new bases go to R2 when it is set up;
+  the blob mover carries existing ones across in its budget, and a base goes with its link.
 - The clash note becomes "Edited in two places".
 - Restoring takes the file out of the source's trash (Drive untrash, OneDrive restore, Notion `in_trash` off). Today
   Restore brings the artifact back in Spectra, and the link wakes when the source restores the file itself.
 - A delete at the source fetches the latest version first when the snapshot is older (it is still readable in the
   source's trash). Today the artifact goes to Spectra's Trash with the last version Spectra pulled.
-- `policyAllowsTrigger` is enforced.
+- `policyAllowsTrigger` is enforced (built).
+- Disconnecting a connection keeps every artifact with the latest from the source and hides the connection at once;
+  reconnecting meanwhile stops the disconnect (built).
 
 ## Testing the protocol
 

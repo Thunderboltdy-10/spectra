@@ -7,22 +7,26 @@ import { WordConflictDecoration, wordConflictKey, type WordConflictChoice } from
 
 describe("a paragraph Word and Spectra both changed, shown where it is", () => {
   let editor: Editor;
-  const choose = { current: vi.fn<(regionId: string, choice: WordConflictChoice) => void>() };
+  // The live handler is set after the editor is made, the way the studio does it.
+  const choose: { current: ((regionId: string, choice: WordConflictChoice) => void) | null } = { current: null };
+  const handler = vi.fn<(regionId: string, choice: WordConflictChoice) => void>();
 
   beforeEach(() => {
     const host = document.createElement("div");
     document.body.append(host);
     editor = new Editor({
       element: host,
-      extensions: [StarterKit, StableBlockId, WordConflictDecoration.configure({ choose })],
+      extensions: [StarterKit, StableBlockId, WordConflictDecoration.configure({ choose: (regionId, choice) => choose.current?.(regionId, choice) })],
       content: '<p data-block-id="p-one">Untouched.</p><p data-block-id="p-two">My version of the claim.</p>',
     });
+    choose.current = handler;
   });
 
   afterEach(() => {
     editor.destroy();
     document.body.innerHTML = "";
-    choose.current.mockReset();
+    handler.mockReset();
+    choose.current = null;
   });
 
   const show = (chosen?: WordConflictChoice) =>
@@ -41,15 +45,18 @@ describe("a paragraph Word and Spectra both changed, shown where it is", () => {
     expect(slip.dataset.regionId).toBe("p-two");
     expect(slip.textContent).toContain("Word's version of the claim.");
     expect(slip.querySelector("span")?.style.fontWeight).toBe("700");
+    // The words the two don't share are tinted on both, and Word's bold survives the tint.
+    expect([...slip.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(["Word's"]);
+    expect([...editor.view.dom.querySelectorAll(".spectra-word-conflict-mine .spectra-word-conflict-changed")].map((mark) => mark.textContent)).toEqual(["My"]);
     expect(slip.nextElementSibling?.classList.contains("spectra-word-conflict-mine")).toBe(true);
     expect(editor.getText()).toBe("Untouched.\n\nMy version of the claim.");
-    expect([...slip.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Keep Word's", "Keep mine", "Keep both"]);
+    expect([...slip.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["Use Word's", "Use Spectra's", "Keep both"]);
   });
 
   it("hands a choice to the studio and then says it is on its way", () => {
     show();
     editor.view.dom.querySelector<HTMLButtonElement>('.spectra-word-conflict button[data-choice="both"]')!.click();
-    expect(choose.current).toHaveBeenCalledWith("p-two", "both");
+    expect(handler).toHaveBeenCalledWith("p-two", "both");
     show("both");
     const slip = editor.view.dom.querySelector(".spectra-word-conflict")!;
     expect(slip.querySelector("button")).toBeNull();

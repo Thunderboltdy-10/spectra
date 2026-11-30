@@ -42,6 +42,7 @@ import type * as blobMover from "../blobMover.js";
 import type * as blobStore from "../blobStore.js";
 import type * as bridge from "../bridge.js";
 import type * as bridgeAuth from "../bridgeAuth.js";
+import type * as bridgeFolders from "../bridgeFolders.js";
 import type * as bridgeGate from "../bridgeGate.js";
 import type * as bridgeIdentity from "../bridgeIdentity.js";
 import type * as bridgePlacement from "../bridgePlacement.js";
@@ -242,6 +243,7 @@ declare const fullApi: ApiFromModules<{
   blobStore: typeof blobStore;
   bridge: typeof bridge;
   bridgeAuth: typeof bridgeAuth;
+  bridgeFolders: typeof bridgeFolders;
   bridgeGate: typeof bridgeGate;
   bridgeIdentity: typeof bridgeIdentity;
   bridgePlacement: typeof bridgePlacement;

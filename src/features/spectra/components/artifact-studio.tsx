@@ -2926,6 +2926,13 @@ function ArtifactStudioEditor({
     nativeConflict?.regionIds.length &&
       nativeConflict.regionIds.every((regionId) => inPlaceConflicts.some((conflict) => conflict.regionId === regionId)),
   );
+  // Outside the page (a part the editor can't place), each clash is still
+  // chosen on its own when the server has both versions of every part.
+  const conflictsByPart = Boolean(
+    nativeWordDocument &&
+      nativeConflict?.regionIds.length &&
+      nativeConflict.regionIds.every((regionId) => nativeConflict.previews?.some((preview) => preview.regionId === regionId)),
+  );
   const conflictFailed = useCallback(
     (error: unknown) => {
       setConflictChoices({ identity: "", regions: {} });
@@ -5719,7 +5726,11 @@ function ArtifactStudioEditor({
   };
   const statusDetails =
     statusCompareOpen && nativeConflict?.previews?.length ? (
-      <VersionPreviews previews={nativeConflict.previews} application={nativeOfficeApplication} />
+      <VersionPreviews
+        previews={nativeConflict.previews}
+        application={nativeOfficeApplication}
+        {...(conflictsByPart && !readOnly ? { chosen: chosenRegions, onChoose: chooseConflict } : {})}
+      />
     ) : null;
   const togglePane = (kind: StudioPaneKind) => setPaneKind((shown) => (shown === kind ? null : kind));
   const paneKinds: StudioPaneKind[] = [
@@ -6209,6 +6220,16 @@ function ArtifactStudioEditor({
           {nativeConflict.regionIds.length === 1
             ? `${nativeOfficeApplication} and Spectra both changed one paragraph.`
             : `${nativeOfficeApplication} and Spectra both changed ${nativeConflict.regionIds.length} paragraphs.`}
+          {inPlaceConflicts.length > 1 ? (
+            <ol
+              className="version-pips"
+              aria-label={`${inPlaceConflicts.filter((conflict) => conflict.chosen).length} of ${inPlaceConflicts.length} chosen`}
+            >
+              {inPlaceConflicts.map((conflict) => (
+                <li key={conflict.regionId} data-chosen={conflict.chosen} />
+              ))}
+            </ol>
+          ) : null}
         </StudioNote>
       ) : nativeConflict ? (
         <StudioNote
@@ -6225,7 +6246,7 @@ function ArtifactStudioEditor({
                   void resolveConflicts("spectra").catch(conflictFailed)
                 }
               >
-                Keep Spectra version
+                {conflictsByPart && nativeConflict.regionIds.length > 1 ? "Use Spectra's for all" : "Keep Spectra's version"}
               </button>
               <button
                 type="button"
@@ -6233,14 +6254,18 @@ function ArtifactStudioEditor({
                   void resolveConflicts("word").catch(conflictFailed)
                 }
               >
-                Keep {nativeOfficeApplication} version
+                {conflictsByPart && nativeConflict.regionIds.length > 1 ? `Use ${nativeOfficeApplication}'s for all` : `Keep ${nativeOfficeApplication}'s version`}
               </button>
             </>
           }
         >
           <p>{nativeConflict.message}</p>
           {nativeConflict.previews?.length ? (
-            <VersionPreviews previews={nativeConflict.previews} application={nativeOfficeApplication} />
+            <VersionPreviews
+              previews={nativeConflict.previews}
+              application={nativeOfficeApplication}
+              {...(conflictsByPart && !readOnly ? { chosen: chosenRegions, onChoose: chooseConflict } : {})}
+            />
           ) : null}
         </StudioNote>
       ) : null}

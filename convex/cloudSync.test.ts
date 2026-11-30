@@ -4,7 +4,7 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { CLOUD_SENDS_PER_HOUR, DAY_MS, OFFLINE_RETRY_MS, PULL_IDLE_MS, PUSH_IDLE_MS, noteCloudChange } from "./cloudSyncShared";
+import { CLOUD_SENDS_PER_HOUR, CONNECTION_SENDS_PER_DAY, DAY_MS, FLAP_LIMIT, PERSON_SENDS_PER_DAY, turned, OFFLINE_RETRY_MS, PULL_IDLE_MS, PUSH_IDLE_MS, noteCloudChange, untrashAtSource } from "./cloudSyncShared";
 
 const modules = import.meta.glob("./**/*.ts");
 const make = () => convexTest(schema, modules);
@@ -33,6 +33,15 @@ async function seed(t: T, options: { kind?: "notion_page" | "google_doc"; botId?
 }
 
 const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+/** The seeded person, signed in, as a member of the work's school. */
+async function member(t: T, workId: Id<"spectraArtifacts">) {
+  await t.run(async (ctx) => {
+    const work = (await ctx.db.get(workId))!;
+    const now = Date.now();
+    await ctx.db.insert("schoolMemberships", { accountId: work.ownerAccountId, schoolId: work.schoolId!, role: "student", status: "active", joinedAt: now, createdAt: now, updatedAt: now });
+  });
+  return t.withIdentity({ subject: "clerk_cloud", email: "cloud@example.test", emailVerified: true });
+}
 const row = (t: T, id: Id<"cloudBindings">) => t.run((ctx) => ctx.db.get(id));
 const edit = (t: T, workId: Id<"spectraArtifacts">) => t.run((ctx) => noteCloudChange(ctx, workId));
 
@@ -140,6 +149,103 @@ describe("cloud links keep a work and its Notion page or Google file together", 
     expect(await row(t, bindingId)).toMatchObject({ state: "waiting", pull: true });
   });
 
+  it("reads a deleted page one last time before it rests, and a restore in Spectra takes it out of the trash", async () => {
+    const t = make();
+    const { workId, bindingId } = await seed(t);
+    await t.run(async (ctx) => ctx.db.patch(bindingId, { baseStorageId: await ctx.storage.store(new Blob(["{}"])) }));
+    const page = { pageId: "abcdef0123456789abcdef0123456789", workspaceId: "workspace-1", authors: [] };
+    await t.mutation(internal.cloudSync.notionEvent, { ...page, type: "page.deleted" });
+    // An edit made just before the delete may not be in yet: one read, nothing written.
+    expect(await row(t, bindingId)).toMatchObject({ state: "waiting", pull: true });
+    later(PULL_IDLE_MS + 1);
+    expect(await t.mutation(internal.cloudSync.claim, { bindingId, manual: true })).toMatchObject({ state: "sending" });
+    expect(await t.query(internal.cloudSync.context, { bindingId })).toMatchObject({ binding: { final: true } });
+    // Deleted again while reading: nothing new happens.
+    await t.mutation(internal.cloudSync.notionEvent, { ...page, type: "page.deleted" });
+    const reading = await row(t, bindingId);
+    expect(reading).toMatchObject({ state: "sending" });
+    // Whatever the read found (or a failed read), the link then rests.
+    expect(await t.mutation(internal.cloudSync.finish, { bindingId, generation: reading!.generation, ok: false, error: "REMOTE_GONE: x" }))
+      .toMatchObject({ state: "parked" });
+    expect(await row(t, bindingId)).toMatchObject({ state: "parked", lastError: "REMOTE_TRASHED", pull: false });
+
+    // Restored from Spectra's Trash: out of Notion's trash first, kept through a failed try.
+    expect(await t.run((ctx) => untrashAtSource(ctx, workId))).toBe(1);
+    later(PULL_IDLE_MS + 1);
+    await t.mutation(internal.cloudSync.claim, { bindingId, manual: true });
+    expect(await t.query(internal.cloudSync.context, { bindingId })).toMatchObject({ binding: { untrash: true } });
+    let current = await row(t, bindingId);
+    await t.mutation(internal.cloudSync.finish, { bindingId, generation: current!.generation, ok: false, error: "fetch failed" });
+    expect(await row(t, bindingId)).toMatchObject({ state: "waiting", lastError: "REMOTE_TRASHED_RESTORING" });
+    later(30_001);
+    await t.mutation(internal.cloudSync.claim, { bindingId, manual: true });
+    current = await row(t, bindingId);
+    expect(await t.mutation(internal.cloudSync.finish, { bindingId, generation: current!.generation, ok: true })).toMatchObject({ state: "done" });
+    const settled = await row(t, bindingId);
+    expect(settled).toMatchObject({ state: "settled" });
+    expect(settled!.lastError).toBeUndefined();
+  });
+
+  it("reads a link once more when the person disconnects, then leaves the artifact as a copy", async () => {
+    const t = make();
+    const { workId, bindingId, connectionId } = await seed(t);
+    await t.run(async (ctx) => ctx.db.patch(bindingId, { baseStorageId: await ctx.storage.store(new Blob(["{}"])) }));
+    const owner = await member(t, workId);
+    expect(await owner.mutation(api.cloudConnections.disconnect, { connectionId })).toEqual({ removed: 1 });
+    expect(await row(t, bindingId)).toMatchObject({ state: "waiting", lastError: "REMOTE_LAST_COPY", pull: true, push: false });
+    // The connection waits for its last read, which writes nothing.
+    expect(await t.mutation(internal.cloudSync.finishDisconnect, { connectionId })).toEqual({ done: false });
+    expect(await t.mutation(internal.cloudSync.claim, { bindingId, manual: true })).toMatchObject({ state: "sending" });
+    expect(await t.query(internal.cloudSync.context, { bindingId })).toMatchObject({ binding: { final: true } });
+    // An edit in Spectra meanwhile doesn't turn the read into a write.
+    await edit(t, workId);
+    const reading = await row(t, bindingId);
+    expect(await t.mutation(internal.cloudSync.finish, { bindingId, generation: reading!.sentGeneration!, ok: true })).toMatchObject({ state: "given-up" });
+    expect(await row(t, bindingId)).toBeNull();
+    expect(await t.mutation(internal.cloudSync.finishDisconnect, { connectionId })).toEqual({ done: true });
+    const left = await t.run(async (ctx) => ({ work: await ctx.db.get(workId), connection: await ctx.db.get(connectionId) }));
+    expect(left.connection).toBeNull();
+    expect(left.work).toMatchObject({ status: "active", title: "Notes" });
+    expect(left.work!.cloudBound).toBeUndefined();
+  });
+
+  it("lets a stuck last read go after the wait, and turns links with no access for 30 days into copies", async () => {
+    const t = make();
+    const first = await seed(t);
+    await t.run(async (ctx) => ctx.db.patch(first.bindingId, { baseStorageId: await ctx.storage.store(new Blob(["{}"])) }));
+    const owner = await member(t, first.workId);
+    await owner.mutation(api.cloudConnections.disconnect, { connectionId: first.connectionId });
+    expect(await t.mutation(internal.cloudSync.finishDisconnect, { connectionId: first.connectionId, force: true })).toEqual({ done: true });
+    expect(await row(t, first.bindingId)).toBeNull();
+
+    // A second Notion account that lost access: its link rests, then becomes a copy.
+    const { workId, bindingId, connectionId } = await t.run(async (ctx) => {
+      const now = Date.now();
+      const work = (await ctx.db.get(first.workId))!;
+      const { _id: _work, _creationTime: _workTime, ...workFields } = work;
+      const workId = await ctx.db.insert("spectraArtifacts", { ...workFields, title: "Essay", cloudBound: true });
+      const connectionId = await ctx.db.insert("cloudConnections", { accountId: first.accountId, provider: "notion",
+        externalId: "workspace-2", label: "School Notion", botId: "bot-2", token: TOKEN, state: "revoked", errorCode: "invalid_grant",
+        lastUsedAt: now, createdAt: now, updatedAt: now });
+      const bindingId = await ctx.db.insert("cloudBindings", { workId, accountId: first.accountId, connectionId, provider: "notion",
+        kind: "notion_page", externalId: "fedcba9876543210fedcba9876543210", pull: false, push: false, lastError: "CONNECTION_REVOKED",
+        state: "parked", generation: 1, changedAt: now, dueAt: now, attempts: 0, createdAt: now, updatedAt: now });
+      return { workId, bindingId, connectionId };
+    });
+    later(29 * DAY_MS);
+    await t.mutation(internal.cloudSync.daily, {});
+    expect(await row(t, bindingId)).not.toBeNull();
+    later(2 * DAY_MS);
+    expect(await t.mutation(internal.cloudSync.daily, {})).toMatchObject({ removed: 1 });
+    expect(await row(t, bindingId)).toBeNull();
+    expect(await t.run((ctx) => ctx.db.get(workId))).toMatchObject({ status: "active" });
+    const notices = await t.run((ctx) => ctx.db.query("needsYou").collect());
+    expect(notices).toEqual([expect.objectContaining({ causeKey: `copied:${connectionId}`, title: "1 synced file from Notion became a copy" })]);
+    // Read: it goes.
+    expect(await owner.mutation(api.sourceDeletes.settleHeld, { needsYouId: notices[0]!._id, choice: "keep-held" })).toEqual({ settled: true });
+    expect(await t.run((ctx) => ctx.db.query("needsYou").collect())).toEqual([]);
+  });
+
   it("keeps to its hourly budget", async () => {
     const t = make();
     const { workId, bindingId } = await seed(t);
@@ -153,6 +259,52 @@ describe("cloud links keep a work and its Notion page or Google file together", 
     await edit(t, workId);
     const waiting = await row(t, bindingId);
     expect(waiting!.dueAt).toBeGreaterThan(Date.now() + 10 * 60_000);
+  });
+
+  it("holds automatic syncs past a connection's or a person's day, never Sync now", async () => {
+    const t = make();
+    const { workId, bindingId, connectionId, accountId } = await seed(t);
+    await t.run((ctx) => ctx.db.patch(connectionId, { dayAt: Date.now(), daySends: CONNECTION_SENDS_PER_DAY }));
+    await edit(t, workId);
+    later(PUSH_IDLE_MS + 1);
+    expect(await t.mutation(internal.cloudSync.claim, { bindingId })).toMatchObject({ state: "limited" });
+    expect(await row(t, bindingId)).toMatchObject({ state: "waiting", lastError: "SYNC_BUDGET" });
+    const user = await member(t, workId);
+    const [place] = (await user.query(api.cloudConnections.overview, {})).connections;
+    expect(place.waitingUntil).toBeGreaterThan(Date.now());
+    // The person's own Sync now goes straight through, and isn't counted against the day.
+    await t.run((ctx) => ctx.db.patch(bindingId, { dueAt: Date.now() }));
+    expect(await t.mutation(internal.cloudSync.claim, { bindingId, manual: true })).toMatchObject({ state: "sending" });
+    expect((await row(t, bindingId))!.lastError).toBeUndefined();
+    expect((await t.run((ctx) => ctx.db.get(connectionId)))!.daySends).toBe(CONNECTION_SENDS_PER_DAY);
+    await t.mutation(internal.cloudSync.finish, { bindingId, generation: (await row(t, bindingId))!.generation, ok: true });
+
+    // A new day for the connection, but the person is past theirs.
+    later(DAY_MS);
+    await t.run(async (ctx) => {
+      const day = new Date(Date.now()).toISOString().slice(0, 10);
+      await ctx.db.insert("connectorDailySends", { accountId, day, sends: PERSON_SENDS_PER_DAY });
+    });
+    await edit(t, workId);
+    later(PUSH_IDLE_MS + 1);
+    expect(await t.mutation(internal.cloudSync.claim, { bindingId })).toMatchObject({ state: "limited" });
+  });
+
+  it("pauses a link that keeps turning between the two sides, until Sync now", async () => {
+    let flaps: ReturnType<typeof turned> = turned({}, "pull", Date.now());
+    for (let turn = 0; turn <= FLAP_LIMIT; turn += 1) flaps = turned({ ...flaps }, turn % 2 ? "pull" : "push", Date.now());
+    expect(flaps.flaps).toBe(FLAP_LIMIT + 1);
+    const t = make();
+    const { workId, bindingId } = await seed(t);
+    await edit(t, workId);
+    later(PUSH_IDLE_MS + 1);
+    await t.mutation(internal.cloudSync.claim, { bindingId });
+    await t.run((ctx) => ctx.db.patch(bindingId, { ...flaps }));
+    expect(await t.mutation(internal.cloudSync.finish, { bindingId, generation: 2, ok: true })).toMatchObject({ state: "parked" });
+    expect(await row(t, bindingId)).toMatchObject({ state: "parked", lastError: "FLAPPING", note: expect.stringContaining("kept changing") });
+    const user = await member(t, workId);
+    await user.mutation(api.cloudConnections.syncNow, { workId });
+    expect(await row(t, bindingId)).toMatchObject({ state: "waiting", flaps: 0 });
   });
 
   it("backs off on failures, waits out a provider's rate limit, and parks on a revoked connection", async () => {

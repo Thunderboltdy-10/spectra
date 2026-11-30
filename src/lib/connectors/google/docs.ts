@@ -111,7 +111,9 @@ export async function syncGoogleDoc(
 ): Promise<Outcome> {
   const fileId = context.binding.externalId;
   const mediaUrl = googleMediaUrl(context.connection._id, fileId, "doc");
-  const file = await liveFile(client, fileId);
+  // The last read before a delete at the source: what Drive holds comes in, nothing goes out.
+  const final = context.binding.final === true;
+  const file = await liveFile(client, fileId, final);
   // The write's indexes and revision must come from the same read as the merge.
   const fresh = await readDocRegions(client, fileId, mediaUrl, base.regions);
   const remote = fresh.regions;
@@ -124,13 +126,13 @@ export async function syncGoogleDoc(
 
   const remoteTitle = file.name;
   const localTitle = head.value.title.trim();
-  const titleToGoogle = !!localTitle && localTitle !== base.title && remoteTitle === base.title && localTitle !== remoteTitle;
+  const titleToGoogle = !final && !!localTitle && localTitle !== base.title && remoteTitle === base.title && localTitle !== remoteTitle;
   const title = remoteTitle !== base.title && remoteTitle ? remoteTitle : localTitle;
 
   let calls = 0;
   let after: Region[] = merged.regions;
   let nextRegions = remote;
-  if (merged.localChanged) {
+  if (merged.localChanged && !final) {
     const target = providerRegions(merged.regions);
     const written = await writeDoc(client, fileId, mediaUrl, fresh, target);
     if (written) {

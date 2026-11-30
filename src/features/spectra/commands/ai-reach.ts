@@ -1137,6 +1137,7 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "bridge:resumePairing": "Bridge device protocol.",
   "bridge:reportHealth": "Bridge device protocol.",
   "bridge:registerMount": "Bridge device protocol.",
+  "bridgeFolders:*": "Bridge device protocol.",
   "bridgeStructure:*": "Bridge device protocol.",
   "bridgeSync:*": "Bridge device protocol.",
   "calendar:ensureLegacyMigration": "One-time data migration.",

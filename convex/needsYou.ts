@@ -50,6 +50,9 @@ export async function settleNeedsYou(ctx: Writer, accountId: Id<"accounts">, cau
 
 const NO_ACCESS_ERRORS = ["CONNECTION_REVOKED", "REMOTE_GONE", "REMOTE_FORBIDDEN"];
 
+/** A write to a computer that failed three times for a reason other than Office holding the file (02, "Budgets and breakers"). */
+export const WRITER_STOPPED = "writer-stopped";
+
 async function workTitle(ctx: Writer, workId: Id<"spectraArtifacts">) {
   const work = await ctx.db.get(workId);
   return work?.title?.trim() || "Untitled";
@@ -98,7 +101,15 @@ export async function needsYouForCloudBinding(
     ctx,
     doc.accountId,
     causeKey,
-    lostAccess
+    doc.lastError === "FLAPPING"
+      ? {
+          kind: "failed_write",
+          title: `"${title}" kept changing in Spectra and ${provider}`,
+          detail: "Syncing paused so nothing gets lost. Open it, check it reads right, then Sync now.",
+          workId: doc.workId,
+          actions: [{ label: "Open", to: "work" }],
+        }
+      : lostAccess
       ? {
           kind: "reconnect",
           title: `Spectra can't reach "${title}" in ${provider}`,
@@ -135,6 +146,58 @@ export async function needsYouForNativeOutbox(
     detail: "Your edit is kept in Spectra. Check the computer in Connections.",
     workId: doc.workId,
     actions: [{ label: "Open Connections", to: "devices" }],
+  });
+}
+
+/**
+ * A save to a computer that stopped after its tries. One entry per file on
+ * that computer; any later save of it that lands clears it.
+ */
+export async function needsYouForBridgeWrite(
+  ctx: Writer,
+  _id: Id<"bridgeWriteRequests">,
+  oldDoc: Doc<"bridgeWriteRequests"> | null,
+  newDoc: Doc<"bridgeWriteRequests"> | null,
+) {
+  const stopped = (doc: Doc<"bridgeWriteRequests"> | null) => doc?.state === "failed" && doc.errorCode === WRITER_STOPPED;
+  const landed = newDoc?.state === "verified" && oldDoc?.state !== "verified";
+  if (stopped(oldDoc) === stopped(newDoc) && !landed) return;
+  const doc = (newDoc ?? oldDoc)!;
+  const causeKey = `write:${doc.replicaId}`;
+  if (!stopped(newDoc)) return settleNeedsYou(ctx, doc.accountId, causeKey);
+  const device = await ctx.db.get(doc.deviceId);
+  const where = device?.name ?? "your computer";
+  await raiseNeedsYou(ctx, doc.accountId, causeKey, {
+    kind: "failed_write",
+    title: `Couldn't save "${await workTitle(ctx, doc.workId)}" on ${where}`,
+    detail: `${doc.errorMessage ? `${where} said: ${doc.errorMessage}. ` : ""}Your edit is kept in Spectra.`,
+    workId: doc.workId,
+    actions: [{ label: "Try again", to: "settle", settle: "retry" }, { label: "Open Connections", to: "devices" }],
+  });
+}
+
+/** A folder change the computer couldn't make after its tries waits in Needs you. */
+export async function needsYouForFolderOp(
+  ctx: Writer,
+  id: Id<"bridgeFolderOps">,
+  oldDoc: Doc<"bridgeFolderOps"> | null,
+  newDoc: Doc<"bridgeFolderOps"> | null,
+) {
+  const wasFailed = oldDoc?.state === "failed";
+  const isFailed = newDoc?.state === "failed";
+  if (wasFailed === isFailed) return;
+  const doc = (newDoc ?? oldDoc)!;
+  const causeKey = `folder:${id}`;
+  if (!isFailed) return settleNeedsYou(ctx, doc.accountId, causeKey);
+  const device = await ctx.db.get(doc.deviceId);
+  const where = device?.name ?? "your computer";
+  const name = (doc.targetPath ?? doc.path).split("/").pop() ?? doc.path;
+  const verb = doc.kind === "create" ? "make" : doc.kind === "trash" ? "delete" : doc.kind === "rename" ? "rename" : "move";
+  await raiseNeedsYou(ctx, doc.accountId, causeKey, {
+    kind: "failed_write",
+    title: `Couldn't ${verb} the folder "${name}" on ${where}`,
+    detail: doc.error ? `${where} said: ${doc.error}` : "Spectra tried five times. Check the computer, then try again.",
+    actions: [{ label: "Try again", to: "settle", settle: "retry" }, { label: "Open Connections", to: "devices" }],
   });
 }
 

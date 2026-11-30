@@ -208,25 +208,57 @@
 
 .version-previews {
   display: grid;
-  gap: 8px;
-  margin-top: 8px;
+  gap: 10px;
+  margin-top: 10px;
 }
-.version-previews dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-  gap: 8px;
-}
-.version-previews dl > div {
-  min-width: 0;
-  padding: 8px 10px;
-  border-radius: 9px;
-  background: var(--bg-secondary);
-}
-.version-previews dt {
+.version-previews > p {
   color: var(--text-tertiary);
   font-size: 12px;
 }
-.version-previews dd {
+/* One pip per part: hollow while open, filled with the colour of what was kept. */
+.version-pips {
+  display: flex;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.version-pips li {
+  width: 18px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-default);
+  transition: background var(--motion-base) var(--ease-standard), transform var(--motion-spring) var(--ease-spring);
+}
+.version-pips li[data-chosen] {
+  transform: scaleY(1.5);
+}
+.version-pips li[data-chosen="spectra"] { background: var(--brand-primary); }
+.version-pips li[data-chosen="word"] { background: var(--warning); }
+.version-pips li[data-chosen="both"] { background: linear-gradient(90deg, var(--brand-primary) 50%, var(--warning) 50%); }
+.version-pair {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 11px;
+  animation: version-pair-in var(--motion-base) var(--ease-standard) both;
+}
+.version-pair:nth-of-type(2) { animation-delay: 40ms; }
+.version-pair:nth-of-type(3) { animation-delay: 80ms; }
+.version-side {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 11px;
+  background: var(--bg-secondary);
+  transition: opacity var(--motion-base) var(--ease-standard);
+}
+.version-side-name {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.version-side p {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -234,6 +266,70 @@
   color: var(--text-primary);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+.version-side em {
+  color: var(--text-tertiary);
+}
+.version-side mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  color: inherit;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.version-side[data-side="spectra"] mark { background: color-mix(in oklab, var(--brand-primary) 18%, transparent); }
+.version-side[data-side="word"] mark { background: color-mix(in oklab, var(--warning) 26%, transparent); }
+/* Once a part is chosen the version that lost steps back, so the result reads at a glance. */
+.version-pair[data-chosen="spectra"] [data-side="word"],
+.version-pair[data-chosen="word"] [data-side="spectra"] {
+  opacity: 0.45;
+}
+.version-pair[data-chosen="spectra"] [data-side="word"] p,
+.version-pair[data-chosen="word"] [data-side="spectra"] p {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklab, var(--text-tertiary) 70%, transparent);
+}
+/* Resting on a choice previews it before it is made. */
+.version-pair:has([data-part="spectra"]:hover) [data-side="word"],
+.version-pair:has([data-part="word"]:hover) [data-side="spectra"] {
+  opacity: 0.55;
+}
+.version-pair-choices {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--bg-secondary);
+}
+.version-pair-choices button {
+  flex: 1;
+  min-height: 28px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
+}
+.version-pair-choices button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.version-pair-choices button:active {
+  transform: scale(0.97);
+}
+.version-pair-choices button[aria-checked="true"] {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--border-default);
+}
+.version-pair-choices button:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+}
+@keyframes version-pair-in {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .version-pair { animation: none; }
+  .version-pips li, .version-side, .version-pair-choices button { transition: none; }
 }
 .version-choice-all {
   display: flex;
@@ -470,4 +566,8 @@
   .studio-note-tray {
     animation: none;
   }
+}
+
+.studio-note-words > .version-pips {
+  margin-top: 7px;
 }

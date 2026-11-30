@@ -2,7 +2,9 @@
 
 import { useClosedNotice } from "@/components/ui/closed-notices";
 import Link from "next/link";
+import { useMutation } from "convex/react";
 import { useRef, useState, type CSSProperties } from "react";
+import { api } from "../../../../convex/_generated/api";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -119,6 +121,7 @@ export function DeviceCard({
             <SyncStateMark cue={cueFromDeviceWord(device.label, device.problem ?? device.detail)} className="mr-1 align-[-2px]" />
             <span className="font-medium text-[var(--text-primary)]">{SYNC_STATES[cueFromDeviceWord(device.label).state].word}.</span> {device.problem ?? device.detail}
           </p>
+          {device.uploadsHeld ? <SendRestToday /> : null}
         </div>
         {device.isThisComputer ? <span className="device-card-here">This computer</span> : null}
       </header>
@@ -316,5 +319,27 @@ function FolderTile({
       )}
       <FolderMenu folder={folder} place={place} act={local && folder.actionable} busy={busy} onAction={onAction} />
     </li>
+  );
+}
+
+/** Past the day's 2 GB: the person can send the rest today anyway (bridge.syncNow lifts it). */
+function SendRestToday() {
+  const syncNow = useMutation(api.bridge.syncNow);
+  const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="device-card-lift"
+      data-state={state}
+      disabled={state !== "idle"}
+      onClick={() => {
+        setState("sending");
+        void syncNow({}).then(() => setState("sent"), () => setState("idle"));
+      }}
+    >
+      <Icon name={state === "sent" ? "check" : "arrowUp"} className="h-3.5 w-3.5" />
+      {state === "sent" ? "Sending the rest" : "Send the rest today"}
+    </Button>
   );
 }

@@ -13,12 +13,15 @@ import { buildArtifactTextIndex } from "./spectraShared";
 import { syncSourceNodes } from "./orgTreeShared";
 import { platformStopped } from "./platformControls";
 import { noteSourceDelete, sourceDeleteUndone } from "./sourceDeletes";
-import { noteNewAtSource } from "./sourceMountsShared";
-import { addConnectorSend } from "./costCanary";
+import { noteNewAtSource, removeMountsForConnection } from "./sourceMountsShared";
+import { raiseNeedsYou } from "./needsYou";
+import { blobStoreConfig } from "./blobStore";
+import { blobAddress, blobReadExpiry } from "../shared/blob-signing";
+import { addConnectorSend, connectorSendsToday } from "./costCanary";
 import {
-  BINDINGS_PER_WORK, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
+  BINDINGS_PER_WORK, DAY_MS, PERSON_SENDS_PER_DAY, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
   REMOTE_GONE_KEEP_MS, RETRY_DELAYS_MS, SCAN_DELAY_MS, SEND_STALE_MS, budgetOpensAt, flagBinding, idleFor,
-  providerLabel, removeBinding, spend, type SyncCtx,
+  LAST_COPY, LOST_ACCESS_ERRORS, UNTRASH, providerLabel, FLAPPING, SYNC_BUDGET, connectionOpensAt, flapping, forgetBase, hasBase, removeBinding, spendConnection, turned, spend, type SyncCtx,
 } from "./cloudSyncShared";
 
 /*
@@ -42,6 +45,8 @@ import {
 
 /** How long a link held by the platform's background stop waits before it looks again. */
 const STOPPED_RETRY_MS = 15 * 60_000;
+/** A link deleted at the source, being read one last time before it rests. */
+const FINAL_PULL = "REMOTE_TRASHED_READING";
 /** A Drive scan reads this many rounds of pages before it rests until the next ping. */
 const SCAN_ROUNDS = 25;
 /** A token refresh in flight; past this, another sync may take over. */
@@ -65,17 +70,25 @@ export const workDeleted = internalMutation({
 });
 
 /** The rest of a large disconnect, a page at a time, then the token is revoked. */
+/** How long a disconnect waits for its last reads before it lets the rest go as they are. */
+export const LAST_COPY_WAIT_MS = 10 * 60_000;
+
 export const finishDisconnect = internalMutation({
-  args: { connectionId: v.id("cloudConnections") },
-  handler: async (ctx, { connectionId }) => {
+  args: { connectionId: v.id("cloudConnections"), force: v.optional(v.boolean()) },
+  handler: async (ctx, { connectionId, force }) => {
     const connection = await ctx.db.get(connectionId);
-    if (!connection) return { done: true };
+    // Gone already, or connected again while its last reads ran: nothing to finish.
+    if (!connection || (connection.state === "active" && connection.errorCode !== "DISCONNECTING")) return { done: true };
     const bindings = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).take(200);
-    for (const binding of bindings) await removeBinding(ctx, binding);
+    // Last reads still on their way finish first; the forced pass lets them go as they are.
+    const reading = bindings.filter((binding) => binding.lastError === LAST_COPY && !force);
+    for (const binding of bindings) if (!reading.includes(binding)) await removeBinding(ctx, binding);
+    if (reading.length) return { done: false };
     if (bindings.length === 200) {
-      await ctx.scheduler.runAfter(0, internal.cloudSync.finishDisconnect, { connectionId });
+      await ctx.scheduler.runAfter(0, internal.cloudSync.finishDisconnect, { connectionId, force });
       return { done: false };
     }
+    await removeMountsForConnection(ctx, connectionId);
     await ctx.db.delete(connectionId);
     await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: {
       kind: "revoke", provider: connection.provider, accountId: connection.accountId, token: connection.token,
@@ -96,12 +109,25 @@ async function park(ctx: Pick<MutationCtx, "db">, row: Doc<"cloudBindings">, err
 }
 
 /**
- * Deleted in Drive or Notion: the link rests (there is nothing to write to)
- * and the artifact goes to Spectra's Trash with its content, through the guard.
+ * Deleted in Drive or Notion: Spectra reads it one last time (an edit made
+ * just before the delete may not have come in yet), writing nothing, then the
+ * link rests and the artifact goes to Spectra's Trash with the newest content,
+ * through the guard. A link that was never seeded has nothing to read against.
  */
 async function trashedAtSource(ctx: SyncCtx, connection: Doc<"cloudConnections">, binding: Doc<"cloudBindings">) {
   if (binding.lastError?.startsWith("REMOTE_TRASHED")) return;
+  if (!hasBase(binding) || connection.state !== "active") return restAfterTrash(ctx, connection, binding);
+  const at = Date.now();
+  await ctx.db.patch(binding._id, {
+    state: "waiting", lastError: FINAL_PULL, pull: true, check: undefined, attempts: 0,
+    generation: binding.generation + 1, dueAt: at, updatedAt: at,
+  });
+  await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
+}
+
+async function restAfterTrash(ctx: SyncCtx, connection: Doc<"cloudConnections">, binding: Doc<"cloudBindings">) {
   await park(ctx, binding, "REMOTE_TRASHED");
+  if (binding.pull) await ctx.db.patch(binding._id, { pull: false });
   await noteSourceDelete(ctx, { kind: "connection", connection }, { workId: binding.workId, bindingId: binding._id });
 }
 
@@ -111,6 +137,28 @@ async function untrashedAtSource(ctx: SyncCtx & Pick<MutationCtx, "db">, binding
   await ctx.db.patch(binding._id, { state: "settled", lastError: undefined, updatedAt: Date.now() });
   const fresh = await ctx.db.get(binding._id);
   if (fresh) await flagBinding(ctx, fresh, "pull", { trigger: "watch", unstick: true });
+}
+
+/** The last read is done: the link goes, and a disconnect waiting on it carries on. */
+async function cutAfterLastCopy(ctx: SyncCtx & Pick<MutationCtx, "storage">, row: Doc<"cloudBindings">) {
+  await removeBinding(ctx, row);
+  const connection = await ctx.db.get(row.connectionId);
+  if (connection?.errorCode !== "DISCONNECTING") return;
+  const left = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", row.connectionId)).first();
+  if (!left) await ctx.scheduler.runAfter(0, internal.cloudSync.finishDisconnect, { connectionId: row.connectionId });
+}
+
+function nextUtcDay(at: number) {
+  return (Math.floor(at / DAY_MS) + 1) * DAY_MS;
+}
+
+/** A short-lived address the app reads the snapshot from. */
+async function baseReadUrl(ctx: QueryCtx, binding: Doc<"cloudBindings">) {
+  if (binding.baseBlobKey) {
+    const config = blobStoreConfig();
+    return config ? blobAddress(config.origin, config.secret, "GET", binding.baseBlobKey, blobReadExpiry(Date.now())) : null;
+  }
+  return binding.baseStorageId ? ctx.storage.getUrl(binding.baseStorageId) : null;
 }
 
 async function wait(ctx: SyncCtx, row: Doc<"cloudBindings">, dueAt: number, patch: Partial<Doc<"cloudBindings">> = {}) {
@@ -141,6 +189,14 @@ export const claim = internalMutation({
       await removeBinding(ctx, row);
       return { state: "dropped" as const };
     }
+    if (row.lastError === FINAL_PULL && connection.state !== "active") {
+      await restAfterTrash(ctx, connection, row);
+      return { state: "parked" as const };
+    }
+    if (row.lastError === LAST_COPY && connection.state !== "active") {
+      await cutAfterLastCopy(ctx, row);
+      return { state: "dropped" as const };
+    }
     if (connection.state !== "active") {
       await park(ctx, row, "CONNECTION_REVOKED");
       return { state: "parked" as const };
@@ -149,18 +205,29 @@ export const claim = internalMutation({
       await wait(ctx, row, at + STOPPED_RETRY_MS);
       return { state: "stopped" as const };
     }
-    const opensAt = budgetOpensAt(row, at);
-    if (opensAt > at) {
-      await wait(ctx, row, opensAt);
-      return { state: "limited" as const };
+    // Budgets only slow automatic work: Sync now, a restore, a delete's or a cut's last read never wait.
+    const automatic = !manual && row.lastError !== FINAL_PULL && row.lastError !== UNTRASH && row.lastError !== LAST_COPY;
+    if (automatic) {
+      const sentToday = await connectorSendsToday(ctx, row.accountId, at);
+      const opensAt = Math.max(
+        budgetOpensAt(row, at),
+        connectionOpensAt(connection, at),
+        sentToday >= PERSON_SENDS_PER_DAY ? nextUtcDay(at) : at,
+      );
+      if (opensAt > at) {
+        await wait(ctx, row, opensAt, { lastError: SYNC_BUDGET });
+        return { state: "limited" as const };
+      }
     }
-    await ctx.db.patch(row._id, { ...spend(row, at), state: "sending", sentGeneration: row.generation, sentAt: at, updatedAt: at });
+    await ctx.db.patch(row._id, {
+      ...(automatic ? spend(row, at) : {}), state: "sending", sentGeneration: row.generation, sentAt: at, updatedAt: at,
+      ...(row.lastError === SYNC_BUDGET ? { lastError: undefined } : {}),
+    });
     await addConnectorSend(ctx, row.accountId, at);
-    if (at - connection.lastUsedAt > HOUR_MS) {
-      await ctx.db.patch(connection._id, { lastUsedAt: at });
-      // Used again after a quiet spell: a Google channel that lapsed meanwhile comes back.
-      await ensureChannel(ctx, connection);
-    }
+    const quiet = at - connection.lastUsedAt > HOUR_MS;
+    if (automatic || quiet) await ctx.db.patch(connection._id, { ...(automatic ? spendConnection(connection, at) : {}), ...(quiet ? { lastUsedAt: at } : {}) });
+    // Used again after a quiet spell: a Google channel that lapsed meanwhile comes back.
+    if (quiet) await ensureChannel(ctx, connection);
     await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "binding", bindingId: row._id, generation: row.generation, provider: row.provider } });
     return { state: "sending" as const };
   },
@@ -229,8 +296,23 @@ export const finish = internalMutation({
     const row = await ctx.db.get(args.bindingId);
     if (!row || row.state !== "sending" || row.sentGeneration !== args.generation) return { state: "stale" as const };
     const at = Date.now();
+    if (row.lastError === LAST_COPY) {
+      // The last read before the person cut the link: the copy is as new as it gets.
+      await cutAfterLastCopy(ctx, row);
+      return { state: "given-up" as const };
+    }
+    if (row.lastError === FINAL_PULL) {
+      // The last read before a delete at the source: whatever it found is in
+      // Spectra now (or the copy from before stands), and the link rests.
+      const connection = await ctx.db.get(row.connectionId);
+      if (connection) await restAfterTrash(ctx, connection, row);
+      else await park(ctx, row, "REMOTE_TRASHED");
+      return { state: "parked" as const };
+    }
     if (!args.ok) {
       const error = args.error ?? "CONNECTOR_SEND_FAILED";
+      // A retry of a restore still takes the file out of the source's trash first.
+      const note = row.lastError === UNTRASH && !PARKED_ERRORS.some((code) => error.includes(code)) ? UNTRASH : error;
       if (DROPPED_ERRORS.some((code) => error.includes(code))) {
         await removeBinding(ctx, row);
         return { state: "given-up" as const };
@@ -240,13 +322,13 @@ export const finish = internalMutation({
           await park(ctx, row, error);
           return { state: "parked" as const };
         }
-        await wait(ctx, row, at + OFFLINE_RETRY_MS, { lastError: error });
+        await wait(ctx, row, at + OFFLINE_RETRY_MS, { lastError: note });
         return { state: "retrying" as const };
       }
       // The provider asked us to wait: its own window, not a try used up.
       const limited = /RATE_LIMITED(?::(\d+))?/.exec(error);
       if (limited) {
-        await wait(ctx, row, at + Math.max(30_000, Number(limited[1] ?? 0) * 1_000), { lastError: error });
+        await wait(ctx, row, at + Math.max(30_000, Number(limited[1] ?? 0) * 1_000), { lastError: note });
         return { state: "retrying" as const };
       }
       const delay = RETRY_DELAYS_MS[row.attempts];
@@ -254,8 +336,14 @@ export const finish = internalMutation({
         await park(ctx, row, error);
         return { state: "parked" as const };
       }
-      await wait(ctx, row, at + delay, { attempts: row.attempts + 1, lastError: error });
+      await wait(ctx, row, at + delay, { attempts: row.attempts + 1, lastError: note });
       return { state: "retrying" as const };
+    }
+    if (flapping(row, at)) {
+      // Content kept turning between the two sides with no end: stop until the person looks.
+      await park(ctx, row, FLAPPING);
+      await ctx.db.patch(row._id, { flaps: 0, flapAt: undefined, note: "This kept changing on both sides. Sync now to carry on." });
+      return { state: "parked" as const };
     }
     if (row.generation === args.generation) {
       await settle(ctx, row);
@@ -292,7 +380,12 @@ export const context = internalQuery({
         pushedVersion: binding.pushedVersion, baseHash: binding.baseHash, pull: binding.pull, push: binding.push,
         check: binding.check === true && !binding.push,
         generation: binding.generation, sentGeneration: binding.sentGeneration, accountId: binding.accountId,
-        baseUrl: binding.baseStorageId ? await ctx.storage.getUrl(binding.baseStorageId) : null,
+        baseUrl: await baseReadUrl(ctx, binding),
+        // Deleted at the source: read it one last time, write nothing.
+        // Being cut (Stop syncing, Disconnect): the same last read, then the link goes.
+        ...(binding.lastError === FINAL_PULL || binding.lastError === LAST_COPY ? { final: true } : {}),
+        // Restored in Spectra: take it out of the source's trash before syncing.
+        ...(binding.lastError === UNTRASH ? { untrash: true } : {}),
       },
       connection: {
         _id: connection._id, provider: connection.provider, externalId: connection.externalId, botId: connection.botId,
@@ -374,6 +467,7 @@ export const commit = internalMutation({
     generation: v.number(),
     change: v.optional(change),
     baseStorageId: v.optional(v.id("_storage")),
+    baseBlobKey: v.optional(v.string()),
     baseHash: v.optional(v.string()),
     remoteVersion: v.optional(v.string()),
     pushedVersion: v.optional(v.string()),
@@ -385,7 +479,7 @@ export const commit = internalMutation({
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.bindingId);
     // A seed sets the first base of a link just made; a sync must hold the claim.
-    const allowed = row && (args.seed ? !row.baseStorageId : row.state === "sending" && row.sentGeneration === args.generation);
+    const allowed = row && (args.seed ? !hasBase(row) : row.state === "sending" && row.sentGeneration === args.generation);
     if (!row || !allowed) return { status: "stale" as const };
     const artifact = await withLiveVector(ctx, await ctx.db.get(row.workId));
     if (!artifact || artifact.ownerAccountId !== row.accountId || (artifact.status !== "active" && artifact.status !== "draft"))
@@ -465,18 +559,22 @@ export const commit = internalMutation({
       });
       await syncSourceNodes(ctx, "work", artifact._id, title, { edited: true });
     }
-    if (args.baseStorageId && row.baseStorageId && row.baseStorageId !== args.baseStorageId)
-      await ctx.storage.delete(row.baseStorageId).catch(() => undefined);
+    const newBase = args.baseBlobKey ? { baseBlobKey: args.baseBlobKey, baseStorageId: undefined }
+      : args.baseStorageId ? { baseStorageId: args.baseStorageId, baseBlobKey: undefined } : null;
+    // The new snapshot replaces the old one, wherever that was kept.
+    if (newBase && (row.baseStorageId !== args.baseStorageId || row.baseBlobKey !== args.baseBlobKey)) await forgetBase(ctx, row);
     const at = Date.now();
     await ctx.db.patch(row._id, {
       // The work's trigger flagged this link for the change that came from it: that is its own echo.
       generation: row.generation, push: row.push, changedAt: row.changedAt,
-      ...(args.baseStorageId ? { baseStorageId: args.baseStorageId, baseHash: args.baseHash } : {}),
+      ...(newBase ? { ...newBase, baseHash: args.baseHash } : {}),
       ...(args.remoteVersion !== undefined ? { remoteVersion: args.remoteVersion } : {}),
       ...(args.pushedVersion !== undefined ? { pushedVersion: args.pushedVersion } : {}),
       ...(args.externalTitle !== undefined ? { externalTitle: args.externalTitle.slice(0, 300) } : {}),
       ...(args.externalUrl !== undefined ? { externalUrl: args.externalUrl } : {}),
       note: args.note?.slice(0, 500),
+      // Which way content moved, for the flap breaker.
+      ...(args.change ? turned(row, "pull", at) : args.pushedVersion !== undefined ? turned(row, "push", at) : {}),
       syncedAt: at,
       updatedAt: at,
     });
@@ -721,13 +819,29 @@ export const daily = internalMutation({
     if (cursor) return { renewed, removed: 0 };
     const parked = await ctx.db.query("cloudBindings")
       .withIndex("by_state_due", (q) => q.eq("state", "parked").lt("dueAt", at - REMOTE_GONE_KEEP_MS))
-      .take(100);
+      .take(200);
     let removed = 0;
+    const copied = new Map<Id<"cloudConnections">, { accountId: Id<"accounts">; provider: Doc<"cloudBindings">["provider"]; count: number }>();
     for (const row of parked) {
       // Gone for good, or in the source's trash longer than Spectra's Trash keeps the artifact.
-      if (!row.lastError?.includes("REMOTE_GONE") && !row.lastError?.startsWith("REMOTE_TRASHED")) continue;
+      const gone = row.lastError?.includes("REMOTE_GONE") || row.lastError?.startsWith("REMOTE_TRASHED");
+      // No access for 30 days: the artifact stays as a copy of what Spectra last had.
+      const noAccess = LOST_ACCESS_ERRORS.some((code) => row.lastError?.startsWith(code));
+      if (!gone && !noAccess) continue;
       await removeBinding(ctx, row);
       removed += 1;
+      if (!noAccess) continue;
+      const seen = copied.get(row.connectionId) ?? { accountId: row.accountId, provider: row.provider, count: 0 };
+      copied.set(row.connectionId, { ...seen, count: seen.count + 1 });
+    }
+    for (const [connectionId, { accountId, provider, count }] of copied) {
+      const place = provider === "notion" ? "Notion" : "Google";
+      await raiseNeedsYou(ctx, accountId, `copied:${connectionId}`, {
+        kind: "reconnect",
+        title: count === 1 ? `1 synced file from ${place} became a copy` : `${count} synced files from ${place} became copies`,
+        detail: `Spectra couldn't reach ${place} for 30 days, so they stopped syncing. Everything is still in Spectra.`,
+        actions: [{ label: "Got it", to: "settle", settle: "keep-held" }, { label: "Reconnect", to: "connections" }],
+      });
     }
     return { renewed, removed };
   },

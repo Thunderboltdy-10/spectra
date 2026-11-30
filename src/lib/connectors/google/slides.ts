@@ -77,7 +77,9 @@ export async function syncGoogleSlides(
 ): Promise<Outcome> {
   const fileId = context.binding.externalId;
   const connectionId = context.connection._id;
-  const file = await liveFile(client, fileId);
+  // The last read before a delete at the source: what Drive holds comes in, nothing goes out.
+  const final = context.binding.final === true;
+  const file = await liveFile(client, fileId, final);
   const fresh = await getPresentation(client, fileId, connectionId);
   const remote = fresh.slides;
   const local = slidesFromSpectra(head.value.content, base);
@@ -85,14 +87,14 @@ export async function syncGoogleSlides(
 
   const remoteTitle = file.name;
   const localTitle = head.value.title.trim();
-  const titleToGoogle = !!localTitle && localTitle !== base.title && remoteTitle === base.title && localTitle !== remoteTitle;
+  const titleToGoogle = !final && !!localTitle && localTitle !== base.title && remoteTitle === base.title && localTitle !== remoteTitle;
   const title = remoteTitle !== base.title && remoteTitle ? remoteTitle : localTitle;
 
   let calls = 0;
   let after = merged.slides;
   let nextRead = fresh;
   let content = head.value.content;
-  if (merged.localChanged) {
+  if (merged.localChanged && !final) {
     const { slides: target, ids } = prepareTarget(merged.slides, fresh);
     const written = await writeSlides(client, fileId, connectionId, fresh, target);
     content = remapSpectraIds(content, ids);

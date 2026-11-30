@@ -248,12 +248,22 @@ export const questions = query({
     const waiting = await ctx.db.query("bridgeFsRequests")
       .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "approval-required"))
       .take(SETTINGS_READ.waiting);
+    // Folders deleted or moved in the Library wait the same way (bridgeFolders.ts).
+    const folderOps = await ctx.db.query("bridgeFolderOps")
+      .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "approval-required"))
+      .take(SETTINGS_READ.waiting);
     const since = Date.now() - QUESTION_FRESH_MS;
     const groups = new Map<string, Question>();
     const mounts = new Map<string, { label: string; where: string; nodeId: string | null } | null>();
-    for (const request of waiting) {
-      if (request.direction !== "spectra-to-disk" || request.createdAt < since || !request.mountId) continue;
-      const operation = request.kind === "delete" ? "delete" : "move";
+    const asked = [
+      ...waiting.filter((request) => request.direction === "spectra-to-disk").map((request) => ({
+        mountId: request.mountId, createdAt: request.createdAt, sourceRelativePath: request.sourceRelativePath, operation: request.kind === "delete" ? "delete" as const : "move" as const,
+      })),
+      ...folderOps.map((op) => ({ mountId: op.mountId, createdAt: op.createdAt, sourceRelativePath: op.path, operation: op.kind === "trash" ? "delete" as const : "move" as const })),
+    ];
+    for (const request of asked) {
+      if (request.createdAt < since || !request.mountId) continue;
+      const operation = request.operation;
       const mountKey = String(request.mountId);
       if (!mounts.has(mountKey)) {
         const mount = await ctx.db.get(request.mountId);
@@ -311,6 +321,14 @@ export const answerQuestion = mutation({
           : propagate ? "Moving on the computer too, as you chose for this folder." : "Moved in Spectra only. It stays synced.",
         updatedAt: now,
       });
+      settled += 1;
+    }
+    const folderOps = await ctx.db.query("bridgeFolderOps")
+      .withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "approval-required"))
+      .take(SETTINGS_READ.waiting);
+    for (const op of folderOps) {
+      if (op.mountId !== mount._id || (op.kind === "trash") !== (question.operation === "delete")) continue;
+      await ctx.db.patch(op._id, { state: propagate ? "pending" : "dropped", retryAt: now, updatedAt: now });
       settled += 1;
     }
     return { settled };

@@ -2,14 +2,16 @@ import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { changedRanges, wordDiff } from "../collaboration/word-diff";
 
 /*
  * A paragraph Word and Spectra both changed, shown where it is.
  *
  * Word's version is drawn as a slip above the paragraph, and Spectra's version
- * (the paragraph itself, still editable) is marked as yours. Three choices sit
- * on the slip: keep Word's, keep mine, keep both. The rest of the document is
- * not blocked. The document is never changed here; a choice is handed to the
+ * (the paragraph itself, still editable) is marked as Spectra's. The words the
+ * two don't share are tinted on both, so the difference reads at a glance.
+ * Three choices sit on the slip: use Word's, use Spectra's, keep both. The
+ * rest of the document is not blocked. The document is never changed here; a choice is handed to the
  * studio, which resolves it on the server once every clash has one.
  */
 
@@ -30,10 +32,10 @@ export type WordConflictState = {
 
 export const wordConflictKey = new PluginKey<{ state: WordConflictState; set: DecorationSet }>("spectraWordConflict");
 
-const CHOICE_LABEL: Record<WordConflictChoice, string> = {
-  word: "Keeping Word's version",
-  spectra: "Keeping your version",
-  both: "Keeping both",
+const CHOICE_LABEL: Record<WordConflictChoice, (application: string) => string> = {
+  word: (application) => `Using ${application}'s version`,
+  spectra: () => "Using Spectra's version",
+  both: () => "Keeping both",
 };
 
 function findBlock(doc: ProseMirrorNode, blockId: string) {
@@ -76,7 +78,66 @@ function runElement(run: Record<string, unknown>): Node {
   return span;
 }
 
-function slip(conflict: InPlaceConflict, application: string, choose: ChooseRef) {
+/** Text with the words the other version lacks tinted. */
+function diffElements(text: string, spans: ReadonlyArray<{ start: number; end: number }>): Node[] {
+  const nodes: Node[] = [];
+  let at = 0;
+  for (const span of spans) {
+    if (span.start > at) nodes.push(document.createTextNode(text.slice(at, span.start)));
+    const mark = document.createElement("mark");
+    mark.className = "spectra-word-conflict-changed";
+    mark.textContent = text.slice(span.start, span.end);
+    nodes.push(mark);
+    at = span.end;
+  }
+  if (at < text.length) nodes.push(document.createTextNode(text.slice(at)));
+  return nodes;
+}
+
+/** The other app's runs with their formatting, and the differing words tinted inside them. */
+function markedRuns(runs: ReadonlyArray<Record<string, unknown>>, spans: ReadonlyArray<{ start: number; end: number }>): Node[] {
+  let at = 0;
+  return runs.map((run) => {
+    const element = runElement(run);
+    const text = run.kind === "equation" || run.kind === "image" || (run.kind === "revision" && run.revisionKind === "del")
+      ? ""
+      : typeof run.text === "string" ? run.text : "";
+    if (!text) return element;
+    const local = spans
+      .filter((span) => span.end > at && span.start < at + text.length)
+      .map((span) => ({ start: Math.max(span.start, at) - at, end: Math.min(span.end, at + text.length) - at }));
+    at += text.length;
+    if (!local.length) return element;
+    const parts = diffElements(text, local);
+    if (element instanceof Text) {
+      const plain = document.createDocumentFragment();
+      plain.append(...parts);
+      return plain;
+    }
+    (element as HTMLElement).replaceChildren(...parts);
+    return element;
+  });
+}
+
+/** Where each character of a block's text sits in the document. */
+function textPosition(block: { node: ProseMirrorNode; pos: number }, offset: number) {
+  let seen = 0;
+  let found: number | null = null;
+  block.node.descendants((child, childPos) => {
+    if (found !== null) return false;
+    if (!child.isText) return true;
+    const length = child.text?.length ?? 0;
+    if (offset <= seen + length) {
+      found = block.pos + 1 + childPos + (offset - seen);
+      return false;
+    }
+    seen += length;
+    return false;
+  });
+  return found;
+}
+
+function slip(conflict: InPlaceConflict, application: string, choose: ChooseRef, theirsSpans: ReadonlyArray<{ start: number; end: number }> | null) {
   return () => {
     const root = document.createElement("div");
     root.className = "spectra-word-conflict";
@@ -92,7 +153,12 @@ function slip(conflict: InPlaceConflict, application: string, choose: ChooseRef)
 
     const body = document.createElement("p");
     body.className = "spectra-word-conflict-text";
-    if (conflict.external.runs?.length) body.append(...conflict.external.runs.map(runElement));
+    // Word's runs keep their formatting; the words Spectra's version lacks are tinted inside them.
+    const runs = conflict.external.runs ?? [];
+    const runsText = runs.map((run) => (run.kind === "text" || run.kind === undefined) && typeof run.text === "string" ? run.text : "").join("");
+    if (theirsSpans?.length && runs.length && runsText === conflict.external.text) body.append(...markedRuns(runs, theirsSpans));
+    else if (theirsSpans?.length && conflict.external.text) body.append(...diffElements(conflict.external.text, theirsSpans));
+    else if (runs.length) body.append(...runs.map(runElement));
     else body.textContent = conflict.external.text || "Empty paragraph";
     root.append(body);
 
@@ -102,12 +168,12 @@ function slip(conflict: InPlaceConflict, application: string, choose: ChooseRef)
       const status = document.createElement("span");
       status.className = "spectra-word-conflict-status";
       status.setAttribute("role", "status");
-      status.textContent = `${CHOICE_LABEL[conflict.chosen]}…`;
+      status.textContent = `${CHOICE_LABEL[conflict.chosen](application)}…`;
       actions.append(status);
     } else {
       const buttons: Array<[WordConflictChoice, string]> = [
-        ["word", `Keep ${application}'s`],
-        ["spectra", "Keep mine"],
+        ["word", `Use ${application}'s`],
+        ["spectra", "Use Spectra's"],
         ["both", "Keep both"],
       ];
       for (const [choice, text] of buttons) {
@@ -120,7 +186,7 @@ function slip(conflict: InPlaceConflict, application: string, choose: ChooseRef)
         button.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
-          choose.current?.(conflict.regionId, choice);
+          choose(conflict.regionId, choice);
         });
         actions.append(button);
       }
@@ -130,16 +196,26 @@ function slip(conflict: InPlaceConflict, application: string, choose: ChooseRef)
   };
 }
 
-type ChooseRef = { current: ((regionId: string, choice: WordConflictChoice) => void) | null };
+// A function, not a ref object: Tiptap deep-copies plain objects in configure(),
+// so a ref handed in would be a copy that never sees the live handler.
+type ChooseRef = (regionId: string, choice: WordConflictChoice) => void;
 
 function decorationsFor(doc: ProseMirrorNode, state: WordConflictState, choose: ChooseRef) {
   const decorations: Decoration[] = [];
   for (const conflict of state.conflicts) {
     const block = findBlock(doc, conflict.regionId);
     if (!block) continue;
-    const key = `spectra-word-conflict:${conflict.regionId}:${conflict.chosen ?? "open"}:${conflict.external.text.length}`;
+    const key = `spectra-word-conflict:${conflict.regionId}:${conflict.chosen ?? "open"}:${conflict.external.text.length}:${block.node.textContent.length}`;
+    const diff = conflict.chosen ? null : changedRanges(wordDiff(conflict.external.text, block.node.textContent));
+    if (diff) {
+      for (const span of diff.after) {
+        const from = textPosition(block, span.start);
+        const to = textPosition(block, span.end);
+        if (from !== null && to !== null && to > from) decorations.push(Decoration.inline(from, to, { class: "spectra-word-conflict-changed" }));
+      }
+    }
     decorations.push(
-      Decoration.widget(block.pos, slip(conflict, state.application, choose), {
+      Decoration.widget(block.pos, slip(conflict, state.application, choose, diff?.before ?? null), {
         side: -1,
         key,
         ignoreSelection: true,
@@ -147,7 +223,7 @@ function decorationsFor(doc: ProseMirrorNode, state: WordConflictState, choose: 
       }),
       Decoration.node(block.pos, block.pos + block.node.nodeSize, {
         class: "spectra-word-conflict-mine",
-        "data-conflict-label": "Your version",
+        "data-conflict-label": "Spectra's version",
       }),
     );
   }
@@ -160,7 +236,7 @@ export const WordConflictDecoration = Extension.create<{ choose: ChooseRef }>({
   name: "spectraWordConflict",
 
   addOptions() {
-    return { choose: { current: null } };
+    return { choose: () => undefined };
   },
 
   addProseMirrorPlugins() {

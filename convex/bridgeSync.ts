@@ -5,7 +5,7 @@ import { query } from "./functions";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
 import { getActorForAccountId, getAuthenticatedActor } from "./identityShared";
 import { activeDevice, digest, requireDevice } from "./bridgeAuth";
 import { moveSignal } from "./deviceMovesShared";
@@ -39,8 +39,10 @@ import {
   localMaterializationTarget,
 } from "../shared/replica-truth";
 import { syncRetryAt } from "../shared/sync-retry-policy";
-import { lockedRetryAt } from "../shared/sync-protocol";
+import { lockedRetryAt, writerStops } from "../shared/sync-protocol";
+import { WRITER_STOPPED } from "./needsYou";
 import { noteSourceDelete, sourceDeleteUndone } from "./sourceDeletes";
+import { untrashAtSource } from "./cloudSyncShared";
 import {
   retireSupersededExternalOperations,
   verifyReconciledExternalOperations,
@@ -50,6 +52,7 @@ import { validateNativeSaveReceipt, type NativeSaveReceipt } from "../shared/nat
 import { storageHasOtherBinding } from "./durableStorageBindings";
 import { payloadReadUrl, storedPayloadFacts } from "./blobStore";
 import { assertSchoolStorageCeiling, recordMeterEvent } from "./metering";
+import { addUploadBytes, uploadsHeld } from "./costCanary";
 import { normalizeSha256 } from "../shared/intake-integrity";
 import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
 import { platformStopped } from "./platformControls";
@@ -121,7 +124,7 @@ export const workSignal = query({
     // Held: nothing wakes it. A Bridge that knows `hold` stops sending too and
     // keeps its changes; an older one finds nothing to claim.
     if (hold) return { busy: false, write: null, fs: null, transition: null, export: null, retryAt: null, move: null, awaiting: null, hold };
-    const [write, dueWrite, fs, transition, exportRequest, works] = await Promise.all([
+    const [write, dueWrite, fs, transition, exportRequest, works, folderOp] = await Promise.all([
       // The newest, so one more save behind a file Office holds still wakes it.
       ctx.db.query("bridgeWriteRequests").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "pending")).order("desc").first(),
       ctx.db.query("bridgeWriteRequests").withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
@@ -129,16 +132,22 @@ export const workSignal = query({
       ctx.db.query("storageStrategyTransitions").withIndex("by_account_state", (q) => q.eq("accountId", device.accountId).eq("state", "pending")).first(),
       ctx.db.query("workReplicas").withIndex("by_device_export", (q) => q.eq("deviceId", device._id).gt("exportRequestedAt", 0)).first(),
       moveSignal(ctx, device.accountId),
+      // Folder changes from the Library (bridgeFolders.ts), the next one due first.
+      ctx.db.query("bridgeFolderOps").withIndex("by_device_state_retry", (q) => q.eq("deviceId", device._id).eq("state", "pending")).first(),
     ]);
+    const retryAt = [dueWrite?.retryAt, folderOp && folderOp.retryAt > Date.now() ? folderOp.retryAt : undefined]
+      .filter((at): at is number => typeof at === "number")
+      .sort((a, b) => a - b)[0];
     return {
-      busy: Boolean(write || fs || exportRequest),
+      busy: Boolean(write || fs || exportRequest || folderOp),
       write: write?._id ?? null,
-      fs: fs?._id ?? null,
+      // A folder change wakes it the way a file's does; older Bridges find nothing to claim.
+      fs: fs?._id ?? folderOp?._id ?? null,
       transition: transition?._id ?? null,
       // Older Bridges read only the fields above; this one is OneNote's.
       export: exportRequest?._id ?? null,
       // When the first waiting save may be tried again, so it is tried then.
-      retryAt: dueWrite?.retryAt ?? null,
+      retryAt: retryAt ?? null,
       // Works to take in or send up: works the Bridge moves with no page open.
       ...works,
       hold: null,
@@ -199,17 +208,6 @@ async function requireArtifactModify(
   workId: Id<"spectraArtifacts">,
 ) {
   if (!(await hasArtifactModify(ctx, actor, workId))) throw new Error("WORK_NOT_FOUND");
-}
-
-/**
- * The Library folder for a newly added Bridge folder. The same folder on this
- * computer, brought in before by a Bridge since reinstalled, keeps its Library
- * folder; a new one goes into the class it is named for, or the top level.
- */
-/** Another live folder keeps this Library folder too (the same OneDrive folder on another computer). */
-async function rootSharedWithOtherMount(ctx: QueryCtx | MutationCtx, mount: Doc<"bridgeMounts">) {
-  if (!mount.rootOrgNodeId) return false;
-  return (await twinMounts(ctx, mount.accountId, mount)).some((twin) => twin.rootOrgNodeId === mount.rootOrgNodeId);
 }
 
 /**
@@ -828,7 +826,8 @@ async function queueRestoreToDisk(
     }
 }
 
-const MISSING_REASONS = new Set(["missing-on-disk", "missing-awaiting-decision", "deleted-at-source"]);
+// "deleted-by-policy": Spectra sent it to the Recycle Bin itself, when it was deleted in the Library.
+const MISSING_REASONS = new Set(["missing-on-disk", "missing-awaiting-decision", "deleted-at-source", "deleted-by-policy"]);
 
 /** Restored from the bell: the file is written back where it was on the computer. */
 export const putBackDeleted = internalMutation({
@@ -840,6 +839,69 @@ export const putBackDeleted = internalMutation({
       .withIndex("by_work_kind", (q) => q.eq("workId", replica.workId).eq("kind", "cloud"))
       .unique();
     return { putBack: await queueRestoreToDisk(ctx, { accountId: replica.accountId }, replica, cloud) };
+  },
+});
+
+/** Works looked at per restore; a restored folder bigger than this puts the rest back from each file's own "Put it back". */
+const RESTORE_PUT_BACK_CAP = 500;
+
+/**
+ * Something came back from Spectra's Trash: each work in it whose file left
+ * the computer (sent to the Recycle Bin from Spectra, or deleted there) is
+ * written back from Spectra's copy, the newest bytes Spectra has.
+ */
+export const putBackRestored = internalMutation({
+  args: { nodeId: v.id("orgNodes") },
+  handler: async (ctx, { nodeId }) => {
+    const root = await ctx.db.get(nodeId);
+    if (!root || root.deletedAt !== undefined) return { putBack: 0 };
+    const works: Doc<"orgNodes">[] = [];
+    const folders: Id<"orgNodes">[] = [];
+    if (root.kind === "work") works.push(root);
+    else folders.push(root._id);
+    while (folders.length && works.length < RESTORE_PUT_BACK_CAP) {
+      const parentId = folders.shift()!;
+      const children = await ctx.db.query("orgNodes")
+        .withIndex("by_account_parent_live_order", (q) => q.eq("accountId", root.accountId).eq("parentId", parentId).eq("deletedAt", undefined))
+        .take(RESTORE_PUT_BACK_CAP);
+      for (const child of children) {
+        if (child.kind === "work") works.push(child);
+        else if (child.kind === "folder") folders.push(child._id);
+      }
+    }
+    let putBack = 0;
+    for (const node of works.slice(0, RESTORE_PUT_BACK_CAP)) {
+      const workId = node.sourceId ? ctx.db.normalizeId("spectraArtifacts", node.sourceId) : null;
+      if (!workId) continue;
+      await untrashAtSource(ctx, workId);
+      const replicas = await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "local")).take(5);
+      const missing = replicas.filter((replica) => replica.accountId === root.accountId && replica.state === "unavailable" && MISSING_REASONS.has(replica.unavailableReason ?? ""));
+      if (!missing.length) continue;
+      const cloud = await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "cloud")).unique();
+      for (const replica of missing) if (await queueRestoreToDisk(ctx, { accountId: root.accountId }, replica, cloud)) putBack += 1;
+    }
+    return { putBack };
+  },
+});
+
+/**
+ * A synced file was rewritten into something that can't be opened (an Office
+ * file that is no longer a zip, as ransomware leaves them). The Bridge didn't
+ * send it, so Spectra keeps the version that opens; the change still counts
+ * for the mass-change guard, so many at once are held and said.
+ */
+export const noteUnreadable = mutation({
+  args: { credential: v.string(), replicaId: v.id("workReplicas"), hash: v.string() },
+  handler: async (ctx, args) => {
+    const { device } = await requireDevice(ctx, args.credential);
+    const replica = await ctx.db.get(args.replicaId);
+    if (!replica || replica.accountId !== device.accountId || replica.deviceId !== device._id) throw new Error("REPLICA_NOT_OWNED_BY_DEVICE");
+    // Never synced in a form that opens: there is nothing of Spectra's to keep.
+    if (!replica.payloadRef || !replica.mountId) return { kept: false };
+    const mount = await ctx.db.get(replica.mountId);
+    if (!mount) return { kept: false };
+    await noteSourceDelete(ctx, { kind: "mount", mount }, { workId: replica.workId, replicaId: replica._id, reason: "unreadable" });
+    return { kept: true };
   },
 });
 
@@ -1744,6 +1806,11 @@ export const beginPayloadUpload = mutation({
     }
     // Bytes from a computer count toward storage and stop at its ceiling, as uploads do.
     await assertSchoolStorageCeiling(ctx, actor.schoolId, input.bytes);
+    // Each computer sends up to 2 GB a day by itself; the rest waits for tomorrow, or for Sync now.
+    const now = Date.now();
+    if (await uploadsHeld(ctx, device._id, now))
+      throw new Error("UPLOAD_BUDGET: This computer sent 2 GB today. The rest goes tomorrow, or now with Sync now in Spectra.");
+    await addUploadBytes(ctx, device, input.bytes, now);
     return { deduplicated: false as const, uploadUrl: await ctx.storage.generateUploadUrl() };
   },
 });
@@ -2467,6 +2534,20 @@ export const completeWrite = mutation({
         request.officeUnlockedAt !== undefined &&
         request.claimedAt !== undefined &&
         request.officeUnlockedAt > request.claimedAt;
+      // Failing for a reason other than Office holding the file: after three
+      // tries the write stops and goes to Needs you. The edit stays in Spectra.
+      if (errorCode !== "office-locked" && !officeUnlockedDuringClaim && writerStops(request.attemptCount ?? 1)) {
+        await ctx.db.patch(request._id, {
+          state: "failed",
+          errorCode: WRITER_STOPPED,
+          errorMessage: (args.errorMessage ?? errorCode).slice(0, 300),
+          claimedAt: undefined,
+          retryAt: undefined,
+          updatedAt: now,
+        });
+        if (operation) await ctx.db.patch(operation._id, { state: "failed", errorCode: WRITER_STOPPED, updatedAt: now });
+        return completion("failed", { errorCode: WRITER_STOPPED });
+      }
       // Office still holds the file: tries back off and stay bounded, and the
       // computer's unlock report wakes the write at once (shared/sync-protocol.ts).
       const lockedTries = officeUnlockedDuringClaim ? 0 : (request.lockedTries ?? 0) + (errorCode === "office-locked" ? 1 : 0);
@@ -2825,11 +2906,8 @@ export const detachGrant = mutation({
     if (mount && mount.accountId !== actor.accountId) throw new Error("MOUNT_NOT_OWNED_BY_DEVICE");
     if (mount) {
       const now = Date.now();
-      const rootNode = mount.rootOrgNodeId ? await ctx.db.get(mount.rootOrgNodeId) : null;
-      // A Library folder another computer still syncs (the same OneDrive folder) stays.
-      if (!mount.selectedFile && rootNode && rootNode.accountId === actor.accountId && rootNode.deletedAt === undefined && !(await rootSharedWithOtherMount(ctx, mount))) {
-        await trashNode(ctx, rootNode);
-      }
+      // Stop syncing keeps everything (02-sync.md): the Library folder and its
+      // pages stay in Spectra as copies of what they last were; only the link goes.
       await ctx.db.patch(mount._id, { state: "detached", updatedAt: now });
       // Big folders have thousands of files: the rest goes a page at a time.
       await settleDetachedMount(ctx, mount._id, null);

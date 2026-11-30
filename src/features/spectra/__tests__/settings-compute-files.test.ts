@@ -175,10 +175,13 @@ describe("Phase 8 settings, compute, files and autocomplete", () => {
     expect(Object.values(AUTOCOMPLETE_SURFACE_SUPPORT).every(Boolean)).toBe(
       true,
     );
+    // A stock ending is never offered; the person's own phrase is.
+    expect(deterministicSuggestion({ value: "It works because", cursor: 16, surface: "plan_note" })).toBeNull();
     const suggestion = deterministicSuggestion({
       value: "The next step is",
       cursor: 16,
       surface: "plan_note",
+      recentPhrases: ["the next step is to measure the period"],
     });
     expect(suggestion).toMatchObject({
       tier: "deterministic",

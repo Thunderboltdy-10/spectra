@@ -55,14 +55,6 @@ export type AutocompleteSuggestion = {
   localOnly: true;
 };
 
-const COMMON_CONTINUATIONS = [
-  ["in order to", " clarify the expected outcome"],
-  ["for example", ", the strongest evidence should be cited directly"],
-  ["the next step is", " to verify the result and record any limitation"],
-  ["this means", " the final decision remains easy to understand"],
-  ["because", " the available evidence supports that conclusion"],
-] as const;
-
 export function deterministicSuggestion(
   context: AutocompleteContext,
 ): AutocompleteSuggestion | null {
@@ -80,11 +72,9 @@ export function deterministicSuggestion(
     const candidateLower = candidate.toLowerCase();
     return lastWords.length >= 3 && candidateLower.startsWith(lastWords) && candidateLower !== lastWords;
   });
-  if (repeated) return { text: repeated.slice(lastWords.length), tier: "deterministic", localOnly: true };
-  const continuation = COMMON_CONTINUATIONS.find(([prefix]) => lower.endsWith(prefix));
-  return continuation
-    ? { text: continuation[1], tier: "deterministic", localOnly: true }
-    : null;
+  // Only the person's own phrases and their workspace's terms are offered: a
+  // stock ending ("because the available evidence…") is never what they meant.
+  return repeated ? { text: repeated.slice(lastWords.length), tier: "deterministic", localOnly: true } : null;
 }
 
 export function nextSuggestionWord(text: string) {

@@ -110,3 +110,24 @@ describe("choosing per paragraph", () => {
     expect(chosen.projection.blocks[2]!.id).not.toBe(second!.id);
   });
 });
+
+describe("a whole-version choice on a file without anchors", () => {
+  it("keeps Word's or Spectra's whole document, and refuses only a merge it can't match", async () => {
+    const { Document } = await import("@ariadng/office/docx");
+    const { docxLens } = await import("../lenses/docx-lens");
+    const { mergeDocxProjections } = await import("@/app/api/spectra/lenses/docx/route");
+    const document = Document.create();
+    document.addParagraph("A paragraph as it was.");
+    const opened = (await docxLens.open(await document.save())).projection;
+    const base = { ...opened, nativeBinding: { ...opened.nativeBinding, identityStable: false } };
+    const edit = (text: string) => ({ ...structuredClone(base), blocks: base.blocks.map((block) => ({ ...block, text, inlineContent: undefined })) });
+    const ours = edit("Spectra's take.");
+    const theirs = edit("Word's take.");
+    expect(() => mergeDocxProjections(base, ours, theirs, undefined, true)).toThrow();
+    const word = mergeDocxProjections(base, ours, theirs, "word", true);
+    expect(word.conflicts).toEqual([]);
+    expect(word.projection.blocks.map((block) => block.text)).toEqual(["Word's take."]);
+    const spectra = mergeDocxProjections(base, ours, theirs, "spectra", true);
+    expect(spectra.projection.blocks.map((block) => block.text)).toEqual(["Spectra's take."]);
+  });
+});

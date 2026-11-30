@@ -1,9 +1,10 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery, query } from "./functions";
 import { resolveActorContext } from "./identityShared";
+import { COMPUTER_UPLOAD_BYTES_PER_DAY } from "../shared/sync-protocol";
 
 /**
  * The daily cost canary. Each morning it lists the computers and accounts that
@@ -48,7 +49,48 @@ export async function addBridgeCalls(
   else await ctx.db.insert("bridgeDailyCalls", { deviceId: device._id, accountId: device.accountId, day, calls: quantity });
 }
 
+async function deviceDay(ctx: Pick<QueryCtx, "db">, deviceId: Id<"bridgeDevices">, now: number) {
+  return ctx.db
+    .query("bridgeDailyCalls")
+    .withIndex("by_device_day", (q) => q.eq("deviceId", deviceId).eq("day", utcDay(now)))
+    .unique();
+}
+
+/** Whether a computer has sent its day's bytes and the person hasn't let it carry on. */
+export async function uploadsHeld(ctx: Pick<QueryCtx, "db">, deviceId: Id<"bridgeDevices">, now: number) {
+  const row = await deviceDay(ctx, deviceId, now);
+  return Boolean(row && !row.uploadsLifted && (row.uploadBytes ?? 0) >= COMPUTER_UPLOAD_BYTES_PER_DAY);
+}
+
+/** Counts bytes a computer is about to send up today. */
+export async function addUploadBytes(
+  ctx: MutationCtx,
+  device: { _id: Id<"bridgeDevices">; accountId: Id<"accounts"> },
+  bytes: number,
+  now: number,
+) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return;
+  const row = await deviceDay(ctx, device._id, now);
+  if (row) await ctx.db.patch(row._id, { uploadBytes: (row.uploadBytes ?? 0) + bytes });
+  else await ctx.db.insert("bridgeDailyCalls", { deviceId: device._id, accountId: device.accountId, day: utcDay(now), calls: 0, uploadBytes: bytes });
+}
+
+/** Sync now: the rest goes today. */
+export async function liftUploads(ctx: MutationCtx, deviceId: Id<"bridgeDevices">, now: number) {
+  const row = await deviceDay(ctx, deviceId, now);
+  if (row && !row.uploadsLifted && (row.uploadBytes ?? 0) >= COMPUTER_UPLOAD_BYTES_PER_DAY) await ctx.db.patch(row._id, { uploadsLifted: true });
+}
+
 /** One cloud connector sync made for an account, counted in its row for the day. */
+/** Connector syncs this person has had today: the person's daily budget reads it. */
+export async function connectorSendsToday(ctx: Pick<MutationCtx, "db">, accountId: Id<"accounts">, now: number) {
+  const row = await ctx.db
+    .query("connectorDailySends")
+    .withIndex("by_account_day", (q) => q.eq("accountId", accountId).eq("day", utcDay(now)))
+    .unique();
+  return row?.sends ?? 0;
+}
+
 export async function addConnectorSend(ctx: MutationCtx, accountId: Id<"accounts">, now: number) {
   const day = utcDay(now);
   const row = await ctx.db

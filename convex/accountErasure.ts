@@ -555,6 +555,9 @@ const ACCOUNT_TABLES: TableStep[] = [
     },
   ),
   drain((ctx, id, n) => ctx.db.query("providerChannels").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("mailDigest").withIndex("by_account_lane_received", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("emailEnvelopes").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),
   // Outside calendars and task lists with their cached items, attachments and the feed link, before the connections they came through.
   async (ctx, job) => ({ done: !(await eraseCalendarLayers(ctx, job.accountId)), counts: NONE }),
   drain((ctx, id, n) => ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", id)).take(n), async (ctx, row) => {

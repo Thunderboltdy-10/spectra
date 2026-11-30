@@ -37,6 +37,8 @@ import { reviewShareInvitations, type ShellNotification } from "./shell-notifica
 import { useShellNotifications } from "./use-shell-notifications";
 import { NeedsYouRow, needsYouCountWords, useNeedsYou, type NeedsYouList } from "@/features/spectra/sync/needs-you";
 import { WorkingMark } from "@/components/ui/skeleton";
+import { useQuery } from "convex/react";
+import { api } from "../../../convex/_generated/api";
 import { DevicesIssueMark } from "@/features/spectra/bridge/bridge-issues";
 import { OfflineMark } from "@/features/spectra/bridge/product-offline-banner";
 import { HOME_PATH, threadHref } from "@/features/spectra/chat/home-routes";
@@ -256,6 +258,7 @@ export function Rail() {
   const notifications = useShellNotifications();
   // Needs you sits behind the bell, above the notifications (01-map.md).
   const needsYou = useNeedsYou(5);
+  const mail = useQuery(api.mail.unread, {});
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [reading, setReading] = useState<SpectraSchoolMessage | null>(null);
   const openNotification = useCallback(
@@ -393,6 +396,11 @@ export function Rail() {
               <>
                 <Icon name={destination.glyph} size={18} animate={current} />
                 {collapsed ? <span className="sr-only">{destination.label}</span> : <span data-sidebar-expanded="">{destination.label}</span>}
+                {destination.key === "mail" && mail?.unread ? (
+                  <span className="spectra-rail-count" data-collapsed={collapsed || undefined} aria-label={`${mail.unread} unread`}>
+                    {collapsed ? null : mail.unread > 99 ? "99+" : mail.unread}
+                  </span>
+                ) : null}
               </>
             );
             const item = (

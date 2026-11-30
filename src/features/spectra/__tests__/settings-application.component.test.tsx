@@ -70,9 +70,8 @@ describe("Settings application accessibility contract", () => {
       </ThemeProvider>,
     );
     expect(screen.getByRole("heading", { name: "Permissions", level: 2 })).toBeTruthy();
-    for (const label of ["Library", "Calendar", "Connections", "Files on your computers"])
+    for (const label of ["Library", "Calendar", "Mail", "Connections", "Files on your computers"])
       expect(screen.getByRole("combobox", { name: label }).textContent).toContain("Read and change");
-    expect(screen.queryByRole("combobox", { name: "Mail" })).toBeNull();
     const library = screen.getByRole("combobox", { name: "Library" });
     fireEvent.keyDown(library, { key: "Enter" });
     fireEvent.click(library);

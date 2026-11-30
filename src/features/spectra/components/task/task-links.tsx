@@ -25,6 +25,8 @@ export function TaskLinks({
   canEdit,
   onChange,
   bare,
+  addLabel = "Link artifact",
+  pickFirst,
 }: {
   ids: string[];
   selfId?: string;
@@ -32,8 +34,12 @@ export function TaskLinks({
   onChange: (ids: string[]) => void;
   /** Just the list, for a property row that already names it. */
   bare?: boolean;
+  /** The add button's words, where "Link artifact" isn't what it does (an email attaches). */
+  addLabel?: string;
+  /** Open on the search when there is nothing linked yet; an email starts on its button instead. */
+  pickFirst?: boolean;
 }) {
-  const [picking, setPicking] = useState(bare && canEdit && !ids.length);
+  const [picking, setPicking] = useState(Boolean(pickFirst ?? bare) && canEdit && !ids.length);
   if (!ids.length && !canEdit) return null;
   const list = (
       <ul className="task-links">
@@ -53,7 +59,7 @@ export function TaskLinks({
               />
             ) : (
               <button type="button" className="sheet-quiet" onClick={() => setPicking(true)}>
-                <Plus className="size-3.5" /> Link artifact
+                <Plus className="size-3.5" /> {addLabel}
               </button>
             )}
           </li>

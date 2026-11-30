@@ -25,6 +25,7 @@ const operation = v.union(
   v.literal("channel"),
   v.literal("refreshLease"),
   v.literal("calendar"),
+  v.literal("mail"),
 );
 
 /** A base is a list of regions; a work past this is too large to sync anyway. */
@@ -230,6 +231,16 @@ export const exchange = action({
       });
 
     if (args.operation === "calendar") return calendarExchange(ctx, payload);
+
+    // Mail (convex/mail.ts): one email to send, and the inbox's push channel.
+    if (args.operation === "mail") {
+      if (payload.action === "envelope") return ctx.runQuery(internal.mail.forSending, { id: payload.envelopeId as Id<"emailEnvelopes"> });
+      const connectionId = payload.connectionId as Id<"cloudConnections">;
+      if (payload.action === "box") return ctx.runQuery(internal.mail.channelBox, { connectionId });
+      if (payload.action === "channel")
+        return ctx.runMutation(internal.mail.storeMailChannel, { connectionId, channelId: String(payload.channelId ?? "").slice(0, 200), expiresAt: Number(payload.expiresAt ?? 0) });
+      throw new Error("MAIL_ACTION_UNKNOWN");
+    }
 
     if (args.operation === "channel")
       return ctx.runMutation(internal.cloudSync.storeChannel, {

@@ -32,6 +32,8 @@ export function applicationCommandCategory(command: string, args: Args): Permiss
       return args.action === "remove_folder" ? "stop_syncing" : null;
     // A published build and a public link reach people outside the work's audience.
     case "publish_code":
+    // An email leaves Spectra for good: the card shows who it goes to and what it says.
+    case "send_email":
       return "external_send";
     case "change_sharing":
       return args.action === "create_public_link" ? "external_send" : "sharing";

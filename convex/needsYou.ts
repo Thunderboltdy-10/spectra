@@ -13,7 +13,7 @@ import { getAuthenticatedAccount } from "./identityShared";
  */
 
 type Writer = Pick<MutationCtx, "db">;
-export type NeedsYouEntry = Pick<Doc<"needsYou">, "kind" | "title" | "detail" | "workId" | "actions">;
+export type NeedsYouEntry = Pick<Doc<"needsYou">, "kind" | "title" | "detail" | "workId" | "actions"> & { emailId?: Doc<"needsYou">["emailId"] };
 
 /** The list never reads more than this many rows; the bell says "50+" beyond it. */
 export const NEEDS_YOU_READ_CAP = 50;
@@ -38,6 +38,7 @@ export async function raiseNeedsYou(ctx: Writer, accountId: Id<"accounts">, caus
     row.title === entry.title &&
     row.detail === entry.detail &&
     row.workId === entry.workId &&
+    row.emailId === entry.emailId &&
     JSON.stringify(row.actions) === JSON.stringify(entry.actions);
   if (!same) await ctx.db.patch(row._id, { ...entry, updatedAt: now });
 }
@@ -226,6 +227,7 @@ export const list = query({
         title: row.title,
         detail: row.detail,
         workId: row.workId,
+        emailId: row.emailId,
         actions: row.actions,
         updatedAt: row.updatedAt,
       })),

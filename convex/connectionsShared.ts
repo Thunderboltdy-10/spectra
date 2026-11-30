@@ -18,11 +18,12 @@ export type AbilityState = "off" | "on" | "needs_permission" | "not_yet";
 
 /**
  * What each provider offers, and what isn't built yet ("Not available yet"
- * until its phase). Google's mail is sending only (03, "Google", Stage A).
+ * until its phase). Google's mail is sending only (03, "Google", Stage A):
+ * its permission is gmail.send, and Mail shows the account as "Sending only".
  */
 export const PROVIDER_ABILITIES: Record<ConnectorProvider, Partial<Record<Ability, "ready" | "not_yet">>> = {
-  google: { files: "ready", calendar: "ready", tasks: "ready", mail: "not_yet" },
-  microsoft: { files: "ready", calendar: "ready", mail: "not_yet", tasks: "ready" },
+  google: { files: "ready", calendar: "ready", tasks: "ready", mail: "ready" },
+  microsoft: { files: "ready", calendar: "ready", mail: "ready", tasks: "ready" },
   notion: { files: "ready" },
 };
 

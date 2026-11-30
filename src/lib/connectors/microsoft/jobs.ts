@@ -171,6 +171,11 @@ export async function renewMicrosoftChannel(connectionId: string) {
     connectionId, channelId: subscription.id, resourceId: "me/drive/root",
     expiresAt: Date.parse(subscription.expirationDateTime) || expiresAt,
   });
+  // The inbox has its own subscription, kept with the drive's (05, "Reading without storing").
+  const { renewOutlookInbox } = await import("../mail");
+  await renewOutlookInbox(connection, address, await channelToken(key, "microsoft", connectionId)).catch((error) => {
+    console.warn("[connectors] outlook inbox watch failed", error instanceof Error ? error.message : error);
+  });
   return { state: "watching" };
 }
 

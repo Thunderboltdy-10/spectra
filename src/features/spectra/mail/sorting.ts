@@ -1,0 +1,39 @@
+/*
+ * Inbox sorting (docs/workspace/05-mail.md, "AI and Mail"): opt-in, and only
+ * headers plus the first 200 characters go to the cheapest capable model.
+ * Each email lands in "needs_you" (it asks for an answer or an action) or
+ * "other". Pure: the prompt and the reading of the answer.
+ */
+
+export type SortableEmail = { id: string; from: string; subject: string; snippet: string; receivedAt: number };
+export type Lane = "needs_you" | "other";
+
+export const SORT_BATCH = 30;
+export const SNIPPET_CHARS = 200;
+
+export function sortPrompt(emails: readonly SortableEmail[]) {
+  const lines = emails.slice(0, SORT_BATCH).map((email, index) =>
+    JSON.stringify({ n: index, from: email.from.slice(0, 120), subject: email.subject.slice(0, 200), start: email.snippet.slice(0, SNIPPET_CHARS) }));
+  return [
+    {
+      role: "system" as const,
+      content:
+        "You sort a student's or teacher's new emails. For each, answer needs_you when it asks them for a reply, a decision or an action " +
+        "(a teacher asking for work, a meeting to confirm, a form to fill), and other for newsletters, notifications, receipts and anything only to read. " +
+        'Reply with JSON only: {"lanes": ["needs_you" | "other", ...]} in the same order as the emails.',
+    },
+    { role: "user" as const, content: lines.join("\n") },
+  ];
+}
+
+/** The model's answer as one lane per email; anything unreadable is "other". */
+export function readLanes(text: string, count: number): Lane[] {
+  let lanes: unknown[] = [];
+  try {
+    const parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as { lanes?: unknown };
+    if (Array.isArray(parsed.lanes)) lanes = parsed.lanes;
+  } catch {
+    // Unreadable: nothing is put in Needs you.
+  }
+  return Array.from({ length: count }, (_, index) => (lanes[index] === "needs_you" ? "needs_you" : "other"));
+}

@@ -105,6 +105,7 @@ import type * as lessons from "../lessons.js";
 import type * as libraryIndex from "../libraryIndex.js";
 import type * as libraryIndexShared from "../libraryIndexShared.js";
 import type * as localStudentRehearsal from "../localStudentRehearsal.js";
+import type * as mail from "../mail.js";
 import type * as managebac from "../managebac.js";
 import type * as managebacChanges from "../managebacChanges.js";
 import type * as managebacProjectionAction from "../managebacProjectionAction.js";
@@ -311,6 +312,7 @@ declare const fullApi: ApiFromModules<{
   libraryIndex: typeof libraryIndex;
   libraryIndexShared: typeof libraryIndexShared;
   localStudentRehearsal: typeof localStudentRehearsal;
+  mail: typeof mail;
   managebac: typeof managebac;
   managebacChanges: typeof managebacChanges;
   managebacProjectionAction: typeof managebacProjectionAction;

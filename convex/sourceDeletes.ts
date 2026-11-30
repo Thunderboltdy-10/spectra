@@ -9,6 +9,7 @@ import { findNodesForSource, restoreTrashedNode, trashNode } from "./orgTreeShar
 import { raiseNeedsYou, settleNeedsYou } from "./needsYou";
 import { retryBridgeWrite, retryFolderOp } from "./bridgeFolders";
 import { settleHeldOut } from "./bridgeStructure";
+import { retryEmail } from "./mail";
 import { MASS_WINDOW_MS, heldBatchTitle, massChangeHeld } from "../shared/sync-protocol";
 import { trashGoesAt } from "../shared/trash";
 
@@ -203,7 +204,8 @@ export const settleHeld = mutation({
     if (choice === "retry") {
       const retried = entry.causeKey.startsWith("folder:") ? await retryFolderOp(ctx, account._id, entry.causeKey)
         : entry.causeKey.startsWith("write:") ? await retryBridgeWrite(ctx, account._id, entry.causeKey)
-          : false;
+          : entry.causeKey.startsWith("email:") ? await retryEmail(ctx, account._id, entry.causeKey)
+            : false;
       if (!retried) throw new Error("NEEDS_YOU_NOT_FOUND");
       return { settled: true };
     }

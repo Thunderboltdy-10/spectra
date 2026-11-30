@@ -278,6 +278,7 @@ from what each call does.
 | `show_widget` | Read | Show an interactive HTML or SVG visual inline in the conversation: a slider demo, a small simulation, a calculator, a chart, a labelled diagram. |
 | `change_settings` | By call | Change the user's Spectra settings. |
 | `calendar` | By call | Change the user's calendar. |
+| `mail` | By call | Write an email for the user. |
 | `organize_library` | By call | Organize the library: create_folder {name, destinationId?}, create_workspace {name, destinationId?}, rename {targetIds: [one id], name} (folders, artifacts and workspaces), move {targetIds, destinationId}, link {targetIds, destinationId} (adds a shortcut without moving), pin and unpin {targetIds: [one id]}. |
 | `restore_from_trash` | By call | Bring library items back from the Trash to where they were, with any desktop files they had. |
 | `save_version` | By call | Save a named version of an artifact: a checkpoint the user can return to from its history. |

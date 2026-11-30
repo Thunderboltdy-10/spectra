@@ -245,6 +245,8 @@ const job = v.union(
   v.object({ kind: v.literal("channel"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider) }),
   // Calendars and task lists (convex/calendarLayers.ts): find them, then fetch one layer or every shown one.
   v.object({ kind: v.literal("calendar"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider), layerId: v.optional(v.id("calendarLayers")) }),
+  // An email written in Spectra, sent through its account (convex/mail.ts).
+  v.object({ kind: v.literal("mailSend"), envelopeId: v.id("emailEnvelopes"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider) }),
   // An outside task marked done (or not) in Spectra, told to its list.
   v.object({
     kind: v.literal("taskDone"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider),
@@ -264,7 +266,7 @@ const job = v.union(
 export const send = internalAction({
   args: { job },
   handler: async (ctx, { job: work }) => {
-    let outcome: { ok: true; state?: string } | { ok: false; error: string };
+    let outcome: { ok: true; state?: string; messageId?: string } | { ok: false; error: string };
     if (!process.env.SPECTRA_APP_URL?.trim() || !process.env.SPECTRA_COLLAB_BRIDGE_KEY?.trim()) {
       outcome = { ok: false, error: "CONNECTOR_UNCONFIGURED" };
     } else {
@@ -275,15 +277,22 @@ export const send = internalAction({
           derivedKey("SPECTRA_COLLAB_BRIDGE_KEY", "spectra-connector-sync:v1"),
           "spectra-scheduler",
         );
-        const body = (await response.json().catch(() => null)) as { state?: unknown; error?: unknown } | null;
+        const body = (await response.json().catch(() => null)) as { state?: unknown; error?: unknown; messageId?: unknown } | null;
         outcome = typeof body?.error === "string"
           ? { ok: false, error: body.error }
-          : { ok: true, state: typeof body?.state === "string" ? body.state : undefined };
+          : body === null && work.kind === "mailSend"
+            // No answer at all: the email may have gone. Never sent twice.
+            ? { ok: false, error: "SEND_UNCERTAIN" }
+            : { ok: true, state: typeof body?.state === "string" ? body.state : undefined, messageId: typeof body?.messageId === "string" ? body.messageId : undefined };
       } catch (error) {
-        outcome = { ok: false, error: error instanceof Error ? error.message.slice(0, 300) : "CONNECTOR_SEND_FAILED" };
+        // A send whose answer was lost may have gone: it is not tried again on its own.
+        outcome = { ok: false, error: work.kind === "mailSend" ? "SEND_UNCERTAIN" : error instanceof Error ? error.message.slice(0, 300) : "CONNECTOR_SEND_FAILED" };
       }
     }
-    if (work.kind === "binding") {
+    if (work.kind === "mailSend") {
+      if (outcome.ok) await ctx.runMutation(internal.mail.sendDone, { id: work.envelopeId, providerMessageId: outcome.messageId });
+      else await ctx.runMutation(internal.mail.sendFailed, { id: work.envelopeId, code: outcome.error.slice(0, 400) });
+    } else if (work.kind === "binding") {
       await ctx.runMutation(internal.cloudSync.finish, {
         bindingId: work.bindingId,
         generation: work.generation,
@@ -431,7 +440,8 @@ export const connection = internalQuery({
       _id: row._id, provider: row.provider, externalId: row.externalId, accountId: row.accountId, state: row.state,
       token: row.token, channelId: row.channelId, channelResourceId: row.channelResourceId,
       channelExpiresAt: row.channelExpiresAt, changesPageToken: row.changesPageToken,
-      abilities: { calendar: row.abilities?.calendar, tasks: row.abilities?.tasks },
+      abilities: { calendar: row.abilities?.calendar, tasks: row.abilities?.tasks, mail: row.abilities?.mail },
+      email: row.email,
     };
   },
 });

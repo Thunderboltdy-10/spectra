@@ -316,9 +316,9 @@ export function graphClient(connection: MicrosoftConnection) {
     delta: (link: string | null) =>
       request<{ value?: DriveItem[]; "@odata.nextLink"?: string; "@odata.deltaLink"?: string }>(
         "GET", link ?? `/me/drive/root/delta?$select=${ITEM_FIELDS}&token=latest`),
-    subscribe: (input: { resource: string; notificationUrl: string; clientState: string; expiresAt: number }) =>
+    subscribe: (input: { resource: string; notificationUrl: string; clientState: string; expiresAt: number; changeType?: string }) =>
       request<{ id: string; expirationDateTime: string }>("POST", "/subscriptions", {
-        changeType: "updated",
+        changeType: input.changeType ?? "updated",
         notificationUrl: input.notificationUrl,
         lifecycleNotificationUrl: input.notificationUrl,
         resource: input.resource,

@@ -17,6 +17,7 @@ export type ConnectorJob =
   | { kind: "channel"; connectionId: string; provider?: string }
   | { kind: "calendar"; connectionId: string; provider?: string; layerId?: string }
   | { kind: "taskDone"; connectionId: string; provider?: string; itemId: string; listId: string; taskId: string; done: boolean }
+  | { kind: "mailSend"; envelopeId: string; connectionId: string; provider?: string }
   | { kind: "revoke"; provider: "notion" | "google" | "microsoft"; accountId: string; token: TokenEnvelope; channelId?: string; channelResourceId?: string };
 
 const PROVIDERS = new Set(["notion", "google", "microsoft"]);
@@ -27,6 +28,7 @@ export function parseJob(raw: string): ConnectorJob | null {
     if (value.kind === "binding" && typeof value.bindingId === "string" && typeof value.generation === "number")
       return value as ConnectorJob;
     if ((value.kind === "changes" || value.kind === "channel" || value.kind === "calendar") && typeof value.connectionId === "string") return value as ConnectorJob;
+    if (value.kind === "mailSend" && typeof value.envelopeId === "string" && typeof value.connectionId === "string") return value as ConnectorJob;
     if (value.kind === "taskDone" && typeof value.connectionId === "string" && typeof value.listId === "string" &&
         typeof value.taskId === "string" && typeof value.done === "boolean")
       return value as ConnectorJob;
@@ -44,7 +46,7 @@ const google = (): Promise<Google> => import("./google/jobs");
 type Microsoft = typeof import("./microsoft/jobs");
 const microsoft = (): Promise<Microsoft> => import("./microsoft/jobs");
 
-export async function runJob(job: ConnectorJob): Promise<{ state: string }> {
+export async function runJob(job: ConnectorJob): Promise<{ state: string; messageId?: string }> {
   switch (job.kind) {
     case "binding": {
       let provider = job.provider;
@@ -68,6 +70,8 @@ export async function runJob(job: ConnectorJob): Promise<{ state: string }> {
       return (await google()).renewGoogleChannel(job.connectionId);
     case "calendar":
       return (await import("./calendar")).syncCalendars(job.connectionId, job.layerId);
+    case "mailSend":
+      return (await import("./mail")).sendQueuedEmail(job.envelopeId);
     case "taskDone":
       return (await import("./calendar")).setOutsideTaskDone(job.connectionId, job.listId, job.taskId, job.done);
     case "revoke": {

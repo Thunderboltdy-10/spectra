@@ -247,6 +247,51 @@ function refuseElapsedStart(args: Record<string, unknown>, timeZone: string, now
 
 /* Devices: Bridge on the user's computers (docs/product/DEVICES.md). */
 
+type EmailPerson = { address: string; name?: string };
+type EmailArgs = {
+  action: "draft" | "send";
+  to: EmailPerson[];
+  cc: EmailPerson[];
+  bcc: EmailPerson[];
+  subject: string;
+  body: string;
+  sendAt?: string;
+  attachments?: { workId: string; title: string }[];
+};
+
+const EMAIL_ADDRESS = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]{2,}$/;
+
+function emailPeopleOf(raw: Record<string, unknown>, key: string): EmailPerson[] {
+  const value = raw[key];
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new ToolInputError(`${key} must be a list of {address, name?}.`);
+  return value.slice(0, 200).map((entry) => {
+    const person = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+    const address = typeof person.address === "string" ? person.address.trim() : "";
+    if (!EMAIL_ADDRESS.test(address)) throw new ToolInputError(`${key}: "${address}" is not an email address.`);
+    const name = typeof person.name === "string" ? person.name.trim().slice(0, 200) : "";
+    return { address, ...(name ? { name } : {}) };
+  });
+}
+
+function emailPeopleWords(args: EmailArgs) {
+  const everyone = [...args.to, ...args.cc, ...args.bcc].map((person) => (person.name ? `${person.name} <${person.address}>` : person.address));
+  return everyone.length > 4 ? `${everyone.slice(0, 4).join(", ")} and ${everyone.length - 4} more` : everyone.join(", ");
+}
+
+const escapeEmail = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** The AI's plain words as the editor's HTML: a paragraph per blank line, line breaks kept. */
+export function emailBodyHtml(text: string) {
+  return text
+    .replace(/\r\n/g, "\n")
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.trim())
+    .filter(Boolean)
+    .map((paragraph) => `<p>${escapeEmail(paragraph).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+}
+
 const CALENDAR_ACTIONS = ["add_event", "add_task", "schedule_task", "move_block", "resize_block", "complete_block", "remove_event"] as const;
 const CALENDAR_WORDS: Record<string, [string, string]> = {
   add_task: ["Adding to your tasks", "Added to your tasks"],
@@ -551,6 +596,65 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
             args: { itemId: args.itemId, startLocal: args.start, ...(args.end ? { endLocal: args.end } : {}), timezone: timeZone, expectedRevision: args.expectedRevision, ...logged },
           };
         return { command: "resize_calendar_block", args: { itemId: args.itemId, endLocal: args.end, timezone: timeZone, expectedRevision: args.expectedRevision } };
+      },
+    }),
+    commandTool(session, {
+      name: "mail",
+      description: `Write an email for the user. action draft {to, cc?, bcc?, subject, body, attachments?} puts it in Mail's Drafts for the user to read and send; use it whenever the user wants to check it first or hasn't said to send. action send {to, cc?, bcc?, subject, body, sendAt?} sends it from the user's default mail account: the user always sees who it goes to and the words, and approves, and has ten seconds to undo. sendAt (YYYY-MM-DDTHH:mm in ${timeZone}) schedules it instead. to/cc/bcc are [{address, name?}]; only use addresses the user gave or that appear in what you read. body is plain text: blank lines between paragraphs; sign it as the user only if they asked. attachments are [{workId, title}] of artifacts from the Library, sent as links.`,
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["draft", "send"] },
+          to: { type: "array", items: { type: "object", properties: { address: { type: "string" }, name: { type: "string" } }, required: ["address"], additionalProperties: false } },
+          cc: { type: "array", items: { type: "object", properties: { address: { type: "string" }, name: { type: "string" } }, required: ["address"], additionalProperties: false } },
+          bcc: { type: "array", items: { type: "object", properties: { address: { type: "string" }, name: { type: "string" } }, required: ["address"], additionalProperties: false } },
+          subject: { type: "string" },
+          body: { type: "string" },
+          sendAt: { type: "string" },
+          attachments: { type: "array", items: { type: "object", properties: { workId: { type: "string" }, title: { type: "string" } }, required: ["workId"], additionalProperties: false } },
+        },
+        required: ["action", "to", "subject", "body"],
+        additionalProperties: false,
+      },
+      effect: "write",
+      label: (args: EmailArgs) => (args.action === "send" ? (args.sendAt ? `Scheduling *${args.subject}*` : `Sending *${args.subject}*`) : `Writing *${args.subject}*`),
+      doneLabel: (args: EmailArgs) =>
+        args.action === "send" ? (args.sendAt ? `Scheduled *${args.subject}*` : `Sent *${args.subject}*`) : `Put *${args.subject}* in your drafts`,
+      question: (args: EmailArgs) =>
+        `${args.sendAt ? `Send at ${args.sendAt.replace("T", " ")}` : "Send"} “${args.subject || "(no subject)"}” to ${emailPeopleWords(args)}?\n\n${args.body.slice(0, 1_500)}${args.body.length > 1_500 ? "…" : ""}`,
+      parse: (raw): EmailArgs => {
+        const action = oneOf(raw, "action", ["draft", "send"] as const);
+        const to = emailPeopleOf(raw, "to");
+        if (!to.length && action === "send") throw new ToolInputError("to needs at least one address.");
+        const sendAt = action === "send" ? localTime(raw, "sendAt", false) : undefined;
+        const attachments = Array.isArray(raw.attachments)
+          ? raw.attachments.flatMap((entry) => {
+              const item = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
+              return typeof item.workId === "string" && item.workId.trim() ? [{ workId: item.workId.trim(), title: typeof item.title === "string" ? item.title.slice(0, 200) : "" }] : [];
+            }).slice(0, 20)
+          : [];
+        return {
+          action,
+          to,
+          cc: emailPeopleOf(raw, "cc"),
+          bcc: emailPeopleOf(raw, "bcc"),
+          subject: (optionalString(raw, "subject", 500) ?? "").trim(),
+          body: requireString(raw, "body", 50_000),
+          ...(sendAt ? { sendAt } : {}),
+          ...(attachments.length ? { attachments } : {}),
+        };
+      },
+      command: (args: EmailArgs) => {
+        const fields = {
+          to: args.to,
+          ...(args.cc.length ? { cc: args.cc } : {}),
+          ...(args.bcc.length ? { bcc: args.bcc } : {}),
+          subject: args.subject,
+          bodyHtml: emailBodyHtml(args.body),
+          ...(args.attachments ? { attachments: args.attachments } : {}),
+        };
+        if (args.action === "draft") return { command: "draft_email", args: fields };
+        return { command: "send_email", args: { ...fields, ...(args.sendAt ? { sendAt: calendarLocalTimeToEpoch(args.sendAt, timeZone) } : {}) } };
       },
     }),
     commandTool(session, {

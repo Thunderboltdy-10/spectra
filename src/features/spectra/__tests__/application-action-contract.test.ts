@@ -63,6 +63,8 @@ const cases: Array<{ command: string; args: Record<string, unknown>; mutation?: 
   { command: "manage_class_workspaces", args: { action: "create", recordIds: ["class"] }, mutation: "managebac:materializeClassWorkspaces", event: "managebac_class_workspaces" },
   { command: "complete_calendar_block", args: { itemId: "block", expectedRevision: 2 }, mutation: "calendar:completeWorkBlock", event: "calendar_changed" },
   { command: "remove_calendar_event", args: { itemId: "event" }, mutation: "calendar:removePersonalItem", event: "calendar_changed" },
+  { command: "draft_email", args: { to: [{ address: "a@school.example" }], subject: "Hi", bodyHtml: "<p>Hi</p>" }, mutation: "mail:createEmail", event: "mail_changed" },
+  { command: "send_email", args: { to: [{ address: "a@school.example" }], subject: "Hi", bodyHtml: "<p>Hi</p>", sendAt: 5000 }, mutation: "mail:sendNew", event: "mail_changed" },
   { command: "release_agent", args: { agentId: "agent", action: "release_private", releaseNotes: "Try it" }, mutation: "spectraArtifacts:publishAgent", event: "agent_released" },
   { command: "release_agent", args: { agentId: "agent", action: "suspend", releaseId: "release" }, mutation: "spectraArtifacts:manageAgentRelease", event: "agent_released" },
   { command: "run_agent_checks", args: { agentId: "agent" }, event: "agent_checked" },

@@ -156,6 +156,19 @@ in one day works.
 | Inbox sorting is opt-in and uses headers plus 200 characters | Cost | None expected |
 | Remote images blocked by default; mismatched links marked | Tracking pixels and fake links are common in any inbox | None expected |
 
+## As shipped (Phase 6)
+
+- The envelope holds the body (`emailEnvelopes.bodyHtml`); there is no `email` artifact row, so an email can never
+  reach the Library, Recent or artifact search.
+- Gmail is "Sending only". Outlook reads, searches, archives, deletes, marks unread, replies in threads, and opens in
+  Outlook.
+- Attachments are the person's own artifacts, sent as links ("Sent from Spectra:" under the words). The 20 MB rule
+  does not arise yet.
+- Received attachments download; "Save attachment" and "Save to Library" into the Library come later.
+- Spectra's scheduler sends for both providers; the Outlook deferred-send experiment is still to run.
+- The mail tool drafts and sends only; reading and searching mail with the AI, and "Include email" in the morning
+  brief, come later.
+
 ## Done when
 
 - An Outlook account shows its inbox with nothing stored in Convex beyond the mailbox row, and the network panel shows

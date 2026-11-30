@@ -3242,11 +3242,13 @@ export default defineSchema({
     title: v.string(),
     detail: v.optional(v.string()),
     workId: v.optional(v.id("spectraArtifacts")),
+    /** An email that couldn't be sent, opened by its buttons. */
+    emailId: v.optional(v.id("emailEnvelopes")),
     /** The buttons that settle it; each opens the place the decision is made. */
     actions: v.array(
       v.object({
         label: v.string(),
-        to: v.union(v.literal("work"), v.literal("connections"), v.literal("devices"), v.literal("settle"), v.literal("show")),
+        to: v.union(v.literal("work"), v.literal("connections"), v.literal("devices"), v.literal("settle"), v.literal("show"), v.literal("mail")),
         /** For `settle`: the choice the button makes in place (a held batch). `show` lists what it holds, in place. */
         settle: v.optional(v.union(v.literal("trash-held"), v.literal("keep-held"), v.literal("retry"))),
       }),
@@ -3608,6 +3610,102 @@ export default defineSchema({
     .index("by_account", ["accountId"])
     .index("by_channel", ["channelId"])
     .index("by_state_expiry", ["state", "expiresAt"]),
+
+  /**
+   * One row per connected account with mail switched on (05-mail.md, "Where
+   * the data lives"). Received mail is never stored: the browser reads it
+   * straight from the provider. This row only says the account is there,
+   * how many are unread, and when its inbox last moved, so an open Mail page
+   * knows to fetch again and the rail can show a count.
+   */
+  mailboxes: defineTable({
+    accountId: v.id("accounts"),
+    connectionId: v.id("cloudConnections"),
+    provider: v.union(v.literal("google"), v.literal("microsoft")),
+    address: v.string(),
+    /** Reading and sending (Outlook), or sending only (Gmail until Stage B). */
+    state: v.union(v.literal("active"), v.literal("send_only"), v.literal("needs_permission")),
+    unread: v.number(),
+    /** Bumped once per gathered batch of pings; an open page fetches again when it moves. */
+    version: v.number(),
+    lastPingAt: v.optional(v.number()),
+    /** Added under each email sent from this account, as plain text. */
+    signature: v.optional(v.string()),
+    /** The account new emails are sent from. */
+    isDefault: v.optional(v.boolean()),
+    /** "Sort my inbox with AI": headers and the first 200 characters go to the cheapest capable model. */
+    sorting: v.optional(v.boolean()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_connection", ["connectionId"]),
+
+  /**
+   * An email written in Spectra (05, "The Email artifact"): its envelope, its
+   * body and its sending state. It lives in Mail only, never in the Library:
+   * no node, no count, no search result for artifacts. Sent ones go 30 days
+   * after sending; they stay in the account's own Sent folder.
+   */
+  emailEnvelopes: defineTable({
+    accountId: v.id("accounts"),
+    /** The sending account; none once that account lost mail ("Choose another account"). */
+    connectionId: v.optional(v.id("cloudConnections")),
+    to: v.array(v.object({ address: v.string(), name: v.optional(v.string()) })),
+    cc: v.array(v.object({ address: v.string(), name: v.optional(v.string()) })),
+    bcc: v.array(v.object({ address: v.string(), name: v.optional(v.string()) })),
+    subject: v.string(),
+    /** The body as the editor writes it (HTML). */
+    bodyHtml: v.string(),
+    /** Artifacts sent with it, as links that open for the people they are shared with (11). */
+    attachments: v.array(v.object({ workId: v.id("spectraArtifacts"), title: v.string() })),
+    /** The email it answers or forwards, at the same provider. */
+    replyTo: v.optional(v.object({
+      messageId: v.string(),
+      mode: v.union(v.literal("reply"), v.literal("replyAll"), v.literal("forward")),
+      subject: v.string(),
+      from: v.optional(v.string()),
+      /** The quoted original, kept only while the email is a draft or waiting. */
+      quoteHtml: v.optional(v.string()),
+    })),
+    state: v.union(v.literal("draft"), v.literal("scheduled"), v.literal("sending"), v.literal("sent"), v.literal("failed")),
+    /** When it goes: the person's chosen time, or ten seconds after Send (the Undo window). */
+    sendAt: v.optional(v.number()),
+    sentAt: v.optional(v.number()),
+    providerMessageId: v.optional(v.string()),
+    attempts: v.number(),
+    lastError: v.optional(v.string()),
+    /** The scheduler's job that sends it, cancelled by Undo and Unschedule. */
+    jobId: v.optional(v.id("_scheduled_functions")),
+    /** Last typed in; a send waits for a minute of quiet (ten at most). */
+    editingAt: v.optional(v.number()),
+    /** Who started it: the person, or the AI in a conversation. */
+    origin: v.optional(v.union(v.literal("person"), v.literal("ai"))),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_account_state_updated", ["accountId", "state", "updatedAt"])
+    .index("by_account_updated", ["accountId", "updatedAt"])
+    .index("by_state_sent", ["state", "sentAt"]),
+
+  /**
+   * What inbox sorting kept of an email (05, "AI and Mail"): its headers, the
+   * first 200 characters and its lane, for 30 days. Only while sorting is on.
+   */
+  mailDigest: defineTable({
+    accountId: v.id("accounts"),
+    mailboxId: v.id("mailboxes"),
+    messageId: v.string(),
+    from: v.string(),
+    subject: v.string(),
+    snippet: v.string(),
+    lane: v.union(v.literal("needs_you"), v.literal("other")),
+    receivedAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_mailbox_message", ["mailboxId", "messageId"])
+    .index("by_account_lane_received", ["accountId", "lane", "receivedAt"])
+    .index("by_expires", ["expiresAt"]),
 
   // One row per link between a work and a page or file in a cloud provider.
   // Each is its own pair with Spectra (its own base, state and budget), so a

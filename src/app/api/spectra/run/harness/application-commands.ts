@@ -33,6 +33,16 @@ const calendarTime = {
   alreadyHappened: z.boolean().optional(),
 };
 
+const emailRecipient = z.object({ address: z.string().trim().min(3).max(320), name: z.string().max(200).optional() });
+const emailFields = {
+  to: z.array(emailRecipient).max(200),
+  cc: z.array(emailRecipient).max(200).optional(),
+  bcc: z.array(emailRecipient).max(200).optional(),
+  subject: z.string().max(500),
+  bodyHtml: z.string().max(200_000),
+  attachments: z.array(z.object({ workId: z.string().min(1), title: z.string().max(200) })).max(20).optional(),
+};
+
 /** The destinations navigate_spectra opens: generated from the App Map. */
 export const NAVIGATION_DESTINATIONS = FOLLOW_ROUTES;
 
@@ -353,6 +363,9 @@ const COMMANDS: Record<string, ApplicationCommand> = {
   // Finishing or removing an item is the user's own reversible calendar work.
   complete_calendar_block: { input: z.object({ itemId: z.string().min(1), expectedRevision: z.number() }), authority: "content" },
   remove_calendar_event: { input: z.object({ itemId: z.string().min(1), andFollowing: z.boolean().optional() }), authority: "content" },
+  // An email written for the person waits in Mail's Drafts; sending always asks (external_send).
+  draft_email: { input: z.object(emailFields), authority: "content" },
+  send_email: { input: z.object({ ...emailFields, sendAt: z.number().optional() }), authority: "content" },
 };
 
 export const APPLICATION_COMMAND_NAMES = Object.keys(COMMANDS);

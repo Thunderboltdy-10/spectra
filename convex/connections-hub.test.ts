@@ -67,8 +67,8 @@ describe("the shared rules", () => {
     expect(nextColour(["blue", "green", "violet", "orange", "red", "yellow", "blue"])).toBe("green");
   });
 
-  it("reads an old row as files on, and abilities not built yet as not yet", () => {
-    expect(abilityStates({ provider: "google", abilities: undefined })).toEqual({ files: "on", calendar: "off", mail: "not_yet", tasks: "off" });
+  it("reads an old row as files on, and every other ability as off", () => {
+    expect(abilityStates({ provider: "google", abilities: undefined })).toEqual({ files: "on", calendar: "off", mail: "off", tasks: "off" });
     expect(abilityStates({ provider: "notion", abilities: { files: "on" } })).toEqual({ files: "on", calendar: "off", mail: "off", tasks: "off" });
   });
 });
@@ -95,7 +95,7 @@ describe("each account", () => {
     expect((await world.connection())?.abilities?.files).toBeUndefined();
     expect(await world.me.mutation(api.cloudConnections.setAbility, { connectionId: world.connectionId, ability: "files", on: true })).toEqual({ status: "consent" });
     expect((await world.connection())?.abilities?.files).toBe("needs_permission");
-    await expect(world.me.mutation(api.cloudConnections.setAbility, { connectionId: world.connectionId, ability: "mail", on: true })).rejects.toThrow(/ABILITY_NOT_YET/);
+    expect(await world.me.mutation(api.cloudConnections.setAbility, { connectionId: world.connectionId, ability: "mail", on: true })).toEqual({ status: "consent" });
   });
 
   it("is only ever changed by the person it belongs to", async () => {
@@ -109,7 +109,7 @@ describe("each account", () => {
   it("shows its name, colour and abilities in the overview", async () => {
     const world = await seed(setup());
     const { connections } = await world.me.query(api.cloudConnections.overview, {});
-    expect(connections[0]).toMatchObject({ nickname: "Google · school", colour: "blue", abilities: { files: "on", calendar: "off", mail: "not_yet" }, linked: 0 });
+    expect(connections[0]).toMatchObject({ nickname: "Google · school", colour: "blue", abilities: { files: "on", calendar: "off", mail: "off" }, linked: 0 });
   });
 });
 

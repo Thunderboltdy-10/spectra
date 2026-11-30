@@ -87,6 +87,7 @@ const EVENT_COMMANDS: Record<string, string> = {
   managebac_class_workspaces: "library.organize",
   devices_changed: "devices.pair",
   calendar_changed: "calendar.add_event",
+  mail_changed: "mail.write",
 };
 
 /**
@@ -263,6 +264,16 @@ function rememberEvent(event: SpectraAiUiEvent): void {
     // Waiting for the run's final event can leave a mounted Calendar stale
     // throughout a multi-step plan and miss the block's light entirely.
     spectraBus.emit("calendar.changed", {});
+    return;
+  }
+  if (event.key === "mail_changed") {
+    const targetId = event.payload?.targetId;
+    noteSurface(event, {
+      ...(event.runId ? { actorId: event.runId } : {}),
+      route: "mail",
+      ...(typeof targetId === "string" && targetId ? { target: targetId } : {}),
+      note: typeof event.payload?.note === "string" ? event.payload.note : "Writing an email",
+    });
     return;
   }
   if (event.key === "reference_insert") {

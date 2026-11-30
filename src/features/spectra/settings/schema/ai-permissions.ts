@@ -32,13 +32,13 @@ export const PERMISSION_AREA_LABELS: Record<PermissionArea, string> = {
 export const PERMISSION_AREA_DESCRIPTIONS: Record<PermissionArea, string> = {
   library: "Artifacts, folders and workspaces: making, editing, moving and organising them.",
   calendar: "Events and tasks without guests.",
-  mail: "Archiving and labelling email.",
+  mail: "Writing drafts and sending email.",
   connections: "Connecting accounts and computers, and what syncs from ManageBac.",
   desktop: "Saving Spectra's changes to files in your synced folders.",
 };
 
-/** Areas Spectra has today; Mail joins when mail does. */
-export const PERMISSION_AREAS_SHOWN: readonly PermissionArea[] = ["library", "calendar", "connections", "desktop"];
+/** Areas Spectra has today. */
+export const PERMISSION_AREAS_SHOWN: readonly PermissionArea[] = ["library", "calendar", "mail", "connections", "desktop"];
 
 export const PERMISSION_CATEGORIES = [
   "settings",

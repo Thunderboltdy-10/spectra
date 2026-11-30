@@ -560,6 +560,18 @@ export async function executeApplicationCommand(
     if (!operationId) throw new Error("RESTORE_OPERATION_ID_REQUIRED");
     return restoreVersion({ runId, operationId, artifactId: String(parsed.artifactId), versionId: String(parsed.versionId), onUiEvent });
   }
+  if (command === "draft_email" || command === "send_email") {
+    const result = await applyMutation<object, unknown>(command === "draft_email" ? "mail:createEmail" : "mail:sendNew", parsed);
+    const id = typeof result === "string" ? result : result && typeof result === "object" && typeof (result as { id?: unknown }).id === "string" ? (result as { id: string }).id : undefined;
+    onUiEvent?.({
+      key: "mail_changed",
+      payload: {
+        ...(id ? { targetId: id } : {}),
+        note: command === "draft_email" ? "Put an email in your drafts" : parsed.sendAt ? "Scheduled an email" : "Sending an email",
+      },
+    });
+    return result ?? { ok: true };
+  }
   if (command === "complete_calendar_block" || command === "remove_calendar_event") {
     const itemId = String(parsed.itemId);
     const result = await applyMutation(

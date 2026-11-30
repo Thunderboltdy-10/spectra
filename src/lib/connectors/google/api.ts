@@ -24,6 +24,8 @@ export const GOOGLE_ABILITY_SCOPES = {
   files: ["https://www.googleapis.com/auth/drive.file"],
   calendar: ["https://www.googleapis.com/auth/calendar"],
   tasks: ["https://www.googleapis.com/auth/tasks"],
+  // Sending only until Stage B (05, "Rollout"): no inbox, nothing read.
+  mail: ["https://www.googleapis.com/auth/gmail.send"],
 } as const;
 export type GoogleAbility = keyof typeof GOOGLE_ABILITY_SCOPES;
 

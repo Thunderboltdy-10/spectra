@@ -7,6 +7,7 @@ import { storeChannelRow } from "./providerChannelsShared";
 import { ability } from "./connectionsShared";
 import { applyNotionEvent } from "./cloudSync";
 import { platformStopped } from "./platformControls";
+import { bumpMailbox } from "./mail";
 import type { ProviderEvent } from "../shared/provider-events";
 
 /*
@@ -70,6 +71,8 @@ export const batch = internalMutation({
     const ignoreAuthors: Record<string, string[]> = {};
     let scans = 0;
     let flagged = 0;
+    // An inbox moves once per batch, however many emails came (05, "Reading without storing").
+    const bumped = new Set<string>();
     const share = events.length ? Math.max(1, Math.round(pings / events.length)) : 0;
     // Held: opening a work or Sync now catches up once the stop lifts.
     if (await platformStopped(ctx, "background")) return { ok: true as const, scans, flagged, stopped: true };
@@ -93,6 +96,10 @@ export const batch = internalMutation({
         await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id, provider: connection.provider } });
         if (event.lifecycle === "missed" && await scanSoon(ctx, connection, at)) scans += 1;
         continue;
+      }
+      if (event.ability === "mail" && !bumped.has(connection._id)) {
+        bumped.add(connection._id);
+        await bumpMailbox(ctx, connection._id, at);
       }
       // Calendars, mail and tasks only bump the channel's version (04, 05); files list what changed.
       if (event.ability !== "files") continue;

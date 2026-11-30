@@ -19,6 +19,13 @@ import { undoStateFor } from "./spectraRunUndo";
 type Row = Record<string, unknown>;
 const row = (value: unknown): Row => value && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
 const strings = (value: unknown) => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+/** An email's recipients as the AI gave them; mail.ts cleans the addresses. */
+const emailPeople = (value: unknown) => Array.isArray(value)
+  ? value.flatMap((entry) => {
+    const person = entry && typeof entry === "object" ? entry as Row : {};
+    return typeof person.address === "string" ? [{ address: person.address, ...(typeof person.name === "string" && person.name ? { name: person.name } : {}) }] : [];
+  })
+  : [];
 
 function semanticInput(input: Row) {
   const args = { ...row(input.args) };
@@ -228,6 +235,17 @@ function mutationFor(command: string, args: Row, runId: string, executionId: str
       return { name: "calendar:resizeWorkBlock", args: { itemId: args.itemId, endAt: time.endAt, expectedRevision: args.expectedRevision } };
     }
     case "complete_calendar_block": return { name: "calendar:completeWorkBlock", args: { itemId: args.itemId, expectedRevision: args.expectedRevision } };
+    case "draft_email":
+    case "send_email": {
+      const fields = {
+        to: emailPeople(args.to), cc: emailPeople(args.cc), bcc: emailPeople(args.bcc),
+        subject: String(args.subject ?? ""), bodyHtml: String(args.bodyHtml ?? ""),
+        attachments: Array.isArray(args.attachments) ? args.attachments.map((entry: Row) => ({ workId: String(entry.workId), title: String(entry.title ?? "") })) : [],
+      };
+      return command === "send_email"
+        ? { name: "mail:sendNew", args: { ...fields, ...(typeof args.sendAt === "number" ? { sendAt: args.sendAt } : {}) } }
+        : { name: "mail:createEmail", args: { ...fields, origin: "ai" } };
+    }
     case "remove_calendar_event": return { name: "calendar:removePersonalItem", args: { itemId: args.itemId, ...(args.andFollowing === true ? { andFollowing: true } : {}) } };
   }
   throw new Error("AI_APPLICATION_WRITE_NOT_REGISTERED");

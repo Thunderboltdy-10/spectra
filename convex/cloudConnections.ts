@@ -12,6 +12,7 @@ import { countLink } from "./sourceMountsShared";
 import { trashNode } from "./orgTreeShared";
 import { PROVIDER_NAME, ability as abilityValue, abilityStates, connectorProvider, defaultNickname, isConnectionColour, nextColour, offeredAbilities } from "./connectionsShared";
 import { dropConnectionLayers } from "./calendarLayers";
+import { dropMailboxesOf } from "./mail";
 
 /*
  * What a student sees and does with their cloud connections: Notion
@@ -529,6 +530,8 @@ export const setAbility = mutation({
       await ctx.db.patch(connection._id, { abilities, updatedAt: Date.now() });
       // Calendars and lists leave Spectra with the ability; they stay in the account.
       if (args.ability === "calendar" || args.ability === "tasks") await dropConnectionLayers(ctx, connection._id, args.ability);
+      // The mailbox and its digest go; drafts stay, waiting for another account (05, "Edge cases").
+      if (args.ability === "mail") await dropMailboxesOf(ctx, connection._id);
       return { status: "off" as const };
     }
     if (states[args.ability] === "on") return { status: "on" as const };

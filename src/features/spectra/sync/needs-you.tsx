@@ -23,6 +23,8 @@ export type NeedsYouItem = {
   title: string;
   detail?: string;
   workId?: string;
+  /** An email that couldn't be sent. */
+  emailId?: string;
   actions: Doc<"needsYou">["actions"];
   updatedAt: number;
 };
@@ -36,9 +38,10 @@ export function useNeedsYou(limit = 3, enabled = true): NeedsYouList | undefined
   return useQuery(api.needsYou.list, enabled ? { limit } : "skip") as NeedsYouList | undefined;
 }
 
-export function actionHref(action: NeedsYouItem["actions"][number], entry: Pick<NeedsYouItem, "workId">) {
+export function actionHref(action: NeedsYouItem["actions"][number], entry: Pick<NeedsYouItem, "workId" | "emailId">) {
   if (action.to === "settle" || action.to === "show") return CONNECTIONS_HREF;
   if (action.to === "work" && entry.workId) return `/library/${encodeURIComponent(entry.workId)}`;
+  if (action.to === "mail") return entry.emailId ? `/mail?email=${encodeURIComponent(entry.emailId)}` : "/mail";
   return CONNECTIONS_HREF;
 }
 

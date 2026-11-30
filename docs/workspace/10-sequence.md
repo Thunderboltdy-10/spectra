@@ -301,6 +301,23 @@ Files: 05.
 
 Experiment: Outlook deferred send (WORKSPACE).
 
+As shipped:
+
+- `/mail` with a sidebar (All inboxes, each account and its live folders, Drafts, Scheduled, Sent from Spectra), filter
+  chips, the provider's search, a paged list and a sandboxed reader (remote pictures held, tracking pixels dropped,
+  misleading links marked). The rail shows the unread count.
+- `mailboxes`, `emailEnvelopes` and `mailDigest`. An email's body lives on its envelope (`bodyHtml`), not in a
+  separate artifact document, so emails stay out of the Library by construction; compose uses Spectra's editor.
+- Sending: Send waits 10 s for Undo, Schedule offers tomorrow or Monday at 8:00 or a time; retries after 1, 4 and
+  10 minutes, then Couldn't send in Needs you (Try again, Edit); a lost permission fails at once with Reconnect. An
+  email being edited at its time waits for 60 s of quiet, 10 minutes at most. Above 50 recipients it asks once.
+- Gmail is send-only ("Sending only" in the sidebar). Attachments are artifacts, sent as links under the words.
+- The AI's `mail` tool drafts or sends (always the approval card); "Sort my inbox with AI" is opt-in in Mail settings.
+- The experiment was not run (no Microsoft test account here): Spectra's scheduler sends for Outlook and Gmail alike.
+- Left for later, by rule (smallest safe step): the AI reading or searching mail, "Include email" in the morning brief,
+  "Save to Library" on a received email, "Email it" on artifacts, and attachments as PDF or Word files. Received
+  attachments download only.
+
 Acceptance: 05's "Done when".
 
 ## Phase 7 · Sharing and assignments

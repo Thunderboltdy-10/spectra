@@ -1,0 +1,173 @@
+import type { IconName } from "@/components/icons";
+import { appPage, pageForPath } from "../app-map";
+import { HOME_PATH } from "../chat/home-routes";
+
+/*
+ * Main and Side, each with a row of tabs (docs/workspace/01-map.md, "Panes and
+ * tabs"). Pure: the store, the rows and the drags all go through these.
+ *
+ * A Main tab holds an address and follows it, as a browser tab does: going
+ * somewhere changes what the tab in front shows, unless another tab already
+ * shows that place, in which case that tab comes to the front instead. A Side
+ * tab holds a thread, an artifact or one of the pages that can sit beside.
+ */
+
+export type PaneName = "main" | "side";
+export type TabKind = "page" | "artifact" | "thread";
+
+export type PaneTab = {
+  id: string;
+  kind: TabKind;
+  /** What it is: a page's root ("/library"), an artifact or a thread id, or a Side page's key. */
+  ref: string;
+  /** Where Main shows it. */
+  href: string;
+  title: string;
+  glyph: IconName;
+};
+
+export type Panes = {
+  main: PaneTab[];
+  mainActive: string | null;
+  side: PaneTab[];
+  sideActive: string | null;
+};
+
+/** What a drag carries: anything that can become a tab. */
+export type TabSeed = Omit<PaneTab, "id">;
+
+export const EMPTY_PANES: Panes = { main: [], mainActive: null, side: [], sideActive: null };
+export const MAIN_TAB_LIMIT = 12;
+export const SIDE_TAB_LIMIT = 6;
+
+let counter = 0;
+export function tabId() {
+  counter += 1;
+  return `t${Date.now().toString(36)}${counter.toString(36)}`;
+}
+
+export const sameThing = (a: Pick<PaneTab, "kind" | "ref">, b: Pick<PaneTab, "kind" | "ref">) => a.kind === b.kind && a.ref === b.ref;
+
+/** The tab an address makes in Main. Titles of artifacts and threads arrive later (`retitle`). */
+export function seedForAddress(href: string): TabSeed {
+  const url = new URL(href, "http://spectra.local");
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const threadId = path === HOME_PATH || path === "/chat" ? url.searchParams.get("threadId") : null;
+  if (threadId) return { kind: "thread", ref: threadId, href: `${url.pathname}${url.search}`, title: "Thread", glyph: "conversations" };
+  const work = /^\/library\/([^/]+)$/.exec(path);
+  if (work) {
+    const id = decodeURIComponent(work[1]!);
+    return { kind: "artifact", ref: id, href: `${url.pathname}${url.search}`, title: "Artifact", glyph: "document" };
+  }
+  // A sub-page is its page's tab: moving between Connections' tabs stays in one tab.
+  let page = pageForPath(path);
+  for (let depth = 0; page?.parent && depth < 4; depth += 1) page = appPage(page.parent) ?? page;
+  const route = page?.route.split("?")[0];
+  return {
+    kind: "page",
+    ref: route && !route.includes("[") ? route : `/${path.split("/")[1] ?? ""}`,
+    href: `${url.pathname}${url.search}`,
+    title: page?.title ?? "Spectra",
+    glyph: page?.rail?.glyph ?? "home",
+  };
+}
+
+const at = (tabs: PaneTab[], id: string | null) => (id ? tabs.findIndex((tab) => tab.id === id) : -1);
+
+function insert(tabs: PaneTab[], tab: PaneTab, index?: number) {
+  const next = tabs.filter((entry) => entry.id !== tab.id);
+  next.splice(index === undefined ? next.length : Math.max(0, Math.min(index, next.length)), 0, tab);
+  return next;
+}
+
+/** The neighbour that comes forward when a tab leaves: the one after it, else the one before. */
+function neighbour(tabs: PaneTab[], id: string) {
+  const index = at(tabs, id);
+  return tabs[index + 1]?.id ?? tabs[index - 1]?.id ?? null;
+}
+
+/**
+ * The address changed. The tab in front now shows it, unless another Main tab
+ * already holds that place: then that one comes forward and keeps its own
+ * tab's history.
+ */
+export function follow(panes: Panes, href: string, seed: TabSeed = seedForAddress(href)): Panes {
+  const holder = panes.main.find((tab) => sameThing(tab, seed));
+  if (holder) {
+    const main = panes.main.map((tab) => (tab.id === holder.id ? { ...tab, href: seed.href } : tab));
+    return { ...panes, main, mainActive: holder.id };
+  }
+  const active = panes.main.find((tab) => tab.id === panes.mainActive);
+  if (!active) {
+    const tab = { ...seed, id: tabId() };
+    return { ...panes, main: [...panes.main, tab].slice(-MAIN_TAB_LIMIT), mainActive: tab.id };
+  }
+  const main = panes.main.map((tab) => (tab.id === active.id ? { ...seed, id: tab.id } : tab));
+  return { ...panes, main };
+}
+
+/** Opens something as a tab of a pane, at `index` (the end by default). Something already open there comes forward. */
+export function openTab(panes: Panes, pane: PaneName, seed: TabSeed | PaneTab, index?: number): { panes: Panes; tab: PaneTab } {
+  const tabs = panes[pane];
+  const held = tabs.find((tab) => sameThing(tab, seed));
+  // A tab moving across from the other pane keeps its id.
+  const tab = held ? { ...held, ...seed, id: held.id } : { ...seed, id: "id" in seed ? seed.id : tabId() };
+  let next = insert(tabs, tab, held && index === undefined ? at(tabs, held.id) : index);
+  const limit = pane === "main" ? MAIN_TAB_LIMIT : SIDE_TAB_LIMIT;
+  // Too many: the oldest that isn't the new one goes.
+  while (next.length > limit) next = next.filter((entry) => entry.id !== next.find((other) => other.id !== tab.id)!.id);
+  return pane === "main" ? { panes: { ...panes, main: next, mainActive: tab.id }, tab } : { panes: { ...panes, side: next, sideActive: tab.id }, tab };
+}
+
+/** Closes a tab; its neighbour comes forward. Returns the tab now in front of that pane. */
+export function closeTab(panes: Panes, pane: PaneName, id: string): { panes: Panes; front: PaneTab | null } {
+  const tabs = panes[pane];
+  if (at(tabs, id) < 0) return { panes, front: tabs.find((tab) => tab.id === (pane === "main" ? panes.mainActive : panes.sideActive)) ?? null };
+  const activeKey = pane === "main" ? "mainActive" : "sideActive";
+  const nextActive = panes[activeKey] === id ? neighbour(tabs, id) : panes[activeKey];
+  const rest = tabs.filter((tab) => tab.id !== id);
+  return { panes: { ...panes, [pane]: rest, [activeKey]: nextActive }, front: rest.find((tab) => tab.id === nextActive) ?? null };
+}
+
+/** Moves a tab within its row, or across to the other pane at `index`. */
+export function moveTab(panes: Panes, id: string, to: PaneName, index?: number): Panes {
+  const from: PaneName = at(panes.main, id) >= 0 ? "main" : "side";
+  const tab = panes[from].find((entry) => entry.id === id);
+  if (!tab) return panes;
+  if (from === to) return { ...panes, [to]: insert(panes[to], tab, index) };
+  const closed = closeTab(panes, from, id).panes;
+  return openTab(closed, to, tab, index).panes;
+}
+
+/** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab of a pane, round the ends. */
+export function cycle(panes: Panes, pane: PaneName, step: 1 | -1): PaneTab | null {
+  const tabs = panes[pane];
+  if (!tabs.length) return null;
+  const index = at(tabs, pane === "main" ? panes.mainActive : panes.sideActive);
+  return tabs[(Math.max(0, index) + step + tabs.length) % tabs.length] ?? null;
+}
+
+/** Names a tab once its artifact or thread is known. */
+export function retitle(panes: Panes, kind: TabKind, ref: string, title: string, glyph?: IconName): Panes {
+  const name = (tabs: PaneTab[]) =>
+    tabs.some((tab) => tab.kind === kind && tab.ref === ref && (tab.title !== title || (glyph && tab.glyph !== glyph)))
+      ? tabs.map((tab) => (tab.kind === kind && tab.ref === ref ? { ...tab, title, glyph: glyph ?? tab.glyph } : tab))
+      : tabs;
+  const main = name(panes.main);
+  const side = name(panes.side);
+  return main === panes.main && side === panes.side ? panes : { ...panes, main, side };
+}
+
+/** Tabs kept on this device, checked before use: anything malformed is dropped. */
+export function readPanes(raw: unknown): Panes {
+  if (!raw || typeof raw !== "object") return EMPTY_PANES;
+  const value = raw as Partial<Panes>;
+  const valid = (tab: unknown): tab is PaneTab => {
+    const t = tab as PaneTab;
+    return Boolean(t) && typeof t.id === "string" && typeof t.ref === "string" && typeof t.href === "string" && typeof t.title === "string" && typeof t.glyph === "string" && ["page", "artifact", "thread"].includes(t.kind) && t.href.startsWith("/");
+  };
+  const main = Array.isArray(value.main) ? value.main.filter(valid).slice(-MAIN_TAB_LIMIT) : [];
+  const side = Array.isArray(value.side) ? value.side.filter(valid).filter((tab) => tab.kind !== "page" || tab.ref.startsWith("side:")).slice(-SIDE_TAB_LIMIT) : [];
+  const keep = (tabs: PaneTab[], id: unknown) => (typeof id === "string" && tabs.some((tab) => tab.id === id) ? id : (tabs.at(-1)?.id ?? null));
+  return { main, mainActive: keep(main, value.mainActive), side, sideActive: keep(side, value.sideActive) };
+}

@@ -73,14 +73,50 @@ const powerpoint = officeApp("var(--office-powerpoint, #c43e1c)", "M5 12.9V7.2h2
 const onenote = officeApp("var(--office-onenote, #7719aa)", "M4.6 12.8V7.2l4.4 5.6V7.2", "M15.6 2.5v15M15.6 7h2.6M15.6 12.6h2.6");
 const outlook = officeApp("var(--office-outlook, #0f6cbd)", "M6.75 7.2a2.3 2.8 0 1 0 0.01 0z", "M12.6 6.4l2.9 2.3 2.9-2.3M14.2 12h2.6M14.2 14.6h2.6");
 
-/* Notion and Google, drawn like the Office apps: the app's tile in front of a page. */
+/*
+ * The accounts Spectra connects to wear their own marks, in their own
+ * colours, wherever they stand: Notion's cube, Drive's triangle, OneDrive's
+ * clouds. Simplified to read at 14 px; never inside a tile of Spectra's.
+ */
+/** Google's G, in its own four colours. */
+const google: Glyph = () => (
+  <g fill="none" strokeWidth={3.1} strokeLinecap="butt">
+    <path d="M14.6 5.4A6.5 6.5 0 0 0 3.89 7.78" stroke="#ea4335" />
+    <path d="M3.89 7.78a6.5 6.5 0 0 0 .48 5.47" stroke="#fbbc05" />
+    <path d="M4.37 13.25a6.5 6.5 0 0 0 10.95.48" stroke="#34a853" />
+    <path d="M15.32 13.73A6.5 6.5 0 0 0 16.5 10H10.2" stroke="#4285f4" />
+  </g>
+);
+/** Microsoft's four squares. */
+const microsoft: Glyph = () => (
+  <g stroke="none">
+    <rect x="2.5" y="2.5" width="7" height="7" fill="#f25022" />
+    <rect x="10.5" y="2.5" width="7" height="7" fill="#7fba00" />
+    <rect x="2.5" y="10.5" width="7" height="7" fill="#00a4ef" />
+    <rect x="10.5" y="10.5" width="7" height="7" fill="#ffb900" />
+  </g>
+);
 const notion: Glyph = () => (
   <>
-    <path d={box(6.5, 2, 12, 16, 1.9)} fill="currentColor" fillOpacity={0.08} stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.35} className="sg-peek" />
-    <path d="M14.6 6h1.6M14.6 8.7h1.6M14.6 11.4h1.6M14.6 14.1h1.6" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.25} />
-    <path d={box(1, 4.25, 11.5, 11.5, 2.2)} fill="var(--bg-elevated, #fff)" stroke="currentColor" strokeWidth={1.5} />
-    <path d="M4.3 12.9V7.1l4.9 5.8V7.1" stroke="currentColor" strokeWidth={1.8} fill="none" />
+    <path d="M3.6 3.4 13.4 2.6l3.2 2.3v11.6l-10.3.9-2.9-3.1z" fill="#fff" stroke="#191919" strokeWidth={1.4} />
+    <path d="M3.6 3.4l2.9 2.5 10.1-1" stroke="#191919" strokeWidth={1.1} fill="none" />
+    <path d="M6.5 5.9v11.3" stroke="#191919" strokeWidth={1.1} />
+    <path d="M8.6 14.6V8.3l4.7 6.1V7.9" stroke="#191919" strokeWidth={1.7} fill="none" />
   </>
+);
+const drive: Glyph = () => (
+  <g stroke="none">
+    <path d="M6.9 2.5 10 7.9 4 18 1 12.8z" fill="#1fa463" />
+    <path d="M6.9 2.5h6.2L19 12.8h-6.2z" fill="#ffd04b" />
+    <path d="M7.05 12.8H19L16 18H4z" fill="#4688f4" />
+  </g>
+);
+const onedrive: Glyph = () => (
+  <g stroke="none">
+    <path d="M8.3 7.2a4.3 4.3 0 0 1 7.4 1.6 3.2 3.2 0 0 0-3 1.5 3.6 3.6 0 0 0-5.1 1.5A2.9 2.9 0 0 0 4.5 12a3 3 0 0 1 3.8-4.8z" fill="#0364b8" />
+    <path d="M6.3 16.5a2.6 2.6 0 0 1-.3-5.2 3.9 3.9 0 0 1 7.1-1.4 3.2 3.2 0 0 1 4.4 3 2.1 2.1 0 0 1-.3 3.6z" fill="#1490df" />
+    <path d="M13.1 9.9a3.2 3.2 0 0 1 4.4 3 2.1 2.1 0 0 1-.3 3.6H10z" fill="#28a8ea" />
+  </g>
 );
 const googleDocs = officeApp("var(--google-docs, #4285f4)", "M3.6 7.4h5.3M3.6 10h5.3M3.6 12.6h3.3", "M14.6 6h1.6M14.6 8.7h1.6M14.6 11.4h1.6M14.6 14.1h1.6");
 const googleSheets = officeApp("var(--google-sheets, #0f9d58)", "M3.5 7.2h5.5v5.6H3.5zM3.5 10h5.5M6.25 7.2v5.6", "M13 6h5M13 10h5M13 14h5M15.4 2.5v15");
@@ -560,21 +596,6 @@ const computer: Glyph = () => (
     <Sheet d={box(3.75, 4.75, 12.5, 8.5, 1.2)} />
     <path d="M2.25 15.75h15.5" />
     <AccentLine d="M8.5 15.75h3" width={1.35} />
-  </>
-);
-
-const drive: Glyph = () => (
-  <>
-    <Sheet d="M7.35 3.25h5.3l5.1 8.85-2.65 4.65H4.9L2.25 12.1z" />
-    <Fine d="M7.35 3.25l5.1 8.85H2.25M12.65 3.25 7.55 12.1l-2.65 4.65" opacity={0.55} />
-    <AccentLine d="M4.9 16.75h10.2" width={1.35} />
-  </>
-);
-
-const onedrive: Glyph = () => (
-  <>
-    <Sheet d="M5.6 15.25a3.1 3.1 0 0 1-.4-6.15 4.1 4.1 0 0 1 7.6-1.6 3.4 3.4 0 0 1 4.6 3.3 2.25 2.25 0 0 1-.3 4.45z" />
-    <AccentLine d="M8.2 12.6h5.4" width={1.35} />
   </>
 );
 
@@ -1378,6 +1399,8 @@ export const GLYPHS = {
   computer,
   drive,
   onedrive,
+  google,
+  microsoft,
 } satisfies Record<string, Glyph>;
 
 export type IconName = keyof typeof GLYPHS;
@@ -1400,5 +1423,5 @@ export const ICON_FAMILIES: { family: string; names: IconName[] }[] = [
   { family: "School and subjects", names: ["cas", "grade", "notebook", "atom", "calculator", "sprout"] },
   { family: "Office apps", names: ["word", "excel", "powerpoint", "onenote", "outlook"] },
   { family: "Notion and Google", names: ["notion", "googleDocs", "googleSheets", "googleSlides"] },
-  { family: "Sources", names: ["computer", "drive", "onedrive"] },
+  { family: "Sources", names: ["computer", "google", "microsoft", "drive", "onedrive"] },
 ];

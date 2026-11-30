@@ -24,7 +24,7 @@ const PLACES: Array<{ key: RailPlace; label: string; glyph: IconName }> = [
   { key: "calendar", label: "Calendar", glyph: "calendar" },
   { key: "school", label: "School", glyph: "school" },
   { key: "agents", label: "Agents", glyph: "agents" },
-  { key: "devices", label: "Devices", glyph: "devices" },
+  { key: "devices", label: "Connections", glyph: "devices" },
 ];
 
 export function AppWindow({

@@ -9,13 +9,21 @@ import { requestSpectra } from "../data/request";
  * server; nothing here holds a token beyond the Picker's short one.
  */
 
-export type CloudProvider = "notion" | "google";
-export type CloudKind = "notion_page" | "google_doc" | "google_sheet" | "google_slides";
+export type CloudProvider = "notion" | "google" | "microsoft";
+export type CloudKind = "notion_page" | "google_doc" | "google_sheet" | "google_slides" | "onedrive_docx" | "onedrive_xlsx" | "onedrive_pptx";
+export type Ability = "files" | "calendar" | "mail" | "tasks";
+export type AbilityState = "off" | "on" | "needs_permission" | "not_yet";
+export type ConnectionColour = "blue" | "green" | "violet" | "orange" | "red" | "yellow";
+export const CONNECTION_PALETTE: readonly ConnectionColour[] = ["blue", "green", "violet", "orange", "red", "yellow"];
 
 export type CloudConnection = {
   _id: string;
   provider: CloudProvider;
   label: string;
+  /** "Google · school": what the person calls it; shown everywhere it appears. */
+  nickname: string;
+  colour?: ConnectionColour;
+  abilities: Record<Ability, AbilityState>;
   iconUrl?: string;
   state: "active" | "revoked";
   errorCode?: string;
@@ -40,13 +48,16 @@ export type CloudBinding = {
   note?: string;
 };
 
-export const PROVIDER_NAME: Record<CloudProvider, string> = { notion: "Notion", google: "Google" };
+export const PROVIDER_NAME: Record<CloudProvider, string> = { notion: "Notion", google: "Google", microsoft: "Microsoft" };
 
 export const KIND_NAME: Record<CloudKind, string> = {
   notion_page: "Notion",
   google_doc: "Google Docs",
   google_sheet: "Google Sheets",
   google_slides: "Google Slides",
+  onedrive_docx: "Word in OneDrive",
+  onedrive_xlsx: "Excel in OneDrive",
+  onedrive_pptx: "PowerPoint in OneDrive",
 };
 
 /** The cloud places a work of this type can sync with. */
@@ -56,10 +67,15 @@ export const KINDS_FOR_TYPE: Record<string, CloudKind[]> = {
   presentation: ["google_slides"],
 };
 
-export const providerOfKind = (kind: CloudKind): CloudProvider => (kind === "notion_page" ? "notion" : "google");
+export const providerOfKind = (kind: CloudKind): CloudProvider =>
+  kind === "notion_page" ? "notion" : kind.startsWith("onedrive_") ? "microsoft" : "google";
 
-export function connectHref(provider: CloudProvider, returnTo: string) {
-  return `/api/spectra/connectors/${provider}/connect?return=${encodeURIComponent(returnTo)}`;
+/** The provider's own sign-in; Microsoft is asked only for `abilities`, and `connectionId` adds them to that account. */
+export function connectHref(provider: CloudProvider, returnTo: string, options: { abilities?: readonly Ability[]; connectionId?: string } = {}) {
+  const query = new URLSearchParams({ return: returnTo });
+  if (options.abilities?.length) query.set("abilities", options.abilities.join(","));
+  if (options.connectionId) query.set("connection", options.connectionId);
+  return `/api/spectra/connectors/${provider}/connect?${query.toString()}`;
 }
 
 /** Where to come back to after a provider's own sign-in screen. */
@@ -119,7 +135,7 @@ export function importCloud(input: { provider: CloudProvider; connectionId: stri
     {
       mode: "import",
       connectionId: input.connectionId,
-      ...(input.provider === "notion" ? { pageId: input.externalId } : { fileId: input.externalId }),
+      ...(input.provider === "notion" ? { pageId: input.externalId } : input.provider === "microsoft" ? { itemIds: [input.externalId] } : { fileId: input.externalId }),
       ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
       ...(input.copy ? { copy: true } : {}),
     },
@@ -185,6 +201,59 @@ export function importDriveFolder(input: { connectionId: string; folderId: strin
     },
     "That folder couldn't be brought in. Try again.",
   );
+}
+
+/** A OneDrive folder's Word, Excel and PowerPoint files, as a synced folder (or copies). */
+export function importOneDriveFolder(input: { connectionId: string; folderId: string; parentNodeId?: string | null; copy?: boolean }) {
+  return post<{ added: number; folderNodeId: string | null; skipped?: number }>(
+    "/api/spectra/connectors/microsoft/link",
+    {
+      mode: "folder",
+      connectionId: input.connectionId,
+      itemId: input.folderId,
+      ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
+      ...(input.copy ? { copy: true } : {}),
+    },
+    "That folder couldn't be brought in. Try again.",
+  );
+}
+
+/* ---------------------------------------------------------------- OneDrive */
+
+export type OneDriveEntry = { id: string; name: string; folder: boolean; kind?: CloudKind; count?: number };
+
+const ONEDRIVE_KIND: Record<string, CloudKind> = { docx: "onedrive_docx", xlsx: "onedrive_xlsx", pptx: "onedrive_pptx" };
+const tokens = new Map<string, { token: string; until: number }>();
+
+/** A short-lived Graph token for this account, kept in memory only and asked again before it runs out. */
+async function graphToken(connectionId: string) {
+  const kept = tokens.get(connectionId);
+  if (kept && kept.until > Date.now()) return kept.token;
+  const response = await requestSpectra(`/api/spectra/connectors/microsoft/picker?connection=${encodeURIComponent(connectionId)}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(await failureOf(response, "OneDrive didn't answer. Try again."));
+  const { accessToken } = (await response.json()) as { accessToken: string };
+  tokens.set(connectionId, { token: accessToken, until: Date.now() + 40 * 60_000 });
+  return accessToken;
+}
+
+/**
+ * One OneDrive folder's folders and Office files, read by the browser straight
+ * from Microsoft (03, Decisions): nothing passes through Spectra.
+ */
+export async function listOneDrive(connectionId: string, folderId: string | null): Promise<OneDriveEntry[]> {
+  const token = await graphToken(connectionId);
+  const path = folderId ? `/me/drive/items/${encodeURIComponent(folderId)}/children` : "/me/drive/root/children";
+  const response = await fetch(`https://graph.microsoft.com/v1.0${path}?$select=id,name,folder,file&$top=200&$orderby=name`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (response.status === 401) tokens.delete(connectionId);
+  if (!response.ok) throw new Error(response.status === 404 ? "That folder isn't in OneDrive anymore." : "OneDrive didn't answer. Try again.");
+  const body = (await response.json()) as { value?: Array<{ id: string; name: string; folder?: { childCount?: number }; file?: unknown }> };
+  return (body.value ?? []).flatMap((item): OneDriveEntry[] => {
+    if (item.folder) return [{ id: item.id, name: item.name, folder: true, count: item.folder.childCount }];
+    const kind = ONEDRIVE_KIND[item.name.split(".").pop()?.toLowerCase() ?? ""];
+    return kind ? [{ id: item.id, name: item.name, folder: false, kind }] : [];
+  });
 }
 
 /** A new page or file for this work, linked; the first sync fills it. */

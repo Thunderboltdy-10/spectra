@@ -215,7 +215,6 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
       case "app.page.analytics":
       case "app.page.profile":
       case "app.page.profile.account":
-      case "app.page.profile.connections":
       case "app.chat.new":
       case "app.devices.open": {
         const href = routeFor(commandId);
@@ -331,6 +330,13 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
         const patch = objectRecord(params.patch);
         if (targetIds.length === 0) throw new Error("APPLICATION_COMMAND_INVALID_PARAMS: app.sync.policy.change requires targetIds");
         return dispatchSemantic(commandId, "mutate", "sync.policy.change", { targetIds, patch }, "Sync policy change requested.");
+      }
+      case "app.connections.connect": {
+        if (!host.openRoute) throw new Error(`APPLICATION_COMMAND_HANDLER_UNAVAILABLE: ${commandId}`);
+        const provider = typeof params.provider === "string" && ["google", "microsoft", "notion"].includes(params.provider) ? params.provider : undefined;
+        const href = `/connections?add=1${provider ? `&provider=${provider}` : ""}`;
+        const readiness = readinessFrom(await host.openRoute(href));
+        return completed(commandId, "navigate", "The Connect sheet is open. Signing in happens on the provider's own page.", readiness, { href });
       }
       case "app.devices.pair": {
         // The page holds the Convex client that starts pairing; ask it to.
@@ -454,8 +460,15 @@ export function createApplicationCommandDispatcher(host: ApplicationCommandHost)
         const explicit = [...dispatched.results].reverse().find(isCommandOutcome);
         return fromHandler(commandId, "mutate", "Library deletion completed.", explicit);
       }
-      default:
+      default: {
+        // Every other page that opens by name (Computers, Connections' sub-pages): its own address.
+        const href = commandId.startsWith("app.page.") ? routeFor(commandId) : undefined;
+        if (href && host.openRoute) {
+          const readiness = readinessFrom(await host.openRoute(href));
+          return completed(commandId, "navigate", "Page opened.", readiness, { href });
+        }
         throw new Error(`APPLICATION_COMMAND_UNSUPPORTED: ${commandId}`);
+      }
     }
   };
 }

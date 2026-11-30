@@ -154,7 +154,7 @@ export function refreshRunTabs(force = false, changedOnly = false) {
     .then((result) => {
       if (generation < appliedRefreshGeneration) return;
       appliedRefreshGeneration = generation;
-      sharedTabs = delta ? mergeTabs(sharedTabs, result.runTabs) : result.runTabs;
+      sharedTabs = delta ? mergeTabs(sharedTabs, result.runTabs ?? []) : (result.runTabs ?? []);
       pollsSinceFullRead = delta ? pollsSinceFullRead + 1 : 0;
       lastFullReadAt = startedAt;
       listeners.forEach((listener) => listener(sharedTabs));

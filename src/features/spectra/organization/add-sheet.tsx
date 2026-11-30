@@ -22,12 +22,15 @@ import {
   importCloud,
   importDriveFolder,
   importNotionTree,
+  importOneDriveFolder,
+  listOneDrive,
+  type OneDriveEntry,
   pickDriveItems,
   searchNotionPages,
   type DrivePick,
   type NotionPageChoice,
 } from "../connectors/cloud-links";
-import { CONNECT_HREF, SOURCE_TINT, useConnectedSources, type ConnectedSource } from "./connected-section";
+import { CONNECT_HREF, SOURCE_TINT, sourceTint, useConnectedSources, type ConnectedSource } from "./connected-section";
 import type { SourceData } from "./source-view";
 
 /*
@@ -169,7 +172,7 @@ function AddSheetBody({
     }
   };
 
-  const tint = source ? SOURCE_TINT[source.kind] : "var(--text-secondary)";
+  const tint = source ? sourceTint(source) : "var(--text-secondary)";
   // Files from this browser can only be copied: one button, Add, and no question.
   const copyOnly = sourceKey === DEVICE_KEY || (picked !== null && !picked.modes.includes("sync"));
 
@@ -198,7 +201,7 @@ function AddSheetBody({
               key={entry.key}
               active={entry.key === sourceKey}
               glyph={entry.glyph}
-              tint={SOURCE_TINT[entry.kind]}
+              tint={sourceTint(entry)}
               name={entry.name}
               mark={<SyncStateMark cue={{ state: entry.state, why: entry.why }} />}
               onClick={() => choose(entry.key)}
@@ -222,6 +225,8 @@ function AddSheetBody({
           <ComputerPane source={source} onPicked={setPicked} onUpload={onUpload} onShow={(at) => { onClose(); onShow(at); }} />
         ) : source.kind === "notion" ? (
           <NotionPane source={source} onPicked={setPicked} />
+        ) : source.kind === "microsoft" ? (
+          <OneDrivePane source={source} onPicked={setPicked} />
         ) : (
           <DrivePane source={source} onPicked={setPicked} />
         )}
@@ -360,7 +365,7 @@ function ActionButton({
 
 /* ------------------------------------------------------------ Lists */
 
-type Row = { id: string; name: string; glyph: IconName; detail?: string; inLibrary?: string };
+type Row = { id: string; name: string; glyph: IconName; detail?: string; inLibrary?: string; onOpen?: () => void };
 
 /** A tickable list: click a row to tick it; rows already in the Library show where and can't be ticked. */
 function PickList({
@@ -400,6 +405,11 @@ function PickList({
                 <span className="add-sheet-detail">{row.detail}</span>
               ) : null}
             </button>
+            {row.onOpen ? (
+              <button type="button" className="add-sheet-row-open" aria-label={`Open ${row.name}`} title={`Open ${row.name}`} onClick={row.onOpen}>
+                <Icon name="chevronRight" size={14} />
+              </button>
+            ) : null}
           </li>
         );
       })}
@@ -824,6 +834,105 @@ function NotionPane({ source, onPicked }: { source: ConnectedSource; onPicked: (
           ticked={ticked}
           onToggle={toggle}
         />
+      )}
+    </div>
+  );
+}
+
+/**
+ * OneDrive, browsed in place: folders open on a press, Word, Excel and
+ * PowerPoint files and whole folders can be ticked. The browser reads
+ * Microsoft directly with a short token; nothing passes through Spectra.
+ */
+function OneDrivePane({ source, onPicked }: { source: ConnectedSource; onPicked: (picked: Picked | null) => void }) {
+  const linked = useLinked(source);
+  const [trail, setTrail] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: "OneDrive" }]);
+  const [entries, setEntries] = useState<OneDriveEntry[] | null>(null);
+  const [known, setKnown] = useState<Map<string, OneDriveEntry>>(new Map());
+  const { ticked, toggle } = useTicks();
+  const [failed, setFailed] = useState("");
+  const here = trail[trail.length - 1]!;
+
+  useEffect(() => {
+    let live = true;
+    setEntries(null);
+    setFailed("");
+    listOneDrive(connectionIdOf(source), here.id)
+      .then((next) => {
+        if (!live) return;
+        setEntries(next);
+        setKnown((current) => new Map([...current, ...next.map((entry) => [entry.id, entry] as const)]));
+      })
+      .catch((error: unknown) => live && setFailed(error instanceof Error ? error.message : "OneDrive didn't answer. Try again."));
+    return () => {
+      live = false;
+    };
+  }, [source, here.id]);
+
+  useEffect(() => {
+    const chosen = [...ticked].flatMap((id) => (known.get(id) ? [known.get(id)!] : []));
+    const folders = chosen.filter((item) => item.folder);
+    const files = chosen.filter((item) => !item.folder);
+    onPicked(
+      chosen.length
+        ? {
+            summary: pickedSummary([[files.length, "file"], [folders.length, "folder"]]),
+            modes: ["copy", "sync"],
+            run: async (mode, place, progress) => {
+              let empty: string | null = null;
+              const added = await each(chosen, progress, async (item) => {
+                if (!item.folder) {
+                  await importCloud({ provider: "microsoft", connectionId: connectionIdOf(source), externalId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+                  return 1;
+                }
+                const made = await importOneDriveFolder({ connectionId: connectionIdOf(source), folderId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+                if (!made.added) empty = item.name;
+                return made.added;
+              });
+              return { added, noun: "file", note: empty ? `${empty} has no Word, Excel or PowerPoint files.` : undefined };
+            },
+          }
+        : null,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticked, known, source]);
+
+  return (
+    <div className="add-sheet-pane">
+      <nav className="add-sheet-trail" aria-label="Where in OneDrive">
+        {trail.map((step, index) => (
+          <button
+            key={step.id ?? "root"}
+            type="button"
+            className="add-sheet-trail-step"
+            aria-current={index === trail.length - 1 ? "location" : undefined}
+            onClick={() => setTrail((current) => current.slice(0, index + 1))}
+          >
+            {step.name}
+          </button>
+        ))}
+      </nav>
+      {failed ? (
+        <p className="add-sheet-problem" role="alert">{failed}</p>
+      ) : entries === null ? (
+        <div data-life-ghost className="add-sheet-ghost" aria-hidden />
+      ) : !entries.length ? (
+        <p className="add-sheet-quiet">No Word, Excel or PowerPoint files here.</p>
+      ) : (
+        <>
+          <PickList
+            label="OneDrive files and folders"
+            rows={entries.map((entry) => ({
+              id: entry.id,
+              name: entry.name,
+              glyph: entry.folder ? "folder" : entry.kind === "onedrive_xlsx" ? "excel" : entry.kind === "onedrive_pptx" ? "powerpoint" : "word",
+              inLibrary: linked.get(entry.id),
+              ...(entry.folder ? { onOpen: () => setTrail((current) => [...current, { id: entry.id, name: entry.name }]) } : {}),
+            }))}
+            ticked={ticked}
+            onToggle={toggle}
+          />
+        </>
       )}
     </div>
   );

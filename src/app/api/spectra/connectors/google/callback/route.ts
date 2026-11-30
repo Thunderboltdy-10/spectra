@@ -8,9 +8,10 @@ import { STATE_COOKIE, readState } from "@/lib/connectors/oauth-state";
 /** Google's answer: the code becomes an encrypted token pair, saved as one connection per Google account. */
 export const runtime = "nodejs";
 
-function back(request: NextRequest, returnTo: string, outcome: string) {
+function back(request: NextRequest, returnTo: string, outcome: string, connectionId?: string) {
   const url = new URL(returnTo, request.nextUrl.origin);
   url.searchParams.set("connector", outcome);
+  if (connectionId) url.searchParams.set("connection", connectionId);
   const response = NextResponse.redirect(url);
   response.cookies.delete({ name: STATE_COOKIE, path: "/api/spectra/connectors" });
   return response;
@@ -27,14 +28,17 @@ export async function GET(request: NextRequest) {
     const grant = await exchangeGoogleCode(params.get("code")!, `${request.nextUrl.origin}/api/spectra/connectors/google/callback`);
     if (!grant.scope?.includes("https://www.googleapis.com/auth/drive.file")) return back(request, state.returnTo, "google-scope");
     const identity = grantIdentity(grant);
-    await convexMutation("cloudConnections:save", {
+    const connectionId = await convexMutation<Record<string, unknown>, string>("cloudConnections:save", {
       provider: "google",
       externalId: identity.sub,
       label: identity.email?.trim() || identity.name?.trim() || "Google",
       ...(identity.picture && /^https:\/\//.test(identity.picture) ? { iconUrl: identity.picture } : {}),
+      ...(identity.email ? { email: identity.email } : {}),
+      scopes: (grant.scope ?? "").split(" ").filter(Boolean),
+      abilities: { files: "on" },
       token: sealTokens(tokensOf(grant), account.accountId, "google"),
     });
-    return back(request, state.returnTo, "google-connected");
+    return back(request, state.returnTo, "google-connected", connectionId);
   } catch (error) {
     console.warn("[spectra:connectors] Google connect failed", error instanceof Error ? error.message : error);
     return back(request, state.returnTo, "google-failed");

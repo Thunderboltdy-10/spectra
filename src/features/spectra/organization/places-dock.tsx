@@ -48,8 +48,8 @@ export function PlacesDock({
               data-shelf-place={node.nodeId}
               data-shelf-name={node.name}
             >
-              <span aria-hidden className="places-dock-glyph" style={{ backgroundColor: identity.soft }}>
-                <Icon className="size-[13px]" style={{ color: identity.color }} strokeWidth={1.9} />
+              <span aria-hidden className="places-dock-glyph">
+                <Icon className="size-4" style={{ color: identity.color }} strokeWidth={1.9} />
               </span>
               <span className="min-w-0 truncate">{node.name}</span>
             </span>

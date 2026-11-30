@@ -503,8 +503,6 @@
   height: 32px;
   place-items: center;
   align-self: start;
-  border-radius: 10px;
-  background: var(--move-tint);
   color: var(--move-ink);
 }
 

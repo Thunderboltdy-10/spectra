@@ -488,12 +488,17 @@ function LibraryOrganizerBody({
      Each is done once, then dropped from the address so Back and a reload
      land on the Library itself. */
   const searchParams = useSearchParams();
-  const asked = scope ? null : (["view", "new", "add"] as const).find((key) => searchParams.get(key));
+  const asked = scope ? null : (["view", "new", "add", "source"] as const).find((key) => searchParams.get(key));
   const askedValue = asked ? searchParams.get(asked) : null;
   const askRef = useRef({ createWorkHere: (_kind: BlueprintChoiceKey) => {}, createFolderHere: () => {}, moveTo: (_next: OrganizerLocation) => {} });
   useEffect(() => {
     if (!asked || !askedValue) return;
-    if (asked === "view") {
+    // A source opens by its name, so it waits for the list (Connections' "Show in Library").
+    if (asked === "source" && !connected) return;
+    if (asked === "source") {
+      const source = (connected?.sources ?? []).find((entry) => entry.key === askedValue);
+      if (source) askRef.current.moveTo({ kind: "source", key: source.key, name: source.name });
+    } else if (asked === "view") {
       if (askedValue === "trash") askRef.current.moveTo({ kind: "trash" });
       else if (askedValue === "recent" || askedValue === "favorites" || askedValue === "shared") askRef.current.moveTo({ kind: "quick", view: askedValue });
     } else if (asked === "new") {
@@ -506,7 +511,7 @@ function LibraryOrganizerBody({
     rest.delete(asked);
     const query = rest.toString();
     router.replace(`${window.location.pathname}${query ? `?${query}` : ""}`, { scroll: false });
-  }, [asked, askedValue, router]);
+  }, [asked, askedValue, router, connected]);
 
   // Folder/class shelves own their paginated reads. Keep the hidden list
   // unsubscribed; the root shelf still uses this query for its places.

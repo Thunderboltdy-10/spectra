@@ -265,10 +265,10 @@ export function BridgeConnection() {
     return () => window.removeEventListener(RELAY_REACHED_EVENT, reached);
   }, []);
   useEffect(() => {
-    if (inSetup || !unjoined || rejoinable || pathname.startsWith("/devices") || offeredRecently()) return;
+    if (inSetup || !unjoined || rejoinable || pathname.startsWith("/connections") || offeredRecently()) return;
     toast.info("Spectra for desktop is on this computer. Connect it to sync your files.", {
       id: "bridge-connect-offer",
-      action: { label: "Connect", onClick: () => router.push("/devices?connect=1") },
+      action: { label: "Connect", onClick: () => router.push("/connections/computers?connect=1") },
     });
   }, [inSetup, pathname, rejoinable, router, unjoined]);
   useEffect(() => {
@@ -284,21 +284,21 @@ export function BridgeConnection() {
     const kept = workSettings?.storage !== "cloud";
     const issue: BridgeIssue | null = sealedBrowser()
       ? hasDevice
-        ? { title: "Safari can't reach Spectra for desktop", detail: "Use Spectra's own window, or Chrome.", fix: { label: "Open Devices", href: "/devices" } }
-        : { title: "Spectra for desktop isn't installed", detail: "Install it, then use its own window or Chrome: Safari can't reach it.", fix: { label: "Get the app", href: "/devices" } }
+        ? { title: "Safari can't reach Spectra for desktop", detail: "Use Spectra's own window, or Chrome.", fix: { label: "Open Computers", href: "/connections/computers" } }
+        : { title: "Spectra for desktop isn't installed", detail: "Install it, then use its own window or Chrome: Safari can't reach it.", fix: { label: "Get the app", href: "/connections/computers" } }
       : hasDevice
         ? {
             title: "Spectra for desktop isn't running",
             detail: kept ? "Your work on this computer waits until it's open." : "Your folders catch up once it's open.",
-            fix: { label: "Open Devices", href: "/devices" },
+            fix: { label: "Open Computers", href: "/connections/computers" },
           }
         : kept
-          ? { title: "Spectra for desktop isn't installed", detail: "It keeps your work on this computer.", fix: { label: "Get the app", href: "/devices" } }
+          ? { title: "Spectra for desktop isn't installed", detail: "It keeps your work on this computer.", fix: { label: "Get the app", href: "/connections/computers" } }
           : null;
     // The mark on Devices keeps it; the toast says it once, when it is first seen.
     publishBridgeEntryIssue(issue);
     // The work already opens through the hub: the Devices mark keeps the issue, the toast would mislead.
-    if (!issue || entryPromptShown || pathname.startsWith("/devices") || relayReachedRecently()) return;
+    if (!issue || entryPromptShown || pathname.startsWith("/connections") || relayReachedRecently()) return;
     entryPromptShown = true;
     toast.warning(issue.detail ? `${issue.title}. ${issue.detail}` : issue.title, {
       id: "bridge-entry",
@@ -315,18 +315,18 @@ export function BridgeConnection() {
     updateOffered = updateReady;
     toast.info(`Spectra ${updateReady} is ready.`, {
       id: "desktop-update",
-      description: "Restart when it suits you: the mark on Devices keeps the button.",
+      description: "Restart when it suits you: the mark on Connections keeps the button.",
       duration: 8_000,
       action: { label: "Restart", onClick: () => void restartForUpdate() },
     });
   }, [updateReady]);
   // Someone who was here before there was a choice hears about it once.
   useEffect(() => {
-    if (inSetup || !joined || !workSettings || workSettings.storage || pathname.startsWith("/devices")) return;
+    if (inSetup || !joined || !workSettings || workSettings.storage || pathname.startsWith("/connections")) return;
     if (askedWhereWorkLives()) return;
     toast.info("Your artifacts can now live on this computer.", {
       id: "work-home-offer",
-      action: { label: "Choose", onClick: () => router.push("/devices") },
+      action: { label: "Choose", onClick: () => router.push("/connections/computers") },
     });
   }, [inSetup, joined, pathname, router, workSettings]);
   const undecided = joined && hydrated && !preferences.ai.runtimeChosen && preferences.ai.runtime === "spectra";

@@ -174,4 +174,11 @@ crons.interval(
   internal.blobMover.move,
   {},
 );
+// Push subscriptions that end within a day are renewed; lapsed ones come back with a catch-up (03, "Channels").
+crons.interval(
+  "renew-provider-channels",
+  { hours: 6 },
+  internal.providerChannels.renew,
+  {},
+);
 export default crons;

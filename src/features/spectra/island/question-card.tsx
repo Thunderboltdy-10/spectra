@@ -66,10 +66,10 @@ function OptionPill({
       {Glyph ? (
         <span
           aria-hidden
-          className="flex size-6 shrink-0 items-center justify-center rounded-full"
-          style={{ background: look.soft, color: look.color }}
+          className="flex size-6 shrink-0 items-center justify-center"
+          style={{ color: look.color }}
         >
-          <Glyph className="size-3.5" />
+          <Glyph className="size-[18px]" />
         </span>
       ) : null}
       <span className="min-w-0 truncate">

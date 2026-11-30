@@ -29,7 +29,7 @@ describe("Needs you", () => {
   it("gives every entry the button that settles it", () => {
     const { getByRole } = render(<NeedsYouSection list={{ entries: [entry(1)], count: 1, more: false }} />);
     expect(getByRole("link", { name: "Open" }).getAttribute("href")).toBe("/library/w1");
-    expect(actionHref({ label: "Reconnect", to: "connections" }, {})).toBe("/devices");
+    expect(actionHref({ label: "Reconnect", to: "connections" }, {})).toBe("/connections");
   });
 
   it("is one line on Home, and nothing when nothing is open", () => {

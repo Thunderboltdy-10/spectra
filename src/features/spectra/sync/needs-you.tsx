@@ -29,8 +29,8 @@ export type NeedsYouItem = {
 
 export type NeedsYouList = { entries: NeedsYouItem[]; count: number; more: boolean };
 
-/** Where Connections lives until Phase 3 renames Devices. */
-export const CONNECTIONS_HREF = "/devices";
+/** Where Connections lives. */
+export const CONNECTIONS_HREF = "/connections";
 
 export function useNeedsYou(limit = 3, enabled = true): NeedsYouList | undefined {
   return useQuery(api.needsYou.list, enabled ? { limit } : "skip") as NeedsYouList | undefined;
@@ -66,7 +66,7 @@ export function NeedsYouRow({ entry, onChoose, className }: { entry: NeedsYouIte
       data-needs-you={entry.kind}
       data-working={working ? "" : undefined}
     >
-      <div className="flex min-w-0 items-start gap-2.5">
+      <div className={cn("flex min-w-0 items-start gap-2.5", !inPlace && "flex-1")}>
         <Icon name="needsYou" size={14} accent={look.accent} className="mt-0.5 shrink-0" label={look.word} />
         <div className="min-w-0 flex-1">
           <p className="text-caption font-medium text-[var(--text-primary)]">{entry.title}</p>

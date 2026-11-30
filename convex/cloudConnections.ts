@@ -9,6 +9,8 @@ import { getAuthenticatedActor } from "./identityShared";
 import { BINDINGS_PER_WORK, OFFLINE_ERRORS, PUSH_IDLE_MS, connectionOpensAt, cutWithLastCopy, flagBinding, hasBase, removeBinding } from "./cloudSyncShared";
 import { LAST_COPY_WAIT_MS, ensureChannel } from "./cloudSync";
 import { countLink } from "./sourceMountsShared";
+import { trashNode } from "./orgTreeShared";
+import { PROVIDER_NAME, ability as abilityValue, abilityStates, connectorProvider, defaultNickname, isConnectionColour, nextColour, offeredAbilities } from "./connectionsShared";
 
 /*
  * What a student sees and does with their cloud connections: Notion
@@ -19,16 +21,19 @@ import { countLink } from "./sourceMountsShared";
  */
 
 const tokenEnvelope = v.object({ ciphertext: v.string(), nonce: v.string(), authTag: v.string(), keyVersion: v.number() });
-const provider = v.union(v.literal("notion"), v.literal("google"));
-const kind = v.union(v.literal("notion_page"), v.literal("google_doc"), v.literal("google_sheet"), v.literal("google_slides"));
+const provider = connectorProvider;
+const kind = v.union(
+  v.literal("notion_page"), v.literal("google_doc"), v.literal("google_sheet"), v.literal("google_slides"),
+  v.literal("onedrive_docx"), v.literal("onedrive_xlsx"), v.literal("onedrive_pptx"),
+);
 const CONNECTIONS_LISTED = 20;
 /** Opening a linked work checks the remote once; opened again within this, it doesn't. */
 const OPEN_CHECK_GAP_MS = 60_000;
 
 const KIND_FOR_TYPE: Record<string, Array<Doc<"cloudBindings">["kind"]>> = {
-  document: ["notion_page", "google_doc"],
-  sheets: ["google_sheet"],
-  presentation: ["google_slides"],
+  document: ["notion_page", "google_doc", "onedrive_docx"],
+  sheets: ["google_sheet", "onedrive_xlsx"],
+  presentation: ["google_slides", "onedrive_pptx"],
 };
 
 export function kindFitsWork(kindValue: Doc<"cloudBindings">["kind"], blueprintKey: string) {
@@ -36,7 +41,7 @@ export function kindFitsWork(kindValue: Doc<"cloudBindings">["kind"], blueprintK
 }
 
 function providerOf(kindValue: Doc<"cloudBindings">["kind"]) {
-  return kindValue === "notion_page" ? "notion" as const : "google" as const;
+  return kindValue === "notion_page" ? "notion" as const : kindValue.startsWith("onedrive_") ? "microsoft" as const : "google" as const;
 }
 
 async function ownWork(ctx: Pick<QueryCtx, "db">, workId: Id<"spectraArtifacts">, accountId: Id<"accounts">) {
@@ -50,6 +55,9 @@ function publicConnection(connection: Doc<"cloudConnections">) {
     _id: connection._id,
     provider: connection.provider,
     label: connection.label,
+    nickname: connection.nickname ?? defaultNickname(connection.provider, connection.email, connection.label),
+    colour: connection.colour,
+    abilities: abilityStates(connection),
     iconUrl: connection.iconUrl,
     state: connection.state,
     errorCode: connection.errorCode,
@@ -94,6 +102,11 @@ export const overview = query({
         const own = counted.filter((link) => link.connectionId === connection._id);
         return {
           ...publicConnection(connection),
+          email: connection.email,
+          /** Folders that sync from it (a Drive or OneDrive folder, a Notion page tree). */
+          folders: new Set(own.flatMap((link) => (link.sourceMountId ? [link.sourceMountId] : []))).size,
+          files: own.filter((link) => !link.sourceMountId).length,
+          needsYou: own.filter((link) => link.state === "parked" && !link.lastError?.startsWith("REMOTE_TRASHED")).length,
           linked: own.length,
           syncing: own.filter((link) => link.state === "sending" || link.state === "waiting" || link.pull || link.push).length,
           paused: own.filter((link) => link.state === "parked").length,
@@ -142,6 +155,13 @@ export const save = mutation({
     iconUrl: v.optional(v.string()),
     botId: v.optional(v.string()),
     token: tokenEnvelope,
+    email: v.optional(v.string()),
+    /** The scopes the provider granted; they say which abilities are on. */
+    scopes: v.optional(v.array(v.string())),
+    abilities: v.optional(v.object({
+      files: v.optional(v.literal("on")), calendar: v.optional(v.literal("on")),
+      mail: v.optional(v.literal("on")), tasks: v.optional(v.literal("on")),
+    })),
   },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
@@ -149,7 +169,9 @@ export const save = mutation({
     if (!args.externalId.trim() || args.externalId.length > 200) throw new Error("CONNECTION_INVALID");
     const at = Date.now();
     const fields = {
-      label: args.label.trim().slice(0, 120) || (args.provider === "notion" ? "Notion" : "Google"),
+      label: args.label.trim().slice(0, 120) || PROVIDER_NAME[args.provider],
+      ...(args.email ? { email: args.email.trim().slice(0, 200) } : {}),
+      ...(args.scopes ? { scopes: args.scopes.slice(0, 40).map((scope) => scope.slice(0, 200)) } : {}),
       iconUrl: args.iconUrl && /^https:\/\//.test(args.iconUrl) && args.iconUrl.length < 1_000 ? args.iconUrl : undefined,
       botId: args.botId?.slice(0, 120),
       token: args.token,
@@ -163,7 +185,8 @@ export const save = mutation({
         q.eq("accountId", actor.accountId).eq("provider", args.provider).eq("externalId", args.externalId))
       .unique();
     if (existing) {
-      await ctx.db.patch(existing._id, fields);
+      // Asking again for more (a calendar) keeps what was already on.
+      await ctx.db.patch(existing._id, { ...fields, abilities: { ...(existing.abilities ?? { files: "on" as const }), ...(args.abilities ?? {}) } });
       // Reconnected: whatever waited on the old token goes again.
       const parked = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", existing._id)).take(100);
       for (const binding of parked) if (binding.state === "parked") await flagBinding(ctx, binding, "pull", { unstick: true, trigger: "manual" });
@@ -173,6 +196,9 @@ export const save = mutation({
     if (count.length >= CONNECTIONS_LISTED) throw new Error("CONNECTION_LIMIT: Disconnect one first.");
     return ctx.db.insert("cloudConnections", {
       accountId: actor.accountId, provider: args.provider, externalId: args.externalId, ...fields, createdAt: at,
+      nickname: defaultNickname(args.provider, args.email, fields.label),
+      colour: nextColour(count.map((row) => row.colour)),
+      abilities: args.abilities ?? { files: "on" },
     });
   },
 });
@@ -209,7 +235,7 @@ export const link = mutation({
     const same = existing.find((binding) => binding.provider === connection.provider);
     if (same) {
       if (same.externalId === externalId) return same._id;
-      throw new Error(`ALREADY_LINKED: This work is already linked to ${connection.provider === "notion" ? "a Notion page" : "a Google file"}.`);
+      throw new Error(`ALREADY_LINKED: This work is already linked to ${connection.provider === "notion" ? "a Notion page" : connection.provider === "microsoft" ? "a OneDrive file" : "a Google file"}.`);
     }
     const elsewhere = await ctx.db.query("cloudBindings")
       .withIndex("by_connection_external", (q) => q.eq("connectionId", connection._id).eq("externalId", externalId))
@@ -295,20 +321,37 @@ export const unlink = mutation({
 });
 
 /**
- * Ends a connection. Every artifact stays in Spectra as a copy: each link is
- * read one last time (writing nothing), then goes; when the last one has, the
- * connection goes and the app revokes the token and stops Google's channel.
- * Reads that don't come back in ten minutes are let go as they are.
+ * Ends a connection. By default every artifact stays in Spectra as a copy:
+ * each link is read one last time (writing nothing), then goes; when the last
+ * one has, the connection goes and the app revokes the token and stops
+ * Google's channel. Reads that don't come back in ten minutes are let go as
+ * they are. `remove` puts the linked artifacts (and synced folders) in Trash
+ * instead, where they stay restorable for 30 days.
  */
 export const disconnect = mutation({
-  args: { connectionId: v.id("cloudConnections") },
-  handler: async (ctx, { connectionId }) => {
+  args: { connectionId: v.id("cloudConnections"), remove: v.optional(v.boolean()) },
+  handler: async (ctx, { connectionId, remove }) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     const connection = await ctx.db.get(connectionId);
     if (!connection || connection.accountId !== actor.accountId) return { removed: 0 };
     const bindings = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).take(200);
-    for (const binding of bindings) await cutWithLastCopy(ctx, connection, binding);
+    for (const binding of bindings) {
+      if (!remove) {
+        await cutWithLastCopy(ctx, connection, binding);
+        continue;
+      }
+      await removeBinding(ctx, binding);
+      const node = await ctx.db.query("orgNodes").withIndex("by_kind_source_live", (q) => q.eq("kind", "work").eq("sourceId", String(binding.workId)).eq("deletedAt", undefined)).first();
+      if (node && node.accountId === actor.accountId) await trashNode(ctx, node).catch(() => undefined);
+    }
+    if (remove) {
+      const mounts = await ctx.db.query("sourceMounts").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(200);
+      for (const mount of mounts.filter((row) => row.connectionId === connectionId)) {
+        const root = await ctx.db.get(mount.rootNodeId);
+        if (root && root.deletedAt === undefined) await trashNode(ctx, root).catch(() => undefined);
+      }
+    }
     // Still "active" so the last reads can use it; nothing new starts on a connection being ended.
     await ctx.db.patch(connectionId, { errorCode: "DISCONNECTING", updatedAt: Date.now() });
     await ctx.scheduler.runAfter(0, internal.cloudSync.finishDisconnect, { connectionId });
@@ -336,6 +379,65 @@ export const syncNow = mutation({
       if (!sending) await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
     }
     return { sent: bindings.length };
+  },
+});
+
+/** "Sync now" for a whole account: each of its links goes now, a page at a time. */
+export const syncConnection = mutation({
+  args: { connectionId: v.id("cloudConnections") },
+  handler: async (ctx, { connectionId }) => {
+    const connection = await ownConnection(ctx, connectionId);
+    if (connection.state !== "active") throw new Error("CONNECTION_REVOKED: Reconnect this account first.");
+    const bindings = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).take(ACCOUNT_SYNC_PAGE);
+    const at = Date.now();
+    let sent = 0;
+    for (const binding of bindings) {
+      if (binding.state === "sending") continue;
+      await ctx.db.patch(binding._id, {
+        pull: true, push: true, generation: binding.generation + 1, changedAt: at - PUSH_IDLE_MS, updatedAt: at,
+        state: "waiting", dueAt: at, attempts: 0, lastError: undefined, flaps: 0, flapAt: undefined,
+      });
+      await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
+      sent += 1;
+    }
+    return { sent };
+  },
+});
+
+/** Links shown in Activity; past this the feed says there are more. */
+const ACTIVITY_SHOWN = 60;
+const ACCOUNT_SYNC_PAGE = 100;
+
+/**
+ * Activity: every link the person has, newest change first, with its work's
+ * title and the account it goes through, so one feed covers every account.
+ */
+export const activity = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return { rows: [], more: false };
+    const links = await ctx.db.query("cloudBindings").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(LINKS_COUNTED + 1);
+    const shown = [...links.slice(0, LINKS_COUNTED)].sort((a, b) => (b.syncedAt ?? b.updatedAt) - (a.syncedAt ?? a.updatedAt)).slice(0, ACTIVITY_SHOWN);
+    const rows = await Promise.all(shown.map(async (link) => {
+      const work = await ctx.db.get(link.workId);
+      return {
+        _id: link._id,
+        workId: link.workId,
+        title: work?.title ?? link.externalTitle ?? "Untitled",
+        connectionId: link.connectionId,
+        provider: link.provider,
+        kind: link.kind,
+        externalUrl: link.externalUrl,
+        state: link.state,
+        pull: link.pull,
+        push: link.push,
+        lastError: link.lastError,
+        syncedAt: link.syncedAt,
+        at: link.syncedAt ?? link.updatedAt,
+      };
+    }));
+    return { rows, more: links.length > ACTIVITY_SHOWN };
   },
 });
 
@@ -368,5 +470,59 @@ export const opened = mutation({
       checked += 1;
     }
     return { checked };
+  },
+});
+
+async function ownConnection(ctx: QueryCtx, connectionId: Id<"cloudConnections">) {
+  const actor = await getAuthenticatedActor(ctx);
+  if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
+  const connection = await ctx.db.get(connectionId);
+  if (!connection || connection.accountId !== actor.accountId || connection.errorCode === "DISCONNECTING") throw new Error("CONNECTION_NOT_FOUND");
+  return connection;
+}
+
+/** What the person calls a connection, shown wherever it appears. Empty goes back to the one Spectra gave it. */
+export const rename = mutation({
+  args: { connectionId: v.id("cloudConnections"), nickname: v.string() },
+  handler: async (ctx, { connectionId, nickname }) => {
+    const connection = await ownConnection(ctx, connectionId);
+    const name = nickname.replace(/\s+/g, " ").trim().slice(0, 60);
+    await ctx.db.patch(connection._id, { nickname: name || defaultNickname(connection.provider, connection.email, connection.label), updatedAt: Date.now() });
+  },
+});
+
+/** A connection's colour, one of the prism's six. */
+export const setColour = mutation({
+  args: { connectionId: v.id("cloudConnections"), colour: v.string() },
+  handler: async (ctx, { connectionId, colour }) => {
+    const connection = await ownConnection(ctx, connectionId);
+    if (!isConnectionColour(colour)) throw new Error("CONNECTION_COLOUR_INVALID");
+    await ctx.db.patch(connection._id, { colour, updatedAt: Date.now() });
+  },
+});
+
+/**
+ * Switches an ability off (Spectra stops using it; what it kept for it goes)
+ * or asks for it on. On needs the provider's consent unless it was already
+ * granted, so the answer says whether the app should send the person there.
+ */
+export const setAbility = mutation({
+  args: { connectionId: v.id("cloudConnections"), ability: abilityValue, on: v.boolean() },
+  handler: async (ctx, args) => {
+    const connection = await ownConnection(ctx, args.connectionId);
+    if (!offeredAbilities(connection.provider).includes(args.ability)) throw new Error("ABILITY_NOT_OFFERED");
+    const states = abilityStates(connection);
+    if (states[args.ability] === "not_yet") throw new Error("ABILITY_NOT_YET: This isn't available yet.");
+    const abilities = { ...(connection.abilities ?? { files: "on" as const }) };
+    if (!args.on) {
+      delete abilities[args.ability];
+      await ctx.db.patch(connection._id, { abilities, updatedAt: Date.now() });
+      return { status: "off" as const };
+    }
+    if (states[args.ability] === "on") return { status: "on" as const };
+    // Marked until the consent comes back; the callback switches it on with what was granted.
+    abilities[args.ability] = "needs_permission";
+    await ctx.db.patch(connection._id, { abilities, updatedAt: Date.now() });
+    return { status: "consent" as const };
   },
 });

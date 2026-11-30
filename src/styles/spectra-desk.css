@@ -801,8 +801,6 @@ button.work-slip:active {
   height: 38px;
   flex-shrink: 0;
   place-items: center;
-  border-radius: 10px;
-  background: var(--work-tint);
   color: color-mix(in oklab, var(--work-hue) 82%, var(--text-primary));
 }
 

@@ -2346,6 +2346,38 @@ export const connectorContext = mutation({
 });
 
 /** Claim first-login work atomically across reloads, tabs and devices. */
+/**
+ * The School's node on Connections (03): whether the school uses ManageBac,
+ * how the person's copy stands and when it last updated. A few small reads,
+ * so the map can ask on every visit.
+ */
+export const connectionCard = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return null;
+    const integration = await integrationForSchool(ctx, actor.schoolId);
+    if (!integration || integration.status === "revoked") return null;
+    const [runs, selections, conflicts] = await Promise.all([
+      ctx.db.query("externalSyncRuns").withIndex("by_account_created", (q) => q.eq("accountId", actor.accountId)).order("desc").take(10),
+      ctx.db.query("managebacClassSelections")
+        .withIndex("by_account_integration", (q) => q.eq("accountId", actor.accountId).eq("integrationId", integration._id))
+        .take(100),
+      ctx.db.query("externalSyncConflicts").withIndex("by_account_status", (q) => q.eq("accountId", actor.accountId).eq("status", "open")).take(20),
+    ]);
+    const own = runs.filter((run) => run.integrationId === integration._id);
+    const settled = own.find((run) => run.status === "completed" || run.status === "awaiting_review" || run.status === "partial");
+    return {
+      status: integration.status,
+      running: own.some((run) => run.status === "queued" || run.status === "leased" || run.status === "running"),
+      failed: own[0]?.status === "failed",
+      updatedAt: settled?.completedAt ?? settled?.updatedAt,
+      classes: selections.filter((row) => row.selected).length,
+      toReview: conflicts.filter((row) => row.integrationId === integration._id).length,
+    };
+  },
+});
+
 export const onboardingStatus = query({
   args: {},
   handler: async (ctx) => {

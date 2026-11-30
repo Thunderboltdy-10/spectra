@@ -68,7 +68,7 @@ export function SourceView({
         <Icon name="unlinked" size={28} className="text-[var(--text-tertiary)]" />
         <p className="text-subhead font-medium text-[var(--text-primary)]">This isn’t connected anymore</p>
         <Button asChild variant="secondary" size="sm">
-          <Link href="/profile/connections">Open Connections</Link>
+          <Link href="/connections">Open Connections</Link>
         </Button>
       </div>
     );

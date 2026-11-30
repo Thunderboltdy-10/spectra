@@ -190,7 +190,7 @@ export function projectionFor(
 /** Writes operations into the file and proves them: every slide, word, object,
  * sheet, cell and formula has to be there when it is read back, and nothing the
  * edit left alone may have moved. */
-async function writeOffice({ isSheet, payload, opened, base, projection, operations, aside }: {
+export async function writeOffice({ isSheet, payload, opened, base, projection, operations, aside }: {
   isSheet: boolean;
   payload: Uint8Array;
   opened: Awaited<ReturnType<typeof xlsxLens.open>> | Awaited<ReturnType<typeof pptxLens.open>>;

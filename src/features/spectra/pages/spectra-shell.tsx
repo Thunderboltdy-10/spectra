@@ -172,7 +172,6 @@ import { beginCreation, usePendingCreation } from "../life/use-life";
 import { expectLanding, type WorkRegion } from "../anchors/open-anchor";
 import { useShareInvitations } from "./use-share-invitations";
 import { downloadDocumentBlob } from "../components/artifact-studio-file-utils";
-import { useConnectorReturn } from "../connectors/connections-section";
 import { settingsHref } from "../app-map";
 
 type OverviewLoadState =
@@ -885,7 +884,6 @@ export function SpectraShell({
   const requestedNodeId = searchParams.get("nodeId");
   const surfaceLabel = surface === "library" ? "Library" : "Workspace";
   // Back from Notion's or Google's sign-in: say how it went.
-  useConnectorReturn();
   useEffect(() => {
     const session = readSharedWorkbenchSession(window.localStorage);
     writeSharedWorkbenchSession(

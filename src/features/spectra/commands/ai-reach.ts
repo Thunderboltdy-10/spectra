@@ -701,11 +701,12 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
 
   // Connections
   {
-    id: "connections.providers",
+    id: "connections.connect",
     area: "connections",
-    title: "Connect an account",
-    description: "Connect or disconnect an outside service.",
-    ui: ["app.providers.connect"],
+    title: "Add a connection",
+    description: "Open the Connect sheet on Connections, optionally on Google, Microsoft or Notion, so the user connects an account or this computer. Disconnecting is on the account's own page.",
+    keywords: ["connect google", "connect microsoft", "connect onedrive", "connect notion", "add account", "link account", "sign in to google"],
+    ui: ["app.connections.connect"],
     server: [
       "managebac:configure", "managebac:disconnect", "managebac:reopenBlocked", "managebac:confirmSchoolSetup",
       "cloudConnections:save", "cloudConnections:disconnect",
@@ -729,6 +730,16 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     keywords: ["sync notion", "sync google", "not updating", "resync"],
     server: ["cloudConnections:syncNow"],
     reach: user("It is in the work's Connections menu; the AI's own edits reach linked pages by themselves."),
+  },
+
+  {
+    id: "connections.account",
+    area: "connections",
+    title: "Change an account's name, colour or what Spectra uses",
+    description: "Rename a connected account, give it one of the six colours, switch an ability (files, calendar, mail, tasks) on or off, or sync everything that comes through it now.",
+    keywords: ["rename account", "account colour", "turn off calendar", "stop using mail", "sync google now", "sync onedrive"],
+    server: ["cloudConnections:rename", "cloudConnections:setColour", "cloudConnections:setAbility", "cloudConnections:syncConnection"],
+    reach: user("These are on the account's own page in Connections; switching an ability on goes through the provider's consent, which only the user completes."),
   },
 
   // Sharing

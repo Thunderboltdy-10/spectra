@@ -3244,8 +3244,6 @@
   width: 38px;
   height: 38px;
   place-items: center;
-  border-radius: 10px;
-  background: color-mix(in oklab, var(--ink-orange) 14%, var(--bg-primary));
   color: var(--ink-orange);
 }
 

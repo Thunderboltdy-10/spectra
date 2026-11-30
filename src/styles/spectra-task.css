@@ -1435,8 +1435,6 @@
   height: 28px;
   flex: none;
   place-items: center;
-  border-radius: 8px;
-  background: var(--bg-secondary);
 }
 .school-task-work-name {
   min-width: 0;

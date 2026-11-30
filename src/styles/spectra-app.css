@@ -1253,8 +1253,6 @@ body {
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: var(--control-radius);
-  background: color-mix(in oklab, var(--type-whiteboard) 14%, var(--card-paper));
   color: color-mix(in oklab, var(--type-whiteboard) 70%, var(--text-primary));
 }
 .whiteboard-file-text {
@@ -4391,18 +4389,6 @@ button:not(:disabled),
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  border-radius: var(--control-radius);
-  border: 0;
-  background:
-    radial-gradient(
-      circle at 72% 24%,
-      color-mix(in oklab, white 46%, transparent) 0 1px,
-      transparent 1.8px
-    ),
-    color-mix(in oklab, var(--card-accent) 10%, var(--card-paper));
-  box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--card-accent) 12%, transparent),
-    0 6px 16px -14px color-mix(in oklab, var(--card-accent) 45%, transparent);
 }
 
 .spectra-icon-action {
@@ -10616,12 +10602,6 @@ body {
 .spectra-organizer-row[data-active-work="true"] {
   box-shadow: inset 3px 0
     color-mix(in oklab, var(--brand-primary) 62%, transparent);
-}
-
-@media (min-width: 768px) {
-  .spectra-shell-tab-header:has(#spectra-shell-tab-slot:empty) {
-    display: none;
-  }
 }
 
 .whiteboard-shell {

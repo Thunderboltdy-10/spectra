@@ -1,0 +1,146 @@
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { internalMutation } from "./orgNodeMutation";
+import { storeChannelRow } from "./providerChannelsShared";
+import { ability } from "./connectionsShared";
+import { applyNotionEvent } from "./cloudSync";
+import { platformStopped } from "./platformControls";
+import type { ProviderEvent } from "../shared/provider-events";
+
+/*
+ * Push subscriptions and the batches the events Worker sends
+ * (docs/workspace/03-connections.md, "One change pipeline" and "Channels").
+ * A batch is one Convex call however many pings it gathered; it only flips
+ * flags and bumps versions, and the scans it starts read the providers'
+ * change lists from their saved cursors.
+ */
+
+const DAY_MS = 86_400_000;
+/** Renew what ends within this; the job runs every 6 hours, so nothing ends unseen. */
+const RENEW_AHEAD_MS = DAY_MS;
+/** A connection idle this long lets its channels lapse; opening a work or Sync now checks once instead. */
+const USED_WITHIN_MS = 7 * DAY_MS;
+/** A scan already asked for within this is not asked for again. */
+const SCAN_GAP_MS = 4_000;
+const CHANNELS_PER_RUN = 100;
+
+export const store = internalMutation({
+  args: {
+    connectionId: v.id("cloudConnections"),
+    ability,
+    resource: v.string(),
+    channelId: v.string(),
+    resourceId: v.optional(v.string()),
+    expiresAt: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const connection = await ctx.db.get(args.connectionId);
+    if (!connection) return { status: "missing" as const };
+    await storeChannelRow(ctx, { connection, ...args });
+    return { status: "stored" as const };
+  },
+});
+
+async function countOn(ctx: MutationCtx, channelId: string | undefined, pings: number, at: number) {
+  if (!channelId) return;
+  const row = await ctx.db.query("providerChannels").withIndex("by_channel", (q) => q.eq("channelId", channelId)).first();
+  if (row) await ctx.db.patch(row._id, { pings: row.pings + pings, batches: row.batches + 1, version: row.version + 1, lastPingAt: at, updatedAt: at });
+}
+
+/** Asks for one scan of a connection's change list, unless one is already on its way. */
+async function scanSoon(ctx: MutationCtx, connection: Doc<"cloudConnections">, at: number) {
+  if (connection.changesDueAt && connection.changesDueAt > at - SCAN_GAP_MS) return false;
+  await ctx.db.patch(connection._id, { changesDueAt: at, updatedAt: at });
+  await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id, provider: connection.provider } });
+  return true;
+}
+
+/**
+ * One gathered batch from the events Worker (already checked by it and by
+ * the signature on the batch). Answers the Notion bots whose edits are
+ * Spectra's own, so the Worker drops those for an hour.
+ */
+export const batch = internalMutation({
+  args: { events: v.array(v.any()), pings: v.number() },
+  handler: async (ctx, { events: raw, pings }) => {
+    const events = raw as ProviderEvent[];
+    const at = Date.now();
+    const ignoreAuthors: Record<string, string[]> = {};
+    let scans = 0;
+    let flagged = 0;
+    const share = events.length ? Math.max(1, Math.round(pings / events.length)) : 0;
+    // Held: opening a work or Sync now catches up once the stop lifts.
+    if (await platformStopped(ctx, "background")) return { ok: true as const, scans, flagged, stopped: true };
+    for (const event of events.slice(0, 500)) {
+      if (event.provider === "notion" && event.notion) {
+        const result = await applyNotionEvent(ctx, event.notion);
+        flagged += result.flagged;
+        const workspace = event.notion.workspaceId;
+        if (workspace && !ignoreAuthors[event.key]) {
+          const connections = await ctx.db.query("cloudConnections").withIndex("by_external", (q) => q.eq("provider", "notion").eq("externalId", workspace)).take(20);
+          ignoreAuthors[event.key] = connections.flatMap((row) => (row.botId ? [row.botId] : []));
+        }
+        continue;
+      }
+      const connectionId = event.connectionId ? ctx.db.normalizeId("cloudConnections", event.connectionId) : null;
+      const connection = connectionId ? await ctx.db.get(connectionId) : null;
+      if (!connection || connection.state !== "active" || connection.provider !== event.provider || connection.errorCode === "DISCONNECTING") continue;
+      await countOn(ctx, event.channelId, share, at);
+      if (event.lifecycle) {
+        // Graph lost the subscription or wants it authorised again: make it afresh, then read from the saved cursor.
+        await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id, provider: connection.provider } });
+        if (event.lifecycle === "missed" && await scanSoon(ctx, connection, at)) scans += 1;
+        continue;
+      }
+      // Calendars, mail and tasks only bump the channel's version (04, 05); files list what changed.
+      if (event.ability !== "files") continue;
+      if (await scanSoon(ctx, connection, at)) scans += 1;
+    }
+    return { ok: true as const, scans, flagged, ...(Object.keys(ignoreAuthors).length ? { ignoreAuthors } : {}) };
+  },
+});
+
+/**
+ * Every 6 hours: channels that end within a day are renewed, and ones found
+ * lapsed are made again with one catch-up listing, so nothing is missed, only
+ * late. Only connections used this week keep theirs.
+ */
+export const renew = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const at = Date.now();
+    if (await platformStopped(ctx, "background")) return { renewed: 0, lapsed: 0, removed: 0 };
+    const due = await ctx.db.query("providerChannels")
+      .withIndex("by_state_expiry", (q) => q.eq("state", "active").lt("expiresAt", at + RENEW_AHEAD_MS))
+      .take(CHANNELS_PER_RUN);
+    let renewed = 0;
+    let lapsed = 0;
+    const asked = new Set<string>();
+    for (const row of due) {
+      const connection = await ctx.db.get(row.connectionId);
+      if (!connection || connection.state !== "active") {
+        await ctx.db.delete(row._id);
+        continue;
+      }
+      const ended = row.expiresAt <= at;
+      if (ended) {
+        await ctx.db.patch(row._id, { state: "lapsed", updatedAt: at });
+        lapsed += 1;
+      }
+      if (at - connection.lastUsedAt > USED_WITHIN_MS || asked.has(connection._id)) continue;
+      asked.add(connection._id);
+      await ctx.scheduler.runAfter(renewed * 2_000, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id, provider: connection.provider } });
+      if (ended) await scanSoon(ctx, connection, at);
+      renewed += 1;
+    }
+    // A channel that lapsed a month ago belongs to a connection nobody uses; it is made again when it is.
+    const stale = await ctx.db.query("providerChannels")
+      .withIndex("by_state_expiry", (q) => q.eq("state", "lapsed").lt("expiresAt", at - 30 * DAY_MS))
+      .take(CHANNELS_PER_RUN);
+    for (const row of stale) await ctx.db.delete(row._id);
+    return { renewed, lapsed, removed: stale.length };
+  },
+});
+

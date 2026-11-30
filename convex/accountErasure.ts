@@ -553,6 +553,7 @@ const ACCOUNT_TABLES: TableStep[] = [
       return 1;
     },
   ),
+  drain((ctx, id, n) => ctx.db.query("providerChannels").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", id)).take(n), async (ctx, row) => {
     await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: {
       kind: "revoke", provider: row.provider, accountId: row.accountId, token: row.token,

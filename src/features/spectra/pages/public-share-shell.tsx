@@ -125,10 +125,9 @@ function ArtifactCard({
     >
       <span className="flex items-start gap-3">
         <span
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-card"
-          style={{ background: type?.soft ?? "var(--bg-secondary)" }}
+          className="flex h-9 w-9 shrink-0 items-center justify-center"
         >
-          <Icon name={type?.glyph ?? "document"} size={16} accent={type?.color} />
+          <Icon name={type?.glyph ?? "document"} size={22} accent={type?.color} />
         </span>
         <span className="min-w-0">
           <span className="block truncate text-ui font-semibold text-[var(--text-primary)]">

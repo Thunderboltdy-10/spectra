@@ -24,7 +24,7 @@ export function safeReturn(value: string | null | undefined) {
   return value.slice(0, 500);
 }
 
-export function createState(input: { accountId: string; provider: string; returnTo: string }) {
+export function createState(input: { accountId: string; provider: string; returnTo: string; abilities?: string[] }) {
   const nonce = randomBytes(18).toString("base64url");
   const body = Buffer.from(JSON.stringify({ ...input, nonce, expiresAt: Date.now() + TTL_MS })).toString("base64url");
   const signature = createHmac("sha256", key()).update(body).digest("base64url");
@@ -39,10 +39,11 @@ export function readState(state: string | null, cookieNonce: string | undefined,
   if (received.length !== expected.length || !timingSafeEqual(received, expected)) return null;
   try {
     const value = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as {
-      accountId: string; provider: string; returnTo: string; nonce: string; expiresAt: number;
+      accountId: string; provider: string; returnTo: string; nonce: string; expiresAt: number; abilities?: unknown;
     };
     if (value.provider !== provider || value.expiresAt < Date.now() || value.nonce !== cookieNonce) return null;
-    return { accountId: value.accountId, returnTo: safeReturn(value.returnTo) };
+    const abilities = Array.isArray(value.abilities) ? value.abilities.filter((entry): entry is string => typeof entry === "string").slice(0, 4) : [];
+    return { accountId: value.accountId, returnTo: safeReturn(value.returnTo), abilities };
   } catch {
     return null;
   }

@@ -5,13 +5,13 @@ import { openWorkInSide } from "../components/side-open";
 import { useNetworkPermission } from "../bridge/network-permission";
 import { useDesktop } from "../desktop/desktop";
 import { SubscriptionStatus } from "../ai/provider-setup";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useSyncBacklog } from "./sync-backlog";
 import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
-import { Icon } from "@/components/icons";
+import { Icon, type IconName } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
@@ -85,7 +85,10 @@ type Confirm =
  * starts here (or from the command bar and Spectra AI, which ask this page
  * to), and every action is also an app command.
  */
-export function DevicesPage() {
+/** Inside Connections (03) the page keeps its own sections as a second, quieter row of tabs under Connections' tabs. */
+export type DevicesEmbed = { title: string; tabs: ReactNode };
+
+export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
   const local = useBridgeHealth();
   const permission = useNetworkPermission();
   const { isAuthenticated } = useConvexAuth();
@@ -512,7 +515,7 @@ export function DevicesPage() {
   };
   const moving = queue.now.length > 0;
   const tabs = [
-    { id: "overview", label: "Overview", icon: "home" as const },
+    { id: "overview", label: embed ? "Computers" : "Overview", icon: (embed ? "computer" : "home") as IconName },
     { id: "activity", label: "Activity", icon: "syncing" as const, count: queue.needs.length || undefined, busy: moving, alert: queue.needs.length > 0 },
     { id: "files", label: "Files", icon: "folder" as const },
     { id: "office", label: "Office", icon: "document" as const },
@@ -524,8 +527,9 @@ export function DevicesPage() {
       <div className="spectra-wave-y relative isolate flex h-full min-h-0 flex-1" data-spectra-app-surface="true" data-devices-page>
         <div className="devices-scroll min-w-0 flex-1 overflow-y-auto">
           <PageBody className="hub-body">
-            <PageHeader title="Devices" commands={commands} plan={BAR_PLAN} barLabel="Devices commands" accessory={<SubscriptionStatus />} description={tab === "overview" ? undefined : summary.sentence} />
-            <PanelTabs label="Devices sections" tabs={tabs} value={tab} onChange={(id) => go(id as HubTab)} className="hub-tabs" />
+            <PageHeader title={embed?.title ?? "Devices"} lifeKey={embed?.title} commands={commands} plan={BAR_PLAN} barLabel={embed ? "Computers commands" : "Devices commands"} accessory={<SubscriptionStatus />} description={tab === "overview" ? undefined : summary.sentence} />
+            {embed?.tabs}
+            <PanelTabs label={embed ? "Computers sections" : "Devices sections"} tabs={tabs} value={tab} onChange={(id) => go(id as HubTab)} className={embed ? "hub-tabs hub-tabs--inner" : "hub-tabs"} />
             <p role="status" aria-live="polite" className="hub-notice">
               {notice}
             </p>

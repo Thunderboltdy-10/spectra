@@ -130,7 +130,7 @@ const APP_SPECS: readonly AppSpec[] = [
   },
   {
     id: "app.devices.open",
-    description: "Open the Devices page without changing anything.",
+    description: "Open Connections (computers and accounts) without changing anything.",
     risk: "safe",
     availability: "readable",
     choreography: { target: "devices-route" },
@@ -297,13 +297,11 @@ const APP_SPECS: readonly AppSpec[] = [
     choreography: { target: "settings-security" },
   },
   {
-    id: "app.providers.connect",
-    description: "Future provider adapters are deliberately unavailable in this release.",
-    risk: "always-confirm",
-    availability: {
-      reason: "Future provider connections are deferred until an adapter exists.",
-    },
-    choreography: { target: "settings-control", region: "providers" },
+    id: "app.connections.connect",
+    description: "Open the Connect sheet on Connections, optionally on one provider. The user signs in on the provider's own page.",
+    risk: "safe",
+    availability: "readable",
+    choreography: { target: "devices-route", region: "connect" },
   },
 ];
 

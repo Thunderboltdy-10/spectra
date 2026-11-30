@@ -1,0 +1,26 @@
+{
+  // Spectra's events Worker (docs/workspace/03-connections.md, "One change
+  // pipeline for every provider"). Providers push here; Convex sees one call
+  // per gathered batch. `npm run dev` runs it locally on 8787 with LOCAL=1,
+  // which also opens POST /test for /dev's "Send a test event". CONVEX_SITE_URL is
+  // instance 8's site address; another instance passes --var CONVEX_SITE_URL:<its address>.
+  //
+  // Secrets (wrangler secret put, or .dev.vars locally): EVENTS_KEY (the same
+  // value as Convex's SPECTRA_EVENTS_KEY), NOTION_WEBHOOK_VERIFICATION_TOKEN.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spectra-events",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "durable_objects": { "bindings": [{ "name": "GATHERER", "class_name": "Gatherer" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Gatherer"] }],
+  "vars": { "LOCAL": "0", "CONVEX_SITE_URL": "http://127.0.0.1:3003" },
+  "env": {
+    "staging": {
+      "name": "spectra-events-staging",
+      // Replaced with the staging deployment's site address when staging is made (README).
+      "vars": { "LOCAL": "0", "CONVEX_SITE_URL": "https://staging-deployment.convex.site" },
+      "durable_objects": { "bindings": [{ "name": "GATHERER", "class_name": "Gatherer" }] }
+    }
+  }
+}

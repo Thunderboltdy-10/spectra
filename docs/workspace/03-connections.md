@@ -24,11 +24,11 @@ Sub-pages (addresses under `/connections`):
 | Sub-page | What it holds |
 | --- | --- |
 | **Overview** | The map, Used in, the state sentence, Needs you (three, then "See all"), Add a connection |
-| **Each computer** | Today's Devices content for that computer: on or off, version and updates, synced folders, files found but not added, where new artifacts are kept, saving Spectra's changes to its files, OneNote, which AI runtimes it has (shown, configured in Settings), diagnostics, Remove this computer |
+| **Computers** (`/connections/computers`) | Today's Devices page inside Connections' tabs, its own sections as a quieter second row (Computers, Activity, Files, Office, Settings). Per computer: on or off, version and updates, synced folders, files found but not added, where new artifacts are kept, saving Spectra's changes to its files, OneNote, which AI runtimes it has (shown, configured in Settings), diagnostics, Remove this computer |
 | **Each account** | What Spectra uses (one row per ability, below), permissions in plain words, its activity, nickname and colour, Sync now, Pause, Reconnect, Disconnect |
 | **School** | What ManageBac brings (classes, tasks, lessons), the person's own choices (today's School › Sync), last update. Admin settings stay in School admin |
 | **Activity** | The one feed of what syncing did, filtered by connection and by kind (added, changed, renamed, moved, deleted, clashes); each line opens its thing |
-| **Settings** | Defaults for new synced folders: where new artifacts are kept (shown once a computer is connected), the Sync settings defaults (02), which kinds of files to skip, the default answers to the first-time questions |
+| **Settings** | Computers › Settings, not a tab of its own: defaults for new synced folders, where new artifacts are kept (shown once a computer is connected), the Sync settings defaults (02), which kinds of files to skip, the default answers to the first-time questions. Only computers have these defaults today; when an account gains one, it goes on that account's page |
 
 ### The map
 
@@ -41,6 +41,12 @@ Sub-pages (addresses under `/connections`):
   on it while Waiting, a filled dot on the node for Needs you, dotted for Paused, broken for No access. A connection
   with nothing in use yet is dashed.
 - Pressing a node opens its page; hovering shows its state sentence.
+- Any node can be dragged anywhere on the map (Alt+arrows from the keyboard). Its line follows live and leaves from
+  the side facing the prism. The place is kept with the account (`integrations.mapPlaces`, an offset from the node's
+  own spot), written once when the node is put down, never during the drag, and with no "saved" sign. "Put everything
+  back" (top right, only when something was moved) returns every node to its spot.
+- Marks stand alone, with no tile behind them: Google's G, Microsoft's squares and Notion's N in their own colours;
+  an account's colour is the small dot at its mark's foot.
 - On narrow screens the map becomes a vertical list with the prism at the top and lines drawn down the left.
 
 ### Used in
@@ -194,9 +200,10 @@ provider goes through the same steps:
 
 1. **A ping arrives** at Spectra's events Worker on Cloudflare, one route per provider.
 2. **Verify** it in the Worker: Notion's signature, Graph's client secret (and its validation handshake), Drive's
-   channel token, Gmail's Pub/Sub signature. Anything else is dropped. Events caused by Spectra's own writes (Notion's
-   bot id, Graph and Drive changes whose version Spectra itself just wrote, kept in the Durable Object for 5 minutes)
-   are dropped too.
+   channel token, Gmail's Pub/Sub signature. Anything else is dropped. Notion events made only by the connection's own
+   bot (Spectra's edits coming back) are dropped here for an hour; Convex names those bots in its answer to each
+   batch. Drive and Graph echoes are dropped in Convex when it reads the change list (step 5), because only Convex
+   knows which version it wrote last; one batch costs one call either way.
 3. **Gather** in a Durable Object per connection: it keeps the set of changed resources and starts a 5 s timer on the
    first ping (10 s for mail and calendars). Repeated pings inside the window cost nothing in Convex.
 4. **One Convex call per batch**: when the timer fires, the Durable Object sends the batch (connection, resources,
@@ -220,8 +227,9 @@ go through the Worker proxy, which holds the token for the request only. Server-
 watching (syncing an unopened folder, writing an edit after the tab closed).
 
 **Channels.** Every push subscription is one row of `providerChannels` (new): provider, connection, ability, the
-resource watched (a drive, a calendar, a mailbox, a task list, a Notion workspace), the channel id and secret, its
-expiry, the last ping and its state. One job every 6 hours renews each channel that expires within the next 24 hours.
+resource watched (a drive, a calendar, a mailbox, a task list, a Notion workspace), the channel id, its expiry, the
+last ping, its counters and its state. The secret a channel carries (Drive's channel token, Graph's clientState) is
+not stored: it is the connection id signed with the events key, so the Worker checks a ping with no lookup. One job every 6 hours renews each channel that expires within the next 24 hours.
 A channel found lapsed is created again and followed by one catch-up listing from the saved cursor, so nothing is
 missed, only late.
 
@@ -249,7 +257,7 @@ Providers only push to public HTTPS addresses. Local development needs no tunnel
 
 | Where | How changes are noticed |
 | --- | --- |
-| Local development | No pushes. The version check on open, Sync now, and an optional poll every 2 minutes for links opened in the last hour (dev only, off by default). The events Worker runs locally with `wrangler dev`; a **Send a test event** button on `/dev` posts a correctly signed fake event for each provider to it, so the whole pipeline runs locally |
+| Local development | No pushes. The version check on open, Sync now, and an optional poll every 2 minutes for links opened in the last hour (dev only, off by default). The events Worker runs locally with `npm run dev` in `workers/events` (its README); **Send a test event** on `/dev/events` posts a correctly signed fake event for each connection to it, so the whole pipeline runs locally. Microsoft needs `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET` in the instance's env before a real account can connect; until then the Connect sheet says it isn't set up |
 | Local, with real pushes | When a test needs a real provider push, the agent starts a free Cloudflare quick tunnel (`cloudflared tunnel --url http://localhost:8787`, no account needed; the `cloudflared` npm package downloads the binary) and registers that address as the test channel's webhook. The tunnel is stopped and the channel removed when the test ends. Notion's webhook address is fixed per integration, so Notion real-push tests run on staging |
 | Staging | A separate Convex deployment, a Vercel deployment and a Worker at fixed HTTPS addresses. It reuses the development OAuth apps with one more redirect address. The development Notion integration's webhook points at staging. Drive and Graph subscriptions are created by staging with its own address |
 | Production | Production OAuth apps and keys, used nowhere else. Nothing in this plan deploys to production Convex (10) |

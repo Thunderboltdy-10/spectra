@@ -60,15 +60,15 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
   {
     id: "devices",
-    path: "/devices",
+    path: "/connections/computers",
     section: "overview",
     targets: [".hub-band", PAGE],
     say: () =>
-      "Devices links your computers to Spectra. This band is live: your class folders are already syncing, and it shows what's moving right now.",
+      "Your computers connect to Spectra here. This band is live: your class folders are already syncing, and it shows what's moving right now.",
   },
   {
     id: "devices-activity",
-    path: "/devices",
+    path: "/connections/computers",
     section: "activity",
     targets: ["[data-hub-section='activity']", PAGE],
     say: () =>
@@ -76,7 +76,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
   {
     id: "devices-files",
-    path: "/devices",
+    path: "/connections/computers",
     section: "files",
     targets: ["[data-hub-section='files']", PAGE],
     say: () =>
@@ -84,7 +84,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
   {
     id: "devices-office",
-    path: "/devices",
+    path: "/connections/computers",
     section: "office",
     targets: ["[data-hub-section='office']", PAGE],
     say: () =>
@@ -92,7 +92,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
   {
     id: "devices-settings",
-    path: "/devices",
+    path: "/connections/computers",
     section: "settings",
     targets: ["[data-hub-section='settings']", PAGE],
     say: () =>

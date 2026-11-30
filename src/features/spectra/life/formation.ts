@@ -293,6 +293,8 @@ export class Formation {
 
   private matchStrokes(source: Formation): [number, number, number, boolean][] {
     const pairs: [number, number, number, boolean][] = [];
+    // A figure with no strokes yet (still loading) has no dots to hand over.
+    if (!source.strokes.length) return pairs;
     this.strokes.forEach((t, index) => {
       // Stroke k takes stroke k's dots; strokes the source lacks take its first (outer) stroke's.
       const from = index < source.strokes.length ? index : 0;

@@ -188,8 +188,6 @@
   flex: none;
   width: 30px;
   height: 30px;
-  border-radius: var(--control-radius);
-  background: var(--bg-secondary);
   color: var(--text-secondary);
   transition:
     background var(--motion-fast) var(--ease-standard),
@@ -198,20 +196,15 @@
 }
 
 .find-row[data-active] .find-tile {
-  background: var(--bg-elevated);
   color: var(--text-primary);
   transform: scale(1.06);
-  box-shadow: var(--shadow-sm);
 }
 
 .find-tile[data-kind="ask"] {
-  background: transparent;
 }
 
 .find-tile[data-kind="outside"],
 .find-tile[data-kind="look"] {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border-default);
 }
 
 .find-text {

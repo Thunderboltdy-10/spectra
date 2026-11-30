@@ -1,5 +1,6 @@
 import "server-only";
 
+import { channelToken } from "../../../../shared/provider-events";
 import type { ConnectorTokens } from "../crypto";
 import { regionsToDocument } from "../document-lens";
 import { connectorGateway } from "../gateway";
@@ -175,10 +176,19 @@ export async function scanGoogleChanges(connectionId: string) {
   return { state: latest.length ? "flagged" : "unchanged" };
 }
 
-const pushAddress = () => {
+/**
+ * Where Drive sends its pings, and the token it carries back: the events
+ * Worker with a token signed from the connection (03, "One change
+ * pipeline"); before the Worker is set up, Convex's own route with the
+ * connection's id, as it always was.
+ */
+async function pushTarget(connectionId: string) {
+  const events = process.env.SPECTRA_EVENTS_URL?.trim().replace(/\/$/, "");
+  const key = process.env.SPECTRA_EVENTS_KEY?.trim();
+  if (events?.startsWith("https://") && key) return { address: `${events}/google`, token: await channelToken(key, "google", connectionId) };
   const site = process.env.NEXT_PUBLIC_CONVEX_SITE_URL?.replace(/\/$/, "");
-  return site && site.startsWith("https://") ? `${site}/connectors/google` : null;
-};
+  return site && site.startsWith("https://") ? { address: `${site}/connectors/google`, token: connectionId } : null;
+}
 
 /** A fresh push channel for the connection's Drive changes, the old one stopped. */
 export async function renewGoogleChannel(connectionId: string) {
@@ -188,14 +198,14 @@ export async function renewGoogleChannel(connectionId: string) {
   if (connection.channelId && connection.channelResourceId)
     await client.stopChannel(connection.channelId, connection.channelResourceId).catch(() => undefined);
   const pageToken = connection.changesPageToken ?? await client.startPageToken();
-  const address = pushAddress();
-  if (!address) {
+  const target = await pushTarget(connectionId);
+  if (!target) {
     // Google only pushes to https; a local stack checks on open and on Sync now instead.
     if (!connection.changesPageToken) await connectorGateway("changes", { connectionId, pageToken, changes: [] });
     return { state: "unreachable" };
   }
   const expiration = Date.now() + CHANNEL_DAYS * 86_400_000 - 3_600_000;
-  const channel = await client.watch(pageToken, address, connectionId, expiration);
+  const channel = await client.watch(pageToken, target.address, target.token, expiration);
   await connectorGateway("channel", {
     connectionId, channelId: channel.id, resourceId: channel.resourceId,
     expiresAt: Number(channel.expiration) || expiration, pageToken,

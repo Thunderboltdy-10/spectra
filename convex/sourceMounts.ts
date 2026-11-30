@@ -1,3 +1,4 @@
+import { connectorProvider } from "./connectionsShared";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -24,11 +25,12 @@ type Reader = Pick<QueryCtx, "db">;
 
 /** Read at most this many links or folders of one synced folder at once. */
 
-const provider = v.union(v.literal("notion"), v.literal("google"));
+const provider = connectorProvider;
 
-export const sourceExternalId = (kind: "notion" | "google", raw: string) => {
+export const sourceExternalId = (kind: "notion" | "google" | "microsoft", raw: string) => {
   const id = kind === "notion" ? raw.replace(/-/g, "").toLowerCase() : raw;
-  if (!/^[A-Za-z0-9_-]{8,200}$/.test(id)) throw new Error("REMOTE_INVALID");
+  // OneDrive's ids carry a "!" (personal drives) between the drive and the item.
+  if (!(kind === "microsoft" ? /^[A-Za-z0-9_!-]{8,200}$/ : /^[A-Za-z0-9_-]{8,200}$/).test(id)) throw new Error("REMOTE_INVALID");
   return id;
 };
 

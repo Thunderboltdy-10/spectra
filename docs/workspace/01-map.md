@@ -52,6 +52,25 @@ Two panes, two rows of tabs, and nothing else to learn:
   Forward work across tabs as they do across pages (below).
 - Narrow screens: one pane; the Side row folds into Main's (329).
 
+How it is built (`src/features/spectra/panes/`):
+
+- `pane-model.ts` is pure: following an address, opening, closing, moving and cycling tabs, and reading kept tabs.
+  A Main tab follows the address like a browser tab; a sub-page (Connections' Computers) stays in its page's tab, and
+  a place another tab already shows brings that tab forward instead. Main keeps 12 tabs, Side 6; past that the oldest
+  goes. One store (`pane-store.ts`, `spectra.panes.v1`, cleared on sign-out) serves both rows, the Side host and every
+  drag.
+- The Library and a workspace unfold, in their tab's place in Main's row, into their own open works (the shell's tab
+  slot), so their works are tabs in the same row rather than a second row.
+- Side is one per device, not per page: the same tabs come back on every page that has a Side. Home, the Library and
+  Agents keep their own side panels for now; dropping there opens Main instead. One artifact at a time beside, any
+  number of threads (each kept mounted, so switching keeps scroll and draft). Pages that can sit beside: an account
+  (`side:account:<id>`, from Connections' "Open beside"); "Open full size" on its row moves it to Main.
+- Tabs drag with the browser's own drag; the island's cards lift out (drag upward past the island) and land with
+  `spotAt`. With no Side open, the right edge offers "Open beside" while something is dragged.
+- The tab row sits outside `#main-content`, so "Skip to content" passes it.
+- A browser keeps Ctrl+W and Ctrl+Tab for itself; they work in Spectra's desktop window. Ctrl+Alt+arrows work
+  everywhere.
+
 ## Moving around without getting lost
 
 - **Sub-pages and folders open inside the page.** The rail, the page title and the tabs stay still; only the content

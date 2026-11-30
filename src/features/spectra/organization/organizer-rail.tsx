@@ -366,13 +366,13 @@ function RailBranch({
               <span
                 aria-hidden
                 className="rail-folder-chip flex size-[22px] shrink-0 items-center justify-center rounded-chip"
-                style={{ backgroundColor: isPicked ? "var(--brand-primary)" : identity.soft }}
+                style={isPicked ? { backgroundColor: "var(--brand-primary)" } : undefined}
               >
                 {isPicked ? (
                   <Check className="rail-folder-check size-[13px] text-[var(--bg-primary)]" strokeWidth={2.4} />
                 ) : (
                   <Icon
-                    className="size-[14px]"
+                    className="size-[17px]"
                     style={{ color: identity.color }}
                     strokeWidth={1.9}
                   />

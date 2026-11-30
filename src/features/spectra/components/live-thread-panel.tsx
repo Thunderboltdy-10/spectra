@@ -60,6 +60,7 @@ export function LiveThreadPanel({
         <header className="flex h-14 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-[var(--card-border-soft)] pl-5 pr-3">
           <div className="min-w-0 flex-1 overflow-hidden">
             <h2
+              data-thread-title=""
               className="truncate font-display text-title font-medium leading-6 text-[var(--text-primary)]"
               title={title || "Thread"}
             >

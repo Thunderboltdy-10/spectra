@@ -71,7 +71,7 @@ describe("Connections in one shape", () => {
   it("shows a computer's synced folders and where they sit", async () => {
     const { t, deviceId } = await setup();
     const view = await t.withIdentity(identity).query(api.connections.source, { key: `computer:${deviceId}` });
-    expect(view).toMatchObject({ name: "Ana's laptop", manage: "/devices", folders: [{ name: "Biology", place: "Library", files: 3 }] });
+    expect(view).toMatchObject({ name: "Ana's laptop", manage: "/connections/computers", folders: [{ name: "Biology", place: "Library", files: 3 }] });
   });
 
   it("reads within its budget however many folders there are", async () => {

@@ -71,7 +71,7 @@ export function FolderIssuesProvider({ children }: { children: ReactNode }) {
           detail: words.detail,
           grantId: mount.grantId,
           href: DEVICES_HREF,
-          hrefLabel: "Open Devices",
+          hrefLabel: "Open Computers",
         });
       }
       return found;

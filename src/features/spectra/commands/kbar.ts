@@ -87,6 +87,7 @@ const K_BAR_COMMAND_IDS = new Set([
   "app.managebac.select-classes",
   "app.managebac.import-resource",
   "app.devices.open",
+  "app.connections.connect",
   "app.devices.pair",
   "app.devices.add-folder",
   "app.devices.add-files",

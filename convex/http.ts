@@ -1,6 +1,7 @@
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { parseBatch, verifyBatch } from "../shared/provider-events";
 
 /*
  * Webhooks from cloud providers (docs/connectors/README.md). Each one is
@@ -88,6 +89,27 @@ http.route({
     if (!channelId || !token || channelId.length > 200 || token.length > 200) return new Response(null, { status: 200 });
     await ctx.runMutation(internal.cloudSync.googlePing, { channelId, token, state });
     return new Response(null, { status: 200 });
+  }),
+});
+
+/**
+ * One gathered batch from the events Worker (03, "One change pipeline"): the
+ * Worker already checked each ping, and signs the batch with the events key.
+ * One Convex call however many pings it holds.
+ */
+http.route({
+  path: "/connectors/batch",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const key = process.env.SPECTRA_EVENTS_KEY?.trim();
+    if (!key) return new Response("Not configured", { status: 503 });
+    const body = await request.text();
+    if (body.length > 1_000_000) return new Response("Too large", { status: 413 });
+    if (!(await verifyBatch(key, body, request.headers.get("x-spectra-signature")))) return new Response("Forbidden", { status: 401 });
+    const batch = parseBatch(body);
+    if (!batch) return new Response("Bad request", { status: 400 });
+    const answer = await ctx.runMutation(internal.providerChannels.batch, { events: batch.events, pings: batch.pings });
+    return Response.json(answer);
   }),
 });
 

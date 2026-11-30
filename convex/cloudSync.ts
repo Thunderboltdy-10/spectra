@@ -1,3 +1,5 @@
+import { connectorProvider } from "./connectionsShared";
+import { removeChannels, storeChannelRow } from "./providerChannelsShared";
 import { v } from "convex/values";
 import { setLiveVector, withLiveVector } from "./artifactLiveState";
 import { internal } from "./_generated/api";
@@ -89,6 +91,7 @@ export const finishDisconnect = internalMutation({
       return { done: false };
     }
     await removeMountsForConnection(ctx, connectionId);
+    await removeChannels(ctx, connectionId);
     await ctx.db.delete(connectionId);
     await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: {
       kind: "revoke", provider: connection.provider, accountId: connection.accountId, token: connection.token,
@@ -235,12 +238,12 @@ export const claim = internalMutation({
 
 const job = v.union(
   v.object({ kind: v.literal("binding"), bindingId: v.id("cloudBindings"), generation: v.number(),
-    provider: v.optional(v.union(v.literal("notion"), v.literal("google"))) }),
-  v.object({ kind: v.literal("changes"), connectionId: v.id("cloudConnections"), round: v.optional(v.number()) }),
-  v.object({ kind: v.literal("channel"), connectionId: v.id("cloudConnections") }),
+    provider: v.optional(connectorProvider) }),
+  v.object({ kind: v.literal("changes"), connectionId: v.id("cloudConnections"), round: v.optional(v.number()), provider: v.optional(connectorProvider) }),
+  v.object({ kind: v.literal("channel"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider) }),
   v.object({
     kind: v.literal("revoke"),
-    provider: v.union(v.literal("notion"), v.literal("google")),
+    provider: connectorProvider,
     accountId: v.id("accounts"),
     token: v.object({ ciphertext: v.string(), nonce: v.string(), authTag: v.string(), keyVersion: v.number() }),
     channelId: v.optional(v.string()),
@@ -284,7 +287,7 @@ export const send = internalAction({
     } else if (work.kind === "changes" && outcome.state === "more" && (work.round ?? 0) + 1 < SCAN_ROUNDS) {
       // A long run of Drive changes: the next round starts where this one stopped.
       await ctx.scheduler.runAfter(2_000, internal.cloudSync.send, {
-        job: { kind: "changes", connectionId: work.connectionId, round: (work.round ?? 0) + 1 },
+        job: { kind: "changes", connectionId: work.connectionId, round: (work.round ?? 0) + 1, provider: work.provider },
       });
     }
   },
@@ -623,58 +626,64 @@ export const leaseRefresh = internalMutation({
 
 // ---------------------------------------------------------------- Notion
 
+const notionEventArgs = {
+  type: v.string(),
+  pageId: v.string(),
+  parentId: v.optional(v.string()),
+  workspaceId: v.string(),
+  authors: v.array(v.object({ id: v.string(), type: v.string() })),
+};
+export type NotionEvent = { type: string; pageId: string; parentId?: string; workspaceId: string; authors: Array<{ id: string; type: string }> };
+
 /** One signed Notion event. Our own bot's edits are dropped before any fetch. */
 export const notionEvent = internalMutation({
-  args: {
-    type: v.string(),
-    pageId: v.string(),
-    parentId: v.optional(v.string()),
-    workspaceId: v.string(),
-    authors: v.array(v.object({ id: v.string(), type: v.string() })),
-  },
-  handler: async (ctx, args) => {
-    const pageId = args.pageId.replace(/-/g, "").toLowerCase();
-    if (args.type === "page.created") {
-      // A new page under one a synced page tree holds: the tree takes it in on its next scan.
-      const parentId = args.parentId?.replace(/-/g, "").toLowerCase();
-      if (!parentId) return { flagged: 0 };
-      const parents = await ctx.db.query("cloudBindings")
-        .withIndex("by_provider_external", (q) => q.eq("provider", "notion").eq("externalId", parentId))
-        .take(20);
-      let marked = 0;
-      for (const parent of parents) {
-        const connection = await ctx.db.get(parent.connectionId);
-        if (!connection || connection.externalId !== args.workspaceId) continue;
-        if (await noteNewAtSource(ctx, parent)) marked += 1;
-      }
-      return { flagged: marked };
-    }
-    const bindings = await ctx.db.query("cloudBindings")
-      .withIndex("by_provider_external", (q) => q.eq("provider", "notion").eq("externalId", pageId))
-      .take(20);
-    let flagged = 0;
-    for (const binding of bindings) {
-      const connection = await ctx.db.get(binding.connectionId);
-      if (!connection || connection.externalId !== args.workspaceId) continue;
-      const ours = args.authors.length > 0 && args.authors.every((author) => author.type === "bot" && author.id === connection.botId);
-      if (ours) continue;
-      if (args.type === "page.deleted") {
-        await trashedAtSource(ctx, connection, binding);
-        continue;
-      }
-      if (args.type === "page.undeleted") {
-        if (binding.lastError?.startsWith("REMOTE_TRASHED")) await untrashedAtSource(ctx, binding);
-        else await flagBinding(ctx, binding, "pull", { trigger: "watch" });
-        flagged += 1;
-        continue;
-      }
-      if (args.type === "page.moved" || args.type === "page.locked" || args.type === "page.unlocked") continue;
-      await flagBinding(ctx, binding, "pull", { trigger: "watch" });
-      flagged += 1;
-    }
-    return { flagged };
-  },
+  args: notionEventArgs,
+  handler: (ctx, args) => applyNotionEvent(ctx, args),
 });
+
+/** A Notion event, from its own route or from a batch the events Worker gathered. */
+export async function applyNotionEvent(ctx: MutationCtx, args: NotionEvent) {
+  const pageId = args.pageId.replace(/-/g, "").toLowerCase();
+  if (args.type === "page.created") {
+    // A new page under one a synced page tree holds: the tree takes it in on its next scan.
+    const parentId = args.parentId?.replace(/-/g, "").toLowerCase();
+    if (!parentId) return { flagged: 0 };
+    const parents = await ctx.db.query("cloudBindings")
+      .withIndex("by_provider_external", (q) => q.eq("provider", "notion").eq("externalId", parentId))
+      .take(20);
+    let marked = 0;
+    for (const parent of parents) {
+      const connection = await ctx.db.get(parent.connectionId);
+      if (!connection || connection.externalId !== args.workspaceId) continue;
+      if (await noteNewAtSource(ctx, parent)) marked += 1;
+    }
+    return { flagged: marked };
+  }
+  const bindings = await ctx.db.query("cloudBindings")
+    .withIndex("by_provider_external", (q) => q.eq("provider", "notion").eq("externalId", pageId))
+    .take(20);
+  let flagged = 0;
+  for (const binding of bindings) {
+    const connection = await ctx.db.get(binding.connectionId);
+    if (!connection || connection.externalId !== args.workspaceId) continue;
+    const ours = args.authors.length > 0 && args.authors.every((author) => author.type === "bot" && author.id === connection.botId);
+    if (ours) continue;
+    if (args.type === "page.deleted") {
+      await trashedAtSource(ctx, connection, binding);
+      continue;
+    }
+    if (args.type === "page.undeleted") {
+      if (binding.lastError?.startsWith("REMOTE_TRASHED")) await untrashedAtSource(ctx, binding);
+      else await flagBinding(ctx, binding, "pull", { trigger: "watch" });
+      flagged += 1;
+      continue;
+    }
+    if (args.type === "page.moved" || args.type === "page.locked" || args.type === "page.unlocked") continue;
+    await flagBinding(ctx, binding, "pull", { trigger: "watch" });
+    flagged += 1;
+  }
+  return { flagged };
+}
 
 // ---------------------------------------------------------------- Google
 
@@ -690,7 +699,7 @@ export const googlePing = internalMutation({
     const at = Date.now();
     if (connection.changesDueAt && connection.changesDueAt > at - SEND_STALE_MS) return { status: "queued" as const };
     await ctx.db.patch(connection._id, { changesDueAt: at + SCAN_DELAY_MS, updatedAt: at });
-    await ctx.scheduler.runAfter(SCAN_DELAY_MS, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id } });
+    await ctx.scheduler.runAfter(SCAN_DELAY_MS, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id, provider: connection.provider } });
     return { status: "scanning" as const };
   },
 });
@@ -753,6 +762,9 @@ export const storeChannel = internalMutation({
   handler: async (ctx, args) => {
     const connection = await ctx.db.get(args.connectionId);
     if (!connection) return { status: "missing" as const };
+    // The one channels table (03) holds it too; the fields here keep older code paths and the revoke job working.
+    await storeChannelRow(ctx, { connection, ability: "files", resource: "drive", channelId: args.channelId,
+      resourceId: args.resourceId, expiresAt: args.expiresAt });
     await ctx.db.patch(connection._id, {
       channelId: args.channelId, channelResourceId: args.resourceId, channelExpiresAt: args.expiresAt,
       ...(args.pageToken && !connection.changesPageToken ? { changesPageToken: args.pageToken } : {}),
@@ -762,10 +774,10 @@ export const storeChannel = internalMutation({
   },
 });
 
-/** Asks for a channel when a Google connection gets its first link and has none. */
+/** Asks for a channel when a Drive or OneDrive connection gets its first link and has none. Notion's webhook is per app. */
 export async function ensureChannel(ctx: SyncCtx, connection: Doc<"cloudConnections">) {
-  if (connection.provider !== "google" || (connection.channelExpiresAt ?? 0) > Date.now() + HOUR_MS) return;
-  await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id } });
+  if (connection.provider === "notion" || (connection.channelExpiresAt ?? 0) > Date.now() + HOUR_MS) return;
+  await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id, provider: connection.provider } });
 }
 
 // ---------------------------------------------------------------- crons
@@ -810,6 +822,8 @@ export const daily = internalMutation({
     let renewed = 0;
     for (const connection of page.page) {
       if (connection.state !== "active" || at - connection.lastUsedAt > CHANNEL_USED_WITHIN_MS) continue;
+      // Channels in the channels table are renewed every 6 hours by providerChannels.renew.
+      if (await ctx.db.query("providerChannels").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).first()) continue;
       const bound = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).first();
       if (!bound) continue;
       await ctx.scheduler.runAfter(renewed * 2_000, internal.cloudSync.send, { job: { kind: "channel", connectionId: connection._id } });

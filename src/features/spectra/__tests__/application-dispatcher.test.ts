@@ -275,7 +275,8 @@ describe("application command dispatcher", () => {
 
     await expect(dispatch("app.devices.open", {})).resolves.toMatchObject({ status: "completed" });
     await dispatch("app.navigate", { destination: "devices" });
-    expect(openRoute).toHaveBeenCalledWith("/devices");
+    expect(openRoute).toHaveBeenCalledWith("/connections");
+    expect(openRoute).toHaveBeenCalledWith("/connections/computers");
     expect(openRoute).toHaveBeenCalledTimes(2);
 
     await expect(dispatch("app.devices.pair", {})).resolves.toMatchObject({ status: "pending" });
@@ -292,5 +293,20 @@ describe("application command dispatcher", () => {
       "pause_syncing",
       "resume_syncing",
     ]);
+  });
+
+  it("opens the Connect sheet, on one provider when named, and never anything else", async () => {
+    const openRoute = vi.fn();
+    const dispatch = createApplicationCommandDispatcher({
+      openArtifact: vi.fn(),
+      navigate: vi.fn(),
+      openRoute,
+      replacePreferences: vi.fn(),
+      preferences: DEFAULT_SPECTRA_PREFERENCES,
+    });
+    await expect(dispatch("app.connections.connect", {})).resolves.toMatchObject({ status: "completed", data: { href: "/connections?add=1" } });
+    await dispatch("app.connections.connect", { provider: "microsoft" });
+    await dispatch("app.connections.connect", { provider: "https://elsewhere.example" });
+    expect(openRoute.mock.calls.map(([href]) => href)).toEqual(["/connections?add=1", "/connections?add=1&provider=microsoft", "/connections?add=1"]);
   });
 });

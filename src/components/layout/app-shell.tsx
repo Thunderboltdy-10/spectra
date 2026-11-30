@@ -1,7 +1,7 @@
 "use client";
 
 import { AutocorrectMount } from "@/features/spectra/writing/autocorrect-mount";
-import { useLayoutEffect, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useAccountStorageReady } from "../account-storage-boundary";
 import { AccountConnectionState } from "../account-connection-state";
@@ -31,6 +31,9 @@ import { AppChoreographyMount } from "@/features/spectra/collaboration/app-chore
 import { spectraBus } from "@/features/spectra/events";
 import { ActivityBeat } from "@/features/spectra/activity/activity-beat";
 import { rememberPagePlace, showPage } from "@/features/spectra/components/page-sides";
+import { ConnectSheetMount } from "@/features/spectra/connections/connect-sheet";
+import { MainTabRow } from "@/features/spectra/panes/main-tab-row";
+import { SideDropZone } from "@/features/spectra/panes/side-tab-row";
 import { Rail } from "./rail";
 import { ScrollMemory } from "./scroll-memory";
 
@@ -95,25 +98,21 @@ function AppShellContent({ children }: { children: ReactNode }) {
       <SignedInContinue />
       <UniversalKBar />
       <Rail />
-      <main
-        id="main-content"
+      <div
+        data-shell-sheet=""
         data-tabbed={workTabs ? "" : undefined}
-        tabIndex={-1}
         className={cn(
           "spectra-sheet relative flex min-h-0 flex-col",
           noScroll && "overflow-hidden",
         )}
       >
-        {workTabs ? (
-          <header className="spectra-shell-tab-header flex h-[44px] shrink-0 items-center gap-3 border-b border-[var(--border-subtle)] px-4">
-            <div
-              className="flex min-w-0 flex-1 items-center overflow-hidden"
-              id="spectra-shell-tab-slot"
-            />
-          </header>
-        ) : (
-          <div id="spectra-shell-tab-slot" className="hidden" />
-        )}
+        {/* Main's row of tabs (01, "Panes and tabs"), outside the content so "Skip to content" passes it. */}
+        <header className="spectra-shell-tab-header pane-main-header shrink-0">
+          <Suspense fallback={<div id="spectra-shell-tab-slot" hidden />}>
+            <MainTabRow />
+          </Suspense>
+        </header>
+        <main id="main-content" tabIndex={-1} className={cn("relative flex min-h-0 flex-1 flex-col outline-none", noScroll && "overflow-hidden")}>
         <ProductOfflineBanner />
         <BridgeDiscoveryMount />
         <BridgeConnection />
@@ -128,6 +127,7 @@ function AppShellContent({ children }: { children: ReactNode }) {
             {children}
           </div>
           <RouteSidePanelHost />
+          <SideDropZone />
           <ViewportReferencePicker />
         </div>
         <IslandHost />
@@ -137,7 +137,9 @@ function AppShellContent({ children }: { children: ReactNode }) {
         <TourMount />
         <FirstTipsMount />
         <SetupMount />
-      </main>
+        <ConnectSheetMount />
+        </main>
+      </div>
     </div>
   );
 }

@@ -20,22 +20,30 @@ import type { SyncState } from "../sync/states";
 
 export type ConnectedSource = {
   key: string;
-  kind: "computer" | "notion" | "google";
+  kind: "computer" | "notion" | "google" | "microsoft";
+  /** The account's own colour (Connections), tinting its glyph. */
+  colour?: string;
   glyph: IconName;
   name: string;
   state: SyncState;
   why?: string;
 };
 
-/** Where things are connected; Phase 4 moves this to the Connect sheet on /connections. */
-export const CONNECT_HREF = "/profile/connections";
+/** Where things are connected: the Connect sheet on Connections. */
+export const CONNECT_HREF = "/connections?add=1";
 
 /** The tile's tint per kind, so a computer and an account read apart at a glance. */
 export const SOURCE_TINT: Record<ConnectedSource["kind"], string> = {
   computer: "var(--accent-cyan)",
   google: "var(--success)",
   notion: "var(--text-primary)",
+  microsoft: "var(--hue-blue)",
 };
+
+/** A source's tint: the account's own colour when it has one, else its kind's. */
+export function sourceTint(source: Pick<ConnectedSource, "kind" | "colour">) {
+  return source.colour ? `var(--hue-${source.colour})` : SOURCE_TINT[source.kind];
+}
 
 export function useConnectedSources() {
   return useQuery(api.connections.list, {});
@@ -104,7 +112,7 @@ export function ConnectedSection({
                     aria-hidden
                     className="connected-tile"
                     data-working={source.state === "syncing" ? "true" : undefined}
-                    style={{ "--tile-tint": SOURCE_TINT[source.kind] } as React.CSSProperties}
+                    style={{ "--tile-tint": sourceTint(source) } as React.CSSProperties}
                   >
                     <Icon name={source.glyph} size={13} />
                   </span>

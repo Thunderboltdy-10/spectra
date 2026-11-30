@@ -406,7 +406,7 @@ export function pairingFailureMessage(
     return "That took too long. Try connecting again.";
   }
   if (/PAIRING_ORIGIN_REFUSED/.test(raw)) {
-    return "This Spectra for desktop only connects to spectra.ink. Open Devices there and connect again.";
+    return "This Spectra for desktop only connects to spectra.ink. Open Connections there and connect again.";
   }
   if (/PAIRING_CHALLENGE_INVALID/.test(raw)) {
     return "Spectra could not confirm this computer. Connect again from Devices.";
@@ -927,7 +927,7 @@ export async function pairingStatus(challenge: string) {
 }
 
 /** The Devices page, where everything about Bridge happens. */
-export const DEVICES_HREF = "/devices";
+export const DEVICES_HREF = "/connections/computers";
 
 export type BridgePlatform = "windows" | "macos" | "other";
 

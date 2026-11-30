@@ -4,6 +4,7 @@ import type { QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { getAuthenticatedAccount } from "./identityShared";
 import { findPrimaryNode } from "./orgTreeShared";
+import { defaultNickname } from "./connectionsShared";
 
 /*
  * Every connection in one shape (docs/workspace/03-connections.md, "One
@@ -27,7 +28,7 @@ async function me(ctx: QueryCtx) {
   return account ? { accountId: account._id } : null;
 }
 
-type SourceKind = "computer" | "notion" | "google";
+type SourceKind = "computer" | "notion" | "google" | "microsoft";
 type State = "synced" | "syncing" | "waiting" | "needs-you" | "paused" | "no-access";
 type Cue = { state: State; why?: string };
 
@@ -45,7 +46,7 @@ function accountCue(connection: Doc<"cloudConnections">): Cue {
 }
 
 function accountGlyph(provider: Doc<"cloudConnections">["provider"]) {
-  return provider === "google" ? "drive" : "notion";
+  return provider === "google" ? "google" : provider === "microsoft" ? "microsoft" : "notion";
 }
 
 async function loadSources(ctx: QueryCtx, accountId: Id<"accounts">) {
@@ -140,7 +141,8 @@ export const list = query({
           key: `cloud:${connection._id}`,
           kind: connection.provider as SourceKind,
           glyph: accountGlyph(connection.provider),
-          name: connection.label,
+          name: connection.nickname ?? defaultNickname(connection.provider, connection.email, connection.label),
+          ...(connection.colour ? { colour: connection.colour } : {}),
           ...accountCue(connection),
           folders: synced.filter((folder) => folder.sourceKey === `cloud:${connection._id}`).length,
           files: synced.filter((folder) => folder.sourceKey === `cloud:${connection._id}`).reduce((sum, folder) => sum + folder.files, 0),
@@ -215,7 +217,7 @@ export const source = query({
         glyph: "computer" as const,
         name: device.name,
         ...deviceCue(device, now),
-        manage: "/devices",
+        manage: "/connections/computers",
         folders,
         library: await groupByPlace(ctx, actor.accountId, [...new Set(replicas.filter((replica) => replica.kind === "local").map((replica) => String(replica.workId)))]),
         more: replicas.length >= SOURCE_READ.items,
@@ -235,9 +237,9 @@ export const source = query({
         key,
         kind: connection.provider as SourceKind,
         glyph: accountGlyph(connection.provider),
-        name: connection.label,
+        name: connection.nickname ?? defaultNickname(connection.provider, connection.email, connection.label),
         ...accountCue(connection),
-        manage: "/profile/connections",
+        manage: `/connections/accounts/${connection._id}`,
         folders: await placedFolders(ctx, syncedFoldersOf({ devices: [], mounts: [], accounts: [connection], cloudMounts }, now)),
         library: await groupByPlace(ctx, actor.accountId, [...new Set(bindings.map((binding) => String(binding.workId)))]),
         more: bindings.length >= SOURCE_READ.items,

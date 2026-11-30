@@ -3387,11 +3387,28 @@ export default defineSchema({
   // is encrypted by the app server; this row holds only the envelope.
   cloudConnections: defineTable({
     accountId: v.id("accounts"),
-    provider: v.union(v.literal("notion"), v.literal("google")),
+    provider: v.union(v.literal("notion"), v.literal("google"), v.literal("microsoft")),
     /** Notion workspace id, Google account id: one row per account and remote identity. */
     externalId: v.string(),
     label: v.string(),
     iconUrl: v.optional(v.string()),
+    /** The account's own address, for "Connected as" (03). */
+    email: v.optional(v.string()),
+    /** What the person calls it ("Google · school") and its colour from the connection palette, used everywhere it shows. */
+    nickname: v.optional(v.string()),
+    colour: v.optional(v.string()),
+    /**
+     * What Spectra uses from the account (03, "An account's abilities"). Absent is off; "needs_permission" is
+     * switched on with the provider's consent not completed. Rows from before abilities read as files on.
+     */
+    abilities: v.optional(v.object({
+      files: v.optional(v.union(v.literal("on"), v.literal("needs_permission"))),
+      calendar: v.optional(v.union(v.literal("on"), v.literal("needs_permission"))),
+      mail: v.optional(v.union(v.literal("on"), v.literal("needs_permission"))),
+      tasks: v.optional(v.union(v.literal("on"), v.literal("needs_permission"))),
+    })),
+    /** The permissions the provider granted, as it named them. */
+    scopes: v.optional(v.array(v.string())),
     /** Notion's bot for this connection: its own edits come back as webhooks and are dropped. */
     botId: v.optional(v.string()),
     /** Automatic syncs through this connection in the current day window (docs/workspace/02-sync.md, "Budgets and breakers"). */
@@ -3420,8 +3437,43 @@ export default defineSchema({
   })
     .index("by_account", ["accountId"])
     .index("by_account_provider_external", ["accountId", "provider", "externalId"])
+    .index("by_external", ["provider", "externalId"])
     .index("by_channel", ["channelId"])
     .index("by_provider_channel_expiry", ["provider", "channelExpiresAt"]),
+
+  /**
+   * Every push subscription at a provider (03, "Channels"): a Drive changes
+   * channel, a Graph subscription, a calendar or mailbox watch. Its secret is
+   * never stored: it is derived from the channel id with the events key, so
+   * the events Worker checks a ping without asking Convex. One job every 6
+   * hours renews what ends within a day; a lapsed one is made again and
+   * followed by one catch-up listing.
+   */
+  providerChannels: defineTable({
+    accountId: v.id("accounts"),
+    connectionId: v.id("cloudConnections"),
+    provider: v.union(v.literal("google"), v.literal("microsoft"), v.literal("notion")),
+    ability: v.union(v.literal("files"), v.literal("calendar"), v.literal("mail"), v.literal("tasks")),
+    /** What is watched: "drive", a calendar id, "inbox", a task list id. */
+    resource: v.string(),
+    channelId: v.string(),
+    /** Google's id for the watched resource, needed to stop the channel. */
+    resourceId: v.optional(v.string()),
+    expiresAt: v.number(),
+    state: v.union(v.literal("active"), v.literal("lapsed"), v.literal("stopped")),
+    lastPingAt: v.optional(v.number()),
+    /** Pings the Worker gathered and the Convex calls they became: the pipeline's counters. */
+    pings: v.number(),
+    batches: v.number(),
+    /** Bumped by every batch; calendars and mailboxes read it to know they moved. */
+    version: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_connection", ["connectionId"])
+    .index("by_account", ["accountId"])
+    .index("by_channel", ["channelId"])
+    .index("by_state_expiry", ["state", "expiresAt"]),
 
   // One row per link between a work and a page or file in a cloud provider.
   // Each is its own pair with Spectra (its own base, state and budget), so a
@@ -3434,7 +3486,7 @@ export default defineSchema({
   sourceMounts: defineTable({
     accountId: v.id("accounts"),
     connectionId: v.id("cloudConnections"),
-    provider: v.union(v.literal("notion"), v.literal("google")),
+    provider: v.union(v.literal("notion"), v.literal("google"), v.literal("microsoft")),
     /** The Notion page or Drive folder at the top. */
     rootExternalId: v.string(),
     rootTitle: v.string(),
@@ -3479,8 +3531,12 @@ export default defineSchema({
     connectionId: v.id("cloudConnections"),
     /** The cloud synced folder it came in with, if any. */
     sourceMountId: v.optional(v.id("sourceMounts")),
-    provider: v.union(v.literal("notion"), v.literal("google")),
-    kind: v.union(v.literal("notion_page"), v.literal("google_doc"), v.literal("google_sheet"), v.literal("google_slides")),
+    provider: v.union(v.literal("notion"), v.literal("google"), v.literal("microsoft")),
+    kind: v.union(
+      v.literal("notion_page"), v.literal("google_doc"), v.literal("google_sheet"), v.literal("google_slides"),
+      // Office files on OneDrive, read and written with the same lenses as a computer's.
+      v.literal("onedrive_docx"), v.literal("onedrive_xlsx"), v.literal("onedrive_pptx"),
+    ),
     /** Notion page id (no dashes, lower case), Drive file id. */
     externalId: v.string(),
     externalUrl: v.optional(v.string()),

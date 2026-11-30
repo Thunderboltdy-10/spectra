@@ -205,3 +205,31 @@
 .spectra-icon[data-animate] .sg-drop {
   animation: sg-drop 520ms cubic-bezier(0.4, 0, 0.2, 1);
 }
+
+/*
+ * Marks that used to sit on a tinted square now stand alone, so they fill
+ * more of their place: the mark is the thing, not its tile.
+ */
+:is(
+    .whiteboard-file-icon,
+    .spectra-card-type-icon,
+    .cx-ability-glyph,
+    .cx-feed-glyph,
+    .work-slip-glyph,
+    .device-folder-add-mark,
+    .inline-reference-icon,
+    .find-tile,
+    .connected-tile,
+    .source-view-tile,
+    .add-sheet-choice-glyph,
+    .sync-settings-tile,
+    .sync-ask-glyph,
+    .school-task-work-tile,
+    .morning-move-tile,
+    .work-composer-kind-mark,
+    .places-dock-glyph
+  )
+  > svg {
+  width: 66%;
+  height: 66%;
+}

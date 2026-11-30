@@ -47,7 +47,7 @@ describe("follow navigation", () => {
     expect(followRouteHref("school")).toBe("/school");
     expect(followRouteHref("analytics")).toBe("/profile/activity");
     expect(followRouteHref("settings", "ai")).toBe("/settings/ai");
-    expect(followRouteHref("devices", "connect")).toBe("/devices?connect=1");
+    expect(followRouteHref("devices", "connect")).toBe("/connections/computers?connect=1");
     expect(followRouteHref("workspace", "ws1")).toBe("/library?workspaceId=ws1");
     expect(followRouteHref("artifact", "wx1")).toBe("/library/wx1");
   });
@@ -78,7 +78,7 @@ describe("follow navigation", () => {
   it("connects this computer on an explicit request without following", async () => {
     spectraBus.command("navigation.show", { route: "devices", intent: "explicit", target: "connect" });
     await settle();
-    expect(push).toHaveBeenCalledWith("/devices?connect=1");
+    expect(push).toHaveBeenCalledWith("/connections/computers?connect=1");
   });
 
   it("does not push the page the user is already on", async () => {

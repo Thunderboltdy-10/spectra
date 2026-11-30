@@ -752,10 +752,10 @@ html[data-spectra-sidebar-collapsed="true"]
     color: var(--text-secondary);
   }
   /* It stands in the tab line, or in a line of its own where a page has no tabs. */
-  #main-content[data-tabbed] .spectra-shell-tab-header {
+  [data-shell-sheet][data-tabbed] .spectra-shell-tab-header {
     padding-left: 44px;
   }
-  #main-content:not([data-tabbed]) {
+  [data-shell-sheet]:not([data-tabbed]) {
     padding-top: 44px;
   }
   .spectra-rail-phone-opener:focus-visible {

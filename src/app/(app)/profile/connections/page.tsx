@@ -1,12 +1,8 @@
-import { ConnectionsSection } from "@/features/spectra/connectors/connections-section";
-import { ProfileFrame } from "@/features/spectra/profile/profile-frame";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
+/* Profile › Connections moved to Connections › Accounts (03). */
 export default function ProfileConnectionsPage() {
-  return (
-    <ProfileFrame current="profile.connections">
-      <ConnectionsSection />
-    </ProfileFrame>
-  );
+  redirect("/connections/accounts");
 }

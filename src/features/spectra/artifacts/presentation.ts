@@ -116,7 +116,8 @@ const seenFormats = new Map<string, string>();
 
 export function presentArtifact(artifact: { _id?: string; blueprintKey: string; title?: string; nativeFormat?: string | null }): TypePresentation {
   if (artifact._id && artifact.nativeFormat) seenFormats.set(artifact._id, artifact.nativeFormat);
-  return presentWork(artifact.blueprintKey as PresentedWorkType, artifact.title, artifact.nativeFormat);
+  // A type this build doesn't know yet still has a look: a document's.
+  return presentWork(artifact.blueprintKey as PresentedWorkType, artifact.title, artifact.nativeFormat) ?? workTypeMeta.document;
 }
 
 export function presentById(id: string, key: PresentedWorkType, name?: string): TypePresentation {

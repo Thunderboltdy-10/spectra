@@ -1,0 +1,140 @@
+"use client";
+
+import { create } from "zustand";
+import {
+  EMPTY_PANES,
+  closeTab,
+  follow,
+  moveTab,
+  openTab,
+  readPanes,
+  retitle,
+  seedForAddress,
+  type PaneName,
+  type PaneTab,
+  type Panes,
+  type TabKind,
+  type TabSeed,
+} from "./pane-model";
+import type { IconName } from "@/components/icons";
+
+/*
+ * The two rows' tabs, kept on this device (account-scoped storage, cleared on
+ * sign-out with the rest of `spectra.panes.`). One place for both rows, the
+ * Side host and every drag, so a tab moved anywhere is moved everywhere.
+ */
+
+const KEY = "spectra.panes.v1";
+
+/** Where a drag would land: a pane and the gap in its row. */
+export type DropSpot = { pane: PaneName; index: number };
+/** What is being dragged, and the tab it is if it is one already. */
+export type PaneDrag = { seed: TabSeed; from?: { pane: PaneName; id: string } };
+
+type PaneStore = Panes & {
+  hydrated: boolean;
+  /** The pane the person last worked in: where Ctrl+W and Ctrl+Tab act. */
+  focus: PaneName;
+  drag: PaneDrag | null;
+  over: DropSpot | null;
+  hydrate: () => void;
+  follow: (href: string) => void;
+  open: (pane: PaneName, seed: TabSeed, index?: number) => PaneTab;
+  close: (pane: PaneName, id: string) => PaneTab | null;
+  move: (id: string, to: PaneName, index?: number) => void;
+  activate: (pane: PaneName, id: string) => void;
+  retitle: (kind: TabKind, ref: string, title: string, glyph?: IconName) => void;
+  setFocus: (pane: PaneName) => void;
+  setDrag: (drag: PaneDrag | null) => void;
+  setOver: (over: DropSpot | null) => void;
+};
+
+const panesOf = (state: Panes): Panes => ({ main: state.main, mainActive: state.mainActive, side: state.side, sideActive: state.sideActive });
+
+let writeTimer: number | undefined;
+function keep(panes: Panes) {
+  if (typeof window === "undefined") return;
+  window.clearTimeout(writeTimer);
+  writeTimer = window.setTimeout(() => {
+    try {
+      window.localStorage.setItem(KEY, JSON.stringify(panes));
+    } catch {
+      // A full or blocked store only means the tabs aren't kept.
+    }
+  }, 120);
+}
+
+/** The first address after a reload adds a tab rather than replacing the one that was in front. */
+let firstFollow = true;
+
+export const usePanes = create<PaneStore>()((set, get) => {
+  const apply = (next: Panes) => {
+    set(next);
+    if (get().hydrated) keep(next);
+  };
+  return {
+    ...EMPTY_PANES,
+    hydrated: false,
+    focus: "main",
+    drag: null,
+    over: null,
+    hydrate: () => {
+      if (get().hydrated) return;
+      let kept: Panes = EMPTY_PANES;
+      try {
+        kept = readPanes(JSON.parse(window.localStorage.getItem(KEY) ?? "null"));
+      } catch {
+        kept = EMPTY_PANES;
+      }
+      firstFollow = true;
+      set({ ...kept, hydrated: true });
+    },
+    follow: (href) => {
+      const state = panesOf(get());
+      const seed = seedForAddress(href);
+      if (firstFollow) {
+        firstFollow = false;
+        if (!state.main.some((tab) => tab.kind === seed.kind && tab.ref === seed.ref)) {
+          apply(openTab(state, "main", seed).panes);
+          return;
+        }
+      }
+      apply(follow(state, href, seed));
+    },
+    open: (pane, seed, index) => {
+      const result = openTab(panesOf(get()), pane, seed, index);
+      apply(result.panes);
+      return result.tab;
+    },
+    close: (pane, id) => {
+      const result = closeTab(panesOf(get()), pane, id);
+      apply(result.panes);
+      return result.front;
+    },
+    move: (id, to, index) => apply(moveTab(panesOf(get()), id, to, index)),
+    activate: (pane, id) => {
+      const state = panesOf(get());
+      if (!state[pane].some((tab) => tab.id === id)) return;
+      apply(pane === "main" ? { ...state, mainActive: id } : { ...state, sideActive: id });
+    },
+    retitle: (kind, ref, title, glyph) => {
+      const state = panesOf(get());
+      const next = retitle(state, kind, ref, title, glyph);
+      if (next !== state) apply(next);
+    },
+    setFocus: (focus) => {
+      if (get().focus !== focus) set({ focus });
+    },
+    setDrag: (drag) => set(drag ? { drag } : { drag: null, over: null }),
+    setOver: (over) => {
+      const current = get().over;
+      if (current?.pane !== over?.pane || current?.index !== over?.index) set({ over });
+    },
+  };
+});
+
+/** Forgets the kept tabs (sign-out clears `spectra.panes.` with the account's other storage). */
+export function resetPanes() {
+  firstFollow = true;
+  usePanes.setState({ ...EMPTY_PANES, hydrated: false, drag: null, over: null, focus: "main" });
+}

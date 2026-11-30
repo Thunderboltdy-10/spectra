@@ -908,7 +908,8 @@ export function StudioTabRail({
   // Spectra has tabs.
   if (!persistent && hubTabs.length === 1 && tabs.length === 0) return null;
 
-  const canNavigate = Boolean(onGoBack || onGoForward);
+  // Inside Main's row the address carries the history, so the row's own arrows stay away.
+  const canNavigate = Boolean(onGoBack || onGoForward) && !shellSlot?.hasAttribute("data-main-row");
 
   const rail = (
     <div

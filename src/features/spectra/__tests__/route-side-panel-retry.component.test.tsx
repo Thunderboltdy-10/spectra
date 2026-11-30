@@ -6,6 +6,7 @@ import { Toaster, toast } from "sonner";
 import { spectraBus } from "../events";
 import { DEFAULT_SPECTRA_PREFERENCES } from "../settings/schema";
 import { RouteSidePanelHost } from "../components/route-side-panel-host";
+import { resetPanes } from "../panes/pane-store";
 
 const session = vi.hoisted(() => ({ authenticated: true, account: { accountId: "account-A" } as { accountId: string } | undefined }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => ({ isLoaded: true, userId: "clerk-A" }) }));
@@ -23,6 +24,8 @@ vi.mock("../components/live-thread-panel", () => ({
     <aside aria-label="Live conversation"><p>Opened {threadId}</p><button onClick={onClose}>Close live chat</button></aside>
   ),
 }));
+// The tabs' working dots read the island's runs; this file is about the Side's loader.
+vi.mock("../island/run-tabs", () => ({ useRunTabs: () => [], isActiveRunStatus: () => false }));
 // Studio visuals are unrelated to the conversation loader under test.
 vi.mock("../components/artifact-studio-shell", () => {
   const studio = { openSplit: vi.fn(), closeStudio: vi.fn(), activateTab: vi.fn(), setDirty: vi.fn(), mode: "closed" };
@@ -57,6 +60,7 @@ const fetchRequest = vi.fn(async (input: RequestInfo | URL) => {
 });
 beforeEach(() => {
   window.localStorage.clear();
+  resetPanes();
   session.authenticated = true;
   session.account = { accountId: "account-A" };
   offline = true;

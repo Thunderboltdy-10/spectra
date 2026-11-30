@@ -13,9 +13,11 @@ import { syncNotionLink } from "./notion/sync";
 
 export type ConnectorJob =
   | { kind: "binding"; bindingId: string; generation: number; provider?: string }
-  | { kind: "changes"; connectionId: string }
-  | { kind: "channel"; connectionId: string }
-  | { kind: "revoke"; provider: "notion" | "google"; accountId: string; token: TokenEnvelope; channelId?: string; channelResourceId?: string };
+  | { kind: "changes"; connectionId: string; provider?: string }
+  | { kind: "channel"; connectionId: string; provider?: string }
+  | { kind: "revoke"; provider: "notion" | "google" | "microsoft"; accountId: string; token: TokenEnvelope; channelId?: string; channelResourceId?: string };
+
+const PROVIDERS = new Set(["notion", "google", "microsoft"]);
 
 export function parseJob(raw: string): ConnectorJob | null {
   try {
@@ -23,7 +25,7 @@ export function parseJob(raw: string): ConnectorJob | null {
     if (value.kind === "binding" && typeof value.bindingId === "string" && typeof value.generation === "number")
       return value as ConnectorJob;
     if ((value.kind === "changes" || value.kind === "channel") && typeof value.connectionId === "string") return value as ConnectorJob;
-    if (value.kind === "revoke" && (value.provider === "notion" || value.provider === "google") && typeof value.accountId === "string" &&
+    if (value.kind === "revoke" && PROVIDERS.has(String(value.provider)) && typeof value.accountId === "string" &&
         value.token && typeof value.token === "object")
       return value as ConnectorJob;
     return null;
@@ -34,6 +36,8 @@ export function parseJob(raw: string): ConnectorJob | null {
 
 type Google = typeof import("./google/jobs");
 const google = (): Promise<Google> => import("./google/jobs");
+type Microsoft = typeof import("./microsoft/jobs");
+const microsoft = (): Promise<Microsoft> => import("./microsoft/jobs");
 
 export async function runJob(job: ConnectorJob): Promise<{ state: string }> {
   switch (job.kind) {
@@ -47,11 +51,15 @@ export async function runJob(job: ConnectorJob): Promise<{ state: string }> {
         provider = context.binding.provider;
       }
       if (provider === "notion") return syncNotionLink(job);
+      if (provider === "microsoft") return (await microsoft()).syncMicrosoftLink(job);
       return (await google()).syncGoogleLink(job);
     }
     case "changes":
+      // Jobs queued before Convex named the provider were Google's: only Google scanned then.
+      if (job.provider === "microsoft") return (await microsoft()).scanMicrosoftChanges(job.connectionId);
       return (await google()).scanGoogleChanges(job.connectionId);
     case "channel":
+      if (job.provider === "microsoft") return (await microsoft()).renewMicrosoftChannel(job.connectionId);
       return (await google()).renewGoogleChannel(job.connectionId);
     case "revoke": {
       let tokens;
@@ -61,6 +69,7 @@ export async function runJob(job: ConnectorJob): Promise<{ state: string }> {
         return { state: "unreadable" };
       }
       if (job.provider === "notion") await revokeNotionToken(tokens.accessToken);
+      else if (job.provider === "microsoft") await (await microsoft()).revokeMicrosoft(tokens, job.channelId);
       else await (await google()).revokeGoogle(tokens, job.channelId, job.channelResourceId);
       return { state: "revoked" };
     }

@@ -790,13 +790,10 @@ button.work-embed-title:hover {
   width: 26px;
   height: 26px;
   place-items: center;
-  border-radius: 8px;
-  background: var(--work-tint);
   color: color-mix(in oklab, var(--work-hue) 80%, var(--text-primary));
 }
 
 .inline-reference-results li[data-active] .inline-reference-icon {
-  background: var(--card-paper);
 }
 
 .inline-reference-name {

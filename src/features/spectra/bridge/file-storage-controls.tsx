@@ -220,7 +220,7 @@ export function FileStorageControls({
       {writesOff ? (
         <p className="mt-2 text-micro leading-5 text-[var(--text-secondary)]">
           Your edits here don&apos;t reach {oneNote ? "OneNote" : "the file on your computer"}. Choose Both to send them, or{" "}
-          <NextLink href="/devices?tab=settings" className="font-medium text-[var(--text-primary)] underline underline-offset-2">
+          <NextLink href="/connections/computers?tab=settings" className="font-medium text-[var(--text-primary)] underline underline-offset-2">
             turn it on for everything
           </NextLink>
           .

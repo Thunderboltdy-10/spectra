@@ -37,7 +37,7 @@ export function WorkHomeQuestion() {
       onConfirm={() => {
         if (!missing) return question?.answer("retry");
         question?.answer("cancel");
-        router.push("/devices");
+        router.push("/connections/computers");
       }}
     />
   );

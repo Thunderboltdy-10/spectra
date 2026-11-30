@@ -1600,9 +1600,7 @@ button[data-shelf-place][data-gather-over]:not(.folder-card) {
   width: 22px;
   height: 22px;
   flex-shrink: 0;
-  border-radius: var(--radius-chip, 6px);
   color: var(--tile-tint, var(--text-secondary));
-  background: color-mix(in oklab, var(--tile-tint, var(--text-secondary)) 13%, transparent);
   transition: transform var(--motion-fast) var(--ease-standard);
 }
 .group:hover .connected-tile {
@@ -1610,9 +1608,6 @@ button[data-shelf-place][data-gather-over]:not(.folder-card) {
 }
 .connected-tile--empty {
   color: var(--text-tertiary);
-  background: transparent;
-  outline: 1px dashed var(--border-default);
-  outline-offset: -1px;
 }
 .connected-tile[data-working="true"],
 .source-view-tile[data-working="true"] {
@@ -1651,10 +1646,7 @@ button[data-shelf-place][data-gather-over]:not(.folder-card) {
   width: 52px;
   height: 52px;
   flex-shrink: 0;
-  border-radius: 14px;
   color: var(--tile-tint);
-  background: color-mix(in oklab, var(--tile-tint) 12%, var(--bg-elevated));
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tile-tint) 22%, transparent);
   animation: source-tile-in var(--motion-slow) var(--ease-spring) both;
 }
 @keyframes source-tile-in {
@@ -2116,13 +2108,10 @@ button.add-sheet-row:hover:not(:disabled) {
   width: 40px;
   height: 40px;
   margin-bottom: 6px;
-  border-radius: 12px;
-  background: var(--bg-secondary);
   color: var(--text-secondary);
   transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
 }
 .add-sheet-choice[data-on="true"] .add-sheet-choice-glyph {
-  background: color-mix(in oklab, var(--accent-cyan) 14%, transparent);
   color: var(--accent-cyan);
   animation: add-sheet-tile-pop var(--motion-slow) var(--ease-spring);
 }
@@ -2478,17 +2467,12 @@ button.add-sheet-row:hover:not(:disabled) {
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: var(--radius-lg);
-  background: color-mix(in oklab, var(--tile-tint) 12%, var(--bg-secondary));
   color: var(--tile-tint);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tile-tint) 22%, transparent);
   animation: sync-settings-tile-in var(--motion-slow) var(--ease-spring) both;
 }
 .sync-settings-tile--library {
   --tile-tint: var(--text-primary);
-  background: var(--bg-tertiary);
   color: var(--text-secondary);
-  box-shadow: inset 0 0 0 1px var(--border-default);
   animation-delay: 60ms;
 }
 .sync-settings-line {
@@ -2788,8 +2772,6 @@ button.add-sheet-row:hover:not(:disabled) {
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: var(--radius-md);
-  background: var(--bg-primary);
   color: var(--accent-cyan);
 }
 .sync-ask[data-operation="delete"] .sync-ask-glyph {
@@ -3057,4 +3039,52 @@ button.add-sheet-row:hover:not(:disabled) {
   .sync-q-option {
     transition: none;
   }
+}
+
+/* OneDrive, browsed in place: a folder row opens on its chevron, the trail walks back. */
+.add-sheet-list > li:has(.add-sheet-row-open) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.add-sheet-row-open {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: var(--radius-chip);
+  color: var(--text-tertiary);
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-spring);
+}
+.add-sheet-row-open:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  transform: translateX(2px);
+}
+.add-sheet-trail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 8px;
+  font-size: var(--text-caption);
+}
+.add-sheet-trail-step {
+  padding: 2px 6px;
+  border-radius: var(--radius-chip);
+  color: var(--text-tertiary);
+}
+.add-sheet-trail-step:not(:last-child)::after {
+  content: "/";
+  margin-left: 8px;
+  color: var(--text-tertiary);
+  opacity: 0.6;
+}
+.add-sheet-trail-step:hover {
+  color: var(--text-primary);
+}
+.add-sheet-trail-step[aria-current="location"] {
+  color: var(--text-primary);
+  font-weight: 500;
 }

@@ -4,13 +4,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { life } from "../life/life";
 import { unformElement } from "../life/use-life";
 import { previewTabs, type IslandSide, type IslandTab } from "./island-model";
+import { usePanes } from "../panes/pane-store";
+import { land, spotAt, threadSeed } from "../panes/pane-drop";
 
 /*
  * Arranging the island's tabs by hand (ISLAND.md, "Arranging tabs"). The tab
  * lifts into a ghost that follows the pointer; its slot stays behind, empty,
  * and moves through the row as the pointer crosses neighbours, so the others
  * part to make room (FLIP). Crossing the divider ripples it and changes the side.
- * Flicking a done tab to the right throws it into history.
+ * Flicking a done tab to the right throws it into history. Lifted well above
+ * the island, it leaves the row and follows the pointer: over Main's tabs or
+ * the Side it lands there as a tab (01, "Drag anything anywhere").
  */
 
 const START_DISTANCE = 4;
@@ -18,6 +22,8 @@ const FLICK_SPEED = 0.7; // px per ms
 const FLICK_DISTANCE = 28;
 const SETTLE_MS = 200;
 const FLICK_MS = 340;
+/** How far above where it was picked up a tab must go to leave the island for a pane. */
+const LIFT_OUT = 56;
 
 export type TabGhost = { runId: string; left: number; top: number; width: number; height: number };
 
@@ -32,6 +38,8 @@ type Drag = {
   side: IslandSide;
   index: number;
   samples: Array<{ x: number; t: number }>;
+  /** Lifted out of the island, on its way to a pane. */
+  out: boolean;
 };
 
 export function useTabDrag({
@@ -91,6 +99,18 @@ export function useTabDrag({
       const now = performance.now();
       current.samples.push({ x: event.clientX, t: now });
       while (current.samples.length > 2 && now - current.samples[0].t > 90) current.samples.shift();
+      // Lifted out: it follows the pointer and Main or the Side shows where it would land.
+      const dy = event.clientY - current.startY;
+      const out = dy < -LIFT_OUT;
+      if (out !== current.out) {
+        current.out = out;
+        usePanes.getState().setDrag(out ? { seed: threadSeed(current.tab.threadId, current.tab.title) } : null);
+      }
+      if (out) {
+        moveGhost(dx, -dy, 1);
+        usePanes.getState().setOver(spotAt(event.clientX, event.clientY));
+        return;
+      }
       moveGhost(dx, 3, 1.04);
 
       // The field feels it move.
@@ -134,6 +154,27 @@ export function useTabDrag({
       const velocity = first && now > first.t ? (event.clientX - first.x) / (now - first.t) : 0;
       const dx = event.clientX - current.startX;
       const ghostElement = ghostRef.current;
+
+      if (current.out) {
+        const panes = usePanes.getState();
+        const spot = event.type === "pointerup" ? spotAt(event.clientX, event.clientY) : null;
+        const carried = panes.drag;
+        panes.setDrag(null);
+        if (spot && carried) {
+          // It becomes a tab where it dropped: the card thins out into the field there.
+          if (ghostElement) {
+            ghostElement.style.transition = `opacity ${SETTLE_MS}ms ease-out, transform ${SETTLE_MS}ms ease-out`;
+            ghostElement.style.opacity = "0";
+            if (life.on) life.pulse(event.clientX, event.clientY, 0.5, "spectrum");
+          }
+          land(carried, spot);
+          drag.current = null;
+          window.setTimeout(finish, SETTLE_MS);
+          return;
+        }
+        // Dropped nowhere: back to its own place in the row.
+        current.out = false;
+      }
 
       if (event.type === "pointerup" && current.tab.side === "done" && current.side === "done" && velocity > FLICK_SPEED && dx > FLICK_DISTANCE) {
         // Thrown into history: it keeps its speed, thins out and parts into the field.
@@ -191,6 +232,7 @@ export function useTabDrag({
       side: tab.side,
       index: 0,
       samples: [{ x: event.clientX, t: performance.now() }],
+      out: false,
     };
   }, []);
 

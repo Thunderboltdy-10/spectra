@@ -168,6 +168,10 @@ const integrationsSchema = z.object({
   setupStep: z.string().max(32).default(""),
   /** First-time tips already said (onboarding/first-tips), so none is said twice. */
   tipsSeen: z.array(z.string().min(1).max(64)).max(64).default([]),
+  /** Where the person moved each connection on the Connections map: an offset from its own place, in pixels. */
+  mapPlaces: z
+    .record(z.string().min(1).max(160), z.object({ x: z.number().min(-4000).max(4000), y: z.number().min(-4000).max(4000) }))
+    .default({}),
 });
 
 const accessibilitySchema = z.object({

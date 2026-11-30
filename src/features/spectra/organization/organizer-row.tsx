@@ -198,11 +198,10 @@ export const OrganizerRow = memo(function OrganizerRow({
 
       <span
         aria-hidden
-        className="relative flex size-7 shrink-0 items-center justify-center rounded-chip"
-        style={{ backgroundColor: identity.soft }}
+        className="relative flex size-7 shrink-0 items-center justify-center"
       >
         <Icon
-          className="size-4"
+          className="size-5"
           style={{ color: identity.color }}
           strokeWidth={1.9}
         />

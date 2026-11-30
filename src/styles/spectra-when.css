@@ -278,13 +278,10 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
-  background: var(--kind-soft);
   color: var(--kind-ink);
 }
 .work-composer-kind[data-active] .work-composer-kind-mark {
-  background: var(--kind-ink);
-  color: #fff;
+  transform: scale(1.12);
 }
 .work-composer-kind-name {
   min-width: 0;

@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import {
+  accountLine,
+  accountNode,
+  accountSentence,
+  computerNode,
+  prismOptics,
+  schoolLine,
+  schoolNode,
+  stateSentence,
+  usedIn,
+  type AccountOverview,
+  type ComputerSource,
+} from "../model";
+
+/*
+ * The map as plain data (03): each line's look is its most pressing state,
+ * the sentence under the map names who needs what, and Used in says which
+ * page each connection feeds.
+ */
+
+const NOW = new Date("2026-11-30T12:00:00Z").getTime();
+
+function account(patch: Partial<AccountOverview> = {}): AccountOverview {
+  return {
+    _id: "c1", provider: "google", label: "Ana", nickname: "Google · school", colour: "blue",
+    abilities: { files: "on", calendar: "not_yet", mail: "not_yet", tasks: "not_yet" },
+    state: "active", createdAt: 0, email: "ana@school.org",
+    folders: 1, files: 2, needsYou: 0, linked: 3, syncing: 0, paused: 0, syncedAt: NOW - 5 * 60_000,
+    ...patch,
+  };
+}
+
+const computer = (patch: Partial<ComputerSource> = {}): ComputerSource => ({ key: "computer:d1", kind: "computer", name: "Ana's laptop", state: "synced", folders: 2, files: 0, ...patch });
+
+describe("an account's line", () => {
+  it("shows the most pressing state", () => {
+    expect(accountLine(account({ state: "revoked", needsYou: 2 }))).toBe("no-access");
+    expect(accountLine(account({ needsYou: 1, syncing: 3 }))).toBe("needs-you");
+    expect(accountLine(account({ errorCode: "RATE" }))).toBe("needs-you");
+    expect(accountLine(account({ waitingUntil: NOW + 60_000 }))).toBe("waiting");
+    expect(accountLine(account({ paused: 3 }))).toBe("paused");
+    expect(accountLine(account({ syncing: 1 }))).toBe("syncing");
+    expect(accountLine(account({ linked: 0, files: 0, folders: 0 }))).toBe("unused");
+    expect(accountLine(account())).toBe("synced");
+  });
+
+  it("says it in one plain sentence", () => {
+    expect(accountSentence(account(), NOW)).toBe("Everything from Google · school synced 5 min ago.");
+    expect(accountSentence(account({ state: "revoked" }), NOW)).toBe("Google · school signed out. Sign in again to keep syncing.");
+    expect(accountSentence(account({ needsYou: 2 }), NOW)).toBe("2 files from Google · school need you.");
+    expect(accountSentence(account({ needsYou: 1 }), NOW)).toBe("1 file from Google · school needs you.");
+    expect(accountSentence(account({ linked: 0 }), NOW)).toBe("Google · school is connected. Nothing comes from it yet.");
+  });
+
+  it("sits on the right in its own colour, linking to its page", () => {
+    const node = accountNode(account(), NOW);
+    expect(node).toMatchObject({ side: "right", tint: "var(--hue-blue)", glyph: "google", href: "/connections/accounts/c1", detail: "1 folder, 2 files" });
+    expect(node.chips.map((chip) => chip.ability)).toEqual(["files", "calendar", "mail", "tasks"]);
+  });
+
+  it("shows a Notion workspace's pages only", () => {
+    const node = accountNode(account({ provider: "notion", abilities: { files: "on", calendar: "off", mail: "off", tasks: "off" } }), NOW);
+    expect(node.chips).toEqual([{ ability: "files", state: "on" }]);
+    expect(node.glyph).toBe("notion");
+  });
+});
+
+describe("a computer", () => {
+  it("is dashed until a folder syncs", () => {
+    expect(computerNode(computer({ folders: 0 }))).toMatchObject({ line: "unused", detail: "No folders yet", side: "left", href: "/connections/computers" });
+    expect(computerNode(computer()).line).toBe("synced");
+    expect(computerNode(computer({ state: "needs-you", why: "A file was changed in two places." })).sentence).toBe("A file was changed in two places.");
+  });
+});
+
+describe("the School", () => {
+  const card = { status: "connected", running: false, failed: false, classes: 4, toReview: 0, updatedAt: NOW - 3_600_000 };
+
+  it("reads ManageBac's state", () => {
+    expect(schoolLine(card)).toBe("synced");
+    expect(schoolLine({ ...card, running: true })).toBe("syncing");
+    expect(schoolLine({ ...card, toReview: 2 })).toBe("needs-you");
+    expect(schoolLine({ ...card, failed: true })).toBe("needs-you");
+    expect(schoolLine({ ...card, status: "blocked" })).toBe("no-access");
+  });
+
+  it("sits below the prism with its classes", () => {
+    expect(schoolNode(card, NOW)).toMatchObject({ side: "bottom", detail: "ManageBac · 4 classes", sentence: "ManageBac updated 1 h ago.", href: "/connections/school" });
+    expect(schoolNode({ ...card, toReview: 1 }, NOW).sentence).toBe("1 change from ManageBac to look at.");
+  });
+});
+
+describe("the sentence under the map", () => {
+  it("names who needs what, most pressing first", () => {
+    expect(stateSentence([])).toBe("Nothing is connected yet.");
+    const synced = accountNode(account(), NOW);
+    const needs = accountNode(account({ _id: "c2", nickname: "Notion", needsYou: 1 }), NOW);
+    const out = accountNode(account({ _id: "c3", nickname: "OneDrive", state: "revoked" }), NOW);
+    expect(stateSentence([synced])).toBe("Everything is synced.");
+    expect(stateSentence([synced, needs])).toBe("Notion needs you.");
+    expect(stateSentence([needs, out])).toBe("OneDrive is signed out.");
+    expect(stateSentence([accountNode(account({ linked: 0 }), NOW)])).toBe("Connected. Nothing syncs yet.");
+  });
+
+  it("sets the prism's mood", () => {
+    expect(prismOptics([])).toBe("dormant");
+    expect(prismOptics([accountNode(account(), NOW)])).toBe("completed");
+    expect(prismOptics([accountNode(account({ syncing: 1 }), NOW)])).toBe("working");
+    expect(prismOptics([accountNode(account({ needsYou: 1 }), NOW)])).toBe("waiting");
+  });
+});
+
+describe("Used in", () => {
+  it("says which connections feed each page", () => {
+    const tiles = usedIn([account(), account({ _id: "c2", state: "revoked" })], [computer()], { library: "/library", calendar: "/calendar" });
+    const library = tiles.find((tile) => tile.id === "library")!;
+    expect(library.feeds.map((feed) => feed.id)).toEqual(["computer:d1", "c1"]);
+    expect(library.line).toBe("2 connections bring files");
+    const calendar = tiles.find((tile) => tile.id === "calendar")!;
+    expect(calendar).toMatchObject({ href: "/calendar", feeds: [], line: "Google and Outlook calendars come here soon" });
+  });
+
+  it("invites a first connection when nothing feeds the Library", () => {
+    expect(usedIn([], [], {})[0]).toMatchObject({ feeds: [], line: "Connect a computer or an account to bring files in" });
+  });
+});

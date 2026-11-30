@@ -3,6 +3,7 @@ import { clearRunLedger } from "@/features/spectra/collaboration/run-ledger";
 import { clearThreadCache } from "@/features/spectra/data/thread-cache";
 import { clearKeptThreadIndex } from "@/features/spectra/data/api";
 import { clearLibraryIndex } from "@/features/spectra/library-index/library-index";
+import { resetPanes } from "@/features/spectra/panes/pane-store";
 import { ACCOUNT_SCOPE_KEY, prepareAccountStorageScope, retireAccountStorageRequests } from "./account-storage-scope";
 export { accountStorageScope, accountStorageRevision, accountStorageMatches, assertAccountStorageRevision, retireAccountStorageRequests } from "./account-storage-scope";
 
@@ -20,6 +21,8 @@ const ACCOUNT_LOCAL_PREFIXES = [
   "spectra:calendar-overview:",
   "spectra.agent.",
   "spectra.island.",
+  // Main and Side tabs name threads and artifacts.
+  "spectra.panes.",
 ];
 
 function removeMatching(storage: Storage, prefixes: readonly string[]) {
@@ -43,6 +46,7 @@ export function clearAccountScopedStorage() {
   clearThreadCache();
   clearKeptThreadIndex();
   clearLibraryIndex();
+  resetPanes();
   try {
     if (typeof indexedDB !== "undefined")
       indexedDB.deleteDatabase("spectra-yjs-room-v1");

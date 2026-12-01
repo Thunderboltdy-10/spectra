@@ -176,6 +176,8 @@ export type SpectraEvents = {
   "work.unavailable": { workId: string };
   "work.updated": { workId: string; origin: "human" | "ai" | "system" };
   "run.changed": { runId: string };
+  /** Open a run's details: what it did, step by step (a failed run's "Open logs"). */
+  "run.openDetails": { runId: string; title: string };
   "ai.ui.referenceReceipt": {
     runId?: string;
     hostWorkId: string;

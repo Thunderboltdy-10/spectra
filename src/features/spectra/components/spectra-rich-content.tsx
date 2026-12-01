@@ -2,11 +2,12 @@
 
 import { isImageHref } from "../files/image-viewer-host";
 import dynamic from "next/dynamic";
-import { createElement, Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, createElement, Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { EquationPreview } from "../editor/equation-preview";
 import { spectraBus } from "../events";
 import { workRegionFrom } from "../anchors/locate";
+import { REPLY_BLOCK_LANGUAGES, ReplyBlock, fenceBareFigures } from "./reply-blocks";
 import {
   IncrementalRichContentParser,
   richContentFromStored,
@@ -31,9 +32,12 @@ import {
  * Where a verified source lives: a work in the user's library opens in the
  * Side, a web page in a new tab.
  */
-export type CitationSource = { id: string; title?: string } & ({ workId: string } | { url: string });
+export type CitationSource = { id: string; title?: string } & ({ workId: string } | { url: string } | { threadId: string });
 
 type Verified = { ids: ReadonlySet<string>; sources: ReadonlyMap<string, CitationSource> };
+
+/** Inside a reply: its own blocks (figures, pills, cards, steps, key lines) are drawn, not shown as code. */
+const InReply = createContext(false);
 
 const ArtifactEmbedById = dynamic(() => import("./artifact-embed-host").then((module) => module.ArtifactEmbedById), { ssr: false });
 
@@ -71,6 +75,10 @@ export function openCitationSource(source: CitationSource, where?: string) {
     void spectraBus.command("work.open", { workId: source.workId, surface: "panel", ...(region ? { region } : {}) });
     return;
   }
+  if ("threadId" in source) {
+    spectraBus.command("run.openConversation", { runId: source.threadId, threadId: source.threadId });
+    return;
+  }
   const url = webUrl(source.url);
   if (url) window.open(url, "_blank", "noopener,noreferrer");
 }
@@ -84,9 +92,9 @@ export function citationRegion(where: string | undefined) {
 function Citation({ node, verified }: { node: Extract<RichInline, { type: "citation" }>; verified: Verified }) {
   const text = node.label ?? node.sourceId.replace(/^source:/, "");
   const source = verified.sources.get(node.sourceId);
-  const opens = source && ("workId" in source || webUrl(source.url));
+  const opens = source && ("workId" in source || "threadId" in source || webUrl(source.url));
   if (source && opens) {
-    const where = "workId" in source ? "in the Side" : "in a new tab";
+    const where = "workId" in source ? "in the Side" : "threadId" in source ? "" : "in a new tab";
     // A work opens in the Side out of the citation (MOTION.md, "Shared elements").
     return <button type="button" data-spectra-citation="" {...("workId" in source ? { "data-life-launch": "" } : {})} onClick={() => openCitationSource(source, node.evidenceIds[0])} title={source.title ? `Verified source: ${source.title}` : "Verified source"} aria-label={`Open the source ${source.title ?? node.label ?? ""} ${where}`.replace(/\s+/g, " ")}>{text}</button>;
   }
@@ -210,6 +218,7 @@ function align(value?: string): CSSProperties | undefined {
 }
 
 const Block = memo(function Block({ block, verified }: { block: RichBlock; verified: Verified }): ReactNode {
+  const reply = useContext(InReply);
   switch (block.type) {
     case "paragraph":
       return <p style={align(block.align)}><Inlines content={block.content} verified={verified} /></p>;
@@ -232,7 +241,9 @@ const Block = memo(function Block({ block, verified }: { block: RichBlock; verif
     case "callout":
       return <aside data-spectra-callout="true" data-callout-type={block.tone} className={`callout callout-${block.tone}`}><Blocks blocks={block.blocks} verified={verified} /></aside>;
     case "code_block":
-      return <CodeBlock code={block.code} language={block.language} />;
+      return reply && block.language && REPLY_BLOCK_LANGUAGES.has(block.language)
+        ? <ReplyBlock language={block.language} code={block.code} complete={block.complete} renderText={(text) => <SpectraRichContent content={text} className="reply-block-text" />} />
+        : <CodeBlock code={block.code} language={block.language} />;
     case "math_block":
       return block.complete
         ? <div className="spectra-equation spectra-equation-block is-center" data-equation="true"><EquationPreview latex={block.math} displayMode forceRender={false} /></div>
@@ -276,8 +287,10 @@ const EMPTY_SOURCES: readonly CitationSource[] = [];
  * Draws rich content: Markdown as it streams (`content`), or a model an
  * adapter has already read from a stored format (`ast`).
  */
-export const SpectraRichContent = memo(function SpectraRichContent({ content, ast, className, streaming = false, verifiedSourceIds = EMPTY_IDS, sources = EMPTY_SOURCES }: {
+export const SpectraRichContent = memo(function SpectraRichContent({ content, ast, className, streaming = false, verifiedSourceIds = EMPTY_IDS, sources = EMPTY_SOURCES, reply = false }: {
   className?: string;
+  /** A reply in a conversation: its figures and idea blocks are drawn (07, "Replies that show"). */
+  reply?: boolean;
   /** True while more of `content` is coming: what is open at its end is closed or held back. */
   streaming?: boolean;
   /** Sources verified without a place to open them. */
@@ -289,14 +302,15 @@ export const SpectraRichContent = memo(function SpectraRichContent({ content, as
   const model = useMemo(() => {
     if (ast) return ast;
     parser.current ??= new IncrementalRichContentParser();
-    return parser.current.replace(content ?? "", { streaming });
-  }, [ast, content, streaming]);
+    return parser.current.replace(reply ? fenceBareFigures(content ?? "") : (content ?? ""), { streaming });
+  }, [ast, content, reply, streaming]);
   const verified = useMemo<Verified>(
     () => ({ ids: new Set(verifiedSourceIds), sources: new Map(sources.map((source) => [source.id, source])) }),
     [verifiedSourceIds, sources],
   );
+  const blocks = <Blocks blocks={model.blocks} verified={verified} />;
   return <div className={cn("spectra-prose", className)} data-rich-complete={model.complete}>
-    <Blocks blocks={model.blocks} verified={verified} />
+    {reply ? <InReply.Provider value>{blocks}</InReply.Provider> : blocks}
   </div>;
 });
 

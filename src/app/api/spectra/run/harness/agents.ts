@@ -1,5 +1,6 @@
 import { act, mutate, query } from "./io";
 import type { PassportKind } from "../../../../../../shared/passport/prompts";
+import type { ThreadRuntime } from "./environment";
 import { isPermissionCategory, type PermissionCategory } from "@/features/spectra/settings/schema/ai-permissions";
 import { SPECTRA_AGENT_ID, builtinAgent, builtinAgentsFor, classMarkerWorkspace, isBuiltinAgentId, isMarkerId, type MarkerClass } from "../../../../../../shared/agents/builtin";
 
@@ -175,7 +176,15 @@ async function rankTexts(queryText: string, texts: string[]) {
   return result && Array.isArray(result.scores) && !result.degraded ? result.scores : null;
 }
 
-export type ThreadSummary = { retainedAgentId?: string; retainedBuiltinAgent?: string; passport?: { kind: PassportKind; app: string }; needsTitle: boolean; allowedPermissionCategories: PermissionCategory[] };
+export type ThreadSummary = {
+  retainedAgentId?: string;
+  retainedBuiltinAgent?: string;
+  passport?: { kind: PassportKind; app: string };
+  needsTitle: boolean;
+  allowedPermissionCategories: PermissionCategory[];
+  /** The runtime the conversation keeps, once it has one. */
+  runtime?: ThreadRuntime;
+};
 
 /**
  * What a run needs to know about its thread: the agent it used last (unless
@@ -183,7 +192,7 @@ export type ThreadSummary = { retainedAgentId?: string; retainedBuiltinAgent?: s
  */
 export async function readThreadSummary(actorClerkId: string, threadId: string | undefined): Promise<ThreadSummary | null> {
   if (!threadId) return null;
-  const summary = await query<unknown & object, { retainedAgentId?: unknown; retainedBuiltinAgent?: unknown; passport?: { kind?: unknown; app?: unknown }; needsTitle?: unknown; allowedPermissionCategories?: unknown } | null>(
+  const summary = await query<unknown & object, { retainedAgentId?: unknown; retainedBuiltinAgent?: unknown; passport?: { kind?: unknown; app?: unknown }; needsTitle?: unknown; allowedPermissionCategories?: unknown; runtime?: { provider?: unknown; model?: unknown } } | null>(
     "spectraThreads:getSummary",
     { actorClerkId, threadId },
   ).catch(() => null);
@@ -198,6 +207,9 @@ export async function readThreadSummary(actorClerkId: string, threadId: string |
     allowedPermissionCategories: Array.isArray(summary.allowedPermissionCategories)
       ? summary.allowedPermissionCategories.filter(isPermissionCategory)
       : [],
+    ...(summary.runtime && (summary.runtime.provider === "spectra" || summary.runtime.provider === "codex" || summary.runtime.provider === "claude")
+      ? { runtime: { provider: summary.runtime.provider, ...(typeof summary.runtime.model === "string" && summary.runtime.model ? { model: summary.runtime.model } : {}) } }
+      : {}),
   };
 }
 

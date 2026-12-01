@@ -49,6 +49,7 @@ import { IslandUnread } from "./island-seal";
 import { PROVIDER_LABEL, providerProblem, recheckAgentRuntimeIfStale, useAgentRuntime, warmAgentRuntime } from "../ai/use-agent-runtime";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { applyRuntimeChoice } from "../settings/ui/runtime-settings";
+import { isRuntimeId, useThreadRuntime } from "../ai/thread-runtime";
 import { bridgeUnavailableReason, useBridgeAvailability } from "../bridge/availability";
 import { DEVICES_HREF } from "../bridge/client";
 import { pastedFiles } from "../rich-content/clipboard";
@@ -109,6 +110,8 @@ export const IslandComposer = forwardRef<
   {
     /** The thread it writes into, for its draft and placeholder. */
     draftKey: string;
+    /** The open thread, whose runtime the Model menu changes. None: a new chat, which starts on the account default. */
+    threadId?: string;
     placeholder: string;
     /** What the empty field says once it has the keyboard, when that differs. */
     focusedPlaceholder?: string;
@@ -126,14 +129,14 @@ export const IslandComposer = forwardRef<
     onStop?: () => void;
     onCancel: () => void;
   }
->(function IslandComposer({ draftKey, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, threadAgentId, pageAgentId, onSend, onStop, onCancel }, forwarded) {
+>(function IslandComposer({ draftKey, threadId, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, threadAgentId, pageAgentId, onSend, onStop, onCancel }, forwarded) {
   const [fieldFocused, setFieldFocused] = useState(false);
   const placeholder = fieldFocused && focusedPlaceholder ? focusedPlaceholder : restingPlaceholder;
   const rootRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // Someone on their own Codex or Claude Code gets a fresh answer about it as they start to type.
-  const chosenRuntime = useSpectraPreferences().preferences.ai.runtime;
+  const chosenRuntime = useThreadRuntime(threadId).runtime.provider;
   const ownRuntime = chosenRuntime !== "spectra";
   const [text, setText] = useState(() => drafts.get(draftKey) ?? "");
   const [attachments, setAttachments] = useState<CommandAttachment[]>([]);
@@ -403,7 +406,7 @@ export const IslandComposer = forwardRef<
         </div>
       ) : null}
       <div className="flex items-end gap-1.5 p-2">
-        <AgentSwitch label={agentLabel} agent={agent} chosen={shown ?? null} agents={agents} sends={sends} working={working} unread={unread} onChoose={setPicked} />
+        <AgentSwitch label={agentLabel} agent={agent} chosen={shown ?? null} agents={agents} sends={sends} working={working} unread={unread} threadId={threadId} onChoose={setPicked} />
         <div className="relative grid min-w-0 flex-1">
           {!text ? <PlaceholderLine text={placeholder} /> : null}
           <textarea
@@ -513,9 +516,11 @@ function AgentSwitch({
   sends,
   working,
   unread,
+  threadId,
   onChoose,
 }: {
   label: string;
+  threadId?: string;
   working?: boolean;
   unread: number;
   agent: AgentChoice | null;
@@ -588,14 +593,14 @@ function AgentSwitch({
           ) : null}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <RuntimeControls />
+        <RuntimeControls threadId={threadId} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** The model and how hard it thinks. */
-function RuntimeControls() {
+/** The model and how hard it thinks. In a thread the model is that thread's; in a new chat it is the default new chats start with. */
+function RuntimeControls({ threadId }: { threadId?: string }) {
   const { preferences, update } = useSpectraPreferences();
   const { status, checking, recheck } = useAgentRuntime();
   // The menu opening is a good moment to look again when nothing was found last time:
@@ -607,22 +612,26 @@ function RuntimeControls() {
   }, []);
   const ai = preferences.ai;
   const patch = (next: Partial<typeof ai>) => update("ai", next);
+  const thread = useThreadRuntime(threadId);
+  const current = thread.runtime;
   const unavailable = bridgeUnavailableReason(useBridgeAvailability());
   const models = (provider: "codex" | "claude") => status?.[provider]?.models ?? [];
-  const chosenModel = ai.runtime === "codex" ? ai.codexModel : ai.runtime === "claude" ? claudeModelAlias(ai.claudeModel, models("claude")) : "";
+  const chosenModel = current.provider === "codex" ? current.model ?? "" : current.provider === "claude" ? claudeModelAlias(current.model ?? "", models("claude")) : "";
   // With Bridge away a run answers on Spectra's model, so the menu says that. The
   // choice itself is untouched: it applies again as soon as Bridge is back.
-  const standingIn = ai.runtime !== "spectra" && Boolean(unavailable);
-  const value = ai.runtime === "spectra" || standingIn ? "spectra" : `${ai.runtime}:${chosenModel}`;
-  const modelLabel = ai.runtime === "spectra"
+  const standingIn = current.provider !== "spectra" && Boolean(unavailable);
+  const value = current.provider === "spectra" || standingIn ? "spectra" : `${current.provider}:${chosenModel}`;
+  const modelLabel = current.provider === "spectra"
     ? "Spectra default"
     : standingIn
       ? "Spectra for now"
-      : models(ai.runtime).find((item) => item.id === chosenModel)?.label ?? (chosenModel || "Preferred");
+      : models(current.provider).find((item) => item.id === chosenModel)?.label ?? (chosenModel || "Preferred");
   const choose = (next: string) => {
-    if (next === "spectra") return applyRuntimeChoice("spectra", patch);
     const [provider, ...rest] = next.split(":");
     const model = rest.join(":");
+    // In a thread the choice is that conversation's, from its next message.
+    if (threadId) return void (isRuntimeId(provider) && thread.choose(provider, model || undefined));
+    if (next === "spectra") return applyRuntimeChoice("spectra", patch);
     // One write, so the model and the runtime land together.
     if (provider === "codex") applyRuntimeChoice("codex", (next) => patch({ ...next, codexModel: model }));
     else if (provider === "claude") applyRuntimeChoice("claude", (next) => patch({ ...next, claudeModel: model }));
@@ -639,7 +648,7 @@ function RuntimeControls() {
             {(["codex", "claude"] as const).map((provider) => {
               const entry = status?.[provider];
               const problem = !entry || (checking && entry.state !== "ready") ? "Checking this computer…" : providerProblem(provider, entry.state);
-              const providerChosen = ai.runtime === provider && !standingIn;
+              const providerChosen = current.provider === provider && !standingIn;
               return (
                 <div key={provider} className="mb-1.5 border-b border-[var(--border-subtle)] pb-1.5">
                   {unavailable ? (

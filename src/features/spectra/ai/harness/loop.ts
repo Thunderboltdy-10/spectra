@@ -819,6 +819,8 @@ export async function runHarnessLoop(
   }
 
   const turnsAtStart = state.turns;
+  // A turn that stalls is started again once by itself (07, "Fix it, don't explain it").
+  let stallRestarted = false;
   while (true) {
     if (deps.signal.aborted) {
       await checkpoint();
@@ -930,6 +932,15 @@ export async function runHarnessLoop(
         },
       });
     } catch (error) {
+      if (stalled && !deps.signal.aborted && !stallRestarted) {
+        stallRestarted = true;
+        for (const id of drafts.withdraw()) hooks.onVisualDraft?.({ id, withdrawn: true });
+        if (state.text !== textBeforeTurn) {
+          state.text = textBeforeTurn;
+          hooks.onTextReset?.(state.text);
+        }
+        continue;
+      }
       if (stalled && !deps.signal.aborted) {
         await checkpoint();
         return { status: "failed", state, error: new RunStalledError(stallLimit) };

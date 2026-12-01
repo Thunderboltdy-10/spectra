@@ -165,6 +165,20 @@ export function preferencesForOrigin(preferences: RunPreferences, origin: RunOri
   return { ...preferences, runtime: { ...runtime, provider: "spectra", then: ["spectra"] } };
 }
 
+/** The runtime a conversation keeps (07, "Switching runtime"). */
+export type ThreadRuntime = { provider: "spectra" | "codex" | "claude"; model?: string };
+
+/**
+ * The conversation's own runtime over the account default. A schedule still
+ * starts on Spectra's model, and the account's fallback order stays.
+ */
+export function preferencesForThread(preferences: RunPreferences, runtime: ThreadRuntime | undefined, origin: RunOrigin | undefined): RunPreferences {
+  if (!runtime || origin === "schedule") return preferences;
+  const { model: _model, ...rest } = preferences.runtime;
+  const model = runtime.provider === "spectra" ? undefined : runtime.model || preferences.runtime.models[runtime.provider];
+  return { ...preferences, runtime: { ...rest, provider: runtime.provider, ...(model ? { model } : {}) } };
+}
+
 /** This thread's earlier turns, oldest first. Never another thread's. */
 export type ThreadHistory = {
   /** What the model replays: the thread's notes, then its recent messages. */
@@ -174,6 +188,10 @@ export type ThreadHistory = {
   unfolded: Array<HarnessMessage & { createdAt: number }>;
   /** What the thread's last reply had read and carries forward (course guides). */
   carriedReads?: CarriedRead[];
+  /** The runtime that wrote the thread's last reply, when it was recorded. */
+  lastRuntime?: string;
+  /** Pictures sent earlier in the thread, newest first, for a runtime taking it over. */
+  images?: Array<{ id: string; name: string; size: number }>;
 };
 
 function carriedReadsFrom(value: unknown): CarriedRead[] {
@@ -197,10 +215,15 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
   }).catch(() => null);
   const unfolded: ThreadHistory["unfolded"] = [];
   let carriedReads: CarriedRead[] = [];
+  let lastRuntime: string | undefined;
+  const images: NonNullable<ThreadHistory["images"]> = [];
   const answersTold = new Set(rows(page?.messages).flatMap((message) => rows(message.answers).flatMap((answer) => (answer.kind === "approval" ? [] : [text(answer.toolCallId)]))));
   for (const message of rows(page?.messages)) {
     if (String(message.runId ?? "") === runId) continue;
     if (message.role === "assistant") carriedReads = carriedReadsFrom(message.carriedReads);
+    if (message.role === "assistant" && text(message.answeredWith)) lastRuntime = text(message.answeredWith);
+    for (const file of rows(message.files))
+      if (file.image === true && text(file.id)) images.unshift({ id: text(file.id), name: text(file.name) || "picture", size: Number(file.size) || 0 });
     const role = message.role === "assistant" ? "assistant" : message.role === "user" ? "user" : null;
     const content = text(message.content).trim();
     if (!role || !content) continue;
@@ -238,7 +261,25 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
     unfolded,
     ...(notes ? { notes } : {}),
     ...(carriedReads.length ? { carriedReads } : {}),
+    ...(lastRuntime ? { lastRuntime } : {}),
+    ...(images.length ? { images } : {}),
   };
+}
+
+/** What a runtime taking a conversation over gets again of its pictures (07, "The handoff packet"). */
+export const HANDOFF_IMAGES = { count: 8, bytes: 20 * 1024 * 1024 };
+
+/** The newest earlier pictures that fit the handoff's limits; the rest stay named in the history, for read_attachment. */
+export function handoffImages(images: NonNullable<ThreadHistory["images"]>) {
+  const chosen: typeof images = [];
+  let bytes = 0;
+  for (const image of images) {
+    if (chosen.length >= HANDOFF_IMAGES.count) break;
+    if (bytes + image.size > HANDOFF_IMAGES.bytes) continue;
+    bytes += image.size;
+    chosen.push(image);
+  }
+  return chosen;
 }
 
 /** A PDF this small is also given whole, for an AI that reads PDFs itself. */

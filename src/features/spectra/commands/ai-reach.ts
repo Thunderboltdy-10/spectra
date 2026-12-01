@@ -1417,6 +1417,7 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "spectraRuns:beginRunAttachmentUpload": "Upload protocol for message attachments.",
   "spectraThreads:applyGeneratedMetadata": "Spectra's own run machinery.",
   "spectraThreads:recordThreadNotes": "Spectra's own run machinery: a thread's running notes.",
+  "spectraThreads:setRuntime": "The person's own choice of runtime for a conversation, from its chip or the Model menu, and the first run stamping the default; the AI never switches it.",
   "spectraThreads:createFromRun": "Spectra's own run machinery.",
   "spectraWorkspaces:createPending": "Spectra's own run machinery.",
   "spectraWorkspaces:finalizePending": "Spectra's own run machinery.",

@@ -71,10 +71,29 @@ describe("the stall watch", () => {
   const hang: ModelCaller = ({ signal }) =>
     new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
 
-  it("stops a model that sends nothing as stalled, not stopped", async () => {
-    const result = await runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: hang, tools: [], stallLimitMs: 20 }));
+  it("starts a stalled turn again once by itself, then stops it as stalled, not stopped", async () => {
+    let calls = 0;
+    const counted: ModelCaller = (input) => {
+      calls += 1;
+      return hang(input);
+    };
+    const result = await runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: counted, tools: [], stallLimitMs: 20 }));
+    expect(calls).toBe(2);
     expect(result.status).toBe("failed");
     expect(result.status === "failed" && result.error).toBeInstanceOf(RunStalledError);
+  });
+
+  it("finishes when the restarted turn answers, without the stalled turn's words", async () => {
+    let calls = 0;
+    const once: ModelCaller = (input) => {
+      calls += 1;
+      if (calls > 1) return Promise.resolve({ text: "Here it is.", toolCalls: [] });
+      input.onText("Half a");
+      return hang(input);
+    };
+    const result = await runHarnessLoop(emptyLoopState([user("hi")]), deps({ callModel: once, tools: [], stallLimitMs: 20 }));
+    expect(result.status).toBe("completed");
+    expect(result.state.text).not.toContain("Half a");
   });
 
   it("lets a slow model that keeps streaming finish", async () => {

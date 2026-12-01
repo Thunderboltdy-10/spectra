@@ -189,6 +189,7 @@ function compactThread(thread: Doc<"spectraThreads">) {
     ...(thread.retainedBuiltinAgent ?? thread.retainedAgentId ? { agentId: thread.retainedBuiltinAgent ?? thread.retainedAgentId } : {}),
     ...(thread.importedFrom ? { importedFrom: thread.importedFrom } : {}),
     ...(thread.passport ? { passport: thread.passport } : {}),
+    ...(thread.runtime ? { runtime: thread.runtime } : {}),
   };
 }
 
@@ -1324,7 +1325,30 @@ export const getSummary = query({
       needsTitle: !thread.titleSetByOwner && !thread.titleGeneratedAt,
       // What the user already allowed in this thread: it is not asked again here.
       allowedPermissionCategories: thread.allowedPermissionCategories ?? [],
+      runtime: thread.runtime,
     };
+  },
+});
+
+/**
+ * The runtime this conversation answers with from its next turn. A run stamps
+ * the account default with `onlyIfUnset`, so changing the default later never
+ * moves a conversation that already has one.
+ */
+export const setRuntime = mutation({
+  args: {
+    threadId: v.id("spectraThreads"),
+    provider: v.union(v.literal("spectra"), v.literal("codex"), v.literal("claude")),
+    model: v.optional(v.string()),
+    onlyIfUnset: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const { thread } = await requireOwnedThread(ctx, args.threadId);
+    if (args.onlyIfUnset && thread.runtime) return { runtime: thread.runtime };
+    const model = args.provider === "spectra" ? undefined : args.model?.trim().slice(0, 120) || undefined;
+    const runtime = { provider: args.provider, ...(model ? { model } : {}) };
+    await ctx.db.patch(args.threadId, { runtime });
+    return { runtime };
   },
 });
 
@@ -1353,7 +1377,7 @@ export const agentHistory = query({
           const names = new Set((record(message.metadata).attachments as unknown[]).map((file) => String(record(file).name ?? "")));
           const rows = await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", message.runId!)).take(60);
           const own = rows.filter((row) => row.ownerAccountId === thread.ownerAccountId && row.status !== "quarantined" && row.status !== "uploading" && row.storageId && names.has(row.name));
-          return [message._id, [...new Map(own.map((row) => [row.sha256 ?? row.name, row])).values()].map((row) => ({ id: row._id, name: row.name }))] as const;
+          return [message._id, [...new Map(own.map((row) => [row.sha256 ?? row.name, row])).values()].map((row) => ({ id: row._id, name: row.name, ...(row.handling === "image" ? { image: true, size: row.size } : {}) }))] as const;
         }),
       ),
     );
@@ -1383,6 +1407,8 @@ export const agentHistory = query({
           ...(message.role === "assistant" && Array.isArray(record(message.metadata).answers) ? { answers: record(message.metadata).answers } : {}),
           // Course guides the run read, so the next run starts with them instead of reading again.
           ...(message.role === "assistant" && Array.isArray(message.metadata?.carriedReads) ? { carriedReads: message.metadata.carriedReads } : {}),
+          // The runtime that wrote the reply, so a run can tell it is taking the conversation over.
+          ...(message.role === "assistant" && typeof record(message.metadata).answeredWith === "string" ? { answeredWith: record(message.metadata).answeredWith } : {}),
         })),
     };
   },
@@ -1467,7 +1493,7 @@ export const liveName = query({
     const thread = await ctx.db.get(args.threadId);
     if (!thread || thread.ownerAccountId !== actor.accountId || thread.schoolId !== actor.schoolId || thread.status === "deleted")
       return null;
-    return { _id: thread._id, title: thread.title, summaryShort: thread.summaryShort, previewText: thread.previewText };
+    return { _id: thread._id, title: thread.title, summaryShort: thread.summaryShort, previewText: thread.previewText, runtime: thread.runtime };
   },
 });
 

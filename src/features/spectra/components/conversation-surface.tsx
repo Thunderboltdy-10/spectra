@@ -66,6 +66,7 @@ import { HarnessWidgets, messageWidgets } from "./thread-widget";
 import { answerLabel, forgetAnswered, liveAnswerKey, noteAnswered, useAnsweredNotes } from "../ai/answered-inputs";
 import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields, type LiveHandoff, type LiveWidget } from "../ai/harness-exchange";
 import { AgentMark } from "../agents/agent-mark";
+import { RuntimeMark, runtimeMarks, useRuntimeProblem, useThreadRuntime } from "../ai/thread-runtime";
 import { agentAtEnd, agentFill, agentInk, isSpectra } from "../agents/agent-identity";
 import { parseSpectraStreamEvent, type HarnessArtifactTouchView } from "../ai/stream-events";
 
@@ -253,7 +254,9 @@ function messageSources(message: SpectraThreadDetail["messages"][number]): reado
       Boolean(row) &&
       typeof row === "object" &&
       typeof (row as { id?: unknown }).id === "string" &&
-      (typeof (row as { workId?: unknown }).workId === "string" || typeof (row as { url?: unknown }).url === "string"),
+      (typeof (row as { workId?: unknown }).workId === "string" ||
+        typeof (row as { url?: unknown }).url === "string" ||
+        typeof (row as { threadId?: unknown }).threadId === "string"),
   );
   sourcesOf.set(rows, sources);
   return sources;
@@ -1137,6 +1140,13 @@ function TerminalRunFailureNote({
             Retry
           </button>
         ) : null}
+        <button
+          type="button"
+          onClick={() => spectraBus.emit("run.openDetails", { runId: trace.run._id, title: "Run" })}
+          className={buttonVariants({ variant: "ghost" })}
+        >
+          Open logs
+        </button>
         <CloseRunNote onClose={close} />
       </div>
     </div>
@@ -1870,6 +1880,7 @@ function LiveContentReveal({
   return (
     <div className={active ? "spectra-stream-active" : undefined}>
       <SpectraRichContent
+        reply
         content={visibleText}
         streaming={streaming || active}
         sources={sources}
@@ -2146,6 +2157,15 @@ export function ConversationSurface({
     const rows = [...olderMessages, ...(renderedDetail?.messages ?? [])];
     return [...new Map(rows.map((message) => [message._id, message])).values()].filter((message) => !takenBack.has(message._id));
   }, [renderedDetail?.messages, olderMessages, takenBack]);
+  // Where the conversation changed runtime, and the switch just made in its header.
+  const threadRuntime = useThreadRuntime(observedThreadId);
+  // A runtime that can't answer from here marks nothing: the chip says so and offers Spectra.
+  const runtimeProblem = useRuntimeProblem(threadRuntime.runtime.provider);
+  const chosenRuntime = threadRuntime.own && !runtimeProblem ? threadRuntime.runtime.provider : undefined;
+  const runtimeMarksShown = useMemo(
+    () => runtimeMarks(displayedMessages.filter((message) => message.role === "user" || message.role === "assistant"), chosenRuntime),
+    [chosenRuntime, displayedMessages],
+  );
   // Who the thread is with now, for the island's edge: the live reply's agent, else the last saved reply's.
   const savedAgent = useMemo(() => {
     const last = [...displayedMessages].reverse().find((message) => message.role === "assistant");
@@ -2403,6 +2423,7 @@ export function ConversationSurface({
                   key={message._id}
                   className={cn("group relative", compact ? "mb-7" : "mb-10")}
                 >
+                  {runtimeMarksShown.before.get(message._id) ? <RuntimeMark provider={runtimeMarksShown.before.get(message._id)!} /> : null}
                   {message.role === "user" && editingMessageId === message._id && onEditMessage ? (
                     <MessageEditor
                       initial={message.content}
@@ -2517,6 +2538,7 @@ export function ConversationSurface({
                           workedMs={messageWorkedMs(message.metadata)}
                           renderText={(text) => (
                             <SpectraRichContent
+                              reply
                               content={text}
                               sources={messageSources(message)}
                               className={cn(
@@ -2537,6 +2559,7 @@ export function ConversationSurface({
                           ) : block.kind === "text" ? (
                             <SpectraRichContent
                               key={index}
+                              reply
                               content={block.text}
                               sources={messageSources(message)}
                               className={cn(
@@ -2717,6 +2740,7 @@ export function ConversationSurface({
                 </article>
               );
             })}
+          {runtimeMarksShown.atEnd ? <RuntimeMark provider={runtimeMarksShown.atEnd} fresh /> : null}
           {liveExchange ? (
             <>
               {!liveExchange.runId ||

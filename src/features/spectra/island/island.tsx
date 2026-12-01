@@ -1470,6 +1470,7 @@ export function Island() {
           <IslandComposer
             ref={composerRef}
             draftKey={focus?.threadId ?? "new"}
+            threadId={focus?.threadId}
             placeholder={placeholder}
             focusedPlaceholder={focusedPlaceholder}
             visible={composerVisible}

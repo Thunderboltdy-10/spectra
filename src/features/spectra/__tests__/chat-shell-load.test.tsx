@@ -53,7 +53,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("convex/react", () => ({
   useConvexAuth: () => ({ isAuthenticated: false, isLoading: false }),
   useQuery: () => undefined,
-  useMutation: () => vi.fn(),
+  useMutation: () => Object.assign(vi.fn(), { withOptimisticUpdate: () => vi.fn() }),
 }));
 vi.mock("next/dynamic", () => ({
   default: () => () => null,
@@ -95,7 +95,7 @@ vi.mock("../organization/tree-client", () => ({
 }));
 
 vi.mock("../settings/preference-store", () => ({
-  useSpectraPreferences: () => ({ preferences: {}, replace: vi.fn() }),
+  useSpectraPreferences: () => ({ preferences: { ai: { runtime: "spectra" } }, replace: vi.fn() }),
 }));
 
 vi.mock("../commands/application-dispatcher", () => ({

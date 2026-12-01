@@ -9,6 +9,7 @@ import { useMutation } from "convex/react";
 import { describeFailure } from "@/components/ui/truthful-state";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { api } from "../../../../convex/_generated/api";
+import { ThreadRuntimeChip } from "../ai/thread-runtime";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
@@ -648,6 +649,10 @@ export function ChatShell() {
     setRunsOpen((value) => !value);
   }
   const chatCommands: BarCommand[] = [
+    // The runtime this conversation answers with, switchable between turns.
+    ...(threadId
+      ? ([{ id: "runtime", icon: null, label: "Runtime", pinned: true, render: () => <ThreadRuntimeChip threadId={threadId} /> }] satisfies BarCommand[])
+      : []),
     {
       id: "search",
       command: "conversation.find_thread",

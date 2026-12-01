@@ -473,6 +473,34 @@ exist, in its own session.
 
 Acceptance: 07's runtime "Done when".
 
+As shipped:
+
+- Replies that show: a reply's ```svg block draws as it streams (each finished element traces or fades in, the rest
+  stay still), through a DOMPurify profile that keeps shapes, text, gradients, markers and SMIL motion and drops
+  anything that runs, links or loads. Colours are the reply's own names (`--ink`, `--muted`, `--line`, `--paper`,
+  the six hues), so a figure is right in light and dark. A figure written without its fence is fenced before it is
+  parsed. Each figure opens full size in the file viewer, with Add to Library and Save as image. ```pills,
+  ```cards, ```steps and ```key draw as idea chips that open, cards, a numbered rail and a key line. Elsewhere
+  (comments, documents) the same blocks stay code.
+- Past chats: `search` returns conversations as sources with their threadId, the reply cites them, and the citation
+  opens the conversation. `read_thread` was already there.
+- The runtime belongs to the thread: `spectraThreads.runtime`, stamped with the account default by the first run and
+  changed with `setRuntime`. The thread header has a runtime chip (Spectra, Claude Code, Codex); the composer's Model
+  menu acts on the open thread and, in a new chat, on the default. When the runtime can't answer from this computer
+  the chip says why and Continue with Spectra sits beside it. Each reply records `answeredWith`, and a divider marks
+  where the runtime changed ("Continued with Claude Code. It has the whole conversation, your files and what was
+  done so far."), drawn at once when the switch is made.
+- The handoff: a run that takes a conversation over from another runtime gets the newest earlier pictures again (8
+  images or 20 MB); the rest stay named with their ids in the history, and `read_attachment` opens any of them on
+  every runtime. Approvals stay Spectra's: allowed categories live on the thread, and a continued run reads the
+  thread's runtime again.
+- Fix it, don't explain it: a turn that stalls (90 s without a sign of life) starts again once by itself; then the run
+  stops with Retry and Open logs, which opens the run's details.
+- Left for later, by rule (smallest safe step): the visible thinking summary per run, the `runtimeHandoffs` table (the
+  thread's running notes already are the cached compaction; there is no packet version), receipts and open ends as
+  their own part of the packet, the computer's name in the chip ("needs Ana's laptop on": the Bridge check does not
+  name it), and per-runtime tests that drive a real CLI with every attachment.
+
 ## Later
 
 | What | When |

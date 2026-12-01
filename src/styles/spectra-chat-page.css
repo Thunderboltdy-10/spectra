@@ -203,3 +203,438 @@
     transition: none;
   }
 }
+
+/* ── Replies that show (07) ─────────────────────────────────────────────
+   A figure sits in the reading column like a sketch beside the words: no
+   card, no caption. Its colours are the reply's own names, so the same
+   figure is right in light and dark. */
+.spectra-prose .reply-figure {
+  --ink: var(--text-primary);
+  --muted: var(--text-secondary);
+  --line: var(--border-strong);
+  --paper: var(--bg-primary);
+  --red: var(--hue-red);
+  --orange: var(--hue-orange);
+  --yellow: var(--hue-yellow);
+  --green: var(--hue-green);
+  --blue: var(--hue-blue);
+  --violet: var(--hue-violet);
+  position: relative;
+  margin: 1.1em 0;
+  color: var(--ink);
+}
+.reply-figure-canvas > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: min(70vh, 620px);
+  overflow: visible;
+  font-family: inherit;
+}
+.reply-figure-open {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  opacity: 0;
+  transform: scale(0.9);
+  transition:
+    opacity var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+.reply-figure:hover .reply-figure-open,
+.reply-figure-open:focus-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+.reply-figure-open:hover {
+  color: var(--text-primary);
+}
+.reply-figure-open:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+/* Drawn as it streams: lines trace themselves, everything else fades up. */
+.reply-figure-canvas [data-new] {
+  animation: reply-figure-in 380ms var(--ease-standard) both;
+}
+.reply-figure-canvas [data-new][pathLength] {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation:
+    reply-figure-draw 720ms var(--ease-standard) forwards,
+    reply-figure-in 260ms var(--ease-standard) both;
+}
+@keyframes reply-figure-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes reply-figure-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Ideas at a glance. Each takes a hue from the spectrum in turn. */
+.spectra-prose :is(.reply-pill, .reply-pills-detail, .reply-card)[data-hue="0"] {
+  --reply-hue: var(--hue-violet);
+  --reply-ink: var(--ink-violet);
+}
+.spectra-prose :is(.reply-pill, .reply-pills-detail, .reply-card)[data-hue="1"] {
+  --reply-hue: var(--hue-blue);
+  --reply-ink: var(--ink-blue);
+}
+.spectra-prose :is(.reply-pill, .reply-pills-detail, .reply-card)[data-hue="2"] {
+  --reply-hue: var(--hue-green);
+  --reply-ink: var(--ink-green);
+}
+.spectra-prose :is(.reply-pill, .reply-pills-detail, .reply-card)[data-hue="3"] {
+  --reply-hue: var(--hue-yellow);
+  --reply-ink: var(--ink-yellow);
+}
+.spectra-prose :is(.reply-pill, .reply-pills-detail, .reply-card)[data-hue="4"] {
+  --reply-hue: var(--hue-orange);
+  --reply-ink: var(--ink-orange);
+}
+.spectra-prose :is(.reply-pill, .reply-pills-detail, .reply-card)[data-hue="5"] {
+  --reply-hue: var(--hue-red);
+  --reply-ink: var(--ink-red);
+}
+
+.spectra-prose .reply-pills {
+  margin: 0.9em 0;
+}
+.reply-pills-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.reply-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  font-size: var(--text-caption);
+  font-weight: 550;
+  color: var(--text-primary);
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+.reply-pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--reply-hue);
+  transition: transform var(--motion-base) var(--ease-spring);
+}
+.reply-pill:not(:disabled):hover {
+  border-color: color-mix(in oklab, var(--reply-hue) 55%, var(--border-default));
+}
+.reply-pill:not(:disabled):active {
+  transform: scale(0.97);
+}
+.reply-pill[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--reply-hue) 16%, var(--bg-elevated));
+  border-color: color-mix(in oklab, var(--reply-hue) 60%, transparent);
+}
+.reply-pill[aria-expanded="true"]::before {
+  transform: scale(1.45);
+}
+.reply-pill:disabled {
+  cursor: default;
+}
+.reply-pill:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+.reply-pills-detail {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--motion-base) var(--ease-standard);
+}
+.reply-pills-detail > div {
+  overflow: hidden;
+}
+.reply-pills-detail[data-open] {
+  grid-template-rows: 1fr;
+}
+.reply-pills-detail[data-open] > div > div {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--reply-hue);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  background: color-mix(in oklab, var(--reply-hue) 8%, transparent);
+  animation: reply-figure-in 240ms var(--ease-standard) both;
+}
+
+.spectra-prose .reply-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin: 1em 0;
+}
+.reply-card {
+  position: relative;
+  min-width: 0;
+  padding: 14px 14px 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+.reply-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--reply-hue);
+}
+.spectra-prose .reply-card h4 {
+  margin: 0 0 6px;
+  font-size: var(--text-ui);
+  font-weight: 650;
+  color: var(--reply-ink);
+}
+
+.spectra-prose .reply-steps {
+  list-style: none;
+  margin: 1em 0;
+  padding: 0;
+}
+.spectra-prose .reply-steps > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  gap: 12px;
+  margin: 0;
+  padding: 0 0 14px;
+}
+.spectra-prose .reply-steps > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 12.5px;
+  top: 28px;
+  bottom: 2px;
+  width: 1px;
+  background: var(--border-strong);
+}
+.reply-step-dot {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-primary) 14%, var(--bg-elevated));
+  color: var(--brand-primary);
+  font-size: var(--text-micro);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.spectra-prose .reply-steps strong {
+  display: block;
+  margin-top: 2px;
+}
+.spectra-stream-active .reply-steps > li,
+.spectra-stream-active .reply-card,
+.spectra-stream-active .reply-pill {
+  animation: reply-rise 320ms var(--ease-standard) both;
+}
+@keyframes reply-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.spectra-prose .reply-key {
+  margin: 1em 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--brand-primary) 9%, transparent);
+  font-weight: 550;
+}
+
+.reply-block-text > :first-child {
+  margin-top: 0;
+}
+.reply-block-text > :last-child {
+  margin-bottom: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reply-figure-canvas [data-new],
+  .reply-figure-canvas [data-new][pathLength],
+  .spectra-stream-active .reply-steps > li,
+  .spectra-stream-active .reply-card,
+  .spectra-stream-active .reply-pill,
+  .reply-pills-detail[data-open] > div > div {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .reply-pills-detail {
+    transition: none;
+  }
+}
+html[data-spectra-motion="reduced"] .reply-figure-canvas [data-new],
+html[data-spectra-motion="none"] .reply-figure-canvas [data-new],
+html[data-spectra-motion="reduced"] .spectra-stream-active :is(.reply-steps > li, .reply-card, .reply-pill),
+html[data-spectra-motion="none"] .spectra-stream-active :is(.reply-steps > li, .reply-card, .reply-pill) {
+  animation: none;
+  stroke-dashoffset: 0;
+}
+
+/* ── The runtime a conversation answers with (07, "Switching runtime") ──── */
+.runtime-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--runtime-hue);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--runtime-hue) 20%, transparent);
+  animation: runtime-dot-in var(--motion-base) var(--ease-spring) both;
+}
+.runtime-dot[data-runtime="spectra"] {
+  --runtime-hue: var(--hue-violet);
+  background: conic-gradient(var(--hue-red), var(--hue-orange), var(--hue-yellow), var(--hue-green), var(--hue-blue), var(--hue-violet), var(--hue-red));
+  box-shadow: none;
+}
+.runtime-dot[data-runtime="claude"] {
+  --runtime-hue: var(--hue-orange);
+}
+.runtime-dot[data-runtime="codex"] {
+  --runtime-hue: var(--hue-blue);
+}
+/* Can't answer from here: the dot empties and turns amber. */
+.runtime-dot[data-problem] {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--hue-yellow);
+}
+@keyframes runtime-dot-in {
+  from {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+}
+
+.runtime-chip-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.runtime-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  max-width: 260px;
+  padding: 0 10px 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  font-size: var(--text-caption);
+  font-weight: 550;
+  color: var(--text-primary);
+  white-space: nowrap;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+.runtime-chip:hover {
+  background: var(--bg-hover);
+}
+.runtime-chip:active {
+  transform: scale(0.97);
+}
+.runtime-chip:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+.runtime-chip--problem {
+  border-color: color-mix(in oklab, var(--hue-yellow) 55%, var(--border-subtle));
+  background: color-mix(in oklab, var(--hue-yellow) 8%, var(--bg-elevated));
+}
+.runtime-chip-fix {
+  animation: runtime-fix-in var(--motion-base) var(--ease-standard) both;
+}
+@keyframes runtime-fix-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+
+/* The divider: a dot, then the rule opening out from it to both sides. */
+.runtime-mark {
+  margin: 4px 0 22px;
+  text-align: center;
+}
+.runtime-mark__line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+.runtime-mark__rule {
+  flex: 1;
+  height: 1px;
+  background: var(--border-default);
+}
+.runtime-mark__rule:first-child {
+  transform-origin: right;
+}
+.runtime-mark__rule:last-child {
+  transform-origin: left;
+}
+.runtime-mark__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.runtime-mark__detail {
+  margin: 4px 0 0;
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+.runtime-mark[data-fresh] .runtime-mark__rule {
+  animation: runtime-rule-open 520ms var(--ease-standard) 80ms both;
+}
+.runtime-mark[data-fresh] .runtime-mark__detail {
+  animation: reply-figure-in 320ms var(--ease-standard) 260ms both;
+}
+@keyframes runtime-rule-open {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .runtime-dot,
+  .runtime-chip-fix,
+  .runtime-mark[data-fresh] .runtime-mark__rule,
+  .runtime-mark[data-fresh] .runtime-mark__detail {
+    animation: none;
+  }
+}
+html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) :is(.runtime-dot, .runtime-chip-fix, .runtime-mark__rule, .runtime-mark__detail) {
+  animation: none;
+}

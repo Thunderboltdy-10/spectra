@@ -2816,7 +2816,9 @@ export function SpectraShell({
       navigateWorkspaceHome,
     );
     const removeShare = spectraBus.handle("surface.share", shareFromShell);
+    const removeRunDetails = spectraBus.on("run.openDetails", ({ runId, title }) => void openRunPanel(runId, title));
     return () => {
+      removeRunDetails();
       removeOpenArtifact();
       removeOpenConversation();
       removeAiNavigate();
@@ -2830,7 +2832,7 @@ export function SpectraShell({
     // Event handlers intentionally read the current shell closures after each render.
   });
 
-  async function _openRunPanel(runId: string, title: string) {
+  async function openRunPanel(runId: string, title: string) {
     try {
       await getSpectraRunDetail(runId);
       setActiveRunPanelId(runId, title);

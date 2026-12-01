@@ -3,7 +3,7 @@ import { ARTIFACT_TYPE_KEYS } from "../../../artifacts/types";
 import { plannerTime } from "../authoring/items";
 import type { SearchHit, SearchResponse } from "../backend";
 import { formatComments } from "../comments";
-import { webSourceId } from "../sources";
+import { webSourceId, type RunSource } from "../sources";
 import { ToolInputError, type HarnessTool } from "../types";
 import { fileWords, typeName } from "./artifacts";
 import {
@@ -162,7 +162,13 @@ export function searchTool(session: HarnessSession): HarnessTool<SearchArgs> {
         ok: true,
         content: [`${plural(response.hits.length, "result")}, best first:`, ...response.hits.map(hitLine), note].filter(Boolean).join("\n"),
         doneLabel: `Found ${plural(response.hits.length, "result")} for "${args.query}"`,
-        sources: response.hits.filter((hit) => hit.kind === "artifact").map((hit) => ({ id: hit.id, title: hit.title, workId: hit.id })),
+        sources: response.hits.flatMap((hit): RunSource[] =>
+          hit.kind === "artifact"
+            ? [{ id: hit.id, title: hit.title, workId: hit.id }]
+            : hit.kind === "thread"
+              ? [{ id: hit.id, title: hit.title, threadId: hit.id }]
+              : [],
+        ),
       };
     },
   };

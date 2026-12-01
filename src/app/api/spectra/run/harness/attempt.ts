@@ -24,7 +24,7 @@ import { plainEmphasis } from "@/features/spectra/ai/inline-emphasis";
 import type { PreparedAttachment, ResultAction, RunPointers, Surface } from "./contract";
 import { AGENT_UNAVAILABLE, AgentUnavailableError, loadAgent, readAgentCandidates, readAgentInstructions, readThreadSummary, routeRequest, type LoadedAgent, type ThreadSummary } from "./agents";
 import type { MarkerClass } from "../../../../../../shared/agents/builtin";
-import { loadRunAttachments } from "./attachments";
+import { loadRunAttachments, prepareStoredAttachments, type StoredAttachment } from "./attachments";
 import { ConvexHarnessBackend } from "./convex-backend";
 import {
   EMPTY_HISTORY,
@@ -33,8 +33,10 @@ import {
   environmentRefresher,
   readRunPreferences,
   preferencesForOrigin,
+  preferencesForThread,
   type RunOrigin,
   readThreadHistory,
+  handoffImages,
   validTimeZone,
   type RunPreferences,
   type ThreadHistory,
@@ -350,9 +352,13 @@ type SavedHarnessState = {
   answer: InputAnswer | null;
 };
 
-/** What the saved reply says about the run itself: how long it worked, and who finished it if the run moved. */
+/** What the saved reply says about the run itself: how long it worked, which runtime answered, and who finished it if the run moved. */
 function runAccount(result: { state: LoopState; finishedWith: keyof typeof RUNTIME_NAMES; moved: boolean }) {
-  return { workedMs: result.state.elapsedMs, ...(result.moved ? { finishedWith: RUNTIME_NAMES[result.finishedWith] } : {}) };
+  return {
+    workedMs: result.state.elapsedMs,
+    answeredWith: result.finishedWith,
+    ...(result.moved ? { finishedWith: RUNTIME_NAMES[result.finishedWith] } : {}),
+  };
 }
 
 /**
@@ -382,7 +388,10 @@ async function readBeforeFirstTurn(params: AttemptParams) {
   const [loaded, agents, preferences, environment, history, threadSummary] = await Promise.all([
     saved,
     readAgents(params, thread, saved),
-    readRunPreferences(actorClerkId).then((preferences) => preferencesForOrigin(preferences, params.origin)),
+    // The conversation's own runtime wins over the account default.
+    Promise.all([readRunPreferences(actorClerkId), thread]).then(([preferences, summary]) =>
+      preferencesForThread(preferencesForOrigin(preferences, params.origin), summary?.runtime, params.origin),
+    ),
     buildEnvironment({
       actorClerkId,
       currentView: params.currentView,
@@ -398,6 +407,31 @@ async function readBeforeFirstTurn(params: AttemptParams) {
     thread,
   ]);
   return { loaded, agents, preferences, environment, history, threadSummary };
+}
+
+/**
+ * A runtime taking a conversation over sees its earlier pictures again, the
+ * newest that fit (07, "The handoff packet"). Every runtime has the rest by
+ * name and id in the history, and read_attachment opens them.
+ */
+async function handoffPictures(params: AttemptParams, history: ThreadHistory, provider: unknown) {
+  if (params.mode !== "start" || !params.threadId || !history.lastRuntime || history.lastRuntime === provider || !history.images?.length) return [];
+  const found = await Promise.all(
+    handoffImages(history.images).map((image) =>
+      query<unknown & object, { file: StoredAttachment | null }>("spectraRuns:threadAttachment", {
+        actorClerkId: params.actorClerkId,
+        runId: params.runId,
+        threadId: params.threadId,
+        file: image.id,
+      })
+        .then((answer) => answer.file)
+        .catch(() => null),
+    ),
+  );
+  const files = found.filter((file): file is StoredAttachment => Boolean(file));
+  if (!files.length) return [];
+  const parts = attachmentParts(await prepareStoredAttachments(files).catch(() => []));
+  return parts.length ? [{ type: "text" as const, text: "Pictures from earlier in this conversation, newest first:" }, ...parts] : [];
 }
 
 /** Bind the attempt's owner once for its main and auxiliary CLI calls. */
@@ -709,6 +743,19 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       ...(await runtimeFor(actorClerkId, preferences.runtime)),
       ...(params.mode === "start" && params.unreachable?.length ? { unreachable: params.unreachable } : {}),
     };
+    // A conversation's first run keeps the account default for it, so a later
+    // change of default leaves this conversation where it is.
+    const chosen = preferences.runtime.provider;
+    if (params.mode === "start" && params.threadId && !threadSummary?.runtime && params.origin !== "schedule" && (chosen === "spectra" || chosen === "codex" || chosen === "claude"))
+      titleWrites.push(
+        mutate("spectraThreads:setRuntime", {
+          actorClerkId,
+          threadId: params.threadId,
+          provider: chosen,
+          ...(preferences.runtime.model ? { model: preferences.runtime.model } : {}),
+          onlyIfUnset: true,
+        }).catch(() => null),
+      );
     if (params.practice && params.mode === "start" && params.threadId)
       titleWrites.push(
         mutate("spectraThreads:applyGeneratedMetadata", {
@@ -724,7 +771,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       backend,
       signal,
       prompt,
-      attachments: attachmentParts(params.attachments),
+      attachments: [...attachmentParts(params.attachments), ...(await handoffPictures(params, history, preferences.runtime.provider))],
       history: history.messages,
       ...(history.carriedReads?.length ? { carriedReads: history.carriedReads } : {}),
       environment: {

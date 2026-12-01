@@ -170,6 +170,8 @@ export async function saveAssistantMessage(params: {
   workedMs?: number;
   /** The runtime the run moved to and finished with, when it moved. */
   finishedWith?: string;
+  /** The runtime that wrote the reply, so the thread can mark where it changed hands. */
+  answeredWith?: string;
   /** Course guides to carry into the thread's next message. */
   carriedReads?: Array<{ name: string; arguments: string }>;
   /** What the run asked and what it was told, where in the reply. */
@@ -199,6 +201,7 @@ export async function saveAssistantMessage(params: {
       ...(params.sources?.length ? { sources: params.sources } : {}),
       ...(params.workedMs !== undefined ? { workedMs: Math.round(params.workedMs) } : {}),
       ...(params.finishedWith ? { finishedWith: params.finishedWith } : {}),
+      ...(params.answeredWith ? { answeredWith: params.answeredWith } : {}),
       ...(params.answers?.length ? { answers: params.answers } : {}),
       ...(params.carriedReads?.length ? { carriedReads: params.carriedReads } : {}),
     },

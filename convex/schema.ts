@@ -5911,6 +5911,13 @@ export default defineSchema({
     ),
     /** Permission categories the user allowed once in this thread: later steps here do not ask again. */
     allowedPermissionCategories: v.optional(v.array(v.string())),
+    /** The runtime this conversation answers with (07, "Switching runtime"). Unset until its first run stamps the account default. */
+    runtime: v.optional(
+      v.object({
+        provider: v.union(v.literal("spectra"), v.literal("codex"), v.literal("claude")),
+        model: v.optional(v.string()),
+      }),
+    ),
     status: v.union(
       v.literal("active"),
       v.literal("archived"),

@@ -6,7 +6,8 @@
  * citation verified: it names something the run really read.
  */
 
-export type RunSource = { id: string; title: string } & ({ workId: string } | { url: string });
+/** A work, a web page, or one of the person's earlier conversations (07, "Remembering past chats"). */
+export type RunSource = { id: string; title: string } & ({ workId: string } | { url: string } | { threadId: string });
 
 /** At most this many sources are kept per run. */
 export const MAX_RUN_SOURCES = 60;

@@ -37,12 +37,12 @@ export const SHORTCUTS: readonly Shortcut[] = [
     description: "Open settings",
     context: "global",
   },
-  { keys: ["?"], description: "Show keyboard shortcuts", context: "global" },
+  { keys: ["?"], description: "Help for this page", context: "global" },
   { keys: ["Mod", "Enter"], description: "Send message", context: "composer" },
   { keys: ["Shift", "Enter"], description: "New line", context: "composer" },
 ] as const;
 
-function isEditableTarget(target: EventTarget | null) {
+export function isEditableTarget(target: EventTarget | null) {
   const element = target instanceof HTMLElement ? target : null;
   return Boolean(
     element?.isContentEditable ||
@@ -70,21 +70,11 @@ function ShortcutKey({ children }: { children: string }) {
 export function KeyboardShortcutsHelp() {
   const [open, setOpen] = useState(false);
 
+  // The `?` key opens the page's help (onboarding/page-guide.tsx), which lists these and opens this dialog.
   useEffect(() => {
     const show = () => setOpen(true);
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "?" || event.metaKey || event.ctrlKey || event.altKey)
-        return;
-      if (isEditableTarget(event.target)) return;
-      event.preventDefault();
-        setOpen(true);
-    };
     window.addEventListener(OPEN_SHORTCUTS_EVENT, show);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener(OPEN_SHORTCUTS_EVENT, show);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
+    return () => window.removeEventListener(OPEN_SHORTCUTS_EVENT, show);
   }, []);
 
   return (

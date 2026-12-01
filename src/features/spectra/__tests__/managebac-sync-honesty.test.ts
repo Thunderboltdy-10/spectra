@@ -60,14 +60,14 @@ describe("ManageBac sync UX honesty", () => {
     );
   });
 
-  it("keeps school API-token connection copy distinct from login", () => {
+  it("keeps school API-key connection copy distinct from login", () => {
     const shell = source(
       "src/features/spectra/pages/managebac-integration-shell.tsx",
     );
     const compact = shell.replace(/\s+/g, " ");
     expect(shell).toContain('autoComplete="off"');
     expect(shell).toContain('name="managebac-school-api-token"');
-    expect(compact).toContain("how the school API token is sent");
+    expect(compact).toContain("how the school API key is sent");
     expect(compact).toContain("email already on your Spectra account");
     expect(compact).toContain("You do not need to sign in again.");
     expect(compact).toContain("This is not a separate login.");

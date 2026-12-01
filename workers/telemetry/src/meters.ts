@@ -24,6 +24,8 @@ export function meterSeries(input: { from: string; to: string; rows: MeterRow[];
   const days = new Map<string, { values: Record<string, number>; parts: Record<string, Record<string, number>> }>();
   const schools = new Map<string, number>();
   for (const row of input.rows) {
+    // Milestones are counted people, not usage: they have their own report.
+    if (row.meter.startsWith("activation_")) continue;
     totals[row.meter] = (totals[row.meter] ?? 0) + row.quantity;
     const entry = days.get(row.day) ?? { values: {}, parts: {} };
     entry.values[row.meter] = (entry.values[row.meter] ?? 0) + row.quantity;
@@ -43,4 +45,19 @@ export function meterSeries(input: { from: string; to: string; rows: MeterRow[];
     bySchool: [...schools].map(([school, tokens]) => ({ school, tokens })).sort((a, b) => b.tokens - a.tokens),
     measuredFrom: input.measuredFrom,
   };
+}
+
+/**
+ * How many people reached each first-run milestone (08, "Activation,
+ * counted"), for "Getting started" in the admin pages (09). Each person sends
+ * one line per milestone, ever, so a sum is a count of people.
+ */
+export function activationCounts(rows: MeterRow[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const row of rows) {
+    if (!row.meter.startsWith("activation_")) continue;
+    const milestone = row.meter.slice("activation_".length);
+    counts[milestone] = (counts[milestone] ?? 0) + row.quantity;
+  }
+  return counts;
 }

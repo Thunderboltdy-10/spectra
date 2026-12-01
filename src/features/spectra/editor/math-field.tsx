@@ -19,10 +19,14 @@ function loadMathLive() {
   loading ??= import("mathlive").then((module) => {
     // The KaTeX fonts are already on the page; MathLive must not fetch its own
     // copies, and an editor in a document makes no sound.
-    module.MathfieldElement.fontsDirectory = null;
-    module.MathfieldElement.soundsDirectory = null;
-    module.MathfieldElement.keypressSound = null;
-    module.MathfieldElement.plonkSound = null;
+    // Without custom elements (a test's DOM) there is no MathfieldElement to set up.
+    const field = module.MathfieldElement as typeof module.MathfieldElement | undefined;
+    if (field) {
+      field.fontsDirectory = null;
+      field.soundsDirectory = null;
+      field.keypressSound = null;
+      field.plonkSound = null;
+    }
     return module;
   });
   return loading;

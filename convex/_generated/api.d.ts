@@ -95,6 +95,7 @@ import type * as executionScheduler from "../executionScheduler.js";
 import type * as externalRecordHeads from "../externalRecordHeads.js";
 import type * as feedbackInbox from "../feedbackInbox.js";
 import type * as fileCatchUp from "../fileCatchUp.js";
+import type * as firstRun from "../firstRun.js";
 import type * as flashcardStudy from "../flashcardStudy.js";
 import type * as functions from "../functions.js";
 import type * as http from "../http.js";
@@ -305,6 +306,7 @@ declare const fullApi: ApiFromModules<{
   externalRecordHeads: typeof externalRecordHeads;
   feedbackInbox: typeof feedbackInbox;
   fileCatchUp: typeof fileCatchUp;
+  firstRun: typeof firstRun;
   flashcardStudy: typeof flashcardStudy;
   functions: typeof functions;
   http: typeof http;

@@ -10,7 +10,7 @@ vi.mock("convex/react", () => ({
   useMutation: () => harness.schedule,
 }));
 vi.mock("../data/use-authed-args", () => ({ useAuthedArgs: (args: unknown) => args }));
-vi.mock("../settings/preference-store", () => ({ useSpectraPreferences: () => ({ hydrated: true, preferences: { ...DEFAULT_SPECTRA_PREFERENCES, notifications: { ...DEFAULT_SPECTRA_PREFERENCES.notifications, dailyBrief: true, dailyBriefTime: "23:59" }, integrations: { ...DEFAULT_SPECTRA_PREFERENCES.integrations, tourStatus: harness.tour } } }) }));
+vi.mock("../settings/preference-store", () => ({ useSpectraPreferences: () => ({ hydrated: true, preferences: { ...DEFAULT_SPECTRA_PREFERENCES, notifications: { ...DEFAULT_SPECTRA_PREFERENCES.notifications, dailyBrief: true, dailyBriefTime: "23:59" }, integrations: { ...DEFAULT_SPECTRA_PREFERENCES.integrations, setupStatus: harness.tour } } }) }));
 import { useDailyBrief } from "../today/use-daily-brief";
 
 function HomeBrief() { useDailyBrief(Date.now()); return null; }

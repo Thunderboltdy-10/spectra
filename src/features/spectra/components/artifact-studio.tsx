@@ -24,6 +24,7 @@ import { WorkOrigin } from "./work-origin";
 import { useWorkAvailability } from "./use-work-availability";
 
 import { Tooltip } from "@/components/ui/tooltip";
+import { commandTarget } from "@/components/ui/spectra-targets";
 import { distinctWords, SuggestionsProvider } from "@/components/ui/suggest-input";
 import { StudioNote, StudioNoteSlot, StudioNoteTray, VersionPreviews } from "./studio-note";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
@@ -311,7 +312,6 @@ import { canPublishAgentArtifact } from "./agent-publish-gates";
 import { useKeptScroll } from "./use-kept-scroll";
 import { requestSpectra } from "../data/request";
 import { threadHref } from "../chat/home-routes";
-import { firstTipMoment } from "../onboarding/first-tips";
 
 /** Kinds that can be given to a class as an assignment (11-sharing.md). */
 const ASSIGNABLE = (blueprintKey: string) => !["agent", "timetable", "thread_reference", "planner_task"].includes(blueprintKey);
@@ -5525,7 +5525,6 @@ function ArtifactStudioEditor({
     },
   );
   const statusNow = useNow(30_000);
-  useEffect(() => firstTipMoment("work"), []);
   const [statusActionBusy, setStatusActionBusy] = useState(false);
   const putBackFile = useMutation(api.bridgeSync.putBackFile);
   const [statusCompareOpen, setStatusCompareOpen] = useState(false);
@@ -5999,6 +5998,12 @@ function ArtifactStudioEditor({
               <>
               <HandInBar artifactId={artifact._id} />
               <SharedPeopleButton artifactId={artifact._id} onShare={onShare} onCopy={() => void makeCopy()} />
+              {onShare ? (
+                <button type="button" className="artifact-share-button" onClick={() => onShare()} {...commandTarget("sharing.change")}>
+                  <Share2 className="size-4" aria-hidden />
+                  Share
+                </button>
+              ) : null}
               <StudioPresenceIndicator
                 transport={live.transport}
                 currentAccountId={live.accountId}
@@ -6095,15 +6100,6 @@ function ArtifactStudioEditor({
                         : "Keep a copy on this computer"}
                     </WorkbarMenuAction>
                   </>
-                ) : null}
-                {onShare ? (
-                  <WorkbarMenuAction
-                    onSelect={() => {
-                      onShare();
-                    }}
-                  >
-                    <Share2 className="h-4 w-4" /> Share artifact
-                  </WorkbarMenuAction>
                 ) : null}
                 {onShare && artifact.storageHome !== "device" && ASSIGNABLE(artifact.blueprintKey) ? (
                   <WorkbarMenuAction onSelect={() => setAssigning(true)}>
@@ -7026,7 +7022,7 @@ function ThreadReferenceStudio({ content }: { content: unknown }) {
             Conversation unavailable
           </h3>
           <p className="mt-2 text-ui leading-6 text-[var(--text-secondary)]">
-            This older item is a saved reference, not a conversation. Start a new chat to keep working on it.
+            This older artifact is a saved reference, not a conversation. Start a new chat to keep working on it.
           </p>
         </div>
       </div>

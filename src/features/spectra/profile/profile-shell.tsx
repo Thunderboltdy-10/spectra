@@ -10,6 +10,7 @@ import { getSpectraMemoryFiles, getSpectraMemoryTopic, getSpectraProfile, update
 import { spectraBus } from "../events";
 import { MemoryNotes } from "./memory-notes";
 import { PassportImport } from "./passport-import";
+import { PassportCopy, PassportDraft } from "./passport-draft";
 import { PassportSpread } from "./passport-spread";
 
 /*
@@ -145,6 +146,7 @@ export function ProfileShell() {
                     <Skeleton className="h-[340px] w-full rounded-[var(--radius-xl)]" />
                   </div>
                 )}
+                <PassportDraft />
                 {/* Side by side when the column is wide enough for both. */}
                 <div className="profile-pair">
                   <PassportImport />
@@ -166,6 +168,7 @@ export function ProfileShell() {
                     )}
                   </section>
                 </div>
+                <PassportCopy />
               </>
             )}
           </div>

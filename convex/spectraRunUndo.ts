@@ -7,7 +7,7 @@ import { isTaskProjection, restoreTaskWork } from "./calendarTaskWork";
 import { getAuthenticatedActor } from "./identityShared";
 import type { Doc, Id } from "./_generated/dataModel";
 import { commandHasNothingToUndo, type RunUndoCounts } from "../shared/run-undo";
-import { sameTopicText } from "./spectraMemory";
+import { sameTopicText } from "../shared/memory-files";
 import { isTerminalRunStatus, requireCurrentExecution } from "./spectraRunLifecycle";
 
 type Row = Record<string, unknown>;
@@ -198,7 +198,7 @@ async function trashCreatedWork(ctx: MutationCtx, accountId: Id<"accounts">, art
  * What a run wrote to the memory files goes back too, newest first, and only where
  * the text is still what the run left. Anything changed since is the person's now.
  */
-async function reverseMemory(ctx: MutationCtx, accountId: Id<"accounts">, runId: string) {
+export async function reverseMemory(ctx: MutationCtx, accountId: Id<"accounts">, runId: string) {
   const changes = await ctx.db.query("spectraMemoryChanges").withIndex("by_run", (q) => q.eq("runId", runId)).collect();
   if (!changes.length) return { reversed: 0, keptAny: false };
   const head = await ctx.db.query("spectraMemoryHeads").withIndex("by_account", (q) => q.eq("accountId", accountId)).unique();

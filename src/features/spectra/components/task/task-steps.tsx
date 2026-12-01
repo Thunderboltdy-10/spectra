@@ -48,19 +48,19 @@ export function TaskSteps({ steps, canEdit, onChange }: { steps: TaskStep[]; can
       <ul className="task-steps">
         {steps.map((step) => (
           <li key={step.id} className="task-step" data-anchor-region={`task:subtask:${step.id}:title`} data-life-object="" data-life-done="" data-done={step.done || undefined}>
-            <input type="checkbox" checked={step.done} disabled={!canEdit} aria-label={`${step.title || "Item"} done`} onChange={() => update(step.id, { done: !step.done })} />
+            <input type="checkbox" checked={step.done} disabled={!canEdit} aria-label={`${step.title || "Step"} done`} onChange={() => update(step.id, { done: !step.done })} />
             <input
               type="text"
               value={step.title}
               disabled={!canEdit}
-              aria-label="Item"
+              aria-label="Step"
               onChange={(event) => update(step.id, { title: event.target.value.slice(0, 500) })}
               onBlur={() => {
                 if (!step.title.trim()) remove(step.id);
               }}
             />
             {canEdit ? (
-              <button type="button" className="sheet-icon-button" aria-label="Remove item" title="Remove item" onClick={() => remove(step.id)}>
+              <button type="button" className="sheet-icon-button" aria-label="Remove step" title="Remove step" onClick={() => remove(step.id)}>
                 <X className="size-3.5" />
               </button>
             ) : null}
@@ -74,7 +74,7 @@ export function TaskSteps({ steps, canEdit, onChange }: { steps: TaskStep[]; can
               value={draft}
               autoFocus={!steps.length}
               placeholder={steps.length ? "Add another" : "First thing to tick off"}
-              aria-label="New item"
+              aria-label="New step"
               onChange={(event) => setDraft(event.target.value)}
               onBlur={() => {
                 add();

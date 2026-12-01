@@ -3726,13 +3726,13 @@ function CodeSettings({
     {
       id: "access" as const,
       label: "Runtime access",
-      detail: "Network and dependency policy",
+      detail: "Network and dependency rules",
       icon: ShieldCheck,
     },
     {
       id: "connections" as const,
       label: "Assets & data",
-      detail: `${(content.assets ?? []).length} assets · ${(content.resourceBindings ?? []).length} bindings`,
+      detail: `${(content.assets ?? []).length} assets · ${(content.resourceBindings ?? []).length} linked resources`,
       icon: FileImage,
     },
     {

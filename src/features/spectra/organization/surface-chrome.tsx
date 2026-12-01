@@ -369,7 +369,7 @@ export function SurfaceNewMenu({
         className="inline-flex"
         title={disabled ? disabledTitle : undefined}
       >
-        <DropdownMenuTrigger disabled={disabled}>
+        <DropdownMenuTrigger disabled={disabled} {...commandTarget("work.create")}>
           {triggerNode}
         </DropdownMenuTrigger>
       </span>
@@ -515,7 +515,7 @@ export function SurfaceMoreMenu({
         {view && onViewChange ? (
           <>
             <DropdownMenuRadioGroup value={view} onValueChange={(next) => onViewChange(next as "shelf" | "list")}>
-              <DropdownMenuRadioItem value="shelf">Shelf</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="shelf">Overview</DropdownMenuRadioItem>
               <DropdownMenuRadioItem value="list">List</DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
             <DropdownMenuSeparator />

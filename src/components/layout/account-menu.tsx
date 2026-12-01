@@ -157,8 +157,9 @@ export function AccountMenu({
           <DropdownMenuItem className="pl-[34px]" onSelect={() => window.dispatchEvent(new Event(OPEN_SHORTCUTS_EVENT))}>
             Keyboard shortcuts
           </DropdownMenuItem>
-          <DropdownMenuItem className="pl-[34px]" onSelect={() => spectraBus.emit("tour.start", {})}>
-            Take the tour
+          <DropdownMenuItem className="pl-[34px]" onSelect={() => spectraBus.emit("help.open", {})}>
+            <span className="flex-1">About this page</span>
+            <kbd className="font-sans text-micro text-[var(--text-tertiary)]">?</kbd>
           </DropdownMenuItem>
         </DropdownMenuDisclosure>
         <DropdownMenuSeparator />

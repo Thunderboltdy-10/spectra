@@ -7,6 +7,7 @@
  *   POST /gateway  the collaboration gateway's sums per person and minute
  *   GET  /costs    the Costs tab's numbers, with a read token from Convex
  *   GET  /meters   a school's usage meters by day and person (or every school's)
+ *   GET  /activation  how many people reached each first-run milestone
  *   GET  /page-timings  page timings, with a read token
  *   POST /bills    a month's bill for a service, with a read token
  *
@@ -17,7 +18,7 @@ import { DurableObject } from "cloudflare:workers";
 import { Joiner, gatewayPoints, parseStream, shardOf, type JoinerState, type Point, type StreamEvent } from "./usage";
 import { pageSampleOf } from "./pages";
 import { costsReport, monthsOf } from "./costs";
-import { meterSeries } from "./meters";
+import { activationCounts, meterSeries } from "./meters";
 import { bills, day, expire, local, meters, pageTimings, rollUp, saveBill, totals, writePage, writePoints, type Env } from "./store";
 import { sameSecret, verifyStreamSignature, verifyToken, type TokenScope } from "./token";
 
@@ -174,6 +175,13 @@ export default {
         const body = await readBody(request);
         await writePoints(env, body ? gatewayPoints(JSON.parse(body)) : []);
         return new Response(null, { status: 204 });
+      }
+      if (request.method === "GET" && url.pathname === "/activation") {
+        const scope = await scopeOf(env, request);
+        const school = url.searchParams.get("school") ?? "";
+        if (!scope || (scope !== "superadmin" && scope !== `school:${school}`)) return json({ error: "Sign in again to see usage." }, 401, headers);
+        const { from, to, today } = range(url, Date.now());
+        return json({ from, to, reached: activationCounts(await meters(env, from, to, school || null, today)) }, 200, headers);
       }
       if (request.method === "GET" && url.pathname === "/meters") {
         const scope = await scopeOf(env, request);

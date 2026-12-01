@@ -6,6 +6,7 @@ import type { FunctionReturnType } from "convex/server";
 import { Award, Check, ClipboardCheck, Loader2, Undo2 } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { commandTarget } from "@/components/ui/spectra-targets";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
@@ -119,7 +120,7 @@ function MemberBar({ status }: { status: MemberStatus }) {
       </button>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="primary" size="sm" className="handin-bar-go">
+          <Button variant="primary" size="sm" className="handin-bar-go" {...commandTarget("sharing.hand_in")}>
             Hand in
           </Button>
         </PopoverTrigger>

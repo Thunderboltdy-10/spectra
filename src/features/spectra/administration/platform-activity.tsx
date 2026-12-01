@@ -296,7 +296,7 @@ export function PlatformActivityOverview({
           }
         />
         <TallySheet>
-          <MetricCard metric="activity.here_now" label="Here now" value={formatCompact(now)} detail={scope.lastSeenAt && !now ? `Last one ${formatRelative(scope.lastSeenAt).toLowerCase()}` : "In the last few minutes"} />
+          <MetricCard metric="activity.here_now" label="Online now" value={formatCompact(now)} detail={scope.lastSeenAt && !now ? `Last one ${formatRelative(scope.lastSeenAt).toLowerCase()}` : "In the last few minutes"} />
           <MetricCard metric="activity.today" label="Today" value={formatCompact(scope.people.at(-1) ?? 0)} detail={`${formatCompact(scope.people.at(-8) ?? 0)} on the same day last week`} />
           <MetricCard
             metric="activity.this_week"
@@ -437,7 +437,7 @@ export function SchoolPeople({ schoolId }: { schoolId: string }) {
                     </span>
                   </span>
                   <ActivityPulse values={days.length ? days : Array.from({ length: 28 }, () => 0)} label={`${person.name}: ${minutesWords(sum(days))} in four weeks`} />
-                  <span className="admin-line-meta w-24">{here ? <span className="admin-here" data-on="">Here now</span> : person.seenAt ? formatRelative(person.seenAt) : "Not yet"}</span>
+                  <span className="admin-line-meta w-24">{here ? <span className="admin-here" data-on="">Online now</span> : person.seenAt ? formatRelative(person.seenAt) : "Not yet"}</span>
                 </li>
               );
             })}

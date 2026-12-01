@@ -32,6 +32,7 @@ import {
 } from "../connectors/cloud-links";
 import { CONNECT_HREF, SOURCE_TINT, sourceTint, useConnectedSources, type ConnectedSource } from "./connected-section";
 import type { SourceData } from "./source-view";
+import { reach } from "../onboarding/first-run";
 
 /*
  * The Add sheet (docs/workspace/01-map.md, "New and Add"; 02-sync.md, "Sync
@@ -161,6 +162,7 @@ function AddSheetBody({
         toast(outcome.note ?? "Nothing new was added.");
         return;
       }
+      reach("first_add");
       toast.success(`${count(outcome.added, outcome.noun)} ${mode === "sync" ? "syncing" : "added"} in ${where.name}.`, {
         description: outcome.note,
         action: { label: "Show", onClick: () => onShow(where) },

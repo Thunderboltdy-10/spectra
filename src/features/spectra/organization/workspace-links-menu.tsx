@@ -53,7 +53,7 @@ export function WorkspaceLinksMenu({ workspaceId, size = 32 }: { workspaceId: st
         toast.success("It shows on its own again.");
       } else if (action === "link") {
         await link({ workspaceId: workspaceId as Id<"spectraWorkspaces">, linkedWorkspaceId: id as Id<"spectraWorkspaces"> });
-        toast.success("Its shared artifacts show here now.");
+        toast.success("Its shared artifacts now show here.");
       } else if (action === "into") {
         await link({ workspaceId: id as Id<"spectraWorkspaces">, linkedWorkspaceId: workspaceId as Id<"spectraWorkspaces"> });
         toast.success("Its shared artifacts show inside your workspace now.");

@@ -121,9 +121,9 @@ describe("a planner task", () => {
     expect(isSingleTask(latest)).toBe(true);
   });
 
-  it("keeps a checklist it already has, and lets an empty item go when you leave it", () => {
+  it("keeps a checklist it already has, and lets an empty step go when you leave it", () => {
     render(<Harness initial={{ ...base, subtasks: [{ id: "s1", title: "Find it", done: false }] }} />);
-    const item = screen.getByLabelText("Item");
+    const item = screen.getByLabelText("Step");
     fireEvent.change(item, { target: { value: " " } });
     fireEvent.blur(item);
     expect(latest.subtasks).toEqual([]);

@@ -91,7 +91,9 @@ export function updateMemoryTool(session: HarnessSession): HarnessTool<MemoryCha
       return change;
     },
     execute: async (args, ctx) => {
-      const result = await session.backend.updateMemory(args, ctx.signal);
+      // A passport's notes go to a draft the person reads and saves at once (08, "Passport, finished").
+      const change = session.passport ? { ...args, draft: { app: session.passport.app } } : args;
+      const result = await session.backend.updateMemory(change, ctx.signal);
       if (result.ok) session.memoryWritten = true;
       return { ok: result.ok, content: result.message };
     },

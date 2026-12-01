@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { useLifeLanding } from "@/features/spectra/life/use-life";
+import { HelpButton, PageIntro } from "@/features/spectra/onboarding/page-guide";
+import { NewForYou } from "@/features/spectra/onboarding/first-run-cards";
 import { cn } from "@/lib/utils";
 import { AdaptiveBar, type BarCommand, type CollapseStep } from "./adaptive-bar";
 
@@ -68,6 +70,8 @@ export function PageHeader({
         >
           {title}
         </h1>
+        {/* The page's help, beside a top-level title (08, "The help panel"). */}
+        {level === "top" ? <HelpButton /> : null}
         {commands.length ? (
           <AdaptiveBar commands={commands} plan={plan} label={barLabel ?? "Page commands"} className="min-w-12" />
         ) : null}
@@ -75,6 +79,12 @@ export function PageHeader({
       </div>
       {description ? (
         <p className={level !== "nested" ? "page-greeting-line mt-2" : "mt-1.5 max-w-2xl text-caption leading-5 text-[var(--text-secondary)]"}>{description}</p>
+      ) : null}
+      {level === "top" ? (
+        <>
+          <PageIntro />
+          <NewForYou compact />
+        </>
       ) : null}
     </header>
   );

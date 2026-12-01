@@ -122,7 +122,7 @@ import { LibraryCrumbs, crumbSteps } from "./library-crumbs";
 import { useLibraryView, useQuickPane } from "./library-view";
 import type { WorkPicking } from "./library-note";
 import { useClassBook } from "../school/use-class-book";
-import { firstTipMoment } from "../onboarding/first-tips";
+import { reach } from "../onboarding/first-run";
 import { AddSheet, type AddSheetRequest, type Place } from "./add-sheet";
 import { useLibraryIndexCatchUp } from "../library-index/library-index";
 import { ShelfSelectionProvider, type ShelfSelection } from "./shelf-selection";
@@ -282,7 +282,7 @@ export function ReplicaPresentationLoader({
 
 const QUICK_LABELS = { recent: "Recent", favorites: "Favorites", shared: "Shared" } as const;
 const VIEW_CHOICES = [
-  { key: "shelf", label: "Shelf", icon: LayoutGrid },
+  { key: "shelf", label: "Overview", icon: LayoutGrid },
   { key: "list", label: "List", icon: Rows3 },
 ] as const;
 
@@ -467,9 +467,6 @@ function LibraryOrganizerBody({
 
   const searchHelpId = useId();
   const searching = term.trim().length >= 2;
-  useEffect(() => {
-    if (searching) firstTipMoment("search");
-  }, [searching]);
   const inFolder = location.kind === "folder";
   const currentParentId = inFolder ? location.nodeId : null;
   const [adding, setAdding] = useState<AddSheetRequest | null>(null);
@@ -758,7 +755,7 @@ function LibraryOrganizerBody({
           await actionsRef.current.move(input.targetIds, input.destinationId);
           return {
             status: "completed",
-            message: "Library items moved.",
+            message: "Moved.",
           } satisfies SpectraCommandOutcome;
         }
         for (const nodeId of input.targetIds)
@@ -776,7 +773,7 @@ function LibraryOrganizerBody({
         await actionsRef.current.trash(targetIds);
         return {
           status: "completed",
-          message: "Library items moved to Trash.",
+          message: "Moved to Trash.",
         } satisfies SpectraCommandOutcome;
       },
     );
@@ -970,6 +967,7 @@ function LibraryOrganizerBody({
             throw error;
           });
         creation.land();
+        reach("first_new");
         onOpenWork(created.artifactId);
       }),
     [actions, onOpenWork, run],
@@ -1634,7 +1632,7 @@ function LibraryOrganizerBody({
               ref={scrollRef}
               data-organizer-scroll
               role="grid"
-              aria-label="Library items"
+              aria-label="Library contents"
               aria-rowcount={rows.length}
               tabIndex={0}
               onScroll={onScroll}
@@ -1665,7 +1663,7 @@ function LibraryOrganizerBody({
                 <RowSkeleton />
               ) : rows.length === 0 && hasMore ? (
                 <p role="status" className="px-2 py-6 text-body text-[var(--text-secondary)]">
-                  No matching items on this page. Load more to continue looking.
+                  Nothing here matches yet. Load more to keep looking.
                 </p>
               ) : rows.length === 0 && arrivingHere.length ? null : rows.length === 0 ? (
                 <EmptyState

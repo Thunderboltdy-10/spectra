@@ -45,9 +45,9 @@ async function rowOf(ctx: QueryCtx, accountId: Id<"accounts">) {
 }
 
 /** Whoever finished setting up gets a brief, with or without a school's systems behind it. */
-function briefAllowed(setup: { tourComplete: boolean; establishedAt: number | null; phase: string }, at: number) {
+function briefAllowed(setup: { setupComplete: boolean; establishedAt: number | null; phase: string }, at: number) {
   const established = setup.establishedAt !== null && at > setup.establishedAt;
-  return established || (setup.tourComplete && (setup.phase === "ready" || setup.phase === "awaiting_connection"));
+  return established || (setup.setupComplete && (setup.phase === "ready" || setup.phase === "awaiting_connection"));
 }
 
 /** The end of a "YYYY-MM-DD" day, the latest that day can be anywhere: a query compares with this, not the clock. */

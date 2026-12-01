@@ -158,16 +158,24 @@ const integrationsSchema = z.object({
   connectionNotifications: z.boolean().default(true),
   classShelvesStatus: z.enum(["pending", "chosen", "skipped"]).default("pending"),
   classShelfRecordIds: z.array(z.string().min(1).max(128)).max(100).default([]),
-  /** Spectra's tour of the app: offered once after the school's first sync. */
-  tourStatus: z.enum(["pending", "done"]).default("pending"),
-  /** The step the tour was on when it was put away: it carries on from there next time. */
-  tourStep: z.number().int().min(0).max(40).default(0),
-  /** Setup (onboarding/setup.tsx): a new account goes through it before the app. */
+  /** Setup (onboarding/setup.tsx): a new account sees it once; Finish later counts as done. */
   setupStatus: z.enum(["pending", "done"]).default("pending"),
-  /** The Setup step on screen, so a reload or another computer carries on there. */
+  /** The Setup screen on screen, so a reload or another computer carries on there. */
   setupStep: z.string().max(32).default(""),
-  /** First-time tips already said (onboarding/first-tips), so none is said twice. */
-  tipsSeen: z.array(z.string().min(1).max(64)).max(64).default([]),
+  /** First run (08): when it began for this account; 0 for accounts from before it. */
+  firstRunSince: z.number().int().min(0).default(0),
+  /** Open hints used or closed (08): a used button's hint never returns. */
+  hintsDone: z.array(z.string().min(1).max(64)).max(32).default([]),
+  /** Visits to a page while its hint was due; after three it stops appearing. */
+  hintVisits: z.record(z.string().min(1).max(64), z.number().int().min(0).max(99)).default({}),
+  /** Pages whose intro was put away, by App Map id. */
+  introsSeen: z.array(z.string().min(1).max(64)).max(64).default([]),
+  /** New for you cards shown and put away, by ability. */
+  newForYouSeen: z.array(z.string().min(1).max(64)).max(32).default([]),
+  /** First-time milestones reached (08, "Activation, counted"): each is counted once. */
+  reached: z.array(z.string().min(1).max(64)).max(32).default([]),
+  /** The Finish setup card on Home, until every item is done or it is hidden. */
+  finishSetup: z.enum(["shown", "hidden"]).default("shown"),
   /** Where the person moved each connection on the Connections map: an offset from its own place, in pixels. */
   mapPlaces: z
     .record(z.string().min(1).max(160), z.object({ x: z.number().min(-4000).max(4000), y: z.number().min(-4000).max(4000) }))
@@ -211,7 +219,7 @@ export const workbarLayoutSchema = z.object({
 
 /**
  * A layer holds only the keys someone set. Zod 4's `.partial()` still fills a
- * field's `.default()`, which would turn a one-key write (say `tipsSeen`) into
+ * field's `.default()`, which would turn a one-key write (say `hintsDone`) into
  * a write of every other key in the section at its default, undoing the
  * person's earlier choices (the Setup step, the Codex/Claude model…).
  */
@@ -541,11 +549,15 @@ export function restoreDefaultPreferences(
       ...DEFAULT_SPECTRA_PREFERENCES.integrations,
       classShelvesStatus: current.integrations.classShelvesStatus,
       classShelfRecordIds: [...current.integrations.classShelfRecordIds],
-      tourStatus: current.integrations.tourStatus,
-      tourStep: current.integrations.tourStep,
       setupStatus: current.integrations.setupStatus,
       setupStep: current.integrations.setupStep,
-      tipsSeen: [...current.integrations.tipsSeen],
+      firstRunSince: current.integrations.firstRunSince,
+      hintsDone: [...current.integrations.hintsDone],
+      hintVisits: { ...current.integrations.hintVisits },
+      introsSeen: [...current.integrations.introsSeen],
+      newForYouSeen: [...current.integrations.newForYouSeen],
+      reached: [...current.integrations.reached],
+      finishSetup: current.integrations.finishSetup,
     },
   };
 }

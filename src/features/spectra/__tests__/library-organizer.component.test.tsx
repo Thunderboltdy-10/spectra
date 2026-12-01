@@ -108,7 +108,7 @@ function renderOrganizer() {
 }
 
 function selectFirstRowAndPress(key: string) {
-  const grid = screen.getByRole("grid", { name: "Library items" });
+  const grid = screen.getByRole("grid", { name: "Library contents" });
   grid.focus();
   fireEvent.keyDown(grid, { key: "ArrowDown" });
   fireEvent.keyDown(grid, { key });
@@ -196,7 +196,7 @@ describe("LibraryOrganizer", () => {
     fireEvent.change(name, { target: { value: "Renamed folder" } });
     fireEvent.keyDown(name, { key: "Enter" });
     await waitFor(() => expect(tree.actions.rename).toHaveBeenCalledWith("folder-1", "Renamed folder"));
-    expect(screen.queryByRole("grid", { name: "Library items" })).toBeNull();
+    expect(screen.queryByRole("grid", { name: "Library contents" })).toBeNull();
     expect(window.localStorage.getItem("spectra.library.view")).toBe("shelf");
   });
 
@@ -247,7 +247,7 @@ describe("LibraryOrganizer", () => {
     const input = screen.getByRole("searchbox", { name: "Search Library" });
     fireEvent.change(input, { target: { value: "Photosynthesis lecture draft" } });
     fireEvent.keyDown(input, { key: "ArrowDown" });
-    const grid = screen.getByRole("grid", { name: "Library items" });
+    const grid = screen.getByRole("grid", { name: "Library contents" });
     fireEvent.keyDown(grid, { key: "ArrowDown" });
     expect(screen.getByText('Enter in results opens “Draft notes”.')).toBeTruthy();
     expect(screen.getByText('Enter in search opens “Water Cycle Field Guide”.')).toBeTruthy();

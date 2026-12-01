@@ -104,7 +104,7 @@ function ReadyBrief({ brief, agenda }: { brief: Extract<BriefState, { status: "r
           <div className="morning-story">
             {brief.ahead ? (
               <div>
-                <h3 className="morning-label">Coming up</h3>
+                <h3 className="morning-label">Next</h3>
                 <p className="morning-recap">{brief.ahead}</p>
               </div>
             ) : null}

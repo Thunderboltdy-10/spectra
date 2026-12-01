@@ -138,6 +138,6 @@ it("does not send an old Setup step when changing an unrelated integration setti
   remote.state.layers = [{ scope: "account", values: { integrations: { setupStep: "classes" } }, updatedAt: 1 }];
   const { result } = renderHook(() => useSpectraPreferences());
   await waitFor(() => expect(result.current.accountReady).toBe(true));
-  act(() => result.current.update("integrations", { tourStep: 2 }));
-  expect(remote.client.mutation.mock.calls[0][1].values).toEqual({ integrations: { tourStep: 2 } });
+  act(() => result.current.update("integrations", { setupStep: "accounts" }));
+  expect(remote.client.mutation.mock.calls[0][1].values).toEqual({ integrations: { setupStep: "accounts" } });
 });

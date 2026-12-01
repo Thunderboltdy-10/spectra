@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Joiner, SETTLE_MS, aiLineOf, gatewayPoints, meterLineOf, parseStream, shardOf, usageLineOf, type StreamEvent } from "./usage";
-import { meterSeries } from "./meters";
+import { activationCounts, meterSeries } from "./meters";
 import { CONVEX_RATES, convexMicros } from "./rates";
 import { featureOf } from "./features";
 import { signToken, verifyStreamSignature, verifyToken } from "./token";
@@ -114,6 +114,9 @@ describe("joining calls to people", () => {
     // Only storage goes down; unknown meters and empty amounts are dropped.
     expect(meterLineOf('spectra:meter {"p":"acc1","c":"model_input_tokens","q":-5}')).toBeUndefined();
     expect(meterLineOf('spectra:meter {"p":"acc1","c":"secret_meter","q":5}')).toBeUndefined();
+    // First-run milestones pass as activation_ lines; odd names do not.
+    expect(meterLineOf('spectra:meter {"p":"acc1","c":"activation_first_add","q":1}')).toEqual({ person: "acc1", meter: "activation_first_add", quantity: 1 });
+    expect(meterLineOf('spectra:meter {"p":"acc1","c":"activation_DROP table","q":1}')).toBeUndefined();
     expect(meterLineOf('spectra:meter {"c":"render_milliseconds","q":5}')).toEqual({ person: "school", meter: "render_milliseconds", quantity: 5 });
   });
 
@@ -230,6 +233,17 @@ describe("the usage charts", () => {
     });
     expect(platform.bySchool).toEqual([{ school: "sch2", tokens: 50 }, { school: "sch1", tokens: 5 }]);
     expect(platform.series[0]?.parts).toEqual({});
+  });
+
+  it("count people per first-run milestone, apart from usage", () => {
+    const rows = [
+      { day: "2026-11-29", person: "acc1", school: "sch1", meter: "activation_first_add", quantity: 1 },
+      { day: "2026-11-30", person: "acc2", school: "sch1", meter: "activation_first_add", quantity: 1 },
+      { day: "2026-11-30", person: "acc2", school: "sch1", meter: "activation_setup_finished", quantity: 1 },
+      { day: "2026-11-30", person: "acc2", school: "sch1", meter: "model_input_tokens", quantity: 9 },
+    ];
+    expect(activationCounts(rows)).toEqual({ first_add: 2, setup_finished: 1 });
+    expect(meterSeries({ from: "2026-11-01", to: "2026-11-30", measuredFrom: null, rows }).totals).toEqual({ model_input_tokens: 9 });
   });
 
   it("read with a token scoped to one school", async () => {

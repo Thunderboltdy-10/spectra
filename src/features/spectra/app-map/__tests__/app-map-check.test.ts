@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { catalogCommand } from "../../commands/ai-reach";
 import { APP_PAGES, DEVELOPMENT_ROUTES, OBJECT_MENUS, placementsOf } from "..";
+import { BANNED_WORDS } from "../../../../../scripts/banned-words.mjs";
 
 /*
  * `check:app-map` (07): the gate that keeps the App Map true. This half reads
@@ -54,8 +55,8 @@ function placedTargets(): { id: string; at: string }[] {
   return found;
 }
 
-/** Names never shown on screen (docs/WORKSPACE.md, "Words"). */
-const BANNED_WORDS = [/\bBridge\b/, /\bin step\b/i];
+/** A line of copy that uses a name never shown on screen (docs/WORKSPACE.md, "Words"). */
+const offScript = (text: string) => BANNED_WORDS.some((word) => word.pattern.test(text) && !word.allow?.test(text));
 
 describe("check:app-map", () => {
   it("has a manifest for every route, and a route for every manifest", () => {
@@ -96,13 +97,34 @@ describe("check:app-map", () => {
       page.title,
       page.purpose,
       ...(page.sections ?? []).flatMap((section) => [section.title, section.purpose]),
+      ...(page.intro?.lines ?? []),
+      ...(page.help ?? []).flatMap((entry) => [entry.question, entry.answer]),
+      ...(page.hints ?? []).map((hint) => hint.text),
     ]);
-    const banned = texts.filter((text) => BANNED_WORDS.some((word) => word.test(text)));
+    const banned = texts.filter(offScript);
     expect(banned).toEqual([]);
     // Sentence case: no Title Case Headings.
     const titleCase = APP_PAGES.flatMap((page) => [page.title, ...(page.sections ?? []).map((section) => section.title)]).filter((title) =>
       /^[A-Z][a-z]+(?: [A-Z][a-z]+){2,}$/.test(title),
     );
     expect(titleCase).toEqual([]);
+  });
+
+  it("explains each page with what it actually places (08)", () => {
+    // Hints are rare: at most eight in the whole app, each on a button its page places.
+    const hints = APP_PAGES.flatMap((page) => page.hints ?? []);
+    expect(hints.length).toBeLessThanOrEqual(8);
+    const placedHere = (page: (typeof APP_PAGES)[number], command: string) => (page.actions ?? []).some((action) => action.command === command);
+    const unplaced = APP_PAGES.flatMap((page) =>
+      [...(page.hints ?? []).map((hint) => hint.command), ...(page.intro?.show ?? []), ...(page.help ?? []).flatMap((entry) => entry.show ?? [])]
+        .filter((command) => !placedHere(page, command))
+        .map((command) => `${page.id}: ${command}`),
+    );
+    expect(unplaced, "Show me and hints name actions their page places").toEqual([]);
+    // Every rail page introduces itself the first time it opens.
+    const silent = APP_PAGES.filter((page) => page.rail && !page.intro).map((page) => page.id);
+    expect(silent).toEqual([]);
+    const long = APP_PAGES.flatMap((page) => page.intro?.lines ?? []).filter((line) => line.length > 110);
+    expect(long, "intro lines fit on one line of the intro").toEqual([]);
   });
 });

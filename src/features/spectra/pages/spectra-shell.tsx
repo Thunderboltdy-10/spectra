@@ -2992,7 +2992,7 @@ export function SpectraShell({
       .filter((id) => pickedWorkRef.current.has(id) || allArtifacts.some((artifact) => artifact._id === id))
       .slice(0, 24);
     if (selectedIds.length === 0) {
-      toast.message("Select one or more items first.");
+      toast.message("Select one or more artifacts first.");
       return;
     }
     const objects = selectedIds.flatMap((id) => {

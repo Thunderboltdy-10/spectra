@@ -11,7 +11,7 @@ export default function TermsPage() {
       ]}
     >
       <LegalSection title="Acceptable use">
-        <p>Use the platform for lawful educational activities. Do not attempt misuse, abuse, or policy evasion.</p>
+        <p>Use the platform for lawful educational activities. Do not misuse or abuse it, or try to get around these terms.</p>
       </LegalSection>
 
       <LegalSection title="User content">

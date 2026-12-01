@@ -54,7 +54,6 @@ import { useOpenSchoolTask } from "../../school/open-school-task";
 import { formatTime, isDeadline, isReschedulable, layerFor } from "../domain/item-format";
 import { CalendarItemCard, type OpenedCalendarItem } from "./calendar-item-card";
 import { CalendarComposer, type CalendarDraft, type ComposerPlace } from "./calendar-composer";
-import { firstTipMoment } from "../../onboarding/first-tips";
 import type { CalendarView } from "../domain/views";
 import { Icon } from "@/components/icons";
 import { Segmented } from "@/components/ui/segmented";
@@ -1848,7 +1847,6 @@ export function CalendarApplication({
           onCreate={async (draft) => {
             await calendarPost({ action: "createPersonalItem", ...draft, timezone });
             setComposerOpen(false);
-            firstTipMoment("task");
             void load("merge", visibleRange.from, visibleRange.to, true);
           }}
         />

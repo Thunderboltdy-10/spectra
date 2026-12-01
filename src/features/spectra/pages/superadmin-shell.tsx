@@ -114,7 +114,7 @@ type LimitRule = {
 /** The limits something enforces today. Older policies may hold other rules; they are kept as stored. */
 const LIMIT_CATEGORY_OPTIONS: Array<{ value: LimitRule["category"]; label: string }> = [
   { value: "storage_bytes", label: "Files stored (bytes)" },
-  { value: "model_tokens", label: "AI (tokens)" },
+  { value: "model_tokens", label: "AI use" },
 ];
 
 type OnboardingSaga = {
@@ -825,7 +825,7 @@ function SchoolsSurface({
         rules: limitRules,
       });
       setLimitSimulation(result);
-      toast.success("Limit policy simulated against current usage.");
+      toast.success("Limits tried against current use.");
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Simulation failed.",
@@ -1001,7 +1001,7 @@ function SchoolsSurface({
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Add a school"
-        detail="Creates a reversible onboarding record with verified domains, policy defaults, disabled limits, and audit."
+        detail="Creates a reversible onboarding record with verified domains, default settings, limits off, and audit."
         footer={
           <>
             <AdminButton onClick={() => setCreateOpen(false)}>
@@ -1264,7 +1264,7 @@ function SchoolsSurface({
           {limitSimulation ? (
             <div className="rounded-control border border-[var(--border-default)] p-3">
               <p className="mb-2 text-micro font-semibold">
-                Current policy impact
+                Effect of the current limits
               </p>
               <div className="space-y-2">
                 {limitSimulation.evaluations.map((item, index) => (

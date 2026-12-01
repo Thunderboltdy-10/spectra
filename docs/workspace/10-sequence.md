@@ -385,6 +385,33 @@ Files: 08; 07 (manifests carry intros and help).
 
 Acceptance: 08's "Done when", including the five-person usability test.
 
+As shipped:
+
+- Setup is five screens and then Home: Welcome (the prism splitting into folders, calendar, mail and the AI), Classes
+  (school only), Bring in your accounts (Google, Microsoft and Notion tiles run the Connect sheet with Files, Calendar
+  and Tasks ticked, a check once connected; Upload opens the Library's Add sheet after setup), Spectra for desktop
+  (skipped on Chromebooks, iPads and phones; once paired, the computer's card, where new artifacts are kept, and Use
+  your own AI subscription when Claude Code or Codex is found) and Ask Spectra anything (one first message made from
+  what was added, sent through the island). Every screen has Finish later; an older Setup's saved step resumes at the
+  screen that holds it now.
+- Six open hints, declared in the App Map (`guide.ts`): Search, the island, New, Add, Share and Hand in. One at a
+  time, after the intro and 1.5 s of stillness, gone once used or after three visits. Sync and Copy keep the Add
+  sheet's quiet lines instead of a hint of their own.
+- Finish setup on Home: a ring and only what applies (Add, Make, Spectra for desktop on Windows and Mac, the island,
+  Passport; leaders also Send something to a class and Create an assignment), each opening its place and playing Show
+  me. Hidden, only the desktop item stays as one line. New for you cards per ability, once, on Home and smaller at the
+  top of the page where it lives. Both read `firstRun.status`, a few indexed reads.
+- Every rail page has its intro and a ? beside the title (and the `?` key) opening the help panel: what the page is
+  for, sections with Show me, questions, what's new in 14 days, its keys and Ask Spectra about this page. The tour and
+  the seven tips are gone; the sync picture and the connection map are kit diagrams (`kit-diagrams.tsx`).
+- Passport writes wait as a draft on Profile: lines edited or removed, Save writes them at once with one Undo, or
+  Don't save any. Copy for another AI gives About me, With topics or Everything, to copy or download as text.
+- `check:copy` reads the full never-on-screen list (`scripts/banned-words.mjs`); activation milestones are counted
+  once per person as telemetry lines (`firstRun.reach`), no table of their own.
+- Left for later, by rule (smallest safe step): See what members see on a leader's card, the Where it went path in
+  toasts, the Both trashes picture, and the "Your school joined Spectra" card for a school that arrives later. The
+  five-person usability test needs five people new to Spectra; it is Pablo's to run.
+
 Why here: setup and the intros describe pages that exist only after Phases 2 to 7.
 
 ## Phase 9 · Admin

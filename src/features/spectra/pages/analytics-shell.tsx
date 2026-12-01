@@ -238,7 +238,7 @@ function AnalyticsBody({ payload, days }: { payload: AnalyticsPayload; days: Win
         <MetricCard
           label="AI use"
           value={formatCompact(metrics.modelTokens.value)}
-          detail="Tokens read and written"
+          detail="Words Spectra read and wrote"
           state={metrics.modelTokens.state}
           metric="account.model_tokens"
         />

@@ -182,7 +182,7 @@ export function FileStorageControls({
         How this file is stored
       </h2>
       <p className="mt-1 text-micro leading-5 text-[var(--text-secondary)]">
-        Changing this keeps the same Spectra item. If Spectra stops using a copy
+        Changing this keeps the same artifact. If Spectra stops using a copy
         on this computer, the file stays on disk.
       </p>
       <div className="mt-3">

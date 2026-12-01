@@ -77,7 +77,7 @@ it("waits for explicit class confirmation, then completes its own sync before al
   expect(await student.mutation(api.dailyBriefs.claim, { day: "2026-10-23" })).toBe(false);
   await t.run(async (ctx) => {
     const account = await ctx.db.query("accounts").first();
-    await ctx.db.insert("accountPreferences", { accountId: account!._id, scope: "account", scopeKey: "account", values: { integrations: { tourStatus: "done" } }, schemaVersion: 1, updatedAt: Date.now() });
+    await ctx.db.insert("accountPreferences", { accountId: account!._id, scope: "account", scopeKey: "account", values: { integrations: { setupStatus: "done" } }, schemaVersion: 1, updatedAt: Date.now() });
     await ctx.db.insert("dailyBriefs", { accountId: account!._id, day: "2026-10-23", state: "ready", recap: "Written before school data arrived", claimedAt: Date.now() - 60_000, updatedAt: Date.now() - 60_000 });
   });
   expect(await student.query(api.dailyBriefs.today, { day: "2026-10-23" })).toBeNull();

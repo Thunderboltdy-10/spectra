@@ -21,6 +21,8 @@ import { editedWorks, subscribeEditedWorks } from "./recent-edits";
 import { NeedsYouLine, useNeedsYou } from "../sync/needs-you";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { useGoneWorks, WorkDeskMenu, type WorkDeskMenuAt } from "./work-desk-menu";
+import { HelpButton, PageIntro } from "../onboarding/page-guide";
+import { FinishSetupCard, NewForYou } from "../onboarding/first-run-cards";
 
 /** One row of cards, then another row each time. */
 const WORKS_SHOWN = 3;
@@ -87,9 +89,20 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
   return (
       <div data-mockup={mockup || undefined} className="today mx-auto flex max-w-[1480px] flex-wrap gap-x-12 gap-y-14 px-4 pb-40 pt-4 sm:px-6">
         <header className="-mb-4 max-w-[760px]">
-          <h1 className="page-greeting">{now ? greeting(new Date(now).getHours(), name) : " "}</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="page-greeting">{now ? greeting(new Date(now).getHours(), name) : " "}</h1>
+            {mockup ? null : <HelpButton />}
+          </div>
           <p className="page-greeting-line mt-3 min-h-[1.6em]">{now ? daySentence({ moving: moving.size, agenda, now }) : ""}</p>
           <NeedsYouLine list={needsYou} />
+          {/* First run (08): the page's intro, what was just gained, and what is left to set up. */}
+          {mockup ? null : (
+            <>
+              <PageIntro pageId="home" />
+              <NewForYou />
+              <FinishSetupCard />
+            </>
+          )}
         </header>
 
         {needsSchool ? (

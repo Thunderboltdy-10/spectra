@@ -67,6 +67,8 @@ export type MemoryChange = {
   source?: MemorySource;
   /** The app a passport note came from: ChatGPT, Claude, Gemini. */
   origin?: string;
+  /** A passport run's change: it waits in the person's draft until they save it (08). */
+  draft?: { app: string };
 };
 
 export type MemoryChangeResult = { ok: true; message: string } | { ok: false; message: string };
@@ -155,3 +157,9 @@ export function applyMemoryText(
     };
   return { ok: true, text: next };
 }
+
+type TopicText = { title: string; summary: string; content: string };
+
+/** Whether two versions of a memory topic say the same thing (both absent counts as the same). */
+export const sameTopicText = (a: TopicText | null | undefined, b: TopicText | null | undefined) =>
+  a && b ? a.title === b.title && a.summary === b.summary && a.content === b.content : !a && !b;

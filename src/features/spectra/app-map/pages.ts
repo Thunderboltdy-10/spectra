@@ -1,3 +1,4 @@
+import { withGuide } from "./guide";
 import type { ObjectMenu, PageManifest } from "./types";
 
 /*
@@ -9,7 +10,7 @@ import type { ObjectMenu, PageManifest } from "./types";
 const FIRST = { release: "2026.11", note: "In the App Map from its first version." } as const;
 const MEMBERS = { roles: ["member", "school_admin", "superadmin"] } as const;
 
-export const APP_PAGES: readonly PageManifest[] = [
+const PAGES: readonly PageManifest[] = [
   {
     id: "home",
     route: "/home",
@@ -26,7 +27,12 @@ export const APP_PAGES: readonly PageManifest[] = [
       { id: "conversation", title: "Conversation", purpose: "The thread open on Home, with the composer." },
     ],
     // Search sits in the thread's header, shown once a conversation is open on Home.
-    actions: [{ command: "conversation.find_thread", placement: "header", section: "conversation", words: ["chat", "history", "search"] }],
+    actions: [
+      { command: "conversation.find_thread", placement: "header", section: "conversation", words: ["chat", "history", "search"] },
+      { command: "conversation.send", placement: "section", section: "conversation", words: ["ask", "message", "island"] },
+      // The rail's Search opens the command bar on every page; Home is where Show me points at it.
+      { command: "work.search", placement: "header", words: ["find", "search", "command bar"] },
+    ],
     objects: ["thread", "artifact"],
     aiNotes: ["Home never manages anything; send people to the page that does."],
     since: FIRST,
@@ -53,6 +59,7 @@ export const APP_PAGES: readonly PageManifest[] = [
     ],
     actions: [
       { command: "library.import", placement: "header", section: "contents", words: ["upload", "bring in", "add"] },
+      { command: "work.create", placement: "header", section: "contents", words: ["new", "make", "create document"] },
       { command: "library.organize", placement: "object-menu", words: ["move", "rename", "new folder"] },
       { command: "library.trash", placement: "object-menu", words: ["bin", "trash", "remove", "delete"] },
     ],
@@ -78,6 +85,8 @@ export const APP_PAGES: readonly PageManifest[] = [
     actions: [
       { command: "comments.add", placement: "section", section: "comments" },
       { command: "work.save_version", placement: "header", words: ["checkpoint", "snapshot"] },
+      { command: "sharing.change", placement: "header", words: ["share", "send a copy", "invite"] },
+      { command: "sharing.hand_in", placement: "header", words: ["submit", "turn in"] },
     ],
     objects: ["artifact"],
     since: FIRST,
@@ -441,6 +450,9 @@ export const APP_PAGES: readonly PageManifest[] = [
   { id: "legal.terms", route: "/legal/terms", title: "Terms", purpose: "The terms of use.", aiPurpose: "Terms.", audience: "public", since: FIRST },
   { id: "legal.cookies", route: "/legal/cookies", title: "Cookies", purpose: "The cookie policy.", aiPurpose: "Cookie policy.", audience: "public", since: FIRST },
 ];
+
+/** Every page with how it explains itself (guide.ts) joined in. */
+export const APP_PAGES: readonly PageManifest[] = PAGES.map(withGuide);
 
 /** Routes only for building Spectra, never in the map. */
 export const DEVELOPMENT_ROUTES = ["/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/life", "/dev/notebooks"] as const;

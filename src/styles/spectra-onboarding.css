@@ -14,12 +14,12 @@
   background: var(--bg-primary);
   padding: clamp(16px, 6vh, 72px) 16px 24px;
 }
-/* The island waits behind Setup, except on its own step: there the real one
+/* The island waits behind Setup, except on Try Spectra: there the real one
    sits in its place below the sheet, to be tried, and the sheet keeps clear of it. */
-.spectra-setup[data-step="island"] {
+.spectra-setup[data-step="try"] {
   padding-bottom: calc(var(--spectra-composer-safe-area, 120px) + 32px);
 }
-.spectra-setup[data-step="island"]::after {
+.spectra-setup[data-step="try"]::after {
   content: "";
   position: fixed;
   inset: auto 0 0;
@@ -44,8 +44,22 @@
   font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
-.spectra-setup-count span:last-child {
+.spectra-setup-of {
+  margin-left: 10px;
   color: var(--text-secondary);
+}
+.spectra-setup-later {
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+.spectra-setup-later:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .spectra-setup-line {
@@ -175,185 +189,8 @@
   box-shadow: inset 0 0 0 1px var(--card-border);
 }
 
-/* How many computers: the answer that decides what is recommended below. */
-.spectra-setup-computers {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin-bottom: 12px;
-  font-size: 15px;
-  line-height: 20px;
-  color: var(--text-primary);
-}
-
-/* The island's settings: a name (and a line under it) beside its control. */
-.spectra-setup-settings {
-  display: grid;
-  margin-top: 24px;
-}
-.spectra-setup-settings > div,
-.spectra-setup-syncs li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding: 12px 0;
-  border-top: 1px solid var(--border-subtle);
-}
-.spectra-setup-settings dt {
-  color: var(--text-primary);
-  font-size: var(--text-ui);
-}
-.spectra-setup-settings dt small,
-.spectra-setup-syncs small {
-  display: block;
-  margin-top: 2px;
-  color: var(--text-tertiary);
-  font-size: var(--text-micro);
-}
-.spectra-setup-syncs {
-  display: grid;
-}
-.spectra-setup-syncs strong {
-  font-size: var(--text-ui);
-  font-weight: 500;
-}
-
-/* Embedding, tried on a page: the page is paper, and what lands on it is live. */
-.setup-embed {
-  display: grid;
-  gap: 14px;
-}
-.setup-embed-page {
-  display: grid;
-  gap: 12px;
-  padding: clamp(18px, 4vw, 34px) clamp(18px, 5vw, 44px);
-  border-radius: 12px;
-  background: var(--card-paper);
-  box-shadow:
-    0 0 0 1px var(--card-border),
-    0 18px 40px -30px rgb(52 40 28 / 0.45);
-  color: var(--text-primary);
-  font-size: 16px;
-  line-height: 1.6;
-}
-.setup-embed-page h2 {
-  font-family: var(--font-display);
-  font-size: var(--text-display);
-  font-weight: 400;
-  letter-spacing: -0.01em;
-  line-height: 1.2;
-}
-.setup-embed-start {
-  justify-self: start;
-  margin-left: -10px;
-  padding: 6px 12px;
-  border-radius: 9px;
-  color: var(--brand-primary);
-  text-align: left;
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-.setup-embed-start:hover {
-  background: var(--bg-hover);
-}
-.setup-embed-start kbd {
-  display: inline-grid;
-  min-width: 24px;
-  height: 24px;
-  place-items: center;
-  margin: 0 3px;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px var(--border-default), 0 1px 0 var(--border-default);
-  font-family: inherit;
-}
-.setup-embed-caret {
-  color: var(--text-tertiary);
-}
-.setup-embed-list {
-  border-radius: 12px;
-  box-shadow: 0 0 0 1px var(--card-border);
-  animation: setup-embed-in 220ms var(--ease-out-expo) both;
-}
-.setup-embed-live {
-  display: grid;
-  gap: 10px;
-  animation: setup-embed-in 420ms var(--ease-out-expo) both;
-}
-@keyframes setup-embed-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-.setup-embed-live figcaption {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: color-mix(in oklab, var(--work-hue) 78%, var(--text-primary));
-  font-size: var(--text-ui);
-  font-weight: 500;
-}
-.setup-embed-live figcaption button {
-  margin-left: auto;
-  color: var(--text-tertiary);
-  font-weight: 400;
-}
-.setup-embed-live figcaption button:hover {
-  color: var(--text-primary);
-}
-.setup-embed-parts {
-  display: grid;
-  gap: 14px;
-}
-.setup-embed-part svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.setup-embed-slider {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--text-secondary);
-  font-size: var(--text-ui);
-}
-.setup-embed-slider input {
-  flex: 1;
-  accent-color: var(--work-hue);
-}
-.setup-embed-card {
-  display: grid;
-  width: 100%;
-  min-height: 118px;
-  place-content: center;
-  gap: 6px;
-  border-radius: 12px;
-  background: var(--work-tint);
-  text-align: center;
-}
-.setup-embed-card strong {
-  font-size: var(--text-heading);
-  font-weight: 500;
-}
-.setup-embed-card small {
-  color: var(--text-tertiary);
-  font-size: 13px;
-}
-.setup-embed-after {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  font-size: var(--text-ui);
-  animation: setup-embed-in 420ms 120ms var(--ease-out-expo) both;
-}
-
 @media (max-width: 560px) {
-  .spectra-setup:not([data-step="island"]) .spectra-setup-actions {
+  .spectra-setup:not([data-step="try"]) .spectra-setup-actions {
     position: sticky;
     bottom: -24px;
     padding-bottom: 12px;
@@ -482,9 +319,358 @@
     animation: none !important;
   }
   .spectra-setup-body,
-  .setup-embed-list,
-  .setup-embed-live,
-  .setup-embed-after {
+  .setup-account,
+  .setup-gains li,
+  .setup-first-message {
     animation: none;
+  }
+  .setup-prism-beam,
+  .setup-prism-ray {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .setup-prism-end {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .setup-account:hover {
+    transform: none;
+  }
+}
+
+.spectra-setup-picture {
+  margin-bottom: 28px;
+}
+
+/* Welcome: white light into the prism, out as the app's colours, each ray
+   landing on what Spectra holds. The one drawn moment of Setup. */
+.setup-prism {
+  position: relative;
+  width: 360px;
+  max-width: 100%;
+  height: 152px;
+}
+.setup-prism svg {
+  display: block;
+  overflow: visible;
+}
+.setup-prism-beam {
+  stroke: var(--text-tertiary);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 118;
+  stroke-dashoffset: 118;
+  animation: setup-draw 420ms 120ms var(--ease-standard) forwards;
+}
+.setup-prism-ray {
+  fill: none;
+  stroke: var(--ray);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: setup-draw 620ms calc(520ms + var(--ray-i) * 90ms) var(--ease-out-expo) forwards;
+}
+.setup-prism-body {
+  fill: var(--bg-elevated);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.setup-prism-end {
+  position: absolute;
+  left: 306px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--ray) 18%, var(--bg-elevated));
+  color: color-mix(in oklab, var(--ray) 70%, var(--text-primary));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ray) 40%, transparent);
+  opacity: 0;
+  transform: scale(0.4);
+  animation: setup-pop 420ms calc(980ms + var(--ray-i) * 90ms) var(--ease-spring) forwards;
+}
+@keyframes setup-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes setup-pop {
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes setup-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Your accounts: a tile per account, what it brings as chips. Connected, a
+   check lands on its glyph. */
+.setup-accounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.setup-account {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  text-align: left;
+  animation: setup-rise 420ms calc(var(--tile-i, 0) * 60ms) var(--ease-out-expo) both;
+  transition:
+    transform var(--motion-base) var(--ease-spring),
+    box-shadow var(--motion-base) var(--ease-standard);
+}
+.setup-account:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 0 0 1px var(--border-default),
+    var(--shadow-hover);
+}
+.setup-account:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+.setup-account[data-on] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--hue-green) 55%, transparent);
+}
+.setup-account-glyph {
+  position: relative;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  grid-row: span 2;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+.setup-account-check {
+  position: absolute;
+  right: -5px;
+  bottom: -5px;
+  display: grid;
+  width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--hue-green);
+  box-shadow: 0 0 0 2px var(--bg-elevated);
+  color: #fff;
+  transform: scale(0);
+  transition: transform 360ms var(--ease-spring);
+}
+.setup-account[data-on] .setup-account-check {
+  transform: scale(1);
+}
+.setup-account-name {
+  align-self: end;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.setup-account-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: start;
+  gap: 4px;
+}
+.setup-account-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-chip);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: var(--text-micro);
+}
+
+/* Spectra for desktop: what it adds, a row each. */
+.setup-gains {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+}
+.setup-gains li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  animation: setup-rise 420ms calc(120ms + var(--tile-i, 0) * 70ms) var(--ease-out-expo) both;
+}
+.setup-gains li svg {
+  color: var(--brand-primary);
+}
+.setup-gains + * {
+  margin-top: 20px;
+}
+.setup-paired {
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text-primary);
+}
+.setup-paired .spectra-setup-check {
+  margin-left: auto;
+}
+.setup-paired-glyph {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+}
+.setup-sub {
+  display: grid;
+  gap: 8px;
+  margin-top: 22px;
+}
+.setup-sub-title {
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.setup-sub-line {
+  margin-top: -4px;
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+}
+
+/* Try Spectra: the suggested first message, ready to send, and the island in two pictures. */
+.setup-first-message {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  box-shadow:
+    inset 0 0 0 1px var(--border-default),
+    0 0 0 0 color-mix(in oklab, var(--brand-primary) 30%, transparent);
+  color: var(--text-primary);
+  font-size: 17px;
+  text-align: left;
+  animation:
+    setup-rise 460ms var(--ease-out-expo) both,
+    setup-call 1.6s 700ms var(--ease-standard) 2;
+  transition:
+    transform var(--motion-base) var(--ease-spring),
+    box-shadow var(--motion-base) var(--ease-standard);
+}
+.setup-first-message svg {
+  flex: none;
+  color: var(--brand-primary);
+  transition: transform var(--motion-base) var(--ease-spring);
+}
+.setup-first-message:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--brand-primary) 50%, var(--border-default)),
+    var(--shadow-hover);
+}
+.setup-first-message:hover svg {
+  transform: translateX(3px) rotate(-8deg);
+}
+@keyframes setup-call {
+  50% {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in oklab, var(--brand-primary) 50%, var(--border-default)),
+      0 0 0 6px color-mix(in oklab, var(--brand-primary) 0%, transparent);
+  }
+  0%,
+  100% {
+    box-shadow:
+      inset 0 0 0 1px var(--border-default),
+      0 0 0 0 color-mix(in oklab, var(--brand-primary) 26%, transparent);
+  }
+}
+.setup-island-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  margin-top: 26px;
+}
+.setup-island-pictures figure {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.setup-island-pictures figcaption {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.setup-island-page {
+  position: relative;
+  display: block;
+  width: 132px;
+  height: 80px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+.setup-island-rail {
+  position: absolute;
+  inset: 6px auto 6px 6px;
+  width: 14px;
+  border-radius: 4px;
+  background: var(--border-subtle);
+}
+.setup-island-bar {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  width: 56px;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--hue-red), var(--hue-yellow), var(--hue-green), var(--hue-blue), var(--hue-violet));
+  transform: translateX(-50%);
+}
+.setup-island-page[data-centre="page"] .setup-island-bar {
+  left: calc(50% + 10px);
+}
+.setup-island-keys {
+  display: flex;
+  height: 80px;
+  align-items: center;
+  gap: 6px;
+}
+.setup-island-keys kbd {
+  display: inline-grid;
+  min-width: 38px;
+  height: 38px;
+  place-items: center;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  box-shadow:
+    inset 0 0 0 1px var(--border-default),
+    0 2px 0 var(--border-default);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--text-ui);
+}
+
+@media (max-width: 560px) {
+  .setup-accounts {
+    grid-template-columns: 1fr;
   }
 }

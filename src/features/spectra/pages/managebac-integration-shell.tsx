@@ -1728,7 +1728,7 @@ export function SettingsDialog({
             ) : null}
           </label>
           <div className="rounded-control border border-[color-mix(in_oklab,var(--accent-mint)_18%,var(--bg-elevated))] bg-[color-mix(in_oklab,var(--accent-mint)_6%,var(--bg-primary))] p-3 text-micro leading-4 text-[var(--accent-mint)]">
-            Sync cadence, how the school API token is sent, and conflict policy
+            How often it syncs, how the school API key is sent, and how clashes are settled
             are fixed by Spectra. Individual users cannot supply their own
             ManageBac keys.
           </div>
@@ -1852,7 +1852,7 @@ export function ManifestDialog({
             }
           />
           <p className="mt-2 text-caption text-[var(--text-tertiary)]">
-            Contracts and mappings only: no API token, student responses or copied payloads.
+            Contracts and mappings only: no API key, student responses or copied payloads.
           </p>
         </div>
         <footer className="flex justify-end gap-2 border-t border-[var(--border-subtle)] px-5 py-3">

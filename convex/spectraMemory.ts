@@ -3,15 +3,18 @@ import { mutation, query } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedActor } from "./identityShared";
+import { reverseMemory } from "./spectraRunUndo";
 import {
   MEMORY_CAPS,
   applyMemoryText,
   memorySlug,
   topicLoad,
+  type MemoryChange,
   type MemoryChangeResult,
   type MemoryHead,
   type MemoryLoadedTopic,
   type MemoryTopicEntry,
+  sameTopicText,
 } from "../shared/memory-files";
 
 /*
@@ -101,35 +104,16 @@ export const readTopic = query({
 
 const CHANGES_KEPT_MS = 30 * 24 * 60 * 60 * 1_000;
 
-type TopicText = { title: string; summary: string; content: string };
+type ChangeArgs = Omit<MemoryChange, "source"> & {
+  runId?: string;
+  source?: "spectra" | "you" | "passport";
+  restore?: boolean;
+};
 
-export const sameTopicText = (a: TopicText | null | undefined, b: TopicText | null | undefined) =>
-  a && b ? a.title === b.title && a.summary === b.summary && a.content === b.content : !a && !b;
+type Actor = NonNullable<Awaited<ReturnType<typeof getAuthenticatedActor>>>;
 
-export const update = mutation({
-  args: {
-    /** The run making this change, so undoing that run can put it back. */
-    runId: v.optional(v.string()),
-    file: v.union(v.literal("about"), v.literal("preferences"), v.literal("topic")),
-    slug: v.optional(v.string()),
-    title: v.optional(v.string()),
-    summary: v.optional(v.string()),
-    add: v.optional(v.string()),
-    find: v.optional(v.string()),
-    replace: v.optional(v.string()),
-    rewrite: v.optional(v.string()),
-    remove: v.optional(v.boolean()),
-    load: v.optional(v.union(v.literal("always"), v.literal("place"), v.literal("ask"))),
-    placeIds: v.optional(v.array(v.string())),
-    source: v.optional(v.union(v.literal("spectra"), v.literal("you"), v.literal("passport"))),
-    origin: v.optional(v.string()),
-    /** Undo of a forget: never writes over a note made under the same name since; it comes back beside it. */
-    restore: v.optional(v.boolean()),
-  },
-  handler: async (ctx, args): Promise<MemoryChangeResult> => {
-    const actor = await requireActor(ctx);
-    if (!(await memoryEnabled(ctx, actor.accountId)))
-      return { ok: false, message: "Memory is turned off in the user's settings, so nothing was saved." };
+/** One change to the files, journalled under its run so undoing the run puts it back. */
+async function applyChange(ctx: MutationCtx, actor: Actor, args: ChangeArgs): Promise<MemoryChangeResult> {
     const now = Date.now();
     const row = await headRow(ctx, actor.accountId);
     const current = row
@@ -244,6 +228,147 @@ export const update = mutation({
     const where = load === "always" ? "read before every message" : load === "place" ? "read in its workspaces" : "opened when it matters";
     if (beside) return { ok: true, message: `A newer note took that name, so the forgotten one is back beside it as “${title}”.` };
     return { ok: true, message: `Saved. The topic ${slug} is ${applied.text.length} of ${MEMORY_CAPS.topic} characters, ${where}.` };
+}
+
+const DRAFT_CHANGES = 160;
+
+export const update = mutation({
+  args: {
+    /** The run making this change, so undoing that run can put it back. */
+    runId: v.optional(v.string()),
+    file: v.union(v.literal("about"), v.literal("preferences"), v.literal("topic")),
+    slug: v.optional(v.string()),
+    title: v.optional(v.string()),
+    summary: v.optional(v.string()),
+    add: v.optional(v.string()),
+    find: v.optional(v.string()),
+    replace: v.optional(v.string()),
+    rewrite: v.optional(v.string()),
+    remove: v.optional(v.boolean()),
+    load: v.optional(v.union(v.literal("always"), v.literal("place"), v.literal("ask"))),
+    placeIds: v.optional(v.array(v.string())),
+    source: v.optional(v.union(v.literal("spectra"), v.literal("you"), v.literal("passport"))),
+    origin: v.optional(v.string()),
+    /** Undo of a forget: never writes over a note made under the same name since; it comes back beside it. */
+    restore: v.optional(v.boolean()),
+    /** A passport run: the change waits in the person's draft until they save it (08). */
+    draft: v.optional(v.object({ app: v.string() })),
+  },
+  handler: async (ctx, { draft, ...args }): Promise<MemoryChangeResult> => {
+    const actor = await requireActor(ctx);
+    if (!(await memoryEnabled(ctx, actor.accountId)))
+      return { ok: false, message: "Memory is turned off in the user's settings, so nothing was saved." };
+    if (!draft || !args.runId) return applyChange(ctx, actor, args);
+    // A passport's notes wait for the person: they read them, change or remove lines, and save at once.
+    const runId = args.runId;
+    const now = Date.now();
+    const row = await ctx.db.query("passportDrafts").withIndex("by_account_run", (q) => q.eq("accountId", actor.accountId).eq("runId", runId)).unique();
+    if (row && row.state !== "open") return { ok: false, message: "The person already saved or put away this passport's notes." };
+    if ((row?.changes.length ?? 0) >= DRAFT_CHANGES)
+      return { ok: false, message: `A passport saves at most ${DRAFT_CHANGES} changes. Merge what is left into fewer, fuller notes.` };
+    if (args.file === "topic" && !memorySlug(args.slug ?? args.title ?? "")) return { ok: false, message: "A topic needs a slug, such as mit-interview." };
+    const change = draftChange(args);
+    if (row) await ctx.db.patch(row._id, { changes: [...row.changes, change], updatedAt: now });
+    else await ctx.db.insert("passportDrafts", { accountId: actor.accountId, runId, app: draft.app.slice(0, 40), state: "open", changes: [change], createdAt: now, updatedAt: now });
+    return { ok: true, message: "Added to the draft. The person reads every note before it is saved, so keep each line plain and true to the passport." };
+  },
+});
+
+const DRAFT_FIELDS = ["slug", "title", "summary", "add", "find", "replace", "rewrite", "origin"] as const;
+type DraftChange = Doc<"passportDrafts">["changes"][number];
+
+function draftChange(args: ChangeArgs): DraftChange {
+  const change: DraftChange = { file: args.file };
+  for (const field of DRAFT_FIELDS) {
+    const value = args[field];
+    if (value !== undefined) change[field] = value.slice(0, 8_000);
+  }
+  if (args.remove) change.remove = true;
+  if (args.load) change.load = args.load;
+  if (args.placeIds) change.placeIds = args.placeIds.slice(0, 12);
+  return change;
+}
+
+const openDraft = (ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">) =>
+  ctx.db.query("passportDrafts").withIndex("by_account_state", (q) => q.eq("accountId", accountId).eq("state", "open")).order("desc").first();
+
+/** The passport's notes waiting to be saved, newest passport only. */
+export const draft = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return null;
+    const row = await openDraft(ctx, actor.accountId);
+    if (!row) return null;
+    const head = await headRow(ctx, actor.accountId);
+    const titles: Record<string, string> = Object.fromEntries((head?.topics ?? []).map((topic) => [topic.slug, topic.title]));
+    return { draftId: row._id, app: row.app, createdAt: row.createdAt, changes: row.changes, titles };
+  },
+});
+
+/** One line of the draft changed or taken out, by its place in the list. */
+export const editDraft = mutation({
+  args: { draftId: v.id("passportDrafts"), index: v.number(), text: v.optional(v.string()), remove: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const actor = await requireActor(ctx);
+    const row = await ctx.db.get(args.draftId);
+    if (!row || row.accountId !== actor.accountId || row.state !== "open") throw new Error("PASSPORT_DRAFT_GONE");
+    if (!row.changes[args.index]) throw new Error("PASSPORT_DRAFT_LINE_GONE");
+    const text = args.text?.trim();
+    const changes = args.remove || text === ""
+      ? row.changes.filter((_, index) => index !== args.index)
+      : row.changes.map((entry, index) => {
+          if (index !== args.index || text === undefined) return entry;
+          const field = entry.rewrite !== undefined ? "rewrite" : entry.replace !== undefined ? "replace" : "add";
+          return { ...entry, [field]: text.slice(0, 8_000) };
+        });
+    await ctx.db.patch(row._id, { changes, updatedAt: Date.now() });
+    return { lines: changes.length };
+  },
+});
+
+/** Everything in the draft written at once; what fails is reported, the rest is kept. */
+export const saveDraft = mutation({
+  args: { draftId: v.id("passportDrafts") },
+  handler: async (ctx, args) => {
+    const actor = await requireActor(ctx);
+    const row = await ctx.db.get(args.draftId);
+    if (!row || row.accountId !== actor.accountId || row.state !== "open") throw new Error("PASSPORT_DRAFT_GONE");
+    if (!(await memoryEnabled(ctx, actor.accountId))) throw new Error("MEMORY_OFF: Memory is turned off in Settings.");
+    let saved = 0;
+    let failed = 0;
+    for (const change of row.changes) {
+      const result = await applyChange(ctx, actor, { ...change, runId: `passport:${row._id}`, ...(change.file === "topic" ? { source: "passport" as const } : {}) });
+      if (!result.ok) failed += 1;
+      else if (change.add !== undefined || change.replace !== undefined || change.rewrite !== undefined) saved += 1;
+    }
+    await ctx.db.patch(row._id, { state: "saved", saved, updatedAt: Date.now() });
+    return { saved, failed };
+  },
+});
+
+/** Takes the whole save back, and puts back any notes it replaced. */
+export const undoDraft = mutation({
+  args: { draftId: v.id("passportDrafts") },
+  handler: async (ctx, args) => {
+    const actor = await requireActor(ctx);
+    const row = await ctx.db.get(args.draftId);
+    if (!row || row.accountId !== actor.accountId || row.state !== "saved") throw new Error("PASSPORT_DRAFT_GONE");
+    const result = await reverseMemory(ctx, actor.accountId, `passport:${row._id}`);
+    await ctx.db.patch(row._id, { state: "undone", updatedAt: Date.now() });
+    return result;
+  },
+});
+
+/** The person doesn't want any of it. */
+export const discardDraft = mutation({
+  args: { draftId: v.id("passportDrafts") },
+  handler: async (ctx, args) => {
+    const actor = await requireActor(ctx);
+    const row = await ctx.db.get(args.draftId);
+    if (!row || row.accountId !== actor.accountId || row.state !== "open") return null;
+    await ctx.db.patch(row._id, { state: "discarded", updatedAt: Date.now() });
+    return null;
   },
 });
 

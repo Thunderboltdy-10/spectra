@@ -239,7 +239,7 @@ export function ClassShelfPicker({
           ? {
               title: "No current classes",
               detail:
-                "Nothing to file into class shelves. General is ready for your artifacts.",
+                "No classes to choose yet. Your artifacts go to General.",
             }
           : state.kind === "error"
             ? {

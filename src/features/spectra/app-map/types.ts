@@ -50,9 +50,14 @@ export type AppHelp = { question: string; answer: string; show?: readonly string
 
 export type AppIntro = { picture: string; lines: readonly [string] | readonly [string, string]; show?: readonly string[] };
 
-export type AppHint = { command: string; text: string };
+/**
+ * An open hint on a key button (08, "Hints"). `inline` hints are drawn by
+ * their own control (the Add sheet's Sync and Copy), not by the hint layer.
+ */
+export type AppHint = { command: string; text: string; inline?: boolean };
 
-export type AppChange = { release: string; note: string };
+/** `at` is the day it shipped (YYYY-MM-DD): the help panel's What's new keeps 14 days. */
+export type AppChange = { release: string; note: string; at?: string };
 
 export type PageManifest = {
   /** Stable id: `library`, `profile.analytics`. Skills and help refer to it. */

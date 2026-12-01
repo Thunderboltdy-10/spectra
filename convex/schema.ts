@@ -4101,6 +4101,40 @@ export default defineSchema({
     .index("by_run", ["runId"])
     .index("by_account_at", ["accountId", "at"]),
 
+  /**
+   * What a passport would save, before it is saved (08, "Passport, finished"):
+   * the Memory agent's changes in order, shown topic by topic for the person
+   * to edit or remove, then written at once. Saving journals under
+   * `passport:<id>`, so Undo puts back what it replaced.
+   */
+  passportDrafts: defineTable({
+    accountId: v.id("accounts"),
+    runId: v.string(),
+    app: v.string(),
+    state: v.union(v.literal("open"), v.literal("saved"), v.literal("undone"), v.literal("discarded")),
+    changes: v.array(
+      v.object({
+        file: v.union(v.literal("about"), v.literal("preferences"), v.literal("topic")),
+        slug: v.optional(v.string()),
+        title: v.optional(v.string()),
+        summary: v.optional(v.string()),
+        add: v.optional(v.string()),
+        find: v.optional(v.string()),
+        replace: v.optional(v.string()),
+        rewrite: v.optional(v.string()),
+        remove: v.optional(v.boolean()),
+        load: v.optional(v.union(v.literal("always"), v.literal("place"), v.literal("ask"))),
+        placeIds: v.optional(v.array(v.string())),
+        origin: v.optional(v.string()),
+      }),
+    ),
+    saved: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_account_state", ["accountId", "state", "updatedAt"])
+    .index("by_account_run", ["accountId", "runId"]),
+
   memoryPreferences: defineTable({
     accountId: v.id("accounts"),
     schoolId: v.id("schools"),

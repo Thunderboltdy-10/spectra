@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { BANNED_WORDS } from "./banned-words.mjs";
 
 const root = process.cwd();
 const files = [
@@ -92,13 +93,7 @@ function walk(directory) {
   });
 }
 
-/* Names never shown on screen (docs/WORKSPACE.md, "Words"). The desktop app is
-   "Spectra for desktop" and what it does is "syncing"; "Bridge" stays in code
-   and logs. "in step" is a retired phrase in any sentence. */
-const banned = [
-  { name: "Bridge", pattern: /\bBridge\b/ },
-  { name: "in step", pattern: /\bin step\b/i },
-];
+const banned = BANNED_WORDS;
 const uiCopyRoots = [...uiRoots, "src/features/spectra"];
 const seen = new Set();
 
@@ -114,9 +109,12 @@ for (const uiRoot of uiCopyRoots) {
       rule.pattern.lastIndex = 0;
       for (const match of source.matchAll(rule.pattern)) {
         const value = text(match[rule.group ?? 1] ?? "");
-        if (rule.name === "JSX text" && /=>|[;()]|&&|\|\|/.test(value)) continue;
+        if (rule.name === "JSX text" && /=>|[;()]|&&|\|\||[`*]|\w\.\w+\[/.test(value)) continue;
+        // A JSON example in a placeholder is a data contract, not copy.
+        if (/^\s*\{(?:\\n|\s)*"/.test(value)) continue;
         for (const name of banned) {
           if (!name.pattern.test(value)) continue;
+          if (name.allow && name.allow.test(value)) continue;
           const line = source.slice(0, match.index).split(/\r?\n/).length;
           issues.push(`${relative}:${line}: ${rule.name}: "${name.name}" on screen: ${value.trim().replace(/\s+/g, " ").slice(0, 120)}`);
         }

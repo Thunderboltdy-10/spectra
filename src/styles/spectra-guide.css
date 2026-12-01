@@ -1,0 +1,967 @@
+/* First run and help (docs/workspace/08-first-run.md): page intros, the ?
+   button and help panel, open hints, Show me, the Finish setup and New for
+   you cards, and the kit's recurring diagrams. Paper, ink and one accent;
+   motion is transform, opacity and filter, and stills under reduced motion. */
+
+/* ---- The page's picture: ink line, paper fill, one accent, drawing itself in. */
+.guide-picture {
+  flex-shrink: 0;
+}
+.guide-glyph {
+  display: grid;
+  width: var(--guide-size, 56px);
+  height: var(--guide-size, 56px);
+  place-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  --icon-accent: var(--brand-primary);
+}
+.guide-glyph svg :where(path, circle, rect, line, polyline, polygon, ellipse) {
+  stroke-dasharray: 64;
+  stroke-dashoffset: 64;
+  animation: guide-draw 360ms var(--ease-out-expo) 120ms forwards;
+}
+@keyframes guide-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ---- The intro strip under a page's title, the first time it opens. */
+.guide-intro {
+  position: relative;
+  display: flex;
+  max-width: 760px;
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--bg-secondary);
+  animation: guide-rise 360ms var(--ease-out-expo) both;
+}
+.guide-intro[data-leaving] {
+  animation: guide-sink 220ms var(--ease-standard) both;
+}
+.guide-intro-body {
+  min-width: 0;
+  flex: 1;
+}
+.guide-intro-body p {
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+.guide-intro-body p + p {
+  color: var(--text-secondary);
+}
+.guide-intro-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.guide-intro-done {
+  align-self: flex-start;
+  height: 28px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.guide-intro-done:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+@keyframes guide-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes guide-sink {
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.99);
+  }
+}
+
+/* ---- Show me: a chip with a pointer that nudges toward what it will press. */
+.guide-chip {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+.guide-chip svg {
+  color: var(--brand-primary);
+  transition: transform var(--motion-base) var(--ease-standard);
+}
+.guide-chip:hover {
+  border-color: var(--brand-primary);
+}
+.guide-chip:hover svg {
+  transform: translate(2px, -1px) rotate(-8deg);
+}
+.guide-chip:focus-visible,
+.guide-intro-done:focus-visible,
+.guide-help-button:focus-visible,
+.guide-hint-done:focus-visible,
+.finish-item button:focus-visible,
+.nfy-close:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+
+/* The control Show me presses: a ring that breathes once. */
+[data-show-me] {
+  position: relative;
+}
+[data-show-me]::after {
+  position: absolute;
+  inset: -4px;
+  border: 2px solid var(--brand-primary);
+  border-radius: calc(var(--radius-control) + 4px);
+  content: "";
+  pointer-events: none;
+  animation: guide-ring 1.1s var(--ease-out-expo) both;
+}
+@keyframes guide-ring {
+  0% {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+  30% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+
+/* ---- The ? beside a page's title. */
+.guide-help-button {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-base) var(--ease-standard);
+}
+.guide-help-button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.guide-help-button[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--brand-primary);
+  transform: rotate(-12deg);
+}
+
+/* ---- The help panel: in the side, over nothing dimmed, 24px of travel in. */
+.guide-panel {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  width: min(380px, calc(100vw - 24px));
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-hover);
+  outline: none;
+  animation: guide-panel-in 360ms var(--ease-out-expo) both;
+}
+.guide-panel[data-leaving] {
+  animation: guide-panel-out 180ms var(--ease-standard) both;
+}
+@keyframes guide-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes guide-panel-out {
+  to {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+.guide-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 16px 14px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.guide-panel-head h2 {
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--text-heading);
+  font-weight: 600;
+  line-height: 1.2;
+}
+.guide-panel-head p {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+.guide-panel-close {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+}
+.guide-panel-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.guide-panel-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 18px 18px;
+}
+.guide-panel-block {
+  padding-top: 16px;
+  animation: guide-rise 360ms var(--ease-out-expo) both;
+}
+.guide-panel-block:nth-child(2) {
+  animation-delay: 40ms;
+}
+.guide-panel-block:nth-child(3) {
+  animation-delay: 80ms;
+}
+.guide-panel-block:nth-child(4) {
+  animation-delay: 120ms;
+}
+.guide-panel-block h3 {
+  margin-bottom: 8px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.guide-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.guide-sections li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border-subtle);
+}
+.guide-sections strong {
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.guide-sections span {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+.guide-sections-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.guide-faq details {
+  border-bottom: 1px solid var(--border-subtle);
+}
+.guide-faq summary {
+  display: flex;
+  min-height: 40px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  list-style: none;
+}
+.guide-faq summary::-webkit-details-marker {
+  display: none;
+}
+.guide-faq summary svg {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  transition: transform var(--motion-base) var(--ease-standard);
+}
+.guide-faq details[open] summary svg {
+  transform: rotate(180deg);
+}
+.guide-faq details p {
+  padding-bottom: 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.55;
+  animation: guide-rise 220ms var(--ease-out-expo) both;
+}
+.guide-faq details .guide-sections-do {
+  margin: -2px 0 12px;
+}
+.guide-news {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+.guide-keys li {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.guide-keys kbd {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-chip);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--text-micro);
+}
+.guide-link {
+  margin-top: 6px;
+  color: var(--brand-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.guide-link:hover {
+  text-decoration: underline;
+}
+.guide-panel-foot {
+  padding: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.guide-ask {
+  display: flex;
+  width: 100%;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 600;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.guide-ask:hover {
+  background: var(--bg-hover);
+}
+
+/* ---- An open hint: a small paper note on its button, with a ring that breathes. */
+.guide-hint {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-hover);
+  pointer-events: auto;
+  animation: guide-hint-in 420ms var(--ease-out-expo) both;
+}
+.guide-hint[data-side="above"] {
+  transform: translateY(-100%);
+  animation-name: guide-hint-in-above;
+}
+.guide-hint::before {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-top: 1px solid var(--border-default);
+  border-left: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  content: "";
+}
+.guide-hint[data-side="below"]::before {
+  top: -6px;
+  left: calc(50% - 5px);
+  transform: rotate(45deg);
+}
+.guide-hint[data-side="above"]::before {
+  bottom: -6px;
+  left: calc(50% - 5px);
+  transform: rotate(225deg);
+}
+.guide-hint[data-side="right"]::before {
+  top: 24px;
+  left: -6px;
+  transform: rotate(-45deg);
+}
+.guide-hint-text {
+  min-width: 0;
+  flex: 1;
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+.guide-hint-done {
+  height: 26px;
+  flex-shrink: 0;
+  padding: 0 9px;
+  border-radius: var(--radius-control);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.guide-hint-done:hover {
+  background: var(--bg-hover);
+}
+.guide-hint-ring {
+  position: fixed;
+  border: 2px solid var(--brand-primary);
+  border-radius: calc(var(--radius-control) + 4px);
+  pointer-events: none;
+  animation: guide-breathe 2.4s var(--ease-standard) infinite;
+}
+@keyframes guide-hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+@keyframes guide-hint-in-above {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-100% - 6px)) scale(0.97);
+  }
+  to {
+    transform: translateY(-100%);
+  }
+}
+@keyframes guide-breathe {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.03);
+  }
+}
+
+/* ---- Finish setup: a ring that fills, rows that tick. */
+.finish-card {
+  max-width: 560px;
+  margin-top: 18px;
+  padding: 16px 16px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--bg-elevated);
+  animation: guide-rise 360ms var(--ease-out-expo) both;
+}
+.finish-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 2px 10px;
+}
+.finish-card-head h2 {
+  color: var(--text-primary);
+  font-size: var(--text-subhead);
+  font-weight: 600;
+}
+.finish-card-head p {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.finish-hide {
+  align-self: flex-start;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.finish-hide:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.finish-ring {
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+}
+.finish-ring circle {
+  fill: none;
+  stroke-width: 3;
+}
+.finish-ring-track {
+  stroke: var(--border-subtle);
+}
+.finish-ring-fill {
+  stroke: var(--brand-primary);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 900ms var(--ease-out-expo);
+}
+.finish-ring-count {
+  fill: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  transform: rotate(90deg);
+  transform-origin: 20px 20px;
+}
+.finish-items {
+  display: flex;
+  flex-direction: column;
+}
+.finish-item button {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.finish-item button:not(:disabled):hover {
+  background: var(--bg-hover);
+}
+.finish-item-mark {
+  position: relative;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+}
+.finish-item-mark svg {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--motion-base) var(--ease-standard),
+    transform var(--motion-base) var(--ease-standard);
+}
+.finish-item-check {
+  opacity: 0;
+  transform: scale(0.4);
+}
+.finish-item[data-done] .finish-item-mark {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary);
+  color: var(--bg-elevated);
+}
+.finish-item[data-done] .finish-item-glyph {
+  opacity: 0;
+  transform: scale(0.4);
+}
+.finish-item[data-done] .finish-item-check {
+  opacity: 1;
+  transform: scale(1);
+}
+.finish-item[data-done] .finish-item-title {
+  color: var(--text-tertiary);
+}
+.finish-item-title {
+  min-width: 0;
+  flex: 1;
+}
+.finish-item-go {
+  color: var(--text-tertiary);
+  transition: transform var(--motion-base) var(--ease-standard);
+}
+.finish-item button:hover .finish-item-go {
+  color: var(--text-primary);
+  transform: translateX(3px);
+}
+.finish-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.finish-quiet:hover {
+  color: var(--text-primary);
+}
+
+/* ---- New for you: like a new ability in a game, its glyph drawing itself in. */
+.new-for-you {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 18px;
+}
+.nfy-card {
+  position: relative;
+  display: flex;
+  min-width: 260px;
+  max-width: 420px;
+  flex: 1;
+  gap: 14px;
+  padding: 16px 40px 16px 16px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-surface);
+  background: var(--bg-elevated);
+  animation: nfy-arrive 560ms var(--ease-out-expo) calc(var(--nfy-i, 0) * 90ms) both;
+}
+.nfy-card::before {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, transparent 30%, color-mix(in oklab, var(--brand-primary) 14%, transparent) 50%, transparent 70%);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-60%);
+  animation: nfy-sheen 1.1s var(--ease-standard) calc(var(--nfy-i, 0) * 90ms + 260ms) both;
+}
+.nfy-card[data-leaving] {
+  animation: guide-sink 220ms var(--ease-standard) both;
+}
+.nfy-glyph {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  place-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  --icon-accent: var(--brand-primary);
+}
+.nfy-glyph svg :where(path, circle, rect, line, polyline, polygon, ellipse) {
+  stroke-dasharray: 64;
+  stroke-dashoffset: 64;
+  animation: guide-draw 360ms var(--ease-out-expo) calc(var(--nfy-i, 0) * 90ms + 180ms) forwards;
+}
+.nfy-body {
+  min-width: 0;
+}
+.nfy-kicker {
+  color: var(--brand-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.nfy-body h3 {
+  margin-top: 2px;
+  color: var(--text-primary);
+  font-size: var(--text-subhead);
+  font-weight: 600;
+}
+.nfy-line {
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+.nfy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.nfy-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+}
+.nfy-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.new-for-you--compact {
+  margin-top: 14px;
+}
+.new-for-you--compact .nfy-card {
+  max-width: 560px;
+  padding: 12px 40px 12px 12px;
+}
+.new-for-you--compact .nfy-glyph {
+  width: 38px;
+  height: 38px;
+}
+@keyframes nfy-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+    filter: blur(4px);
+  }
+}
+@keyframes nfy-sheen {
+  0% {
+    opacity: 0;
+    transform: translateX(-60%);
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(60%);
+  }
+}
+
+/* ---- Kit: the sync picture. */
+.kit-sync {
+  display: inline-flex;
+  width: var(--kit-size, 120px);
+  flex-direction: column;
+  gap: calc(var(--kit-size, 120px) * 0.06);
+  color: var(--text-primary);
+}
+.kit-sync-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 4px;
+}
+.kit-sync-end {
+  display: grid;
+  width: calc(var(--kit-size, 120px) * 0.26);
+  height: calc(var(--kit-size, 120px) * 0.26);
+  place-items: center;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  color: var(--kit-tint, var(--text-primary));
+}
+.kit-sync-end--copy {
+  position: relative;
+  border: 0;
+  background: none;
+}
+.kit-sync-sheet {
+  position: absolute;
+  width: 46%;
+  height: 62%;
+  border: 1px solid var(--border-default);
+  border-radius: 3px;
+  background: var(--bg-elevated);
+}
+.kit-sync-sheet--new {
+  border-color: var(--brand-primary);
+  animation: kit-sheet 2.8s var(--ease-out-expo) infinite;
+}
+.kit-sync-way {
+  width: 100%;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.kit-sync-track {
+  stroke: var(--border-default);
+  stroke-width: 1.5;
+}
+.kit-sync-flow {
+  stroke: var(--brand-primary);
+  stroke-dasharray: 6 42;
+  stroke-width: 2;
+  animation: kit-flow 1.6s linear infinite;
+}
+.kit-sync-flow--back {
+  animation-delay: -0.8s;
+}
+.kit-sync-head {
+  stroke: var(--text-secondary);
+  stroke-width: 1.5;
+}
+@keyframes kit-flow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes kit-sheet {
+  0%,
+  20% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  45%,
+  100% {
+    opacity: 1;
+    transform: translate(28%, 18%);
+  }
+}
+
+/* ---- Kit: both trashes. */
+.kit-trashes {
+  display: inline-flex;
+  width: var(--kit-size, 120px);
+  justify-content: space-between;
+  gap: 8px;
+}
+.kit-trash-side {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+}
+.kit-trash-file {
+  color: var(--text-primary);
+  animation: kit-drop 2.6s var(--ease-standard) infinite;
+}
+.kit-trash-side[data-side="spectra"] .kit-trash-file {
+  animation-delay: 0.18s;
+}
+.kit-trash-where {
+  color: var(--text-tertiary);
+}
+@keyframes kit-drop {
+  0%,
+  25% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  60%,
+  100% {
+    opacity: 0;
+    transform: translateY(70%) scale(0.6);
+  }
+}
+
+/* ---- Kit: the connection map, small. */
+.kit-map {
+  position: relative;
+  display: inline-block;
+  width: var(--kit-size, 96px);
+  height: var(--kit-size, 96px);
+}
+.kit-map-lines {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.kit-map-line {
+  fill: none;
+  stroke: var(--border-default);
+  stroke-dasharray: 64;
+  stroke-dashoffset: 64;
+  stroke-width: 1.2;
+  animation: guide-draw 420ms var(--ease-out-expo) calc(var(--kit-i) * 70ms + 120ms) forwards;
+}
+.kit-map-hub,
+.kit-map-node {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+}
+.kit-map-hub {
+  top: 50%;
+  left: 50%;
+}
+.kit-map-node {
+  width: 30%;
+  height: 30%;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  animation: kit-node 360ms var(--ease-out-expo) calc(var(--kit-i) * 70ms + 260ms) both;
+}
+@keyframes kit-node {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.6);
+  }
+}
+
+/* Reduced motion: everything is already where it ends. */
+@media (prefers-reduced-motion: reduce) {
+  .guide-intro,
+  .guide-panel,
+  .guide-panel-block,
+  .guide-hint,
+  .finish-card,
+  .nfy-card,
+  .guide-faq details p,
+  .kit-map-node {
+    animation: none;
+  }
+  .guide-hint-ring,
+  .nfy-card::before,
+  .kit-sync-flow,
+  .kit-sync-sheet--new,
+  .kit-trash-file {
+    animation: none;
+  }
+  .guide-glyph svg :where(path, circle, rect, line, polyline, polygon, ellipse),
+  .nfy-glyph svg :where(path, circle, rect, line, polyline, polygon, ellipse),
+  .kit-map-line {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+  .kit-sync-sheet--new {
+    transform: translate(28%, 18%);
+  }
+  .guide-hint[data-side="above"] {
+    transform: translateY(-100%);
+  }
+}
+html[data-spectra-motion="reduced"] :is(.guide-intro, .guide-panel, .guide-panel-block, .guide-hint, .finish-card, .nfy-card, .kit-map-node, .guide-hint-ring, .kit-sync-flow, .kit-trash-file) {
+  animation: none;
+}
+html[data-spectra-motion="reduced"] :is(.guide-glyph, .nfy-glyph) svg :where(path, circle, rect, line, polyline, polygon, ellipse),
+html[data-spectra-motion="reduced"] .kit-map-line {
+  animation: none;
+  stroke-dashoffset: 0;
+}

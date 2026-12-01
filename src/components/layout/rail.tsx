@@ -19,6 +19,7 @@ import { useWorkspaceCatalog } from "@/features/spectra/data/use-catalog-pages";
 import { getSpectraThreads, keptSpectraThreads, type SpectraSchoolMessage, type SpectraThread } from "@/features/spectra/data/api";
 import { threadClick } from "@/features/spectra/components/side-open";
 import { spectraBus } from "@/features/spectra/events";
+import { commandTarget } from "@/components/ui/spectra-targets";
 import { useSpectraRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { life } from "@/features/spectra/life/life";
 import { useLifeEntrance } from "@/features/spectra/life/use-life";
@@ -373,6 +374,27 @@ export function Rail() {
               <IconButton icon="sidebar" label="Collapse the rail" size="compact" tooltipSide="bottom" onClick={toggle} />
             </>
           )}
+        </div>
+
+        <div className={cn("px-2 pb-1", collapsed && "flex justify-center")}>
+          <Tooltip label="Search" shortcut="Ctrl K" side="right" disabled={!collapsed} className={collapsed ? undefined : "flex w-full"}>
+            <button
+              type="button"
+              aria-label="Search"
+              aria-keyshortcuts="Control+K"
+              className={cn("spectra-rail-search", collapsed && "is-collapsed")}
+              onClick={() => spectraBus.emit("shell.openCommandBar", {})}
+              {...commandTarget("work.search")}
+            >
+              <Icon name="search" size={16} aria-hidden="true" />
+              {collapsed ? null : (
+                <>
+                  <span data-sidebar-expanded="" className="min-w-0 flex-1 truncate text-left">Search</span>
+                  <kbd data-sidebar-expanded="" className="spectra-rail-search-key">Ctrl K</kbd>
+                </>
+              )}
+            </button>
+          </Tooltip>
         </div>
 
         <nav ref={railNavRef} aria-label="Main destinations" className="spectra-shell-nav relative flex flex-col gap-px px-2" onMouseLeave={settleMarker}>

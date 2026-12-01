@@ -25,7 +25,7 @@ async function manageBacPost(body: Record<string, unknown>) {
     throw new Error(
       [payload?.error?.code, payload?.error?.message]
         .filter((value): value is string => typeof value === "string" && value.length > 0)
-        .join(": ") || "Those class shelves could not be saved.",
+        .join(": ") || "Those classes could not be saved.",
     );
   return payload.data ?? payload;
 }
@@ -191,7 +191,7 @@ export function ClassShelfEditor({
         message.includes("INTEGRATION_SELECTION_CONFLICT")
           ? "Class choices changed elsewhere. Reload the class list, then reapply your choices."
           : describeFailure(error, {
-              fallback: "Those class shelves could not be saved. Try again.",
+              fallback: "Those classes could not be saved. Try again.",
             }).message,
       );
     } finally {

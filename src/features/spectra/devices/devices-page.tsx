@@ -40,7 +40,7 @@ import { runLocalDeviceAction } from "./device-actions";
 import { devicesModel, nativeWritesChoice, nativeWritesPlan, timeAgo, type CloudOverview, type DeviceView, type NativeWrites } from "./devices-model";
 import { newFilesPolicy } from "./new-files-choice";
 import { devicePairing } from "./pairing";
-import { firstTipMoment } from "../onboarding/first-tips";
+import { reach } from "../onboarding/first-run";
 import { accountStorageMatches, accountStorageRevision } from "@/lib/account-storage-scope";
 import { buildQueue, folderInks, hubSummary, type HubCloud, type HubPlace, type QueueRun } from "./hub-model";
 import { HubContext, isHubTab, type Hub, type HubFocus, type HubTab } from "./hub-context";
@@ -173,7 +173,7 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
     setNotice(undefined);
     setBridgeRemovedHere(false);
     void pairing.start(requestPairing).then((state) => {
-      if (state.phase === "paired") firstTipMoment("bridge");
+      if (state.phase === "paired") reach("desktop_paired");
     });
   }, [pairing, requestPairing]);
 
@@ -430,6 +430,7 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
       ? [
           {
             id: "add",
+            command: "devices.add_folder",
             icon: "add",
             label: "Add",
             pinned: true,

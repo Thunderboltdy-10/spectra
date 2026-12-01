@@ -213,7 +213,7 @@ export function ClassShelfChoice({
         message.includes("INTEGRATION_SELECTION_CONFLICT")
           ? "Class choices changed elsewhere. Reload the list, then reapply your choices."
           : describeFailure(error, {
-              fallback: "Those class shelves could not be saved. Try again.",
+              fallback: "Those classes could not be saved. Try again.",
             }).message,
       );
     } finally {

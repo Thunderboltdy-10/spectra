@@ -229,7 +229,7 @@ export function LibraryShelf({
         ) : null}
 
         {comingUp.length && !tasksHidden ? (
-          <ShelfSection foldKey="library:coming-up" id="shelf-coming-up" title="Coming up">
+          <ShelfSection foldKey="library:coming-up" id="shelf-coming-up" title="Due soon">
             <ol className="class-due">
               {comingUp.map((task) => {
                 const identity = book.of(task.providerClassId, task.className);

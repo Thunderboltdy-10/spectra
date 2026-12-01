@@ -89,7 +89,7 @@ export function ArtifactComposer({
             onChange={(event) => setTitle(event.target.value)}
             className="calendar-composer-title"
           />
-          <div role="radiogroup" aria-label="Item type" className="work-composer-kinds">
+          <div role="radiogroup" aria-label="Kind" className="work-composer-kinds">
             {blueprintChoices.map((choice) => {
               const look = workTypeMeta[choice.key];
               return (

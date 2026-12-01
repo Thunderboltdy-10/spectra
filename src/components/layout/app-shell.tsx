@@ -20,12 +20,12 @@ import { artifactIdFromSpectraLocation } from "@/features/spectra/pages/shell-lo
 import { ProductOfflineBanner } from "@/features/spectra/bridge/product-offline-banner";
 import { BridgeConnection, BridgeDiscoveryMount } from "@/features/spectra/bridge/bridge-discovery-mount";
 import { LivePulseMount } from "@/features/spectra/threads/live-pulse-mount";
-import { TourMount } from "@/features/spectra/onboarding/tour";
 import { SchoolSetupMount } from "@/features/spectra/school/school-setup-mount";
 import { TaskMoveMount } from "@/features/spectra/school/task-move";
 import { SchoolTaskCardHost } from "@/features/spectra/school/school-task-card";
 import { useStartPage } from "@/features/spectra/settings/use-start-page";
-import { FirstTipsMount } from "@/features/spectra/onboarding/first-tips";
+import { FirstRunMount } from "@/features/spectra/onboarding/first-run-mount";
+import { HelpMount } from "@/features/spectra/onboarding/page-guide";
 import { SetupMount } from "@/features/spectra/onboarding/setup";
 import { AppChoreographyMount } from "@/features/spectra/collaboration/app-choreography-host";
 import { spectraBus } from "@/features/spectra/events";
@@ -134,8 +134,8 @@ function AppShellContent({ children }: { children: ReactNode }) {
         <SchoolSetupMount />
         <TaskMoveMount />
         <SchoolTaskCardHost />
-        <TourMount />
-        <FirstTipsMount />
+        <FirstRunMount />
+        <HelpMount />
         <SetupMount />
         <ConnectSheetMount />
         </main>

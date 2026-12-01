@@ -158,7 +158,7 @@ const ROUTING_MINIMUM = 30;
 
 const EVIDENCE_KINDS = [
   { id: "rubric", label: "Rubric or mark scheme" },
-  { id: "policy", label: "Policy or standard" },
+  { id: "policy", label: "Rules or standard" },
   { id: "manual", label: "Manual or handbook" },
   { id: "annotated_work", label: "Marked artifact" },
   { id: "accepted_example", label: "Good example" },

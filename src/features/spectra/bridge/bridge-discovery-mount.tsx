@@ -21,7 +21,6 @@ import { publishBridgeEntryIssue, publishDesktopUpdate, type BridgeIssue } from 
 import { sealedBrowser } from "../devices/this-mac";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { useSetupDue } from "../onboarding/setup-state";
-import { useTourStore } from "../onboarding/tour-store";
 import { useBridgeHealth } from "./use-bridge";
 import { NewWorksToDisk } from "./new-works-to-disk";
 import { WorkMoves } from "./work-moves";
@@ -120,10 +119,9 @@ export function BridgeConnection() {
   }, [isAuthenticated, pickWithinFolders]);
   const { discovery, status, checked, refresh } = useBridgeHealth();
   const { preferences, hydrated, accountReady, update } = useSpectraPreferences();
-  // Setup has its own Bridge step and the tour its own say, so nothing about the Bridge is offered over either.
-  const touring = useTourStore((tour) => tour.index !== null);
+  // Setup has its own desktop screen, so nothing about the Bridge is offered over it.
   const setupPending = useSetupDue(preferences.integrations);
-  const inSetup = !accountReady || setupPending || touring;
+  const inSetup = !accountReady || setupPending;
   const hasDevice = useSession()?.hasDevice;
   // In Spectra for desktop this page runs inside the app that holds Bridge.
   const desktop = useDesktop();
@@ -284,8 +282,8 @@ export function BridgeConnection() {
     const kept = workSettings?.storage !== "cloud";
     const issue: BridgeIssue | null = sealedBrowser()
       ? hasDevice
-        ? { title: "Safari can't reach Spectra for desktop", detail: "Use Spectra's own window, or Chrome.", fix: { label: "Open Computers", href: "/connections/computers" } }
-        : { title: "Spectra for desktop isn't installed", detail: "Install it, then use its own window or Chrome: Safari can't reach it.", fix: { label: "Get the app", href: "/connections/computers" } }
+        ? { title: "Safari can't connect to Spectra for desktop", detail: "Use Spectra's own window, or Chrome.", fix: { label: "Open Computers", href: "/connections/computers" } }
+        : { title: "Spectra for desktop isn't installed", detail: "Install it, then use its own window or Chrome: Safari can't connect to it.", fix: { label: "Get the app", href: "/connections/computers" } }
       : hasDevice
         ? {
             title: "Spectra for desktop isn't running",

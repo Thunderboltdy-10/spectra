@@ -38,7 +38,8 @@
 @import "../styles/spectra-when.css";
 @import "../styles/spectra-share.css";
 @import "../styles/spectra-sharing.css"; /* sharing, assignments, export */
-@import "../styles/spectra-onboarding.css";
+@import "../styles/spectra-onboarding.css"; /* setup */
+@import "../styles/spectra-guide.css"; /* first run and help */
 @import "../styles/spectra-notes.css";
 @import "../styles/spectra-profile.css";
 @import "../styles/spectra-connectors.css";

@@ -104,13 +104,19 @@ export function aiLineOf(message: string | undefined): AiLine | undefined {
 
 /** What Convex meters (06): files kept, files sent, previews, live editing, AI tokens. */
 export const METERS = ["storage_bytes", "bandwidth_bytes", "model_input_tokens", "model_output_tokens", "render_milliseconds", "collaboration_bytes"] as const;
-export type MeterName = (typeof METERS)[number];
+/**
+ * First-run milestones (08, "Activation, counted"): one line per person the
+ * first time they reach each, so a sum is how many people got there.
+ */
+export const ACTIVATION = /^activation_[a-z0-9_]{1,48}$/;
+export type MeterName = (typeof METERS)[number] | `activation_${string}`;
 export type MeterLine = { person: string; school?: string; meter: MeterName; quantity: number };
 
 export function meterLineOf(message: string | undefined): MeterLine | undefined {
   if (!message?.includes(METER_LINE.trim())) return undefined;
   const body = lineBody(message, METER_LINE) as { p?: unknown; s?: unknown; c?: unknown; q?: unknown } | undefined;
-  const meter = METERS.find((name) => name === body?.c);
+  const meter: MeterName | undefined =
+    METERS.find((name) => name === body?.c) ?? (typeof body?.c === "string" && ACTIVATION.test(body.c) ? (body.c as MeterName) : undefined);
   const quantity = typeof body?.q === "number" && Number.isFinite(body.q) ? body.q : undefined;
   if (!body || !meter || quantity === undefined || quantity === 0) return undefined;
   // Storage goes down when files are removed; every other meter only counts up.

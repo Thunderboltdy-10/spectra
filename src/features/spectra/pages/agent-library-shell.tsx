@@ -911,7 +911,7 @@ export function AgentLibraryShell({
               </div>
               <p className="mt-2 text-micro leading-5 text-[var(--text-secondary)]">
                 Only this immutable published release, its allowed skills and
-                tools, and permissioned resource bindings. The creator cannot
+                tools, and the resources it was given. The creator cannot
                 see your prompts, memory, threads, or outputs.
               </p>
             </div>

@@ -173,6 +173,7 @@ export const RETENTION = {
   artifactUserStates: { class: "truth", by: "with:spectraArtifacts", owner: "artifactUserStates.ts", rule: "A person's place in a work." },
   spectraMemoryHeads: { class: "truth", by: "with:accounts", owner: "spectraMemory.ts", rule: "What Spectra remembers about a person." },
   spectraMemoryTopics: { class: "truth", by: "with:accounts", owner: "spectraMemory.ts", rule: "Memory topics." },
+  passportDrafts: { class: "history", by: "with:accounts", owner: "spectraMemory.ts", rule: "A passport's notes before they are saved; one per passport, kept to undo the save." },
   spectraMemoryChanges: { class: "history", by: "with:accounts", owner: "spectraMemory.ts", rule: "Memory changes per run, for undo." },
   memoryPreferences: { class: "truth", by: "with:accounts", owner: "memory.ts", rule: "How memory behaves for a person." },
   memoryClaims: { class: "truth", by: "sweeper:maintenance", due: "by_status_updated", owner: "memory.ts", rule: "Legacy claim store; memory.maintain keeps it, and it folds into notes (FOUNDATION)." },

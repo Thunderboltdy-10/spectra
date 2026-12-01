@@ -30,9 +30,9 @@ const ORDER: readonly Ability[] = ["files", "calendar", "mail", "tasks"];
 type Tile = { id: CloudProvider | "computer" | "ics"; name: string; glyph: IconName; brings: string; soon?: boolean };
 
 const TILES: readonly Tile[] = [
-  { id: "google", name: "Google", glyph: "google", brings: "Drive files, and soon Calendar, Tasks and Gmail" },
-  { id: "microsoft", name: "Microsoft", glyph: "microsoft", brings: "OneDrive files, and soon Outlook and To Do" },
-  { id: "notion", name: "Notion", glyph: "notion", brings: "Pages, kept in step both ways" },
+  { id: "google", name: "Google", glyph: "google", brings: "Drive files, Calendar, Tasks and sending from Gmail" },
+  { id: "microsoft", name: "Microsoft", glyph: "microsoft", brings: "OneDrive, Outlook mail and calendar, and To Do" },
+  { id: "notion", name: "Notion", glyph: "notion", brings: "Your Notion pages, synced both ways" },
   { id: "computer", name: "This computer", glyph: "computer", brings: "Folders on your computer, with Spectra for desktop" },
   { id: "ics", name: "Calendar link", glyph: "calendar", brings: "A calendar's web address", soon: true },
 ];

@@ -21,6 +21,7 @@ import { Icon } from "@/components/icons";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
+import { commandTarget } from "@/components/ui/spectra-targets";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -353,6 +354,7 @@ export const IslandComposer = forwardRef<
     <div
       ref={rootRef}
       data-island-composer
+      {...commandTarget("conversation.send")}
       onDragOver={(event) => event.dataTransfer.types.includes("Files") && event.preventDefault()}
       onDrop={onDrop}
       data-agent={edgeAgent ?? undefined}

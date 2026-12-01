@@ -25,7 +25,7 @@ export const TOOL_CHOICES: ReadonlyArray<{
   detail: string;
 }> = [
   { id: "artifact_search", label: "Find artifact", detail: "Search what the person asking can already see" },
-  { id: "artifact_read", label: "Read artifact", detail: "Open and quote items they can already open" },
+  { id: "artifact_read", label: "Read artifact", detail: "Open and quote things they can already open" },
   { id: "artifact_create", label: "Create artifact", detail: "Start new typed Spectra artifact" },
   { id: "artifact_edit", label: "Edit artifact", detail: "Propose region-safe changes" },
   { id: "memory_retrieve", label: "Recall context", detail: "Read what they asked Spectra to remember" },

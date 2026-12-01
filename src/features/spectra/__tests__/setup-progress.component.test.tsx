@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getFunctionName } from "convex/server";
 import { mergePreferenceValues } from "../settings/schema";
@@ -57,7 +57,8 @@ vi.mock("../school/use-class-book", () => ({ inkStyle: () => ({}), useClassBook:
 
 const choice = { classShelvesStatus: "chosen", classShelfRecordIds: ["biology"] };
 function answerClasses() { fireEvent.click(screen.getByRole("button", { name: "Use selected classes" })); }
-function bridgeVisible() { expect(screen.getByRole("heading", { name: "Put Spectra for desktop on this computer" })).toBeTruthy(); }
+const accountsHeading = { name: "Bring in your accounts" };
+function accountsVisible() { expect(screen.getByRole("heading", accountsHeading)).toBeTruthy(); }
 beforeEach(() => {
   remote.state.createdAt = new Date("2026-11-17T00:00:00Z");
   remote.state.phase = "ready";
@@ -89,15 +90,15 @@ it("advances an existing account immediately with one combined save and stays on
   const view = render(<SetupMount />);
   await screen.findByRole("button", { name: "Use selected classes" });
   answerClasses();
-  bridgeVisible();
+  accountsVisible();
   expect(remote.state.request).toHaveBeenCalledTimes(1); // Class list only: no selection rebuild or sync.
   expect(remote.state.mutation).toHaveBeenCalledTimes(1);
-  expect(remote.state.mutation.mock.calls[0][1].values).toEqual({ integrations: { ...choice, setupStep: "bridge" } });
+  expect(remote.state.mutation.mock.calls[0][1].values).toEqual({ integrations: { ...choice, setupStep: "accounts" } });
   await act(async () => resolve());
-  bridgeVisible();
+  accountsVisible();
   view.unmount();
   render(<SetupMount />);
-  await screen.findByRole("heading", { name: "Put Spectra for desktop on this computer" });
+  await screen.findByRole("heading", accountsHeading);
 });
 
 it("still confirms a new account with the server before advancing, even if its selection is unchanged", async () => {
@@ -115,7 +116,7 @@ it("still confirms a new account with the server before advancing, even if its s
   expect(remote.state.mutation).not.toHaveBeenCalled();
   await waitFor(() => expect(saved).toBeTypeOf("function"));
   await act(async () => saved());
-  bridgeVisible();
+  accountsVisible();
   expect(remote.state.mutation).toHaveBeenCalledTimes(1);
 });
 
@@ -125,11 +126,11 @@ it("saves changed choices for an existing account instead of taking the unchange
   await screen.findByRole("button", { name: "Use selected classes" });
   fireEvent.click(screen.getByRole("option", { name: /Biology/ }));
   fireEvent.click(screen.getByRole("button", { name: "Continue without classes" }));
-  await screen.findByRole("heading", { name: "Put Spectra for desktop on this computer" });
+  await screen.findByRole("heading", accountsHeading);
   const submission = remote.state.request.mock.calls.find(([, init]) => init?.method === "POST");
   expect(JSON.parse(submission![1].body)).toMatchObject({ action: "selectClasses", recordIds: [], expectedRevision: 2 });
   expect(remote.state.mutation.mock.calls[0][1].values).toEqual({ integrations: {
-    classShelvesStatus: "skipped", classShelfRecordIds: [], setupStep: "bridge",
+    classShelvesStatus: "skipped", classShelfRecordIds: [], setupStep: "accounts",
   } });
 });
 
@@ -142,7 +143,7 @@ it("shows a failed progress save and lets the user retry", async () => {
   expect(screen.getByRole("heading", { name: "Choose this year's classes" })).toBeTruthy();
   await screen.findByRole("button", { name: "Use selected classes" });
   await act(async () => answerClasses());
-  bridgeVisible();
+  accountsVisible();
   expect(remote.state.mutation).toHaveBeenCalledTimes(2);
 });
 
@@ -168,7 +169,7 @@ it("does not replace Setup with the old class-choice popup for an existing accou
   expect(remote.state.request).not.toHaveBeenCalled();
 });
 
-it("moves past Bridge after Not now and stays there after acknowledgement and remount", async () => {
+it("moves past Spectra for desktop with Later and stays there after acknowledgement and remount", async () => {
   remote.state.layers[0].values.integrations.setupStep = "bridge";
   let resolve!: () => void;
   remote.state.mutation.mockImplementation((_ref: unknown, args: { values: unknown }) => new Promise<void>(done => {
@@ -179,22 +180,30 @@ it("moves past Bridge after Not now and stays there after acknowledgement and re
     };
   }));
   const view = render(<SetupMount />);
+  // An older Setup's saved step resumes at the screen that now holds it.
   await screen.findByRole("heading", { name: "Put Spectra for desktop on this computer" });
-  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
-  const dialog = await screen.findByRole("alertdialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Not now" }));
-  const island = { name: "Put one artifact inside another" };
-  await screen.findByRole("heading", island);
-  expect(remote.state.mutation.mock.calls.at(-1)![1].values).toEqual({ integrations: { setupStep: "embeds" } });
+  fireEvent.click(screen.getByRole("button", { name: "Later" }));
+  const tryIt = { name: "Ask Spectra anything" };
+  await screen.findByRole("heading", tryIt);
+  expect(remote.state.mutation.mock.calls.at(-1)![1].values).toEqual({ integrations: { setupStep: "try" } });
   await act(async () => resolve());
-  expect(screen.getByRole("heading", island)).toBeTruthy();
-  // An older answer echoing back afterwards does not send them back to Bridge.
+  expect(screen.getByRole("heading", tryIt)).toBeTruthy();
+  // An older answer echoing back afterwards does not send them back.
   const acknowledged = remote.state.layers;
   remote.state.layers = [{ scope: "account", values: { integrations: { setupStatus: "pending", setupStep: "bridge", ...choice } }, updatedAt: 1 }];
   await act(async () => remote.state.listeners.forEach(callback => callback()));
-  expect(screen.getByRole("heading", island)).toBeTruthy();
+  expect(screen.getByRole("heading", tryIt)).toBeTruthy();
   remote.state.layers = acknowledged;
   view.unmount();
   render(<SetupMount />);
-  await screen.findByRole("heading", island);
+  await screen.findByRole("heading", tryIt);
+});
+
+it("finishes from any screen with Finish later", async () => {
+  remote.state.layers[0].values.integrations.setupStep = "welcome";
+  render(<SetupMount />);
+  await screen.findByRole("heading", { name: "Welcome to Spectra" });
+  fireEvent.click(screen.getByRole("button", { name: "Finish later" }));
+  await waitFor(() => expect(remote.state.mutation).toHaveBeenCalled());
+  expect(remote.state.mutation.mock.calls.at(-1)![1].values).toEqual({ integrations: { setupStatus: "done", setupStep: "" } });
 });

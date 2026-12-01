@@ -35,10 +35,11 @@ const ESTABLISHED_AFTER_MS = 48 * 60 * 60 * 1_000;
 export async function schoolSetupForAccount(ctx: Ctx, accountId: Id<"accounts">) {
   const actor = await getActorForAccountId(ctx, accountId);
   const preferences = await ctx.db.query("accountPreferences").withIndex("by_account_scope_key", (q) => q.eq("accountId", accountId).eq("scope", "account").eq("scopeKey", "account")).unique();
-  const tourComplete = preferences?.values?.integrations?.tourStatus === "done";
+  // Setup finished (or put off with Finish later) stands where the retired tour did.
+  const setupComplete = preferences?.values?.integrations?.setupStatus === "done";
   const account = await ctx.db.get(accountId);
   const establishedAt = account ? account._creationTime + ESTABLISHED_AFTER_MS : null;
-  const base = { accountId, tourComplete, establishedAt, schoolAdmin: actor?.schoolRole === "school_admin", completedAt: null as number | null, integrationId: null as Id<"schoolIntegrations"> | null };
+  const base = { accountId, setupComplete, establishedAt, schoolAdmin: actor?.schoolRole === "school_admin", completedAt: null as number | null, integrationId: null as Id<"schoolIntegrations"> | null };
   if (!actor) return { ...base, phase: "no_school" as const };
   const integration = await ctx.db.query("schoolIntegrations").withIndex("by_school_provider", (q) => q.eq("schoolId", actor.schoolId).eq("provider", "managebac")).unique();
   if (!integration || !["connected", "degraded"].includes(integration.status)) return { ...base, phase: "awaiting_connection" as const };

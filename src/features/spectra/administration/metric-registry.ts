@@ -67,7 +67,7 @@ export const SPECTRA_METRIC_REGISTRY = [
   records("platform.open_requests", "Waiting schools", "School requests not answered.", "platform_aggregate"),
 
   // Superadmin › Activity (one person's week, packed per day in accountActivity)
-  records("activity.here_now", "Here now", "People seen in the last few minutes.", "platform_aggregate"),
+  records("activity.here_now", "Online now", "People seen in the last few minutes.", "platform_aggregate"),
   records("activity.today", "Today", "People seen today.", "platform_aggregate"),
   records("activity.this_week", "This week", "People seen in the last seven days.", "platform_aggregate"),
   records("activity.came_back", "Came back", "Of last week's people, those here this week too.", "platform_aggregate", "percent"),

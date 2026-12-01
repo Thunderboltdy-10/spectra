@@ -51,7 +51,7 @@ import { useIslandRestsHidden } from "./phone-rest";
 import { runTabCard } from "./run-tabs";
 import { useFlip, useTabDrag } from "./use-tab-drag";
 import { threadHref } from "../chat/home-routes";
-import { firstTipMoment } from "../onboarding/first-tips";
+import { reach } from "../onboarding/first-run";
 
 
 /*
@@ -927,8 +927,7 @@ export function Island() {
     (message: ComposerSend) => {
       if (!engine) return;
       sentAt.current = performance.now();
-      // Someone who already points at works or attaches files needs no tip about it.
-      if (!message.references.length && !message.attachments.length) firstTipMoment("message");
+      reach("first_island_message");
       // Answered, a thread brought to the rail stays there.
       if (focus?.threadId === brought.current) brought.current = null;
       const home = islandHome();

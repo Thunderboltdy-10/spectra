@@ -93,11 +93,14 @@ async function analytics(env: Env, sql: string): Promise<Record<string, unknown>
   return body.data ?? [];
 }
 
-export type Grouping = "kind" | "day" | "person";
+export type Grouping = "kind" | "day" | "person" | "detail" | "school";
 const GROUPS: Record<Grouping, string[]> = {
   kind: ["kind", "source"],
   day: ["day", "kind", "source"],
   person: ["person", "kind", "source"],
+  // Convex rows' detail is their feature, AI rows' their model.
+  detail: ["kind", "detail", "source"],
+  school: ["school", "kind", "source"],
 };
 
 /**
@@ -128,6 +131,43 @@ export async function totals(env: Env, from: string, to: string, by: Grouping, t
   return [...rows, ...fromLive.map(rowOf)];
 }
 
+export type FunctionRow = { path: string; calls: number; dbReadBytes: number; dbWriteBytes: number; executionMs: number; micros: number };
+
+/** Each Convex function's sums over days, for Speed (09): D1, plus today live. */
+export async function functionTotals(env: Env, from: string, to: string, today: string): Promise<FunctionRow[]> {
+  if (!DAY_PATTERN.test(from) || !DAY_PATTERN.test(to)) throw new Error("Days are YYYY-MM-DD");
+  const stored = await env.DB.prepare(
+    `SELECT detail AS path, SUM(calls) AS calls, SUM(db_read_bytes) AS read, SUM(db_write_bytes) AS write, SUM(execution_ms) AS ms, SUM(micros) AS micros
+      FROM usage_daily WHERE kind = 'function' AND day >= ? AND day <= ? GROUP BY detail`,
+  )
+    .bind(from, to)
+    .all<Record<string, unknown>>();
+  let raw = stored.results ?? [];
+  if (!local(env) && to >= today && !(await env.DB.prepare("SELECT day FROM rollups WHERE day = ?").bind(today).first())) {
+    const at = (name: string) => DOUBLES.indexOf(name as (typeof DOUBLES)[number]) + 1;
+    raw = raw.concat(
+      await analytics(
+        env,
+        `SELECT blob4 AS path, SUM(_sample_interval * double${at("calls")}) AS calls, SUM(_sample_interval * double${at("dbReadBytes")}) AS read,
+          SUM(_sample_interval * double${at("dbWriteBytes")}) AS write, SUM(_sample_interval * double${at("executionMs")}) AS ms, SUM(_sample_interval * double${at("micros")}) AS micros
+          FROM spectra_usage WHERE timestamp >= ${dayStart(today)} AND blob1 = 'function' GROUP BY blob4`,
+      ),
+    );
+  }
+  const byPath = new Map<string, FunctionRow>();
+  for (const row of raw) {
+    const path = String(row.path ?? "");
+    const entry = byPath.get(path) ?? { path, calls: 0, dbReadBytes: 0, dbWriteBytes: 0, executionMs: 0, micros: 0 };
+    entry.calls += Number(row.calls) || 0;
+    entry.dbReadBytes += Number(row.read) || 0;
+    entry.dbWriteBytes += Number(row.write) || 0;
+    entry.executionMs += Number(row.ms) || 0;
+    entry.micros += Number(row.micros) || 0;
+    byPath.set(path, entry);
+  }
+  return [...byPath.values()];
+}
+
 export type MeterRow = { day: string; person: string; school: string; meter: string; quantity: number };
 
 const ID_PATTERN = /^[a-z0-9]{1,64}$/;
@@ -136,18 +176,20 @@ const ID_PATTERN = /^[a-z0-9]{1,64}$/;
  * A school's meters by day and person, or every school's by day and school
  * (`school` null), for the usage charts (09). D1, plus today live.
  */
-export async function meters(env: Env, from: string, to: string, school: string | null, today: string): Promise<MeterRow[]> {
+export async function meters(env: Env, from: string, to: string, school: string | null, today: string, person: string | null = null): Promise<MeterRow[]> {
   if (!DAY_PATTERN.test(from) || !DAY_PATTERN.test(to)) throw new Error("Days are YYYY-MM-DD");
   if (school !== null && !ID_PATTERN.test(school)) throw new Error("A school id is letters and digits");
+  // One person is read inside their school only.
+  if (person !== null && (school === null || !ID_PATTERN.test(person))) throw new Error("A person is read within a school");
   const who = school === null ? "'' AS person, school" : "person, school";
   const group = school === null ? "day, school, meter" : "day, person, school, meter";
   // Live editing is the gateway's bytes (06): its points read as the collaboration meter.
   const stored = await env.DB.prepare(
     `SELECT day, ${who}, CASE WHEN kind = 'gateway' THEN 'collaboration_bytes' ELSE detail END AS meter,
       SUM(CASE WHEN kind = 'gateway' THEN gateway_bytes ELSE quantity END) AS quantity FROM usage_daily
-      WHERE kind IN ('meter', 'gateway') AND day >= ? AND day <= ?${school === null ? "" : " AND school = ?"} GROUP BY ${group}`,
+      WHERE kind IN ('meter', 'gateway') AND day >= ? AND day <= ?${school === null ? "" : " AND school = ?"}${person === null ? "" : " AND person = ?"} GROUP BY ${group}`,
   )
-    .bind(...(school === null ? [from, to] : [from, to, school]))
+    .bind(...(school === null ? [from, to] : person === null ? [from, to, school] : [from, to, school, person]))
     .all<Record<string, unknown>>();
   const rowOfMeter = (raw: Record<string, unknown>): MeterRow => ({
     day: String(raw.day ?? today),
@@ -166,7 +208,7 @@ export async function meters(env: Env, from: string, to: string, school: string 
     `SELECT '${today}' AS day, ${school === null ? "'' AS person" : "blob2 AS person"}, blob3 AS school,
       if(blob1 = 'gateway', 'collaboration_bytes', blob4) AS meter,
       SUM(_sample_interval * if(blob1 = 'gateway', double${bytesAt}, double${quantityAt})) AS quantity FROM spectra_usage
-      WHERE timestamp >= ${dayStart(today)} AND blob1 IN ('meter', 'gateway')${school === null ? "" : ` AND blob3 = '${school}'`}
+      WHERE timestamp >= ${dayStart(today)} AND blob1 IN ('meter', 'gateway')${school === null ? "" : ` AND blob3 = '${school}'`}${person === null ? "" : ` AND blob2 = '${person}'`}
       GROUP BY ${school === null ? "school, meter" : "person, school, meter"}`,
   );
   return [...rows, ...live.map(rowOfMeter)];

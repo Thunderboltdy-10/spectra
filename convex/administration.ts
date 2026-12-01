@@ -12,8 +12,8 @@ import { releaseClaimsForAccount } from "./regionClaims";
 import { releasePayloadIfUnreferenced } from "./payloadLifecycle";
 import { deleteStorageIfNoOtherBinding } from "./durableStorageBindings";
 import { dropLayer } from "./calendarLayers";
-import { limitUsage, schoolStorageRow } from "./metering";
-import { platformAiMonth, schoolAiMonth } from "./aiCost";
+import { schoolStorageRow } from "./metering";
+import { platformAiMonth, schoolAiMonth, schoolAiShares } from "./aiCost";
 
 type Ctx = QueryCtx | MutationCtx;
 
@@ -290,7 +290,6 @@ export const schoolOverview = mutation({
       integration,
       openRequests,
       recentAudit,
-      limitPolicy,
       usage,
       counters,
     ] = await Promise.all([
@@ -341,12 +340,6 @@ export const schoolOverview = mutation({
         .withIndex("by_school_created", (q) => q.eq("schoolId", school._id))
         .order("desc")
         .take(20),
-      ctx.db
-        .query("limitPolicies")
-        .withIndex("by_scope_school", (q) =>
-          q.eq("scope", "school").eq("schoolId", school._id),
-        )
-        .unique(),
       schoolUsage(ctx, school._id, args.toDay),
       ctx.db
         .query("operationalCounters")
@@ -458,19 +451,6 @@ export const schoolOverview = mutation({
             .map(({ account }) => [account!._id as string, account!.name || account!.email || "Someone"]),
         ),
       },
-      limits: limitPolicy
-        ? {
-            policyId: limitPolicy._id,
-            enforcement: limitPolicy.enforcement,
-            rules: limitPolicy.rules,
-            updatedAt: limitPolicy.updatedAt,
-          }
-        : {
-            policyId: null,
-            enforcement: "disabled" as const,
-            rules: [],
-            updatedAt: null,
-          },
       integration: integration
         ? {
             integrationId: integration._id,
@@ -640,6 +620,7 @@ export const people = query({
     const { school } = await schoolScope(ctx, args.operatorSessionId);
     const needle = clean(args.search ?? "", 200).toLowerCase();
     const rows = await schoolMemberRows(ctx, school._id);
+    const aiShares = await schoolAiShares(ctx, school._id, Date.now());
     return rows
       .filter(
         ({ membership }) => !args.status || membership.status === args.status,
@@ -666,6 +647,8 @@ export const people = query({
         status: membership.status,
         joinedAt: membership.joinedAt,
         lastSeenAt: account?.lastSeenAt,
+        /** AI this month as a share of their own allowance (0 to 1). */
+        aiShare: aiShares.get(membership.accountId) ?? 0,
       }));
   },
 });
@@ -896,6 +879,9 @@ export const groups = query({
           type: group.type,
           source: group.source,
           memberCount: members.length,
+          leaderAccountIds: members.filter((member) => member.role !== "member").map((member) => member.accountId),
+          // Who is in a group made here, so it can be changed; ManageBac's classes change only there.
+          memberAccountIds: group.source === "manual" ? members.map((member) => member.accountId) : undefined,
           updatedAt: group.updatedAt,
         };
       }),
@@ -915,6 +901,8 @@ export const createGroup = mutation({
       v.literal("custom"),
     ),
     memberAccountIds: v.optional(v.array(v.id("accounts"))),
+    /** Leaders assign work and add or remove people (11); each is a member too. */
+    leaderAccountIds: v.optional(v.array(v.id("accounts"))),
     requestId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -932,8 +920,9 @@ export const createGroup = mutation({
         .filter(({ membership }) => membership.status === "active")
         .map(({ membership }) => String(membership.accountId)),
     );
+    const leaders = new Set((args.leaderAccountIds ?? []).map(String));
     const requested = [
-      ...new Set((args.memberAccountIds ?? []).map(String)),
+      ...new Set([...(args.memberAccountIds ?? []).map(String), ...leaders]),
     ].slice(0, 1_000);
     if (requested.some((accountId) => !activeIds.has(accountId)))
       throw new Error(
@@ -956,7 +945,7 @@ export const createGroup = mutation({
         schoolId: school._id,
         groupId,
         accountId: accountId as Id<"accounts">,
-        role: "member",
+        role: leaders.has(accountId) ? "leader" : "member",
         createdByAccountId: actor.accountId,
         createdAt: now,
         updatedAt: now,
@@ -968,7 +957,7 @@ export const createGroup = mutation({
       action: "school.group.created",
       targetType: "group",
       targetId: groupId,
-      metadata: { type: args.type, memberCount: requested.length },
+      metadata: { type: args.type, memberCount: requested.length, leaderCount: leaders.size },
       requestId: args.requestId,
       retentionClass: "operational",
     });
@@ -983,6 +972,7 @@ export const updateGroup = mutation({
     name: v.optional(v.string()),
     description: v.optional(v.string()),
     memberAccountIds: v.optional(v.array(v.id("accounts"))),
+    leaderAccountIds: v.optional(v.array(v.id("accounts"))),
     archived: v.optional(v.boolean()),
     requestId: v.optional(v.string()),
   },
@@ -1005,7 +995,7 @@ export const updateGroup = mutation({
     if (nextName.length < 2)
       throw new Error("GROUP_NAME_REQUIRED: Add a group name.");
     let memberCount: number | undefined;
-    if (args.memberAccountIds) {
+    if (args.memberAccountIds || args.leaderAccountIds) {
       const activeMemberships = await ctx.db
         .query("schoolMemberships")
         .withIndex("by_school_status", (q) =>
@@ -1015,20 +1005,31 @@ export const updateGroup = mutation({
       const activeIds = new Set(
         activeMemberships.map((item) => String(item.accountId)),
       );
+      const existing = await ctx.db
+        .query("schoolGroupMembers")
+        .withIndex("by_group", (q) => q.eq("groupId", group._id))
+        .collect();
+      const leaders = new Set(
+        (args.leaderAccountIds ?? existing.filter((item) => item.role !== "member").map((item) => item.accountId)).map(String),
+      );
       const requested = [
-        ...new Set(args.memberAccountIds.map((item) => String(item))),
+        ...new Set([
+          ...(args.memberAccountIds ?? existing.map((item) => item.accountId)).map((item) => String(item)),
+          ...leaders,
+        ]),
       ].slice(0, 1_000);
       if (requested.some((accountId) => !activeIds.has(accountId)))
         throw new Error(
           "GROUP_MEMBER_INVALID: Every group member must be active in this school.",
         );
-      const existing = await ctx.db
-        .query("schoolGroupMembers")
-        .withIndex("by_group", (q) => q.eq("groupId", group._id))
-        .collect();
       const desired = new Set(requested);
-      for (const item of existing)
+      for (const item of existing) {
         if (!desired.has(String(item.accountId))) await ctx.db.delete(item._id);
+        else {
+          const role = leaders.has(String(item.accountId)) ? "leader" : "member";
+          if ((item.role === "member" ? "member" : "leader") !== role) await ctx.db.patch(item._id, { role, updatedAt: now });
+        }
+      }
       const existingIds = new Set(
         existing.map((item) => String(item.accountId)),
       );
@@ -1038,7 +1039,7 @@ export const updateGroup = mutation({
             schoolId: school._id,
             groupId: group._id,
             accountId: accountId as Id<"accounts">,
-            role: "member",
+            role: leaders.has(accountId) ? "leader" : "member",
             createdByAccountId: actor.accountId,
             createdAt: now,
             updatedAt: now,
@@ -1952,6 +1953,12 @@ export const mySchoolRequests = query({
   },
 });
 
+/** A limit request's person, by name, for "Give more". */
+async function limitAskOf(ctx: MutationCtx, ask: { limit: "ai_month" | "storage"; accountId?: Id<"accounts"> }) {
+  const account = ask.accountId ? await ctx.db.get(ask.accountId) : null;
+  return { limit: ask.limit, accountId: ask.accountId ?? null, personName: account ? account.name || account.email : null };
+}
+
 export const platformRequestInbox = mutation({
   args: {
     status: v.optional(
@@ -2013,6 +2020,7 @@ export const platformRequestInbox = mutation({
             ? { name: requester.name, email: requester.email }
             : null,
           type: item.type,
+          ...(item.limitAsk ? { limitAsk: await limitAskOf(ctx, item.limitAsk) } : {}),
           subject: item.subject,
           detail: item.detail,
           priority: item.priority,
@@ -2723,7 +2731,7 @@ export const schoolDirectory = query({
         )
         .sort((left, right) => left.name.localeCompare(right.name))
         .map(async (school) => {
-          const [members, integration, policy] = await Promise.all([
+          const [members, integration] = await Promise.all([
             ctx.db
               .query("schoolMemberships")
               .withIndex("by_school_status", (q) =>
@@ -2736,12 +2744,6 @@ export const schoolDirectory = query({
                 q.eq("schoolId", school._id).eq("provider", "managebac"),
               )
               .unique(),
-            ctx.db
-              .query("limitPolicies")
-              .withIndex("by_scope_school", (q) =>
-                q.eq("scope", "school").eq("schoolId", school._id),
-              )
-              .unique(),
           ]);
           return {
             schoolId: school._id,
@@ -2752,8 +2754,6 @@ export const schoolDirectory = query({
             domains: school.verifiedDomains,
             members: members.length,
             integrationStatus: integration?.status ?? "not_configured",
-            limitEnforcement: policy?.enforcement ?? "disabled",
-            limitRules: policy?.rules ?? [],
             updatedAt: school.updatedAt,
           };
         }),
@@ -2786,47 +2786,6 @@ export const onboardingSagas = query({
         };
       }),
     );
-  },
-});
-
-const vLimitRule = v.object({
-  category: v.union(
-    v.literal("storage_bytes"),
-    v.literal("bandwidth_bytes"),
-    v.literal("model_tokens"),
-    v.literal("render_milliseconds"),
-    v.literal("collaboration_bytes"),
-  ),
-  period: v.union(v.literal("day"), v.literal("month"), v.literal("total")),
-  warningAt: v.optional(v.number()),
-  maximum: v.number(),
-});
-
-export const simulateLimitPolicy = query({
-  args: {
-    schoolId: v.id("schools"),
-    rules: v.array(vLimitRule),
-  },
-  handler: async (ctx, args) => {
-    await platformOperator(ctx);
-    const now = Date.now();
-    return {
-      schoolId: args.schoolId,
-      evaluatedAt: now,
-      evaluations: await Promise.all(
-        args.rules.map(async (rule) => {
-          // Only storage and AI have totals; anything else is not measured here.
-          const value = await limitUsage(ctx, args.schoolId, rule.category, rule.period, now);
-          return {
-            ...rule,
-            current: value,
-            warning: value !== null && rule.warningAt !== undefined && value >= rule.warningAt,
-            wouldBlock: value !== null && value >= rule.maximum,
-            remaining: value === null ? null : Math.max(0, rule.maximum - value),
-          };
-        }),
-      ),
-    };
   },
 });
 

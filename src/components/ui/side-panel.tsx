@@ -148,7 +148,9 @@ export function PanelTabs({
     refs.current.get(next.id)?.focus();
   }
   return (
-    <div role="tablist" aria-label={label} className={cn("@container/tabs mt-1 flex min-w-0 items-center gap-0.5 border-b border-[var(--border-subtle)] pb-1.5", className)}>
+    // The More menu sits beside the tab list, not in it: a tab list holds only tabs.
+    <div className={cn("@container/tabs mt-1 flex min-w-0 items-center gap-0.5 border-b border-[var(--border-subtle)] pb-1.5", className)}>
+      <div role="tablist" aria-label={label} className="flex min-w-0 items-center gap-0.5">
       {shown.map((tab, index) => {
         const selected = tab.id === value;
         return (
@@ -199,6 +201,7 @@ export function PanelTabs({
           </Tooltip>
         );
       })}
+      </div>
       {more.length ? (
         <span className="ml-auto shrink-0">
           <OverflowMenu

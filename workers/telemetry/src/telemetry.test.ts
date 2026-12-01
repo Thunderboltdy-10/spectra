@@ -4,7 +4,7 @@ import { activationCounts, meterSeries } from "./meters";
 import { CONVEX_RATES, convexMicros } from "./rates";
 import { featureOf } from "./features";
 import { signToken, verifyStreamSignature, verifyToken } from "./token";
-import { costsReport, monthsOf } from "./costs";
+import { costsReport, monthsOf, speedReport } from "./costs";
 import { pageSampleOf } from "./pages";
 import { zeroAmounts } from "./usage";
 
@@ -200,6 +200,46 @@ describe("the Costs report", () => {
     expect(report.days).toEqual([{ day: "2026-11-28", byService: { convex: 100 } }]);
   });
 
+  it("splits by feature, model and school, keeps own subscriptions apart, and lists everyone's cost without who", () => {
+    const report = costsReport({
+      from: "2026-11-01",
+      to: "2026-11-28",
+      byKind: [],
+      byPerson: [
+        row("convex", "spectra", 60, { person: "acc1", school: "sch1" }),
+        row("ai", "spectra", 900, { person: "acc1", school: "sch1" }),
+        row("convex", "spectra", 20, { person: "acc3", school: "sch1" }),
+        row("ai", "own_subscription", 500, { person: "acc2", school: "sch2" }),
+      ],
+      byDay: [],
+      byDetail: [
+        row("convex", "spectra", 50, { detail: "library" }),
+        row("convex", "spectra", 30, { detail: "sync" }),
+        row("ai", "spectra", 900, { detail: "gpt-6-luna", inputTokens: 1_000 }),
+        row("ai", "own_subscription", 500, { detail: "claude-5", inputTokens: 700 }),
+        row("gateway", "spectra", 10, { detail: "rooms" }),
+      ],
+      bySchool: [row("convex", "spectra", 80, { school: "sch1" }), row("ai", "spectra", 900, { school: "sch1" }), row("ai", "own_subscription", 500, { school: "sch2" })],
+      bills: [],
+      measuredFrom: "2026-11-01",
+    });
+    expect(report.features.map((entry) => [entry.feature, entry.micros])).toEqual([["ai", 900], ["library", 50], ["sync", 30], ["live_editing", 10]]);
+    expect(report.models.map((entry) => [entry.model, entry.source])).toEqual([["gpt-6-luna", "spectra"], ["claude-5", "own_subscription"]]);
+    // Own subscriptions never enter Spectra's cost by school.
+    expect(report.schools).toEqual([{ school: "sch1", micros: 980, people: 2 }]);
+    expect(report.perPerson).toEqual([20, 960]);
+    expect(report.own).toEqual({ people: 1, micros: 500 });
+  });
+
+  it("ranks functions by calls, bytes and time per call", () => {
+    const fn = (path: string, calls: number, bytes: number, ms: number) => ({ path, calls, dbReadBytes: bytes, dbWriteBytes: 0, executionMs: ms, micros: calls });
+    const speed = speedReport([fn("orgTree:children", 900, 10, 900), fn("mail:list", 30, 9_000, 3_000), fn("rare:thing", 2, 0, 5_000)]);
+    expect(speed.mostCalls[0]?.path).toBe("orgTree:children");
+    expect(speed.mostBytes[0]?.path).toBe("mail:list");
+    expect(speed.slowest.map((row) => row.path)).toEqual(["mail:list", "orgTree:children"]);
+    expect(speed.slowest[0]?.msPerCall).toBe(100);
+  });
+
   it("lists the months a range touches", () => {
     expect(monthsOf("2026-11-20", "2027-01-03")).toEqual(["2026-11", "2026-12", "2027-01"]);
   });
@@ -232,7 +272,8 @@ describe("the usage charts", () => {
       ],
     });
     expect(platform.bySchool).toEqual([{ school: "sch2", tokens: 50 }, { school: "sch1", tokens: 5 }]);
-    expect(platform.series[0]?.parts).toEqual({});
+    // Split by school, one level down from everyone.
+    expect(platform.series[0]?.parts).toEqual({ model_output_tokens: { sch1: 5 }, model_input_tokens: { sch2: 50 } });
   });
 
   it("count people per first-run milestone, apart from usage", () => {

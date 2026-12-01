@@ -53,10 +53,11 @@ describe("usage lines", () => {
   it("name the signed-in person a public function resolved", async () => {
     vi.stubEnv("SPECTRA_USAGE_LOG", "1");
     const t = convexTest(schema, modules);
-    const { accountId } = await t.run(seed);
+    const { accountId, schoolId } = await t.run(seed);
     const spy = vi.spyOn(console, "log").mockImplementation(() => undefined);
     await t.withIdentity(identity).query(api.aiCost.mine, {});
-    expect(usageLines(spy)).toEqual([{ person: accountId }]);
+    // The allowance is the school's, so reading it names the school too.
+    expect(usageLines(spy)).toEqual([{ person: accountId, school: schoolId }]);
   });
 
   it("name the school once the person's membership is read", async () => {

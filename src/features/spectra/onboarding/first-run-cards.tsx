@@ -33,7 +33,8 @@ function useGo() {
   };
 }
 
-function Ring({ done, total }: { done: number; total: number }) {
+/** The ring that fills as setup steps are done; School admin's Set up your school uses it too. */
+export function FinishRing({ done, total }: { done: number; total: number }) {
   const r = 17;
   const length = 2 * Math.PI * r;
   return (
@@ -81,7 +82,7 @@ export function FinishSetupCard() {
   return (
     <section className="finish-card" aria-labelledby="finish-setup-title">
       <header className="finish-card-head">
-        <Ring done={done} total={items.length} />
+        <FinishRing done={done} total={items.length} />
         <div className="min-w-0 flex-1">
           <h2 id="finish-setup-title">Finish setup</h2>
           <p>Each one shows you where it lives.</p>

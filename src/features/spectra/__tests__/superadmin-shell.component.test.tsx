@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("@/features/spectra/administration/api", () => api);
+// Give more (Limits) reads and writes through Convex directly.
+vi.mock("convex/react", () => ({ useQuery: () => undefined, useMutation: () => vi.fn(), useConvex: () => ({ query: vi.fn(), mutation: vi.fn() }), useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }) }));
 const navigation = vi.hoisted(() => ({ tab: "overview" }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -76,12 +78,12 @@ describe("Superadmin page", () => {
     await waitFor(() => expect(finishOld).toBeDefined());
     fireEvent.change(search, { target: { value: "current" } });
     expect(await screen.findByText("No school matches that.")).toBeTruthy();
-    await act(async () => finishOld({ schools: [{ schoolId: "old", name: "Old result", members: 1, integrationStatus: "connected", limitEnforcement: "disabled", status: "active" }] }));
+    await act(async () => finishOld({ schools: [{ schoolId: "old", name: "Old result", members: 1, integrationStatus: "connected", status: "active" }] }));
     expect(screen.queryByText("Old result")).toBeNull();
   });
 
   it("preserves previously read schools when the next directory read fails", async () => {
-    directory(search => search ? Promise.reject(new Error("Directory unavailable")) : Promise.resolve({ schools: [{ schoolId: "saved", name: "Previously read school", members: 1, integrationStatus: "connected", limitEnforcement: "disabled", status: "active" }] }));
+    directory(search => search ? Promise.reject(new Error("Directory unavailable")) : Promise.resolve({ schools: [{ schoolId: "saved", name: "Previously read school", members: 1, integrationStatus: "connected", status: "active" }] }));
     expect(await screen.findByText("Previously read school")).toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search schools" }), { target: { value: "fail" } });
     expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();

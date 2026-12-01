@@ -429,6 +429,30 @@ Files: 09; 06 ("What everything costs, measured", "Limits").
 
 Acceptance: 09's "Done when".
 
+As shipped:
+
+- Limits are two hard limits only, AI each month (dollars per person) and storage (per person), with defaults in
+  `shared/limits.ts` and overrides in `limitOverrides` for everyone, a school or a person, now or until a day, ended
+  with End now. AI is one feature: there is no per-feature cap. `limitPolicies` is no longer read. Storage is counted
+  per person in `personStorage` (backfilled on instance 8). Ask for more is a `schoolRequests` row of type "limit"
+  that lands in the superadmin's inbox and opens Give more already filled in.
+- Superadmin: Costs keep fixed bills out of the per-person spread; Usage is the scope picker with Split by and the
+  drill from everyone to a school to a person and Back, range kept, as a chart or a table, token meters included;
+  Speed ranks Convex functions by average time per call; Limits shows the defaults, what is running now and Give more.
+- School admin: Set up your school on the Overview (a ring with only the steps that apply: profile, people, groups,
+  school calendars); People shows each person's share of their AI allowance as a small meter; Groups have leaders,
+  chosen with a star beside each person (a leader is also a member); ManageBac holds School days (the year as one
+  ribbon of terms and days off, This week is Week N, days in a cycle, after a break) and School calendars; Usage is
+  the same scope picker, split by person.
+- The no-titles test (`convex/admin-no-titles.test.ts`) reads every admin query against a school full of private
+  titles; the allowance read is held to three documents. Archiving a group no longer empties it. The axe pass is
+  clean on the admin pages; it also fixed the rail's quiet text on the desk, the More menu inside the tab list and
+  the mint text on ManageBac.
+- Left for later, by rule (smallest safe step): filters by role, class, provider or feature (telemetry has no such
+  dimensions yet), sync health per provider, Google and Microsoft steps in Set up your school (no school-level
+  backend), CSV import of people (does not exist), and dropping the `limitPolicies` table once production has no
+  reader of it.
+
 ## Phase 10 · Runtime switching and replies (beside the others)
 
 Files: 07 ("Switching runtime", "Replies that show", "Remembering past chats", "Fix it, don't explain it").

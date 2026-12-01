@@ -51,7 +51,8 @@ import { nativeSaveReceiptValidator } from "./nativeOfficeValidators";
 import { validateNativeSaveReceipt, type NativeSaveReceipt } from "../shared/native-office-contract";
 import { storageHasOtherBinding } from "./durableStorageBindings";
 import { payloadReadUrl, storedPayloadFacts } from "./blobStore";
-import { assertSchoolStorageCeiling, recordMeterEvent } from "./metering";
+import { recordMeterEvent } from "./metering";
+import { assertStorageRoom } from "./limitsShared";
 import { addUploadBytes, uploadsHeld } from "./costCanary";
 import { normalizeSha256 } from "../shared/intake-integrity";
 import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWrite } from "./bridgeWriteOperations";
@@ -1804,8 +1805,8 @@ export const beginPayloadUpload = mutation({
       if (stored.sha256 !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
       return { deduplicated: true as const, payloadRef: String(existing._id) };
     }
-    // Bytes from a computer count toward storage and stop at its ceiling, as uploads do.
-    await assertSchoolStorageCeiling(ctx, actor.schoolId, input.bytes);
+    // Bytes from a computer count toward the person's storage and stop at its limit, as uploads do.
+    await assertStorageRoom(ctx, device.accountId, input.bytes, actor.schoolId);
     // Each computer sends up to 2 GB a day by itself; the rest waits for tomorrow, or for Sync now.
     const now = Date.now();
     if (await uploadsHeld(ctx, device._id, now))

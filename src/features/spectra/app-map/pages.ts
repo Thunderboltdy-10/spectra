@@ -415,11 +415,13 @@ const PAGES: readonly PageManifest[] = [
     sections: [
       { id: "overview", title: "Overview", purpose: "The school at a glance." },
       { id: "people", title: "People", purpose: "Members and their roles." },
-      { id: "groups", title: "Groups", purpose: "Classes and groups." },
-      { id: "usage", title: "Usage", purpose: "What the school uses." },
+      { id: "groups", title: "Groups", purpose: "Classes and groups, and who leads them." },
+      { id: "usage", title: "Usage", purpose: "What the school uses, its limits, and asking for more." },
+      { id: "integrations", title: "ManageBac", purpose: "The ManageBac connection, school days and school calendars." },
     ],
-    actions: [{ command: "school.administration", placement: "ai" }],
+    actions: [{ command: "school.administration", placement: "ai" }, { command: "calendar.school_days", placement: "section", words: ["school days", "this week is week 2", "term dates"] }],
     since: FIRST,
+    changed: { release: "2026.12", note: "Set up your school on the Overview, leaders for groups, school days and calendars under ManageBac, and Ask for more in Usage." },
   },
   {
     id: "superadmin",
@@ -431,10 +433,13 @@ const PAGES: readonly PageManifest[] = [
     rail: { order: 8, glyph: "globe", key: "platform" },
     sections: [
       { id: "overview", title: "Overview", purpose: "Every school at a glance." },
-      { id: "costs", title: "Costs", purpose: "What Spectra costs, measured." },
-      { id: "usage", title: "Usage", purpose: "Use across every school." },
+      { id: "costs", title: "Costs", purpose: "What Spectra costs, measured, by day, feature, school and person." },
+      { id: "usage", title: "Usage", purpose: "Use across every school, down to a school and a person." },
+      { id: "limits", title: "Limits", purpose: "AI and storage allowances, and giving someone more for a while." },
+      { id: "speed", title: "Speed", purpose: "Which server work costs the most, and how fast pages load." },
     ],
     since: FIRST,
+    changed: { release: "2026.12", note: "Limits and Speed tabs; Usage goes from everyone to a school to a person." },
   },
 
   // Before sign-in.

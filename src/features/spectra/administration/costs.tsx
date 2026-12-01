@@ -1,13 +1,15 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery } from "convex/react";
+import { downloadDocumentBlob } from "@/features/spectra/components/artifact-studio-file-utils";
 import { api } from "../../../../convex/_generated/api";
 import {
   AdminButton,
   AdminSectionHeader,
   ErrorPanel,
   formatBytes,
+  InlineLink,
   formatCompact,
   formatDollarsFromMicros,
   LoadingPanel,
@@ -50,6 +52,12 @@ type Report = {
   bills: Array<{ month: string; service: string; micros: number; enteredAt: number }>;
   measuredFrom: string | null;
   peopleCount: number;
+  days?: Array<{ day: string; byService: Partial<Record<Service, number>> }>;
+  features?: Array<{ feature: string; micros: number; calls: number }>;
+  models?: Array<{ model: string; source: "spectra" | "own_subscription"; amounts: Amounts }>;
+  schools?: Array<{ school: string; micros: number; people: number }>;
+  perPerson?: number[];
+  own?: { people: number; micros: number };
 };
 
 const SERVICE_NAMES: Record<Service, string> = {
@@ -142,11 +150,18 @@ export function PlatformCostsSurface() {
           Amounts
         </button>
       </div>
+      <CostsByDay report={report} />
       <div className="admin-columns">
         <CostsByService report={report} showing={showing} />
         <CostsByCaller report={report} />
       </div>
+      <div className="admin-columns">
+        <CostsByFeature report={report} />
+        <CostsBySchool report={report} />
+      </div>
+      <CostsSpread report={report} days={range.days} current={offset === 0} />
       <CostsByPerson report={report} />
+      <OwnSubscriptions report={report} />
       <MonthlyCheck report={report} month={range.month} access={access ?? null} onSaved={() => setVersion((value) => value + 1)} />
     </div>
   );
@@ -270,6 +285,20 @@ function CostsByPerson({ report }: { report: Report }) {
         title="By person"
         count={report.peopleCount ? formatCompact(report.peopleCount) : undefined}
         detail="The 50 who cost the most. Costs and amounts only, never what anyone made."
+        action={
+          report.people.length ? (
+            <InlineLink
+              onClick={() =>
+                downloadCsv(`spectra-people-${report.from}.csv`, [
+                  ["person", "school", "dollars"],
+                  ...report.people.map((row) => [nameOf.get(row.person) ?? "Someone who has left", schoolOf.get(row.school) ?? "", dollars(row.micros)]),
+                ])
+              }
+            >
+              Download CSV
+            </InlineLink>
+          ) : undefined
+        }
       />
       {report.people.length ? (
         <ul className="admin-ledger">
@@ -388,6 +417,285 @@ function MonthlyCheck({
         </AdminButton>
       </form>
       {problem ? <p className="mt-2 text-caption text-[var(--danger)]">{problem}</p> : null}
+    </section>
+  );
+}
+
+const SERVICE_SLOTS: Array<{ service: Service; slot: number }> = [
+  { service: "convex", slot: 0 },
+  { service: "ai", slot: 1 },
+  { service: "fly", slot: 2 },
+];
+
+const shortDay = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
+const dayWords = (day: string) => shortDay.format(new Date(`${day}T00:00:00Z`));
+
+/** A cell a spreadsheet won't run as a formula. */
+function csvCell(value: string | number) {
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function downloadCsv(name: string, rows: Array<Array<string | number>>) {
+  downloadDocumentBlob(name, new Blob([rows.map((row) => row.map(csvCell).join(",")).join("\n")], { type: "text/csv" }));
+}
+
+const dollars = (micros: number) => (micros / 1_000_000).toFixed(4);
+
+/** Spectra's cost each day, by service, as stacked bars. */
+function CostsByDay({ report }: { report: Report }) {
+  const [pointed, setPointed] = useState<number | null>(null);
+  if (!report.days?.length) return null;
+  const byDay = new Map(report.days.map((row) => [row.day, row.byService]));
+  const days: Array<{ day: string; byService: Partial<Record<Service, number>> }> = [];
+  for (let at = Date.parse(`${report.from}T00:00:00Z`); at <= Date.parse(`${report.to}T00:00:00Z`); at += 86_400_000) {
+    const day = new Date(at).toISOString().slice(0, 10);
+    days.push({ day, byService: byDay.get(day) ?? {} });
+  }
+  const total = (row: (typeof days)[number]) => SERVICE_SLOTS.reduce((sum, { service }) => sum + (row.byService[service] ?? 0), 0);
+  const peak = Math.max(1, ...days.map(total));
+  const tip = pointed === null ? null : days[pointed];
+  return (
+    <section>
+      <AdminSectionHeader title="Day by day" detail="What Spectra paid each day, by service. Own AI subscriptions are not in it." />
+      <figure className="admin-chart" aria-label="Spectra's cost each day, by service">
+        <div className="admin-chart-scale" aria-hidden>
+          <span>{formatDollarsFromMicros(peak)}</span>
+          <span>{formatDollarsFromMicros(peak / 2)}</span>
+          <span>$0</span>
+        </div>
+        <div className="admin-chart-bars" onPointerLeave={() => setPointed(null)}>
+          {days.map((row, index) => {
+            const sum = total(row);
+            const label = `${dayWords(row.day)}: ${formatDollarsFromMicros(sum)}. ${SERVICE_SLOTS.map(({ service }) => `${SERVICE_NAMES[service]} ${formatDollarsFromMicros(row.byService[service] ?? 0)}`).join(", ")}`;
+            return (
+              <span
+                key={row.day}
+                className="admin-chart-stack"
+                tabIndex={0}
+                role="img"
+                aria-label={label}
+                data-pointed={pointed === index ? "" : undefined}
+                style={{ height: `${sum ? Math.max(1.5, (sum / peak) * 100) : 0}%` }}
+                onPointerEnter={() => setPointed(index)}
+                onFocus={() => setPointed(index)}
+                onBlur={() => setPointed(null)}
+              >
+                {SERVICE_SLOTS.filter(({ service }) => (row.byService[service] ?? 0) > 0).map(({ service, slot }) => (
+                  <span key={service} data-slot={slot} style={{ flexGrow: row.byService[service] }} />
+                ))}
+              </span>
+            );
+          })}
+          {tip ? (
+            <div className="admin-chart-tip" aria-hidden data-side={pointed! >= days.length / 2 ? "left" : "right"} style={{ left: `${((pointed! + 0.5) / days.length) * 100}%` }}>
+              <p>
+                <span>{dayWords(tip.day)}</span>
+                <strong>{formatDollarsFromMicros(total(tip))}</strong>
+              </p>
+              <ul>
+                {SERVICE_SLOTS.map(({ service, slot }) => (
+                  <li key={service}>
+                    <i data-slot={slot} />
+                    <span>{SERVICE_NAMES[service]}</span>
+                    <span>{formatDollarsFromMicros(tip.byService[service] ?? 0)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+        <div className="admin-chart-days" aria-hidden>
+          <span>{dayWords(days[0]!.day)}</span>
+          <span>{dayWords(days[days.length - 1]!.day)}</span>
+        </div>
+        <figcaption className="admin-chart-legend">
+          <ul aria-label="Each service over these days">
+            {SERVICE_SLOTS.map(({ service, slot }) => (
+              <li key={service}>
+                <i data-slot={slot} aria-hidden />
+                <span>{SERVICE_NAMES[service]}</span>
+                <span>{formatDollarsFromMicros(days.reduce((sum, row) => sum + (row.byService[service] ?? 0), 0))}</span>
+              </li>
+            ))}
+          </ul>
+        </figcaption>
+      </figure>
+    </section>
+  );
+}
+
+const FEATURE_WORDS: Record<string, string> = { ai: "AI answers", live_editing: "Live editing" };
+
+/** Ranked rows, a bar under each for its share of the first. */
+function Ranked({ rows }: { rows: Array<{ id: string; name: ReactNode; detail: string; micros: number }> }) {
+  const peak = Math.max(1, ...rows.map((row) => row.micros));
+  return (
+    <ol className="speed-list">
+      {rows.map((row, index) => (
+        <li key={row.id} style={{ ["--i" as string]: index }}>
+          <span className="speed-bar" aria-hidden style={{ width: `${(row.micros / peak) * 100}%` }} />
+          <span className="min-w-0 truncate">{row.name}</span>
+          <span className="speed-words">{row.detail}</span>
+          <span className="speed-cost">{formatDollarsFromMicros(row.micros)}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function CostsByFeature({ report }: { report: Report }) {
+  const rows = (report.features ?? []).slice(0, 12);
+  return (
+    <section>
+      <AdminSectionHeader
+        title="By feature"
+        detail="Convex by the part of Spectra a function belongs to; AI and live editing as their own."
+        action={
+          rows.length ? (
+            <InlineLink onClick={() => downloadCsv(`spectra-features-${report.from}.csv`, [["feature", "calls", "dollars"], ...(report.features ?? []).map((row) => [row.feature, row.calls, dollars(row.micros)])])}>
+              Download CSV
+            </InlineLink>
+          ) : undefined
+        }
+      />
+      {rows.length ? (
+        <Ranked
+          rows={rows.map((row) => ({
+            id: row.feature,
+            name: FEATURE_WORDS[row.feature] ?? <code className="speed-fn">{row.feature}</code>,
+            detail: row.calls ? `${formatCompact(row.calls)} calls` : "",
+            micros: row.micros,
+          }))}
+        />
+      ) : (
+        <p className="admin-ledger-empty">Not measured yet.</p>
+      )}
+    </section>
+  );
+}
+
+function CostsBySchool({ report }: { report: Report }) {
+  const rows = (report.schools ?? []).slice(0, 12);
+  const ids = rows.map((row) => row.school).filter(Boolean);
+  const names = useQuery(api.telemetry.schools, ids.length ? { ids } : "skip");
+  const nameOf = new Map((names ?? []).map((row) => [row.id, row.name]));
+  const name = (id: string) => (id ? (nameOf.get(id) ?? "A school that has left") : "No school");
+  return (
+    <section>
+      <AdminSectionHeader
+        title="By school"
+        detail="What each school's people cost Spectra. Own subscriptions are not in it."
+        action={
+          rows.length ? (
+            <InlineLink onClick={() => downloadCsv(`spectra-schools-${report.from}.csv`, [["school", "people", "dollars"], ...(report.schools ?? []).map((row) => [name(row.school), row.people, dollars(row.micros)])])}>
+              Download CSV
+            </InlineLink>
+          ) : undefined
+        }
+      />
+      {rows.length ? (
+        <Ranked
+          rows={rows.map((row) => ({
+            id: row.school || "none",
+            name: name(row.school),
+            detail: row.people ? `${formatCompact(row.people)} ${row.people === 1 ? "person" : "people"}` : "",
+            micros: row.micros,
+          }))}
+        />
+      ) : (
+        <p className="admin-ledger-empty">Not measured yet.</p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The spread of cost per person, and what a price would leave: half cost
+ * less than this, nine in ten less than that. With the month's pace, what
+ * a thousand or ten thousand people would cost.
+ */
+function CostsSpread({ report, days, current }: { report: Report; days: number; current: boolean }) {
+  const [price, setPrice] = useState("3");
+  const spread = report.perPerson ?? [];
+  if (!spread.length) return null;
+  const elapsed = Math.max(1, Number(report.to.slice(8, 10)) - Number(report.from.slice(8, 10)) + 1);
+  // A month still running is read at its pace, so a price compares with a whole month.
+  const pace = current ? days / elapsed : 1;
+  const month = spread.map((value) => value * pace);
+  const at = (share: number) => month[Math.min(month.length - 1, Math.floor(share * month.length))]!;
+  const mean = month.reduce((sum, value) => sum + value, 0) / month.length;
+  const priceMicros = Number(price.replace(/[$,\s]/g, "")) * 1_000_000;
+  const valid = Number.isFinite(priceMicros) && priceMicros > 0;
+  const under = valid ? month.filter((value) => value < priceMicros).length / month.length : 0;
+  const top = Math.max(at(0.99) * 1.25, valid ? priceMicros * 1.4 : 0, 100_000);
+  const BUCKETS = 32;
+  const counts = new Array<number>(BUCKETS).fill(0);
+  for (const value of month) counts[Math.min(BUCKETS - 1, Math.floor((value / top) * BUCKETS))]! += 1;
+  const peakCount = Math.max(1, ...counts);
+  const perPersonMonth = report.peopleCount ? (spectraMicros(report) / report.peopleCount) * pace : 0;
+  return (
+    <section>
+      <AdminSectionHeader title="Per person" detail={`Each person’s cost to Spectra${current ? ", at this month’s pace" : ""}. Fixed bills like Vercel are not in it.`} />
+      <TallySheet>
+        <MetricCard metric="costs.person_median" asOf={report.to} label="Half cost less than" value={formatDollarsFromMicros(at(0.5))} detail="A month" />
+        <MetricCard metric="costs.person_p90" asOf={report.to} label="Nine in ten cost less than" value={formatDollarsFromMicros(at(0.9))} detail="A month" />
+        <MetricCard metric="costs.person_p99" asOf={report.to} label="Almost everyone costs less than" value={formatDollarsFromMicros(at(0.99))} detail="99 in 100, a month" />
+        <MetricCard metric="costs.at_1000" asOf={report.to} label="At 1,000 people" value={perPersonMonth ? formatDollarsFromMicros(perPersonMonth * 1_000) : "Not measured yet"} detail="A month, at today’s cost per person" />
+        <MetricCard metric="costs.at_10000" asOf={report.to} label="At 10,000 people" value={perPersonMonth ? formatDollarsFromMicros(perPersonMonth * 10_000) : "Not measured yet"} detail="A month, at today’s cost per person" />
+      </TallySheet>
+      <div className="limit-whatif mt-6">
+        <div className="costs-price">
+          <span>At</span>
+          <span className="limit-amount-field">
+            <b aria-hidden>$</b>
+            <input inputMode="decimal" aria-label="Price a person a month, in dollars" value={price} onChange={(event) => setPrice(event.target.value)} />
+          </span>
+          <span>a person a month,</span>
+          {valid ? (
+            <span>
+              <strong>{Math.round(under * 100)}%</strong> of people cost less, and Spectra keeps{" "}
+              <strong data-tone={priceMicros - mean < 0 ? "attention" : undefined}>{formatDollarsFromMicros(priceMicros - mean)}</strong> a person on average.
+            </span>
+          ) : (
+            <span>write a price.</span>
+          )}
+        </div>
+        <div className="limit-whatif-chart" aria-hidden>
+          {counts.map((count, index) => (
+            <span key={index} data-past={valid && (index + 1) / BUCKETS > priceMicros / top ? "" : undefined} style={{ height: `${count ? Math.max(4, (count / peakCount) * 100) : 0}%` }} />
+          ))}
+          {valid ? <i style={{ left: `${Math.min(100, (priceMicros / top) * 100)}%` }} /> : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Own AI subscriptions, apart: what people's own keys used, and what it would have cost Spectra. */
+function OwnSubscriptions({ report }: { report: Report }) {
+  const models = (report.models ?? []).filter((row) => row.source === "own_subscription");
+  if (!report.own?.people && !models.length) return null;
+  return (
+    <section>
+      <AdminSectionHeader
+        title="Own AI subscriptions"
+        count={report.own?.people ? formatCompact(report.own.people) : undefined}
+        detail="People who use their own AI subscription. Spectra pays nothing for it; this is what it would have cost."
+      />
+      {models.length ? (
+        <Ranked
+          rows={models.map((row) => ({
+            id: row.model,
+            name: <code className="speed-fn">{row.model}</code>,
+            detail: `${tokens.format(row.amounts.inputTokens)} in, ${tokens.format(row.amounts.outputTokens)} out`,
+            micros: row.amounts.micros,
+          }))}
+        />
+      ) : (
+        <p className="admin-ledger-empty">Not measured yet.</p>
+      )}
     </section>
   );
 }

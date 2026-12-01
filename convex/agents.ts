@@ -8,7 +8,8 @@ import {
   requireSpectraActor,
 } from "./spectraShared";
 import { writeAuditEvent } from "./auditShared";
-import { assertSchoolModelTokenCeiling, recordModelTokenUsage } from "./metering";
+import { recordModelTokenUsage } from "./metering";
+import { assertAiAllowance } from "./aiCost";
 import { commitDirectHumanChange, commitHumanCheckpoint } from "./changeGroups";
 import {
   BENCH_LIMITS,
@@ -189,9 +190,9 @@ export const beginEvalRun = mutation({
     );
     if (artifact.blueprintKey !== "agent" || !artifact.schoolId)
       throw new Error("AGENT_EVAL_INVALID: This artifact is not an agent.");
-    // An evaluation is model work billed to the school, like a run.
+    // An evaluation is model work within the person's AI allowance, like a run.
     await assertPlatformRunning(ctx, "ai");
-    await assertSchoolModelTokenCeiling(ctx, actor.schoolId, Date.now());
+    await assertAiAllowance(ctx, actor.accountId, Date.now());
     const content =
       artifact.content &&
       typeof artifact.content === "object" &&
@@ -268,7 +269,7 @@ export const admitModelWork = mutation({
     if (artifact.blueprintKey !== "agent")
       throw new Error("AGENT_INVALID: This artifact is not an agent.");
     await assertPlatformRunning(ctx, "ai");
-    await assertSchoolModelTokenCeiling(ctx, actor.schoolId, Date.now());
+    await assertAiAllowance(ctx, actor.accountId, Date.now());
     return { admitted: true as const };
   },
 });

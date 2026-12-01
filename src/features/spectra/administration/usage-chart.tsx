@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import type { UsageSeriesPoint } from "./api";
 import { formatBytes, formatCompact } from "./shared";
 
@@ -68,7 +68,7 @@ type Segment = { id: string; name: string; slot: number | null; value: number };
  * Who gets which colour is decided once across every meter (each person's
  * share of each meter, summed), so switching meters never repaints anyone.
  */
-function rankPeople(series: UsageSeriesPoint[], names: Record<string, string>): Person[] {
+function rankPeople(series: UsageSeriesPoint[], names: Record<string, string>, unknown: string): Person[] {
   const totals: Record<string, Record<string, number>> = {};
   for (const point of series)
     for (const [meter, byPerson] of Object.entries(point.parts ?? {}))
@@ -86,27 +86,44 @@ function rankPeople(series: UsageSeriesPoint[], names: Record<string, string>): 
     .filter((id) => id !== "school")
     .sort((a, b) => weight[b]! - weight[a]! || a.localeCompare(b))
     .slice(0, PERSON_SLOTS)
-    .map((id, slot) => ({ id, name: names[id] ?? "Former member", slot }));
+    .map((id, slot) => ({ id, name: names[id] ?? unknown, slot }));
 }
 
-/** One meter at a time, a bar a day, every bar readable by keyboard. Given `people`, each bar is split by who used it. */
+/** Where a picked series sat on screen, so the next view can open from it. */
+export type PickOrigin = { x: number; y: number; slot: number | null };
+
+/**
+ * One meter at a time, a bar a day, every bar readable by keyboard. Given
+ * `people`, each bar is split by who used it (or, on the platform, by school);
+ * given `onPick`, pressing one of them opens it.
+ */
 export function UsageDayChart({
   series: counted,
   through,
   people: names,
+  meter: shownMeter,
+  onPick,
+  unknownName = "Former member",
+  splitNoun = "person",
 }: {
   series: UsageSeriesPoint[];
   through?: string;
   people?: Record<string, string>;
+  /** Set by a page that keeps the meter choice itself (and draws the choice row). */
+  meter?: UsageMeter["key"];
+  onPick?: (id: string, name: string, origin: PickOrigin) => void;
+  unknownName?: string;
+  splitNoun?: "person" | "school";
 }) {
   const series = everyDay(counted, through);
-  const [meter, setMeter] = useState<UsageMeter["key"]>("model_input_tokens");
+  const [ownMeter, setMeter] = useState<UsageMeter["key"]>("model_input_tokens");
+  const meter = shownMeter ?? ownMeter;
   const [pointed, setPointed] = useState<number | null>(null);
   const chosen = USAGE_METERS.find((item) => item.key === meter) ?? USAGE_METERS[0];
   const values = series.map((point) => point.values[meter] ?? 0);
   const peak = Math.max(0, ...values);
   const split = Boolean(names) && counted.some((point) => point.parts && Object.keys(point.parts).length > 0);
-  const coloured = split ? rankPeople(counted, names ?? {}) : [];
+  const coloured = split ? rankPeople(counted, names ?? {}, unknownName) : [];
   const slotOf = new Map(coloured.map((person) => [person.id, person.slot]));
   const restOf = (byPerson: Record<string, number>) =>
     Object.entries(byPerson)
@@ -130,17 +147,16 @@ export function UsageDayChart({
       ].filter((entry) => entry.id !== OTHERS || entry.value > 0)
     : [];
   const tip = split && pointed !== null ? series[pointed] : null;
+  const pick = (segment: Segment, event: MouseEvent<HTMLElement>) => {
+    if (!onPick || segment.id === OTHERS) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    onPick(segment.id, segment.name, { x: box.left + box.width / 2, y: box.top + box.height / 2, slot: segment.slot });
+  };
   return (
     <>
-      <div className="admin-chart-choice" role="group" aria-label="What the chart shows">
-        {USAGE_METERS.map((item) => (
-          <button key={item.key} type="button" aria-pressed={item.key === meter} onClick={() => setMeter(item.key)}>
-            {item.label}
-          </button>
-        ))}
-      </div>
+      {shownMeter ? null : <MeterChoice meter={meter} onMeter={setMeter} />}
       {series.length ? (
-        <figure className="admin-chart" aria-label={`${chosen.label} each day${split ? ", by person" : ""}`}>
+        <figure className="admin-chart" data-pickable={onPick && split ? "" : undefined} aria-label={`${chosen.label} each day${split ? `, by ${splitNoun}` : ""}`}>
           <div className="admin-chart-scale" aria-hidden>
             <span>{formatMeter(peak, chosen.unit)}</span>
             <span>{formatMeter(peak / 2, chosen.unit)}</span>
@@ -170,7 +186,7 @@ export function UsageDayChart({
                   onBlur={() => setPointed(null)}
                 >
                   {parts.map((part) => (
-                    <span key={part.id} data-slot={part.slot ?? "rest"} style={{ flexGrow: part.value }} />
+                    <span key={part.id} data-slot={part.slot ?? "rest"} style={{ flexGrow: part.value }} onClick={(event) => pick(part, event)} />
                   ))}
                 </span>
               );
@@ -209,14 +225,24 @@ export function UsageDayChart({
           </div>
           {legend.length ? (
             <figcaption className="admin-chart-legend">
-              <ul aria-label={`${chosen.label} by person over these days`}>
-                {legend.map((entry) => (
-                  <li key={entry.id}>
-                    <i data-slot={entry.slot ?? "rest"} aria-hidden />
-                    <span>{entry.name}</span>
-                    <span>{formatMeter(entry.value, chosen.unit)}</span>
-                  </li>
-                ))}
+              <ul aria-label={`${chosen.label} by ${splitNoun} over these days`}>
+                {legend.map((entry) =>
+                  onPick && entry.id !== OTHERS ? (
+                    <li key={entry.id}>
+                      <button type="button" className="admin-chart-pick" onClick={(event) => pick(entry, event)} aria-label={`Open ${entry.name}`}>
+                        <i data-slot={entry.slot ?? "rest"} aria-hidden />
+                        <span>{entry.name}</span>
+                        <span>{formatMeter(entry.value, chosen.unit)}</span>
+                      </button>
+                    </li>
+                  ) : (
+                    <li key={entry.id}>
+                      <i data-slot={entry.slot ?? "rest"} aria-hidden />
+                      <span>{entry.name}</span>
+                      <span>{formatMeter(entry.value, chosen.unit)}</span>
+                    </li>
+                  ),
+                )}
               </ul>
             </figcaption>
           ) : null}
@@ -225,5 +251,18 @@ export function UsageDayChart({
         <p className="admin-ledger-empty">The first full day is still being counted.</p>
       )}
     </>
+  );
+}
+
+/** The meters as a row of words; the chosen one underlined. */
+export function MeterChoice({ meter, onMeter }: { meter: UsageMeter["key"]; onMeter: (meter: UsageMeter["key"]) => void }) {
+  return (
+    <div className="admin-chart-choice" role="group" aria-label="What the chart shows">
+      {USAGE_METERS.map((item) => (
+        <button key={item.key} type="button" aria-pressed={item.key === meter} onClick={() => onMeter(item.key)}>
+          {item.label}
+        </button>
+      ))}
+    </div>
   );
 }

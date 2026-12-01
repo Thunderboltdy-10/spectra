@@ -36,7 +36,7 @@ import { runNativeSyncOutcome } from "./bridgeWriteOperations";
 import { readContinuation, transferClarificationContinuation } from "./spectraRunContinuations";
 import { incrementOperationalCounter } from "./operationalCounters";
 import { recordAgentInvocation, recordAgentUserUse, settleAgentInvocation } from "./agents";
-import { assertSchoolModelTokenCeiling, recordModelTokenUsage } from "./metering";
+import { recordModelTokenUsage } from "./metering";
 import { writeAuditEvent } from "./auditShared";
 import {
   shouldRenewSpectraRunLease,
@@ -779,7 +779,6 @@ export const beginRun = mutation({
       };
     }
     await assertRunAdmission(ctx, actor._id, Date.now());
-    await assertSchoolModelTokenCeiling(ctx, actor.schoolId, Date.now());
     await assertAiAllowance(ctx, actor._id, Date.now());
 
     let thread = args.threadId ? await ctx.db.get(args.threadId) : null;
@@ -3313,7 +3312,6 @@ export const resetForRetry = mutation({
     const now = Date.now();
     // A retry is new model work: the same admission as a new request.
     await assertRunAdmission(ctx, run.ownerAccountId, now);
-    if (run.schoolId) await assertSchoolModelTokenCeiling(ctx, run.schoolId, now);
     await assertAiAllowance(ctx, run.ownerAccountId, now);
     await Promise.all(
       priorOperations

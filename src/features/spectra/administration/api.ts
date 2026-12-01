@@ -76,17 +76,6 @@ export type SchoolAdministrationOverview = {
     /** Account id to name, for the people the chart splits by. */
     people?: Record<string, string>;
   };
-  limits: {
-    policyId: string | null;
-    enforcement: "disabled" | "simulate" | "enforced";
-    rules: Array<{
-      category: string;
-      period: "day" | "month" | "total";
-      warningAt?: number;
-      maximum: number;
-    }>;
-    updatedAt: number | null;
-  };
   integration: null | {
     integrationId: string;
     status: string;

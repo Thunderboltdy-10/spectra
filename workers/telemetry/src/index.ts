@@ -17,9 +17,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { Joiner, gatewayPoints, parseStream, shardOf, type JoinerState, type Point, type StreamEvent } from "./usage";
 import { pageSampleOf } from "./pages";
-import { costsReport, monthsOf } from "./costs";
+import { costsReport, monthsOf, speedReport } from "./costs";
 import { activationCounts, meterSeries } from "./meters";
-import { bills, day, expire, local, meters, pageTimings, rollUp, saveBill, totals, writePage, writePoints, type Env } from "./store";
+import { bills, day, expire, functionTotals, local, meters, pageTimings, rollUp, saveBill, totals, writePage, writePoints, type Env } from "./store";
 import { sameSecret, verifyStreamSignature, verifyToken, type TokenScope } from "./token";
 
 const SHARDS = 8;
@@ -133,14 +133,16 @@ function range(url: URL, now: number) {
 async function costs(env: Env, url: URL, headers: Record<string, string>) {
   const now = Date.now();
   const { from, to, today } = range(url, now);
-  const [byKind, byPerson, byDay, monthBills, first] = await Promise.all([
+  const [byKind, byPerson, byDay, byDetail, bySchool, monthBills, first] = await Promise.all([
     totals(env, from, to, "kind", today),
     totals(env, from, to, "person", today),
     totals(env, from, to, "day", today),
+    totals(env, from, to, "detail", today),
+    totals(env, from, to, "school", today),
     bills(env, monthsOf(from, to)),
     env.DB.prepare("SELECT MIN(day) AS day FROM usage_daily").first<{ day: string | null }>(),
   ]);
-  return json(costsReport({ from, to, byKind, byPerson, byDay, bills: monthBills, measuredFrom: first?.day ?? null }), 200, headers);
+  return json(costsReport({ from, to, byKind, byPerson, byDay, byDetail, bySchool, bills: monthBills, measuredFrom: first?.day ?? null }), 200, headers);
 }
 
 const SERVICES = new Set(["convex", "ai", "fly", "workers", "vercel", "r2", "resend"]);
@@ -189,10 +191,11 @@ export default {
         // A school's token reads that school only; every school is the superadmin's.
         if (!scope || (scope !== "superadmin" && scope !== `school:${school}`)) return json({ error: "Sign in again to see usage." }, 401, headers);
         const { from, to, today } = range(url, Date.now());
+        const person = url.searchParams.get("person") || null;
         const first = await env.DB.prepare("SELECT MIN(day) AS day FROM usage_daily WHERE kind IN ('meter', 'gateway')").first<{ day: string | null }>();
-        return json(meterSeries({ from, to, rows: await meters(env, from, to, school || null, today), measuredFrom: first?.day ?? null }), 200, headers);
+        return json(meterSeries({ from, to, rows: await meters(env, from, to, school || null, today, person), measuredFrom: first?.day ?? null }), 200, headers);
       }
-      if (url.pathname === "/costs" || url.pathname === "/page-timings" || url.pathname === "/bills") {
+      if (url.pathname === "/costs" || url.pathname === "/page-timings" || url.pathname === "/bills" || url.pathname === "/speed") {
         if ((await scopeOf(env, request)) !== "superadmin") return json({ error: "Sign in again to see costs." }, 401, headers);
         if (request.method === "GET" && url.pathname === "/costs") return await costs(env, url, headers);
         if (request.method === "GET" && url.pathname === "/page-timings") {
@@ -200,6 +203,15 @@ export default {
           return json({ from, to, pages: await pageTimings(env, from, to) }, 200, headers);
         }
         if (request.method === "POST" && url.pathname === "/bills") return await bill(env, request, headers);
+        if (request.method === "GET" && url.pathname === "/speed") {
+          const { from, to, today } = range(url, Date.now());
+          const [functions, pages, rooms] = await Promise.all([
+            functionTotals(env, from, to, today),
+            pageTimings(env, from, to),
+            totals(env, from, to, "kind", today),
+          ]);
+          return json({ from, to, ...speedReport(functions), pages, rooms: rooms.filter((row) => row.kind === "gateway").reduce((sum, row) => ({ roomMs: sum.roomMs + row.roomMs, bytes: sum.bytes + row.gatewayBytes, micros: sum.micros + row.micros }), { roomMs: 0, bytes: 0, micros: 0 }) }, 200, headers);
+        }
       }
       if (url.pathname === "/health") return json({ ok: true, local: local(env) }, 200, headers);
       return new Response("Not found", { status: 404, headers });

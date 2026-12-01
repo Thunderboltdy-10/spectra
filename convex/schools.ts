@@ -120,15 +120,6 @@ export const create = mutation({
       createdAt: now,
       updatedAt: now,
     });
-    const limitPolicyId = await ctx.db.insert("limitPolicies", {
-      schoolId,
-      scope: "school",
-      rules: [],
-      enforcement: "disabled",
-      updatedByAccountId: actor.accountId,
-      createdAt: now,
-      updatedAt: now,
-    });
     const invitationId = await ctx.db.insert("membershipInvitations", {
       schoolId,
       email: initialAdminEmail,
@@ -148,7 +139,6 @@ export const create = mutation({
       completedSteps: [
         "identity_reserved",
         "capability_charter_applied",
-        "limits_created",
         "admin_invited",
       ],
       invitationId,
@@ -166,7 +156,6 @@ export const create = mutation({
         name,
         slug,
         timezone: args.timezone,
-        limitPolicyId,
         invitationId,
       },
       requestId: args.requestId,

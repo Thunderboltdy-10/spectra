@@ -91,8 +91,6 @@ const PLATFORM_WRITES = new Set([
   "requestLifecycle",
   "approveLifecycle",
   "cancelLifecycle",
-  "simulateLimits",
-  "setLimitPolicy",
   "cancelOnboarding",
   "recoverOnboardingInvitation",
 ]);
@@ -378,7 +376,9 @@ export async function POST(request: NextRequest) {
         name: optionalText(body.name, 160),
         description: optionalText(body.description, 1_000),
         type: optionalText(body.type, 40),
-        memberAccountIds: strings(body.memberAccountIds, 1_000),
+        // Absent means unchanged: archiving a group must not empty it.
+        memberAccountIds: Array.isArray(body.memberAccountIds) ? strings(body.memberAccountIds, 1_000) : undefined,
+        leaderAccountIds: Array.isArray(body.leaderAccountIds) ? strings(body.leaderAccountIds, 1_000) : undefined,
         archived:
           body.archived === undefined ? undefined : boolean(body.archived),
         requestId,
@@ -393,6 +393,7 @@ export async function POST(request: NextRequest) {
                 description: optionalText(body.description, 1_000),
                 type: text(body.type, 40),
                 memberAccountIds: strings(body.memberAccountIds, 1_000),
+                leaderAccountIds: strings(body.leaderAccountIds, 1_000),
                 requestId,
               }
             : payload,
@@ -523,23 +524,6 @@ export async function POST(request: NextRequest) {
           schoolIds: strings(body.schoolIds, 500),
           accountIds: strings(body.accountIds, 500),
           requestId,
-        }),
-      );
-    if (action === "setLimitPolicy")
-      return ok(
-        await convexMutation("metering:setLimitPolicy", {
-          schoolId: optionalText(body.schoolId, 180),
-          operatorSessionId,
-          rules: Array.isArray(body.rules) ? body.rules : [],
-          enforcement: text(body.enforcement, 30),
-          requestId,
-        }),
-      );
-    if (action === "simulateLimits")
-      return ok(
-        await convexQuery("administration:simulateLimitPolicy", {
-          schoolId: text(body.schoolId, 180),
-          rules: Array.isArray(body.rules) ? body.rules : [],
         }),
       );
     if (action === "createSchool") {

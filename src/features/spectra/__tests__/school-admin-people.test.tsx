@@ -15,6 +15,8 @@ const toasts = vi.hoisted(() => ({
 
 vi.mock("@/features/spectra/administration/api", () => api);
 vi.mock("sonner", () => ({ toast: toasts }));
+// Set up your school and School days read Convex directly.
+vi.mock("convex/react", () => ({ useQuery: () => undefined, useMutation: () => vi.fn(), useConvex: () => ({ query: vi.fn(), mutation: vi.fn() }), useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }) }));
 const navigation = vi.hoisted(() => ({ replace: vi.fn(), tab: "people" }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: navigation.replace }),

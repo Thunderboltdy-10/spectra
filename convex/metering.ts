@@ -1,9 +1,8 @@
-import { internalMutation, mutation, query } from "./functions";
+import { internalMutation } from "./functions";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { resolveActorContext } from "./identityShared";
-import { writeAuditEvent } from "./auditShared";
 import { logMeter } from "./usageLog";
+import { addPersonStorageBytes } from "./limitsShared";
 import type { Id } from "./_generated/dataModel";
 import type { IdentityCtx } from "./identityShared";
 import type { MutationCtx } from "./_generated/server";
@@ -13,13 +12,6 @@ const category = v.union(
   v.literal("bandwidth_bytes"),
   v.literal("model_input_tokens"),
   v.literal("model_output_tokens"),
-  v.literal("render_milliseconds"),
-  v.literal("collaboration_bytes"),
-);
-const limitCategory = v.union(
-  v.literal("storage_bytes"),
-  v.literal("bandwidth_bytes"),
-  v.literal("model_tokens"),
   v.literal("render_milliseconds"),
   v.literal("collaboration_bytes"),
 );
@@ -99,6 +91,9 @@ export async function recordMeterEvent(
     await addSchoolModelTokens(ctx, args.schoolId, args.quantity, args.occurredAt, now);
   if (args.schoolId && args.category === "storage_bytes")
     await addSchoolStorageBytes(ctx, args.schoolId, args.quantity, now);
+  // The person's storage, for their storage limit (09).
+  if (args.accountId && args.category === "storage_bytes")
+    await addPersonStorageBytes(ctx, args.accountId, args.quantity, now);
   return { eventId, duplicate: false };
 }
 
@@ -176,30 +171,6 @@ async function addSchoolModelTokens(
   }
 }
 
-/**
- * What a limit rule measures now, from the totals the limits check; null for
- * a category nothing totals (only storage and AI are limited, 09).
- */
-export async function limitUsage(
-  ctx: IdentityCtx,
-  schoolId: Id<"schools">,
-  category: string,
-  period: LimitPeriod,
-  now: number,
-) {
-  if (category === "storage_bytes") {
-    const row = await schoolStorageRow(ctx, schoolId);
-    return row ? Math.max(0, row.quantity) : null;
-  }
-  if (category !== "model_tokens") return null;
-  const key = periodKey(period, now);
-  const row = await ctx.db
-    .query("schoolUsageTotals")
-    .withIndex("by_school_period", (q) => q.eq("schoolId", schoolId).eq("category", "model_tokens").eq("periodKey", key))
-    .unique();
-  return row ? row.quantity : null;
-}
-
 /** Storage is a running balance, not a period: one "total" row per school. */
 export async function schoolStorageRow(ctx: IdentityCtx, schoolId: Id<"schools">) {
   return ctx.db
@@ -228,27 +199,6 @@ async function addSchoolStorageBytes(
     });
 }
 
-/**
- * Upload admission against an enforced storage rule. A storage rule caps
- * what the school keeps, whatever period it names.
- */
-export async function assertSchoolStorageCeiling(
-  ctx: MutationCtx,
-  schoolId: Id<"schools"> | undefined,
-  incomingBytes: number,
-) {
-  if (!schoolId) return;
-  const { policy } = await effectiveLimitPolicy(ctx, schoolId);
-  if (!policy || policy.enforcement !== "enforced") return;
-  const rules = policy.rules.filter((rule) => rule.category === "storage_bytes");
-  if (!rules.length) return;
-  const used = (await schoolStorageRow(ctx, schoolId))?.quantity ?? 0;
-  if (rules.some((rule) => used + Math.max(0, incomingBytes) > rule.maximum))
-    throw new Error(
-      "STORAGE_LIMIT_REACHED: Your school has used all of its Spectra storage. Remove files you no longer need, or ask a school administrator about the limit.",
-    );
-}
-
 /** Rebuilds each school's storage balance from its storage ledger. */
 export const backfillStorageTotals = internalMutation({
   args: { cursor: v.optional(v.union(v.string(), v.null())) },
@@ -271,52 +221,6 @@ export const backfillStorageTotals = internalMutation({
     return { done: page.isDone };
   },
 });
-
-async function effectiveLimitPolicy(ctx: IdentityCtx, schoolId: Id<"schools">) {
-  const school = await ctx.db
-    .query("limitPolicies")
-    .withIndex("by_scope_school", (q) => q.eq("scope", "school").eq("schoolId", schoolId))
-    .unique();
-  if (school) return { policy: school, source: "school" as const };
-  const fallback = await ctx.db
-    .query("limitPolicies")
-    .withIndex("by_scope_school", (q) => q.eq("scope", "platform_default").eq("schoolId", undefined))
-    .unique();
-  return { policy: fallback, source: "platform_default" as const };
-}
-
-const CEILING_MESSAGES: Record<LimitPeriod, string> = {
-  day: "Your school has reached its AI usage limit for today. Try again tomorrow, or ask a school administrator about the limit.",
-  month: "Your school has reached its AI usage limit for this month. Ask a school administrator about the limit.",
-  total: "Your school has reached its AI usage limit. Ask a school administrator about the limit.",
-};
-
-/**
- * AI admission against the school's effective limit policy. Only an
- * "enforced" policy blocks, only its model_tokens rules apply here, and a
- * rule blocks once usage reaches its maximum, the same test the operator
- * simulation shows as "would block". Periods are UTC, as meters are.
- */
-export async function assertSchoolModelTokenCeiling(
-  ctx: MutationCtx,
-  schoolId: Id<"schools">,
-  now: number,
-) {
-  const { policy } = await effectiveLimitPolicy(ctx, schoolId);
-  if (!policy || policy.enforcement !== "enforced") return;
-  for (const rule of policy.rules) {
-    if (rule.category !== "model_tokens") continue;
-    const key = periodKey(rule.period, now);
-    const usage = await ctx.db
-      .query("schoolUsageTotals")
-      .withIndex("by_school_period", (q) =>
-        q.eq("schoolId", schoolId).eq("category", "model_tokens").eq("periodKey", key),
-      )
-      .unique();
-    if ((usage?.quantity ?? 0) >= rule.maximum)
-      throw new Error(CEILING_MESSAGES[rule.period]);
-  }
-}
 
 export const record = internalMutation({
   args: {
@@ -464,152 +368,5 @@ export const backfillSchoolUsageTotals = internalMutation({
     else await ctx.db.insert("spectraReadModelMigrations", { key: USAGE_TOTALS_BACKFILL_KEY, createdAt: now, ...progress });
     if (!complete) await ctx.scheduler.runAfter(0, internal.metering.backfillSchoolUsageTotals, {});
     return { state: progress.state, scanned: progress.scanned, repaired: progress.repaired };
-  },
-});
-
-async function requireUsageViewer(ctx: IdentityCtx, schoolId: Id<"schools">) {
-  const actor = await resolveActorContext(ctx);
-  if (
-    actor.membership?.schoolId !== schoolId ||
-    actor.membership.role !== "school_admin"
-  )
-    throw new Error(
-      "AUTH_USAGE_VIEW_REQUIRED: School administrator access is required.",
-    );
-  return actor;
-}
-
-export const setLimitPolicy = mutation({
-  args: {
-    schoolId: v.optional(v.id("schools")),
-    operatorSessionId: v.optional(v.id("operatorSchoolSessions")),
-    rules: v.array(
-      v.object({
-        category: limitCategory,
-        period: v.union(
-          v.literal("day"),
-          v.literal("month"),
-          v.literal("total"),
-        ),
-        warningAt: v.optional(v.number()),
-        maximum: v.number(),
-      }),
-    ),
-    enforcement: v.union(
-      v.literal("disabled"),
-      v.literal("simulate"),
-      v.literal("enforced"),
-    ),
-    requestId: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    const actor = await resolveActorContext(ctx, args.operatorSessionId);
-    if (!actor.platformOperator)
-      throw new Error(
-        "AUTH_OPERATOR_REQUIRED: Platform operator access is required.",
-      );
-    if (args.schoolId) {
-      if (
-        !actor.operatorSession ||
-        actor.operatorSession.schoolId !== args.schoolId ||
-        actor.operatorSession.mode !== "manage"
-      )
-        throw new Error(
-          "AUTH_OPERATOR_MANAGE_REQUIRED: Enter this school with manage access.",
-        );
-    } else if (args.operatorSessionId)
-      throw new Error(
-        "LIMIT_SCOPE_INVALID: Platform defaults do not use a school session.",
-      );
-    for (const rule of args.rules) {
-      if (
-        !Number.isFinite(rule.maximum) ||
-        rule.maximum <= 0 ||
-        (rule.warningAt !== undefined &&
-          (rule.warningAt < 0 || rule.warningAt > rule.maximum))
-      )
-        throw new Error(
-          "LIMIT_RULE_INVALID: Limits must be positive and warnings cannot exceed the maximum.",
-        );
-    }
-    const scope = args.schoolId ? "school" : "platform_default";
-    const existing = await ctx.db
-      .query("limitPolicies")
-      .withIndex("by_scope_school", (q) =>
-        q.eq("scope", scope).eq("schoolId", args.schoolId),
-      )
-      .unique();
-    const now = Date.now();
-    let policyId;
-    if (existing) {
-      await ctx.db.patch(existing._id, {
-        rules: args.rules,
-        enforcement: args.enforcement,
-        updatedByAccountId: actor.accountId,
-        updatedAt: now,
-      });
-      policyId = existing._id;
-    } else {
-      policyId = await ctx.db.insert("limitPolicies", {
-        schoolId: args.schoolId,
-        scope,
-        rules: args.rules,
-        enforcement: args.enforcement,
-        updatedByAccountId: actor.accountId,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-    await writeAuditEvent(ctx, {
-      actorAccountId: actor.accountId,
-      schoolId: args.schoolId,
-      operatorSessionId: actor.operatorSession?._id,
-      action: "limits.policy.changed",
-      targetType: "limit_policy",
-      targetId: policyId,
-      metadata: {
-        scope,
-        enforcement: args.enforcement,
-        ruleCount: args.rules.length,
-      },
-      requestId: args.requestId,
-      retentionClass: "security",
-    });
-    return { policyId, scope, enforcement: args.enforcement, updatedAt: now };
-  },
-});
-
-export const effectivePolicy = query({
-  args: {
-    schoolId: v.id("schools"),
-    operatorSessionId: v.optional(v.id("operatorSchoolSessions")),
-  },
-  handler: async (ctx, args) => {
-    const actor = args.operatorSessionId
-      ? await resolveActorContext(ctx, args.operatorSessionId)
-      : await requireUsageViewer(ctx, args.schoolId);
-    if (
-      args.operatorSessionId &&
-      actor.operationalSchool?._id !== args.schoolId
-    )
-      throw new Error(
-        "AUTH_SCHOOL_SCOPE_MISMATCH: The operational session targets another school.",
-      );
-    const { policy, source } = await effectiveLimitPolicy(ctx, args.schoolId);
-    return policy
-      ? {
-          policyId: policy._id,
-          source,
-          rules: policy.rules,
-          enforcement: policy.enforcement,
-          updatedAt: policy.updatedAt,
-        }
-      : {
-          policyId: null,
-          source: "built_in" as const,
-          rules: [],
-          enforcement: "disabled" as const,
-          updatedAt: null,
-        };
   },
 });

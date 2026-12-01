@@ -2,7 +2,8 @@ import { shortAnswerMatches } from "../shared/quiz-answer-match";
 import { QUIZ_MARK_FEEDBACK_CHARS, answered, quizMarkDigest, responseKey, type QuizMark } from "../shared/quiz-marking";
 import { mutation, query } from "./functions";
 import { verifyAgentBridge } from "./agents";
-import { assertSchoolModelTokenCeiling, recordModelTokenUsage } from "./metering";
+import { recordModelTokenUsage } from "./metering";
+import { assertAiAllowance } from "./aiCost";
 import { assertPlatformRunning } from "./platformControls";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
@@ -884,7 +885,7 @@ export const beginMarking = mutation({
     const experience = normalizeQuizExperience(record(snapshot.settings));
     if (attempt.status !== "submitted" && !immediateFeedback(experience)) return { questions: [], quiz: null };
     await assertPlatformRunning(ctx, "ai");
-    if (actor.schoolId) await assertSchoolModelTokenCeiling(ctx, actor.schoolId, Date.now());
+    await assertAiAllowance(ctx, actor.accountId, Date.now());
     const questions = Array.isArray(snapshot.questions) ? (snapshot.questions as QuizQuestion[]) : [];
     const wanted = args.questionIds?.length ? new Set(args.questionIds) : null;
     const responses = await ctx.db

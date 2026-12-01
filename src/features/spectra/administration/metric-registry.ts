@@ -87,6 +87,18 @@ export const SPECTRA_METRIC_REGISTRY = [
   { id: "costs.month_end", label: "By the month's end", measure: "The month so far at its pace, to the month's last day.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
   { id: "costs.per_person", label: "Per active person", measure: "The month's cost divided by the people measured in it.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
   { id: "costs.own_subscriptions", label: "Own AI subscriptions", measure: "What people's own AI subscriptions would have cost Spectra; never counted above.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+
+  // Superadmin › Costs, the spread and the projections
+  { id: "costs.person_median", label: "Half cost less than", measure: "The middle person's measured cost in the range.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "costs.person_p90", label: "Nine in ten cost less than", measure: "The 90th percentile of a person's measured cost in the range.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "costs.person_p99", label: "Almost everyone costs less than", measure: "The 99th percentile of a person's measured cost in the range.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "costs.at_1000", label: "At 1,000 people", measure: "The month's pace per person, times a thousand people.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "costs.at_10000", label: "At 10,000 people", measure: "The month's pace per person, times ten thousand people.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+
+  // Superadmin › Speed
+  { id: "speed.functions", label: "Functions measured", measure: "Convex functions that ran in the range, from Convex's log stream.", unit: "count", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "speed.room_time", label: "Live editing rooms", measure: "Time collaboration rooms were open, summed.", unit: "minutes", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
+  { id: "speed.room_cost", label: "Live editing cost", measure: "What the open rooms and their bytes cost.", unit: "dollars", source: "Cloudflare telemetry", scope: "platform_aggregate", firstMeasured: TELEMETRY_FROM },
 ] as const satisfies readonly SpectraMetricDefinition[];
 
 export type MetricId = (typeof SPECTRA_METRIC_REGISTRY)[number]["id"];

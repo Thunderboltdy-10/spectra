@@ -9,6 +9,7 @@ import { classIdentity } from "../shared/class-identity";
 import {
   cycleDayOn,
   cycleWeekLabel,
+  cycleWeeks,
   daysOffFromEvents,
   dayKey,
   expandLessons,
@@ -308,7 +309,7 @@ export const correctWeek = mutation({
   handler: async (ctx, args) => {
     const actor = await adminOrThrow(ctx);
     const row = await yearRow(ctx, actor.schoolId, actor.accountId);
-    const weeks = Math.max(1, Math.round(row.cycleLength / 5));
+    const weeks = cycleWeeks(row.cycleLength);
     if (!Number.isInteger(args.week) || args.week < 1 || args.week > weeks) throw new Error(`SCHOOL_DAYS_INVALID: Pick a week from 1 to ${weeks}.`);
     const weekOf = isoDay(args.weekOf) ?? dayKey(Date.now());
     const corrections = [...row.corrections.filter((entry) => entry.weekOf !== weekOf), { weekOf, week: args.week, at: Date.now() }]

@@ -7,7 +7,7 @@ import { api } from "./_generated/api";
 const modules = import.meta.glob("./**/*.ts");
 
 describe("school onboarding fixture", () => {
-  it("creates the school, limits, admin invite, and resumable saga exactly once", async () => {
+  it("creates the school, admin invite, and resumable saga exactly once", async () => {
     vi.stubEnv("SUPER_ADMIN_EMAILS", "operator@example.test");
     try {
       const t = convexTest(schema, modules);
@@ -55,16 +55,13 @@ describe("school onboarding fixture", () => {
           ? await ctx.db.get(first.invitationId)
           : null;
         const saga = await ctx.db.get(first.sagaId);
-        const policies = (await ctx.db.query("limitPolicies").collect()).filter(
-          (policy) => policy.schoolId === first.schoolId,
-        );
         const invitations = (await ctx.db.query("membershipInvitations").collect()).filter(
           (record) => record.schoolId === first.schoolId,
         );
         const sagas = (await ctx.db.query("schoolOnboardingSagas").collect()).filter(
           (record) => record.schoolId === first.schoolId,
         );
-        return { school, invitation, saga, policies, invitations, sagas };
+        return { school, invitation, saga, invitations, sagas };
       });
 
       expect(persisted.school?.status).toBe("active");
@@ -74,14 +71,11 @@ describe("school onboarding fixture", () => {
         role: "school_admin",
         status: "pending",
       });
-      expect(persisted.policies).toHaveLength(1);
-      expect(persisted.policies[0]?.enforcement).toBe("disabled");
       expect(persisted.invitations).toHaveLength(1);
       expect(persisted.sagas).toHaveLength(1);
       expect(persisted.saga?.completedSteps).toEqual([
         "identity_reserved",
         "capability_charter_applied",
-        "limits_created",
         "admin_invited",
       ]);
     } finally {

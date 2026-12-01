@@ -14,7 +14,6 @@ import { SearchField } from "@/components/ui/search-field";
 import { useSearchParams } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { useNow } from "@/hooks/use-now";
-import { Plus } from "@/components/icons/glyph-icons";
 import { toast } from "@/components/ui/toast";
 import {
   getAdministration,
@@ -44,14 +43,14 @@ import {
   MetricCard,
   PrivacyNotice,
   SelectField,
-  StatusBadge,
   TextAreaField,
   TallySheet,
   TextField,
 } from "@/features/spectra/administration/shared";
 import { auditActionWords } from "@/features/spectra/administration/audit-words";
-import { formatMeter, thirtyDaysBefore, USAGE_METERS, UsageDayChart } from "@/features/spectra/administration/usage-chart";
-import { useMeterSeries } from "@/features/spectra/telemetry/access";
+import { ScopedUsage } from "@/features/spectra/administration/scoped-usage";
+import { GiveMoreDialog, PlatformLimitsSurface, type GiveMoreTarget } from "@/features/spectra/administration/limits";
+import { PlatformSpeedSurface } from "@/features/spectra/administration/speed";
 import {
   ActivityPulse,
   HereNow,
@@ -69,6 +68,8 @@ type Tab =
   | "messages"
   | "operations"
   | "usage"
+  | "limits"
+  | "speed"
   | "requests"
   | "governance"
   | "security";
@@ -76,10 +77,12 @@ type Tab =
 const tabs: Array<PanelTab & { id: Tab }> = [
   { id: "overview", label: "Overview", icon: "grid" },
   { id: "costs", label: "Costs", icon: "billing" },
+  { id: "usage", label: "Usage", icon: "activity" },
+  { id: "limits", label: "Limits", icon: "gauge" },
   { id: "schools", label: "Schools", icon: "school" },
   { id: "messages", label: "Messages", icon: "mail" },
   { id: "operations", label: "Operations", icon: "server" },
-  { id: "usage", label: "Usage", icon: "billing" },
+  { id: "speed", label: "Speed", icon: "live" },
   { id: "requests", label: "Feedback & requests", icon: "help" },
   { id: "governance", label: "Rights & privacy", icon: "shield" },
   { id: "security", label: "Audit log", icon: "locked" },
@@ -94,28 +97,8 @@ type SchoolRow = {
   domains: string[];
   members: number;
   integrationStatus: string;
-  limitEnforcement: "disabled" | "simulate" | "enforced";
-  limitRules: LimitRule[];
   updatedAt: number;
 };
-
-type LimitRule = {
-  category:
-    | "storage_bytes"
-    | "bandwidth_bytes"
-    | "model_tokens"
-    | "render_milliseconds"
-    | "collaboration_bytes";
-  period: "day" | "month" | "total";
-  warningAt?: number;
-  maximum: number;
-};
-
-/** The limits something enforces today. Older policies may hold other rules; they are kept as stored. */
-const LIMIT_CATEGORY_OPTIONS: Array<{ value: LimitRule["category"]; label: string }> = [
-  { value: "storage_bytes", label: "Files stored (bytes)" },
-  { value: "model_tokens", label: "AI use" },
-];
 
 type OnboardingSaga = {
   sagaId: string;
@@ -135,6 +118,8 @@ type PlatformRequest = {
   school: { schoolId: string; name: string; slug: string } | null;
   requester: { name: string; email: string } | null;
   type: string;
+  /** A school asking for more AI or storage, for the school or one person. */
+  limitAsk?: { limit: "ai_month" | "storage"; accountId: string | null; personName: string | null };
   subject: string;
   detail: string;
   priority: "low" | "normal" | "high" | "urgent";
@@ -216,6 +201,7 @@ function serviceWords(status: string) {
 
 const REQUEST_TYPES: Record<string, string> = {
   incident: "Incident",
+  limit: "More AI or storage",
 };
 
 function requestTypeWords(type: string) {
@@ -529,7 +515,7 @@ export function SuperadminShell() {
           tabs={tabs}
           value={tab}
           onChange={(id) => setTab(id as Tab)}
-          primaryCount={6}
+          primaryCount={7}
           className="mb-8 mt-4"
         />
         {tab === "overview" ? (
@@ -586,7 +572,58 @@ function PlatformTab({
   draft: PlatformDraft | null;
   onDraft: (draft: PlatformDraft | null) => void;
 }) {
+  const [giving, setGiving] = useState<GiveMoreTarget | null>(null);
+  return (
+    <>
+      <PlatformTabBody
+        tab={tab}
+        overview={overview}
+        refreshKey={refreshKey}
+        onRefresh={onRefresh}
+        activity={activity}
+        openSchool={openSchool}
+        onOpenedSchool={onOpenedSchool}
+        draft={draft}
+        onDraft={onDraft}
+        giveMore={setGiving}
+      />
+      <GiveMoreDialog
+        target={giving}
+        onClose={() => {
+          if (giving?.requestId) onRefresh();
+          setGiving(null);
+        }}
+      />
+    </>
+  );
+}
+
+function PlatformTabBody({
+  tab,
+  overview,
+  refreshKey,
+  onRefresh,
+  activity,
+  openSchool,
+  onOpenedSchool,
+  draft,
+  onDraft,
+  giveMore,
+}: {
+  tab: Exclude<Tab, "overview">;
+  activity: PlatformActivity | null;
+  openSchool: { schoolId: string; name: string } | null;
+  onOpenedSchool: () => void;
+  overview: PlatformAdministrationOverview;
+  refreshKey: number;
+  onRefresh: () => void;
+  draft: PlatformDraft | null;
+  onDraft: (draft: PlatformDraft | null) => void;
+  giveMore: (target: GiveMoreTarget) => void;
+}) {
   if (tab === "costs") return <PlatformCostsSurface />;
+  if (tab === "limits") return <PlatformLimitsSurface giveMore={giveMore} />;
+  if (tab === "speed") return <PlatformSpeedSurface />;
   if (tab === "schools")
     return (
       <SchoolsSurface
@@ -610,7 +647,7 @@ function PlatformTab({
     );
   if (tab === "usage") return <PlatformUsageSurface overview={overview} />;
   if (tab === "requests")
-    return <RequestsSurface refreshKey={refreshKey} onRefresh={onRefresh} />;
+    return <RequestsSurface refreshKey={refreshKey} onRefresh={onRefresh} giveMore={giveMore} />;
   if (tab === "governance") return <PlatformGovernanceSurface />;
   return <SecuritySurface refreshKey={refreshKey} onRefresh={onRefresh} />;
 }
@@ -647,12 +684,6 @@ const INTEGRATION_WORDS: Record<string, string> = {
   none: "Not connected",
 };
 
-const LIMIT_WORDS: Record<SchoolRow["limitEnforcement"], string> = {
-  disabled: "no limits",
-  simulate: "limits being tried out",
-  enforced: "limits on",
-};
-
 function SchoolsSurface({
   activity,
   openSchool,
@@ -679,23 +710,6 @@ function SchoolsSurface({
   const [search, setSearch] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [sessionSchool, setSessionSchool] = useState<SchoolRow | null>(null);
-  const [limitSchool, setLimitSchool] = useState<SchoolRow | null>(null);
-  const [limitRules, setLimitRules] = useState<LimitRule[]>([]);
-  const [limitEnforcement, setLimitEnforcement] = useState<
-    "disabled" | "simulate" | "enforced"
-  >("disabled");
-  const [limitReason, setLimitReason] = useState("");
-  const [limitConfirmation, setLimitConfirmation] = useState("");
-  const [limitSimulation, setLimitSimulation] = useState<{
-    evaluations: Array<
-      LimitRule & {
-        current: number | null;
-        warning: boolean;
-        wouldBlock: boolean;
-        remaining: number | null;
-      }
-    >;
-  } | null>(null);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "Europe/Madrid");
@@ -807,81 +821,6 @@ function SchoolsSurface({
     }
   }
 
-  async function simulateLimits() {
-    if (!limitSchool) return;
-    setBusy("simulate-limits");
-    try {
-      const result = await mutateAdministration<{
-        evaluations: Array<
-          LimitRule & {
-            current: number | null;
-            warning: boolean;
-            wouldBlock: boolean;
-            remaining: number | null;
-          }
-        >;
-      }>("simulateLimits", {
-        schoolId: limitSchool.schoolId,
-        rules: limitRules,
-      });
-      setLimitSimulation(result);
-      toast.success("Limits tried against current use.");
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Simulation failed.",
-      );
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function saveLimits() {
-    if (!limitSchool) return;
-    setBusy("save-limits");
-    let sessionId = "";
-    try {
-      const session = await mutateAdministration<{ sessionId: string }>(
-        "startOperatorSession",
-        {
-          schoolId: limitSchool.schoolId,
-          label: `Limits for ${limitSchool.name}`,
-          reason: limitReason,
-          mode: "manage",
-          durationMinutes: 10,
-        },
-      );
-      sessionId = session.sessionId;
-      await mutateAdministration("setLimitPolicy", {
-        schoolId: limitSchool.schoolId,
-        operatorSessionId: sessionId,
-        rules: limitRules,
-        enforcement: limitEnforcement,
-      });
-      toast.success(
-        limitEnforcement === "enforced"
-          ? "Limit enforcement enabled deliberately."
-          : limitEnforcement === "simulate"
-            ? "Simulation enabled; requests remain unblocked."
-            : "Limits saved with enforcement disabled.",
-      );
-      setLimitSchool(null);
-      setLimitSimulation(null);
-      setLimitReason("");
-      setLimitConfirmation("");
-      onRefresh();
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Limit update failed.",
-      );
-    } finally {
-      if (sessionId)
-        await mutateAdministration("endOperatorSession", {
-          operatorSessionId: sessionId,
-        }).catch(() => undefined);
-      setBusy("");
-    }
-  }
-
   useEffect(() => {
     const school = openSchool && schools.find((row) => row.schoolId === openSchool.schoolId);
     if (!school) return;
@@ -949,8 +888,7 @@ function SchoolsSurface({
                     <strong>{school.name}</strong>
                     <span>
                       {formatCompact(school.members)} {school.members === 1 ? "member" : "members"}, ManageBac{" "}
-                      {(INTEGRATION_WORDS[school.integrationStatus] ?? school.integrationStatus.replaceAll("_", " ")).toLowerCase()},{" "}
-                      {LIMIT_WORDS[school.limitEnforcement]}
+                      {(INTEGRATION_WORDS[school.integrationStatus] ?? school.integrationStatus.replaceAll("_", " ")).toLowerCase()}
                     </span>
                   </span>
                   {activityOf.has(school.schoolId) ? (
@@ -968,18 +906,6 @@ function SchoolsSurface({
                     </span>
                   ) : null}
                   <InlineLink onClick={() => setDetailSchool(school)}>Details</InlineLink>
-                  <InlineLink
-                    onClick={() => {
-                      setLimitSchool(school);
-                      setLimitRules(school.limitRules);
-                      setLimitEnforcement(school.limitEnforcement);
-                      setLimitReason("");
-                      setLimitConfirmation("");
-                      setLimitSimulation(null);
-                    }}
-                  >
-                    Limits
-                  </InlineLink>
                   <InlineLink
                     onClick={() => {
                       setSessionSchool(school);
@@ -1001,7 +927,7 @@ function SchoolsSurface({
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Add a school"
-        detail="Creates a reversible onboarding record with verified domains, default settings, limits off, and audit."
+        detail="Creates a reversible onboarding record with verified domains, default settings and audit."
         footer={
           <>
             <AdminButton onClick={() => setCreateOpen(false)}>
@@ -1087,216 +1013,6 @@ function SchoolsSurface({
       >
         <div className="break-all rounded-control border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 font-mono text-micro leading-5">
           {manualInvitationUrl}
-        </div>
-      </AdminDialog>
-
-      <AdminDialog
-        open={Boolean(limitSchool)}
-        onClose={() => setLimitSchool(null)}
-        title={`Limits for ${limitSchool?.name ?? "the school"}`}
-        detail="Limits start off. Try them out first to see what would have been stopped. When they are on, new AI requests stop once the AI limit is reached for the day, month or all time; the other limits only warn. Saving is recorded in the school’s activity log."
-        footer={
-          <>
-            <AdminButton onClick={() => setLimitSchool(null)}>
-              Cancel
-            </AdminButton>
-            <AdminButton
-              disabled={
-                busy === "simulate-limits" ||
-                limitRules.some(
-                  (rule) => !Number.isFinite(rule.maximum) || rule.maximum <= 0,
-                )
-              }
-              onClick={() => void simulateLimits()}
-            >
-              Preview impact
-            </AdminButton>
-            <AdminButton
-              tone={limitEnforcement === "enforced" ? "danger" : "primary"}
-              disabled={
-                limitReason.trim().length < 12 ||
-                busy === "save-limits" ||
-                limitRules.some(
-                  (rule) =>
-                    !Number.isFinite(rule.maximum) ||
-                    rule.maximum <= 0 ||
-                    (rule.warningAt !== undefined &&
-                      rule.warningAt > rule.maximum),
-                ) ||
-                (limitEnforcement === "enforced" &&
-                  limitConfirmation !== limitSchool?.slug)
-              }
-              onClick={() => void saveLimits()}
-            >
-              Save limits
-            </AdminButton>
-          </>
-        }
-        danger={limitEnforcement === "enforced"}
-      >
-        <div className="space-y-4">
-          <SelectField
-            label="Limits are"
-            value={limitEnforcement}
-            onChange={(value) =>
-              setLimitEnforcement(value as "disabled" | "simulate" | "enforced")
-            }
-            options={[
-              {
-                value: "disabled",
-                label: "Off: count usage, stop nothing",
-              },
-              {
-                value: "simulate",
-                label: "Tried out: show what would stop, stop nothing",
-              },
-              {
-                value: "enforced",
-                label: "On: stop new AI requests at the limit",
-              },
-            ]}
-          />
-          <div className="space-y-2">
-            {limitRules.map((rule, index) => (
-              <div
-                key={`${rule.category}-${index}`}
-                className="grid gap-2 rounded-control border border-[var(--border-default)] bg-[var(--bg-secondary)] p-3 sm:grid-cols-[1.3fr_.8fr_1fr_1fr_auto]"
-              >
-                <SelectField
-                  label="What"
-                  value={rule.category}
-                  onChange={(value) =>
-                    setLimitRules((current) =>
-                      current.map((item, itemIndex) =>
-                        itemIndex === index
-                          ? {
-                              ...item,
-                              category: value as LimitRule["category"],
-                            }
-                          : item,
-                      ),
-                    )
-                  }
-                  // Only the limits something enforces: storage and AI. The
-                  // Limits tab (docs/workspace/09) replaces this editor.
-                  options={LIMIT_CATEGORY_OPTIONS}
-                />
-                <SelectField
-                  label="Period"
-                  value={rule.period}
-                  onChange={(value) =>
-                    setLimitRules((current) =>
-                      current.map((item, itemIndex) =>
-                        itemIndex === index
-                          ? {
-                              ...item,
-                              period: value as LimitRule["period"],
-                            }
-                          : item,
-                      ),
-                    )
-                  }
-                  options={[
-                    { value: "day", label: "Day" },
-                    { value: "month", label: "Month" },
-                    { value: "total", label: "Total" },
-                  ]}
-                />
-                <TextField
-                  label="Warn at"
-                  type="number"
-                  value={rule.warningAt?.toString() ?? ""}
-                  onChange={(value) =>
-                    setLimitRules((current) =>
-                      current.map((item, itemIndex) =>
-                        itemIndex === index
-                          ? {
-                              ...item,
-                              warningAt: value ? Number(value) : undefined,
-                            }
-                          : item,
-                      ),
-                    )
-                  }
-                />
-                <TextField
-                  label="Maximum"
-                  type="number"
-                  value={rule.maximum.toString()}
-                  onChange={(value) =>
-                    setLimitRules((current) =>
-                      current.map((item, itemIndex) =>
-                        itemIndex === index
-                          ? { ...item, maximum: Number(value) }
-                          : item,
-                      ),
-                    )
-                  }
-                />
-                <AdminButton
-                  className="self-end"
-                  onClick={() =>
-                    setLimitRules((current) =>
-                      current.filter((_, itemIndex) => itemIndex !== index),
-                    )
-                  }
-                >
-                  Remove
-                </AdminButton>
-              </div>
-            ))}
-            <AdminButton
-              onClick={() =>
-                setLimitRules((current) => [
-                  ...current,
-                  {
-                    category: "storage_bytes",
-                    period: "total",
-                    maximum: 50 * 1024 * 1024 * 1024,
-                  },
-                ])
-              }
-            >
-              <Plus size={12} />
-              Add rule
-            </AdminButton>
-          </div>
-          {limitSimulation ? (
-            <div className="rounded-control border border-[var(--border-default)] p-3">
-              <p className="mb-2 text-micro font-semibold">
-                Effect of the current limits
-              </p>
-              <div className="space-y-2">
-                {limitSimulation.evaluations.map((item, index) => (
-                  <div
-                    key={`${item.category}-${index}`}
-                    className="flex items-center justify-between text-micro"
-                  >
-                    <span>
-                      {item.category.replaceAll("_", " ")} · {item.period}
-                    </span>
-                    <StatusBadge tone={item.wouldBlock ? "failure" : "healthy"}>
-                      {formatCompact(item.current)} /{" "}
-                      {formatCompact(item.maximum)}
-                    </StatusBadge>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          <TextAreaField
-            label="Why"
-            value={limitReason}
-            onChange={setLimitReason}
-            rows={3}
-          />
-          {limitEnforcement === "enforced" ? (
-            <TextField
-              label={`Type ${limitSchool?.slug ?? "the school slug"} to enable blocking`}
-              value={limitConfirmation}
-              onChange={setLimitConfirmation}
-            />
-          ) : null}
         </div>
       </AdminDialog>
 
@@ -1635,40 +1351,15 @@ function PlatformUsageSurface({
 }: {
   overview: PlatformAdministrationOverview;
 }) {
-  const { completeThrough } = overview.usage;
-  // Every school's meters, summed by the telemetry service (06).
-  const { meters, error } = useMeterSeries({}, thirtyDaysBefore(completeThrough), completeThrough);
-  const totals = meters?.totals ?? {};
-  const series = meters?.series ?? [];
+  // Every school's meters, summed by the telemetry service (06); a school, then a person, by pressing it.
   return (
     <div className="admin-page">
-      <section>
-        <AdminSectionHeader
-          title="The last 30 days"
-          detail={`Every school together, counted up to ${completeThrough}. Each school sees only its own numbers.`}
-        />
-        <TallySheet>
-          {USAGE_METERS.map((item) => (
-            <MetricCard
-              key={item.key}
-              metric={item.metric}
-              asOf={completeThrough}
-              label={item.label}
-              value={formatMeter(totals[item.key], item.unit)}
-              detail={item.detail}
-            />
-          ))}
-          <MetricCard metric="platform.files_kept" label="Files kept" value={formatBytes(overview.storageBytes)} detail="Everything stored now, not only these 30 days" />
-        </TallySheet>
-      </section>
-      <section>
-        <AdminSectionHeader title="Day by day" />
-        {error ? <p className="admin-footnote">The day-by-day numbers could not be read: {error}</p> : null}
-        <UsageDayChart series={series} through={completeThrough} />
-      </section>
-      <PrivacyNotice>
-        Using a lot never stops a school on its own. Limits are off unless the platform team turns them on for a school, and they can be tried out first without blocking anything.
-      </PrivacyNotice>
+      <ScopedUsage
+        through={overview.usage.completeThrough}
+        tokenScope={{}}
+        cards={<MetricCard metric="platform.files_kept" label="Files kept" value={formatBytes(overview.storageBytes)} detail="Everything stored now, not only these days" />}
+      />
+      <PrivacyNotice>Each school sees only its own numbers. Counts and amounts only: nobody’s work is opened to count them.</PrivacyNotice>
     </div>
   );
 }
@@ -1676,9 +1367,11 @@ function PlatformUsageSurface({
 function RequestsSurface({
   refreshKey,
   onRefresh,
+  giveMore,
 }: {
   refreshKey: number;
   onRefresh: () => void;
+  giveMore: (target: GiveMoreTarget) => void;
 }) {
   const [requests, setRequests] = useState<PlatformRequest[]>([]);
   const [selected, setSelected] = useState<PlatformRequest | null>(null);
@@ -1758,6 +1451,25 @@ function RequestsSurface({
         footer={
           <>
             <AdminButton onClick={() => setSelected(null)}>Cancel</AdminButton>
+            {selected?.type === "limit" && selected.status !== "resolved" ? (
+              <AdminButton
+                onClick={() => {
+                  const ask = selected.limitAsk;
+                  giveMore({
+                    scope: ask?.accountId ? "person" : "school",
+                    limit: ask?.limit ?? "ai_month",
+                    schoolId: selected.school?.schoolId,
+                    schoolName: selected.school?.name,
+                    accountId: ask?.accountId ?? undefined,
+                    personName: ask?.personName ?? undefined,
+                    requestId: selected.requestId,
+                  });
+                  setSelected(null);
+                }}
+              >
+                Give more
+              </AdminButton>
+            ) : null}
             <AdminButton
               tone="primary"
               disabled={!selected || busy}

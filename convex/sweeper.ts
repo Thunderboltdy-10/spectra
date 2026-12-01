@@ -14,6 +14,7 @@ import { settleTaskMoves } from "./taskMoves";
 import { sweepSentCopies } from "./sentCopies";
 import { sweepMail } from "./mail";
 import { sweepCalendar } from "./calendarLayers";
+import { sweepLimitOverrides } from "./limitsShared";
 
 /*
  * One nightly sweeper (docs/workspace/06-data.md, "How long things stay").
@@ -360,6 +361,10 @@ export const SWEEPER_TASKS = {
   },
   sharing: async (ctx, now) => {
     const { removed, more } = await sweepSentCopies(ctx, now, ROWS_PER_PASS);
+    return { removed, compacted: {}, more };
+  },
+  limits: async (ctx, now) => {
+    const { removed, more } = await sweepLimitOverrides(ctx, now, ROWS_PER_PASS);
     return { removed, compacted: {}, more };
   },
 } satisfies Record<string, Task>;

@@ -373,6 +373,14 @@ export default defineSchema({
       v.literal("support"),
       v.literal("offboarding"),
       v.literal("other"),
+      v.literal("limit"),
+    ),
+    /** "Ask for more" (09): which limit, and for whom when it is one person. */
+    limitAsk: v.optional(
+      v.object({
+        limit: v.union(v.literal("ai_month"), v.literal("storage")),
+        accountId: v.optional(v.id("accounts")),
+      }),
     ),
     subject: v.string(),
     detail: v.string(),
@@ -1036,6 +1044,39 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   }).index("by_scope_school", ["scope", "schoolId"]),
+
+  /**
+   * Overrides of the two hard limits, AI each month and storage (09, "Limits"),
+   * for everyone, a school or a person, now or until a date. The defaults live
+   * in shared/limits.ts. `endsAt` is when it stops: its `until`, the moment
+   * someone ended it, or NO_END. Ended ones are removed after 30 days.
+   */
+  limitOverrides: defineTable({
+    scope: v.union(v.literal("everyone"), v.literal("school"), v.literal("person")),
+    schoolId: v.optional(v.id("schools")),
+    accountId: v.optional(v.id("accounts")),
+    limit: v.union(v.literal("ai_month"), v.literal("storage")),
+    /** Millionths of a dollar for AI, bytes for storage. */
+    value: v.number(),
+    /** The end its setter chose: midnight after that day, in the school's time zone. */
+    until: v.optional(v.number()),
+    endedAt: v.optional(v.number()),
+    endedByAccountId: v.optional(v.id("accounts")),
+    endsAt: v.number(),
+    setByAccountId: v.id("accounts"),
+    setAt: v.number(),
+  })
+    .index("by_person", ["accountId", "limit", "endsAt"])
+    .index("by_school", ["schoolId", "scope", "limit", "endsAt"])
+    .index("by_scope", ["scope", "limit", "endsAt"])
+    .index("by_ends", ["endsAt"]),
+
+  /** Each person's bytes kept in Spectra, for the storage limit: one row per person. */
+  personStorage: defineTable({
+    accountId: v.id("accounts"),
+    bytes: v.number(),
+    updatedAt: v.number(),
+  }).index("by_account", ["accountId"]),
 
   secretRecords: defineTable({
     schoolId: v.optional(v.id("schools")),

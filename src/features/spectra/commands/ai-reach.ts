@@ -1240,7 +1240,7 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     area: "school",
     title: "School administration",
     description: "School profile, members, groups, announcements, feedback, incidents, limits and data requests.",
-    server: ["administration:*", "schools:*", "memberships:invite", "metering:setLimitPolicy", "feedbackInbox:setStatus", "platformControls:setStopped", "bridgeGate:setReleasePolicy"],
+    server: ["administration:*", "schools:*", "memberships:invite", "limits:add", "limits:end", "limits:askForMore", "feedbackInbox:setStatus", "platformControls:setStopped", "bridgeGate:setReleasePolicy"],
     reach: user("School administration belongs to school admins in the admin console. Spectra AI acts for one person's own account."),
   },
 ];

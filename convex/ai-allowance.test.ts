@@ -6,12 +6,12 @@ import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { effectiveLimit, personStorageRow } from "./limitsShared";
+import { observeDatabase } from "../scripts/perf-read-ledger";
 import { detectLimitations, verificationStrength, type EvaluationCaseResult } from "../src/features/spectra/agents/foundry/evaluation";
 
 const modules = import.meta.glob("./**/*.ts");
 afterEach(() => vi.useRealTimers());
-
-type Rule = { category: "model_tokens" | "storage_bytes"; period: "day" | "month" | "total"; maximum: number };
 
 async function fixture() {
   const t = convexTest(schema, modules);
@@ -33,14 +33,21 @@ async function fixture() {
     const other = await school("other-school");
     return { capped, other, student: await member("capped-student", capped), neighbour: await member("other-student", other) };
   });
-  const setPolicy = (scope: "school" | "platform_default", enforcement: "enforced" | "simulate", rules: Rule[]) =>
+  const zero = { input: 0, cachedInput: 0, output: 0, reasoning: 0 };
+  /** The person's AI this month, in millionths of a dollar. */
+  const spend = (accountId: Id<"accounts">, schoolId: Id<"schools">, costMicros: number) =>
     t.run(async (ctx) => {
-      const now = Date.now();
-      await ctx.db.insert("limitPolicies", {
-        scope, schoolId: scope === "school" ? ids.capped : undefined, rules, enforcement,
-        updatedByAccountId: ids.student, createdAt: now, updatedAt: now,
-      });
+      const month = new Date(Date.now()).toISOString().slice(0, 7);
+      const row = await ctx.db.query("aiUsageMonth").withIndex("by_account_month", (q) => q.eq("accountId", accountId).eq("month", month)).unique();
+      if (row) await ctx.db.patch(row._id, { costMicros });
+      else
+        await ctx.db.insert("aiUsageMonth", {
+          accountId, schoolId, month, costMicros, reportedCostMicros: 0, tokens: zero, ownCostMicros: 0, ownTokens: zero, runs: 1, updatedAt: Date.now(),
+        });
     });
+  /** An override as the superadmin's Limits tab writes it. */
+  const override = (input: { scope: "everyone" | "school" | "person"; value: number; endsAt: number; schoolId?: Id<"schools">; accountId?: Id<"accounts"> }) =>
+    t.run((ctx) => ctx.db.insert("limitOverrides", { ...input, limit: "ai_month", setByAccountId: ids.student, setAt: Date.now() }));
   let meterKey = 0;
   const useTokens = (schoolId: Id<"schools">, accountId: Id<"accounts">, input: number, output: number) =>
     Promise.all([
@@ -56,42 +63,43 @@ async function fixture() {
   let submission = 0;
   const begin = (subject: string) => t.withIdentity({ subject, email: `${subject}@example.test`, emailVerified: true })
     .mutation(api.spectraRuns.beginRun, { sourceSurface: "chat", userPrompt: "Explain photosynthesis.", submissionKey: `k-${submission++}` });
-  return { t, ids, setPolicy, useTokens, begin };
+  return { t, ids, spend, override, useTokens, begin };
 }
 
-it("blocks new AI requests once an enforced school model-token maximum is reached, and reopens the next UTC day", async () => {
+it("stops new AI requests once the person's month is used, only for them, until the 1st", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-09-28T10:00:00Z"));
-  const { ids, setPolicy, useTokens, begin } = await fixture();
-  await setPolicy("school", "enforced", [
-    { category: "storage_bytes", period: "day", maximum: 1 },
-    { category: "model_tokens", period: "day", maximum: 1_000 },
-  ]);
-  await useTokens(ids.capped, ids.student, 600, 399);
+  const { ids, spend, begin } = await fixture();
+  await spend(ids.student, ids.capped, 1_999_999);
   await expect(begin("capped-student")).resolves.toMatchObject({ created: true });
-  await useTokens(ids.capped, ids.student, 0, 1);
-  await expect(begin("capped-student")).rejects.toThrow("Your school has reached its AI usage limit for today");
-  // Another school's usage and policy are separate.
+  await spend(ids.student, ids.capped, 2_000_000);
+  await expect(begin("capped-student")).rejects.toThrow("You've used this month's AI");
+  // Someone else, even at another school, is not affected.
   await expect(begin("other-student")).resolves.toMatchObject({ created: true });
-  vi.setSystemTime(new Date("2026-09-29T00:00:01Z"));
+  vi.setSystemTime(new Date("2026-10-01T00:00:01Z"));
   await expect(begin("capped-student")).resolves.toMatchObject({ created: true });
 });
 
-it("a simulated policy never blocks, and an enforced platform default applies to schools without their own", async () => {
+it("an override gives more at once, the most specific wins, and it ends by itself", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-09-28T10:00:00Z"));
-  const { t, ids, setPolicy, useTokens, begin } = await fixture();
-  await useTokens(ids.capped, ids.student, 5_000, 5_000);
-  await useTokens(ids.other, ids.neighbour, 5_000, 5_000);
-  await setPolicy("platform_default", "enforced", [{ category: "model_tokens", period: "month", maximum: 10_000 }]);
-  await expect(begin("other-student")).rejects.toThrow("for this month");
-  await setPolicy("school", "simulate", [{ category: "model_tokens", period: "total", maximum: 1 }]);
-  // The school's own policy wins over the default, and simulate only reports.
+  const { t, ids, spend, override, useTokens, begin } = await fixture();
+  await spend(ids.student, ids.capped, 3_000_000);
+  await expect(begin("capped-student")).rejects.toThrow("You've used this month's AI");
+  // "+$3 until Friday": $5 for this person until midnight after Friday.
+  const friday = Date.parse("2026-10-03T00:00:00Z");
+  await override({ scope: "person", accountId: ids.student, schoolId: ids.capped, value: 5_000_000, endsAt: friday });
+  // A smaller school-wide one doesn't undo the person's own.
+  await override({ scope: "school", schoolId: ids.capped, value: 1_000_000, endsAt: Number.MAX_SAFE_INTEGER });
   await expect(begin("capped-student")).resolves.toMatchObject({ created: true });
+  vi.setSystemTime(new Date("2026-10-03T00:00:01Z"));
+  await spend(ids.student, ids.capped, 1_500_000);
+  // Friday has passed: the school's $1 applies again.
+  await expect(begin("capped-student")).rejects.toThrow("You've used this month's AI");
+  // Token totals per school still add up for the usage pages.
+  await useTokens(ids.capped, ids.student, 5_000, 5_000);
   const totals = await t.run((ctx) => ctx.db.query("schoolUsageTotals").withIndex("by_school_period", (q) => q.eq("schoolId", ids.capped)).collect());
-  expect(Object.fromEntries(totals.map((row) => [row.periodKey, row.quantity]))).toEqual({
-    "day:2026-09-28": 10_000, "month:2026-09": 10_000, total: 10_000,
-  });
+  expect(Object.fromEntries(totals.map((row) => [row.periodKey, row.quantity]))).toMatchObject({ "day:2026-10-03": 10_000, total: 10_000 });
 });
 
 const BRIDGE_KEY = "agent-bridge-fixture-key-with-at-least-32-chars";
@@ -156,29 +164,27 @@ it("gates a retry like a new request and does not meter the earlier attempt twic
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-09-28T10:00:00Z"));
   const value = await fixture();
-  const { t, ids, setPolicy, useTokens, begin } = value;
-  await setPolicy("school", "enforced", [{ category: "model_tokens", period: "day", maximum: 1_000 }]);
+  const { t, ids, spend, begin } = value;
   const run = await begin("capped-student");
   await t.run((ctx) => ctx.db.patch(run.runId, { status: "failed", usage: { promptTokens: 300, completionTokens: 100 } }));
-  await useTokens(ids.capped, ids.student, 600, 400);
+  await spend(ids.student, ids.capped, 2_000_000);
   const student = t.withIdentity({ subject: "capped-student", email: "capped-student@example.test", emailVerified: true });
   await expect(student.mutation(api.spectraRuns.resetForRetry, { runId: run.runId, executionId: run.executionId, retryKey: "r-1" }))
-    .rejects.toThrow("Your school has reached its AI usage limit for today");
-  vi.setSystemTime(new Date("2026-09-29T08:00:00Z"));
+    .rejects.toThrow("You've used this month's AI");
+  vi.setSystemTime(new Date("2026-10-01T08:00:00Z"));
   const retried = await student.mutation(api.spectraRuns.resetForRetry, { runId: run.runId, executionId: run.executionId, retryKey: "r-2" });
   expect((await t.run((ctx) => ctx.db.get(run.runId)))?.usage).toBeUndefined();
   expect(retried.executionId).not.toBe(run.executionId);
 });
 
-it("admits Agent Foundry and evaluation work under the ceiling and meters only server-signed token reports", async () => {
+it("admits Agent Foundry and evaluation work within the allowance and meters only server-signed token reports", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-09-28T10:00:00Z"));
   vi.stubEnv("SPECTRA_SECRET_BRIDGE_KEY", BRIDGE_KEY);
   try {
     const value = await fixture();
-    const { setPolicy } = value;
+    const { spend, ids } = value;
     const { agentId, student, totals } = await withAgent(value);
-    await setPolicy("school", "enforced", [{ category: "model_tokens", period: "day", maximum: 1_000 }]);
     await expect(student.mutation(api.agents.admitModelWork, { agentId })).resolves.toEqual({ admitted: true });
 
     const report = { agentId, purpose: "agent_foundry" as const, inputTokens: 700, outputTokens: 200 };
@@ -193,7 +199,7 @@ it("admits Agent Foundry and evaluation work under the ceiling and meters only s
       .rejects.toThrow("AGENT_BRIDGE_INVALID");
     expect(await totals()).toEqual({ "day:2026-09-28": 900, "month:2026-09": 900, total: 900 });
 
-    // Evaluation: begun under the ceiling, its signed per-case tokens metered at settlement.
+    // Evaluation: begun within the allowance, its signed per-case tokens metered at settlement.
     const cases = [{ id: "c1", prompt: "Plan my week.", expected: "A plan.", category: "quality", required: true }];
     const begun = await student.mutation(api.agents.beginEvalRun, { agentId, modelId: "m", provider: "p", cases });
     const results = [{ caseId: "c1", category: "quality", required: true, score: 1, passed: true, reason: "ok", responseExcerpt: "A plan.", latencyMs: 5, inputTokens: 60, outputTokens: 40 }];
@@ -204,10 +210,11 @@ it("admits Agent Foundry and evaluation work under the ceiling and meters only s
     });
     expect(await totals()).toEqual({ "day:2026-09-28": 1_000, "month:2026-09": 1_000, total: 1_000 });
 
-    // At the maximum, both kinds of agent model work are refused.
-    await expect(student.mutation(api.agents.admitModelWork, { agentId })).rejects.toThrow("AI usage limit for today");
+    // With the month used, both kinds of agent model work are refused.
+    await spend(ids.student, ids.capped, 2_000_000);
+    await expect(student.mutation(api.agents.admitModelWork, { agentId })).rejects.toThrow("You've used this month's AI");
     await expect(student.mutation(api.agents.beginEvalRun, { agentId, modelId: "m", provider: "p", cases }))
-      .rejects.toThrow("AI usage limit for today");
+      .rejects.toThrow("You've used this month's AI");
   } finally {
     vi.unstubAllEnvs();
   }
@@ -322,4 +329,31 @@ it("meters a replacement worker's own usage after a lease takeover", async () =>
   expect(await totals()).toBe(870);
   await student.mutation(api.spectraRuns.updateStatus, final);
   expect(await totals()).toBe(870);
+});
+
+it("reads only the person's own, their school's and everyone's running overrides (read budget)", async () => {
+  const { t, ids, override } = await fixture();
+  const later = Date.now() + 86_400_000;
+  // Overrides for other people and the other school, and ended ones, must not be read.
+  for (let index = 0; index < 20; index++) await override({ scope: "person", accountId: ids.neighbour, value: 9_000_000, endsAt: later });
+  for (let index = 0; index < 20; index++) await override({ scope: "school", schoolId: ids.other, value: 9_000_000, endsAt: later });
+  await override({ scope: "person", accountId: ids.student, value: 1, endsAt: Date.now() - 1 });
+  await override({ scope: "person", accountId: ids.student, value: 3_000_000, endsAt: later });
+  await override({ scope: "everyone", value: 2_500_000, endsAt: later });
+  await t.run(async (ctx) => {
+    await ctx.db.insert("personStorage", { accountId: ids.student, bytes: 1_000, updatedAt: Date.now() });
+    await ctx.db.insert("personStorage", { accountId: ids.neighbour, bytes: 2_000, updatedAt: Date.now() });
+  });
+  const measured = await t.run(async (ctx) => {
+    const observer = observeDatabase(ctx.db);
+    const observed = { ...ctx, db: observer.db } as typeof ctx;
+    const limit = await effectiveLimit(observed, { accountId: ids.student, schoolId: ids.capped }, "ai_month", Date.now());
+    const stored = await personStorageRow(observed, ids.student);
+    return { limit, stored: stored?.bytes, snapshot: observer.snapshot() };
+  });
+  expect(measured.limit).toMatchObject({ value: 3_000_000, source: "person" });
+  expect(measured.stored).toBe(1_000);
+  const returned = measured.snapshot.reads.reduce((sum, row) => sum + row.documentsReturned, 0);
+  expect(returned).toBe(3);
+  expect(measured.snapshot.reads.every((row) => !row.postIndexFilter)).toBe(true);
 });

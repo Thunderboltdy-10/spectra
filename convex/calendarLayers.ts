@@ -267,8 +267,36 @@ export const setOptions = mutation({
 export const remove = mutation({
   args: { layerId: v.id("calendarLayers") },
   handler: async (ctx, { layerId }) => {
-    const { layer } = await ownLayer(ctx, layerId);
-    await dropLayer(ctx, layer._id);
+    const layer = await ctx.db.get(layerId);
+    if (layer?.schoolId) {
+      // A School calendar is the school admin's to take away; its days off go with it.
+      await schoolAdminOrThrow(ctx, layer.schoolId);
+      await dropLayer(ctx, layer._id);
+      await refreshCalendarDaysOff(ctx, layer.schoolId);
+      return;
+    }
+    const { layer: own } = await ownLayer(ctx, layerId);
+    await dropLayer(ctx, own._id);
+  },
+});
+
+async function schoolAdminOrThrow(ctx: Ctx, schoolId?: Id<"schools">) {
+  const who = await meOrThrow(ctx);
+  const membership = who.schoolId ? await getActiveMembership(ctx, who.accountId) : null;
+  if (!membership || membership.role !== "school_admin" || (schoolId && membership.schoolId !== schoolId))
+    throw new Error("CALENDAR_SCHOOL_ADMIN_ONLY: Only your school's admin changes School calendars.");
+  return membership;
+}
+
+/** School admin › ManageBac › School days: the school's calendar links, which everyone sees as School · Calendar. */
+export const schoolCalendars = query({
+  args: {},
+  handler: async (ctx) => {
+    const who = await me(ctx);
+    const membership = who?.schoolId ? await getActiveMembership(ctx, who.accountId) : null;
+    if (!membership || membership.role !== "school_admin") return null;
+    const layers = await ctx.db.query("calendarLayers").withIndex("by_school", (q) => q.eq("schoolId", membership.schoolId)).take(20);
+    return layers.map((layer) => ({ id: layer._id, name: layer.name, colour: layer.colour, state: layer.state, itemCount: layer.itemCount, checkedAt: layer.checkedAt, host: hostOf(layer.url) }));
   },
 });
 

@@ -149,7 +149,7 @@ function StatusPill({
     <span
       className={cn(
         "inline-flex h-5 items-center gap-1 rounded-chip px-2 text-micro font-medium",
-        state === "good" && "bg-[color-mix(in_oklab,var(--accent-mint)_10%,var(--bg-primary))] text-[var(--accent-mint)]",
+        state === "good" && "bg-[color-mix(in_oklab,var(--accent-mint)_10%,var(--bg-primary))] text-[var(--ink-green)]",
         state === "warning" && "bg-[color-mix(in_oklab,var(--accent-gold)_18%,var(--bg-elevated))] text-[var(--accent-gold)]",
         state === "danger" && "bg-[color-mix(in_oklab,var(--accent-coral)_10%,var(--bg-elevated))] text-[var(--accent-coral)]",
         state === "neutral" &&
@@ -546,7 +546,7 @@ export function PeriodMapPanel({
     <section className="min-w-0">
         <header className="mb-4 flex items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2"><Clock3 size={14} className="text-[var(--accent-mint)]" /><h2 className="text-body font-semibold">Verified school periods</h2></div>
+            <div className="flex items-center gap-2"><Clock3 size={14} className="text-[var(--ink-green)]" /><h2 className="text-body font-semibold">Verified school periods</h2></div>
             <p className="mt-1 max-w-2xl text-micro leading-5 text-[var(--text-tertiary)]">Set the school’s lesson times. Saving a period updates the matching lessons in everyone’s Calendar.</p>
           </div>
           <button type="button" onClick={() => { if (!editorOpen) setDraft(nextPeriod(periodMaps)); setEditorOpen((open) => !open); }} className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--text-secondary)] transition hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]" aria-expanded={editorOpen} aria-label={editorOpen ? "Close period editor" : "Add period"} title={editorOpen ? "Close period editor" : "Add period"}>
@@ -558,7 +558,7 @@ export function PeriodMapPanel({
             {periodMaps.slice().sort((a, b) => a.startMinutes - b.startMinutes).map((period) => (
               <article key={period._id} className="group flex items-center gap-3 rounded-xl px-2 py-2.5 transition-colors hover:bg-[var(--bg-secondary)]">
                 <LifeKey id={`period:${period._id}`} />
-                <span className="grid size-8 shrink-0 place-items-center text-micro font-bold text-[var(--accent-mint)]">{period.periodKey.slice(0, 3).toUpperCase()}</span>
+                <span className="grid size-8 shrink-0 place-items-center text-micro font-bold text-[var(--ink-green)]">{period.periodKey.slice(0, 3).toUpperCase()}</span>
                 <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><strong className="truncate text-micro">{period.label}</strong><StatusPill state="good">Verified</StatusPill></div><p className="mt-1 text-micro text-[var(--text-tertiary)]">{timeFromMinutes(period.startMinutes)}–{timeFromMinutes(period.endMinutes)} · {period.timezone} · {period.weekdays.map((day) => weekdays[day]).join(", ")}</p></div>
                 <button type="button" disabled={Boolean(busy)} onClick={() => void onRemove(period._id)} className="grid size-7 place-items-center rounded-md text-[var(--text-tertiary)] opacity-0 hover:bg-[color-mix(in_oklab,var(--accent-coral)_10%,var(--bg-elevated))] hover:text-[var(--accent-coral)] group-hover:opacity-100 focus:opacity-100 disabled:opacity-45" aria-label={`Remove ${period.label}`}><X size={13} /></button>
               </article>
@@ -594,7 +594,7 @@ export function PeriodMapPanel({
           <div className="text-micro font-medium text-[var(--text-secondary)]">End<TimeField label="End" stepMinutes={5} className="mt-1 w-full" from={draft.start} value={draft.end} onChange={(time) => setDraft((current) => ({ ...current, end: time }))} /></div>
         </div>
         <label className="mt-3 block text-micro font-medium text-[var(--text-secondary)]">Time zone<SuggestInput required aria-label="Time zone" options={ZONES} value={draft.timezone} onChange={(timezone) => setDraft((current) => ({ ...current, timezone }))} className="mt-1 h-9 w-full rounded-md border border-[var(--border-default)] bg-[var(--bg-primary)] px-2.5 text-micro" placeholder="Europe/Madrid" /></label>
-        <fieldset className="mt-3"><legend className="text-micro font-medium text-[var(--text-secondary)]">Weekdays</legend><div className="mt-1.5 flex flex-wrap gap-1">{weekdays.map((label, value) => <button key={label} type="button" aria-pressed={draft.weekdays.includes(value)} onClick={() => setDraft((current) => ({ ...current, weekdays: current.weekdays.includes(value) ? current.weekdays.filter((day) => day !== value) : [...current.weekdays, value].sort() }))} className={cn("h-7 rounded-md border px-2 text-micro font-semibold", draft.weekdays.includes(value) ? "border-[var(--accent-mint)] bg-[color-mix(in_oklab,var(--accent-mint)_8%,var(--bg-primary))] text-[var(--accent-mint)]" : "border-[var(--border-default)] text-[var(--text-tertiary)]")}>{label}</button>)}</div></fieldset>
+        <fieldset className="mt-3"><legend className="text-micro font-medium text-[var(--text-secondary)]">Weekdays</legend><div className="mt-1.5 flex flex-wrap gap-1">{weekdays.map((label, value) => <button key={label} type="button" aria-pressed={draft.weekdays.includes(value)} onClick={() => setDraft((current) => ({ ...current, weekdays: current.weekdays.includes(value) ? current.weekdays.filter((day) => day !== value) : [...current.weekdays, value].sort() }))} className={cn("h-7 rounded-md border px-2 text-micro font-semibold", draft.weekdays.includes(value) ? "border-[var(--accent-mint)] bg-[color-mix(in_oklab,var(--accent-mint)_8%,var(--bg-primary))] text-[var(--ink-green)]" : "border-[var(--border-default)] text-[var(--text-tertiary)]")}>{label}</button>)}</div></fieldset>
         <button type="submit" disabled={Boolean(busy)} className="mt-4 inline-flex h-9 w-full max-w-60 items-center justify-center gap-2 rounded-md bg-[var(--accent-mint)] text-micro font-semibold text-white disabled:opacity-45"><Save size={13} />Verify period</button>
         <p className="mt-3 text-micro leading-5 text-[var(--text-tertiary)]">The next period follows the previous one. Adjust the times for breaks.</p>
       </form> : null}
@@ -1458,7 +1458,7 @@ function ProvenancePanel({
                 <div key={String(title)} className="flex gap-2.5">
                   <ItemIcon
                     size={14}
-                    className="mt-0.5 shrink-0 text-[var(--accent-mint)]"
+                    className="mt-0.5 shrink-0 text-[var(--ink-green)]"
                   />
                   <div>
                     <strong className="block text-micro font-medium">
@@ -1584,7 +1584,7 @@ function DetailRow({
       <span
         className={cn(
           "max-w-[9.5rem] shrink-0 truncate text-right text-micro font-medium tabular-nums text-[var(--text-tertiary)]",
-          good && "text-[var(--accent-mint)]",
+          good && "text-[var(--ink-green)]",
         )}
         title={value}
       >
@@ -1727,7 +1727,7 @@ export function SettingsDialog({
               </span>
             ) : null}
           </label>
-          <div className="rounded-control border border-[color-mix(in_oklab,var(--accent-mint)_18%,var(--bg-elevated))] bg-[color-mix(in_oklab,var(--accent-mint)_6%,var(--bg-primary))] p-3 text-micro leading-4 text-[var(--accent-mint)]">
+          <div className="rounded-control border border-[color-mix(in_oklab,var(--accent-mint)_18%,var(--bg-elevated))] bg-[color-mix(in_oklab,var(--accent-mint)_6%,var(--bg-primary))] p-3 text-micro leading-4 text-[var(--ink-green)]">
             How often it syncs, how the school API key is sent, and how clashes are settled
             are fixed by Spectra. Individual users cannot supply their own
             ManageBac keys.
@@ -1736,9 +1736,9 @@ export function SettingsDialog({
             <div className="flex gap-2">
               <ShieldCheck
                 size={15}
-                className="mt-0.5 shrink-0 text-[var(--accent-mint)]"
+                className="mt-0.5 shrink-0 text-[var(--ink-green)]"
               />
-              <p className="text-micro leading-4 text-[var(--accent-mint)]">
+              <p className="text-micro leading-4 text-[var(--ink-green)]">
                 Spectra rejects write routes, private-network hosts, redirects,
                 unverified schemas, broad identity enumeration, and any
                 client-supplied ManageBac user ID.

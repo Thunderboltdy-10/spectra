@@ -15,6 +15,8 @@ export type Person = {
   status: "active" | "invited" | "suspended" | "ended";
   joinedAt?: number;
   lastSeenAt?: number;
+  /** AI this month as a share of their own allowance, 0 to 1. */
+  aiShare?: number;
 };
 
 export type Invitation = {

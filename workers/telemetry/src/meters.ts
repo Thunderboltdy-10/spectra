@@ -29,10 +29,12 @@ export function meterSeries(input: { from: string; to: string; rows: MeterRow[];
     totals[row.meter] = (totals[row.meter] ?? 0) + row.quantity;
     const entry = days.get(row.day) ?? { values: {}, parts: {} };
     entry.values[row.meter] = (entry.values[row.meter] ?? 0) + row.quantity;
-    // A school's view splits each day by person; what no one person used is "school".
-    if (row.person) {
-      const byPerson = (entry.parts[row.meter] ??= {});
-      byPerson[row.person] = (byPerson[row.person] ?? 0) + row.quantity;
+    // A school's view splits each day by person (what no one person used is "school");
+    // the platform's view, whose rows name no person, by school.
+    const part = row.person || row.school;
+    if (part) {
+      const byPart = (entry.parts[row.meter] ??= {});
+      byPart[part] = (byPart[part] ?? 0) + row.quantity;
     }
     days.set(row.day, entry);
     if (!row.person && row.school && TOKEN_METERS.has(row.meter)) schools.set(row.school, (schools.get(row.school) ?? 0) + row.quantity);

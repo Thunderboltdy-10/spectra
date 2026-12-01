@@ -6,6 +6,8 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedAccount } from "./identityShared";
 import { vTokenKinds } from "./aiCostSchema";
 import { logAiUsage } from "./usageLog";
+import { effectiveLimit } from "./limitsShared";
+import { LIMITS } from "../shared/limits";
 
 /*
  * What AI costs (docs/workspace/06-data.md, "AI"). Every model call is kept as
@@ -19,7 +21,7 @@ import { logAiUsage } from "./usageLog";
 /** Millionths of a dollar: integers, so sums never drift. */
 export const MICROS_PER_DOLLAR = 1_000_000;
 /** The default monthly AI allowance per person (06, "Limits"). */
-export const DEFAULT_AI_ALLOWANCE_MICROS = 2 * MICROS_PER_DOLLAR;
+export const DEFAULT_AI_ALLOWANCE_MICROS = LIMITS.ai_month.defaultValue;
 /** The allowance warns once, here. */
 export const AI_ALLOWANCE_WARN_SHARE = 0.8;
 
@@ -279,9 +281,9 @@ function logRunGrowth(accountId: Id<"accounts">, schoolId: Id<"schools"> | undef
     logAiUsage({ ...base, source: "own_subscription", model: leadingModel(entries, "own_subscription"), tokens: growth.ownTokens, micros: growth.ownCostMicros, reportedMicros: 0 });
 }
 
-/** The person's monthly allowance. Per-person and per-school overrides arrive with the Limits tab (Phase 9). */
-export async function allowanceMicros(_ctx: QueryCtx, _accountId: Id<"accounts">) {
-  return DEFAULT_AI_ALLOWANCE_MICROS;
+/** The person's monthly allowance: the default, or the most specific override still running (09, "Limits"). */
+export async function allowanceMicros(ctx: QueryCtx, accountId: Id<"accounts">, schoolId?: Id<"schools">) {
+  return (await effectiveLimit(ctx, { accountId, ...(schoolId ? { schoolId } : {}) }, "ai_month", Date.now())).value;
 }
 
 export const ALLOWANCE_SPENT_MESSAGE = "You've used this month's AI. It resets on the 1st.";
@@ -319,8 +321,27 @@ export async function schoolAiMonth(ctx: QueryCtx, schoolId: Id<"schools">, peop
     .withIndex("by_school_month", (q) => q.eq("schoolId", schoolId).eq("month", month(now)))
     .take(MONTH_ROWS_READ);
   const spent = rows.reduce((sum, row) => sum + row.costMicros, 0);
-  const allowance = Math.max(1, people) * DEFAULT_AI_ALLOWANCE_MICROS;
+  const each = (await effectiveLimit(ctx, { schoolId }, "ai_month", now)).value;
+  const allowance = Math.max(1, people) * each;
   return { share: Math.min(1, spent / allowance), people: rows.length, partial: rows.length === MONTH_ROWS_READ };
+}
+
+/**
+ * Each person's AI this month as a share of their own allowance, for School
+ * admin › People. Only people who used AI are read; the rest are at 0.
+ */
+export async function schoolAiShares(ctx: QueryCtx, schoolId: Id<"schools">, now: number) {
+  const rows = await ctx.db
+    .query("aiUsageMonth")
+    .withIndex("by_school_month", (q) => q.eq("schoolId", schoolId).eq("month", month(now)))
+    .take(MONTH_ROWS_READ);
+  const shares = new Map<string, number>();
+  for (const row of rows) {
+    if (row.costMicros <= 0) continue;
+    const each = (await effectiveLimit(ctx, { accountId: row.accountId, schoolId }, "ai_month", now)).value;
+    shares.set(row.accountId, Math.min(1, row.costMicros / Math.max(1, each)));
+  }
+  return shares;
 }
 
 /** Everyone's AI this month in dollars, with OpenRouter's reported cost beside it: what the superadmin sees. */

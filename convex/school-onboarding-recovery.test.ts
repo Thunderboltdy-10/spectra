@@ -45,7 +45,7 @@ describe("initial school administrator invitation recovery", () => {
     })).rejects.toThrow("already completed");
   });
 
-  it("resumes a cancelled school without duplicating its school or limits", async () => {
+  it("resumes a cancelled school without duplicating it", async () => {
     const { t, asOperator, school } = await fixture();
     await asOperator.mutation(api.schools.cancelOnboarding, { sagaId: school.sagaId, reason: "Lost administrator invitation" });
     expect(await t.run((ctx) => ctx.db.get(school.schoolId))).toMatchObject({ status: "archived" });
@@ -57,7 +57,6 @@ describe("initial school administrator invitation recovery", () => {
     expect(resumed).toMatchObject({ status: "invited" });
     expect(resumed?.errorSummary).toBeUndefined();
     expect(await t.run((ctx) => ctx.db.query("schools").collect())).toHaveLength(1);
-    expect(await t.run((ctx) => ctx.db.query("limitPolicies").collect())).toHaveLength(1);
   });
 
   it("requires an operator and preserves the invitation when the replacement violates school domains", async () => {

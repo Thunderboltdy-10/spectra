@@ -371,6 +371,7 @@ function MemberLine({
         {STATUS_WORD[person.status] ? `${STATUS_WORD[person.status]}, ` : ""}
         {person.lastSeenAt ? `seen ${formatRelative(person.lastSeenAt).toLowerCase()}` : "not signed in yet"}
       </span>
+      <AiShare share={person.aiShare ?? 0} />
       <SelectField
         ariaLabel={`Role for ${person.name}`}
         value={person.role}
@@ -426,5 +427,18 @@ function EarlierInvitations({ invitations, onAgain }: { invitations: Invitation[
         </ul>
       ) : null}
     </div>
+  );
+}
+
+/** AI this month against the person's allowance: a short bar that turns amber past 80% and red at the end. */
+function AiShare({ share }: { share: number }) {
+  const percent = Math.round(share * 100);
+  return (
+    <span className="admin-person-ai" data-tone={share >= 1 ? "out" : share >= 0.8 ? "near" : undefined} title={`AI this month: ${percent}% of their allowance`}>
+      <span className="admin-person-ai-bar" aria-hidden>
+        <i style={{ width: `${Math.max(share > 0 ? 4 : 0, percent)}%` }} />
+      </span>
+      <span>{percent}% AI</span>
+    </span>
   );
 }

@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useSpectraRouter as useRouter } from "@/features/spectra/hooks/use-spectra-router";
 import { KeyRound, Plus, Save } from "@/components/icons/glyph-icons";
+import { Icon } from "@/components/icons";
 import { toast } from "@/components/ui/toast";
 import {
   getAdministration,
@@ -39,8 +40,10 @@ import {
 import { describeFailure } from "@/components/ui/truthful-state";
 import { humanizePublicFailure } from "@/features/spectra/bridge/humanize";
 import { auditActionWords, auditTargetWords } from "@/features/spectra/administration/audit-words";
-import { formatMeter, thirtyDaysBefore, USAGE_METERS, UsageDayChart } from "@/features/spectra/administration/usage-chart";
-import { useMeterSeries } from "@/features/spectra/telemetry/access";
+import { ScopedUsage } from "@/features/spectra/administration/scoped-usage";
+import { SchoolLimits } from "@/features/spectra/administration/limits";
+import { SchoolDaysCard } from "@/features/spectra/administration/school-days";
+import { SchoolSetupCard } from "@/features/spectra/administration/school-setup";
 import { PeopleSurface } from "@/features/spectra/administration/people/people-surface";
 import { MessageDialog } from "@/features/spectra/administration/people/message-dialog";
 import type { Person } from "@/features/spectra/administration/people/people-model";
@@ -90,6 +93,10 @@ type SchoolGroup = {
   type: string;
   source: "manual" | "managebac";
   memberCount: number;
+  /** Leaders assign work and add or remove people (11). ManageBac's teachers lead their classes. */
+  leaderAccountIds?: string[];
+  /** Only for groups made here. */
+  memberAccountIds?: string[];
   updatedAt: number;
 };
 
@@ -276,6 +283,7 @@ function OverviewSurface({
 
   return (
     <div className="admin-page">
+      <SchoolSetupCard data={data} operator={operator} onTab={onTab} />
       {needs.length ? (
         <section>
           <AdminSectionHeader title="Needs you" />
@@ -587,7 +595,14 @@ export function SchoolAdminShell() {
         ) : tab === "agents" ? (
           <AgentsSurface operatorSessionId={operatorSessionId} refreshKey={refreshKey} />
         ) : tab === "integrations" ? (
-          session ? <ManageBacSurface overview={overview} operator /> : <ManageBacIntegrationShell embedded />
+          session ? (
+            <ManageBacSurface overview={overview} operator />
+          ) : (
+            <div className="admin-page">
+              <ManageBacIntegrationShell embedded />
+              <SchoolDaysCard />
+            </div>
+          )
         ) : tab === "governance" ? (
           <RightsSurface />
         ) : tab === "feedback" ? (
@@ -633,12 +648,47 @@ function GroupsSurface({ operatorSessionId, busy, mutate, refreshKey, readOnly }
     "Couldn’t read the groups. Check your connection, then try again.",
   );
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<SchoolGroup | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [type, setType] = useState("class");
   const [members, setMembers] = useState<string[]>([]);
+  const [leaders, setLeaders] = useState<string[]>([]);
+  const [find, setFind] = useState("");
   const groups = read.data?.[0].groups ?? [];
   const people = read.data?.[1].people ?? [];
+  const nameOf = new Map(people.map((person) => [person.accountId, person.name]));
+  const shownPeople = find.trim()
+    ? people.filter((person) => `${person.name} ${person.email}`.toLowerCase().includes(find.trim().toLowerCase()))
+    : people;
+
+  function openFor(group: SchoolGroup | null) {
+    setEditing(group);
+    setName(group?.name ?? "");
+    setDescription(group?.description ?? "");
+    setType(group?.type ?? "custom");
+    setMembers(group?.memberAccountIds ?? []);
+    setLeaders(group?.leaderAccountIds ?? []);
+    setFind("");
+    setOpen(true);
+  }
+
+  function toggleMember(accountId: string, on: boolean) {
+    setMembers((current) => (on ? [...current, accountId] : current.filter((id) => id !== accountId)));
+    if (!on) setLeaders((current) => current.filter((id) => id !== accountId));
+  }
+
+  function toggleLeader(accountId: string) {
+    const leading = leaders.includes(accountId);
+    setLeaders((current) => (leading ? current.filter((id) => id !== accountId) : [...current, accountId]));
+    if (!leading && !members.includes(accountId)) setMembers((current) => [...current, accountId]);
+  }
+
+  function leaderWords(group: SchoolGroup) {
+    const named = (group.leaderAccountIds ?? []).map((id) => nameOf.get(id)).filter(Boolean) as string[];
+    if (!named.length) return null;
+    return `Led by ${named.slice(0, 2).join(" and ")}${named.length > 2 ? ` and ${named.length - 2} more` : ""}`;
+  }
 
   return (
     <div className="admin-page">
@@ -646,9 +696,9 @@ function GroupsSurface({ operatorSessionId, busy, mutate, refreshKey, readOnly }
         <AdminSectionHeader
           title="Groups and classes"
           count={read.data ? groups.length : undefined}
-          detail="Write to a class, a department or any group of people at once. Classes from ManageBac keep themselves up to date."
+          detail="Clubs, teams and year groups, with the people who lead them. Classes from ManageBac keep themselves up to date, and their teachers lead them."
           action={
-            <AdminButton tone="primary" disabled={readOnly} onClick={() => setOpen(true)}>
+            <AdminButton tone="primary" disabled={readOnly} onClick={() => openFor(null)}>
               <Plus size={13} />
               New group
             </AdminButton>
@@ -666,11 +716,22 @@ function GroupsSurface({ operatorSessionId, busy, mutate, refreshKey, readOnly }
                 <span className="admin-line-main">
                   <strong>{group.name}</strong>
                   <span>{group.description || plain(group.type)}</span>
+                  {leaderWords(group) ? (
+                    <span className="group-leaders">
+                      <Icon name="star" size={12} aria-hidden />
+                      {leaderWords(group)}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="admin-line-meta">
                   {group.memberCount} {group.memberCount === 1 ? "person" : "people"}
                 </span>
-                <span className="admin-line-meta w-[132px]">
+                <span className="admin-line-meta flex w-[132px] gap-3">
+                  {group.source === "manual" ? (
+                    <InlineLink disabled={readOnly} onClick={() => openFor(group)}>
+                      Change
+                    </InlineLink>
+                  ) : null}
                   {group.source === "manual" ? (
                     <InlineLink
                       disabled={readOnly || busy === `group-${group.groupId}`}
@@ -694,8 +755,8 @@ function GroupsSurface({ operatorSessionId, busy, mutate, refreshKey, readOnly }
       <AdminDialog
         open={open}
         onClose={() => setOpen(false)}
-        title="New group"
-        detail="A group is who a message can go to. It does not change what anyone can do in Spectra."
+        title={editing ? editing.name : "New group"}
+        detail="Members get the group’s workspace. Leaders can also assign work and add or remove people."
         footer={
           <>
             <AdminButton onClick={() => setOpen(false)}>Cancel</AdminButton>
@@ -703,16 +764,16 @@ function GroupsSurface({ operatorSessionId, busy, mutate, refreshKey, readOnly }
               tone="primary"
               disabled={!name.trim() || busy === "create-group"}
               onClick={() =>
-                void mutate("create-group", "createGroup", { name, description, type, memberAccountIds: members }, `${name} created.`).then((done) => {
-                  if (!done) return;
-                  setOpen(false);
-                  setName("");
-                  setDescription("");
-                  setMembers([]);
+                void (
+                  editing
+                    ? mutate("create-group", "updateGroup", { groupId: editing.groupId, name, description, memberAccountIds: members, leaderAccountIds: leaders }, `${name} saved.`)
+                    : mutate("create-group", "createGroup", { name, description, type, memberAccountIds: members, leaderAccountIds: leaders }, `${name} created.`)
+                ).then((done) => {
+                  if (done) setOpen(false);
                 })
               }
             >
-              Create group
+              {editing ? "Save group" : "Create group"}
             </AdminButton>
           </>
         }
@@ -720,37 +781,56 @@ function GroupsSurface({ operatorSessionId, busy, mutate, refreshKey, readOnly }
         <div className="space-y-4">
           <TextField label="Name" value={name} onChange={setName} />
           <TextAreaField label="What it is for" value={description} onChange={setDescription} rows={3} />
-          <SelectField
-            label="Kind"
-            value={type}
-            onChange={setType}
-            options={[
-              { value: "class", label: "Class" },
-              { value: "department", label: "Department" },
-              { value: "programme", label: "Programme" },
-              { value: "custom", label: "Other" },
-            ]}
-          />
+          {editing ? null : (
+            <SelectField
+              label="Kind"
+              value={type}
+              onChange={setType}
+              options={[
+                { value: "custom", label: "Club, team or other" },
+                { value: "class", label: "Class" },
+                { value: "department", label: "Department" },
+                { value: "programme", label: "Programme" },
+              ]}
+            />
+          )}
           <fieldset>
-            <legend className="mb-2 text-micro font-medium text-[var(--text-secondary)]">People in it</legend>
-            <div className="max-h-48 space-y-1 overflow-y-auto rounded-control border border-[var(--border-default)] p-2">
-              {people.map((person) => (
-                <label key={person.accountId} className="flex items-center gap-3 rounded-chip px-2 py-2 text-micro hover:bg-[var(--bg-secondary)]">
-                  <input
-                    type="checkbox"
-                    checked={members.includes(person.accountId)}
-                    onChange={(event) =>
-                      setMembers((current) =>
-                        event.target.checked ? [...current, person.accountId] : current.filter((id) => id !== person.accountId),
-                      )
-                    }
-                  />
-                  <span className="min-w-0 flex-1">
-                    <strong className="block truncate">{person.name}</strong>
-                    <span className="truncate text-micro text-[var(--text-tertiary)]">{person.email}</span>
-                  </span>
-                </label>
-              ))}
+            <legend className="mb-2 flex w-full items-center justify-between text-micro font-medium text-[var(--text-secondary)]">
+              <span>People in it</span>
+              <span className="group-counts" aria-live="polite">
+                {members.length} {members.length === 1 ? "person" : "people"}
+                {leaders.length ? `, ${leaders.length} ${leaders.length === 1 ? "leader" : "leaders"}` : ""}
+              </span>
+            </legend>
+            {people.length > 8 ? (
+              <input className="group-find" type="search" aria-label="Find a person" placeholder="Find a person" value={find} onChange={(event) => setFind(event.target.value)} />
+            ) : null}
+            <div className="max-h-60 space-y-1 overflow-y-auto rounded-control border border-[var(--border-default)] p-2">
+              {shownPeople.map((person) => {
+                const member = members.includes(person.accountId);
+                const leading = leaders.includes(person.accountId);
+                return (
+                  <div key={person.accountId} className="group-person" data-member={member || undefined}>
+                    <label className="flex min-w-0 flex-1 items-center gap-3">
+                      <input type="checkbox" checked={member} onChange={(event) => toggleMember(person.accountId, event.target.checked)} />
+                      <span className="min-w-0 flex-1">
+                        <strong className="block truncate">{person.name}</strong>
+                        <span className="truncate text-micro text-[var(--text-tertiary)]">{person.email}</span>
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      className="group-leader-toggle"
+                      aria-pressed={leading}
+                      aria-label={`${person.name} leads this group`}
+                      onClick={() => toggleLeader(person.accountId)}
+                    >
+                      <Icon name="star" size={13} />
+                      Leader
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </fieldset>
         </div>
@@ -858,11 +938,7 @@ function storedWords(stored: SchoolAdministrationOverview["usage"]["stored"]) {
 /** The meters a school is measured by, in its own words, and how each is written. */
 function UsageSurface({ overview, operatorSessionId }: { overview: SchoolAdministrationOverview; operatorSessionId?: string }) {
   const { completeThrough, people } = overview.usage;
-  const limits = overview.limits;
   // The meters are summed by the telemetry service (06), read with a token for this school only.
-  const { meters, error } = useMeterSeries({ schoolId: overview.school.schoolId, operatorSessionId }, thirtyDaysBefore(completeThrough), completeThrough);
-  const totals = meters?.totals ?? {};
-  const series = meters?.series ?? [];
   return (
     <div className="admin-page">
       {overview.usage.stored ? (
@@ -876,28 +952,16 @@ function UsageSurface({ overview, operatorSessionId }: { overview: SchoolAdminis
         </section>
       ) : null}
 
-      <section>
-        <AdminSectionHeader title="The last 30 days" detail={`The school’s totals over the last 30 days, counted up to ${completeThrough}. Nobody’s artifact is read to count them.`} />
-        <TallySheet>
-          {USAGE_METERS.map((item) => (
-            <MetricCard key={item.key} metric={item.metric} asOf={completeThrough} label={item.label} value={formatMeter(totals[item.key], item.unit)} detail={item.detail} />
-          ))}
-        </TallySheet>
-      </section>
+      <ScopedUsage
+        through={completeThrough}
+        school={{ id: overview.school.schoolId, name: overview.school.name }}
+        tokenScope={{ schoolId: overview.school.schoolId, operatorSessionId }}
+        peopleNames={people ?? {}}
+      />
 
-      <section>
-        <AdminSectionHeader title="Day by day" />
-        {error ? <p className="admin-footnote">The day-by-day numbers could not be read: {error}</p> : null}
-        <UsageDayChart series={series} through={completeThrough} people={people ?? {}} />
-      </section>
+      <SchoolLimits operatorSessionId={operatorSessionId} people={people ?? {}} />
 
-      <PrivacyNotice>
-        {limits.enforcement === "enforced"
-          ? "Usage limits are on for this school: new AI requests stop once a limit is reached. The platform team sets them."
-          : limits.enforcement === "simulate"
-            ? "Usage limits are being tried out for this school. Nothing is blocked."
-            : "This school has no usage limits."}
-      </PrivacyNotice>
+      <PrivacyNotice>Each person has a monthly AI allowance and their own storage. New AI requests stop for someone once their month is used; the platform team can give more.</PrivacyNotice>
     </div>
   );
 }

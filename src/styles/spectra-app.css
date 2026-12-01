@@ -82,7 +82,13 @@ body {
   font-family: inherit;
   font-size: var(--text-micro);
   color: var(--text-tertiary);
-  opacity: 0.8;
+}
+
+/* The rail sits on the desk, a step darker than paper: its quiet text moves
+   one step darker too, so it keeps AA there and on hover. */
+:root:not(.dark) .spectra-shell-sidebar {
+  --text-tertiary: #605a53;
+  --text-placeholder: #605a53;
 }
 
 .spectra-shell-rail-marker {
@@ -2436,7 +2442,7 @@ body {
   --ink-red: #c42a4a;
   --ink-orange: #b0560a;
   --ink-yellow: #8a6a00;
-  --ink-green: #12825a;
+  --ink-green: #0d7350;
   --ink-blue: #236eb4;
   --ink-violet: #6a4de8;
 

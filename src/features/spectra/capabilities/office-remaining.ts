@@ -332,6 +332,11 @@ const DOCUMENT_SPECS: Spec<"document">[] = [
     { delta: "insert-paragraph", touches: ["body"], manifest: "insert_callout" },
   ],
   [
+    "insert.callout.answer",
+    "Insert an answer box where students write in an assignment.",
+    { delta: "insert-paragraph", touches: ["body"], manifest: "insert_callout" },
+  ],
+  [
     "insert.table",
     "Insert a table at the caret.",
     {

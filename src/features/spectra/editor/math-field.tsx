@@ -90,6 +90,13 @@ export function setMathSourceMode(next: boolean) {
   emit();
 }
 
+let opening: string | null = null;
+
+/** What the next equation to open starts with, as if typed: a power typed in the sentence carries on inside it. */
+export function openMathWith(template: string) {
+  opening = template;
+}
+
 export function registerMathEditor(editor: ActiveMath) {
   active = editor;
   return () => {
@@ -169,8 +176,16 @@ export function MathField({ value, inline, label, onChange, onExit, fallback }: 
           requestAnimationFrame(() => element.focus());
         },
       });
+      const start = opening;
+      opening = null;
       requestAnimationFrame(() => {
-        if (!cancelled) element.focus();
+        if (cancelled) return;
+        element.focus();
+        if (start) {
+          element.executeCommand("moveToMathfieldEnd");
+          element.insert(start, { format: "latex", selectionMode: "placeholder", focus: true });
+          commit();
+        }
       });
       cleanup = () => {
         unregister();

@@ -5,8 +5,9 @@ import { NodeSelection, Selection } from "@tiptap/pm/state";
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from "@tiptap/react";
 import { useEffect, useMemo, useRef } from "react";
 import { EquationPreview } from "./equation-preview";
-import { MathField, preloadMathField, registerMathEditor, templateAsLatex, useMathSourceMode } from "./math-field";
+import { MathField, openMathWith, preloadMathField, registerMathEditor, templateAsLatex, useMathSourceMode } from "./math-field";
 import { latexToEquation } from "../lenses/equation-interchange";
+import { TYPED_MATH_RULE, typedMath } from "./equation-typing";
 
 /*
  * Equations are typed where they sit on the page, as in Word: selecting one
@@ -100,7 +101,19 @@ function EquationBody({ props, inline }: { props: NodeViewProps; inline: boolean
     [editing, inline, latex],
   );
   const unsupported = validation && !validation.supported ? validation.diagnostics[0] ?? "unsupported syntax" : null;
-  const change = (next: string) => updateAttributes({ latex: next });
+  // An attribute step leaves the selection on the equation, so the editor
+  // stays open while it is typed in (a markup change would close it after
+  // every key).
+  const change = (next: string) => {
+    const pos = typeof getPos === "function" ? getPos() : undefined;
+    if (typeof pos !== "number" || editor.state.doc.nodeAt(pos)?.attrs.latex === next) {
+      if (typeof pos !== "number") updateAttributes({ latex: next });
+      return;
+    }
+    const tr = editor.state.tr.setNodeAttribute(pos, "latex", next);
+    if (!(tr.selection instanceof NodeSelection) || tr.selection.from !== pos) tr.setSelection(NodeSelection.create(tr.doc, pos));
+    editor.view.dispatch(tr);
+  };
   const exit = (direction: "forward" | "backward") => leaveEquation(editor, getPos, direction);
   const preview = latex
     ? <EquationPreview latex={latex} displayMode={!inline} forceRender={editing} />
@@ -227,6 +240,40 @@ export const InlineEquation = Node.create({
           const whole = match[0];
           const start = range.from + whole.indexOf("$");
           state.tr.replaceWith(start, range.to, this.type.create({ latex }));
+        },
+      }),
+      // A power opens the equation as it is typed: `x^` becomes x with its
+      // exponent waiting, the keys go straight into it, and → leaves.
+      new InputRule({
+        find: /(?:^|\s)(\S+)\^$/,
+        handler: ({ state, range, match }) => {
+          const token = match[1] ?? "";
+          if (!typedMath(`${token}^2`) || /[\^_\\]/.test(token)) return null;
+          const $from = state.doc.resolve(range.from);
+          if ($from.parent.type.spec.code || $from.marks().some((mark) => mark.type.name === "code")) return null;
+          const start = range.to - token.length;
+          const { tr } = state;
+          tr.replaceWith(start, range.to, this.type.create({ latex: token }));
+          tr.setSelection(NodeSelection.create(tr.doc, start));
+          preloadMathField();
+          openMathWith("^{#?}");
+        },
+      }),
+      // `x^2`, `a_n` or `\frac{1}{2}` followed by a space: the word becomes the
+      // equation and the space stays after it, so the sentence carries on.
+      new InputRule({
+        find: TYPED_MATH_RULE,
+        handler: ({ state, range, match }) => {
+          const token = match[1] ?? "";
+          const latex = typedMath(token);
+          if (!latex) return null;
+          const $from = state.doc.resolve(range.from);
+          if ($from.parent.type.spec.code || $from.marks().some((mark) => mark.type.name === "code")) return null;
+          // The typed space is not in the page yet: the word ends at the caret.
+          const start = range.to - token.length;
+          const { tr } = state;
+          tr.replaceWith(start, range.to, this.type.create({ latex }));
+          tr.insertText(" ", tr.mapping.map(range.to));
         },
       }),
     ];

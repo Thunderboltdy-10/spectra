@@ -89,11 +89,14 @@ export async function releaseSnapshotObject(ctx: MutationCtx, schoolId: Id<"scho
   // A deletion page can be retried after a row was deleted but before the
   // release was observed; counting the surviving references makes that retry
   // idempotent and never double-releases a shared snapshot object.
-  const [after, before] = await Promise.all([
+  // Sent copies and hand-ins (11-sharing.md) hold snapshots of their own.
+  const [after, before, sent, handedIn] = await Promise.all([
     ctx.db.query("spectraArtifactVersions").withIndex("by_snapshot_ref", (q) => q.eq("snapshotRef", snapshotRef)).collect(),
     ctx.db.query("spectraArtifactVersions").withIndex("by_before_snapshot_ref", (q) => q.eq("beforeSnapshotRef", snapshotRef)).collect(),
+    ctx.db.query("sentCopies").withIndex("by_snapshot", (q) => q.eq("snapshotRef", snapshotRef)).collect(),
+    ctx.db.query("handIns").withIndex("by_snapshot", (q) => q.eq("snapshotRef", snapshotRef)).collect(),
   ]);
-  const refCount = after.length + before.length;
+  const refCount = after.length + before.length + sent.filter((row) => row.schoolId === schoolId).length + handedIn.filter((row) => row.schoolId === schoolId).length;
   await ctx.db.patch(object._id, {
     refCount,
     lastReferencedAt: Date.now(),

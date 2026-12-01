@@ -340,6 +340,34 @@ Files: 11; 02 (edits by other people); 04 (assignments in Tasks).
 
 Acceptance: 11's "Done when", tested with the superadmin account as a student and Andrew Freeman as the teacher.
 
+As shipped:
+
+- Share opens on **Send a copy** (people, classes and groups of the person's school, at most 50 people and 10 places)
+  with **Edit together** beside it, which keeps the existing invitations. A send is one `sentCopies` row per place
+  (one per batch for people) holding one content-addressed snapshot in R2; `sentCopyRecipients` only for people.
+  The copy becomes the member's own artifact the first time they open it. Send a new version and Unsend work from the
+  same sheet.
+- **Shared with me** is a band at the top of the Library's Shared view; "Shared in this class" and "Assignments" are
+  sections on a class's shelf (and on a workspace folder's). Sharing notices in the bell are derived and never
+  unread; there are no opened receipts for senders.
+- Leaders are the workspace's owner and a school group's `leader` (the old `manager` reads as one). Assign to a class
+  (any work but agents, timetables and tasks) sets a title, instructions, a due time or none and the classes; each
+  member's copy is made on first open, and a quiz is taken from the template shared with the workspace instead.
+- Answer boxes are a callout kind; with "Only the answer boxes can be edited" on, the copy's editor refuses any edit
+  outside them (sync and undo pass). Hand in freezes the copy (a quiz: its latest finished attempt), with or without
+  AI changes; Take back reopens it until it is returned. Return with a score and feedback, Remind (at most hourly),
+  and Export scores (CSV) are on the assignment page; the hand-in bar sits on the work itself.
+- Assignments appear in Tasks with their class's colour and a check that only handing in ticks.
+- Writing: Export (Library menu, one or many) writes PDF, or Word, PowerPoint and Excel through the studios' own
+  writers, as one file (PDF of anything, Word of documents) or a zip; `x^` opens an equation and types into it, → leaves
+  it, and `a_n`, `\alpha` and other forms become one at the space; the editor no longer closes after each key; a
+  sandboxed visual whose height flips between two values keeps the taller one instead of twitching; autocomplete stays
+  quiet in lists and code, after Escape in that paragraph, waits longer after a quick burst and drops any answer slower
+  than 100 ms.
+- Left for later, by rule (smallest safe step): the AI sending or assigning, email invitations, "Can comment",
+  extra leaders on a workspace, a copy's provenance line, comparing a hand-in with the original, and a collaborator's
+  delete of a synced document waiting in the owner's Needs you.
+
 Why here: editing together relies on the sync protocol (Phase 3) for synced artifacts, and assignments appear in Tasks
 (Phase 5).
 

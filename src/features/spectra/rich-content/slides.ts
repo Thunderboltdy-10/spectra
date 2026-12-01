@@ -329,7 +329,7 @@ function flatten(blocks: readonly RichBlock[], level: number | undefined, listIt
         const opens = leading && Boolean(listItem);
         const inner = flatten(block.blocks, level, opens ? listItem : undefined);
         const own: Pick<PresentationParagraph, "block" | "tone"> =
-          block.type === "callout" ? { block: "callout", tone: block.tone } : { block: "quote" };
+          block.type === "callout" ? { block: "callout", tone: block.tone === "answer" ? "info" : block.tone } : { block: "quote" };
         output.push(
           ...inner.map((paragraph) => {
             // Later in a list item, its lines say so, so they read back into the item.

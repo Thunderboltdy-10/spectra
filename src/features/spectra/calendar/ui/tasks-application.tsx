@@ -25,6 +25,10 @@ import { TaskLinks } from "../../components/task/task-links";
 import { CalendarTabs } from "./calendar-frame";
 import { MakePlanButton, OwnNotes, OwnTitle, richNotes } from "./own-item-fields";
 import { LayerGroup } from "./calendar-sidebar";
+import { useSpectraRouter } from "../../hooks/use-spectra-router";
+import { workspaceInk } from "../../organization/node-identity";
+import { workTypeMeta } from "../../artifacts/presentation";
+import { MEMBER_STATE_WORDS, type MemberState } from "../../sharing/sharing-words";
 
 /*
  * Tasks (docs/workspace/04, "Tasks"): everything to do in one list, grouped by
@@ -47,6 +51,8 @@ type Shown = TaskRow & {
   links?: string[];
   /** A task made before tasks were rows: it opens as its task work. */
   workId?: string;
+  /** An assignment (11): where the person stands, and their copy once they have one. */
+  assignment?: { state: MemberState; copyArtifactId?: string };
 };
 
 const LEAVE_MS = 900;
@@ -66,6 +72,8 @@ async function calendarPost(body: Record<string, unknown>) {
 export function TasksApplication() {
   const own = useQuery(api.calendar.taskList, useAuthedArgs({}, "account"));
   const outside = useQuery(api.calendarLayers.tasks, useAuthedArgs({}, "account"));
+  const assignments = useQuery(api.assignments.mine, useAuthedArgs({}, "account"));
+  const router = useSpectraRouter();
   const layers = useCalendarLayers();
   const classOf = useDeadlineClasses();
   const book = useClassBook();
@@ -132,6 +140,26 @@ export function TasksApplication() {
       ink: layerInk(list?.colour ?? list?.connection?.colour),
       place: list?.name,
       mark: list?.source === "microsoft" ? "outlook" : "google",
+    });
+  }
+
+  // Assignments are tasks with an artifact attached; handing in is what marks them done.
+  for (const assignment of assignments ?? []) {
+    const handed = assignment.state === "handed_in" || assignment.state === "returned";
+    rows.push({
+      key: `assignment:${assignment.assignmentId}`,
+      id: String(assignment.assignmentId),
+      source: "assignment",
+      title: assignment.title,
+      notes: assignment.instructions,
+      dueAt: assignment.dueAt,
+      allDay: false,
+      done: handed,
+      doneAt: assignment.handedInAt,
+      ink: workspaceInk(assignment.place.color),
+      place: assignment.place.title,
+      mark: workTypeMeta[assignment.blueprintKey as keyof typeof workTypeMeta]?.glyph,
+      assignment: { state: assignment.state, copyArtifactId: assignment.copyArtifactId ? String(assignment.copyArtifactId) : undefined },
     });
   }
 
@@ -223,6 +251,9 @@ export function TasksApplication() {
     onOpenSchool: school.open,
     onEdit: edit,
     onPlan: makePlan,
+    // An assignment opens the person's copy, with Hand in in its header; before that, the assignment.
+    onOpenAssignment: (row: Shown) =>
+      router.push(row.assignment?.copyArtifactId ? `/library/${row.assignment.copyArtifactId}` : `/assignments/${row.id}`),
   };
 
   const classes = new Map<string, { ink: string; count: number }>();
@@ -522,6 +553,7 @@ function TaskLine({
   onOpenSchool,
   onEdit,
   onPlan,
+  onOpenAssignment,
 }: {
   row: Shown;
   index: number;
@@ -535,6 +567,7 @@ function TaskLine({
   onOpenSchool: (recordId: string) => void;
   onEdit: (row: Shown, fields: Record<string, unknown>) => Promise<void>;
   onPlan: (row: Shown) => Promise<void>;
+  onOpenAssignment: (row: Shown) => void;
 }) {
   const isOpen = opened === row.key;
   const writing = isOpen && row.editable;
@@ -572,6 +605,12 @@ function TaskLine({
     >
       <div className="tasks-row-inner">
         <div className="tasks-row-line">
+          {row.assignment ? (
+            // Handing it in is what marks it done, so its state shows where the tick would be.
+            <span className="tasks-check is-assignment" data-state={row.assignment.state} title={MEMBER_STATE_WORDS[row.assignment.state]}>
+              <Icon name={done ? "check" : "task"} size={13} aria-label={MEMBER_STATE_WORDS[row.assignment.state]} />
+            </span>
+          ) : (
           <button
             type="button"
             role="checkbox"
@@ -582,6 +621,7 @@ function TaskLine({
           >
             <Icon name="check" size={13} />
           </button>
+          )}
           {writing ? (
             <div className="tasks-row-main is-writing" onKeyDown={(event) => event.key === "Escape" && onOpen(null)}>
               <OwnTitle value={row.title} done={done} className="tasks-row-title-field" onSave={(title) => onEdit(row, { title })} />
@@ -604,7 +644,7 @@ function TaskLine({
           ) : null}
           {/* Every row keeps the mark's place, so due dates line up. */}
           <span className="tasks-row-mark">
-            {row.mark ? <Icon name={row.mark} size={14} aria-label={row.source === "school" ? "From school" : "From your list"} /> : null}
+            {row.mark ? <Icon name={row.mark} size={14} aria-label={row.source === "school" ? "From school" : row.source === "assignment" ? "An assignment" : "From your list"} /> : null}
           </span>
         </div>
         {isOpen ? (
@@ -626,6 +666,18 @@ function TaskLine({
                 <Link href={`/calendar?at=${row.dueAt}`} className="tasks-action">
                   <Icon name="calendar" size={14} />
                   Show in Calendar
+                </Link>
+              ) : null}
+              {row.assignment ? (
+                <button type="button" className="tasks-action" data-life-launch onClick={() => onOpenAssignment(row)}>
+                  <Icon name="openFull" size={14} />
+                  {row.assignment.state === "not_started" ? "Start" : "Open your copy"}
+                </button>
+              ) : null}
+              {row.assignment ? (
+                <Link href={`/assignments/${row.id}`} className="tasks-action is-quiet">
+                  <Icon name="task" size={14} />
+                  The assignment
                 </Link>
               ) : null}
               {row.source === "school" && row.recordId ? (

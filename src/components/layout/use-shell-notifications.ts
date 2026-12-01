@@ -13,6 +13,7 @@ import {
   type SpectraPlannerReminderNotification,
   type SpectraSchoolMessage,
   type SpectraShareInvitation,
+  type SpectraSharingNotice,
   type SpectraSourceDeleteNotice,
   type SpectraTimetableReminderNotification,
 } from "@/features/spectra/data/api";
@@ -20,7 +21,7 @@ import { spectraBus } from "@/features/spectra/events";
 import { mutateAdministration } from "@/features/spectra/administration/api";
 import { buildShellNotifications, type ShellNotification } from "./shell-notifications";
 
-const TONE: Record<ShellNotification["kind"], "needs" | "info"> = { share: "info", comment: "info", planner: "needs", timetable: "needs", message: "info", "source-delete": "info" };
+const TONE: Record<ShellNotification["kind"], "needs" | "info"> = { share: "info", comment: "info", planner: "needs", timetable: "needs", message: "info", "source-delete": "info", sharing: "needs" };
 
 /**
  * The account's notifications: shares, comments, planner and timetable
@@ -35,6 +36,7 @@ export function useShellNotifications() {
   const [invitations, setInvitations] = useState<SpectraShareInvitation[]>([]);
   const [messages, setMessages] = useState<SpectraSchoolMessage[]>([]);
   const [sourceDeletes, setSourceDeletes] = useState<SpectraSourceDeleteNotice[]>([]);
+  const [sharing, setSharing] = useState<SpectraSharingNotice[]>([]);
   const markSourceDeletesRead = useMutation(api.sourceDeletes.markRead);
   const restoreSourceDelete = useMutation(api.sourceDeletes.restore);
   // What the user already knew of; anything new after the first load reaches them through the island.
@@ -50,6 +52,7 @@ export function useShellNotifications() {
       setInvitations(center.invitations);
       setMessages(center.messages ?? []);
       setSourceDeletes(center.sourceDeletes ?? []);
+      setSharing(center.sharing ?? []);
       const fresh = buildShellNotifications(center);
       const before = known.current;
       if (before) {
@@ -87,12 +90,12 @@ export function useShellNotifications() {
   }, [refresh]);
 
   const items = useMemo(
-    () => buildShellNotifications({ comments, planner, timetable, invitations, messages, sourceDeletes }),
-    [comments, invitations, messages, planner, sourceDeletes, timetable],
+    () => buildShellNotifications({ comments, planner, timetable, invitations, messages, sourceDeletes, sharing }),
+    [comments, invitations, messages, planner, sharing, sourceDeletes, timetable],
   );
   // Pending share invitations are outstanding actions, not clearable unread
   // notifications: they stay listed with their Review link but never count.
-  const unreadCount = items.filter((item) => !item.readAt && item.kind !== "share").length;
+  const unreadCount = items.filter((item) => !item.readAt && item.kind !== "share" && item.kind !== "sharing").length;
 
   const markAllRead = useCallback(async () => {
     const unread = <T extends { _id: string; readAt?: number }>(rows: T[]) => rows.filter((item) => !item.readAt).map((item) => item._id);
@@ -111,7 +114,7 @@ export function useShellNotifications() {
 
   const markRead = useCallback(
     async (item: ShellNotification) => {
-      if (item.readAt || item.kind === "share") return;
+      if (item.readAt || item.kind === "share" || item.kind === "sharing") return;
       if (item.kind === "message") await mutateAdministration("markAnnouncementRead", { deliveryId: item.id });
       else if (item.kind === "source-delete") await markSourceDeletesRead({ ids: [item.id as Id<"sourceDeletes">] });
       else if (item.kind === "comment") await markSpectraArtifactCommentNotificationsRead([item.id]);

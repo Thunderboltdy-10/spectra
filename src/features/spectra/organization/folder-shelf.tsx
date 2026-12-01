@@ -9,6 +9,7 @@ import { useMovingFilesHere } from "./moving-files";
 import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
 import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
+import { PlaceSharing } from "../sharing/place-sharing";
 import { isPlaceNode, useTreeChildren, type TreeNode } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
 
@@ -56,6 +57,7 @@ export function FolderShelf({
   return (
     <div className="library-shelf">
       <div className="min-w-0">
+        <PlaceSharing workspaceId={workspaceId} level={2} />
         {places.length ? (
           <ShelfSection foldKey="folder:folders" id="shelf-folders" title="Folders" count={places.length}>
             <FolderCards folders={places} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} onGather={gather} />

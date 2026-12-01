@@ -11,6 +11,7 @@ import { platformStopped } from "./platformControls";
 import { TRASH_KEEP_MS } from "../shared/trash";
 import { LIBRARY_REMOVAL_KEEP_MS } from "./libraryIndexShared";
 import { settleTaskMoves } from "./taskMoves";
+import { sweepSentCopies } from "./sentCopies";
 import { sweepMail } from "./mail";
 import { sweepCalendar } from "./calendarLayers";
 
@@ -355,6 +356,10 @@ export const SWEEPER_TASKS = {
   },
   mail: async (ctx, now) => {
     const { removed, more } = await sweepMail(ctx, now, ROWS_PER_PASS);
+    return { removed, compacted: {}, more };
+  },
+  sharing: async (ctx, now) => {
+    const { removed, more } = await sweepSentCopies(ctx, now, ROWS_PER_PASS);
     return { removed, compacted: {}, more };
   },
 } satisfies Record<string, Task>;

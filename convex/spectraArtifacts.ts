@@ -5,7 +5,7 @@ import { makeFunctionReference } from "convex/server";
 import { artifactScopeDigest } from "./spectraArtifactWriteScope";
 import { canonicalArtifactWriteContent } from "../src/features/spectra/operations/artifact-write-content";
 import { internalMutation, mutation } from "./orgNodeMutation";
-import { v } from "convex/values";
+import { v, type ObjectType } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -2158,8 +2158,7 @@ async function workspaceIsShared(ctx: MutationCtx, workspaceId: Id<"spectraWorks
   return Boolean(grant);
 }
 
-export const create = mutation({
-  args: {
+const createArgs = {
     blueprintKey: vBlueprintKey,
     title: v.string(),
     summary: v.optional(v.string()),
@@ -2187,8 +2186,10 @@ export const create = mutation({
     sourceThreadIds: v.optional(v.array(v.id("spectraThreads"))),
     sourceAttachmentNames: v.optional(v.array(v.string())),
     contextSummary: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
+  };
+
+/** Make an artifact for the signed-in person; also used by mutations that make a copy for them (sentCopies, assignments). */
+export async function createArtifact(ctx: MutationCtx, args: ObjectType<typeof createArgs>) {
     const actor = await requireSpectraActor(ctx);
     if (args.blueprintKey === "timetable") {
       throw new Error(
@@ -2341,7 +2342,11 @@ export const create = mutation({
       nodeId,
       ...(keptOnDevice ? { schemaVersion: defaultArtifactSchemaVersion(args.blueprintKey as BlueprintKey) } : {}),
     };
-  },
+  }
+
+export const create = mutation({
+  args: createArgs,
+  handler: (ctx, args) => createArtifact(ctx, args),
 });
 
 

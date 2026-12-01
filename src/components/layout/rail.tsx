@@ -521,9 +521,7 @@ export function Rail() {
           onRestore={notifications.restore}
           onChoose={(item) => {
             setNotificationsOpen(false);
-            if (item.kind === "message") setReading(item.message ?? null);
-            else if (item.kind === "share") reviewShareInvitations(router);
-            void notifications.markRead(item);
+            openNotification(item);
           }}
           onClose={() => setNotificationsOpen(false)}
         />
@@ -823,7 +821,7 @@ function NotificationsPanel({
                 <strong className="block truncate text-micro font-semibold">{item.title}</strong>
                 <span className="mt-0.5 line-clamp-2 block text-micro leading-3.5 text-[var(--text-secondary)]">{item.detail}</span>
               </span>
-              {!item.readAt && item.kind !== "share" ? <i className="mt-1 size-1.5 shrink-0 rounded-full bg-[var(--brand-primary)]" /> : null}
+              {!item.readAt && item.kind !== "share" && item.kind !== "sharing" ? <i className="mt-1 size-1.5 shrink-0 rounded-full bg-[var(--brand-primary)]" /> : null}
             </>
           );
           const row = "flex w-full gap-2.5 rounded-control px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]";

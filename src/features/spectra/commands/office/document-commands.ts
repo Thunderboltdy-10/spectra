@@ -38,6 +38,7 @@ import {
   Minimize2,
   Minus,
   Outdent,
+  PenLine,
   PaintBucket,
   Palette,
   PanelBottom,
@@ -738,7 +739,7 @@ export type DocumentInsertHandlers = {
   unlink: () => void;
   equationBlock: () => void;
   equationInline: () => void;
-  callout: (kind: "info" | "warning" | "tip") => void;
+  callout: (kind: "info" | "warning" | "tip" | "answer") => void;
   divider: () => void;
   symbol: (character: string) => void;
   /** Today's date, written out. */
@@ -768,21 +769,26 @@ export type DocumentInsertHandlers = {
 function insertBindings(handlers: DocumentCommandHandlers): CommandBinding[] {
   const insert = handlers.insert;
   const disabled = !handlers.editable || undefined;
-  const callouts = (["info", "warning", "tip"] as const).map((kind) => ({
+  const callouts = (["info", "warning", "tip", "answer"] as const).map((kind) => ({
     id: `insert.callout.${kind}`,
     label:
       kind === "info"
         ? "Info callout"
         : kind === "warning"
           ? "Warning callout"
-          : "Tip callout",
-    icon: kind === "warning" ? AlertTriangle : kind === "tip" ? Lightbulb : Info,
+          : kind === "answer"
+            ? "Answer box"
+            : "Tip callout",
+    icon: kind === "warning" ? AlertTriangle : kind === "tip" ? Lightbulb : kind === "answer" ? PenLine : Info,
     tab: "Insert",
     group: "Callouts",
     priority: "advanced" as const,
     requires: "edit" as const,
     disabled,
-    hint: "A Spectra callout. An exported Word copy keeps the text as an indented block.",
+    hint:
+      kind === "answer"
+        ? "A box to write the answer in. An assignment can let people edit only these."
+        : "A Spectra callout. An exported Word copy keeps the text as an indented block.",
     touches: ["body"] as const,
     manifestOps: ["insert_callout"] as const,
     onSelect: () => insert.callout(kind),

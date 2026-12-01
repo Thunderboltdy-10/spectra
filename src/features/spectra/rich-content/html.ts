@@ -25,7 +25,7 @@ const BLOCK_TAGS = new Set([
 const MARK_TAGS: Record<string, RichMark> = {
   STRONG: "bold", B: "bold", EM: "italic", I: "italic", U: "underline", S: "strike", DEL: "strike", STRIKE: "strike",
 };
-const CALLOUT_TONES = new Set<RichCalloutTone>(["info", "tip", "warning"]);
+const CALLOUT_TONES = new Set<RichCalloutTone>(["info", "tip", "warning", "answer"]);
 
 function alignOf(element: Element): RichAlign | undefined {
   const value = (element as HTMLElement).style?.textAlign || element.getAttribute("align") || "";

@@ -387,6 +387,7 @@ const ALERT_TONES: Record<string, RichCalloutTone> = {
   note: "info", info: "info", important: "info",
   tip: "tip", success: "tip",
   warning: "warning", caution: "warning", danger: "warning",
+  answer: "answer",
 };
 
 function startsBlock(line: string) {

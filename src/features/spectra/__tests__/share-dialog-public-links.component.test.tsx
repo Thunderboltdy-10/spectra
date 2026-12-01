@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 
 vi.mock("@/components/ui/toast", () => ({ toast }));
-vi.mock("convex/react", () => ({ useMutation: () => vi.fn(), useQuery: () => undefined }));
+vi.mock("convex/react", () => ({ useMutation: () => vi.fn(), useQuery: () => undefined, useConvexAuth: () => ({ isAuthenticated: false, isLoading: false }) }));
 vi.mock("../data/api", () => ({
   getSpectraShareState: vi.fn(async () => ({ shares: [] })),
   getSpectraPublicLinks: vi.fn(async () => ({ publicLinks: api.links })),
@@ -34,8 +34,13 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+/* Share opens on Send a copy; links live under Edit together. */
+const editTogether = () => fireEvent.click(screen.getByText("Edit together"));
+
 function renderDialog() {
-  return render(<ShareDialog open resourceType="artifact" resourceId="art-1" title="Essay" onClose={() => {}} />);
+  const view = render(<ShareDialog open resourceType="artifact" resourceId="art-1" title="Essay" onClose={() => {}} />);
+  editTogether();
+  return view;
 }
 
 describe("Share dialog public links", () => {
@@ -72,6 +77,7 @@ describe("sharing an artifact kept on this computer (F18)", () => {
     api.postSpectra.mockResolvedValue({ url: "/public#new" });
     const beforeShare = vi.fn(async () => undefined);
     render(<ShareDialog open resourceType="artifact" resourceId="art-1" title="Draft" onClose={() => {}} beforeShare={beforeShare} />);
+    editTogether();
     expect(await screen.findByText(/kept on this computer now/)).toBeTruthy();
     expect(beforeShare).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));

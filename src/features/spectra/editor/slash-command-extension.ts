@@ -83,6 +83,7 @@ export const DOCUMENT_SLASH_COMMANDS: readonly SlashCommandSpec[] = [
   { id: "callout-info", commandId: "document.insert.callout.info", label: "Info callout", description: "Highlight useful context", icon: "info", section: "Callouts", aliases: ["note"] },
   { id: "callout-warning", commandId: "document.insert.callout.warning", label: "Warning callout", description: "Highlight a caution", icon: "alert-triangle", section: "Callouts" },
   { id: "callout-tip", commandId: "document.insert.callout.tip", label: "Tip callout", description: "Highlight a helpful idea", icon: "lightbulb", section: "Callouts" },
+  { id: "callout-answer", commandId: "document.insert.callout.answer", label: "Answer box", description: "A box to write the answer in", icon: "pencil", section: "Callouts", aliases: ["answer", "response"] },
 ];
 
 /**
@@ -162,6 +163,7 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
   { id: "callout-info", label: "Info callout", description: "Highlight useful context", icon: "info", section: "Callouts", aliases: ["note"], action: (editor) => editor.chain().focus().setCallout({ type: "info" }).run() },
   { id: "callout-warning", label: "Warning callout", description: "Highlight a caution", icon: "alert-triangle", section: "Callouts", action: (editor) => editor.chain().focus().setCallout({ type: "warning" }).run() },
   { id: "callout-tip", label: "Tip callout", description: "Highlight a helpful idea", icon: "lightbulb", section: "Callouts", action: (editor) => editor.chain().focus().setCallout({ type: "tip" }).run() },
+  { id: "callout-answer", label: "Answer box", description: "A box to write the answer in", icon: "pencil", section: "Callouts", aliases: ["answer", "response"], action: (editor) => editor.chain().focus().setCallout({ type: "answer" }).run() },
 ];
 
 function fuzzyMatch(value: string, query: string) {

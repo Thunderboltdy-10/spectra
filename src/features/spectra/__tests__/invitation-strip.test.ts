@@ -59,7 +59,7 @@ describe("share invitation inbox", () => {
     );
     expect(notifications).toContain("href: SHARE_INVITATIONS_HREF");
     // Mark-read still no-ops shares (no schema readAt on shareInvitations).
-    expect(chrome).toContain('if (item.readAt || item.kind === "share") return;');
+    expect(chrome).toContain('if (item.readAt || item.kind === "share" || item.kind === "sharing") return;');
     expect(chrome).not.toContain("markSpectraShareInvitationsRead");
   });
 });

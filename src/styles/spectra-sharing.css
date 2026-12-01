@@ -1,0 +1,1430 @@
+/* Sending copies and assignments (docs/workspace/11-sharing.md):
+   things passed from one person to another read as slips of paper with
+   who they are from; an assignment is a hand-out with a ring that fills
+   as people hand in. Motion answers what a person did: a slip arriving,
+   a stamp when work is handed in, a step lighting up. */
+
+/* --- The share sheet's choice ------------------------------------------ */
+
+.share-how {
+  margin-bottom: 16px;
+}
+
+/* --- Send a copy -------------------------------------------------------- */
+
+.send-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.send-copy-place {
+  background: color-mix(in oklab, var(--place-ink, var(--brand-primary)) 14%, var(--bg-secondary));
+  color: color-mix(in oklab, var(--place-ink, var(--brand-primary)) 70%, var(--text-primary));
+  gap: 5px;
+}
+
+.send-copy-places {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.send-copy-chip {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+.send-copy-chip:hover {
+  border-color: color-mix(in oklab, var(--place-ink, var(--brand-primary)) 45%, var(--border-default));
+  color: var(--text-primary);
+}
+.send-copy-chip:active {
+  transform: scale(0.97);
+}
+.send-copy-chip[aria-pressed="true"] {
+  border-color: color-mix(in oklab, var(--place-ink, var(--brand-primary)) 60%, transparent);
+  background: color-mix(in oklab, var(--place-ink, var(--brand-primary)) 13%, var(--bg-primary));
+  color: var(--text-primary);
+}
+.send-copy-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--place-ink, var(--brand-primary));
+  transition: transform var(--motion-base) var(--motion-spring, var(--ease-out-expo));
+}
+.send-copy-chip[aria-pressed="true"] .send-copy-chip-dot {
+  transform: scale(1.35);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--place-ink, var(--brand-primary)) 22%, transparent);
+}
+.send-copy-chip-count {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.send-copy-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.send-copy-foot input {
+  min-width: 0;
+  height: 38px;
+  flex: 1;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  outline: none;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+.send-copy-foot input:focus-visible {
+  border-color: color-mix(in oklab, var(--text-primary) 55%, transparent);
+  background: var(--bg-elevated);
+}
+.send-copy-foot input::placeholder {
+  color: var(--text-tertiary);
+}
+.send-copy-go {
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-base) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+.send-copy-go[data-sent] {
+  background: var(--success);
+  color: var(--text-inverse);
+  animation: sharing-pop var(--motion-slow) var(--ease-out-expo);
+}
+.send-copy-go[data-sent] svg {
+  animation: sharing-check var(--motion-slow) var(--ease-out-expo);
+}
+.send-copy-note {
+  margin-top: -4px;
+}
+
+.send-copy-sent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.send-copy-sent-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  animation: sharing-rise var(--motion-base) var(--ease-out-expo) both;
+}
+.send-copy-faces {
+  display: flex;
+  flex-shrink: 0;
+}
+.send-copy-face {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 2px solid var(--bg-elevated);
+  border-radius: var(--radius-pill);
+  background: hsl(var(--face-hue, 210) 55% 88%);
+  color: hsl(var(--face-hue, 210) 45% 28%);
+  font-size: var(--text-micro);
+  font-weight: 650;
+}
+.send-copy-face + .send-copy-face {
+  margin-left: -8px;
+}
+.send-copy-face.is-place {
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+
+/* --- Shared with me: slips of paper, newest first ------------------------- */
+
+.shared-band {
+  margin: 4px 0 28px;
+}
+.shared-band-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.shared-band-head h2 {
+  font-family: var(--font-display);
+  font-size: var(--text-subhead);
+  font-weight: 600;
+}
+.shared-band-filter {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-secondary);
+}
+.shared-band-filter button {
+  display: inline-flex;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+.shared-band-filter button[aria-pressed="true"] {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+.shared-band-count {
+  display: inline-grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-primary);
+  color: var(--text-inverse);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.shared-slips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shared-slips > li {
+  animation: sharing-slip-in var(--motion-slow) var(--ease-out-expo) both;
+  animation-delay: calc(min(var(--slip-index, 0), 8) * 40ms);
+}
+
+.shared-slip {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 116px;
+  grid-template-rows: auto 1fr auto;
+  gap: 8px;
+  padding: 14px 16px 12px;
+  border-radius: 12px 12px 12px 4px;
+  background: var(--card-paper);
+  box-shadow:
+    0 0 0 1px var(--card-border),
+    0 1px 2px rgb(52 40 28 / 0.05);
+  text-align: left;
+  outline: none;
+  transition:
+    transform var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+/* The folded corner a passed note has. */
+.shared-slip::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 0 12px 0 6px;
+  background: linear-gradient(225deg, var(--bg-desk, var(--bg-primary)) 50%, color-mix(in oklab, var(--card-border) 80%, var(--card-paper)) 50%);
+}
+.shared-slip:hover {
+  transform: translateY(-2px) rotate(-0.4deg);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--kind-ink, var(--brand-primary)) 35%, var(--card-border)),
+    0 14px 26px -18px rgb(52 40 28 / 0.45);
+}
+.shared-slip:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--card-focus, var(--brand-primary)),
+    0 14px 26px -18px rgb(52 40 28 / 0.45);
+}
+.shared-slip-kind {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--kind-ink, var(--brand-primary)) 13%, var(--card-paper));
+}
+.shared-slip-title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.shared-slip-from {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.shared-slip-face {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: hsl(var(--face-hue, 210) 55% 88%);
+  color: hsl(var(--face-hue, 210) 45% 28%);
+  font-size: var(--text-micro);
+  font-weight: 650;
+}
+.shared-slip-face.is-large {
+  width: 44px;
+  height: 44px;
+  font-size: 15px;
+}
+.shared-slip-mark {
+  position: absolute;
+  top: 16px;
+  right: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+.shared-slip[data-newer] .shared-slip-mark {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-primary) 14%, var(--card-paper));
+  color: color-mix(in oklab, var(--brand-primary) 75%, var(--text-primary));
+}
+/* Not opened yet: a dot that settles once it has been read. */
+.shared-slip[data-fresh]::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  left: 40px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--card-paper);
+  border-radius: var(--radius-pill);
+  background: var(--brand-primary);
+  animation: sharing-dot 2.4s var(--ease-standard) 1 both;
+}
+.shared-slip[data-together] {
+  border-radius: 12px;
+}
+.shared-slip[data-together]::before {
+  display: none;
+}
+
+/* --- A sent copy, read ---------------------------------------------------- */
+
+.sent-reader {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+}
+.sent-reader-body {
+  display: grid;
+  width: 100%;
+  max-width: 1180px;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 32px;
+  margin: 0 auto;
+  padding: 16px 32px 64px;
+}
+.sent-reader-from {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  align-self: start;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--card-paper);
+  box-shadow: 0 0 0 1px var(--card-border);
+  animation: sharing-rise var(--motion-slow) var(--ease-out-expo) both;
+}
+.sent-reader-who {
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.sent-reader-when {
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.sent-reader-message {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid hsl(var(--face-hue, 210) 50% 60%);
+  border-radius: 0 8px 8px 0;
+  background: hsl(var(--face-hue, 210) 50% 96%);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+.sent-reader-hint {
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+
+/* --- Assign to a class ---------------------------------------------------- */
+
+.assign-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: min(720px, calc(100dvh - 32px));
+  overflow: hidden;
+}
+.assign-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.assign-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.assign-field > span:first-child {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.assign-due {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.assign-places-ghost {
+  height: 30px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-secondary);
+  animation: sharing-breathe 1.6s var(--ease-standard) infinite;
+}
+.assign-lock {
+  padding-bottom: 0;
+}
+.assign-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 24px 20px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* --- The assignment page --------------------------------------------------- */
+
+.assignment-page {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+}
+.assignment-layout {
+  display: grid;
+  width: 100%;
+  max-width: 1240px;
+  grid-template-columns: minmax(0, 760px);
+  justify-content: center;
+  gap: 28px;
+  margin: 0 auto;
+  padding: 12px 32px 64px;
+  transition: grid-template-columns var(--motion-base) var(--ease-out-expo);
+}
+.assignment-layout[data-open] {
+  grid-template-columns: minmax(0, 1fr) minmax(380px, 460px);
+}
+.assignment-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* A hand-out: the class's ink down its edge, the ring at its corner. */
+.assignment-brief {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 24px;
+  padding: 20px 24px 22px 28px;
+  border-radius: 16px;
+  background: var(--card-paper);
+  box-shadow:
+    0 0 0 1px var(--card-border),
+    0 1px 2px rgb(52 40 28 / 0.05);
+  animation: sharing-rise var(--motion-slow) var(--ease-out-expo) both;
+}
+.assignment-brief::before {
+  content: "";
+  position: absolute;
+  inset: 14px auto 14px 0;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: var(--place-ink, var(--brand-primary));
+}
+.assignment-brief > :not(.handed-ring) {
+  grid-column: 1;
+}
+.assignment-brief-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.assignment-place {
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--place-ink, var(--brand-primary)) 14%, var(--card-paper));
+  color: color-mix(in oklab, var(--place-ink, var(--brand-primary)) 72%, var(--text-primary));
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.assignment-due {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.assignment-due[data-past] {
+  color: color-mix(in oklab, var(--warning) 85%, var(--text-primary));
+}
+.assignment-instructions {
+  max-width: 62ch;
+  color: var(--text-primary);
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.assignment-from {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+
+.handed-ring {
+  position: relative;
+  display: grid;
+  width: 84px;
+  height: 84px;
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  place-items: center;
+}
+.handed-ring svg {
+  position: absolute;
+  inset: 0;
+  rotate: -90deg;
+}
+.handed-ring-track,
+.handed-ring-fill {
+  fill: none;
+  stroke-width: 6;
+}
+.handed-ring-track {
+  stroke: color-mix(in oklab, var(--place-ink, var(--brand-primary)) 14%, var(--bg-secondary));
+}
+.handed-ring-fill {
+  stroke: var(--place-ink, var(--brand-primary));
+  stroke-linecap: round;
+  transition: stroke-dashoffset 900ms var(--ease-out-expo);
+  animation: sharing-ring-draw 1100ms var(--ease-out-expo) both;
+}
+.handed-ring-count {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.05;
+}
+.handed-ring-count strong {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.handed-ring-count span {
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+}
+
+.assignment-section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-family: var(--font-display);
+  font-size: var(--text-subhead);
+  font-weight: 600;
+}
+.assignment-section-count {
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-primary) 14%, var(--bg-primary));
+  color: color-mix(in oklab, var(--brand-primary) 75%, var(--text-primary));
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.assignment-quiet {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
+.assignment-roster ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.assignment-roster li {
+  animation: sharing-rise var(--motion-base) var(--ease-out-expo) both;
+  animation-delay: calc(min(var(--row-index, 0), 12) * 28ms);
+}
+.roster-row {
+  display: flex;
+  width: 100%;
+  min-height: 48px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+button.roster-row:hover {
+  background: var(--bg-hover);
+}
+.roster-row[data-active] {
+  background: color-mix(in oklab, var(--brand-primary) 10%, var(--bg-primary));
+  box-shadow: inset 3px 0 var(--brand-primary);
+}
+.roster-row[data-waiting] {
+  color: var(--text-tertiary);
+}
+.roster-face {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: hsl(var(--face-hue, 210) 55% 88%);
+  color: hsl(var(--face-hue, 210) 45% 28%);
+  font-size: var(--text-micro);
+  font-weight: 650;
+}
+.roster-row[data-waiting] .roster-face {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+.roster-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roster-row[data-waiting] .roster-name {
+  color: var(--text-secondary);
+}
+.roster-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.roster-state[data-state="handed_in"] {
+  color: color-mix(in oklab, var(--success) 80%, var(--text-primary));
+}
+.roster-state[data-state="returned"] {
+  color: var(--text-secondary);
+}
+.roster-late {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--warning) 16%, var(--bg-primary));
+  color: color-mix(in oklab, var(--warning) 85%, var(--text-primary));
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+
+.handin-pane {
+  position: sticky;
+  top: 12px;
+  display: flex;
+  max-height: calc(100dvh - 120px);
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--bg-elevated);
+  box-shadow:
+    0 0 0 1px var(--border-subtle),
+    0 24px 48px -32px rgb(0 0 0 / 0.35);
+  animation: sharing-pane-in var(--motion-slow) var(--ease-out-expo) both;
+}
+.handin-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 12px 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.handin-pane-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+.handin-pane-when {
+  display: flex;
+  align-items: center;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.handin-pane-body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 4px 16px;
+}
+.handin-quiz-score {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 40px 0;
+}
+.handin-quiz-score strong {
+  font-family: var(--font-display);
+  font-size: 44px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.handin-quiz-score span {
+  color: var(--text-tertiary);
+}
+.handin-ai {
+  margin: 8px 12px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--ownership-ai, var(--brand-primary)) 8%, var(--bg-primary));
+  font-size: var(--text-caption);
+}
+.handin-ai summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.handin-ai ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  list-style: disc;
+}
+.handin-return {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+.handin-return > button {
+  align-self: flex-end;
+}
+.handin-score {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-tertiary);
+}
+.handin-score > * {
+  max-width: 110px;
+}
+
+/* Where a member stands: four steps, the ones behind them lit. */
+.member-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.member-steps li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  text-align: center;
+}
+/* The line between steps fills toward where the person is. */
+.member-steps li + li::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: calc(50% + 14px);
+  left: calc(-50% + 14px);
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--brand-primary) 50%, var(--border-subtle) 50%) right / 200% 100% no-repeat;
+  transition: background-position 700ms var(--ease-out-expo);
+}
+.member-steps li:is([data-done], [data-current]) {
+  color: var(--text-primary);
+}
+.member-steps li:is([data-done], [data-current]) svg {
+  color: var(--brand-primary);
+}
+.member-steps li:is([data-done], [data-current])::before {
+  background-position: left;
+}
+.member-steps li[data-current] {
+  font-weight: 600;
+}
+.member-steps li[data-current] svg {
+  animation: sharing-pop var(--motion-slow) var(--ease-out-expo) both;
+}
+
+.assignment-returned {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--success) 8%, var(--card-paper));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--success) 22%, var(--card-border));
+  animation: sharing-rise var(--motion-slow) var(--ease-out-expo) both;
+}
+.assignment-returned blockquote {
+  color: var(--text-primary);
+  font-size: 15px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.assignment-score {
+  font-family: var(--font-display);
+  font-size: 32px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.assignment-go {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+/* --- In the work's header: where the assignment stands -------------------- */
+
+.handin-bar {
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  white-space: nowrap;
+  animation: sharing-rise var(--motion-base) var(--ease-out-expo) both;
+}
+.handin-bar.is-leader,
+.handin-bar.is-returned {
+  padding-right: 12px;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.handin-bar.is-leader:hover,
+.handin-bar.is-returned:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.handin-bar.is-leader[data-fresh] {
+  box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--brand-primary) 55%, transparent);
+}
+.handin-bar.is-returned {
+  background: color-mix(in oklab, var(--success) 12%, var(--bg-secondary));
+  color: color-mix(in oklab, var(--success) 75%, var(--text-primary));
+}
+.handin-bar[data-late] .handin-bar-title {
+  color: color-mix(in oklab, var(--warning) 85%, var(--text-primary));
+}
+.handin-bar-title {
+  display: inline-flex;
+  max-width: 220px;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.handin-bar-title:hover {
+  color: var(--text-primary);
+}
+.handin-bar-go {
+  height: 26px;
+  border-radius: var(--radius-pill);
+}
+.handin-bar.is-handed {
+  padding-right: 4px;
+  background: color-mix(in oklab, var(--success) 12%, var(--bg-secondary));
+  color: color-mix(in oklab, var(--success) 80%, var(--text-primary));
+}
+.handin-stamp {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--success);
+  color: var(--text-inverse);
+}
+.handin-bar[data-stamped] .handin-stamp {
+  animation: sharing-stamp 700ms var(--ease-out-expo) both;
+}
+.handin-bar[data-stamped] {
+  animation: sharing-glow 1200ms var(--ease-standard) both;
+}
+.handin-bar-undo {
+  display: inline-flex;
+  height: 24px;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+.handin-bar-undo:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.handin-mini-ring {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  rotate: -90deg;
+}
+.handin-mini-ring .handed-ring-track,
+.handin-mini-ring .handed-ring-fill {
+  stroke-width: 3;
+}
+.handin-mini-ring .handed-ring-track {
+  stroke: var(--border-default);
+}
+.handin-mini-ring .handed-ring-fill {
+  stroke: var(--brand-primary);
+}
+
+.handin-pop {
+  display: flex;
+  width: 320px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+.handin-pop-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.handin-pop-score {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.handin-pop-feedback {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.handin-pop .share-switch-row {
+  padding: 10px 0 0;
+  font-size: var(--text-caption);
+}
+.handin-pop-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* --- A class's assignments ------------------------------------------------- */
+
+.place-assignments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.place-assignments > li {
+  animation: sharing-rise var(--motion-base) var(--ease-out-expo) both;
+  animation-delay: calc(min(var(--row-index, 0), 8) * 36ms);
+}
+.place-assignment {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 12px 16px 12px 14px;
+  border-radius: 14px;
+  background: var(--card-paper);
+  box-shadow:
+    0 0 0 1px var(--card-border),
+    0 1px 2px rgb(52 40 28 / 0.05);
+  text-align: left;
+  outline: none;
+  transition:
+    transform var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+.place-assignment:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--class-ink, var(--brand-primary)) 35%, var(--card-border)),
+    0 12px 24px -18px rgb(52 40 28 / 0.4);
+}
+.place-assignment:focus-visible {
+  box-shadow: 0 0 0 2px var(--card-focus, var(--brand-primary));
+}
+.place-assignment > :first-child {
+  grid-row: 1 / span 2;
+}
+.place-assignment .handin-mini-ring {
+  width: 22px;
+  height: 22px;
+}
+.place-assignment-glyph {
+  color: var(--text-tertiary);
+}
+.place-assignment[data-state="started"] .place-assignment-glyph {
+  color: var(--brand-primary);
+}
+.place-assignment[data-state="handed_in"] .place-assignment-glyph,
+.place-assignment[data-state="returned"] .place-assignment-glyph {
+  color: var(--success);
+}
+.place-assignment-title {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.place-assignment-meta {
+  display: flex;
+  grid-column: 2;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.place-assignment-due {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.place-assignment[data-late] .place-assignment-due {
+  color: color-mix(in oklab, var(--warning) 85%, var(--text-primary));
+}
+.place-assignment-badge {
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-primary) 14%, var(--card-paper));
+  color: color-mix(in oklab, var(--brand-primary) 75%, var(--text-primary));
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+.place-assignment-badge.is-late {
+  background: color-mix(in oklab, var(--warning) 16%, var(--card-paper));
+  color: color-mix(in oklab, var(--warning) 85%, var(--text-primary));
+}
+.place-assignment[data-fresh] {
+  box-shadow:
+    0 0 0 1.5px color-mix(in oklab, var(--brand-primary) 50%, var(--card-border)),
+    0 1px 2px rgb(52 40 28 / 0.05);
+}
+
+/* --- Motion --------------------------------------------------------------- */
+
+@keyframes sharing-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes sharing-slip-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) rotate(-1.2deg) scale(0.98);
+  }
+}
+@keyframes sharing-pane-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@keyframes sharing-pop {
+  0% {
+    transform: scale(0.9);
+  }
+  55% {
+    transform: scale(1.06);
+  }
+}
+@keyframes sharing-check {
+  from {
+    opacity: 0;
+    transform: scale(0.4) rotate(-30deg);
+  }
+}
+/* A rubber stamp: lands a little big and turned, then settles. */
+@keyframes sharing-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(2.1) rotate(-18deg);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(0.88) rotate(4deg);
+  }
+  70% {
+    transform: scale(1.08) rotate(-1deg);
+  }
+}
+@keyframes sharing-glow {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--success) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 12px color-mix(in oklab, var(--success) 0%, transparent);
+  }
+}
+@keyframes sharing-dot {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  20% {
+    transform: scale(1.5);
+  }
+  40% {
+    transform: scale(1);
+  }
+}
+@keyframes sharing-ring-draw {
+  from {
+    stroke-dashoffset: var(--ring-length);
+  }
+}
+@keyframes sharing-breathe {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* --- Answer boxes in a document --------------------------------------------- */
+
+.spectra-prose :where([data-callout-type="answer"]) {
+  --callout-tone: var(--brand-primary);
+  border-style: dashed;
+  background: var(--bg-elevated);
+}
+.spectra-prose :where([data-callout-type="answer"])::before {
+  content: "Answer";
+  top: 0;
+  left: 12px;
+  width: auto;
+  height: auto;
+  padding: 0 6px;
+  border-radius: 0;
+  background: var(--bg-elevated);
+  color: color-mix(in oklab, var(--brand-primary) 75%, var(--text-primary));
+  font-size: var(--text-micro);
+  font-weight: 600;
+  transform: translateY(-50%);
+}
+
+@media (max-width: 900px) {
+  .sent-reader-body,
+  .assignment-layout[data-open] {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 16px;
+  }
+  .sent-reader-from {
+    position: static;
+  }
+}
+
+/* ---------------------------------------------------------------- export */
+
+.export-body {
+  display: grid;
+  gap: 14px;
+  padding: 18px 24px 20px;
+}
+.export-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.export-card {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-primary);
+  text-align: left;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    transform var(--motion-fast) var(--ease-standard);
+}
+.export-card:hover {
+  border-color: var(--border-default);
+}
+.export-card:active {
+  transform: scale(0.985);
+}
+.export-card[data-active] {
+  border-color: color-mix(in oklab, var(--brand-primary) 55%, transparent);
+  background: color-mix(in oklab, var(--brand-primary) 7%, var(--bg-primary));
+}
+.export-card-label {
+  margin-top: 10px;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.export-card-detail {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+/* The paper it becomes: one sheet per format, fanned out when there are several. */
+.export-paper {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 70px;
+}
+.export-sheet {
+  --sheet-ink: var(--type-document);
+  position: absolute;
+  top: 4px;
+  left: calc(6px + var(--sheet-index) * 44px);
+  display: flex;
+  width: 52px;
+  height: 62px;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 6px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--text-primary) 8%, transparent);
+  transform: rotate(calc((var(--sheet-index) - 1) * 4deg));
+  transition: transform var(--motion-base) var(--motion-spring, var(--ease-out-expo));
+}
+.export-sheet[data-tag="pdf"] { --sheet-ink: var(--type-quiz); }
+.export-sheet[data-tag="pptx"] { --sheet-ink: var(--type-slides); }
+.export-sheet[data-tag="xlsx"] { --sheet-ink: var(--type-sheets); }
+.export-card[data-active] .export-sheet {
+  transform: translateY(-3px) rotate(calc((var(--sheet-index) - 1) * 7deg));
+}
+.export-card:not([data-active]) .export-sheet:only-child,
+.export-card:not([data-active]) .export-sheet {
+  filter: saturate(0.55);
+}
+.export-sheet-lines {
+  height: 18px;
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--text-primary) 14%, transparent) 0 2px,
+    transparent 2px 6px
+  );
+}
+.export-sheet-tag {
+  align-self: flex-start;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--sheet-ink);
+  color: white;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.export-packing {
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-secondary);
+}
+.export-pack {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+.export-pack svg {
+  width: 14px;
+  height: 14px;
+}
+.export-pack[data-active] {
+  background: var(--bg-primary);
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--text-primary) 10%, transparent);
+  color: var(--text-primary);
+}
+.export-pack:disabled {
+  opacity: 0.45;
+}
+.export-note {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+/* The button fills as the works are written. */
+.export-go {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.export-go::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--brand-primary) 14%, transparent);
+  content: "";
+  transform: scaleX(var(--export-fill, 0));
+  transform-origin: left;
+  transition: transform var(--motion-base) var(--ease-standard);
+}
+.export-go[data-finished] {
+  animation: export-done var(--motion-base) var(--motion-spring, var(--ease-out-expo));
+}
+@keyframes export-done {
+  40% { transform: scale(1.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .export-sheet,
+  .export-go::before {
+    transition: none;
+  }
+  .export-go[data-finished] {
+    animation: none;
+  }
+  .shared-slips > li,
+  .shared-slip,
+  .shared-slip[data-fresh]::after,
+  .send-copy-sent-row,
+  .send-copy-go[data-sent],
+  .send-copy-go[data-sent] svg,
+  .sent-reader-from,
+  .assignment-brief,
+  .assignment-roster li,
+  .handin-pane,
+  .handed-ring-fill,
+  .member-steps li[data-current] svg,
+  .assignment-returned,
+  .handin-bar,
+  .handin-bar[data-stamped],
+  .handin-bar[data-stamped] .handin-stamp,
+  .place-assignments > li,
+  .assign-places-ghost {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* --- An assignment among the tasks ----------------------------------------- */
+
+/* Not a tick: a square for a hand-out, dashed until it is begun. */
+.tasks-check.is-assignment {
+  border-style: dashed;
+  border-radius: 6px;
+  color: color-mix(in oklab, var(--task-ink) 70%, transparent);
+}
+.tasks-check.is-assignment:hover {
+  background: none;
+}
+.tasks-check.is-assignment:active {
+  transform: none;
+}
+.tasks-check.is-assignment[data-state="started"] {
+  border-style: solid;
+  background: color-mix(in oklab, var(--task-ink) 12%, transparent);
+}

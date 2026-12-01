@@ -15,11 +15,12 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Pencil, RotateCcw, ChevronRight, Copy, FolderPlus, Link2, Lock, Palette, Share2, Star, Trash2, ArrowRight, Users } from "@/components/icons/glyph-icons";
+import { Pencil, RotateCcw, ChevronRight, Copy, Download, FolderPlus, Link2, Lock, Palette, Share2, Star, Trash2, ArrowRight, Users } from "@/components/icons/glyph-icons";
 import { ColorPalette } from "@/components/ui/color-picker";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { WORKSPACE_INKS, workspaceInk } from "./node-identity";
 import { copyWorkHere } from "./shared-works";
+import { SharedWithMe } from "../sharing/shared-with-me";
 import { movedWords, undoMove, useWorkspaceTransfer, type Destination } from "./workspace-transfer";
 import { MoveToPicker } from "./move-to-picker";
 import { PlacesDock } from "./places-dock";
@@ -126,6 +127,8 @@ import { AddSheet, type AddSheetRequest, type Place } from "./add-sheet";
 import { useLibraryIndexCatchUp } from "../library-index/library-index";
 import { ShelfSelectionProvider, type ShelfSelection } from "./shelf-selection";
 import { SelectionBar } from "./selection-bar";
+import { ExportDialog } from "./export-dialog";
+import { exportable, type ExportWork } from "../files/export-plan";
 
 /**
  * The Library, as a filesystem.
@@ -423,6 +426,7 @@ function LibraryOrganizerBody({
   const [colouring, setColouring] = useState<{ x: number; y: number; nodes: TreeNode[] } | null>(null);
   // Things being moved with Move to…, and where the menu that asked stood.
   const [movingTo, setMovingTo] = useState<{ x: number; y: number; nodes: TreeNode[] } | null>(null);
+  const [exporting, setExporting] = useState<ExportWork[] | null>(null);
   const setNodeColor = useMutation(api.orgTree.setColor);
   const transfer = useWorkspaceTransfer();
   // The workspaces a menu can send things to, read only while a menu is open.
@@ -1572,6 +1576,8 @@ function LibraryOrganizerBody({
             <aside ref={railRef} className="library-quick-pane spectra-composer-clearance">{rail}</aside>
           ) : null}
           <section className="@container/rows flex min-w-0 flex-1 flex-col" data-spectra-section="contents">
+            {/* What others shared with the person leads the Shared view; their own shared artifacts list below. */}
+            {location.kind === "quick" && location.view === "shared" && !searching ? <SharedWithMe onOpenWork={onOpenWork} /> : null}
             <div className="flex h-7 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-4 pr-3.5 text-micro font-semibold text-[var(--text-tertiary)]">
               <span className="w-[22px] shrink-0" />
               <ColumnLabel
@@ -1796,6 +1802,7 @@ function LibraryOrganizerBody({
               if (result.skipped) toast.error(`${result.skipped} could not change: only your own artifacts in a workspace can be shared with it.`);
             })
           }
+          onExport={(nodes) => setExporting(exportWorksOf(nodes))}
           onCopy={(nodes) =>
             void (async () => {
               for (const node of nodes)
@@ -1873,6 +1880,13 @@ function LibraryOrganizerBody({
           onConfirm={confirmPurge}
         />
       ) : null}
+      {exporting ? (
+        <ExportDialog
+          works={exporting}
+          name={(inFolder && path?.node.nodeId === currentParentId ? path.node.name : null) ?? "Spectra export"}
+          onClose={() => setExporting(null)}
+        />
+      ) : null}
       {selectedNodes.length > 1 && !menu && !movingTo && !selectionMode ? (
         <SelectionBar
           count={selectedNodes.length}
@@ -1887,6 +1901,16 @@ function LibraryOrganizerBody({
     </div>
     </ShelfSelectionProvider>
   );
+}
+
+/** The works among chosen items that Export can write, a reference standing for its work. */
+function exportWorksOf(nodes: readonly TreeNode[]): ExportWork[] {
+  return nodes.flatMap((node) => {
+    const work = node.kind === "work" ? node : node.kind === "link" && node.target?.kind === "work" && node.target.available ? node.target : null;
+    const artifactId = work?.sourceId;
+    const kind = node.kind === "work" ? (node.source?.blueprintKey ?? node.typeKey) : node.target?.typeKey;
+    return artifactId && kind ? [{ artifactId, title: work.name, kind }] : [];
+  });
 }
 
 function cycleSort(
@@ -1961,6 +1985,7 @@ function NodeMenu({
   onShare,
   onSetShared,
   onCopy,
+  onExport,
   destinations,
   onMoveAsk,
   onShowIn,
@@ -1988,6 +2013,8 @@ function NodeMenu({
   onShare?: (artifactId: string) => void;
   onSetShared: (nodes: TreeNode[], shared: boolean) => void;
   onCopy: (nodes: TreeNode[]) => void;
+  /** Opens Export for the works among these. */
+  onExport: (nodes: TreeNode[]) => void;
   /** The workspaces (and the Library outside them) things can be sent to. */
   destinations: readonly Destination[];
   /** Opens the picker of workspaces and folders to move these to. */
@@ -2055,6 +2082,8 @@ function NodeMenu({
         return duplicable && elsewhere ? { glyph: Copy, label: item.label, send: (to) => onDuplicateTo(nodes, to) } : null;
       case "copy":
         return copyable ? { glyph: Copy, label: several("Make a copy", "Make # copies"), run: () => onCopy(nodes) } : null;
+      case "export":
+        return exportWorksOf(nodes).some((work) => exportable(work.kind)) ? { glyph: Download, label: count > 1 ? "Export…" : item.label, run: () => onExport(nodes) } : null;
       case "colour":
         return colourable ? { glyph: Palette, label: item.label, run: () => onColour(nodes) } : null;
       case "favorite":
@@ -2321,8 +2350,8 @@ function EmptyState({
                   body: "Star anything to keep it one click away.",
                 },
                 shared: {
-                  title: "Nothing shared",
-                  body: "Artifacts you share, and artifacts shared with you, collect here.",
+                  title: "Nothing shared yet",
+                  body: "Artifacts you share collect here. What people send you shows above.",
                 },
               }[location.view]
             : {

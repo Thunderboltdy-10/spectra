@@ -11,6 +11,7 @@ import { scheduleDeletion } from "./spectraArtifactDeletion";
 import { enqueueSemanticItem } from "./semanticQueue";
 import { deleteReplica } from "./replicaProjectionBase";
 import { forgetBase, hasBase } from "./cloudSyncShared";
+import { releaseSnapshotObject } from "./artifactSnapshots";
 import { eraseCalendarLayers } from "./calendarLayers";
 
 /**
@@ -558,6 +559,34 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("mailDigest").withIndex("by_account_lane_received", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("emailEnvelopes").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),
+  // Sharing (11-sharing.md): the copies the person sent and who they reached,
+  // their own place in copies sent to them, their hand-ins, and the work they
+  // set with its hand-ins. Snapshots are released once the row lets go.
+  drain(
+    (ctx, id, n) => ctx.db.query("sentCopies").withIndex("by_sender_sent", (q) => q.eq("senderAccountId", id)).take(n),
+    async (ctx, row) => {
+      const { deleted, more } = await drainChildren(ctx, ctx.db.query("sentCopyRecipients").withIndex("by_copy_account", (q) => q.eq("sentCopyId", row._id)).take(CHILD_PAGE));
+      return { deletedRows: deleted, deletedStorageObjects: 0, pending: more };
+    },
+    async (ctx, row) => (await releaseSnapshotObject(ctx, row.schoolId, row.snapshotRef), 0),
+  ),
+  drain((ctx, id, n) => ctx.db.query("sentCopyRecipients").withIndex("by_account_sent", (q) => q.eq("accountId", id)).take(n)),
+  drain(
+    (ctx, id, n) => ctx.db.query("handIns").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n),
+    undefined,
+    async (ctx, row) => (row.snapshotRef ? await releaseSnapshotObject(ctx, row.schoolId, row.snapshotRef) : undefined, 0),
+  ),
+  drain(
+    (ctx, id, n) => ctx.db.query("assignments").withIndex("by_creator_created", (q) => q.eq("creatorAccountId", id)).take(n),
+    async (ctx, row) => {
+      const page = await ctx.db.query("handIns").withIndex("by_assignment_account", (q) => q.eq("assignmentId", row._id)).take(CHILD_PAGE);
+      for (const entry of page) {
+        await ctx.db.delete(entry._id);
+        if (entry.snapshotRef) await releaseSnapshotObject(ctx, entry.schoolId, entry.snapshotRef);
+      }
+      return { deletedRows: page.length, deletedStorageObjects: 0, pending: page.length >= CHILD_PAGE };
+    },
+  ),
   // Outside calendars and task lists with their cached items, attachments and the feed link, before the connections they came through.
   async (ctx, job) => ({ done: !(await eraseCalendarLayers(ctx, job.accountId)), counts: NONE }),
   drain((ctx, id, n) => ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", id)).take(n), async (ctx, row) => {

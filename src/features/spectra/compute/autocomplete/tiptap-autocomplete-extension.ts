@@ -1,5 +1,5 @@
 import { Extension } from "@tiptap/core";
-import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { nextSuggestionWord, requestLocalAutocomplete, type AutocompleteSurface } from "./autocomplete";
@@ -8,7 +8,36 @@ type GhostState = {
   text: string;
   position: number;
   suppressUntil: number;
+  /** The paragraph where a suggestion was waved away: none is offered there again. */
+  dismissedIn: number | null;
 };
+
+/** A suggestion that takes longer than this to work out is dropped: by then the person has moved on. */
+export const AUTOCOMPLETE_ANSWER_MS = 100;
+/** Typing faster than this between keys is someone who knows what they are writing. */
+const FAST_KEY_MS = 140;
+
+/** Lists, code and captions are written in fragments; a sentence ending is no help there. */
+const QUIET_PARENTS = new Set(["listItem", "taskItem", "codeBlock", "tableHeader"]);
+
+export function quietAt(state: EditorState) {
+  const { $from } = state.selection;
+  if ($from.parent.type.spec.code) return true;
+  if ($from.marks().some((mark) => mark.type.name === "code")) return true;
+  for (let depth = $from.depth; depth > 0; depth -= 1) {
+    if (QUIET_PARENTS.has($from.node(depth).type.name)) return true;
+  }
+  return false;
+}
+
+/** True when the last few keys came quickly: the person is not waiting for help. */
+export function typingFast(times: readonly number[]) {
+  if (times.length < 4) return false;
+  const recent = times.slice(-4);
+  let total = 0;
+  for (let index = 1; index < recent.length; index += 1) total += recent[index]! - recent[index - 1]!;
+  return total / (recent.length - 1) < FAST_KEY_MS;
+}
 
 const pluginKey = new PluginKey<GhostState>("spectraLocalAutocomplete");
 
@@ -37,22 +66,29 @@ export const SpectraTiptapAutocomplete = Extension.create<{
       new Plugin<GhostState>({
         key: pluginKey,
         state: {
-          init: () => ({ text: "", position: 0, suppressUntil: 0 }),
+          init: () => ({ text: "", position: 0, suppressUntil: 0, dismissedIn: null }),
           apply(transaction, previous) {
             const meta = transaction.getMeta(pluginKey) as
               | { type: "offer"; text: string; position: number }
               | { type: "clear" }
+              | { type: "dismiss"; paragraph: number }
               | undefined;
             if (meta?.type === "offer") {
               return {
                 text: meta.text,
                 position: meta.position,
                 suppressUntil: previous.suppressUntil,
+                dismissedIn: previous.dismissedIn,
               };
             }
             if (meta?.type === "clear") return { ...previous, text: "" };
+            if (meta?.type === "dismiss") return { ...previous, text: "", dismissedIn: meta.paragraph };
             if (transaction.docChanged || transaction.selectionSet) {
+              const paragraph = transaction.selection.$from.start();
               return {
+                ...previous,
+                dismissedIn:
+                  previous.dismissedIn === null ? null : transaction.mapping.map(previous.dismissedIn) === paragraph ? paragraph : null,
                 text: "",
                 position: transaction.selection.to,
                 suppressUntil: remoteOrAiTransaction(transaction)
@@ -87,7 +123,7 @@ export const SpectraTiptapAutocomplete = Extension.create<{
             const ghost = pluginKey.getState(view.state);
             if (!ghost?.text) return false;
             if (event.key === "Escape") {
-              view.dispatch(view.state.tr.setMeta(pluginKey, { type: "clear" }));
+              view.dispatch(view.state.tr.setMeta(pluginKey, { type: "dismiss", paragraph: view.state.selection.$from.start() }));
               return true;
             }
             const accepted =
@@ -110,6 +146,8 @@ export const SpectraTiptapAutocomplete = Extension.create<{
           let request: ReturnType<typeof requestLocalAutocomplete> | null = null;
           let composing = false;
           let version = 0;
+          const keys: number[] = [];
+          let lastDoc = view.state.doc;
           const clearPending = () => {
             if (timer) clearTimeout(timer);
             timer = null;
@@ -118,9 +156,16 @@ export const SpectraTiptapAutocomplete = Extension.create<{
           };
           const schedule = () => {
             clearPending();
+            if (view.state.doc !== lastDoc) {
+              lastDoc = view.state.doc;
+              keys.push(Date.now());
+              if (keys.length > 8) keys.shift();
+            }
             const ghost = pluginKey.getState(view.state);
             if (
               composing ||
+              quietAt(view.state) ||
+              (ghost?.dismissedIn !== null && ghost?.dismissedIn === view.state.selection.$from.start()) ||
               !view.state.selection.empty ||
               !view.state.selection.$from.parent.isTextblock ||
               Date.now() < (ghost?.suppressUntil ?? 0)
@@ -133,6 +178,7 @@ export const SpectraTiptapAutocomplete = Extension.create<{
             if (value.trim().length < 8) return;
             const requestVersion = ++version;
             timer = setTimeout(() => {
+              const asked = performance.now();
               request = requestLocalAutocomplete({
                 value,
                 cursor: value.length,
@@ -143,6 +189,7 @@ export const SpectraTiptapAutocomplete = Extension.create<{
                   if (
                     requestVersion !== version ||
                     !suggestion ||
+                    performance.now() - asked > AUTOCOMPLETE_ANSWER_MS ||
                     view.state.selection.to !== position
                   ) {
                     return;
@@ -156,7 +203,8 @@ export const SpectraTiptapAutocomplete = Extension.create<{
                   );
                 })
                 .catch(() => {});
-            }, delayMs);
+              // After a quick burst the pause has to be longer: a breath between words is not a wait.
+            }, typingFast(keys) ? delayMs * 2.5 : delayMs);
           };
           const dom = view.dom;
           const onCompositionStart = () => {

@@ -10,7 +10,7 @@ const DAY_MS = 86_400_000;
 /** Late by more than this, a task waits under "older" instead of filling Overdue. */
 export const OLD_LATE_MS = 60 * DAY_MS;
 
-export type TaskSource = "spectra" | "school" | "outside";
+export type TaskSource = "spectra" | "school" | "outside" | "assignment";
 
 export type TaskRow = {
   /** Unique across sources. */

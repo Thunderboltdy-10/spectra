@@ -1,6 +1,6 @@
 import { Node, mergeAttributes } from "@tiptap/core";
 
-export type CalloutType = "info" | "warning" | "tip";
+export type CalloutType = "info" | "warning" | "tip" | "answer";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {

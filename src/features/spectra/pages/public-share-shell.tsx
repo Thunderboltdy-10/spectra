@@ -142,7 +142,7 @@ function ArtifactCard({
   );
 }
 
-function ArtifactContent({ artifact }: { artifact: PublicArtifact }) {
+export function ArtifactContent({ artifact }: { artifact: PublicArtifact }) {
   const content = record(artifact.content);
   const type = typeOf(artifact.blueprintKey);
 

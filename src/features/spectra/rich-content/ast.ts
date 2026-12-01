@@ -29,7 +29,7 @@ export type RichTextStyle = {
 export type RichAlign = "left" | "center" | "right" | "justify";
 
 /** The callout tones the document editor offers. Markdown alerts map onto them. */
-export type RichCalloutTone = "info" | "tip" | "warning";
+export type RichCalloutTone = "info" | "tip" | "warning" | "answer";
 
 export type RichInline =
   | { type: "text"; text: string; marks?: RichMark[]; style?: RichTextStyle }

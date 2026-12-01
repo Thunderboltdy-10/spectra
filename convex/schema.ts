@@ -216,7 +216,8 @@ export default defineSchema({
     schoolId: v.id("schools"),
     groupId: v.id("schoolGroups"),
     accountId: v.id("accounts"),
-    role: v.union(v.literal("member"), v.literal("manager")),
+    /** Leaders can assign work and add or remove people (11-sharing.md). "manager" is the old name for a leader, read as one. */
+    role: v.union(v.literal("member"), v.literal("leader"), v.literal("manager")),
     createdByAccountId: v.id("accounts"),
     createdAt: v.number(),
     updatedAt: v.number(),
@@ -3706,6 +3707,123 @@ export default defineSchema({
     .index("by_mailbox_message", ["mailboxId", "messageId"])
     .index("by_account_lane_received", ["accountId", "lane", "receivedAt"])
     .index("by_expires", ["expiresAt"]),
+
+  /**
+   * A copy someone sent (11-sharing.md, "Send a copy"): one row and one
+   * snapshot per send, whether it went to three people or a class of 30. The
+   * snapshot is frozen at sending; "Send the new version" replaces it. A
+   * send to a workspace has no recipient rows: its people read it through
+   * their membership.
+   */
+  sentCopies: defineTable({
+    schoolId: v.id("schools"),
+    senderAccountId: v.id("accounts"),
+    artifactId: v.id("spectraArtifacts"),
+    blueprintKey: v.string(),
+    title: v.string(),
+    /** artifactSnapshotObjects hash of { title, summary, content, tags }. */
+    snapshotRef: v.string(),
+    byteLength: v.number(),
+    version: v.number(),
+    message: v.optional(v.string()),
+    /** Sent to a class or group; absent, it went to the people in sentCopyRecipients. */
+    workspaceId: v.optional(v.id("spectraWorkspaces")),
+    recipientCount: v.number(),
+    sentAt: v.number(),
+    /** Unsent: gone from Shared with me for those who hadn't made it theirs; the row goes 30 days later. */
+    unsentAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  })
+    .index("by_snapshot", ["snapshotRef"])
+    .index("by_workspace_sent", ["workspaceId", "unsentAt", "sentAt"])
+    .index("by_sender_sent", ["senderAccountId", "sentAt"])
+    .index("by_artifact_sent", ["artifactId", "sentAt"])
+    .index("by_unsent", ["unsentAt"]),
+
+  /**
+   * Who a copy went to, one row per named person, so Shared with me reads by
+   * recipient. A member of a class a copy went to gets a row only once they
+   * open it or make it theirs (never fanned out in advance).
+   */
+  sentCopyRecipients: defineTable({
+    sentCopyId: v.id("sentCopies"),
+    accountId: v.id("accounts"),
+    schoolId: v.id("schools"),
+    /** Named in the send; false for a class member's row made on opening. */
+    named: v.boolean(),
+    sentAt: v.number(),
+    openedAt: v.optional(v.number()),
+    /** The version last opened, so "a newer version" shows once. */
+    seenVersion: v.optional(v.number()),
+    /** The copy made theirs, in their Library. */
+    keptArtifactId: v.optional(v.id("spectraArtifacts")),
+    removedAt: v.optional(v.number()),
+  })
+    .index("by_account_sent", ["accountId", "sentAt"])
+    .index("by_copy_account", ["sentCopyId", "accountId"]),
+
+  /**
+   * Work a leader asks of a class or group (11, "Assignments"). One row per
+   * class it was given to; rows given together share a batch, so editing
+   * the instructions or the due time reaches all of them. The template is a
+   * copy the leader keeps; each member's own copy is made the first time
+   * they open it (handIns).
+   */
+  assignments: defineTable({
+    schoolId: v.id("schools"),
+    workspaceId: v.id("spectraWorkspaces"),
+    creatorAccountId: v.id("accounts"),
+    batchKey: v.string(),
+    title: v.string(),
+    instructions: v.optional(v.string()),
+    templateArtifactId: v.id("spectraArtifacts"),
+    blueprintKey: v.string(),
+    dueAt: v.optional(v.number()),
+    /** Documents: only the answer boxes can be edited in members' copies. */
+    answersOnly: v.boolean(),
+    remindedAt: v.optional(v.number()),
+    /** Hand-ins up to here are ones the leader has been told about. */
+    leaderSeenAt: v.optional(v.number()),
+    deletedAt: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_workspace_created", ["workspaceId", "deletedAt", "createdAt"])
+    .index("by_batch", ["batchKey"])
+    .index("by_creator_created", ["creatorAccountId", "createdAt"])
+    .index("by_template", ["templateArtifactId"]),
+
+  /**
+   * One member's progress on an assignment, made the first time they open
+   * it. Leaders read only the hand-in (its frozen snapshot), never the copy
+   * or whether it was started.
+   */
+  handIns: defineTable({
+    assignmentId: v.id("assignments"),
+    accountId: v.id("accounts"),
+    schoolId: v.id("schools"),
+    /** Their own copy; absent for a quiz, which they take from the template. */
+    copyArtifactId: v.optional(v.id("spectraArtifacts")),
+    state: v.union(v.literal("started"), v.literal("handed_in"), v.literal("returned")),
+    handedInAt: v.optional(v.number()),
+    snapshotRef: v.optional(v.string()),
+    quizAttemptId: v.optional(v.id("quizPracticeAttempts")),
+    score: v.optional(v.number()),
+    maxScore: v.optional(v.number()),
+    feedback: v.optional(v.string()),
+    returnedAt: v.optional(v.number()),
+    returnSeenAt: v.optional(v.number()),
+    /** What the AI wrote or changed in the copy, attached when the member chose to. */
+    aiChanges: v.optional(v.array(v.string())),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_snapshot", ["snapshotRef"])
+    .index("by_assignment_account", ["assignmentId", "accountId"])
+    .index("by_assignment_state", ["assignmentId", "state", "handedInAt"])
+    .index("by_account_updated", ["accountId", "updatedAt"])
+    .index("by_copy", ["copyArtifactId"]),
+
 
   // One row per link between a work and a page or file in a cloud provider.
   // Each is its own pair with Spectra (its own base, state and budget), so a

@@ -19,6 +19,7 @@ import { SharedWorkGroups, useSharedWorks } from "./shared-works";
 import { isPlaceNode, useTreeChildren, type TreeNode } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
 import { ShelfSection, useShelfFold } from "./shelf-fold";
+import { PlaceSharing } from "../sharing/place-sharing";
 
 /*
  * A class's workspace as the class rather than a folder of rows (LIBRARY.md,
@@ -212,6 +213,8 @@ export function ClassShelf({
             ) : null}
           </ShelfSection>
           )}
+
+          <PlaceSharing workspaceId={workspaceId} />
 
           {ownTaskItems.length ? (
             <ShelfSection foldKey="class:own-tasks" id="class-own-tasks" level={3} title="Your tasks" count={ownTasks.length}>

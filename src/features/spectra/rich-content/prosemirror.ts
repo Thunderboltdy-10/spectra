@@ -24,7 +24,7 @@ import {
 
 type Json = JSONContent;
 const ALIGNS = new Set<RichAlign>(["left", "center", "right", "justify"]);
-const TONES = new Set<RichCalloutTone>(["info", "tip", "warning"]);
+const TONES = new Set<RichCalloutTone>(["info", "tip", "warning", "answer"]);
 const MARK_NAMES: Record<string, RichMark> = { bold: "bold", italic: "italic", underline: "underline", strike: "strike" };
 
 function alignOf(node: Json): RichAlign | undefined {

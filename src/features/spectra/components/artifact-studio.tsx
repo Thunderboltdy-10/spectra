@@ -69,6 +69,7 @@ import {
   Play,
   RotateCcw,
   Share2,
+  ClipboardCheck,
   Sigma,
   Highlighter as HighlighterIcon,
   Underline as UnderlineIcon,
@@ -206,6 +207,8 @@ import {
 import type { SpectraSandboxAsset } from "../embed/sandbox-protocol";
 import { spectraBus } from "../events";
 import { SharedPeopleButton } from "./share/shared-people";
+import { AssignDialog } from "../sharing/assign-dialog";
+import { HandInBar } from "../sharing/hand-in-bar";
 import type { SpectraCommandOutcome } from "../events/contracts";
 import { StudioViewportContext, withStudioViewportReady } from "./studio-viewport-ready";
 import { isDocxExtension, isOfficeExtension, isOneNoteFormat, isSyncableNativeFormat, ownerAppFor } from "../../../../shared/native-formats";
@@ -309,6 +312,9 @@ import { useKeptScroll } from "./use-kept-scroll";
 import { requestSpectra } from "../data/request";
 import { threadHref } from "../chat/home-routes";
 import { firstTipMoment } from "../onboarding/first-tips";
+
+/** Kinds that can be given to a class as an assignment (11-sharing.md). */
+const ASSIGNABLE = (blueprintKey: string) => !["agent", "timetable", "thread_reference", "planner_task"].includes(blueprintKey);
 
 const DocumentStudio = dynamic(
   () => import("./document-studio").then((module) => module.DocumentStudio),
@@ -2752,6 +2758,7 @@ function ArtifactStudioEditor({
     null,
   );
   const [previewClock, setPreviewClock] = useState(0);
+  const [assigning, setAssigning] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [liveConflict, setLiveConflict] = useState<{
     message: string;
@@ -5990,6 +5997,7 @@ function ArtifactStudioEditor({
           <ArtifactHeaderActions
             presence={
               <>
+              <HandInBar artifactId={artifact._id} />
               <SharedPeopleButton artifactId={artifact._id} onShare={onShare} onCopy={() => void makeCopy()} />
               <StudioPresenceIndicator
                 transport={live.transport}
@@ -6095,6 +6103,11 @@ function ArtifactStudioEditor({
                     }}
                   >
                     <Share2 className="h-4 w-4" /> Share artifact
+                  </WorkbarMenuAction>
+                ) : null}
+                {onShare && artifact.storageHome !== "device" && ASSIGNABLE(artifact.blueprintKey) ? (
+                  <WorkbarMenuAction onSelect={() => setAssigning(true)}>
+                    <ClipboardCheck className="h-4 w-4" /> Assign to a class
                   </WorkbarMenuAction>
                 ) : null}
                 {paneInRow ? null : (
@@ -6489,6 +6502,13 @@ function ArtifactStudioEditor({
           <span className="spectra-held-notice-dot" aria-hidden="true" />
           <span>{heldNotice.message}</span>
         </div>
+      ) : null}
+      {assigning ? (
+        <AssignDialog
+          open
+          artifact={{ _id: artifact._id, title: artifact.title, blueprintKey: artifact.blueprintKey }}
+          onClose={() => setAssigning(false)}
+        />
       ) : null}
       <UnsavedCloseDialog
         open={unsavedCloseOpen}

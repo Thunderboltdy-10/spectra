@@ -828,6 +828,17 @@ export type SpectraPlannerReminderNotification = {
 
 /** A message that reached this person: from their school's admins, or from Spectra. */
 /** Something deleted at its source, now in Spectra's Trash (02-sync.md). */
+/** A copy sent to the person, or an assignment's news (11-sharing.md); settled by opening it. */
+export type SpectraSharingNotice = {
+  id: string;
+  title: string;
+  detail: string;
+  createdAt: number;
+  kind: "copy" | "assignment";
+  sentCopyId?: string;
+  assignmentId?: string;
+};
+
 export type SpectraSourceDeleteNotice = {
   _id: string;
   workId: string;
@@ -1859,6 +1870,7 @@ const notificationCenterRequests = new Map<
       invitations: SpectraShareInvitation[];
       messages?: SpectraSchoolMessage[];
       sourceDeletes?: SpectraSourceDeleteNotice[];
+      sharing?: SpectraSharingNotice[];
     }>;
   }
 >();
@@ -1945,6 +1957,7 @@ export async function getSpectraNotificationCenter(
             invitations: SpectraShareInvitation[];
             messages?: SpectraSchoolMessage[];
             sourceDeletes?: SpectraSourceDeleteNotice[];
+            sharing?: SpectraSharingNotice[];
           }>(response),
       ),
     { force: options.force },

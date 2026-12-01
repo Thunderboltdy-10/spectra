@@ -17,7 +17,7 @@ const MARK_ORDER: RichMark[] = ["bold", "italic", "strike", "underline"];
 const OPEN: Record<RichMark, string> = { bold: "**", italic: "*", strike: "~~", underline: "<u>" };
 const CLOSE: Record<RichMark, string> = { bold: "**", italic: "*", strike: "~~", underline: "</u>" };
 const WORD = /[\p{L}\p{N}]/u;
-const TONE_ALERT: Record<RichCalloutTone, string> = { info: "NOTE", tip: "TIP", warning: "WARNING" };
+const TONE_ALERT: Record<RichCalloutTone, string> = { info: "NOTE", tip: "TIP", warning: "WARNING", answer: "ANSWER" };
 
 function escapeText(text: string, mathDollars: boolean) {
   let output = "";

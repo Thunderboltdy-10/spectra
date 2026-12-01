@@ -14,10 +14,10 @@ import { SHARE_LEVEL_OPTIONS, type ShareAccess, type ShareLevel } from "./use-sh
  * a slip of the mouse in the results never invites anyone.
  */
 
-const ROLE = { student: "Student", teacher: "Teacher", school_admin: "School admin" } as const;
+export const ROLE = { student: "Student", teacher: "Teacher", school_admin: "School admin" } as const;
 const NOTE_LIMIT = 500;
 
-function useMemberSearch(query: string) {
+export function useMemberSearch(query: string) {
   const [members, setMembers] = useState<SpectraSchoolMember[]>([]);
   const [searching, setSearching] = useState(false);
   const sequence = useRef(0);

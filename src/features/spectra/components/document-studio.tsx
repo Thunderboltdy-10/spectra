@@ -17,6 +17,9 @@ import { isLocalCollaborativeDocumentChange } from "../editor/collaboration-chan
 import { applyDocumentStudioProjection } from "../editor/document-studio-projection";
 import { DocumentTab } from "../editor/document-tab";
 import { LinkOpener } from "../editor/link-opener";
+import { AnswerLock } from "../editor/answer-lock";
+import { useQuery as useKeptQuery } from "../data/use-kept-query";
+import { useAuthedArgs } from "../data/use-authed-args";
 import { changeCase, isTextCase } from "../editor/text-case";
 import Placeholder from "@tiptap/extension-placeholder";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -1119,6 +1122,13 @@ export function DocumentStudio({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [artifactId, focusMode]);
 
+  // A member's copy of an assignment set to "only the answer boxes" takes edits there alone (11-sharing.md).
+  const assignment = useKeptQuery(api.assignments.forArtifact, useAuthedArgs({ artifactId: artifactId as Id<"spectraArtifacts"> }));
+  const answersOnly = assignment?.as === "member" && assignment.answersOnly === true;
+  const [answersLocked] = useState(() => ({ current: false }));
+  useEffect(() => {
+    answersLocked.current = answersOnly;
+  }, [answersLocked, answersOnly]);
   // The extension holds this box for the editor's life; the handler in it is replaced each render.
   const formatPainterAllowed = useRef({ edit: !readOnly, lists: !strictNative });
   const [wordConflictChoose] = useState<{ current: ((regionId: string, choice: WordConflictChoice) => void) | null }>(() => ({ current: null }));
@@ -1146,6 +1156,7 @@ export function DocumentStudio({
             ]
           : []),
         LinkOpener,
+        AnswerLock.configure({ locked: () => answersLocked.current }),
         DocumentTab,
         DragHandle,
         FormatMenu,

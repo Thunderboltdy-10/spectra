@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, BookMarked, ImageIcon, Info, Lightbulb, Link2, Table } from "lucide-react";
+import { AlertTriangle, BookMarked, ImageIcon, Info, Lightbulb, Link2, PenLine, Table } from "lucide-react";
 import type { SlashCommandItem } from "./slash-command-extension";
 
 /*
@@ -34,6 +34,7 @@ const marks: Record<string, ReactNode> = {
   info: icon(Info),
   "alert-triangle": icon(AlertTriangle),
   lightbulb: icon(Lightbulb),
+  pencil: icon(PenLine),
 };
 
 export type SlashCommandListRef = { onKeyDown: (props: { event: KeyboardEvent }) => boolean };

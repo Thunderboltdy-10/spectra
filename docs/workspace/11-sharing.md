@@ -190,6 +190,25 @@ A share to a class of 30 is one `sentCopies` row and one snapshot. An assignment
 | One snapshot per send; hand-ins created on first open | Cost: no fan-out | None expected |
 | Including AI changes in a hand-in is the member's choice | No rules for people | None expected |
 
+## As shipped (Phase 7)
+
+| Decision | Rule used |
+| --- | --- |
+| A workspace's leader is its owner; a group's leaders are its `leader` members | The smallest set that already answers "who teaches this class" |
+| One `sentCopies` row per class or group, sharing a `batchKey` when sent together | One row per place keeps "Shared in this class" a single index read |
+| A quiz assignment uses the template, shared with the workspace; no copies | Answers stay hidden from readers, and attempts are already per person |
+| A member's copy is made the first time they open it | No fan-out at send or assign time |
+| Remind reaches those who haven't handed in, at most once an hour | Nobody is nagged twice by one impatient press |
+| Sharing notices are derived from the rows and never unread | Nothing new to store or clear; the bell shows them as "needs you" |
+| No opened receipts | Nobody watches anyone |
+| Shared with me is a band in the Library's Shared view, not a page | Received things are shown, not filed |
+| The answer-box lock is a transaction filter in the copy's editor | Sync and undo pass; only edits outside the boxes stop |
+| Assignments appear in Tasks, ticked only by handing in | One list of what is due |
+
+Left for later: the AI sending or assigning, email invitations, "Can comment", more than one leader per workspace,
+a provenance line on copies, comparing a hand-in with the original, and a collaborator's delete waiting in the owner's
+Needs you.
+
 ## Done when
 
 - A copy sent to a class of 30 writes one row and one snapshot, appears in the class overview for all 30, and becomes a

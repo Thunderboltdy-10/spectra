@@ -4,6 +4,7 @@ import type {
   SpectraPlannerReminderNotification,
   SpectraSchoolMessage,
   SpectraShareInvitation,
+  SpectraSharingNotice,
   SpectraSourceDeleteNotice,
   SpectraTimetableReminderNotification,
 } from "@/features/spectra/data/api";
@@ -13,7 +14,7 @@ export const TRASH_HREF = "/library?collection=trash";
 
 export type ShellNotification = {
   id: string;
-  kind: "comment" | "planner" | "timetable" | "share" | "message" | "source-delete";
+  kind: "comment" | "planner" | "timetable" | "share" | "message" | "source-delete" | "sharing";
   artifactId: string;
   href?: string;
   title: string;
@@ -51,6 +52,7 @@ export function buildShellNotifications(
     invitations: SpectraShareInvitation[];
     messages?: SpectraSchoolMessage[];
     sourceDeletes?: SpectraSourceDeleteNotice[];
+    sharing?: SpectraSharingNotice[];
   },
   locale?: string,
 ): ShellNotification[] {
@@ -117,6 +119,17 @@ export function buildShellNotifications(
       createdAt: item.createdAt,
       readAt: item.readAt,
       restorable: true,
+    })),
+    // Copies and assignments settle when they are opened, so they never count as unread.
+    ...(sources.sharing ?? []).map((item) => ({
+      id: item.id,
+      kind: "sharing" as const,
+      artifactId: item.sentCopyId ?? item.assignmentId ?? item.id,
+      href: item.sentCopyId ? `/shared/${item.sentCopyId}` : `/assignments/${item.assignmentId}`,
+      title: item.title,
+      detail: item.detail,
+      createdAt: item.createdAt,
+      readAt: undefined,
     })),
   ].sort((a, b) => b.createdAt - a.createdAt);
 }

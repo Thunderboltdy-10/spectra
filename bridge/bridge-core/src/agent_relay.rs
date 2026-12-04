@@ -212,10 +212,23 @@ fn open_setup(program: &str, action: SetupAction) -> &'static str {
     }
     #[cfg(target_os = "macos")]
     {
+        // Waits for osascript itself: macOS refusing the Automation permission
+        // is an exit status, not a failure to start (AI-2).
+        let script = script.replace('\\', "\\\\").replace('"', "\\\"");
         let opened = std::process::Command::new("osascript")
             .args(["-e", &format!("tell application \"Terminal\" to do script \"{script}\""), "-e", "tell application \"Terminal\" to activate"])
-            .spawn();
-        return if opened.is_ok() { "opened" } else { "failed" };
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output();
+        return match opened {
+            Ok(output) if output.status.success() => "opened",
+            Ok(output) => {
+                eprintln!("[agent-relay] Terminal didn't open: {}", String::from_utf8_lossy(&output.stderr).trim());
+                "failed"
+            }
+            Err(_) => "failed",
+        };
     }
     #[allow(unreachable_code)]
     {
@@ -241,13 +254,34 @@ fn install_quietly(script: &str) -> bool {
     }
     #[cfg(not(windows))]
     {
-        std::process::Command::new("/bin/sh")
+        let Ok(mut child) = std::process::Command::new("/bin/sh")
             .args(["-c", script])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
-            .is_ok()
+        else {
+            return false;
+        };
+        // Out of sight, a failed installer used to leave Spectra waiting five
+        // minutes for nothing. Its error goes to the log, and the visible
+        // Terminal install opens so the person sees what went wrong.
+        let program = if script.contains("claude.ai") { "claude" } else { "codex" };
+        std::thread::spawn(move || {
+            let mut errors = String::new();
+            if let Some(mut stderr) = child.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut stderr, &mut errors);
+            }
+            match child.wait() {
+                Ok(status) if status.success() => {}
+                status => {
+                    let tail: String = errors.lines().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+                    eprintln!("[agent-relay] quiet install of {program} failed ({status:?}): {tail}");
+                    let _ = open_setup(program, SetupAction::Install);
+                }
+            }
+        });
+        true
     }
 }
 
@@ -278,6 +312,15 @@ fn installed_dirs(program: &str) -> Vec<PathBuf> {
         }
     } else {
         dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+        if program == "codex" {
+            // The Codex app carries its own, often newer, runtime.
+            let bundles = std::iter::once(PathBuf::from("/Applications")).chain(home.as_ref().map(|home| home.join("Applications")));
+            for apps in bundles {
+                let resources = apps.join("Codex.app").join("Contents").join("Resources");
+                dirs.push(resources.join("bin"));
+                dirs.push(resources);
+            }
+        }
         if let Some(home) = &home {
             dirs.push(home.join(".npm-global").join("bin"));
             // nvm keeps one folder per Node version; the newest is the likeliest.
@@ -375,9 +418,106 @@ fn program_files(program: &str) -> Vec<String> {
 /// puts it, else Claude Desktop's own (for `claude`), else its bare name (which
 /// then reports "not-installed").
 fn resolve_program(program: &str) -> PathBuf {
+    if program == "codex" {
+        if let Some(newest) = newest_codex() {
+            return newest;
+        }
+    }
     resolve_in(program, &current_path_dirs(), &installed_dirs(program))
         .or_else(|| if program == "claude" { claude_desktop_cli() } else { None })
         .unwrap_or_else(|| PathBuf::from(program))
+}
+
+/// How long a pick of the newest Codex stands before the copies are asked again.
+const CODEX_PICK_TTL: Duration = Duration::from_secs(300);
+
+/// Every Codex on this computer (the PATH, the installers' folders, the Codex
+/// app's own runtime) can be a different version, and the first found was often
+/// an old CLI while the app shipped the new models (AI-1). Each copy is asked
+/// its version and the newest wins; the pick is kept for a few minutes.
+fn newest_codex() -> Option<PathBuf> {
+    static PICK: OnceLock<Mutex<Option<(std::time::Instant, Vec<PathBuf>, PathBuf)>>> = OnceLock::new();
+    let candidates = all_in("codex", &current_path_dirs(), &installed_dirs("codex"));
+    if candidates.is_empty() {
+        return None;
+    }
+    let cell = PICK.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cell.lock() {
+        if let Some((at, seen, pick)) = guard.as_ref() {
+            if at.elapsed() < CODEX_PICK_TTL && *seen == candidates && pick.is_file() {
+                return Some(pick.clone());
+            }
+        }
+    }
+    let pick = pick_newest(&candidates, cli_version);
+    if let (Some(pick), Ok(mut guard)) = (&pick, cell.lock()) {
+        *guard = Some((std::time::Instant::now(), candidates, pick.clone()));
+    }
+    pick
+}
+
+/// The newest of `candidates` by `version`; on a tie, or when none answers, the first.
+fn pick_newest(candidates: &[PathBuf], version: impl Fn(&std::path::Path) -> Option<(u64, u64, u64)>) -> Option<PathBuf> {
+    let mut best: Option<(&PathBuf, Option<(u64, u64, u64)>)> = None;
+    for candidate in candidates {
+        let found = version(candidate);
+        match &best {
+            Some((_, Some(top))) if found.is_none_or(|found| found <= *top) => {}
+            Some((_, None)) if found.is_none() => {}
+            _ => best = Some((candidate, found)),
+        }
+    }
+    best.map(|(path, _)| path.clone())
+}
+
+/// "codex-cli 0.173.0" and the like: the first x.y.z in what `--version` prints.
+fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.')).find_map(|word| {
+        let mut parts = word.split('.').filter(|part| !part.is_empty()).map(|part| part.parse::<u64>().ok());
+        match (parts.next().flatten(), parts.next().flatten(), parts.next().flatten()) {
+            (Some(major), Some(minor), Some(patch)) => Some((major, minor, patch)),
+            _ => None,
+        }
+    })
+}
+
+/// One copy's version, asked with a short leash so a stuck shim can't hold a session up.
+fn cli_version(path: &std::path::Path) -> Option<(u64, u64, u64)> {
+    let mut command = std::process::Command::new(path);
+    command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = command.spawn().ok()?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+    parse_version(&out)
+}
+
+/// Every copy of `program` in `path` then `installed`, real executables before shims, once each.
+fn all_in(program: &str, path: &[PathBuf], installed: &[PathBuf]) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for file in program_files(program) {
+        for candidate in path.iter().chain(installed).map(|dir| dir.join(&file)) {
+            if candidate.is_file() && !found.contains(&candidate) {
+                found.push(candidate);
+            }
+        }
+    }
+    found
 }
 
 fn resolve_in(program: &str, path: &[PathBuf], installed: &[PathBuf]) -> Option<PathBuf> {
@@ -837,7 +977,8 @@ async fn run_cli(
     to_far: mpsc::Sender<String>,
 ) {
     if let Some(action) = start.setup {
-        let opened = open_setup(program, action);
+        // osascript can wait on macOS's permission prompt: not on the async worker.
+        let opened = tokio::task::spawn_blocking(move || open_setup(program, action)).await.unwrap_or("failed");
         let _ = to_far.send(relay_note("setup", opened)).await;
         return;
     }
@@ -1476,6 +1617,24 @@ mod tests {
         std::fs::write(path_dir.join(exe), "").unwrap();
         assert_eq!(resolve_in("fake", std::slice::from_ref(&path_dir), std::slice::from_ref(&local_dir)), Some(path_dir.join(exe)));
         assert_eq!(resolve_in("missing", &[path_dir], &[local_dir]), None);
+    }
+
+    #[test]
+    fn the_newest_codex_wins() {
+        assert_eq!(parse_version("codex-cli 0.173.0\n"), Some((0, 173, 0)));
+        assert_eq!(parse_version("v1.2.3-beta"), Some((1, 2, 3)));
+        assert_eq!(parse_version("nothing here"), None);
+        let (old, new, quiet) = (PathBuf::from("old"), PathBuf::from("new"), PathBuf::from("quiet"));
+        let version = |path: &std::path::Path| match path.to_str() {
+            Some("old") => Some((0, 165, 0)),
+            Some("new") => Some((0, 173, 0)),
+            _ => None,
+        };
+        assert_eq!(pick_newest(&[old.clone(), new.clone()], version), Some(new.clone()));
+        assert_eq!(pick_newest(&[quiet.clone(), old.clone()], version), Some(old.clone()));
+        assert_eq!(pick_newest(&[new.clone(), old.clone()], version), Some(new));
+        assert_eq!(pick_newest(&[quiet.clone()], version), Some(quiet));
+        assert_eq!(pick_newest(&[], version), None);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactElement,
@@ -13,7 +14,48 @@ import { createPortal } from "react-dom";
    pointer moves between controls (MOTION.md). */
 const FIRST_DELAY_MS = 500;
 const WARM_FOR_MS = 700;
+/** How close a tooltip may come to the window's edge. */
+const EDGE = 6;
+const GAP = 8;
 let warmUntil = 0;
+
+type Side = "top" | "bottom" | "right";
+
+/**
+ * Where a tooltip of this size goes beside its control: on the asked side,
+ * flipped to the opposite side when it would leave the window, then kept
+ * inside the window along the other axis.
+ */
+export function placeTooltip(
+  anchor: { left: number; top: number; right: number; bottom: number; width: number; height: number },
+  size: { width: number; height: number },
+  side: Side,
+  view: { width: number; height: number },
+) {
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, Math.max(min, max)));
+  if (side === "right") {
+    const fits = anchor.right + GAP + size.width <= view.width - EDGE;
+    const left = fits ? anchor.right + GAP : anchor.left - GAP - size.width;
+    return {
+      left: clamp(left, EDGE, view.width - EDGE - size.width),
+      top: clamp(anchor.top + anchor.height / 2 - size.height / 2, EDGE, view.height - EDGE - size.height),
+    };
+  }
+  const above = anchor.top - GAP - size.height;
+  const below = anchor.bottom + GAP;
+  const top =
+    side === "top"
+      ? above >= EDGE
+        ? above
+        : below
+      : below + size.height <= view.height - EDGE
+        ? below
+        : above;
+  return {
+    left: clamp(anchor.left + anchor.width / 2 - size.width / 2, EDGE, view.width - EDGE - size.width),
+    top: clamp(top, EDGE, view.height - EDGE - size.height),
+  };
+}
 
 export function Tooltip({
   label,
@@ -28,28 +70,33 @@ export function Tooltip({
   shortcut?: string;
   children: ReactElement;
   /** "right" for controls on the left edge, like the collapsed rail. */
-  side?: "top" | "bottom" | "right";
+  side?: Side;
   /** No tooltip, when the control already shows its name. */
   disabled?: boolean;
   /** The trigger wrapper's layout; a full-width row wants "flex". */
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState({ left: 0, top: 0 });
+  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const tipRef = useRef<HTMLDivElement | null>(null);
   const timerRef = useRef<number | null>(null);
+  // Measured once drawn, so a tooltip near an edge flips or slides back inside the window.
   const update = useCallback(() => {
     const rect = triggerRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    const tip = tipRef.current;
+    if (!rect || !tip) return;
     setPosition(
-      side === "right"
-        ? { left: rect.right + 8, top: rect.top + rect.height / 2 }
-        : {
-            left: rect.left + rect.width / 2,
-            top: side === "top" ? rect.top - 8 : rect.bottom + 8,
-          },
+      placeTooltip(rect, { width: tip.offsetWidth, height: tip.offsetHeight }, side, {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      }),
     );
   }, [side]);
+  useLayoutEffect(() => {
+    if (open) update();
+    else setPosition(null);
+  }, [open, update, label]);
   const show = useCallback(() => {
     if (disabled) return;
     if (timerRef.current) window.clearTimeout(timerRef.current);
@@ -59,12 +106,11 @@ export function Tooltip({
         // only one still under the pointer, or holding keyboard focus, is asked.
         const trigger = triggerRef.current;
         if (!trigger || !(trigger.matches(":hover") || trigger.querySelector(":focus-visible"))) return;
-        update();
         setOpen(true);
       },
       Date.now() < warmUntil ? 0 : FIRST_DELAY_MS,
     );
-  }, [disabled, update]);
+  }, [disabled]);
   useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
@@ -147,18 +193,15 @@ export function Tooltip({
       {open && typeof document !== "undefined"
         ? createPortal(
             <div
+              ref={tipRef}
               id={`tooltip-${label.replace(/\W+/g, "-").toLowerCase()}`}
               role="tooltip"
               className="pointer-events-none fixed z-toast max-w-[240px] rounded-chip border border-[var(--border-default)] bg-[var(--text-primary)] px-2 py-1.5 text-micro font-medium leading-4 text-[var(--bg-primary)] shadow-[var(--shadow-lg)]"
               style={{
-                left: position.left,
-                top: position.top,
-                transform:
-                  side === "top"
-                    ? "translate(-50%,-100%)"
-                    : side === "right"
-                      ? "translate(0,-50%)"
-                      : "translate(-50%,0)",
+                left: position?.left ?? 0,
+                top: position?.top ?? 0,
+                // Unseen for the one frame it is measured in.
+                visibility: position ? undefined : "hidden",
               }}
             >
               {label}

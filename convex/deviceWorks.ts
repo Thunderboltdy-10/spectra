@@ -283,7 +283,9 @@ export const handOverBackups = query({
 export const awayCopy = query({
   args: { artifactId: v.id("spectraArtifacts") },
   handler: async (ctx, args) => {
-    const { actor, artifact } = await requireArtifactCapability(ctx, args.artifactId, "modify");
+    // Someone who may only read it has no copy to keep: nothing, rather than an error the editor cannot recover from.
+    const { actor, artifact, capabilities } = await requireArtifactCapability(ctx, args.artifactId, "read");
+    if (!capabilities.includes("modify")) return null;
     if (artifact.storageHome !== "device" || !artifact.storageStoreId || artifact.ownerAccountId !== actor.accountId) return null;
     const storeId = artifact.storageStoreId;
     const since = artifact.storageMovedAt ?? 0;

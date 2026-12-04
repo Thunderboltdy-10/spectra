@@ -1,12 +1,12 @@
 import { ConnectionsFrame } from "@/features/spectra/connections/connections-frame";
-import { ConnectionsActivity } from "@/features/spectra/connections/connections-activity";
+import { DevicesPage } from "@/features/spectra/devices/devices-page";
 
 export const dynamic = "force-dynamic";
 
 export default function ConnectionsActivityPage() {
   return (
     <ConnectionsFrame current="connections.activity">
-      <ConnectionsActivity />
+      <DevicesPage embed={{ mode: "activity" }} />
     </ConnectionsFrame>
   );
 }

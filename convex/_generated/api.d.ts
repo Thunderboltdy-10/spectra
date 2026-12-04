@@ -76,6 +76,7 @@ import type * as collaborationSnapshotVerification from "../collaborationSnapsho
 import type * as connections from "../connections.js";
 import type * as connectionsShared from "../connectionsShared.js";
 import type * as costCanary from "../costCanary.js";
+import type * as courseDocuments from "../courseDocuments.js";
 import type * as crons from "../crons.js";
 import type * as dailyBriefSchema from "../dailyBriefSchema.js";
 import type * as dailyBriefs from "../dailyBriefs.js";
@@ -200,6 +201,7 @@ import type * as spectraUiObservationSchema from "../spectraUiObservationSchema.
 import type * as spectraWorkspaces from "../spectraWorkspaces.js";
 import type * as stagedUploads from "../stagedUploads.js";
 import type * as sweeper from "../sweeper.js";
+import type * as syllabusContent from "../syllabusContent.js";
 import type * as syllabusGuides from "../syllabusGuides.js";
 import type * as syncDecisions from "../syncDecisions.js";
 import type * as syncOperationLifecycle from "../syncOperationLifecycle.js";
@@ -289,6 +291,7 @@ declare const fullApi: ApiFromModules<{
   connections: typeof connections;
   connectionsShared: typeof connectionsShared;
   costCanary: typeof costCanary;
+  courseDocuments: typeof courseDocuments;
   crons: typeof crons;
   dailyBriefSchema: typeof dailyBriefSchema;
   dailyBriefs: typeof dailyBriefs;
@@ -413,6 +416,7 @@ declare const fullApi: ApiFromModules<{
   spectraWorkspaces: typeof spectraWorkspaces;
   stagedUploads: typeof stagedUploads;
   sweeper: typeof sweeper;
+  syllabusContent: typeof syllabusContent;
   syllabusGuides: typeof syllabusGuides;
   syncDecisions: typeof syncDecisions;
   syncOperationLifecycle: typeof syncOperationLifecycle;

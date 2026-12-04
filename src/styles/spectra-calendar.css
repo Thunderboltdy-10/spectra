@@ -483,7 +483,11 @@
 /* ------------------------------------------------------------------ the sheet */
 
 .cal-sheet {
-  --cal-sheet: var(--bg-elevated);
+  /* The page's own paper with a hairline round it, not a white card (CAL-2). */
+  --cal-sheet: var(--bg-primary);
+  /* Always the last column: when the calendars float over it (narrow pages),
+     they leave the grid and the sheet must not slide into their 0px track. */
+  grid-column: -2 / -1;
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -492,7 +496,6 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-surface);
   background: var(--cal-sheet);
-  box-shadow: var(--shadow-soft);
 }
 
 .cal-toolbar {

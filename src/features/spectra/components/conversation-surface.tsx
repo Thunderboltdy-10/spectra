@@ -55,6 +55,7 @@ import { presentArtifact, rememberNativeFormat } from "../artifacts/presentation
 import { ArtifactEmbedList, useArtifactEmbedContainer } from "./artifact-embed-host";
 import { isReplyEmbedRegion, replyEmbedRegion } from "../../../../shared/artifact-embed";
 import { filesOfMessage, MessageFiles } from "./message-files";
+import { UserPromptText } from "./user-prompt-text";
 import { publicSpectraFailureText } from "../runs/live-dock";
 import { BatchedChoiceBlock, ChoiceBlock } from "./conversation-choice";
 import { compareConflictRegions } from "../collaboration/region-text";
@@ -2442,7 +2443,7 @@ export function ConversationSurface({
                     <>
                       <div className="ml-auto w-fit max-w-[82%]">
                         <div className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-card rounded-br-chip border border-[color-mix(in_oklab,var(--accent-cyan)_16%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-cyan)_5%,var(--bg-elevated))] px-4 py-3 text-ui leading-6 text-[var(--text-primary)]">
-                          {message.content}
+                          <UserPromptText text={message.content} />
                           <MessageFiles files={filesOfMessage(message.metadata)} runId={message.runId} />
                         </div>
                         <div className="mt-1 flex items-center justify-end gap-1 text-micro text-[var(--text-tertiary)]">

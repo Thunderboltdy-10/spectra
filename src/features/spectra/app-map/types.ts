@@ -82,7 +82,8 @@ export type PageManifest = {
   /** Sub-pages shown as tabs under the title, in order, by id; the page itself may be the first. */
   subPages?: readonly string[];
   /** In the rail, in this order, with this glyph. `key` keeps a saved rail order's older name. */
-  rail?: { order: number; glyph: IconName; label?: string; key?: string };
+  /** `menu`: reached from the account menu rather than drawn in the rail itself. */
+  rail?: { order: number; glyph: IconName; label?: string; key?: string; menu?: boolean };
   /**
    * The destination the AI may open and follow a person to (`open_in_spectra`,
    * `navigation.show`). `href` is the address without a target (the route by

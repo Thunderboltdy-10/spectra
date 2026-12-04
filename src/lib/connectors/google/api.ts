@@ -24,13 +24,23 @@ export const GOOGLE_ABILITY_SCOPES = {
   files: ["https://www.googleapis.com/auth/drive.file"],
   calendar: ["https://www.googleapis.com/auth/calendar"],
   tasks: ["https://www.googleapis.com/auth/tasks"],
-  // Sending only until Stage B (05, "Rollout"): no inbox, nothing read.
+  // Sending is what switches Mail on; reading (below) is asked for with it.
   mail: ["https://www.googleapis.com/auth/gmail.send"],
 } as const;
 export type GoogleAbility = keyof typeof GOOGLE_ABILITY_SCOPES;
 
+/**
+ * Reading Gmail (05, "Stage B"): folders, bodies, attachments, archive, trash
+ * and read marks, straight from Google to the page. A restricted scope:
+ * Google's own review is needed before a public launch, so a deployment can
+ * switch it off with SPECTRA_GMAIL_READ=0 and Gmail stays "Sending only".
+ */
+export const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
+export const gmailReadAsked = () => process.env.SPECTRA_GMAIL_READ === "1";
+
 export function googleScopes(abilities: readonly GoogleAbility[]) {
-  return [...new Set([...GOOGLE_SCOPES.slice(0, 3), ...abilities.flatMap((ability) => GOOGLE_ABILITY_SCOPES[ability])])];
+  const read = abilities.includes("mail") && gmailReadAsked() ? [GMAIL_READ_SCOPE] : [];
+  return [...new Set([...GOOGLE_SCOPES.slice(0, 3), ...abilities.flatMap((ability) => GOOGLE_ABILITY_SCOPES[ability]), ...read])];
 }
 
 /** Which abilities Google's granted scopes switch on. */

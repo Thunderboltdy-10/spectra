@@ -58,6 +58,20 @@ export function showMeLabel(command: string) {
   return catalogCommand(command)?.title ?? "Show me";
 }
 
+/**
+ * The words the page itself puts on the control, when it is on screen: a page
+ * may name a shared command its own way (Agents calls "Create artifact" New
+ * agent), and the chip should say what the person will see pressed.
+ */
+export function shownLabel(command: string) {
+  if (typeof document === "undefined") return null;
+  const element = shownTarget(command);
+  if (!element) return null;
+  const control = pressable(element);
+  const words = (control.getAttribute("aria-label") || control.textContent || "").replace(/\s+/g, " ").trim();
+  return words && words.length <= 40 ? words : null;
+}
+
 /** Shows the command being done on this page. False when its control isn't here. */
 export async function showMe(command: string): Promise<boolean> {
   if (typeof window === "undefined") return false;

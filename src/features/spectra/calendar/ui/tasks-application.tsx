@@ -119,6 +119,7 @@ export function TasksApplication() {
         ? {
             mark: "school" as IconName,
             recordId: task.source?.recordId && !task.schoolGone ? String(task.source.recordId) : undefined,
+            schoolSettled: Boolean(task.schoolGone || task.schoolPast),
           }
         : {}),
     });
@@ -409,7 +410,7 @@ export function TasksApplication() {
                 <section className="tasks-group tasks-fold" data-group="old">
                   <button type="button" className="tasks-fold-head" aria-expanded={showOld} onClick={() => setShowOld((value) => !value)}>
                     <Icon name="chevronRight" size={14} className="tasks-fold-caret" />
-                    <span>More than two months late</span>
+                    <span>Older</span>
                     <span className="tasks-group-count">{old.length}</span>
                   </button>
                   {showOld ? (

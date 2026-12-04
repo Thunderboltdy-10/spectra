@@ -1,6 +1,6 @@
 "use client";
 
-import { HiddenTypesProvider, onlyType, useHiddenTypesChoice, useHiddenTypesSetting } from "./hidden-types";
+import { HiddenTypesProvider, onlyType, useHiddenTypesChoice, useHiddenTypesSetting, useShowThreadsChoice } from "./hidden-types";
 import { LoadingRows } from "@/components/ui/page-state";
 import { WorkHomeCancelled } from "../bridge/device-works";
 import {
@@ -21,8 +21,10 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { WORKSPACE_INKS, workspaceInk } from "./node-identity";
 import { copyWorkHere } from "./shared-works";
 import { SharedWithMe } from "../sharing/shared-with-me";
+import { connectionHref } from "../connections/model";
 import { movedWords, undoMove, useWorkspaceTransfer, type Destination } from "./workspace-transfer";
 import { MoveToPicker } from "./move-to-picker";
+import { useFileDrop } from "./file-drop";
 import { PlacesDock } from "./places-dock";
 import { toast } from "@/components/ui/toast";
 import { showRetryToast } from "@/components/ui/retry-toast";
@@ -87,7 +89,8 @@ import {
 } from "./tree-model";
 import { IconButton } from "@/components/ui/icon-button";
 import { useOrganizerDrag } from "./organizer-drag";
-import { SourceView } from "./source-view";
+import { DisconnectedFolderBanner, FROM_ANYWHERE, matchesFrom, SurfaceFromFilter, type FromFilter } from "./from-source";
+import type { ConnectedSource } from "./connected-section";
 import { useConnectedSources } from "./connected-section";
 import { useFollowNewAtSource } from "../connectors/follow-new";
 import { SyncQuestions, SyncSettingsDialog } from "../sync/sync-settings";
@@ -105,11 +108,11 @@ import {
   SurfaceNewMenu,
   SurfaceSearch,
   SurfaceSelectToggle,
-  SurfaceTasksToggle,
+  SurfaceShowMenu,
   SurfaceViewSwitch,
   type BlueprintChoiceKey,
 } from "./surface-chrome";
-import { LayoutGrid, Rows3 } from "@/components/icons/glyph-icons";
+import { Columns3, LayoutGrid, Rows3 } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
 import { beginCreation, sendInto } from "../life/use-life";
 import { ClassShelf, classWorkspaceIdentity, isClassWorkspace } from "./class-shelf";
@@ -416,6 +419,9 @@ function LibraryOrganizerBody({
   const [term, setTerm] = useState("");
   /** Kinds of work put out of sight, kept on this device; `only` when one is left. */
   const [hidden, setHidden] = useHiddenTypesSetting();
+  const [threadsShown, setThreadsShown] = useShowThreadsChoice();
+  /** Narrowed to one source (From), for this visit only. */
+  const [fromFilter, setFromFilter] = useState<FromFilter>(FROM_ANYWHERE);
   const only = onlyType(hidden);
   const [sortKey, setSortKey] = useState<"manual" | SortKey>("manual");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -428,6 +434,8 @@ function LibraryOrganizerBody({
   const [movingTo, setMovingTo] = useState<{ x: number; y: number; nodes: TreeNode[] } | null>(null);
   const [exporting, setExporting] = useState<ExportWork[] | null>(null);
   const setNodeColor = useMutation(api.orgTree.setColor);
+  const keepInSpectra = useMutation(api.sourceMounts.keepInSpectra);
+  const makeWorkspace = useMutation(api.spectraWorkspaces.fromFolder);
   const transfer = useWorkspaceTransfer();
   // The workspaces a menu can send things to, read only while a menu is open.
   const topPlaces = useTreeContainers(null, Boolean(menu?.nodeIds.length));
@@ -456,6 +464,10 @@ function LibraryOrganizerBody({
   const connected = useConnectedSources();
   useFollowNewAtSource();
   // Each computer's synced folder, by its Library folder, with the computer's state.
+  const sourcesByKey = useMemo(
+    () => new Map<string, ConnectedSource>(((connected?.sources ?? []) as ConnectedSource[]).map((entry) => [entry.key, entry])),
+    [connected],
+  );
   const syncedRoots = useMemo(
     () => new Map<string, SyncCue>((connected?.syncedRoots ?? []).map((root) => [root.nodeId, { state: root.state, why: root.why }])),
     [connected],
@@ -498,7 +510,10 @@ function LibraryOrganizerBody({
     if (asked === "source" && !connected) return;
     if (asked === "source") {
       const source = (connected?.sources ?? []).find((entry) => entry.key === askedValue);
-      if (source) askRef.current.moveTo({ kind: "source", key: source.key, name: source.name });
+      // A source has no page of its own: its synced folder opens, or the list narrows to it.
+      const root = (connected?.syncedRoots ?? []).find((entry) => entry.sourceKey === askedValue);
+      if (root) askRef.current.moveTo({ kind: "folder", nodeId: root.nodeId });
+      else if (source) setFromFilter(source.key);
     } else if (asked === "view") {
       if (askedValue === "trash") askRef.current.moveTo({ kind: "trash" });
       else if (askedValue === "recent" || askedValue === "favorites" || askedValue === "shared") askRef.current.moveTo({ kind: "quick", view: askedValue });
@@ -522,10 +537,9 @@ function LibraryOrganizerBody({
     enabled: inFolder && !searching && !nestedShelf,
     sortKey,
     direction: sortDirection,
-    withoutThreads: true,
+    withoutThreads: !threadsShown,
   });
-  /* Threads are kept behind the Threads button, not among the work; only
-     search reaches them here. */
+  /* Threads are kept out of the list until the reader ticks "Show threads"; search reaches them either way. */
   const search = useTreeSearch(term, undefined, floorId, only ?? undefined);
   const quick = useTreeQuickView(
     !searching && location.kind === "quick" ? location.view : null,
@@ -554,10 +568,38 @@ function LibraryOrganizerBody({
   const hasMore = paginated && (page.status === "CanLoadMore" || page.status === "LoadingMore");
 
   const rows = useMemo(() => {
-    const base = filterRows(source ?? [], hidden, flat && location.kind !== "trash" ? (only ?? "all") : "all");
+    const typed = filterRows(source ?? [], hidden, flat && location.kind !== "trash" ? (only ?? "all") : "all");
+    const base = fromFilter === FROM_ANYWHERE ? typed : typed.filter((node) => matchesFrom(node, fromFilter));
     if (!flat || sortKey === "manual") return base;
     return sortRows(base, sortKey, sortDirection);
-  }, [source, hidden, only, sortKey, sortDirection, flat, location.kind]);
+  }, [source, hidden, only, sortKey, sortDirection, flat, location.kind, fromFilter]);
+
+  /* Files from the computer land in the folder or place they are let go on. */
+  const fileDrop = useFileDrop({
+    here: inFolder && !searching ? currentParentId : undefined,
+    nameOf: (nodeId) =>
+      nodeId === null ? "General" : seenRef.current.get(nodeId)?.name ?? (nodeId === currentParentId ? crumbsNow.current.at(-1)?.label : undefined) ?? "the folder",
+    upload: onImportFile ? (file, parentNodeId) => onImportFile(file, parentNodeId, { quiet: true }) : undefined,
+    onOpen: (nodeId) => navigate({ kind: "folder", nodeId }),
+  });
+
+  /* The folder on screen is a synced folder whose account is gone. */
+  const hereRoot = inFolder && currentParentId ? connected?.syncedRoots.find((root) => root.nodeId === currentParentId) : undefined;
+  const disconnectedHere = hereRoot?.state === "no-access" && path?.node.nodeId === currentParentId ? sourcesByKey.get(hereRoot.sourceKey) : undefined;
+
+  /* A quick view filters as it reads (Shared keeps only shared things), so a
+     page can come back short. Keep reading until the view has enough to show
+     or the Library has nothing more, instead of asking for Load more. */
+  const autoLoads = useRef(0);
+  const quickKey = location.kind === "quick" ? location.view : null;
+  useEffect(() => {
+    autoLoads.current = 0;
+  }, [quickKey]);
+  useEffect(() => {
+    if (!quickKey || searching || loading || page.status !== "CanLoadMore" || rows.length >= 30 || autoLoads.current >= 12) return;
+    autoLoads.current += 1;
+    page.loadMore(100);
+  }, [quickKey, searching, loading, page, rows.length]);
 
   // Picking keeps the shelf: its cards are picked where they stand.
   const atShelfRoot = inFolder && currentParentId === null && !scope;
@@ -680,11 +722,17 @@ function LibraryOrganizerBody({
   }, []);
   const navigate = useCallback(
     (next: OrganizerLocation) => {
+      // The Trash is the whole Library's: inside a place it opens at the
+      // Library itself, under its own header rather than the place's.
+      if (scope && next.kind === "trash") {
+        router.push("/library?view=trash");
+        return;
+      }
       moveTo(next);
       if (next.kind === "folder")
         onLocationChange?.(next.nodeId, location.kind === "folder" ? location.nodeId : undefined);
     },
-    [location, moveTo, onLocationChange],
+    [location, moveTo, onLocationChange, router, scope],
   );
   const askedFolderRef = useRef(folderId);
   useEffect(() => {
@@ -787,8 +835,6 @@ function LibraryOrganizerBody({
      path that led to it, rather than jumping to the one it lives at. */
   const [enteredThrough, setEnteredThrough] = useState<{ nodeId: string; steps: ReturnType<typeof crumbSteps> } | null>(null);
   const crumbsNow = useRef<ReturnType<typeof crumbSteps>>([]);
-  /* Browse on a source: the Add sheet, open on it. */
-  const browseSource = (picked: { key: string }) => setAdding({ sourceKey: picked.key, place: herePlace() });
   const openNode = useCallback(
     (node: TreeNode) => {
       // A workspace is a place: it opens on its own, unless it is where this surface already stands.
@@ -1348,7 +1394,11 @@ function LibraryOrganizerBody({
 
   return (
     <ShelfSelectionProvider value={shelfSelection}>
-    <div className="relative flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-primary)]">
+    <div
+      className="relative flex h-full min-h-0 flex-1 flex-col bg-[var(--bg-primary)]"
+      data-file-over={fileDrop.over ? "true" : undefined}
+      {...fileDrop.handlers}
+    >
       <IsolatedErrorBoundary>
         <ReplicaPresentationLoader onRows={setReplicaRows} />
       </IsolatedErrorBoundary>
@@ -1404,7 +1454,7 @@ function LibraryOrganizerBody({
             ) : showBreadcrumbs ? (
               <LibraryCrumbs
                 steps={location.kind === "folder" ? crumbs : crumbs.slice(0, 1)}
-                tail={location.kind === "quick" ? QUICK_LABELS[location.view] : location.kind === "trash" ? "Trash" : location.kind === "source" ? location.name : undefined}
+                tail={location.kind === "quick" ? QUICK_LABELS[location.view] : location.kind === "trash" ? "Trash" : undefined}
                 dropNodeId={drag?.target?.type === "into" ? drag.target.parentId : undefined}
                 onNavigate={goTo}
               />
@@ -1413,7 +1463,7 @@ function LibraryOrganizerBody({
         </div>
 
         <div className="surface-bar-tools">
-          {location.kind === "trash" || location.kind === "source" ? null : <SurfaceHiddenTypes hidden={hidden} onClear={() => setHidden([])} />}
+          {location.kind === "trash" ? null : <SurfaceHiddenTypes hidden={hidden} onClear={() => setHidden([])} />}
           {/* One search, one filter, one create menu, for both views. */}
           <SurfaceSearch
             value={term}
@@ -1435,7 +1485,7 @@ function LibraryOrganizerBody({
             }}
           />
 
-          {location.kind === "trash" || location.kind === "source" ? null : (
+          {location.kind === "trash" ? null : (
           <SurfaceNewMenu
             disabled={busy || hostBusy}
             /* Recent, Favorites and Shared are ways of looking, not places:
@@ -1447,11 +1497,16 @@ function LibraryOrganizerBody({
             onNewWork={createWorkHere}
           />
           )}
-          {location.kind === "trash" || location.kind === "source" || !onImportFile ? null : (
+          {location.kind === "trash" || !onImportFile ? null : (
             <SurfaceAddButton disabled={busy || hostBusy} importing={importing} onAdd={() => setAdding({ place: herePlace() })} />
           )}
-          {location.kind === "trash" || location.kind === "source" ? null : <SurfaceTasksToggle hidden={hidden} onChange={setHidden} />}
-          {onToggleSelect && location.kind !== "trash" && location.kind !== "source" ? (
+          {location.kind === "trash" || !sourcesByKey.size ? null : (
+            <SurfaceFromFilter value={fromFilter} onChange={setFromFilter} sources={[...sourcesByKey.values()]} />
+          )}
+          {location.kind === "trash" ? null : (
+            <SurfaceShowMenu hidden={hidden} onChange={setHidden} threadsShown={threadsShown} onThreadsChange={setThreadsShown} />
+          )}
+          {onToggleSelect && location.kind !== "trash" ? (
             <SurfaceSelectToggle selecting={Boolean(selecting)} onToggle={onToggleSelect} />
           ) : null}
           {/* How the place is shown, narrowed and ordered: one menu, so the
@@ -1494,20 +1549,18 @@ function LibraryOrganizerBody({
 
       <SyncQuestions onOpenSettings={setSyncSettingsFor} />
       <SyncSettingsDialog nodeId={syncSettingsFor} onClose={() => setSyncSettingsFor(null)} />
+      {disconnectedHere && path ? (
+        <DisconnectedFolderBanner
+          nodeId={path.node.nodeId}
+          name={path.node.name}
+          source={disconnectedHere}
+          onRemove={() => trashNodes([path.node.nodeId])}
+        />
+      ) : null}
 
       <div className="library-body relative flex min-h-0 flex-1">
 
-        {location.kind === "source" && !searching ? (
-          <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto" data-spectra-section="source">
-            <SourceView
-              key={location.key}
-              sourceKey={location.key}
-              onGoTo={(nodeId) => navigate({ kind: "folder", nodeId })}
-              onOpenWork={onOpenWork}
-              onBrowse={browseSource}
-            />
-          </section>
-        ) : shelf && classFolder ? (
+        {shelf && classFolder ? (
           <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6" data-spectra-section="contents">
             <ArrivingShelf folderId={classFolder.nodeId} />
             <ClassShelf
@@ -1543,7 +1596,6 @@ function LibraryOrganizerBody({
               }}
               onNewWorkspace={onNewWorkspace ? () => onNewWorkspace(null) : undefined}
               picking={picking}
-              onOpenSource={(picked) => navigate({ kind: "source", key: picked.key, name: picked.name })}
             />
           </section>
         ) : shelf && folderShelf ? (
@@ -1576,6 +1628,30 @@ function LibraryOrganizerBody({
           <section className="@container/rows flex min-w-0 flex-1 flex-col" data-spectra-section="contents">
             {/* What others shared with the person leads the Shared view; their own shared artifacts list below. */}
             {location.kind === "quick" && location.view === "shared" && !searching ? <SharedWithMe onOpenWork={onOpenWork} /> : null}
+            {location.kind === "trash" && !searching && rows.length > 0 ? (
+              <div className="library-trash-head">
+                <p className="min-w-0 flex-1">
+                  Deleted things stay here for 30 days, then go for good. Restore puts each back where it was.
+                </p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    const nodeIds = rows.slice(0, 200).map((node) => node.nodeId);
+                    void run("Those items stayed in the Trash.", async () => {
+                      await actions.restore(nodeIds);
+                      toast.success(nodeIds.length === 1 ? "Restored." : `Restored ${nodeIds.length} items.`);
+                    });
+                  }}
+                >
+                  Restore all
+                </Button>
+                <Button size="sm" variant="ghost" className="text-[var(--danger)]" disabled={busy} onClick={() => requestPurge(rows, true)}>
+                  Empty Trash
+                </Button>
+              </div>
+            ) : null}
             <div className="flex h-7 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-4 pr-3.5 text-micro font-semibold text-[var(--text-tertiary)]">
               <span className="w-[22px] shrink-0" />
               <ColumnLabel
@@ -1594,9 +1670,10 @@ function LibraryOrganizerBody({
               />
               {flat ? (
                 <span className="hidden w-[190px] shrink-0 @3xl/rows:block">
-                  Location
+                  {location.kind === "trash" ? "Deleted from" : "Location"}
                 </span>
               ) : null}
+              {location.kind === "trash" ? null : <span className="hidden w-[150px] shrink-0 @2xl/rows:block">From</span>}
               <ColumnLabel
                 label="Type"
                 className="hidden w-[104px] shrink-0 @xl/rows:block"
@@ -1612,7 +1689,7 @@ function LibraryOrganizerBody({
                 }
               />
               <ColumnLabel
-                label="Updated"
+                label={location.kind === "trash" ? "Deleted" : "Updated"}
                 className="hidden w-[76px] shrink-0 justify-end text-right @lg/rows:flex"
                 sorted={sortKey === "updated" ? sortDirection : null}
                 onClick={() =>
@@ -1625,6 +1702,7 @@ function LibraryOrganizerBody({
                   )
                 }
               />
+              {location.kind === "trash" ? <span className="hidden w-[96px] shrink-0 text-right @lg/rows:block">Deletes on</span> : null}
               <span className="w-[52px] shrink-0" />
             </div>
 
@@ -1649,12 +1727,13 @@ function LibraryOrganizerBody({
               }}
               data-drop-node={currentParentId ?? "root"}
               data-drop-kind={flat ? "none" : "surface"}
+              data-file-target={!flat && fileDrop.over === (currentParentId ?? "root") ? "true" : undefined}
               data-life-receive={flat ? undefined : true}
               className={cn(
                 /* The command composer floats over the bottom of every surface,
                  so the list keeps a lane beneath the last row rather than
                  hiding it. */
-                "spectra-composer-clearance min-h-0 flex-1 overflow-y-auto px-2 pt-1 outline-none",
+                "min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1 outline-none",
                 "focus-visible:shadow-[inset_0_0_0_2px_color-mix(in_oklab,var(--brand-primary)_30%,transparent)]",
                 drag && "select-none",
               )}
@@ -1696,7 +1775,7 @@ function LibraryOrganizerBody({
                       active={isOpenWorkNode(node, activeWorkId)}
                       cursor={selection.cursorId === node.nodeId}
                       renaming={renamingId === node.nodeId}
-                      dropRing={dropRingId === node.nodeId}
+                      dropRing={dropRingId === node.nodeId || fileDrop.over === node.nodeId}
                       insertion={
                         drag?.target?.type === "between" &&
                         drag.target.indicatorNodeId === node.nodeId
@@ -1709,6 +1788,7 @@ function LibraryOrganizerBody({
                           : false
                       }
                       showLocation={flat}
+                      sources={location.kind === "trash" ? undefined : sourcesByKey}
                       searchMatch={searching ? titleSearchMatch(node.name, term) : undefined}
                       picking={selectionMode}
                       now={now}
@@ -1725,7 +1805,8 @@ function LibraryOrganizerBody({
                             (node.sourceId ? syncByWorkId.get(node.sourceId)?.cue : undefined)
                       }
                       synced={syncedRoots.has(node.nodeId)}
-                      syncSource={syncedRoots.has(node.nodeId) ? "computer" : node.sourceId ? syncByWorkId.get(node.sourceId)?.source : undefined}
+                      /* The From column names the source; in Trash, the glyph beside the name does. */
+                      syncSource={location.kind !== "trash" ? undefined : syncedRoots.has(node.nodeId) ? "computer" : node.sourceId ? syncByWorkId.get(node.sourceId)?.source : undefined}
                     />
                   ))}
                 </div>
@@ -1733,7 +1814,8 @@ function LibraryOrganizerBody({
               {loading ? null : <ArrivingRows names={arrivingHere} />}
             </div>
 
-            <footer className="flex h-8 shrink-0 items-center gap-3 border-t border-[var(--border-subtle)] px-4 text-micro text-[var(--text-tertiary)]">
+            {/* The footer stands above the island's band, so the island never covers the count or Load more. */}
+            <footer className="library-list-foot flex h-8 shrink-0 items-center gap-3 border-t border-[var(--border-subtle)] px-4 text-micro text-[var(--text-tertiary)]">
               <span>
                 {rows.length} {rows.length === 1 ? "item" : "items"}
                 {hasMore ? "+" : ""}
@@ -1748,14 +1830,11 @@ function LibraryOrganizerBody({
                   {page.status === "LoadingMore" ? "Loading…" : "Load more"}
                 </button>
               ) : null}
-              {location.kind === "trash" && rows.length > 0 ? (
-                <span>
-                  Trash keeps things for 30 days, then deletes them for good.
+              {inFolder && !searching && rows.length > 0 ? (
+                <span className="ml-auto hidden @3xl/rows:block">
+                  Drag to move, hold Alt to leave a reference, F2 to rename
                 </span>
               ) : null}
-              <span className="ml-auto hidden @3xl/rows:block">
-                Drag to move, hold Alt to leave a reference, F2 to rename
-              </span>
             </footer>
           </section>
           </>
@@ -1816,6 +1895,21 @@ function LibraryOrganizerBody({
           onNewWork={createWorkHere}
           onAddHere={onImportFile ? (node) => setAdding({ place: { nodeId: node.nodeId, name: node.name }, fixedPlace: true }) : undefined}
           onSyncSettings={(node) => setSyncSettingsFor(node.nodeId)}
+          onManageSource={(sourceKey) => router.push(connectionHref(sourceKey))}
+          onKeepInSpectra={(node) =>
+            void run(`${node.name} still syncs. Try again.`, async () => {
+              await keepInSpectra({ nodeId: node.nodeId as Id<"orgNodes"> });
+              toast.success(`${node.name} is now a Spectra folder. Its files stay here.`);
+            })
+          }
+          onMakeWorkspace={(node) =>
+            void run(`${node.name} is still a folder. Try again.`, async () => {
+              await makeWorkspace({ nodeId: node.nodeId as Id<"orgNodes"> });
+              toast.success(`${node.name} is now a workspace. Add people or a course from its settings.`, {
+                action: { label: "Open", onClick: () => navigate({ kind: "folder", nodeId: node.nodeId }) },
+              });
+            })
+          }
           onReveal={(node) => {
             setTerm("");
             navigate({ kind: "folder", nodeId: node.parentId });
@@ -1994,6 +2088,9 @@ function NodeMenu({
   onReveal,
   onAddHere,
   onSyncSettings,
+  onManageSource,
+  onKeepInSpectra,
+  onMakeWorkspace,
 }: {
   menu: MenuState;
   nodes: TreeNode[];
@@ -2025,6 +2122,9 @@ function NodeMenu({
   onReveal: (node: TreeNode) => void;
   onAddHere?: (node: TreeNode) => void;
   onSyncSettings?: (node: TreeNode) => void;
+  onManageSource?: (sourceKey: string) => void;
+  onKeepInSpectra?: (node: TreeNode) => void;
+  onMakeWorkspace?: (node: TreeNode) => void;
 }) {
   const single = nodes.length === 1 ? nodes[0] : null;
   const count = nodes.length;
@@ -2072,6 +2172,12 @@ function NodeMenu({
         return single && onAddHere ? { glyph: FolderPlus, label: item.label, run: () => onAddHere(single) } : null;
       case "sync-settings":
         return single && onSyncSettings ? { glyph: RotateCcw, label: item.label, run: () => onSyncSettings(single) } : null;
+      case "manage-source":
+        return single?.from && onManageSource ? { glyph: Link2, label: item.label, run: () => onManageSource(single.from!) } : null;
+      case "keep-in-spectra":
+        return single?.from?.startsWith("cloud:") && onKeepInSpectra ? { glyph: Lock, label: item.label, run: () => onKeepInSpectra(single) } : null;
+      case "make-workspace":
+        return single?.kind === "folder" && onMakeWorkspace ? { glyph: Columns3, label: item.label, run: () => onMakeWorkspace(single) } : null;
       case "move":
         return sendable ? { glyph: ArrowRight, label: item.label, run: () => onMoveAsk(nodes) } : null;
       case "also-show-in":
@@ -2090,7 +2196,7 @@ function NodeMenu({
         return sharable
           ? {
               glyph: allShared ? Lock : Users,
-              label: allShared ? several("Make private", "Make # private") : several("Share with this workspace", "Share # with this workspace"),
+              label: allShared ? several("Make private", "Make # private") : several("Share with this place", "Share # with this place"),
               run: () => onSetShared(nodes, !allShared),
             }
           : null;
@@ -2349,7 +2455,7 @@ function EmptyState({
                 },
                 shared: {
                   title: "Nothing shared yet",
-                  body: "Artifacts you share collect here. What people send you shows above.",
+                  body: "When someone sends you something, it shows here, and so does what you share.",
                 },
               }[location.view]
             : {

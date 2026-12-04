@@ -785,7 +785,21 @@ function normalizeProviderPage(
           const years = atPath(payload, "timetable.academic_years");
           if (!Array.isArray(years)) return [];
           const rows: Array<Record<string, unknown>> = [];
-          for (const yearValue of years) {
+          // A finished school year's slots would sit on top of this year's
+          // (same classes, same periods): keep only years that haven't ended,
+          // unless every year has (the summer before a new timetable).
+          const today = new Date().toISOString().slice(0, 10);
+          const endsOn = (value: unknown) => {
+            const year = object(value);
+            const end = string(year.end_date ?? year.ends_on, 40);
+            return end ? end.slice(0, 10) : null;
+          };
+          const running = years.filter((value) => {
+            const end = endsOn(value);
+            return !end || end >= today;
+          });
+          const latest = [...years].sort((a, b) => (endsOn(b) ?? "").localeCompare(endsOn(a) ?? ""))[0];
+          for (const yearValue of running.length ? running : latest ? [latest] : []) {
             const year = object(yearValue);
             const yearId = String(year.id ?? "current");
             const slots = Array.isArray(year.slots) ? year.slots : [];

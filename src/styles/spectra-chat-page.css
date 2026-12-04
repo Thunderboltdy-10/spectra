@@ -638,3 +638,54 @@ html[data-spectra-motion="none"] .spectra-stream-active :is(.reply-steps > li, .
 html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) :is(.runtime-dot, .runtime-chip-fix, .runtime-mark__rule, .runtime-mark__detail) {
   animation: none;
 }
+
+/* A long prompt in a conversation (user-prompt-text.tsx): about half the
+   window, scrolling inside, faded at whichever edge has more. */
+.user-prompt-text {
+  max-height: 50vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  --prompt-fade: 28px;
+}
+.user-prompt-text:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.user-prompt-text[data-below] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--prompt-fade)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--prompt-fade)), transparent);
+}
+.user-prompt-text[data-above] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--prompt-fade));
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--prompt-fade));
+}
+.user-prompt-text[data-above][data-below] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--prompt-fade), #000 calc(100% - var(--prompt-fade)), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--prompt-fade), #000 calc(100% - var(--prompt-fade)), transparent);
+}
+.user-prompt-text[data-open] {
+  max-height: none;
+  overflow: visible;
+}
+.user-prompt-toggle {
+  display: block;
+  margin-top: 6px;
+  margin-left: auto;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.user-prompt-toggle:hover {
+  color: var(--text-primary);
+}
+.user-prompt-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
+  outline-offset: 2px;
+  border-radius: 4px;
+}

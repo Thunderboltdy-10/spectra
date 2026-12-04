@@ -393,7 +393,8 @@ function ommlTextToLatex(value: string, equationArray = false) {
   }
   return latex.replace(
     /\b(sin|cos|tan|cot|sec|csc|sinh|cosh|tanh|log|ln|exp|min|max|det|gcd)\b/g,
-    (_match, name: string) => `\\${name}`,
+    // Closed with {} so the next run's text can't fuse onto the command ("\sin" then "x" is not "\sinx").
+    (_match, name: string) => `\\${name}{}`,
   );
 }
 

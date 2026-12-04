@@ -31,6 +31,7 @@ import { readLiveArtifactValue } from "@/features/spectra/ai/yjs-artifact-operat
 import { overlayLiveArtifactRecord } from "@/features/spectra/collaboration/artifact-yjs-model";
 import { parseModelOperation, type ModelOperation } from "@/features/spectra/operations/schema";
 import { conductParallelResearch } from "@/features/spectra/sources/research/parallel-search";
+import { pagePictures } from "@/features/spectra/sources/research/page-pictures";
 import { applicationApprovalCategory, applicationCommandCategory, LOCAL_FILE_COMMANDS } from "../../../../../../shared/ai-application-approval";
 import { unpackOperationInput } from "../../../../../../shared/operation-content";
 import { nativeFormatForType, nativeTypeKeyFor } from "../../../../../../shared/native-formats";
@@ -383,7 +384,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
     let live = canEdit || onComputer
       ? await readLiveArtifactValue({ artifactId: id, timeoutMs: onComputer ? 9_000 : 3_000, signal }).catch(() => null)
       : null;
-    let readOnlyReason = syllabus ? "is a read-only course reference from IB sources. Offer a copy to annotate, or write alongside it; check its source links for the full requirements" : "";
+    let readOnlyReason = syllabus ? "is a read-only course document from the official IB guide. Offer a copy to annotate, or write alongside it" : "";
     if (onComputer && !live) {
       const backup = await readFromBackup(id, type);
       if (!backup)
@@ -922,12 +923,19 @@ export class ConvexHarnessBackend implements HarnessBackend {
       searches: [{ purpose: "Find authoritative evidence that answers the question", query: input.query }],
       signal,
     });
-    return research.results.slice(0, 10).map((result) => ({
-      title: result.title,
-      url: result.url,
-      snippet: result.content.slice(0, 900),
-      ...(result.publishedAt ? { publishedAt: result.publishedAt } : {}),
-    }));
+    const results = research.results.slice(0, 10);
+    // The pictures pages name for themselves, so a reply can show one.
+    const pictures = await pagePictures(results.map((result) => result.url), signal);
+    return results.map((result) => {
+      const picture = pictures.get(result.url);
+      return {
+        title: result.title,
+        url: result.url,
+        snippet: result.content.slice(0, 900),
+        ...(result.publishedAt ? { publishedAt: result.publishedAt } : {}),
+        ...(picture ? { picture } : {}),
+      };
+    });
   }
 
   async readMemoryTopic(slug: string) {

@@ -13,6 +13,7 @@ export type WorkPlacement = {
   storageStoreId?: string;
   nativeFormat?: string;
   resourceClass?: string;
+  syllabus?: unknown;
 };
 
 /**
@@ -48,7 +49,7 @@ export async function findOwnedWorks(
 
 /** Online works that could be kept on a computer. An Office file stays with its source. */
 export const movableToDevice = (row: WorkPlacement) =>
-  row.storageHome !== "device" && row.resourceClass !== "resource" && !row.nativeFormat;
+  row.storageHome !== "device" && row.resourceClass !== "resource" && !row.nativeFormat && !row.syllabus;
 
 export const heldBy = (storeId: string) => (row: WorkPlacement) =>
   row.storageHome === "device" && row.storageStoreId === storeId;
@@ -57,6 +58,7 @@ export const heldBy = (storeId: string) => (row: WorkPlacement) =>
 export async function whyStaysOnline(ctx: QueryCtx | MutationCtx, artifact: Doc<"spectraArtifacts">) {
   if (!DEVICE_WORK_TYPES.has(artifact.blueprintKey) || artifact.nativeFormat || artifact.resourceClass === "resource")
     return "This kind of artifact stays in the cloud.";
+  if (artifact.syllabus) return "A course syllabus is shared by everyone in the course, so it stays online.";
   const shared = await ctx.db
     .query("accessGrants")
     .withIndex("by_resource", (q) => q.eq("resourceType", "artifact").eq("resourceId", artifact._id))

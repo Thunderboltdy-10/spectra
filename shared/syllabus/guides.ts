@@ -429,3 +429,89 @@ export function sectionQueries(section: string) {
     })
     .slice(0, 4);
 }
+
+/** A line of guide text as Markdown that reads as written: nothing in it starts a heading, quote, table or formula. */
+function plainLine(line: string) {
+  return line.replace(/\$/g, "\\$").replace(/^([#>|=+*])/, "\\$1");
+}
+
+/**
+ * One area of a guide (its syllabus, its assessment and internal assessment,
+ * or its reference pages) as a Markdown document, for the read-only course
+ * documents a class workspace keeps. Headings follow the guide's outline; the
+ * running headers the import left in the text are dropped, list lines stay
+ * lists, and the guide's short "AO2" style labels lead the line they mark.
+ */
+export function guideMarkdown(outline: readonly GuideOutlineEntry[], segments: readonly GuideSegment[], area: GuideArea) {
+  const entries = outline.filter((entry) => entry.area === area).sort((a, b) => a.start - b.start || b.end - a.end);
+  if (!entries.length) return "";
+  const depthOf = (entry: GuideOutlineEntry) => entries.filter((other) => other !== entry && contains(other, entry)).length;
+  const headings = new Set(entries.flatMap((entry) => [normalLine(entry.title), normalLine(label(entry))]));
+  const inArea = (start: number) => entries.some((entry) => start >= entry.start && start < entry.end);
+  const parts = segments.filter((segment) => inArea(segment.start)).sort((a, b) => a.start - b.start);
+  const out: string[] = [];
+  let next = 0;
+  const headingsUpTo = (at: number) => {
+    while (next < entries.length && entries[next]!.start <= at) {
+      const entry = entries[next]!;
+      out.push(`${"#".repeat(Math.min(3, depthOf(entry) + 1))} ${label(entry).replace(/\$/g, "\\$")}`);
+      next += 1;
+    }
+  };
+  // Column headers a table repeats on every page ("Depth of teaching") say nothing the second time.
+  const seen = new Map<string, number>();
+  for (const part of parts)
+    for (const raw of part.text.split("\n")) {
+      const line = normalLine(raw);
+      if (line && line.length < 40 && !/^[-•–]\s/.test(raw.trim())) seen.set(line, (seen.get(line) ?? 0) + 1);
+    }
+  const repeated = (line: string) => (seen.get(normalLine(line)) ?? 0) >= 3 && !/^AO\d/.test(line);
+  // A table the import flattened comes out one cell per line: its run of short cells reads as one line.
+  const cell = (line: string) => line.length <= 28 && !/[.:;?!]$/.test(line) && line.split(/\s+/).length <= 4;
+  for (const part of parts) {
+    headingsUpTo(part.start);
+    let pending: string | null = null;
+    let list: string[] = [];
+    let cells: string[] = [];
+    const flushList = () => {
+      if (list.length) out.push(list.join("\n"));
+      list = [];
+    };
+    const flushCells = () => {
+      if (cells.length >= 3) out.push(cells.map(plainLine).join(" · "));
+      else for (const one of cells) out.push(plainLine(one));
+      cells = [];
+    };
+    for (const raw of part.text.split("\n")) {
+      const line = raw.trim();
+      if (!line || headings.has(normalLine(line)) || repeated(line)) continue;
+      if (/^AO\d(?:\s*,\s*AO\d)*$/.test(line)) {
+        flushCells();
+        pending = line;
+        continue;
+      }
+      const item = /^[-•–]\s+(.*)$/.exec(line);
+      if (item) {
+        flushCells();
+        list.push(`- ${plainLine(item[1]!)}`);
+        continue;
+      }
+      flushList();
+      if (!pending && cell(line)) {
+        cells.push(line);
+        continue;
+      }
+      flushCells();
+      out.push(`${pending ? `*${pending}* ` : ""}${plainLine(line)}`);
+      pending = null;
+    }
+    flushCells();
+    flushList();
+  }
+  headingsUpTo(Number.POSITIVE_INFINITY);
+  return out.join("\n\n");
+}
+
+function normalLine(text: string) {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}

@@ -92,7 +92,8 @@ export type SearchResponse = {
   degraded?: "embeddings_not_configured" | "embeddings_unavailable" | "query_too_large" | "index_partial";
 };
 
-export type WebResult = { title: string; url: string; snippet: string; publishedAt?: string };
+/** A page found on the web; `picture` is the one the page names for itself, when it has one. */
+export type WebResult = { title: string; url: string; snippet: string; publishedAt?: string; picture?: { url: string; alt?: string } };
 
 /** What a piece of Python printed and drew. */
 export type BoardRegionInput = { x: number; y: number; width: number; height: number };

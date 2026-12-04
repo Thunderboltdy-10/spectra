@@ -43,8 +43,15 @@ export async function sendQueuedEmail(envelopeId: string): Promise<{ state: stri
 export function mailErrorCode(error: unknown): string {
   if (error instanceof GraphError || error instanceof GoogleError) {
     const reason = error.message.replace(/^[A-Z_]+_\d+:\s*/, "").slice(0, 200);
+    const why = error instanceof GoogleError ? error.reason : error.code;
+    // The provider's own reason code, never the message (it can carry addresses).
+    console.warn(`[mail] send refused: ${error instanceof GoogleError ? "google" : "microsoft"} ${error.status} ${why}`);
     if (error.status === 401 || error.status === 403) {
       if (/limit|quota|exceeded/i.test(reason)) return `MAIL_REFUSED: The account's sending limit was reached. Try again later.`;
+      // The Gmail API isn't switched on for this Spectra's Google project: reconnecting can't fix that.
+      if (/accessNotConfigured|SERVICE_DISABLED/i.test(why) || /has not been used in project|is disabled/i.test(reason))
+        return "MAIL_SETUP: Sending through Gmail isn't switched on for this Spectra yet. Try again once it is.";
+      if (/MailboxNotEnabledForRESTAPI/i.test(why)) return "MAIL_REFUSED: This Microsoft account has no Outlook mailbox Spectra can send from.";
       return "NO_ACCESS";
     }
     if (error.status === 429) return "RATE_LIMITED:60";

@@ -5,6 +5,7 @@ import { Icon } from "@/components/icons";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toast";
 import { treeFailureMessage, useTreeActions, useTreeContainers, type TreeNode } from "../organization/tree-client";
+import { nodeIdentity } from "../organization/node-identity";
 
 export type Placeable = { nodeId: string; name: string };
 
@@ -37,11 +38,14 @@ export function ContainerRows({
       {shown.map((node) => {
         const expanded = open.has(node.nodeId);
         const nests = (node.childCount ?? 1) > 0;
+        // Places wear their own glyph and colour, folders the folder: the same rule as the Library.
+        const identity = nodeIdentity(node);
+        const Glyph = identity.icon;
         return (
           <div key={node.nodeId}>
             <div className="place-in-row" style={{ paddingLeft: depth * 14 }}>
-              <button type="button" className="place-in-choice" disabled={here?.has(node.nodeId)} onClick={() => onChoose(node)}>
-                <Icon name="folder" size={14} />
+              <button type="button" role="menuitem" className="place-in-choice" disabled={here?.has(node.nodeId)} onClick={() => onChoose(node)}>
+                <Glyph aria-hidden className="size-3.5 shrink-0" style={{ color: identity.color }} strokeWidth={1.9} />
                 <span className="min-w-0 truncate">{node.name}</span>
                 {here?.has(node.nodeId) ? <span className="ml-auto shrink-0 text-micro text-[var(--text-tertiary)]">Here</span> : null}
               </button>

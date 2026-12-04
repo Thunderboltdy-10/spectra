@@ -6,9 +6,9 @@ import { useEffect } from "react";
 /*
  * Where the reader was, kept for every place in the app (a page, a Library
  * folder, a School tab): how far each of its scrolling panes was scrolled and
- * what had focus. Coming back to the place, by Back or by going there again,
+ * what had focus. Coming back to the place by Back or Forward (or a reload)
  * puts both back once its content has drawn, so the reader is where they left
- * off. A pane that keeps its own position (a thread following its answer, the
+ * off. Going there again by a link or the rail opens it at its top. A pane that keeps its own position (a thread following its answer, the
  * calendar's week) opts out with data-scroll-memory="off".
  *
  * The row the reader opened from a place (a folder, an artifact, a task) is
@@ -24,6 +24,7 @@ const MAX_PLACES = 80;
 /** How long a returning place may take to draw before its scroll is put back as far as it goes. */
 const RESTORE_FOR_MS = 2_500;
 const LOCATION_EVENT = "spectra:location";
+type LocationDetail = { pushed: boolean };
 const SHOWN_EVENT = "spectra:page-shown";
 /** How long the opened row stays lit on the way back. */
 const RETURNED_MS = 1_600;
@@ -154,7 +155,7 @@ function watchHistory() {
     const original = window.history[method].bind(window.history);
     window.history[method] = (...args: Parameters<History["pushState"]>) => {
       original(...args);
-      window.dispatchEvent(new Event(LOCATION_EVENT));
+      window.dispatchEvent(new CustomEvent<LocationDetail>(LOCATION_EVENT, { detail: { pushed: method === "pushState" } }));
     };
   }
 }
@@ -293,11 +294,24 @@ export function ScrollMemory() {
       frame = window.requestAnimationFrame(step);
     };
 
-    const moved = () => {
+    /* A link or the rail opens a place fresh; only history traversal puts a place back. */
+    const moved = (event: Event) => {
       const next = placeKey();
       if (next === current) return;
       current = next;
-      restore(next);
+      restoring?.stop();
+      if ((event as CustomEvent<LocationDetail>).detail?.pushed) {
+        const old = memory().get(pageKey(next));
+        if (old) {
+          old.panes = {};
+          old.marks = {};
+          delete old.focus;
+        }
+      }
+    };
+    const traversed = () => {
+      current = placeKey();
+      restore(current);
     };
 
     const shown = () => restore(current);
@@ -305,7 +319,7 @@ export function ScrollMemory() {
     document.addEventListener("click", rememberOpened, true);
     window.addEventListener("scroll", remember, { capture: true, passive: true });
     document.addEventListener("focusin", rememberFocus);
-    window.addEventListener("popstate", moved);
+    window.addEventListener("popstate", traversed);
     window.addEventListener(LOCATION_EVENT, moved);
     // A reload lands back where it was too, without lighting anything.
     restore(current, false);
@@ -315,7 +329,7 @@ export function ScrollMemory() {
       document.removeEventListener("focusin", rememberFocus);
       document.removeEventListener("click", rememberOpened, true);
       window.removeEventListener(SHOWN_EVENT, shown);
-      window.removeEventListener("popstate", moved);
+      window.removeEventListener("popstate", traversed);
       window.removeEventListener(LOCATION_EVENT, moved);
     };
   }, []);

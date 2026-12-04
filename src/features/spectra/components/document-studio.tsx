@@ -46,6 +46,7 @@ import {
   Link2,
 } from "lucide-react";
 import {
+  startTransition,
   useCallback,
   useEffect,
   useMemo,
@@ -106,6 +107,9 @@ import { findInEditor, replaceMatches, replacementFor, type EditorMatch } from "
 import { academicSelection, executeAcademicEditorOperations } from "../editor/document-academic-commands";
 import type { DocumentAcademicOperation } from "../commands/office/document-academic-operations";
 import { documentBlocksFromJson, paragraphAttrsFromFormat, paragraphFormatFromAttrs } from "../lenses/document-projection";
+
+/** How long typing rests before the academic lists read the document again. */
+const ACADEMIC_SETTLE_MS = 400;
 import { nextWordNoteId, type WordTextAnchor } from "../lenses/docx-academic-schema";
 import type { WordSource } from "../lenses/docx-citation-schema";
 import { CitationSourcePickers } from "./document-citation-pickers";
@@ -1419,7 +1423,9 @@ export function DocumentStudio({
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        setSelectionTick((tick) => tick + 1);
+        // The bars follow the caret at low priority: React may drop a frame of
+        // this big tree to keep the next keystroke on time (DOC-1).
+        startTransition(() => setSelectionTick((tick) => tick + 1));
       });
     };
     editor.on("transaction", schedule);
@@ -1428,6 +1434,29 @@ export function DocumentStudio({
       if (frame) cancelAnimationFrame(frame);
     };
   }, [editor]);
+
+  // The academic lists (revisions, comments, notes, citations) are read from
+  // the whole document. Built on every render they cost a big document a
+  // full JSON walk per frame of typing (DOC-1); now once the typing settles.
+  const [settledDoc, setSettledDoc] = useState(0);
+  useEffect(() => {
+    if (!editor) return;
+    let timer = 0;
+    const settle = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setSettledDoc((version) => version + 1), ACADEMIC_SETTLE_MS);
+    };
+    editor.on("update", settle);
+    return () => {
+      editor.off("update", settle);
+      window.clearTimeout(timer);
+    };
+  }, [editor]);
+  const academicBlocks = useMemo(
+    () => (editor && !editor.isDestroyed ? documentBlocksFromJson(editor.getJSON()) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- settledDoc is the document's settled version
+    [editor, settledDoc],
+  );
 
   useStudioViewportReady(
     Boolean(editor && !editor.isDestroyed && editor.isInitialized && editor.view),
@@ -1727,24 +1756,32 @@ export function DocumentStudio({
     };
   }, [editor, editor?.isInitialized]);
 
+  // A live document is bound to its room, which already put every change on
+  // screen: projecting and serializing the whole document again on each
+  // keystroke only cost big documents (DOC-1).
   const incomingEditorJson = useMemo(
     () =>
-      withEditorFormatting(
-        documentJsonFromContent(content, title),
-        record(content),
-      ),
-    [content, title],
+      collaborationDocument
+        ? null
+        : withEditorFormatting(
+            documentJsonFromContent(content, title),
+            record(content),
+          ),
+    [collaborationDocument, content, title],
   );
   useEffect(() => {
     if (!editor || editor.isDestroyed || !editor.isInitialized || !editor.view)
       return;
-    const incomingKey = JSON.stringify(incomingEditorJson);
-    // The editor's own change coming back is already on screen. Its stored
-    // form does not always read back as the same JSON, and applying it again
-    // would replace the whole document and throw the caret to the end.
-    const ownEcho = content === emittedContentRef.current;
-    const contentChanged = !ownEcho && incomingKey !== editorJsonKeyRef.current;
-    editorJsonKeyRef.current = incomingKey;
+    let contentChanged = false;
+    if (incomingEditorJson) {
+      const incomingKey = JSON.stringify(incomingEditorJson);
+      // The editor's own change coming back is already on screen. Its stored
+      // form does not always read back as the same JSON, and applying it again
+      // would replace the whole document and throw the caret to the end.
+      const ownEcho = content === emittedContentRef.current;
+      contentChanged = !ownEcho && incomingKey !== editorJsonKeyRef.current;
+      editorJsonKeyRef.current = incomingKey;
+    }
     const lineTargets = aiChangedPaths.flatMap<
       NonNullable<AiRegionDecorationTarget["lines"]>[number]
     >((path) => {
@@ -1805,7 +1842,7 @@ export function DocumentStudio({
     // editor. Reapplying a projected JSON snapshot here would reset selection,
     // corrupt IME composition, and turn a remote delta into a full replace.
     // Keep Word saves arrive the same way, through the room.
-    if (contentChanged)
+    if (contentChanged && incomingEditorJson)
       applyDocumentStudioProjection(editor, incomingEditorJson, {
         collaborative: Boolean(collaborationDocument),
       });
@@ -2461,7 +2498,6 @@ export function DocumentStudio({
     catch (error) { toast.error(error instanceof Error ? error.message : "Select a paragraph first."); }
   }
 
-  const academicBlocks = editor ? documentBlocksFromJson(editor.getJSON()) : [];
   const academicItems = academicBlocks.flatMap((block) => (block.inlineContent ?? []).map((item) => ({ block, item })));
   const editableRevisions = academicItems.flatMap(({ block, item }) => item.kind === "revision" ? [{ block, item }] : []);
   const editableComments = academicItems.flatMap(({ block, item }) => item.kind === "commentBoundary" && item.boundary === "start" && item.comment ? [{ block, item }] : []);

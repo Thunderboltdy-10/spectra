@@ -220,8 +220,16 @@ export const list = query({
       .withIndex("by_account_updated", (q) => q.eq("accountId", account._id))
       .order("desc")
       .take(NEEDS_YOU_READ_CAP + 1);
+    // Two causes that read the same (one conflict seen from two replicas) are one decision to the reader: the newest stands for both.
+    const seen = new Set<string>();
+    const distinct = rows.filter((row) => {
+      const said = `${row.kind}:${row.title}`;
+      if (seen.has(said)) return false;
+      seen.add(said);
+      return true;
+    });
     return {
-      entries: rows.slice(0, limit).map((row) => ({
+      entries: distinct.slice(0, limit).map((row) => ({
         id: row._id,
         kind: row.kind,
         title: row.title,
@@ -231,7 +239,7 @@ export const list = query({
         actions: row.actions,
         updatedAt: row.updatedAt,
       })),
-      count: Math.min(rows.length, NEEDS_YOU_READ_CAP),
+      count: Math.min(distinct.length, NEEDS_YOU_READ_CAP),
       more: rows.length > NEEDS_YOU_READ_CAP,
     };
   },

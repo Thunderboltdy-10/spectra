@@ -62,7 +62,10 @@ const LATE_ANSWER_MS = 6 * 60 * 60 * 1000;
 /** The answer in the words shown afterwards. */
 export function answeredLabel(pending: PendingInput | null | undefined, answer: InputAnswer) {
   if (answer.kind === "approval") return answer.allowed ? (answer.alwaysAllow ? "Allowed, and always allowed from now on" : "Allowed") : "Not allowed";
-  return answer.text?.trim() || answer.choiceLabel || pending?.options?.find((option) => option.key === answer.choiceKey)?.label || "Answered";
+  const chosen = answer.choiceLabel || pending?.options?.find((option) => option.key === answer.choiceKey)?.label;
+  const note = answer.text?.trim();
+  if (chosen && note) return `${chosen}. ${note}`;
+  return note || chosen || "Answered";
 }
 
 /** Keeps an answer tied to its question and the request behind it, however late it comes. */

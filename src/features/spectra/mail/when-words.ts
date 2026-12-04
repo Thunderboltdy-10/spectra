@@ -29,6 +29,17 @@ export function listTime(at: number, now = Date.now()) {
   return new Intl.DateTimeFormat(undefined, sameYear ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" }).format(at);
 }
 
+/** The heading over a day's emails in a list: "Today", "Yesterday", "Monday", "Last week", "March", "March 2025". */
+export function dayHeading(at: number, now = Date.now()) {
+  const days = Math.round((startOfDay(now) - startOfDay(at)) / DAY);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(at);
+  if (days < 14) return "Last week";
+  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  return new Intl.DateTimeFormat(undefined, sameYear ? { month: "long" } : { month: "long", year: "numeric" }).format(at);
+}
+
 /** In full, for the reader: "Tue 12 Mar, 14:05". */
 export function fullTime(at: number) {
   if (!at) return "";

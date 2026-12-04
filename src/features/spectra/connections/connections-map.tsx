@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { Icon } from "@/components/icons";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 import { Tooltip } from "@/components/ui/tooltip";
-import { IconButton } from "@/components/ui/icon-button";
+import { Button } from "@/components/ui/button";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { SYNC_STATES } from "../sync/states";
 import type { Ability } from "../connectors/cloud-links";
@@ -214,7 +214,10 @@ export function ConnectionsMap({
 
       {moved && !held ? (
         <div className="cx-map-reset">
-          <IconButton icon="undo" label="Put everything back" size="compact" tooltipSide="bottom" onClick={() => update("integrations", { mapPlaces: {} })} />
+          <Button variant="ghost" size="sm" onClick={() => update("integrations", { mapPlaces: {} })}>
+            <Icon name="undo" size={14} />
+            Put everything back
+          </Button>
         </div>
       ) : null}
 

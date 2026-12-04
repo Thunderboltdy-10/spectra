@@ -400,7 +400,10 @@ export function SurfaceNewMenu({
         {onNewWorkspace ? (
           <DropdownMenuItem onSelect={onNewWorkspace}>
             <Columns3 className="size-3.5 text-[var(--text-tertiary)]" />
-            New workspace
+            <span className="flex min-w-0 flex-col">
+              New workspace
+              <span className="text-caption text-[var(--text-tertiary)]">A folder with people, a course and plans</span>
+            </span>
           </DropdownMenuItem>
         ) : null}
         {onNewFolder || onNewWorkspace ? <DropdownMenuSeparator /> : null}
@@ -445,20 +448,45 @@ export function SurfaceSelectToggle({ selecting, onToggle }: { selecting: boolea
  * Tasks in and out of sight in one press: a class keeps dozens of them beside
  * its notes, so they need no trip through the menu's types.
  */
-export function SurfaceTasksToggle({ hidden, onChange }: { hidden: readonly string[]; onChange: (next: readonly string[]) => void }) {
-  const shown = !hidden.includes(TASK_TYPE);
+/**
+ * What the list holds besides work: tasks and threads, both out of sight
+ * until the reader ticks them (LIBRARY.md, "Views"). The button says what is
+ * showing, so a list with tasks in it never looks like it lost them.
+ */
+export function SurfaceShowMenu({
+  hidden,
+  onChange,
+  threadsShown,
+  onThreadsChange,
+}: {
+  hidden: readonly string[];
+  onChange: (next: readonly string[]) => void;
+  threadsShown: boolean;
+  onThreadsChange: (next: boolean) => void;
+}) {
+  const tasksShown = !hidden.includes(TASK_TYPE);
+  const extra = [tasksShown && "tasks", threadsShown && "threads"].filter(Boolean) as string[];
   return (
-    <button
-      type="button"
-      aria-pressed={shown}
-      title={shown ? "Hide tasks" : "Show tasks"}
-      aria-label="Tasks"
-      onClick={() => onChange(shown ? [...hidden, TASK_TYPE] : hidden.filter((type) => type !== TASK_TYPE))}
-      className={cn(controlClass, !shown && "text-[var(--text-tertiary)]")}
-    >
-      {shown ? <CalendarCheck2 className="size-3.5" /> : <EyeOff className="size-3.5" />}
-      <span className={cn("surface-bar-label", !shown && "line-through decoration-[var(--border-strong)]")}>Tasks</span>
-    </button>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" aria-label={extra.length ? `Showing ${extra.join(" and ")}` : "Show tasks or threads"} className={cn(controlClass, extra.length && controlActiveClass)}>
+          {extra.length ? <CalendarCheck2 aria-hidden /> : <EyeOff aria-hidden />}
+          <span className="surface-bar-label">{extra.length ? `With ${extra.join(" and ")}` : "Show"}</span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuCheckboxItem
+          checked={tasksShown}
+          onSelect={(event) => event.preventDefault()}
+          onCheckedChange={(checked) => onChange(checked ? hidden.filter((type) => type !== TASK_TYPE) : [...hidden, TASK_TYPE])}
+        >
+          Show tasks
+        </DropdownMenuCheckboxItem>
+        <DropdownMenuCheckboxItem checked={threadsShown} onSelect={(event) => event.preventDefault()} onCheckedChange={(checked) => onThreadsChange(checked === true)}>
+          Show threads
+        </DropdownMenuCheckboxItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

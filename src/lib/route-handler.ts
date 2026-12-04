@@ -34,6 +34,10 @@ function normalizeErrorStatus(message: string) {
     return 404;
   if (message.startsWith("INVITATION_EMAIL_FAILED")) return 502;
   if (message.startsWith("INTEGRATION_RATE_LIMITED")) return 429;
+  // A mailbox Spectra may not read, or a connection that ended: the person's to fix.
+  if (message.startsWith("MAIL_NOT_ON") || message.startsWith("MAIL_SEND_ONLY")) return 403;
+  if (message.startsWith("CONNECTION_NOT_FOUND")) return 404;
+  if (message.startsWith("CONNECTION_REVOKED")) return 409;
   if (message.startsWith("QUIZ_PRACTICE_NOT_PUBLISHED:")) return 409;
   // ManageBac refused the key: the administrator's to correct, not a server failure.
   if (

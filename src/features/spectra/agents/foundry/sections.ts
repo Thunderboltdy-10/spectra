@@ -57,6 +57,12 @@ export type FoundrySection = {
   options?: FoundrySectionOption[];
   multiSelect?: boolean;
   allowOther?: boolean;
+  /** The question says a file would help (a mark scheme, a marked example); attaching stays optional. */
+  suggestFiles?: boolean;
+  /** Anything the creator added beside their answer: a caveat, an exception, context. */
+  note?: string;
+  /** Files the creator attached while answering, kept as evidence sources. */
+  sourceIds?: string[];
   required: boolean;
   value: FoundrySectionValue;
   status: "open" | "answered" | "dismissed";

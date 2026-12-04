@@ -353,7 +353,11 @@ async function graphPage(ctx: QueryCtx, args: Args) {
       // Legacy absent rollout is published. Neither creation order nor an
       // arbitrary history slice establishes the latest published number.
       const releases = [];
-      for (const rollout of [undefined, "published"] as const) {
+      // The owner also sees releases made only to themselves or a few people.
+      const rollouts = row.ownerAccountId === actor.accountId
+        ? ([undefined, "published", "limited", "internal_test"] as const)
+        : ([undefined, "published"] as const);
+      for (const rollout of rollouts) {
         releases.push(await budget.read(1, () => ctx.db.query("agentReleases")
           .withIndex("by_agent_status_rollout_number", q => q.eq("agentId", row.artifactId)
             .eq("status", "published").eq("rollout", rollout)).order("desc").first()));

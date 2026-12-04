@@ -7,9 +7,6 @@
 
 /* Side by side only when the page itself is wide enough: an open side panel
    narrows the page without changing the window, so this asks the page. */
-.devices-scroll {
-  container-type: inline-size;
-}
 
 .device-card {
   --device-light: var(--success);
@@ -329,8 +326,7 @@
 }
 
 [data-paused] > .device-folder-main .folder-art,
-[data-paused] > .device-opened-head .folder-art,
-.hub-file[data-paused] .folder-art {
+[data-paused] > .device-opened-head .folder-art {
   filter: saturate(0.1);
   opacity: 0.75;
 }
@@ -569,6 +565,22 @@ a.device-browser-name:hover {
   max-height: 340px;
   overflow-y: auto;
   padding: 4px;
+}
+/* With its own search, the field stays put and the places scroll under it,
+   fading at the edge so a longer list shows there is more. */
+.place-in-menu--search {
+  width: 300px;
+  max-height: none;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+}
+.place-in-list {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+  padding-bottom: 12px;
 }
 
 .place-in-row {
@@ -1323,14 +1335,6 @@ a.device-browser-name:hover {
  * still until someone acts.
  * ===================================================================== */
 
-.hub-body {
-  --hub-up: var(--ink-green);
-  --hub-down: var(--accent);
-  --hub-both: var(--ink-violet);
-  --hub-stuck: var(--warning);
-  container-type: inline-size;
-}
-
 .hub-tabs {
   margin-bottom: 4px;
 }
@@ -1350,15 +1354,6 @@ a.device-browser-name:hover {
   animation: hub-rise var(--motion-base) var(--ease-standard);
 }
 
-.hub-section {
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-  padding-top: 18px;
-  padding-bottom: 48px;
-  animation: hub-section-in 260ms var(--ease-standard);
-}
-
 @keyframes hub-section-in {
   from {
     opacity: 0;
@@ -1373,9 +1368,6 @@ a.device-browser-name:hover {
   }
 }
 
-.hub-overview,
-.hub-files,
-.hub-activity,
 .hub-office {
   display: flex;
   flex-direction: column;
@@ -1401,12 +1393,14 @@ a.device-browser-name:hover {
   text-decoration: underline;
 }
 
-.hub-quiet {
-  font-size: 13px;
-  color: var(--text-tertiary);
+/* Way colours, shared by every glyph, chip and count. */
+:root {
+  --hub-up: var(--ink-green);
+  --hub-down: var(--accent);
+  --hub-both: var(--ink-violet);
+  --hub-stuck: var(--warning);
 }
 
-/* Way colours, shared by every glyph, chip and count. */
 [data-way="up"] {
   --way: var(--hub-up);
 }
@@ -1443,359 +1437,17 @@ a.device-browser-name:hover {
  * The bridge: a sentence over a drawing, sitting on the page itself
  * ------------------------------------------------------------------ */
 
-.hub-band {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-.hub-band-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px 24px;
-}
-
-.hub-band-status {
-  min-width: 0;
-  max-width: 46ch;
-}
-
-.hub-band-sentence {
-  font-family: var(--font-display);
-  font-size: clamp(22px, 2.4vw, 28px);
-  font-weight: 500;
-  line-height: 1.2;
-  color: var(--text-primary);
-  text-wrap: balance;
-}
-
-.hub-band-facts {
-  margin-top: 6px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-}
-
-.hub-band-diagram {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(170px, 300px) minmax(120px, 1fr) auto;
-  grid-template-areas: "computers gap spectra";
-  align-items: center;
-  min-height: 112px;
-  padding: 6px 0;
-}
-
-.hub-band-diagram[data-stacked] {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas:
-    "computers"
-    "gap"
-    "spectra";
-}
-
-.hub-band-diagram[data-stacked]::before {
-  content: "";
-  grid-area: gap;
-  height: 76px;
-}
-
-.hub-pipes {
-  position: absolute;
-  inset: 0;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.hub-pipe path {
-  fill: none;
-  stroke-linecap: round;
-}
-
 /* One line per computer, whatever it syncs. */
-.hub-strand {
-  stroke: color-mix(in oklab, var(--text-tertiary) 46%, transparent);
-  stroke-width: 1.75;
-  transition: stroke var(--motion-base) var(--ease-standard);
-}
-
-.hub-pipe[data-state="flow"] .hub-strand {
-  stroke: color-mix(in oklab, var(--accent-cyan) 70%, var(--text-tertiary));
-}
-
-.hub-pipe[data-state="problem"] .hub-strand {
-  stroke: color-mix(in oklab, var(--warning) 75%, transparent);
-}
-
-.hub-pipe[data-empty] .hub-strand,
-.hub-pipe[data-state="setup"] .hub-strand {
-  stroke-dasharray: 0.7 1.4;
-}
-
-.hub-pipe[data-state="paused"] .hub-strand {
-  stroke-dasharray: 0.4 1.6;
-}
 
 /* Offline: the line is broken in the middle. */
-.hub-pipe[data-state="offline"] .hub-strand {
-  stroke: color-mix(in oklab, var(--text-tertiary) 36%, transparent);
-  stroke-dasharray: 42 16 42;
-}
 
 /* Setup: the line is drawn as each step is done. */
-.hub-strand-built {
-  stroke: var(--brand-primary);
-  stroke-width: 2.4;
-  stroke-dasharray: calc(var(--laid, 0) * 33.4) 100;
-  transition: stroke-dasharray 900ms var(--ease-spring, var(--ease-standard));
-}
-
-.hub-band-computers {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  grid-area: computers;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.hub-band-diagram[data-stacked] .hub-band-computers {
-  flex-flow: row wrap;
-  align-items: center;
-  justify-content: center;
-}
-
-.hub-node {
-  --device-light: var(--success);
-  position: relative;
-  display: flex;
-  max-width: 100%;
-  min-width: 0;
-  align-items: center;
-  gap: 11px;
-  margin-left: -10px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  text-align: left;
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.hub-band-diagram[data-stacked] .hub-node {
-  margin-left: 0;
-}
-
-.hub-node:hover {
-  background: color-mix(in oklab, var(--text-tertiary) 9%, transparent);
-}
-
-.hub-node:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: 2px;
-}
-
-.hub-node[data-tone="busy"] {
-  --device-light: var(--accent-cyan);
-}
-.hub-node[data-tone="paused"],
-.hub-node[data-tone="offline"] {
-  --device-light: var(--text-tertiary);
-}
-.hub-node[data-tone="attention"] {
-  --device-light: var(--warning);
-}
-
-.hub-node-light {
-  position: relative;
-  width: 9px;
-  height: 9px;
-  flex-shrink: 0;
-  border-radius: 999px;
-  background: var(--device-light);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--device-light) 9%, transparent);
-}
-
-.hub-node-text {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
-
-.hub-node-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--text-primary);
-}
-
-.hub-node-sub {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.hub-pipe-pill,
-.hub-pipe-add {
-  position: absolute;
-  z-index: 2;
-  translate: -50% -50%;
-}
 
 /* What is on its way along the line; asked, it says what. */
-.hub-pipe-pill {
-  display: inline-flex;
-  min-height: 28px;
-  align-items: center;
-  gap: 9px;
-  padding: 3px 11px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  box-shadow: 0 0 0 1px var(--card-border);
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-  transition: box-shadow var(--motion-fast) var(--ease-standard);
-}
-
-.hub-pipe-pill:hover,
-.hub-pipe-pill[data-state="open"] {
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-
-.hub-pipe-pill[data-stuck] {
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--warning) 50%, transparent);
-}
-
-.hub-pipe-pill > span,
-.hub-recent-counts > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--way, var(--text-secondary));
-}
-
-.hub-pipe-pill:focus-visible,
-.hub-pipe-add:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: 2px;
-}
-
-.hub-pipe-card {
-  width: 300px;
-  padding: 14px 16px;
-}
-
-.hub-pipe-card-lede {
-  margin-bottom: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.hub-pipe-card li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  font-size: 13px;
-}
-
-.hub-pipe-card-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
-}
-
-.hub-pipe-card-why {
-  color: var(--text-tertiary);
-  white-space: nowrap;
-}
-
-.hub-pipe-card-more {
-  margin-top: 8px;
-  border-radius: 4px;
-  font-size: 13px;
-  font-weight: 500;
-  color: color-mix(in oklab, var(--brand-primary) 85%, var(--text-primary));
-}
-
-.hub-pipe-card-more:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 
 /* Nothing synced yet: the empty line asks for its first folder. */
-.hub-pipe-add {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 11px 4px 9px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-primary);
-  box-shadow: 0 0 0 1px var(--card-border);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  color: var(--text-secondary);
-  transition:
-    color var(--motion-fast) var(--ease-standard),
-    box-shadow var(--motion-fast) var(--ease-standard);
-}
-
-.hub-pipe-add:hover {
-  box-shadow: 0 0 0 1px var(--border-strong);
-  color: var(--text-primary);
-}
-
-.hub-slips {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  pointer-events: none;
-}
 
 /* A file crossing: a bead in its folder's colour. */
-.hub-slip {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 10px;
-  height: 10px;
-  margin: -5px 0 0 -5px;
-  border-radius: 999px;
-  background: var(--way);
-  box-shadow:
-    0 0 0 2px var(--bg-primary),
-    0 0 6px color-mix(in oklab, var(--way) 22%, transparent);
-  will-change: transform, opacity;
-}
-
-.hub-slip[data-way="up"] {
-  --way: var(--hub-up);
-}
-
-.hub-slip[data-way="down"] {
-  --way: var(--hub-down);
-}
-
-.hub-ripple {
-  position: absolute;
-  inset: -3px;
-  border-radius: 999px;
-  border: 1.5px solid color-mix(in oklab, var(--accent-cyan) 45%, transparent);
-  pointer-events: none;
-  animation: hub-ripple 720ms cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
-}
 
 @keyframes hub-ripple {
   from {
@@ -1808,42 +1460,7 @@ a.device-browser-name:hover {
   }
 }
 
-.hub-band-spectra {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  grid-area: spectra;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-
-.hub-lens {
-  position: relative;
-  display: grid;
-  width: 64px;
-  height: 64px;
-  place-items: center;
-  border-radius: 999px;
-}
-
 /* The prism's canvas has room around the body for its turns; let it spill. */
-.hub-lens > .sp-prism {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  translate: -50% -50%;
-}
-
-.hub-lens-name {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-}
-
-.hub-band-below {
-  padding-top: 4px;
-}
 
 .hub-setup {
   display: flex;
@@ -1876,103 +1493,6 @@ a.device-browser-name:hover {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 12px;
-}
-
-.hub-needs-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
-  gap: 12px;
-}
-
-.hub-need {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows 420ms var(--ease-standard) 420ms,
-    opacity 300ms var(--ease-standard) 480ms;
-  animation: hub-rise var(--motion-base) var(--ease-standard);
-}
-
-.hub-need[data-resolved] {
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-
-.hub-need-inner {
-  position: relative;
-  display: flex;
-  min-height: 0;
-  align-items: flex-start;
-  gap: 12px;
-  overflow: hidden;
-  padding: 14px 16px 14px 18px;
-  border-radius: 14px;
-  background: var(--card-paper);
-  box-shadow:
-    0 0 0 1px var(--card-border),
-    0 10px 22px -18px rgb(52 40 28 / 0.4);
-}
-
-.hub-need .hub-glyph {
-  margin-top: 1px;
-}
-
-.hub-need-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-}
-
-.hub-need-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-family: var(--font-display);
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.hub-need-reason {
-  font-size: 13px;
-  font-weight: 500;
-  color: color-mix(in oklab, var(--way, var(--warning)) 80%, var(--text-primary));
-}
-
-.hub-need-detail {
-  margin-top: 3px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-.hub-need .hub-actions {
-  align-self: center;
-}
-
-.hub-need-tick {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: color-mix(in oklab, var(--success) 10%, var(--card-paper));
-  color: var(--success);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 200ms var(--ease-standard);
-}
-
-.hub-need-tick > svg {
-  transform: scale(0.4);
-  transition: transform 380ms var(--ease-spring, var(--ease-standard));
-}
-
-.hub-need[data-resolved] .hub-need-tick {
-  opacity: 1;
-}
-
-.hub-need[data-resolved] .hub-need-tick > svg {
-  transform: scale(1.4);
 }
 
 .hub-actions {
@@ -2019,181 +1539,9 @@ a.device-browser-name:hover {
  * Recent activity, folded to a line
  * ------------------------------------------------------------------ */
 
-.hub-recent {
-  border-radius: 14px;
-  background: var(--card-paper);
-  box-shadow: 0 0 0 1px var(--card-border);
-}
-
-.hub-recent-line {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 16px;
-  border-radius: inherit;
-  text-align: left;
-}
-
-.hub-recent-line:hover {
-  background: var(--bg-hover);
-}
-
-.hub-recent-line:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: -2px;
-}
-
-.hub-recent-what {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  color: var(--text-secondary);
-}
-
-.hub-recent-name {
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.hub-recent-when,
-.hub-recent-repeats {
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.hub-recent-counts {
-  display: inline-flex;
-  flex-shrink: 0;
-  gap: 10px;
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.hub-recent-chevron {
-  flex-shrink: 0;
-  color: var(--text-tertiary);
-  transition: rotate var(--motion-base) var(--ease-standard);
-}
-
-.hub-recent[data-open] .hub-recent-chevron {
-  rotate: 180deg;
-}
-
-.hub-fold {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 320ms var(--ease-standard);
-}
-
-.hub-fold[data-open],
-.hub-recent[data-open] > .hub-fold {
-  grid-template-rows: 1fr;
-}
-
-.hub-fold-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.hub-recent .hub-fold-inner > * {
-  margin-inline: 16px;
-}
-
-.hub-recent .hub-fold-inner > .hub-link {
-  display: inline-block;
-  margin-bottom: 14px;
-}
-
-.hub-recent-list {
-  display: flex;
-  flex-direction: column;
-  margin-bottom: 10px;
-  padding-top: 4px;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.hub-recent-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 0;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.hub-recent-row > .hub-recent-name,
-.hub-recent-row > .hub-recent-words {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ---------------------------------------------------------------------
  * Suggestions
  * ------------------------------------------------------------------ */
-
-.hub-suggest {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.hub-suggest-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-
-.hub-suggest-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.hub-suggest-chips {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.hub-chip {
-  --app: var(--ink-blue);
-  display: inline-flex;
-  max-width: 240px;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 8px 5px 10px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--app) 8%, var(--card-paper));
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--app) 25%, transparent);
-  font-size: 13px;
-  color: var(--text-primary);
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.hub-chip > svg:first-child {
-  color: var(--app);
-}
-
-.hub-chip > svg:last-child {
-  color: var(--text-tertiary);
-}
-
-.hub-chip:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--app) 16%, var(--card-paper));
-}
 
 [data-app="powerpoint"] {
   --app: var(--ink-orange);
@@ -2211,12 +1559,6 @@ a.device-browser-name:hover {
 /* ---------------------------------------------------------------------
  * Activity: what is on its way, and what already happened
  * ------------------------------------------------------------------ */
-
-.hub-activity-filter {
-  align-self: flex-start;
-  max-width: 100%;
-  overflow-x: auto;
-}
 
 .act-board {
   display: grid;
@@ -2518,174 +1860,7 @@ a.device-browser-name:hover {
  * Files: one list on the page
  * ------------------------------------------------------------------ */
 
-.hub-files-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.hub-files-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  padding-bottom: 6px;
-}
-
-.hub-file {
-  border-top: 1px solid var(--border-subtle);
-}
-
-.hub-file-row {
-  display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.4fr) minmax(0, 1.2fr) 32px;
-  align-items: center;
-  gap: 16px;
-  min-height: 58px;
-}
-
-.hub-file-main {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 0;
-  border-radius: 8px;
-  text-align: left;
-}
-
-.hub-file-main:focus-visible {
-  outline: 2px solid var(--focus-ring-color);
-  outline-offset: 1px;
-}
-
-.hub-file-twist {
-  display: grid;
-  width: 16px;
-  flex-shrink: 0;
-  place-items: center;
-  color: var(--text-tertiary);
-}
-
-.hub-file-twist > svg {
-  transition: rotate var(--motion-base) var(--ease-standard);
-}
-
-.hub-file[data-open] .hub-file-twist > svg {
-  rotate: 90deg;
-}
-
-.hub-file-name {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-a.hub-file-main:hover .hub-file-name,
-button.hub-file-main:hover .hub-file-name {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--border-strong);
-}
-
-.hub-file-path {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  color: var(--text-tertiary);
-}
-
 /* The same cloud-drive folder on another computer: what ties the two rows together. */
-.hub-file-twin {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 1px;
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: 13px;
-  color: var(--text-tertiary);
-}
-
-.hub-file-twin[data-linked] {
-  color: var(--text-secondary);
-}
-
-.hub-file-place {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-}
-
-.hub-file-in {
-  color: var(--text-secondary);
-}
-
-.hub-file-in:hover,
-.hub-file-put:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.hub-file-put {
-  border-radius: 4px;
-  font-weight: 500;
-  color: color-mix(in oklab, var(--brand-primary) 85%, var(--text-primary));
-}
-
-.hub-file-state {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.hub-file[data-tone="attention"] .hub-file-state {
-  color: var(--warning);
-}
-
-.hub-file > .folder-inside {
-  padding: 2px 0 20px 64px;
-}
-
-@container (max-width: 760px) {
-  .hub-file-row {
-    grid-template-columns: minmax(0, 1fr) auto 32px;
-    grid-template-areas:
-      "main main menu"
-      "place state state";
-    gap: 0 12px;
-    padding-bottom: 8px;
-  }
-  .hub-file-main {
-    grid-area: main;
-  }
-  .hub-file-row > .folder-menu {
-    grid-area: menu;
-  }
-  .hub-file-place {
-    grid-area: place;
-    padding-left: 64px;
-  }
-  .hub-file-state {
-    grid-area: state;
-    justify-self: end;
-  }
-  .hub-file > .folder-inside {
-    padding-left: 26px;
-  }
-}
 
 .hub-empty {
   display: flex;
@@ -3119,83 +2294,13 @@ button.hub-file-main:hover .hub-file-name {
   accent-color: var(--brand-primary);
 }
 
-.hub-computer-list {
-  display: flex;
-  flex-direction: column;
-  margin-top: 10px;
-}
-
-.hub-computer-row {
-  --device-light: var(--success);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px 14px;
-  padding: 18px 0;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.hub-computer-text {
-  flex: 1 1 15rem;
-  min-width: 0;
-}
-
-.hub-computer-row[data-tone="busy"] {
-  --device-light: var(--accent-cyan);
-}
-.hub-computer-row[data-tone="paused"],
-.hub-computer-row[data-tone="offline"] {
-  --device-light: var(--text-tertiary);
-}
-.hub-computer-row[data-tone="attention"] {
-  --device-light: var(--warning);
-}
-
-.hub-computer-row .device-card-light {
-  margin-top: 8px;
-}
-
-.hub-computer-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.hub-computer-facts {
-  margin-top: 2px;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.hub-computer-actions {
-  display: flex;
-  margin-right: -10px;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.hub-computer-note {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-basis: 100%;
-  padding-left: 24px;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
 /* ---------------------------------------------------------------------
  * Still, for people who ask for it
  * ------------------------------------------------------------------ */
 
 @media (prefers-reduced-motion: reduce) {
-  .hub-section,
+  
   .hub-notice:not(:empty),
-  .hub-need,
   .device-opened,
   .folder-inside,
   .device-browser-foot,
@@ -3204,14 +2309,7 @@ button.hub-file-main:hover .hub-file-name {
   .act-journey-line > span {
     animation: none !important;
   }
-  .hub-fold,
-  .hub-need,
-  .hub-need-tick > svg,
-  .hub-strand-built,
-  .hub-strand,
-  .hub-recent-chevron,
-  .hub-node,
-  .hub-file-twist > svg,
+  
   .notebook-chevron,
   .folder-art-fill,
   .office-paper {

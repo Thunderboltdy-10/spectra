@@ -273,10 +273,10 @@ function providerLine(entry: AgentProviderStatus | undefined, checking = false) 
   if (!entry || (checking && entry.state !== "ready")) return "Checking this computer…";
   if (entry.state === "ready") {
     const plan = entry.plan ? ` (${entry.plan.charAt(0).toUpperCase()}${entry.plan.slice(1)})` : "";
-    return entry.account ? `Logged in as ${entry.account}${plan}` : `Ready${plan}`;
+    return entry.account ? `Signed in as ${entry.account}${plan}` : `Ready${plan}`;
   }
   if (entry.state === "not-installed") return "Not installed";
-  if (entry.state === "signed-out") return "Installed, not logged in";
+  if (entry.state === "signed-out") return "Installed, not signed in";
   if (entry.state === "no-bridge") return "Needs Spectra for desktop";
   return "Didn't answer. Try again in a moment.";
 }

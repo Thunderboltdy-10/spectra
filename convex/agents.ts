@@ -11,6 +11,7 @@ import { writeAuditEvent } from "./auditShared";
 import { recordModelTokenUsage } from "./metering";
 import { assertAiAllowance } from "./aiCost";
 import { commitDirectHumanChange, commitHumanCheckpoint } from "./changeGroups";
+import { syncSourceNodes } from "./orgTreeShared";
 import {
   BENCH_LIMITS,
   benchChecksEmpty,
@@ -94,6 +95,34 @@ export async function agentDraftHash(artifact: Doc<"spectraArtifacts">) {
     tags: artifact.tags,
     content: artifact.content,
     schemaVersion: artifact.schemaVersion,
+  });
+}
+
+/**
+ * What a compilation reads: the mission, the interview answers and the
+ * sources. A build's own output (drafted routing, approved skills, release
+ * notes) changes the draft without making the build out of date, so it is
+ * left out; otherwise every build reads as stale the moment it lands.
+ */
+export async function agentCompileInputHash(artifact: Doc<"spectraArtifacts">) {
+  const content = (artifact.content ?? {}) as { foundry?: Record<string, unknown> };
+  const foundry = content.foundry ?? {};
+  const state = (foundry.state ?? {}) as { sections?: Array<Record<string, unknown>> };
+  const bindings = Array.isArray(foundry.evidenceBindings)
+    ? (foundry.evidenceBindings as Array<Record<string, unknown>>)
+    : [];
+  return digest({
+    mission: foundry.mission ?? null,
+    answers: (state.sections ?? []).map((section) => ({
+      id: section.id,
+      status: section.status,
+      value: section.value,
+    })),
+    sources: bindings.map((binding) => ({
+      id: binding.id,
+      sourceId: binding.sourceId,
+      kind: binding.kind,
+    })),
   });
 }
 
@@ -1019,6 +1048,72 @@ export const decideImprovement = mutation({
   },
 });
 
+/**
+ * The agent page's own save: the builder's answers, a new source, compiled
+ * skills. Each save is one step in the agent's history, so any answer can be
+ * undone from Versions. Only the agent's content (and, when the builder names
+ * it, its title and line) changes.
+ */
+export const saveDraft = mutation({
+  args: {
+    agentId: v.id("spectraArtifacts"),
+    content: v.any(),
+    title: v.optional(v.string()),
+    summary: v.optional(v.string()),
+    note: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { actor } = await requireArtifactCapability(ctx, args.agentId, "modify");
+    const artifact = await ctx.db.get(args.agentId);
+    if (!artifact || artifact.blueprintKey !== "agent")
+      throw new Error("AGENT_UNAVAILABLE: This agent is not there any more.");
+    if (!args.content || typeof args.content !== "object" || Array.isArray(args.content))
+      throw new Error("AGENT_DRAFT_INVALID: The agent could not be saved.");
+    if (JSON.stringify(args.content).length > 900_000)
+      throw new Error("AGENT_DRAFT_TOO_LARGE: This agent has grown too large to save. Remove a source first.");
+    const title = args.title?.replace(/\s+/g, " ").trim().slice(0, 120) || artifact.title;
+    const summary = args.summary !== undefined ? args.summary.replace(/\s+/g, " ").trim().slice(0, 400) : artifact.summary;
+    const before = {
+      title: artifact.title,
+      summary: artifact.summary,
+      content: artifact.content,
+      tags: artifact.tags,
+    };
+    const now = Date.now();
+    await ctx.db.patch(artifact._id, {
+      title,
+      summary,
+      content: args.content,
+      contentHash: await digest({
+        title,
+        summary,
+        tags: artifact.tags,
+        content: args.content,
+        schemaVersion: artifact.schemaVersion,
+      }),
+      textIndex: `${title}
+${summary ?? ""}
+${artifact.tags.join(" ")}
+${JSON.stringify(args.content).slice(0, 80_000)}`,
+      validity: "valid",
+      validityIssues: [],
+      syncState: "synchronized",
+      lastSynchronizedAt: now,
+      updatedAt: now,
+    });
+    await commitDirectHumanChange(ctx, {
+      artifactId: artifact._id,
+      actorAccountId: actor.accountId,
+      before,
+      regionIds: ["agent:foundry"],
+      summary: args.note?.trim().slice(0, 160) || "Taught the agent",
+    });
+    /* The Library and Recent show the node's own name: keep it in step. */
+    await syncSourceNodes(ctx, "work", artifact._id, title);
+    return { agentId: artifact._id, updatedAt: now };
+  },
+});
+
 /* ------------------------------------------------------------------ */
 /* Background Foundry compilation (§10.8)                              */
 /* ------------------------------------------------------------------ */
@@ -1074,7 +1169,7 @@ export const beginCompilerJob = mutation({
       throw new Error("AGENT_COMPILE_INVALID: This artifact is not an agent.");
 
     const now = Date.now();
-    const draftHash = await agentDraftHash(artifact);
+    const draftHash = await agentCompileInputHash(artifact);
 
     const active = await ctx.db
       .query("agentCompilerJobs")
@@ -1194,7 +1289,7 @@ export const compilerJob = query({
       .take(1);
     if (!job) return null;
 
-    const draftHash = await agentDraftHash(artifact);
+    const draftHash = await agentCompileInputHash(artifact);
     return {
       jobId: job._id,
       runId: job.runId,

@@ -2374,8 +2374,15 @@ export default defineSchema({
       level: v.optional(v.union(v.literal("SL"), v.literal("HL"))),
       artifactId: v.optional(v.id("spectraArtifacts")),
       version: v.optional(v.string()),
+      /** The pinned Syllabus folder the course documents are filed in. */
+      folderId: v.optional(v.id("orgNodes")),
+      /** The guide's assessment (with the internal assessment) and its command terms, beside the syllabus. */
+      parts: v.optional(v.object({
+        assessment: v.optional(v.id("spectraArtifacts")),
+        reference: v.optional(v.id("spectraArtifacts")),
+      })),
     })),
-    /** SYLLABUS_BUNDLE_VERSION last checked here, so a class sync skips the check when nothing changed. */
+    /** SYLLABUS_BUNDLE_VERSION and folder layout last checked here, so a class sync skips the check when nothing changed. */
     syllabusBundle: v.optional(v.string()),
     // A class: the student's chosen kind for the workspace. Absent, a
     // workspace made for a ManageBac class is one and any other is not.
@@ -2569,8 +2576,14 @@ export default defineSchema({
     storageMovedAt: v.optional(v.number()),
     // Set by a rename until the live document says something else.
     renamedFromTitle: v.optional(v.string()),
-    /** An official course syllabus (shared/syllabus). Read-only; refreshed when the bundle changes. */
-    syllabus: v.optional(v.object({ id: v.string(), level: v.optional(v.union(v.literal("SL"), v.literal("HL"))), version: v.string() })),
+    /** An official course document (shared/syllabus and the stored IB guide). Read-only; its words are read from the shared copy. */
+    syllabus: v.optional(v.object({
+      id: v.string(),
+      level: v.optional(v.union(v.literal("SL"), v.literal("HL"))),
+      version: v.string(),
+      /** Which course document: the syllabus (absent), the assessment pages, or the command terms and glossary. */
+      part: v.optional(v.union(v.literal("syllabus"), v.literal("assessment"), v.literal("reference"))),
+    })),
     ownerAccountId: v.id("accounts"),
     schoolId: v.optional(v.id("schools")),
     resourceClass: v.optional(
@@ -2937,7 +2950,8 @@ export default defineSchema({
     .index("by_device_root_key", ["deviceId", "rootKey"])
     .index("by_device_grant", ["deviceId", "grantId"])
     .index("by_account_cloud_key", ["accountId", "cloudKey"])
-    .index("by_linked_to", ["linkedToMountId"]),
+    .index("by_linked_to", ["linkedToMountId"])
+    .index("by_root_org_node", ["rootOrgNodeId"]),
 
   syncPolicies: defineTable({
     accountId: v.id("accounts"),

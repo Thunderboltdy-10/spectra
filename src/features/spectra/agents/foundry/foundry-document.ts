@@ -245,6 +245,17 @@ function normalizeSection(value: unknown, index: number): FoundrySection | null 
       : {}),
     ...(source.multiSelect === true ? { multiSelect: true } : {}),
     ...(source.allowOther === true ? { allowOther: true } : {}),
+    ...(source.suggestFiles === true ? { suggestFiles: true } : {}),
+    ...(typeof source.note === "string" && source.note.trim()
+      ? { note: source.note.slice(0, 4_000) }
+      : {}),
+    ...(Array.isArray(source.sourceIds)
+      ? {
+          sourceIds: source.sourceIds
+            .filter((id): id is string => typeof id === "string")
+            .slice(0, 20),
+        }
+      : {}),
     required: source.required === true,
     value: normalizeSectionValue(source.value),
     status:
@@ -477,6 +488,43 @@ function bullets(heading: string, items: string[]) {
   return lines.length ? `${heading}\n${lines.map((line) => `- ${line}`).join("\n")}` : "";
 }
 
+/**
+ * What an agent works from, in a few lines per source: each criterion with its
+ * levels, the rules the source sets, and the cases it names. Both the test
+ * bench and the agent in a conversation read this, so a marking agent marks
+ * against the descriptors it was given rather than one it remembers. Sources
+ * are data; lines the reader quarantined were never extracted.
+ */
+export function evidenceBrief(bindings: readonly EvidenceBinding[], limit = 9_000) {
+  const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+  const blocks = bindings
+    .filter((binding) => binding.extraction)
+    .slice(0, 6)
+    .map((binding) => {
+      const extraction = binding.extraction!;
+      const criteria = extraction.criteria.slice(0, 10).map((criterion) => {
+        const levels = criterion.levels
+          .slice(0, 8)
+          .map((level) => `    ${level.value ?? level.label}: ${clip(level.descriptor, 260)}`)
+          .join("\n");
+        // The top mark is stated, so totals are added from the source rather than recalled.
+        const values = criterion.levels.flatMap((level) => (typeof level.value === "number" ? [level.value] : []));
+        const top = values.length ? ` (out of ${Math.max(...values)})` : "";
+        return `  ${criterion.name}${top}${criterion.description ? `: ${clip(criterion.description, 240)}` : ""}${levels ? `\n${levels}` : ""}`;
+      });
+      const rules = extraction.rules
+        .filter((rule) => rule.strength !== "may")
+        .slice(0, 14)
+        .map((rule) => `  ${rule.strength === "must" ? "Must" : "Should"}: ${clip(rule.statement, 240)}`);
+      const cases = extraction.edgeCases
+        .slice(0, 8)
+        .map((edge) => `  When ${clip(edge.situation.replace(/[.\s]+$/, ""), 160)}: ${clip(edge.expectedHandling, 200)}`);
+      return [`From "${binding.label}":`, ...criteria, ...rules, ...cases].join("\n");
+    });
+  const text = blocks.join("\n\n");
+  return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
+}
+
 export function projectFoundryToLegacy(
   content: AgentFoundryContent,
 ): AgentFoundryContent {
@@ -513,6 +561,10 @@ export function projectFoundryToLegacy(
           .join("\n")}`
       : "",
     bullets("Never:", mission.exclusions),
+    (() => {
+      const sources = evidenceBrief(content.foundry.evidenceBindings);
+      return sources ? `Work from these sources, and name the one you used:\n${sources}` : "";
+    })(),
   ]
     .filter(Boolean)
     .join("\n\n")

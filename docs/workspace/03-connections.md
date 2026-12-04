@@ -25,10 +25,10 @@ Sub-pages (addresses under `/connections`):
 | --- | --- |
 | **Overview** | The map, Used in, the state sentence, Needs you (three, then "See all"), Add a connection |
 | **Computers** (`/connections/computers`) | Today's Devices page inside Connections' tabs, its own sections as a quieter second row (Computers, Activity, Files, Office, Settings). Per computer: on or off, version and updates, synced folders, files found but not added, where new artifacts are kept, saving Spectra's changes to its files, OneNote, which AI runtimes it has (shown, configured in Settings), diagnostics, Remove this computer |
-| **Each account** | What Spectra uses (one row per ability, below), permissions in plain words, its activity, nickname and colour, Sync now, Pause, Reconnect, Disconnect |
-| **School** | What ManageBac brings (classes, tasks, lessons), the person's own choices (today's School › Sync), last update. Admin settings stay in School admin |
+| **Each account** | Not a page: its row in Your connections opens in place (`/connections?open=<id>`). What Spectra uses (one chip per ability, pressed to switch; the permission in plain words on hover), its colour, Rename, Sync now, Sign in again, Disconnect |
+| **School** | Not a page: its row opens in place (`/connections?open=school`). What ManageBac brings (classes, tasks, lessons), last update, links to the person's own choices on School. Admin settings stay in School admin |
 | **Activity** | The one feed of what syncing did, filtered by connection and by kind (added, changed, renamed, moved, deleted, clashes); each line opens its thing |
-| **Settings** | Computers › Settings, not a tab of its own: defaults for new synced folders, where new artifacts are kept (shown once a computer is connected), the Sync settings defaults (02), which kinds of files to skip, the default answers to the first-time questions. Only computers have these defaults today; when an account gains one, it goes on that account's page |
+| **Settings** | Computers › Settings, not a tab of its own: defaults for new synced folders, where new artifacts are kept (shown once a computer is connected), the Sync settings defaults (02), which kinds of files to skip, the default answers to the first-time questions. Only computers have these defaults today; when an account gains one, it goes in that account's row |
 
 ### The map
 
@@ -40,7 +40,7 @@ Sub-pages (addresses under `/connections`):
 - Lines show the six states (01): solid for Synced, a dot travelling along it while Syncing (only after 2 s), a clock
   on it while Waiting, a filled dot on the node for Needs you, dotted for Paused, broken for No access. A connection
   with nothing in use yet is dashed.
-- Pressing a node opens its page; hovering shows its state sentence.
+- Pressing a node opens its row in Your connections (a computer opens on Computers); hovering shows its state sentence.
 - Any node can be dragged anywhere on the map (Alt+arrows from the keyboard). Its line follows live and leaves from
   the side facing the prism. The place is kept with the account (`integrations.mapPlaces`, an offset from the node's
   own spot), written once when the node is put down, never during the drag, and with no "saved" sign. "Put everything
@@ -57,7 +57,7 @@ calendars from 2 accounts"). Pressing a tile opens that page. A tile nothing fee
 
 ### An account's abilities
 
-| Ability | Row on the account page | Switching it on | Used in |
+| Ability | Chip in the account's row | Switching it on | Used in |
 | --- | --- | --- | --- |
 | Files | "2 synced folders, 14 synced files · Show in Library · Add" | The provider's consent for files, then the Add sheet on this account | Library › Connected |
 | Calendar | "3 calendars · Choose" | Consent for calendars, then "Choose calendars": calendars the person owns on, subscribed ones off | Calendar layers (04) |
@@ -89,7 +89,7 @@ consent itself).
    editable). Then the next step for each ability switched on, in the order Files, Calendar, Mail, Tasks, starting
    with the one for the page the person came from. Each next step can be skipped.
 
-Later, switching on another ability on an account page asks the provider only for that permission (incremental
+Later, switching on another ability in an account's row asks the provider only for that permission (incremental
 consent). Nothing already granted is asked again.
 
 ## Accounts
@@ -153,8 +153,8 @@ consent). Nothing already granted is asked again.
 ### Notion
 
 - One connection per Notion workspace.
-- Pages are shared with Spectra in Notion's own page chooser during connecting. **Share more pages** on the account
-  page opens it again.
+- Pages are shared with Spectra in Notion's own page chooser during connecting. **Share more pages** in the account's
+  row opens it again.
 - A shared page with children is a synced folder (02). The child-page experiment (WORKSPACE) decides whether pages
   added later come in by themselves or wait in New with "Share with Spectra".
 - Spectra is for notes: pages and page trees. Databases are skipped and listed in Skipped files ("Notion databases

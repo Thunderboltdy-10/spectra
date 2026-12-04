@@ -1582,6 +1582,17 @@ async function handlePost(request: NextRequest) {
       return ok(result);
     }
 
+    if (action === "saveAgentDraft") {
+      const result = await spectraMutation("agents:saveDraft", {
+        agentId: requireString(body.agentId, "agentId"),
+        content: body.content,
+        ...(typeof body.title === "string" ? { title: body.title } : {}),
+        ...(typeof body.summary === "string" ? { summary: body.summary } : {}),
+        ...(typeof body.note === "string" ? { note: body.note } : {}),
+      });
+      return ok(result);
+    }
+
     if (action === "publishAgent") {
       const result = await spectraMutation("spectraArtifacts:publishAgent", {
         agentId: requireString(body.agentId, "agentId"),

@@ -274,7 +274,8 @@ describe("Live Dock V2", () => {
     expect(fs.existsSync(path.join(root, "src/features/spectra/components/global-route-workbench.tsx"))).toBe(false);
     expect(fs.existsSync(path.join(root, "src/features/spectra/pages/workbench-dock-shell.tsx"))).toBe(false);
     const host = read("src/features/spectra/island/island-host.tsx");
-    expect(host).toContain('[HOME_PATH, "/workspace", "/library", "/agents"]');
+    expect(host).toContain('[HOME_PATH, "/workspace", "/library"]');
+    expect(host).toContain('EXACT_ROUTES_WITH_OWN_ENGINE = ["/agents"]');
   });
 
   it("keeps conversation and Stop immediate, with Follow Undo and Close in the shared overflow", () => {

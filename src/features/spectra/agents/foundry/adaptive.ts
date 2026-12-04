@@ -342,6 +342,22 @@ export function planFacetWeights(
 }
 
 /**
+ * What is already known: answered or skipped sections, plus what the two
+ * foundation questions settled. The objective is the first answer, and the
+ * manner is settled when the creator described one (the voice is drawn from
+ * their words). Without this the interview's first questions re-asked both.
+ */
+export function establishedFacets(
+  mission: AgentMission,
+  state: FoundryState,
+): Set<FoundryFacet> {
+  const covered = coveredFacets(state);
+  if (mission.objective.trim().length >= 30) covered.add("objective");
+  if (mission.interactionStyle.voiceCharacteristics.length > 0) covered.add("interaction");
+  return covered;
+}
+
+/**
  * The next section worth generating, or null when the current state is
  * sufficient. "Continue building" stops on null (§10.4); the user may still
  * request more through the creator composer.
@@ -351,7 +367,7 @@ export function nextFacetPlan(
   state: FoundryState,
 ): FacetPlan | null {
   const weights = planFacetWeights(mission);
-  const covered = coveredFacets(state);
+  const covered = establishedFacets(mission, state);
   const open = new Set(
     state.sections
       .filter((section) => section.status === "open")
@@ -390,7 +406,7 @@ export function assessSufficiency(
   state: FoundryState,
 ): SufficiencyReport {
   const weights = planFacetWeights(mission);
-  const covered = coveredFacets(state);
+  const covered = establishedFacets(mission, state);
 
   const pursued = FOUNDRY_FACETS.filter(
     (facet) => (weights.get(facet) ?? 0) >= PURSUIT_THRESHOLD,

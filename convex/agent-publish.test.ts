@@ -203,7 +203,8 @@ describe("published evaluation for routing invokers", () => {
     expect(JSON.stringify({ descriptors, runtime })).not.toContain("PRIVATE");
     await t.run((ctx) => ctx.db.patch(f.agentId, { title: "Unpublished new title" }));
     const unchanged = await f.owner.query(api.spectraArtifacts.getAgentRuntime, { agentId: f.agentId });
-    expect(unchanged.title).toBe("Study guide agent");
+    // Its maker sees the name it has now; the release itself (evaluation) is unchanged.
+    expect(unchanged.title).toBe("Unpublished new title");
     expect(unchanged.evaluation).toEqual(runtime.evaluation);
   });
 

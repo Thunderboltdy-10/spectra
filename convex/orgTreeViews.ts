@@ -87,7 +87,15 @@ export type OrgNodeView = {
     storageStoreId?: string;
     /** The Office or OneNote format the work came from. */
     nativeFormat?: string;
+    /** Put away: still opens, but is no longer work to pick up. */
+    archived?: true;
   };
+  /**
+   * The connection this row syncs with, as a connections key
+   * (`computer:<id>`, `cloud:<id>`); absent for what was made or uploaded in
+   * Spectra. The Library's From column and filter read it.
+   */
+  from?: string;
 };
 
 type ViewCtx = Parameters<typeof requireSpectraActor>[0];
@@ -155,6 +163,49 @@ export function baseView(node: OrgNode): OrgNodeView {
   };
 }
 
+/**
+ * Which connection a row syncs with. One indexed read per row, with the
+ * mounts it meets remembered for the rest of the page.
+ */
+function connectionKeys(ctx: ViewCtx) {
+  const bridgeMounts = new Map<string, Promise<string | null>>();
+  const bridgeMount = (mountId: Id<"bridgeMounts">) => {
+    let found = bridgeMounts.get(mountId);
+    if (!found) {
+      found = ctx.db.get(mountId).then((mount) => (mount && mount.state !== "revoked" ? `computer:${mount.deviceId}` : null));
+      bridgeMounts.set(mountId, found);
+    }
+    return found;
+  };
+  const cloudMounts = new Map<string, Promise<string | null>>();
+  const cloudMount = (mountId: Id<"sourceMounts">) => {
+    let found = cloudMounts.get(mountId);
+    if (!found) {
+      found = ctx.db.get(mountId).then((mount) => (mount ? `cloud:${mount.connectionId}` : null));
+      cloudMounts.set(mountId, found);
+    }
+    return found;
+  };
+  return async (node: OrgNode): Promise<string | null> => {
+    if (node.kind === "work" && node.sourceId) {
+      const workId = ctx.db.normalizeId("spectraArtifacts", node.sourceId);
+      if (!workId) return null;
+      const local = await ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", workId).eq("kind", "local")).first();
+      if (local?.deviceId) return `computer:${local.deviceId}`;
+      const binding = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", workId)).first();
+      return binding ? `cloud:${binding.connectionId}` : null;
+    }
+    if (node.kind !== "folder") return null;
+    if (node.bridgeFolder) return bridgeMount(node.bridgeFolder.mountId);
+    const root = await ctx.db.query("bridgeMounts").withIndex("by_root_org_node", (q) => q.eq("rootOrgNodeId", node._id)).first();
+    if (root && root.state !== "revoked") return `computer:${root.deviceId}`;
+    const cloudRoot = await ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", node._id)).first();
+    if (cloudRoot) return `cloud:${cloudRoot.connectionId}`;
+    const inside = await ctx.db.query("syncedFolders").withIndex("by_node", (q) => q.eq("nodeId", node._id)).first();
+    return inside ? cloudMount(inside.sourceMountId) : null;
+  };
+}
+
 export async function hydrateNodes(
   ctx: ViewCtx,
   nodes: OrgNode[],
@@ -172,8 +223,13 @@ export async function hydrateNodes(
       ? sharedByActor(ctx, options.accountId, workSourceIds)
       : Promise.resolve<Set<string> | null>(null);
 
+  const fromOf = options?.withSource ? connectionKeys(ctx) : null;
   return Promise.all(nodes.map(async (node) => {
     const view = baseView(node);
+    if (fromOf) {
+      const from = await fromOf(node);
+      if (from) view.from = from;
+    }
     if (node.kind === "workspace" && node.sourceId) {
       const workspaceId = ctx.db.normalizeId(
         "spectraWorkspaces",
@@ -280,6 +336,7 @@ export async function hydrateNodes(
           updatedAt:
             artifactProjection?.updatedAt ?? node.activityAt ?? node.updatedAt,
           available: status !== undefined ? status !== "deleted" : false,
+          ...(status === "archived" ? { archived: true as const } : {}),
           owned: ownerAccountId
             ? ownerAccountId === node.accountId
             : node.accessProjection !== true,

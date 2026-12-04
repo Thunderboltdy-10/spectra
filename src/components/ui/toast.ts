@@ -28,7 +28,11 @@ export type ToastOptions = {
   onDismiss?: () => void;
 };
 
-function say(tone: ToastTone, message: ReactNode, options?: ToastOptions): string | number {
+/** A word with something to do (Undo, Retry, Open) stays long enough to reach it; hovering holds it (sonner). */
+const WITH_ACTION_MS = 8_000;
+
+function say(tone: ToastTone, message: ReactNode, given?: ToastOptions): string | number {
+  const options = given?.action && given.duration === undefined ? { ...given, duration: WITH_ACTION_MS } : given;
   const args = (options ? [message, options] : [message]) as Parameters<typeof sonner.message>;
   if (tone === "success") return sonner.success(...args);
   if (tone === "error") return sonner.error(...args);

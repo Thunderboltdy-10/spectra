@@ -158,7 +158,7 @@ describe("S11 actor graph prototype", () => {
       const result = await agentGraphPage({ ...ctx, db: observer.db }, { cursor });
       return { result, ...observer.snapshot(), responseBytes: serializedBytes(result) };
     }));
-    expect(result.found).toMatchObject([{ _id: ids.agentId, owner: { name: "graph-reader" }, agentRelease: { releaseNumber: 10 }, placementsComplete: false }]);
+    expect(result.found).toMatchObject([{ _id: ids.agentId, owner: { name: "graph-reader" }, agentRelease: { releaseNumber: 100 }, placementsComplete: false }]); // the owner also sees a limited release
     expect(result.found[0]).not.toHaveProperty("content");
     const registered = await f.user.query(api.catalogGraph.listAgents, {});
     expect(registered.isDone).toBe(false);

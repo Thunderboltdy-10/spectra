@@ -10,22 +10,31 @@ artifacts. Sent ones disappear from Spectra 30 days after sending; they stay in 
 
 ## The page (`/mail`)
 
-- **Sidebar**
-  - **All inboxes**.
-  - Each account, with its stripe and nickname, expanding to its own folders and labels (Inbox, Sent, Drafts,
-    Archive, Junk, Trash, then the person's folders or labels), read live from the provider.
-  - Spectra's own: **Drafts**, **Scheduled**, **Sent from Spectra** (30 days).
-  - "Add account" (the Connect sheet with Mail ticked) and Mail settings (signature per account, the default sending
-    account).
-- **Filter chips** over the list: Unread, Has attachments, From school (the school's email domains), From people
+- **Sidebar** (folds to a rail of icons; remembered per device)
+  - At the top, the **account menu**: "All accounts" or one account, with each account's unread count, plus Add
+    Outlook, Add Gmail, Mail settings and Manage accounts. The choice is remembered.
+  - **One set of folders for every provider**: Inbox, Starred, Drafts, Scheduled, Sent, Archive, Junk, Trash. Gmail's
+    labels and Outlook's folders map onto them (Gmail's All mail is Archive; Outlook's flag is Starred), so Gmail and
+    Outlook look the same, alone or together. In All accounts a folder lists every account's mail in one list, each
+    row marked with its account's colour.
+  - A folder no chosen account can read (a Gmail account with send-only permission) is greyed out, with the reason on
+    hover; in All accounts it stays on while another account can read it.
+  - Below, the chosen account's own **Labels** (Gmail) or **Folders** (Outlook), folded by default.
+  - Spectra's own drafts, scheduled emails and "Sent from Spectra" (30 days) sit in Drafts, Scheduled and Sent,
+    under "Written in Spectra".
+- **Filter chips** over the list: Unread, Starred, Has files, From school (the school's email domains), From people
   (not newsletters or automated mail, by the provider's own categories and list headers), and **Needs you** when
   "Sort my inbox with AI" is on.
 - **Search**: the provider's own search, across the accounts shown, labelled by account.
-- **List**: sender, subject, snippet, time, account stripe, attachment and unread marks. Paged from the provider.
-- **Reader**: the email in a sandboxed frame, cleaned of scripts, forms and tracking. Remote images are blocked until
-  "Show images" (for this email or always for this sender). A link whose text shows a different address from where it
-  goes is marked. Actions, from the Email menu (01): Reply, Reply all, Forward, Archive, Make a task, Add to calendar,
-  Save attachment, Save to Library, Ask Spectra, Mark unread, Delete.
+- **List**: avatar, sender, subject, snippet, time, account mark, attachment, star and unread marks, grouped by day;
+  hover actions (archive, delete, star, read); the avatar ticks for multi-select with a bulk bar. Keys: j/k, e, #, s,
+  u, Esc. Paged from the provider.
+- **Reader**: on the page's own background (the email takes the theme's ink unless it paints itself), with a toolbar
+  (Reply, Reply all, Forward, Archive, Delete, Move to, Star, and More: Mark unread, Junk, Make a task, Add to
+  calendar, Ask Spectra, Print, Open in Gmail/Outlook), the full header (From, Replies to, To, Copy, Hidden copy,
+  date, account), the rest of the conversation, and attachment cards (open, download, download all, Add to Library).
+  Remote images are blocked until "Show images". A link whose text shows a different address from where it goes is
+  marked.
 - **Compose** opens an Email artifact in the side panel, or full page: From (account), To, Cc, Bcc, Subject, the
   body in Spectra's editor, attachments, and **Send** or **Schedule**.
 
@@ -46,9 +55,11 @@ artifacts. Sent ones disappear from Spectra 30 days after sending; they stay in 
 | Stage | Outlook (Microsoft) | Gmail |
 | --- | --- | --- |
 | First | Read, search, archive, delete; write, send, schedule; reply in threads | Write, send and schedule new emails (send-only permission); no inbox |
-| Stage B (03) | | Read, search, archive, delete, reply |
+| Stage B (03) | | Read, search, star, move, archive, delete, reply (the `gmail.modify` scope, `SPECTRA_GMAIL_READ`) |
 
-Until Stage B, a Gmail account appears in Mail as "Sending only", with one line on why and what comes later.
+The code for Stage B is in: with `SPECTRA_GMAIL_READ=1`, connecting Gmail with Mail ticked asks for
+reading too. An account connected before, or with it off, appears in Mail as "Sending only", with a Reconnect line.
+Production leaves it unset until Google's verification is done.
 
 ## The Email artifact
 

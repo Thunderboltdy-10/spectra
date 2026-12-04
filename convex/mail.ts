@@ -48,7 +48,7 @@ const MAX_ATTACHMENTS = 20;
 const DIGEST_PAGE = 300;
 
 /** Failures that trying again can't fix: the person has to reconnect or change something. */
-const FINAL = ["CONNECTION_REVOKED", "NO_ACCESS", "RECONNECT", "MAIL_REFUSED", "SEND_UNCERTAIN", "NO_ACCOUNT"];
+const FINAL = ["CONNECTION_REVOKED", "NO_ACCESS", "RECONNECT", "MAIL_REFUSED", "MAIL_SETUP", "SEND_UNCERTAIN", "NO_ACCOUNT"];
 
 const recipient = v.object({ address: v.string(), name: v.optional(v.string()) });
 const replyTo = v.object({
@@ -123,6 +123,9 @@ export function plainOfHtml(html: string) {
 }
 
 const recipientCount = (row: Pick<Doc<"emailEnvelopes">, "to" | "cc" | "bcc">) => row.to.length + row.cc.length + row.bcc.length;
+
+/** Google's reading permission (src/lib/connectors/google/api.ts, GMAIL_READ_SCOPE). */
+const GMAIL_READ = "https://www.googleapis.com/auth/gmail.modify";
 
 /** Can this connection send mail? Gmail sends with its send-only permission; Outlook reads too. */
 function canSend(connection: Doc<"cloudConnections"> | null): connection is Doc<"cloudConnections"> {
@@ -199,7 +202,8 @@ export const checkOnOpen = mutation({
         }
         continue;
       }
-      const state = connection.provider === "google" ? "send_only" as const : "active" as const;
+      // Gmail reads once Google granted it (05, "Stage B"); before that it sends only.
+      const state = connection.provider === "google" && !connection.scopes?.includes(GMAIL_READ) ? "send_only" as const : "active" as const;
       const address = connection.email ?? connection.label;
       if (!row) {
         await ctx.db.insert("mailboxes", {
@@ -619,6 +623,8 @@ const FAIL_WORDS: Record<string, string> = {
 async function fail(ctx: MutationCtx, row: Doc<"emailEnvelopes">, code: string, reason?: string) {
   const at = Date.now();
   const words = FAIL_WORDS[code] ?? reason ?? "The mail provider refused it.";
+  // The code only: what went wrong, for whoever runs Spectra, without the email's contents.
+  console.warn(`[mail] ${row._id} failed: ${code}`);
   await ctx.db.patch(row._id, { state: "failed", lastError: `${code}: ${words}`.slice(0, 400), jobId: undefined, updatedAt: at });
   const subject = row.subject.trim() || "(no subject)";
   const lost = code === "RECONNECT" || code === "CONNECTION_REVOKED" || code === "NO_ACCESS";

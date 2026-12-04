@@ -54,6 +54,8 @@ export function ContextFiles({
   onPaste,
   onRemove,
   onConfirm,
+  suggestions = [],
+  onSuggestion,
 }: {
   bindings: readonly EvidenceBinding[];
   canEdit: boolean;
@@ -64,6 +66,9 @@ export function ContextFiles({
   onPaste: () => void;
   onRemove: (bindingId: string) => void;
   onConfirm: (bindingId: string, confirmed: boolean) => void;
+  /** Course documents Spectra already has that fit this agent, ready to add in one press. */
+  suggestions?: ReadonlyArray<{ id: string; label: string }>;
+  onSuggestion?: (id: string) => void;
 }) {
   const [shown, setShown] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -117,6 +122,22 @@ export function ContextFiles({
             </span>
           </li>
         ) : null}
+        {canEdit && onSuggestion
+          ? suggestions.map((suggestion) => (
+              <li key={suggestion.id}>
+                <button
+                  type="button"
+                  className="interview-file is-add"
+                  disabled={Boolean(reading)}
+                  title="From your class, read from the official guide"
+                  onClick={() => onSuggestion(suggestion.id)}
+                >
+                  <Icon name="add" size={14} />
+                  <span className="truncate">{suggestion.label}</span>
+                </button>
+              </li>
+            ))
+          : null}
         {canEdit ? (
           <li className="interview-context-add">
             <button type="button" className="interview-file is-add" disabled={Boolean(reading)} onClick={() => inputRef.current?.click()}>

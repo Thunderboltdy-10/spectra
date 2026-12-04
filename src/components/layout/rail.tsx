@@ -13,7 +13,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { AdministrationIdentity } from "@/features/spectra/administration/api";
 import { readIdentity } from "@/features/spectra/administration/identity";
-import { RAIL_DESTINATIONS, railFor } from "@/features/spectra/app-map";
+import { byRailGroup, RAIL_DESTINATIONS, railFor } from "@/features/spectra/app-map";
 import { formatRelativeTime } from "@/features/spectra/components/spectra-view-model";
 import { useWorkspaceCatalog } from "@/features/spectra/data/use-catalog-pages";
 import { getSpectraThreads, keptSpectraThreads, type SpectraSchoolMessage, type SpectraThread } from "@/features/spectra/data/api";
@@ -146,8 +146,25 @@ export { RAIL_DESTINATIONS };
 /** The destinations this person can open: the admin pages only for those who hold them. */
 const IDENTITY_RETRY_MS = 12_000;
 
-function destinationsFor(identity: AdministrationIdentity | null) {
-  return railFor({ schoolAdmin: identity?.membership?.role === "school_admin", operator: identity?.account.platformOperator === true });
+const ROLES_KEY = "spectra:rail-roles";
+type RailRoles = { schoolAdmin: boolean; operator: boolean };
+
+/** The admin rows the rail drew last time in this tab, so they are there from the first frame instead of popping in. */
+function rememberedRoles(): RailRoles {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(ROLES_KEY) ?? "null") as RailRoles | null;
+    if (saved) return { schoolAdmin: saved.schoolAdmin === true, operator: saved.operator === true };
+  } catch {}
+  return { schoolAdmin: false, operator: false };
+}
+
+function destinationsFor(identity: AdministrationIdentity | null | undefined, remembered: RailRoles | null) {
+  if (identity === undefined) return railFor(remembered ?? { schoolAdmin: false, operator: false });
+  const roles = { schoolAdmin: identity?.membership?.role === "school_admin", operator: identity?.account.platformOperator === true };
+  try {
+    window.sessionStorage.setItem(ROLES_KEY, JSON.stringify(roles));
+  } catch {}
+  return railFor(roles);
 }
 
 /** Which destination is current. Threads have their own section below the destinations. */
@@ -297,10 +314,16 @@ export function Rail() {
   /* The marker glides to whatever the pointer is over, and home again. */
   const navRef = useRef<HTMLElement>(null);
   const [marker, setMarker] = useState({ top: 0, height: 20, visible: false });
-  const destinations = useMemo(() => destinationsFor(identity ?? null), [identity]);
+  // Read before the first paint, after hydration, so the server's rail and the first client rail agree.
+  const [remembered, setRemembered] = useState<RailRoles | null>(null);
+  useLayoutEffect(() => setRemembered(rememberedRoles()), []);
+  const destinations = useMemo(() => destinationsFor(identity, remembered), [identity, remembered]);
   const destinationOrder = useDragReorder({
     ids: useMemo(
-      () => applyOrder(destinations, (destination) => destination.key, preferences.appearance.railOrder).map((destination) => destination.key),
+      () =>
+        byRailGroup(applyOrder(destinations, (destination) => destination.key, preferences.appearance.railOrder))
+          .filter((destination) => destination.group !== "menu")
+          .map((destination) => destination.key),
       [destinations, preferences.appearance.railOrder],
     ),
     onReorder: (railOrder) => updatePreferences("appearance", { railOrder }),
@@ -404,9 +427,19 @@ export function Rail() {
             data-visible={marker.visible || undefined}
             style={{ height: marker.height, transform: `translateY(${marker.top}px)` }}
           />
-          {destinationOrder.order.map((key) => {
+          {destinationOrder.order.map((key, index) => {
             const destination = destinations.find((item) => item.key === key);
             if (!destination) return null;
+            const previous = destinations.find((item) => item.key === destinationOrder.order[index - 1]);
+            // The everyday pages, then the tools under a hairline, then the admin pages under their label.
+            const opensGroup = previous && previous.group !== destination.group;
+            const groupStart = opensGroup ? (
+              destination.group === "admin" && !collapsed ? (
+                <span key={`${key}-group`} data-sidebar-expanded="" className="spectra-rail-group-label">Admin</span>
+              ) : (
+                <span key={`${key}-group`} aria-hidden="true" className="spectra-rail-group-rule" />
+              )
+            ) : null;
             const current = active === destination.key;
             const itemClass = cn(
               "relative flex h-9 w-full items-center gap-2.5 rounded-control text-ui font-medium outline-none transition-colors duration-[var(--motion-fast)]",
@@ -473,14 +506,16 @@ export function Rail() {
               </Tooltip>
             );
             // A problem with Spectra for desktop sits on Devices, where it is fixed.
-            if (destination.key === "devices")
-              return (
+            const placed =
+              destination.key === "devices" ? (
                 <div key={destination.key} className="relative">
                   {item}
                   <DevicesIssueMark className={cn("spectra-rail-issue", collapsed && "spectra-rail-issue-corner")} />
                 </div>
+              ) : (
+                item
               );
-            return item;
+            return groupStart ? [groupStart, placed] : placed;
           })}
         </nav>
 
@@ -489,6 +524,23 @@ export function Rail() {
             <RailRecentWorks />
             <RailThreads />
             <PinnedWorks />
+          </div>
+        )}
+
+        {collapsed ? null : (
+          <div className="shrink-0 px-2 pb-1">
+            <Link
+              href="/settings"
+              data-rail-item="settings"
+              aria-current={pathname?.startsWith("/settings") ? "page" : undefined}
+              className={cn(
+                "flex h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-ui font-medium outline-none transition-colors duration-[var(--motion-fast)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]",
+                pathname?.startsWith("/settings") ? "spectra-rail-current text-[var(--text-primary)]" : "text-[var(--text-secondary)] hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)]",
+              )}
+            >
+              <Icon name="settings" size={18} aria-hidden="true" />
+              <span data-sidebar-expanded="">Settings</span>
+            </Link>
           </div>
         )}
 
@@ -517,11 +569,13 @@ export function Rail() {
               ) : null}
             </button>
           </Tooltip>
-          <Tooltip label="Settings" side={collapsed ? "right" : "top"}>
-            <Link href="/settings" aria-label="Settings" className="feedback-trigger" aria-current={pathname?.startsWith("/settings") ? "page" : undefined}>
-              <Icon name="settings" size={16} aria-hidden="true" />
-            </Link>
-          </Tooltip>
+          {collapsed ? (
+            <Tooltip label="Settings" side="right">
+              <Link href="/settings" aria-label="Settings" className="feedback-trigger" aria-current={pathname?.startsWith("/settings") ? "page" : undefined}>
+                <Icon name="settings" size={16} aria-hidden="true" />
+              </Link>
+            </Tooltip>
+          ) : null}
           <FeedbackButton collapsed={collapsed} />
         </div>
       </aside>
@@ -805,15 +859,13 @@ function NotificationsPanel({
     <section
       ref={panelRef}
       aria-label="Notifications"
-      className="fixed bottom-3 left-[calc(var(--spectra-rail-width,232px)+8px)] z-panel w-[340px] overflow-hidden rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]"
+      // Anchored beside the bell at the rail's foot, opening upward and never taller than the window.
+      className="fixed bottom-3 left-[calc(var(--spectra-rail-width,232px)+8px)] z-panel flex max-h-[calc(100dvh-24px)] w-[340px] flex-col overflow-hidden rounded-card border border-[var(--border-default)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]"
     >
       <header className="flex items-center gap-2 border-b border-[var(--border-subtle)] py-2 pl-4 pr-2">
-        <div className="min-w-0 flex-1">
-          <strong data-panel-title className="text-caption">
-            Notifications
-          </strong>
-          <p className="text-micro text-[var(--text-tertiary)]">Messages, shares, comments and reminders</p>
-        </div>
+        <strong data-panel-title className="min-w-0 flex-1 text-caption">
+          Notifications
+        </strong>
         <button
           type="button"
           disabled={!unreadCount}
@@ -825,7 +877,7 @@ function NotificationsPanel({
         </button>
         <IconButton icon="close" label="Close" size="compact" shortcut="Esc" onClick={onClose} />
       </header>
-      <div className="spectra-thin-scrollbar max-h-[420px] overflow-y-auto p-1.5">
+      <div className="spectra-thin-scrollbar max-h-[480px] min-h-0 flex-1 overflow-y-auto p-1.5">
         {needsYou?.count ? (
           <section aria-label="Needs you" className="mb-1 border-b border-[var(--border-subtle)] pb-1" data-needs-you-bell>
             <p className="px-2.5 pb-0.5 pt-1 text-micro font-semibold text-[var(--text-tertiary)]">Needs you</p>

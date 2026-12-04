@@ -7,6 +7,7 @@ export const INSTANCE_SCHEMA_VERSION = 1;
 export const RESTARTABLE_SERVICE_LABELS = Object.freeze([
   "Collaboration gateway",
   "Next.js",
+  "Blob store",
 ]);
 
 /**
@@ -52,6 +53,8 @@ export function withLocalConvexCliEnv(env = {}) {
 
 export const CONVEX_ENV_KEYS = [
   "ARTIFICIAL_ANALYSIS_API_KEY",
+  "BLOB_SIGNING_KEY",
+  "BLOB_WORKER_URL",
   "CLERK_JWT_ISSUER_DOMAIN",
   "OPENROUTER_API_KEY",
   "SPECTRA_AGENT_EVAL_BRIDGE_KEY",
@@ -138,6 +141,7 @@ export function portsForInstance(
     collaboration: blockStart + 1,
     convexCloud: blockStart + 2,
     convexSite: blockStart + 3,
+    blobs: blockStart + 4,
   };
   if (Math.max(...Object.values(ports)) > 65_535) {
     throw new Error(`Instance ${id} maps beyond the valid TCP port range.`);
@@ -198,6 +202,14 @@ export function upsertEnv(text, updates) {
   if (pending.size > 0 && output.at(-1) !== "") output.push("");
   for (const [key, value] of pending) output.push(`${key}=${value}`);
   return `${output.join("\n").replace(/\n+$/, "")}\n`;
+}
+
+/**
+ * The blob Worker's port. Instances made before it existed saved four ports;
+ * the fifth slot of their block was always free.
+ */
+export function blobPortFor(ports) {
+  return ports.blobs ?? ports.blockStart + 4;
 }
 
 export function derivedInstanceEnv(instanceId, ports) {

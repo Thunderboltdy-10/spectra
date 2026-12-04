@@ -25,6 +25,14 @@ const form = (latex: string) => throughWord(latex)
   .replace(/[{}\s\u2003\u2002\u2009]+/g, "");
 
 describe("equations as Word writes them", () => {
+  it("keeps a function name apart from an argument in the next run", () => {
+    const M = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    const xml = `<m:oMath xmlns:m="${M}"><m:r><m:t>sin</m:t></m:r><m:r><m:t>x+log</m:t></m:r><m:r><m:t>y</m:t></m:r></m:oMath>`;
+    const latex = ommlToLatex(parseXml(xml).root);
+    expect(latex).toBe(String.raw`\sin{}x+\log{}y`);
+    expect(latexToEquation(latex).supported).toBe(true);
+  });
+
   it.each(forms)("reads %s as an editable equation that Word reads back the same", (latex) => {
     const equation = latexToEquation(latex);
     expect(equation.diagnostics).toEqual([]);

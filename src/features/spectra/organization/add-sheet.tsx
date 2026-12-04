@@ -31,7 +31,7 @@ import {
   type NotionPageChoice,
 } from "../connectors/cloud-links";
 import { CONNECT_HREF, SOURCE_TINT, sourceTint, useConnectedSources, type ConnectedSource } from "./connected-section";
-import type { SourceData } from "./source-view";
+import type { SourceData } from "./source-data";
 import { reach } from "../onboarding/first-run";
 
 /*
@@ -1002,7 +1002,7 @@ function DrivePane({ source, onPicked }: { source: ConnectedSource; onPicked: (p
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-ui font-medium text-[var(--text-primary)]">Pick in Google Drive</p>
-          <p className="add-sheet-quiet">Docs, Sheets, Slides and folders. Spectra only sees what you pick.</p>
+          <p className="add-sheet-quiet">Spectra sees only the Docs, Sheets, Slides and folders you pick here, nothing else in your Drive.</p>
         </div>
         <Button variant={items.length ? "secondary" : "primary"} size="sm" disabled={opening} onClick={() => void choose()}>
           {opening ? <Icon name="working" size={14} animate /> : null}

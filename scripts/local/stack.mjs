@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -10,6 +11,7 @@ import {
   INSTANCE_SCHEMA_VERSION,
   LOCAL_CONVEX_BACKEND_STARTUP_TIMEOUT_SECS,
   convexEnvFrom,
+  blobPortFor,
   derivedInstanceEnv,
   isFatalServiceExit,
   localConvexProjectPackage,
@@ -182,7 +184,10 @@ async function ensureInstance(instanceId, options, environment) {
     );
   }
 
-  const envText = upsertEnv(template, derivedInstanceEnv(instanceId, ports));
+  const envText = upsertEnv(template, {
+    ...derivedInstanceEnv(instanceId, ports),
+    ...localBlobEnv(templateEnv, ports),
+  });
   await writeFile(paths.appEnv, envText, { encoding: "utf8", mode: 0o600 });
 
   const functionsPath = relative(
@@ -241,6 +246,7 @@ async function runProcess(command, args, options = {}) {
       env: options.env ?? process.env,
       stdio: options.stdio ?? "inherit",
       windowsHide: true,
+      shell: options.shell ?? false,
     });
     child.once("error", rejectRun);
     child.once("exit", (code, signal) => {
@@ -319,6 +325,81 @@ async function assertPortsFree(ports, allowedPorts = new Set()) {
       throw new Error(`Instance port ${port} (${name}) is already in use.`);
     }
   }
+}
+
+const blobWorkerRoot = resolve(repositoryRoot, "workers", "blobs");
+const wranglerEntry = resolve(
+  blobWorkerRoot,
+  "node_modules",
+  "wrangler",
+  "bin",
+  "wrangler.js",
+);
+
+/**
+ * Every instance runs the blob Worker locally (wrangler dev over an on-disk
+ * R2 bucket), so file bytes take the same path they do in production. Without
+ * wrangler installed the instance keeps bytes in Convex, as before.
+ */
+function localBlobEnv(templateEnv, ports) {
+  if (!existsSync(wranglerEntry)) return { BLOB_WORKER_URL: "" };
+  const key = String(templateEnv.BLOB_SIGNING_KEY ?? "").trim();
+  return {
+    BLOB_WORKER_URL: `http://127.0.0.1:${blobPortFor(ports)}`,
+    BLOB_SIGNING_KEY: key.length >= 32 ? key : randomBytes(32).toString("hex"),
+  };
+}
+
+/** Installs the blob Worker's own dependencies the first time an instance starts. */
+async function ensureBlobWorkerInstalled() {
+  if (existsSync(wranglerEntry)) return;
+  process.stdout.write("Installing the local blob Worker (first start only)...\n");
+  try {
+    await runProcess(
+      process.platform === "win32" ? "npm.cmd" : "npm",
+      ["install", "--no-audit", "--no-fund"],
+      {
+        cwd: blobWorkerRoot,
+        label: "Blob Worker install",
+        shell: process.platform === "win32",
+      },
+    );
+  } catch (error) {
+    process.stderr.write(
+      `${error instanceof Error ? error.message : String(error)} File bytes stay in Convex.\n`,
+    );
+  }
+}
+
+function spawnBlobWorker(paths, ports, env) {
+  if (!env.BLOB_WORKER_URL || !existsSync(wranglerEntry)) {
+    process.stdout.write(
+      "The local blob Worker isn't installed, so file bytes stay in Convex.\n",
+    );
+    return null;
+  }
+  return spawnService(
+    "Blob store",
+    process.execPath,
+    [
+      wranglerEntry,
+      "dev",
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      String(blobPortFor(ports)),
+      "--persist-to",
+      resolve(paths.instanceRoot, "blobs"),
+      "--var",
+      `BLOB_SIGNING_KEY:${env.BLOB_SIGNING_KEY}`,
+      "--log-level",
+      "warn",
+    ],
+    {
+      cwd: blobWorkerRoot,
+      env: { ...env, WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" },
+    },
+  );
 }
 
 function spawnService(label, command, args, { cwd, env }) {
@@ -698,6 +779,7 @@ async function startInstance(instanceId, options, environment) {
       );
     }
   }
+  await ensureBlobWorkerInstalled();
   const { paths, ports } = await ensureInstance(
     instanceId,
     options,
@@ -789,7 +871,9 @@ async function startInstance(instanceId, options, environment) {
       ],
       { cwd: repositoryRoot, env: finalEnv },
     );
+    const blobs = spawnBlobWorker(paths, ports, finalEnv);
     children.push(collaboration, web);
+    if (blobs) children.push(blobs);
     const startedAt = new Date().toISOString();
 
     const persistRuntime = async () => {
@@ -875,6 +959,18 @@ async function startInstance(instanceId, options, environment) {
         },
         { timeoutMs: 180_000, child: web },
       ),
+      blobs
+        ? waitFor(
+            "blob Worker",
+            async () =>
+              Boolean(
+                await fetchText(
+                  `http://127.0.0.1:${blobPortFor(ports)}/health`,
+                ),
+              ),
+            { timeoutMs: 120_000, child: blobs },
+          )
+        : Promise.resolve(),
     ]);
   } catch (error) {
     await shutdown(1);
@@ -885,6 +981,7 @@ async function startInstance(instanceId, options, environment) {
     `\nSpectra local instance ${instanceId} is ready (${mode}).\n` +
       `  App:       http://localhost:${ports.web}\n` +
       `  Convex:    http://127.0.0.1:${ports.convexCloud}\n` +
+      `  Blobs:     ${finalEnv.BLOB_WORKER_URL || "kept in Convex"}\n` +
       `  Dashboard: http://127.0.0.1:${ports.convexCloud}/_system/frontend\n` +
       `  Bridge:    SPECTRA_CONVEX_URL=http://127.0.0.1:${ports.convexCloud}\n` +
       `Press Ctrl+C to stop this instance.\n\n`,

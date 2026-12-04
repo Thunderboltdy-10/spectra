@@ -26,7 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 /*
  * The rail's account row (01-map.md, "The shell"; SHELL.md, "The rail"): the
  * avatar and name, opening Profile, Settings, Theme, Help and Sign out, and
- * nothing else. Notifications open from the bell beside it; account details
+ * nothing else. Profile lives only here; Settings also has its own rail row. Notifications open from the bell beside it; account details
  * live in Profile › Account.
  */
 
@@ -60,7 +60,6 @@ export function AccountMenu({
   const loading = identity === undefined;
   const shortcut = typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K";
   const name = identity?.account.name ?? "Your account";
-  const role = identity?.membership?.role.replace("_", " ") ?? "Signed in";
 
   const applyTheme = (value: string) => {
     const theme = value as Theme;
@@ -103,7 +102,7 @@ export function AccountMenu({
                 ) : (
                   <>
                     <strong className="block truncate text-caption font-semibold text-[var(--text-primary)]">{name}</strong>
-                    <span className="block truncate text-micro capitalize text-[var(--text-tertiary)]">{role}</span>
+                    <span className="block truncate text-micro text-[var(--text-tertiary)]">Profile and plan</span>
                   </>
                 )}
               </span>

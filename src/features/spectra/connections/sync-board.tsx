@@ -1,0 +1,276 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState, type CSSProperties } from "react";
+import { useQuery } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
+import { Icon } from "@/components/icons";
+import type { IconName } from "@/components/icons/glyphs";
+import { KIND_NAME, type CloudBinding, type CloudKind, type CloudProvider } from "../connectors/cloud-links";
+import { sourceTint, useConnectedSources, type ConnectedSource } from "../organization/connected-section";
+import { useHub } from "../devices/hub-context";
+import { visibleDone, type QueueItem } from "../devices/hub-model";
+import { QueueButtons, QueueGlyph, shortWhen } from "../devices/sections/queue-ui";
+import { SyncStateMark } from "../sync/sync-state-mark";
+import { cueFromBinding } from "../sync/states";
+import { plural, type AccountOverview } from "./model";
+
+/*
+ * Connections › Activity (03): not a log of everything, but what is still on
+ * its way and what arrived last, side by side, from every computer and
+ * account. What waits for a person comes first, with the button that settles
+ * it. Each line opens its file.
+ */
+
+type CloudRow = {
+  _id: string;
+  workId: string;
+  title: string;
+  connectionId: string;
+  provider: CloudProvider;
+  kind: CloudKind;
+  state: CloudBinding["state"];
+  pull: boolean;
+  push: boolean;
+  lastError?: string;
+  syncedAt?: number;
+  at: number;
+};
+
+type Line = {
+  id: string;
+  title: string;
+  reason: string;
+  sourceKey: string;
+  at?: number;
+  href?: string;
+  progress?: { synced: number; total: number };
+  queue?: QueueItem;
+  cloud?: { row: CloudRow; account?: AccountOverview };
+};
+
+const RECENT_SHOWN = 12;
+const WAY_SHOWN = 12;
+
+export function SyncBoard() {
+  const hub = useHub();
+  const sources = useConnectedSources();
+  const feed = useQuery(api.cloudConnections.activity, {}) as { rows: CloudRow[]; more: boolean } | undefined;
+  const overview = useQuery(api.cloudConnections.overview, {}) as { connections: AccountOverview[] } | undefined;
+  const [only, setOnly] = useState<string | null>(null);
+
+  const known = useMemo(() => {
+    const map = new Map<string, ConnectedSource>();
+    for (const source of (sources?.sources ?? []) as ConnectedSource[]) map.set(source.key, source);
+    return map;
+  }, [sources]);
+  const accounts = useMemo(() => new Map((overview?.connections ?? []).map((account) => [account._id, account])), [overview]);
+
+  // A computer's queue names it; its connection key is its cloud id.
+  const computerKey = useMemo(() => {
+    const byName = new Map<string, string>();
+    for (const device of [...(hub.here ? [hub.here] : []), ...hub.model.others]) if (device.id) byName.set(device.name, `computer:${device.id}`);
+    return (name?: string) => (name ? byName.get(name) : undefined) ?? (hub.here?.id ? `computer:${hub.here.id}` : "computer:this");
+  }, [hub.here, hub.model.others]);
+
+  const fromQueue = (item: QueueItem): Line => ({
+    id: `q:${item.id}`,
+    title: item.title,
+    // A computer that can't be reached says why and what to do.
+    reason: item.way === "offline" && item.detail ? item.detail : item.reason,
+    sourceKey: computerKey(item.computer),
+    at: item.at,
+    progress: item.progress,
+    queue: item,
+  });
+  const fromCloud = (row: CloudRow): Line => ({
+    id: `c:${row._id}`,
+    title: row.title,
+    reason: row.state === "settled" ? `${KIND_NAME[row.kind]} synced` : row.state === "parked" ? "Stopped" : row.state === "sending" ? "Sending" : "Waiting its turn",
+    sourceKey: `cloud:${row.connectionId}`,
+    at: row.at,
+    href: `/library/${encodeURIComponent(row.workId)}`,
+    cloud: { row, account: accounts.get(row.connectionId) },
+  });
+
+  const cloudRows = feed?.rows ?? [];
+  const waiting = hub.queue.needs.map(fromQueue);
+  const onTheWay = [
+    ...hub.queue.now.map(fromQueue),
+    ...hub.queue.next.map(fromQueue),
+    ...cloudRows.filter((row) => row.state !== "settled").map(fromCloud),
+  ];
+  const recent = [
+    ...visibleDone(hub.queue, hub.here?.syncLog ?? [], false).map(fromQueue),
+    ...cloudRows.filter((row) => row.state === "settled").map(fromCloud),
+  ].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+
+  const keep = (line: Line) => !only || line.sourceKey === only;
+  const shownWaiting = waiting.filter(keep);
+  const shownWay = onTheWay.filter(keep);
+  const shownRecent = recent.filter(keep);
+  const today = hub.queue.today.up + hub.queue.today.down + cloudRows.filter((row) => row.state === "settled" && row.syncedAt && isToday(row.syncedAt)).length;
+  const loading = feed === undefined || sources === undefined;
+
+  // Filter chips only for sources that have something here.
+  const present = new Set([...waiting, ...onTheWay, ...recent].map((line) => line.sourceKey));
+  const chips = [...known.values()].filter((source) => present.has(source.key));
+
+  return (
+    <div className="cx-board" data-spectra-section="activity" aria-busy={loading || undefined}>
+      <p className="cx-sentence" role="status" data-line={waiting.length ? "needs-you" : onTheWay.length ? "syncing" : "synced"}>
+        {loading
+          ? " "
+          : [
+              waiting.length ? `${plural(waiting.length, "thing")} wait${waiting.length === 1 ? "s" : ""} for you.` : "",
+              onTheWay.length ? `${plural(onTheWay.length, "file")} on ${onTheWay.length === 1 ? "its" : "their"} way.` : waiting.length ? "" : "Everything is sent.",
+              today ? `${today} synced today.` : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+      </p>
+
+      {chips.length > 1 ? (
+        <div className="cx-filter" role="group" aria-label="Show activity from">
+          <button type="button" className="cx-filter-chip" aria-pressed={!only} onClick={() => setOnly(null)}>
+            Everything
+          </button>
+          {chips.map((source) => (
+            <button
+              key={source.key}
+              type="button"
+              className="cx-filter-chip"
+              aria-pressed={only === source.key}
+              style={{ "--cx-tint": sourceTint(source) } as CSSProperties}
+              onClick={() => setOnly(only === source.key ? null : source.key)}
+            >
+              <Icon name={source.glyph} size={12} />
+              {source.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {shownWaiting.length ? (
+        <section className="cx-lane cx-lane--needs" aria-labelledby="cx-lane-needs">
+          <h2 id="cx-lane-needs" className="cx-heading">
+            <Icon name="needsYou" size={14} accent="var(--warning)" />
+            Waiting for you
+            <span className="cx-lane-count">{shownWaiting.length}</span>
+          </h2>
+          <ul className="cx-lane-list">
+            {shownWaiting.map((line) => (
+              <BoardRow key={line.id} line={line} source={known.get(line.sourceKey)} now={hub.now} withActions />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <div className="cx-lanes">
+        <section className="cx-lane" aria-labelledby="cx-lane-way" data-lane="way">
+          <h2 id="cx-lane-way" className="cx-heading">
+            <Icon name="syncing" size={14} animate={hub.queue.now.length > 0} />
+            On its way
+            {shownWay.length ? <span className="cx-lane-count">{shownWay.length}</span> : null}
+          </h2>
+          {loading ? (
+            <div className="cx-lane-ghost" data-life-ghost aria-hidden />
+          ) : shownWay.length ? (
+            <ul className="cx-lane-list">
+              {shownWay.slice(0, WAY_SHOWN).map((line) => (
+                <BoardRow key={line.id} line={line} source={known.get(line.sourceKey)} now={hub.now} />
+              ))}
+            </ul>
+          ) : (
+            <p className="cx-lane-empty">
+              <Icon name="done" size={16} />
+              Everything is sent.
+            </p>
+          )}
+          {shownWay.length > WAY_SHOWN ? <p className="cx-quiet">And {shownWay.length - WAY_SHOWN} more after these.</p> : null}
+        </section>
+
+        <section className="cx-lane" aria-labelledby="cx-lane-recent" data-lane="recent">
+          <h2 id="cx-lane-recent" className="cx-heading">
+            <Icon name="done" size={14} />
+            Synced lately
+          </h2>
+          {loading ? (
+            <div className="cx-lane-ghost" data-life-ghost aria-hidden />
+          ) : shownRecent.length ? (
+            <ol className="cx-lane-list">
+              {shownRecent.slice(0, RECENT_SHOWN).map((line) => (
+                <BoardRow key={line.id} line={line} source={known.get(line.sourceKey)} now={hub.now} />
+              ))}
+            </ol>
+          ) : (
+            <p className="cx-lane-empty">
+              Nothing has synced yet.{" "}
+              <Link href="/connections?add=1" className="cx-link">
+                Add a connection
+              </Link>
+            </p>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function BoardRow({ line, source, now, withActions }: { line: Line; source?: ConnectedSource; now: number; withActions?: boolean }) {
+  const tint = source ? sourceTint(source) : "var(--text-tertiary)";
+  const glyph: IconName = source?.glyph ?? (line.sourceKey.startsWith("computer:") ? "computer" : "link");
+  const share = line.progress && line.progress.total > 0 ? Math.min(1, line.progress.synced / line.progress.total) : null;
+  const body = (
+    <>
+      <span className="cx-board-tile" aria-hidden style={{ "--cx-tint": tint } as CSSProperties}>
+        <Icon name={glyph} size={12} />
+      </span>
+      <span className="cx-board-text">
+        <span className="cx-board-title">{line.title}</span>
+        <span className="cx-board-reason">
+          {line.reason}
+          {source && source.name !== line.title ? <span className="cx-board-from">{source.name}</span> : null}
+        </span>
+        {share !== null ? (
+          <span className="cx-board-progress" aria-label={`${line.progress!.synced} of ${line.progress!.total}`}>
+            <span style={{ width: `${Math.round(share * 100)}%` }} />
+          </span>
+        ) : null}
+      </span>
+      {line.queue ? (
+        <QueueGlyph item={line.queue} />
+      ) : line.cloud && line.cloud.row.state !== "settled" ? (
+        <SyncStateMark
+          cue={cueFromBinding({
+            state: line.cloud.row.state,
+            pull: line.cloud.row.pull,
+            push: line.cloud.row.push,
+            lastError: line.cloud.row.lastError,
+            syncedAt: line.cloud.row.syncedAt,
+            connectionState: line.cloud.account?.state ?? "active",
+          } as CloudBinding)}
+        />
+      ) : null}
+      <time className="cx-board-when" dateTime={line.at ? new Date(line.at).toISOString() : undefined}>
+        {line.at ? shortWhen(line.at, now) : ""}
+      </time>
+    </>
+  );
+  return (
+    <li className="cx-board-row" data-moving={line.queue?.column === "now" || line.cloud?.row.state === "sending" || undefined}>
+      {line.href ? (
+        <Link href={line.href} className="cx-board-main">
+          {body}
+        </Link>
+      ) : (
+        <span className="cx-board-main">{body}</span>
+      )}
+      {withActions && line.queue ? <QueueButtons item={line.queue} size="xs" /> : null}
+    </li>
+  );
+}
+
+function isToday(at: number) {
+  return new Date(at).toDateString() === new Date().toDateString();
+}

@@ -33,10 +33,15 @@ export function useTypeHidden(type: string) {
 
 const KNOWN = new Set<string>(workTypeFilters.map((type) => type.key));
 
+/** Tasks start out of sight: they live in Calendar › Tasks, and the Library is for work. */
+const DEFAULT_HIDDEN: readonly string[] = [TASK_TYPE];
+
 function read(): readonly string[] {
-  if (typeof window === "undefined") return [];
+  if (typeof window === "undefined") return DEFAULT_HIDDEN;
   try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(KEY) ?? "[]");
+    const raw = window.localStorage.getItem(KEY);
+    if (raw === null) return DEFAULT_HIDDEN;
+    const stored: unknown = JSON.parse(raw);
     return Array.isArray(stored) ? stored.filter((type): type is string => KNOWN.has(type as string)) : [];
   } catch {
     return [];
@@ -76,4 +81,27 @@ export function hiddenTypesLabel(hidden: readonly string[]): string {
   if (shown.length <= 2) return `${shown.map((type) => plural(type.label)).join(" and ")} only`;
   if (hidden.length === 2) return `${hidden.map((key) => plural(label(key))).join(" and ")} hidden`;
   return `${hidden.length} types hidden`;
+}
+
+const THREADS_KEY = "spectra.library.show-threads";
+
+/** Whether the Library lists threads among the work: off until the reader asks (LIBRARY.md, "Views"). */
+export function useShowThreadsChoice(): readonly [boolean, (next: boolean) => void] {
+  const [shown, setShown] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem(THREADS_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const change = useCallback((next: boolean) => {
+    setShown(next);
+    try {
+      window.localStorage.setItem(THREADS_KEY, String(next));
+    } catch {
+      // Lasts this visit without storage.
+    }
+  }, []);
+  return useMemo(() => [shown, change] as const, [shown, change]);
 }

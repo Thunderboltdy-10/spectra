@@ -1476,6 +1476,13 @@ export function SpectraShell({
    */
   const atRoot = !selectedWorkspaceId;
   const scopeNodeId = atRoot ? null : workspaceNodeId;
+  /* Another place starts out of selection mode: picks made in one place don't carry into the next. */
+  const scopeRef = useRef(scopeNodeId);
+  useEffect(() => {
+    if (scopeRef.current === scopeNodeId) return;
+    scopeRef.current = scopeNodeId;
+    setMultiSelectMode(false);
+  }, [scopeNodeId]);
   const scopeReady = atRoot || Boolean(workspace && workspaceNodeId);
   useEffect(() => {
     setCurrentLibraryNodeId(requestedNodeId ?? scopeNodeId);

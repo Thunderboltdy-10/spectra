@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cleanGuideText,
+  guideMarkdown,
   codeKey,
   findGuideSections,
   guideOutlineText,
@@ -165,5 +166,30 @@ describe("official guides", () => {
 
   it("keeps a lone bullet that starts a page", () => {
     expect(cleanGuideText("one\n12\nBiology guide\n\n\f\nSyllabus content\n•\ntwo", new Set(["0:Syllabus content"]))).toBe("one\n- two");
+  });
+});
+
+describe("guideMarkdown", () => {
+  const outline = [
+    { start: 0, end: 300, code: "Unit 2", title: "Unit 2: Microeconomics", depth: 1, area: "syllabus" as const },
+    { start: 100, end: 300, code: "2.1", title: "2.1 Demand", depth: 2, area: "syllabus" as const },
+    { start: 300, end: 400, title: "Paper 1", depth: 1, area: "assessment" as const },
+  ];
+  const segments = [
+    { start: 0, text: "Unit 2: Microeconomics\nSyllabus component\nTeaching hours\nSL\nHL\nDepth of teaching" },
+    { start: 100, text: "2.1 Demand\nDepth of teaching\nAO2\nThe law of demand costs $5 or more.\n- Income\n- Tastes\nDepth of teaching\nMore text here." },
+    { start: 300, text: "Paper 1\nExtended response." },
+  ];
+  const markdown = guideMarkdown(outline, segments, "syllabus");
+  it("follows the outline's headings and leaves the other areas out", () => {
+    expect(markdown).toContain("# Unit 2: Microeconomics");
+    expect(markdown).toContain("## 2.1 Demand");
+    expect(markdown).not.toContain("Extended response");
+  });
+  it("keeps lists, leads with AO labels, escapes dollars and drops repeated headers", () => {
+    expect(markdown).toContain("*AO2* The law of demand costs \\$5 or more.");
+    expect(markdown).toContain("- Income\n- Tastes");
+    expect(markdown).not.toContain("Depth of teaching");
+    expect(markdown).toContain("Syllabus component · Teaching hours · SL · HL");
   });
 });

@@ -733,3 +733,53 @@
   opacity: 0;
   visibility: hidden;
 }
+
+/* ---- Answering a question (island card and thread) ---- */
+.spectra-answer { display: flex; flex-direction: column; gap: 10px; }
+.spectra-answer-options { display: flex; flex-direction: column; gap: 4px; }
+.spectra-answer-option {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%;
+  padding: 8px 10px; border: 1px solid var(--border-default); border-radius: var(--control-radius);
+  background: var(--bg-elevated); color: var(--text-primary); text-align: left;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+  outline: none;
+}
+.spectra-answer-option:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.spectra-answer-option:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }
+.spectra-answer-option[data-on] { border-color: var(--text-primary); background: var(--bg-hover); }
+.spectra-answer-option:disabled { opacity: 0.55; }
+.spectra-answer-mark {
+  flex: none; width: 14px; height: 14px; margin-top: 3px; border-radius: 999px;
+  border: 1.5px solid var(--border-strong); transition: border-width var(--motion-fast), border-color var(--motion-fast);
+}
+.spectra-answer-option[data-on] .spectra-answer-mark { border-width: 4.5px; border-color: var(--text-primary); }
+.spectra-answer-label { display: block; font-size: var(--text-ui, 14px); line-height: 20px; overflow-wrap: anywhere; }
+.spectra-answer-description { display: block; margin-top: 1px; font-size: var(--text-caption, 12px); line-height: 17px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.spectra-answer-box {
+  display: flex; flex-direction: column; border: 1px solid var(--border-default);
+  border-radius: var(--control-radius); background: var(--bg-primary);
+  transition: border-color var(--motion-fast);
+}
+.spectra-answer-box:focus-within { border-color: var(--border-strong); }
+.spectra-answer-field {
+  display: block; width: 100%; min-height: 40px; max-height: 220px; resize: none;
+  padding: 9px 11px 2px; border: 0; background: transparent; outline: none;
+  font-size: var(--text-ui, 14px); line-height: 20px; color: var(--text-primary);
+  white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; overflow-y: auto;
+}
+.spectra-answer-field::placeholder { color: var(--text-tertiary); }
+.spectra-answer-tools { display: flex; align-items: center; gap: 4px; padding: 2px 4px 4px; }
+.spectra-answer-send {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  border-radius: 999px; background: var(--text-primary); color: var(--bg-primary);
+  transition: opacity var(--motion-fast);
+}
+.spectra-answer-send:disabled { opacity: 0.3; }
+.spectra-answer-send:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
+.spectra-answer-files { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; }
+.spectra-answer-files li {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 200px; height: 24px; padding: 0 4px 0 8px;
+  border-radius: var(--chip-radius); background: var(--bg-secondary); font-size: var(--text-caption, 12px); color: var(--text-secondary);
+}
+.spectra-answer-files button { display: inline-flex; padding: 2px; border-radius: 4px; color: var(--text-tertiary); }
+.spectra-answer-files button:hover { color: var(--text-primary); }

@@ -8,6 +8,7 @@ import { api } from "../../../../convex/_generated/api";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AddMenu } from "./add-menu";
 import { FolderArt, FolderInside, FolderMenu, folderState, placeWords, WaitingPills } from "./folder-ui";
 import { useLifeArrival, useLifeDeparture, useLifeJoin } from "../life/use-life";
@@ -34,8 +35,8 @@ const DEVICE_FIGURE = { bars: "[data-device-name], [data-device-meta]" };
  * One computer on the hub's Overview: its name and whether it is connected,
  * what it keeps in sync, and at its foot its health and its update. Pressing a
  * folder opens it here, in the place of the rest; everything else that can be
- * done with it is behind its three dots. Removing the computer and its log
- * live in Settings. Folder actions run on this computer only.
+ * done with it is behind its three dots; the computer's own log and Remove
+ * are behind the card's. Folder actions run on this computer only.
  */
 export function DeviceCard({
   device,
@@ -53,6 +54,7 @@ export function DeviceCard({
   onCloseUpdate,
   places,
   leftOut,
+  onRemove,
 }: {
   device: DeviceView;
   now: number;
@@ -78,6 +80,8 @@ export function DeviceCard({
   places?: ReadonlyMap<string, HubPlace>;
   /** The files each folder keeps on the computer, by its grant. */
   leftOut?: ReadonlyMap<string, Array<{ path: string; reason: string }>>;
+  /** Asks to remove this computer from Spectra (it confirms first). */
+  onRemove?: () => void;
 }) {
   const ref = useRef<HTMLElement>(null);
   const [opened, setOpened] = useState<string | null>(null);
@@ -124,6 +128,27 @@ export function DeviceCard({
           {device.uploadsHeld ? <SendRestToday /> : null}
         </div>
         {device.isThisComputer ? <span className="device-card-here">This computer</span> : null}
+        {local || (onRemove && device.id) ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton icon="more" label={`More for ${device.isThisComputer ? "this computer" : device.name}`} size="compact" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {local ? (
+                <DropdownMenuItem disabled={busy === "show_logs"} onSelect={() => onAction({ action: "show_logs" })}>
+                  <Icon name="log" size={15} />
+                  Show logs
+                </DropdownMenuItem>
+              ) : null}
+              {onRemove && device.id ? (
+                <DropdownMenuItem className="text-[var(--danger)]" onSelect={onRemove}>
+                  <Icon name="trash" size={15} />
+                  {device.isThisComputer ? "Remove this device" : `Remove ${device.name}`}
+                </DropdownMenuItem>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
       </header>
 
       {inside ? (

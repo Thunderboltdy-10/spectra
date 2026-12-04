@@ -115,17 +115,54 @@ export function cleanEmail(html: string, options: Options): CleanEmail {
  * because most emails are written for white. The policy lets no script run
  * and no remote picture load unless images are shown.
  */
-export function emailDocument(clean: string, showImages: boolean) {
+/** How the email sits on the page: in the theme's own ink, or on light paper when it brings its own colours to a dark theme. */
+export type EmailLook = { text: string; link: string; quote: string; muted: string; paper: boolean };
+
+/** An email that sets its own colours or backgrounds, which a dark theme can't recolour safely. */
+export const paintsItself = (html: string) => /bgcolor\s*=|background(?:-color)?\s*:|\scolor\s*:|<font[^>]+color/i.test(html);
+
+/** The theme's ink for emails, read once from the page. */
+export function themeLook(html: string): EmailLook {
+  const fallback: EmailLook = { text: "#1b1b1f", link: "#3b5bdb", quote: "#d7d7de", muted: "#4a4a55", paper: false };
+  if (typeof window === "undefined") return fallback;
+  const style = getComputedStyle(document.documentElement);
+  const read = (name: string, otherwise: string) => style.getPropertyValue(name).trim() || otherwise;
+  const bg = read("--bg-primary", "#ffffff");
+  const dark = isDark(bg);
+  if (dark && paintsItself(html)) return { ...fallback, paper: true };
+  return {
+    text: read("--text-primary", fallback.text),
+    link: read("--brand-primary", fallback.link),
+    quote: read("--border-strong", fallback.quote),
+    muted: read("--text-secondary", fallback.muted),
+    paper: false,
+  };
+}
+
+function isDark(colour: string) {
+  const probe = document.createElement("span");
+  probe.style.color = colour;
+  document.body.appendChild(probe);
+  const rgb = getComputedStyle(probe).color.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255];
+  probe.remove();
+  const [r = 255, g = 255, b = 255] = rgb;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+}
+
+export function emailDocument(clean: string, showImages: boolean, look?: EmailLook) {
   const images = showImages ? "img-src data: https: http:;" : "img-src data:;";
+  const ink = look ?? { text: "#1b1b1f", link: "#3b5bdb", quote: "#d7d7de", muted: "#4a4a55", paper: true };
+  const ground = ink.paper ? "#fff" : "transparent";
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; ${images} style-src 'unsafe-inline'; font-src data: https:;"><base target="_blank"><style>
-html,body{margin:0;padding:0;background:#fff;color:#1b1b1f}
-body{padding:20px 24px 28px;font:14px/1.55 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-wrap:anywhere}
+html,body{margin:0;padding:0;background:${ground};color:${ink.text};color-scheme:${ink.paper ? "light" : "normal"}}
+body{padding:${ink.paper ? "20px 24px 28px" : "4px 0 28px"};font:14.5px/1.6 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-wrap:anywhere}
 img{max-width:100%;height:auto}
-img[data-held]{display:inline-block;min-width:24px;min-height:16px;background:repeating-linear-gradient(135deg,#f1f1f4 0 6px,#e7e7ec 6px 12px);border-radius:4px}
+img[data-held]{display:inline-block;min-width:24px;min-height:16px;background:repeating-linear-gradient(135deg,rgba(128,128,140,.12) 0 6px,rgba(128,128,140,.2) 6px 12px);border-radius:6px}
 table{max-width:100%}
-a{color:#3b5bdb}
-a[data-misleading]{background:#fff1c2;outline:1px dashed #d9a400;border-radius:3px}
-blockquote{margin:0 0 0 6px;padding-left:12px;border-left:2px solid #d7d7de;color:#4a4a55}
+a{color:${ink.link}}
+a[data-misleading]{background:#fff1c2;color:#5c4400;outline:1px dashed #d9a400;border-radius:3px}
+blockquote{margin:0 0 0 6px;padding-left:12px;border-left:2px solid ${ink.quote};color:${ink.muted}}
 pre{white-space:pre-wrap}
+hr{border:0;border-top:1px solid ${ink.quote};margin:18px 0}
 </style></head><body>${clean}</body></html>`;
 }

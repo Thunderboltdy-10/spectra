@@ -31,6 +31,8 @@ export type TaskRow = {
   revision?: number;
   /** When it was added, for ordering tasks without a date. */
   createdAt?: number;
+  /** The school has moved it on (past or no longer listed): late, it waits under "older" as School counts it. */
+  schoolSettled?: boolean;
 };
 
 export type TaskSection = { id: TaskGroup; name: string; rows: TaskRow[] };
@@ -48,7 +50,7 @@ export function groupTasks(rows: readonly TaskRow[], now = Date.now()) {
       continue;
     }
     const group = taskGroup(row, now);
-    if (group === "overdue" && row.dueAt !== undefined && row.dueAt < startOfLocalDay(now) - OLD_LATE_MS) {
+    if (group === "overdue" && (row.schoolSettled || (row.dueAt !== undefined && row.dueAt < startOfLocalDay(now) - OLD_LATE_MS))) {
       old.push(row);
       continue;
     }

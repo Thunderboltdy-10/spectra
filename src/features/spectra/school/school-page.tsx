@@ -56,7 +56,7 @@ const SECTIONS: { id: Section; label: string; icon: "home" | "task" | "school" |
   { id: "overview", label: "Overview", icon: "home" },
   { id: "tasks", label: "Tasks", icon: "task" },
   { id: "classes", label: "Classes", icon: "school" },
-  { id: "sync", label: "Sync", icon: "syncing" },
+  { id: "sync", label: "Choose what syncs", icon: "syncing" },
 ];
 const isSection = (value: string | null): value is Section => SECTIONS.some((section) => section.id === value);
 
@@ -145,7 +145,9 @@ export function SchoolPage() {
     }
   }, []);
 
-  const statusView = schoolStatus(status, now, busy);
+  // One Sync now in the header; its status shows beside it only when there is news (syncing, a problem, no connection).
+  const fullStatus = schoolStatus(status, now, busy);
+  const statusView = fullStatus && fullStatus.state !== "saved" && fullStatus.state !== "syncing" ? fullStatus : null;
   const commands: BarCommand[] = [
     ...(statusView
       ? [{

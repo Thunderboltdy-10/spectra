@@ -441,7 +441,7 @@ export const connection = internalQuery({
       token: row.token, channelId: row.channelId, channelResourceId: row.channelResourceId,
       channelExpiresAt: row.channelExpiresAt, changesPageToken: row.changesPageToken,
       abilities: { calendar: row.abilities?.calendar, tasks: row.abilities?.tasks, mail: row.abilities?.mail },
-      email: row.email,
+      email: row.email, scopes: row.scopes,
     };
   },
 });

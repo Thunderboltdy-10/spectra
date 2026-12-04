@@ -36,6 +36,8 @@ import { MainTabRow } from "@/features/spectra/panes/main-tab-row";
 import { SideDropZone } from "@/features/spectra/panes/side-tab-row";
 import { Rail } from "./rail";
 import { ScrollMemory } from "./scroll-memory";
+import { PageFind } from "./page-find";
+import { WindowDropGuard } from "./window-drop-guard";
 
 const under = (pathname: string, roots: readonly string[]) =>
   roots.some((root) => pathname === root || pathname.startsWith(`${root}/`));
@@ -122,6 +124,8 @@ function AppShellContent({ children }: { children: ReactNode }) {
         <AppChoreographyMount />
         <ViewportReadinessMount />
         <ScrollMemory />
+        <PageFind />
+        <WindowDropGuard />
         <div style={{ minHeight: 0 }} className="spectra-global-stage flex min-h-0 flex-1 overflow-hidden">
           <div className="relative min-h-0 min-w-0 flex-1" data-spectra-app-surface="true">
             {children}

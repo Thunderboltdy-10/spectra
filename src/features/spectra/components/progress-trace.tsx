@@ -119,12 +119,18 @@ function ThinkingPart({
   step: SpectraLiveExchange["steps"][number];
   streaming: boolean;
 }) {
-  const blocks = thinkingBlocks(step.summary ?? "");
+  const all = thinkingBlocks(step.summary ?? "");
+  // Thinking folds after its first paragraph (a heading above it stays with it); the rest is a press away.
+  const firstParagraph = all.findIndex((block) => !block.heading);
+  const cut = firstParagraph < 0 ? all.length : firstParagraph + 1;
+  const [more, setMore] = useState(false);
+  const hidden = more ? 0 : Math.max(0, all.length - cut);
+  const blocks = hidden ? all.slice(0, cut) : all;
   if (!blocks.length) return null;
   return (
     <div className="space-y-1">
       {blocks.map((block, index) => {
-        const last = index === blocks.length - 1;
+        const last = index === blocks.length - 1 && !hidden;
         if (block.heading)
           return (
             <div key={index} className="spectra-trace-line">
@@ -141,6 +147,14 @@ function ThinkingPart({
           </div>
         );
       })}
+      {all.length > cut ? (
+        <div className="spectra-trace-line">
+          <span aria-hidden className="spectra-thinking-indent" />
+          <button type="button" className="spectra-thinking-more" aria-expanded={more} onClick={() => setMore((open) => !open)}>
+            {more ? "Show less" : "Show more thinking"}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

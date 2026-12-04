@@ -65,11 +65,13 @@ function ProviderRow({ provider, model, onModel }: {
   if (entry.state !== "ready") {
     return <Row label={name} description={providerProblem(provider, entry.state) ?? undefined} control={<ProviderSetupButton provider={provider} state={entry.state} />} />;
   }
-  const who = [entry.account, entry.plan].filter(Boolean).join(", ");
+  const plan = entry.plan ? `${entry.plan.charAt(0).toUpperCase()}${entry.plan.slice(1)} plan` : null;
+  const signedIn = entry.account ? `Signed in as ${entry.account}` : "Signed in";
+  const description = [plan ? `${signedIn}, ${plan}` : signedIn, entry.version ? `version ${entry.version.replace(/^v/, "")}` : null].filter(Boolean).join(" · ");
   return (
     <Row
       label={name}
-      description={who ? `Logged in as ${who}` : "Logged in"}
+      description={description}
       control={
         <SelectField
           ariaLabel={`${name} model`}
@@ -96,15 +98,15 @@ export function runtimeThenOptions(runtime: "codex" | "claude", otherReady: bool
   const other = runtime === "codex" ? "claude" : "codex";
   const name = PROVIDER_LABEL[other];
   const options = [
-    ...(otherReady ? [{ value: `${other},spectra`, label: `${name}, then Spectra` }] : []),
-    { value: "spectra", label: "Spectra" },
+    ...(otherReady ? [{ value: `${other},spectra`, label: `${name}, then Spectra AI` }] : []),
+    { value: "spectra", label: "Spectra AI" },
     ...(otherReady ? [{ value: other, label: name }] : []),
     { value: STOP, label: "Stop" },
   ];
   const value = runtimeThenValue(current);
   // A saved choice stays visible after that runtime stops being ready.
   if (!options.some((option) => option.value === value))
-    options.unshift({ value, label: current.map((item) => (item === "spectra" ? "Spectra" : PROVIDER_LABEL[item as "codex" | "claude"])).join(", then ") });
+    options.unshift({ value, label: current.map((item) => (item === "spectra" ? "Spectra AI" : PROVIDER_LABEL[item as "codex" | "claude"])).join(", then ") });
   return options;
 }
 
@@ -132,15 +134,15 @@ function RuntimeThenRow({ runtime, then, onThen }: {
 
 export function RuntimeSettings() {
   const { preferences, update } = useSpectraPreferences();
-  const { status, recheck } = useAgentRuntime();
+  const { status } = useAgentRuntime();
   const ownAgentOff = Boolean(bridgeUnavailableReason(useBridgeAvailability()));
   const ai = preferences.ai;
   const patch = (next: Partial<Ai>) => update("ai", next);
   return (
     <div className="space-y-10">
       <Group
-        title="Who runs your artifacts"
-        description="Use your own Codex or Claude Code subscription through Spectra for desktop. Spectra's tools and instructions stay the same. If yours can't answer, Spectra follows the order you set here. Anything that runs on a schedule always uses Spectra's."
+        title="AI model"
+        description="Spectra AI answers unless you choose your own Codex or Claude Code subscription, which runs through Spectra for desktop with the same tools. Scheduled runs always use Spectra AI."
       >
         <Row
           label="Default"
@@ -152,7 +154,7 @@ export function RuntimeSettings() {
               options={[
                 { value: "codex", label: "Codex", disabled: ownAgentOff },
                 { value: "claude", label: "Claude Code", disabled: ownAgentOff },
-                { value: "spectra", label: "Spectra default" },
+                { value: "spectra", label: "Spectra AI" },
               ]}
             />
           }
@@ -162,7 +164,6 @@ export function RuntimeSettings() {
         ) : null}
         <ProviderRow provider="codex" model={ai.codexModel} onModel={(codexModel) => patch({ codexModel })} />
         <ProviderRow provider="claude" model={claudeModelAlias(ai.claudeModel, status?.claude.models)} onModel={(claudeModel) => patch({ claudeModel })} />
-        <Row label="Logged in just now?" description="Spectra checks again whenever you come back to this window." control={<Button size="sm" variant="secondary" onClick={() => recheck()}>Check again</Button>} />
       </Group>
       <Group title="Thinking" description="How hard the model thinks before it answers. Low is quickest, High takes longer on hard work.">
         <Row label="Thinking" control={<SelectField ariaLabel="Thinking" value={ai.thinking} onChange={(thinking) => patch({ thinking: thinking as Ai["thinking"] })} options={[{ value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" }]} />} />

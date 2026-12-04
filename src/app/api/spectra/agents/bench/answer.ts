@@ -7,6 +7,10 @@ import { callSpectraModel } from "@/features/spectra/ai/harness/model";
 import type { HarnessMessage } from "@/features/spectra/ai/harness/types";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { agentSystemPrompt, type LabAgent } from "../lab-prompt";
+import { agentRuntime } from "../background-runtime";
+import { attachmentParts } from "../../run/harness/environment";
+import { prepareAttachments, type AttachmentInput } from "@/features/spectra/compute/files/attachment-preprocessor";
+import type { ModelRequest } from "@/features/spectra/ai/harness/model";
 import {
   admitAgentModelWork,
   recordHarnessModelWork,
@@ -36,7 +40,31 @@ export type BenchQuestion = {
   releaseNumber?: number;
   /** The draft's newest content, not yet saved; the saved draft when left out. */
   content?: Record<string, unknown>;
+  /** Earlier turns of this Try it conversation, oldest first. */
+  history?: BenchTurn[];
+  /** Files sent with this message: a student's draft, a mark scheme. */
+  attachments?: AttachmentInput[];
 };
+
+export type BenchTurn = { role: "user" | "assistant"; content: string };
+
+/** Keeps a conversation's earlier turns inside what one answer can carry, newest kept first. */
+function earlierTurns(history: BenchTurn[] | undefined): HarnessMessage[] {
+  const turns = (history ?? [])
+    .filter((turn) => (turn.role === "user" || turn.role === "assistant") && typeof turn.content === "string" && turn.content.trim())
+    .slice(-20);
+  const kept: HarnessMessage[] = [];
+  let budget = 60_000;
+  for (const turn of [...turns].reverse()) {
+    const text = turn.content.slice(0, 12_000);
+    if (text.length > budget) break;
+    budget -= text.length;
+    kept.unshift({ role: turn.role, content: text });
+  }
+  // A conversation starts with the person.
+  while (kept[0]?.role === "assistant") kept.shift();
+  return kept;
+}
 
 export type PreparedBenchAnswer = {
   userId: string;
@@ -45,6 +73,7 @@ export type PreparedBenchAnswer = {
   target: BenchTarget;
   releaseNumber?: number;
   messages: HarnessMessage[];
+  runtime?: ModelRequest["runtime"];
 };
 
 /** Validates the question, loads the agent and admits the model work. */
@@ -92,15 +121,23 @@ export async function prepareBenchAnswer(
     };
   }
   await admitAgentModelWork(agentId);
+  const files = question.attachments?.length
+    ? attachmentParts(await prepareAttachments(question.attachments.slice(0, 6)))
+    : [];
+  const runtime = await agentRuntime(userId);
   return {
     userId,
     agentId,
     prompt,
     target,
     ...(releaseNumber ? { releaseNumber } : {}),
+    ...(runtime ? { runtime } : {}),
     messages: [
       { role: "system", content: agentSystemPrompt(agent) },
-      { role: "user", content: prompt },
+      ...earlierTurns(question.history),
+      files.length
+        ? { role: "user", content: [{ type: "text", text: prompt }, ...files] }
+        : { role: "user", content: prompt },
     ],
   };
 }
@@ -156,6 +193,7 @@ export async function answerOnBench(
       messages: prepared.messages,
       signal: options.signal,
       title: "Spectra agent bench",
+      ...(prepared.runtime ? { runtime: prepared.runtime } : {}),
       onText: (delta) => {
         streamed += delta;
         options.onText?.(delta);

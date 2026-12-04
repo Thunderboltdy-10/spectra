@@ -18,8 +18,29 @@ import { toast } from "@/components/ui/toast";
 const SIDE = 384;
 const MAX_BYTES = 10 * 1024 * 1024;
 
+const isHeic = (file: File) => /image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
+
+/** The picture as something a canvas can draw. Safari and the Mac app read HEIC from Photos natively; an <img> is the fallback decoder. */
+async function decode(file: File): Promise<ImageBitmap> {
+  try {
+    return await createImageBitmap(file);
+  } catch {
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return await createImageBitmap(image);
+    } catch {
+      throw new Error(isHeic(file) ? "This browser can't open HEIC pictures. Use Safari or the Spectra app, or export it as JPEG." : "That picture couldn't be read.");
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+
 async function squareImage(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
+  const bitmap = await decode(file);
   const side = Math.min(bitmap.width, bitmap.height);
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = Math.min(SIDE, side);
@@ -61,7 +82,8 @@ export function ProfilePhoto({ name, avatarUrl, onChanged }: { name: string; ava
       <input
         ref={input}
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif"
+        // Any picture, HEIC from an iPhone or Photos included; "image/*" also lets the Mac picker show Photos.
+        accept="image/*,.heic,.heif"
         className="sr-only"
         tabIndex={-1}
         onChange={(event) => {

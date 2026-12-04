@@ -33,7 +33,12 @@ type State = "synced" | "syncing" | "waiting" | "needs-you" | "paused" | "no-acc
 type Cue = { state: State; why?: string };
 
 function deviceCue(device: Doc<"bridgeDevices">, now: number): Cue {
-  if (now - device.lastSeenAt >= DEVICE_ONLINE_MS) return { state: "waiting", why: `${device.name} is off.` };
+  if (now - device.lastSeenAt >= DEVICE_ONLINE_MS) {
+    // How long it has been quiet, so an old silence doesn't read like a short wait.
+    const days = Math.floor((now - device.lastSeenAt) / 86_400_000);
+    const since = days >= 2 ? ` for ${days} days` : days === 1 ? " since yesterday" : "";
+    return { state: "waiting", why: `${device.name} has been off${since}, or Spectra for desktop is closed there. Its folders catch up when it's back.` };
+  }
   if (device.health?.paused) return { state: "paused" };
   if (device.health?.problem) return { state: "needs-you", why: "Something on this computer needs a look." };
   return { state: "synced" };

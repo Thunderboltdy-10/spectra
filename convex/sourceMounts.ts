@@ -5,7 +5,8 @@ import type { QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
-import { createFolderNode } from "./orgTreeShared";
+import { createFolderNode, ensureGeneralNode } from "./orgTreeShared";
+import { removeBinding } from "./cloudSyncShared";
 import { MOUNT_READ } from "./sourceMountsShared";
 
 /*
@@ -86,7 +87,9 @@ export const begin = mutation({
       if (existing) await ctx.db.patch(existing._id, { state: "stopped", newSeenAt: undefined, updatedAt: at });
       return null;
     }
-    const parentId = args.parentNodeId && args.parentNodeId !== "root" ? ctx.db.normalizeId("orgNodes", args.parentNodeId) : null;
+    // A synced folder always has a place: the one chosen, else General.
+    const parentId = (args.parentNodeId && args.parentNodeId !== "root" ? ctx.db.normalizeId("orgNodes", args.parentNodeId) : null) ??
+      (await ensureGeneralNode(ctx, actor.accountId, actor.schoolId ?? undefined)).node._id;
     const folder = await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: title, parentId });
     if (existing) {
       await ctx.db.patch(existing._id, { rootNodeId: folder._id, rootTitle: title, state: "active", updatedAt: at });
@@ -196,5 +199,26 @@ export const waiting = query({
     return mounts
       .filter((mount) => mount.state === "active" && mount.followsNew && mount.newSeenAt !== undefined)
       .map((mount) => ({ sourceMountId: mount._id, connectionId: mount.connectionId, provider: mount.provider, rootExternalId: mount.rootExternalId, seenAt: mount.newSeenAt! }));
+  },
+});
+
+/**
+ * Keep a synced folder as an ordinary Spectra folder: it stops following its
+ * source, and what is in it stays as Spectra's own copies. Used when the
+ * account is gone ("Disconnected, kept in Spectra") or the person is done
+ * syncing it.
+ */
+export const keepInSpectra = mutation({
+  args: { nodeId: v.id("orgNodes") },
+  handler: async (ctx, { nodeId }) => {
+    const actor = await actorOf(ctx);
+    const mount = await ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", nodeId)).first();
+    if (!mount || mount.accountId !== actor.accountId) throw new Error("SYNCED_FOLDER_NOT_FOUND");
+    const bindings = await ctx.db.query("cloudBindings").withIndex("by_source_mount", (q) => q.eq("sourceMountId", mount._id)).take(500);
+    for (const binding of bindings) await removeBinding(ctx, binding);
+    const folders = await ctx.db.query("syncedFolders").withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id)).take(500);
+    for (const folder of folders) await ctx.db.delete(folder._id);
+    await ctx.db.delete(mount._id);
+    return { kept: bindings.length };
   },
 });

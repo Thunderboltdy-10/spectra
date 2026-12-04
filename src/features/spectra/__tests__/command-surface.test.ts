@@ -39,7 +39,8 @@ describe("N2 command surface", () => {
       onSelect: vi.fn(),
     }, 0);
     const denied = commandContext("sheets", () => false, "read_only", "Formula");
-    expect(command.availability(denied)).toEqual({ state: "hidden" });
+    // Greyed in place rather than hidden, and still refused.
+    expect(command.availability(denied)).toEqual({ state: "disabled", reason: "Read only" });
     expect(executeCommand(command, denied)).toBe(false);
   });
 

@@ -105,8 +105,8 @@ export function TasksSection({
           compact
           icon="task"
           title={`${label} are off`}
-          detail="Turn them on in Sync to see them here."
-          action={<Button size="sm" onClick={onOpenSync}>Open Sync</Button>}
+          detail="Turn them on in Choose what syncs to see them here."
+          action={<Button size="sm" onClick={onOpenSync}>Choose what syncs</Button>}
         />
       );
     if (!hasSchoolTaskSnapshot(status, view)) return null;

@@ -1,4 +1,4 @@
-import { normalizeFoundryContent } from "@/features/spectra/agents/foundry";
+import { evidenceBrief, normalizeFoundryContent } from "@/features/spectra/agents/foundry";
 
 /** The agent as a lab runs it: its draft, or the content of a release. */
 export type LabAgent = {
@@ -56,22 +56,7 @@ export function agentSystemPrompt(agent: LabAgent) {
       })
       .join("\n");
 
-    const evidence = foundry.evidenceBindings
-      .filter((binding) => binding.extraction)
-      .slice(0, 8)
-      .map((binding) => {
-        const extraction = binding.extraction!;
-        const criteria = extraction.criteria
-          .slice(0, 8)
-          .map((entry) => `    ${entry.name}: ${entry.description}`)
-          .join("\n");
-        const rules = extraction.rules
-          .slice(0, 10)
-          .map((entry) => `    ${entry.strength}: ${entry.statement}`)
-          .join("\n");
-        return `- ${binding.label}\n${criteria}\n${rules}`.trimEnd();
-      })
-      .join("\n");
+    const evidence = evidenceBrief(foundry.evidenceBindings, 14_000);
 
     const tools = [
       ...new Set(foundry.skills.flatMap((skill) => skill.procedure.flatMap((step) => step.tools ?? []))),

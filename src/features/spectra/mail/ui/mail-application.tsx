@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { Icon, type IconName } from "@/components/icons";
@@ -16,52 +16,70 @@ import { replySubject } from "@/lib/connectors/mail-format";
 import { useQuery } from "../../data/use-kept-query";
 import { useAuthedArgs } from "../../data/use-authed-args";
 import { requestSpectra } from "../../data/request";
-import { LayerGroup } from "../../calendar/ui/calendar-sidebar";
-import { connectHref, hereForReturn } from "../../connectors/cloud-links";
+import { goConnect } from "../connect-mail";
 import { cleanEmail } from "../clean-email";
 import { boxInk } from "../ink";
-import { listFolders, listMessages, moveMessage, searchMessages, setRead, type ListFilter, type MailFolder, type MailMessage, type MailSummary } from "../outlook";
+import {
+  knowMailboxes,
+  listFolders,
+  listMessages,
+  moveMessage,
+  searchMessages,
+  setFlag,
+  setRead,
+  type ListFilter,
+  type MailFolder,
+  type MailMessage,
+  type MailSummary,
+  type MoveTarget,
+  type WellKnown,
+} from "../reading";
 import { addRecipients, fromDomain, recipientLabel, replyRecipients, schoolDomain, type Recipient } from "../recipients";
 import { SNIPPET_CHARS, SORT_BATCH } from "../sorting";
-import { listTime, sendLabel } from "../when-words";
+import { sendLabel } from "../when-words";
 import { MailCompose, plainWords } from "./mail-compose";
-import { EmailFrame, MailReader, initialOf, type ReaderAction } from "./mail-reader";
+import { BulkBar, Empty, EnvelopeRows, ListSection, MailGhost, MailRows, NewDraftButton, type QuickAction } from "./mail-list";
+import { EmailFrame, MailReader, type ReaderAction } from "./mail-reader";
 import { MailSettings } from "./mail-settings";
+import { MailSide, SPECTRA_HELD, STANDARD, sameFolder, type Folder } from "./mail-side";
+import { Avatar } from "./mail-list";
 
 /*
- * Mail (docs/workspace/05-mail.md): every inbox in one place. Outlook is read
- * straight from Microsoft by this page; Gmail sends only, for now. Spectra's
- * own folders hold the emails written here: Drafts, Scheduled, and Sent from
- * Spectra for 30 days.
+ * Mail (docs/workspace/05-mail.md): every inbox in one place, Outlook and
+ * Gmail alike. The menu on top of the sidebar shows every account together
+ * or one of them; the folders below are the same for both providers. The
+ * list and the email read are fetched straight from the provider by this
+ * page; Spectra keeps only what was written here (Drafts, Scheduled, and
+ * what was sent from an account it can't read). Emails being written stay
+ * open as tabs along the bottom, as in Outlook.
  */
 
-type Place =
-  | { kind: "all" }
-  | { kind: "folder"; connectionId: string; folderId: string; name: string }
-  | { kind: "spectra"; folder: "drafts" | "scheduled" | "sent" };
-
-type Chip = "unread" | "attachments" | "school" | "people" | "needs";
+type Chip = "unread" | "attachments" | "flagged" | "school" | "people" | "needs";
 
 type Open = { kind: "mail"; id: string; connectionId: string } | { kind: "compose"; id: Id<"emailEnvelopes"> } | { kind: "sent"; id: Id<"emailEnvelopes"> } | null;
+
+type Reading = Extract<Open, { kind: "mail" | "sent" }>;
 
 type Listing = { items: MailSummary[]; next: Record<string, string | null>; loading: boolean; error: string | null };
 
 const POLL_MS = 120_000;
+/** Emails being written that stay open as tabs; the oldest closes (saved) past this. */
+const MAX_DRAFTS = 6;
 const LEAVE_MS = 320;
-const SPECTRA_FOLDERS = [
-  { folder: "drafts", name: "Drafts", icon: "edit" },
-  { folder: "scheduled", name: "Scheduled", icon: "clock" },
-  { folder: "sent", name: "Sent from Spectra", icon: "send" },
-] as const satisfies readonly { folder: "drafts" | "scheduled" | "sent"; name: string; icon: IconName }[];
+const SCOPE_KEY = "spectra.mail.scope";
+const SIDE_KEY = "spectra.mail.side";
 
-const FOLDER_ICON: Record<string, IconName> = {
-  inbox: "inbox",
-  sentitems: "send",
-  drafts: "edit",
-  archive: "archive",
-  junkemail: "problem",
-  deleteditems: "trash",
+/** Each provider's name for the folders every account shows. */
+const GMAIL_IDS: Record<WellKnown, string> = {
+  inbox: "INBOX",
+  starred: "STARRED",
+  sentitems: "SENT",
+  drafts: "DRAFT",
+  archive: "ALL",
+  junkemail: "SPAM",
+  deleteditems: "TRASH",
 };
+const folderIdFor = (box: MailboxWire, well: WellKnown) => (box.provider === "google" ? GMAIL_IDS[well] : well);
 
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^[A-Z_]+:\s*/, "").replace(/^Uncaught Error:\s*/, "");
 
@@ -70,10 +88,21 @@ const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "
 /** A new email starts with the account's signature under an empty line. */
 const signatureHtml = (box: MailboxWire | undefined) => (box?.signature.trim() ? `<p></p><p>${escapeHtml(box.signature.trim()).replace(/\n/g, "<br>")}</p>` : "");
 
-const samePlace = (a: Place, b: Place) =>
-  a.kind === b.kind &&
-  (a.kind !== "folder" || (b.kind === "folder" && a.connectionId === b.connectionId && a.folderId === b.folderId)) &&
-  (a.kind !== "spectra" || (b.kind === "spectra" && a.folder === b.folder));
+function readStored(key: string, otherwise: string) {
+  try {
+    return window.localStorage.getItem(key) ?? otherwise;
+  } catch {
+    return otherwise;
+  }
+}
+
+function store(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Kept for this visit only.
+  }
+}
 
 export function MailApplication({ openEmail }: { openEmail?: string }) {
   const router = useRouter();
@@ -84,8 +113,13 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
   const noteUnread = useMutation(api.mail.noteUnread);
   const createEmail = useMutation(api.mail.createEmail);
   const unsend = useMutation(api.mail.unsend);
-  const [place, setPlace] = useState<Place>(() => (openEmail ? { kind: "spectra", folder: "drafts" } : { kind: "all" }));
+  const [scope, setScopeState] = useState("all");
+  const [collapsed, setCollapsedState] = useState(false);
+  const [folder, setFolder] = useState<Folder>(() => ({ kind: "standard", id: openEmail ? "drafts" : "inbox" }));
   const [open, setOpen] = useState<Open>(() => (openEmail ? { kind: "compose", id: openEmail as Id<"emailEnvelopes"> } : null));
+  const [drafts, setDrafts] = useState<Id<"emailEnvelopes">[]>(() => (openEmail ? [openEmail as Id<"emailEnvelopes">] : []));
+  const [reading, setReading] = useState<Reading | null>(null);
+  const [titles, setTitles] = useState<Record<string, string>>({});
   const [chip, setChip] = useState<Chip | null>(null);
   const [search, setSearch] = useState("");
   const [found, setFound] = useState<MailSummary[] | null>(null);
@@ -93,10 +127,26 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
   const [folders, setFolders] = useState<Record<string, { list: MailFolder[]; error?: string } | undefined>>({});
   const [listing, setListing] = useState<Listing>({ items: [], next: {}, loading: false, error: null });
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [settings, setSettings] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const loadToken = useRef(0);
   const sorted = useRef(new Set<string>());
+  const lastPicked = useRef<string | null>(null);
+
+  // What was chosen last time: the accounts shown and the sidebar folded or not.
+  useEffect(() => {
+    setScopeState(readStored(SCOPE_KEY, "all"));
+    setCollapsedState(readStored(SIDE_KEY, "open") === "closed");
+  }, []);
+  const setScope = (next: string) => {
+    setScopeState(next);
+    store(SCOPE_KEY, next);
+  };
+  const setCollapsed = (next: boolean) => {
+    setCollapsedState(next);
+    store(SIDE_KEY, next ? "closed" : "open");
+  };
 
   useEffect(() => {
     void checkOnOpen({}).catch(() => undefined);
@@ -104,61 +154,81 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     return () => window.clearInterval(tick);
   }, [checkOnOpen]);
 
-  const readable = useMemo(() => (boxes ?? []).filter((box) => box.provider === "microsoft" && box.state === "active"), [boxes]);
+  useEffect(() => {
+    if (boxes) knowMailboxes(boxes);
+  }, [boxes]);
+
+  // A chosen account that's gone: back to every account.
+  useEffect(() => {
+    if (boxes && scope !== "all" && !boxes.some((box) => box.connectionId === scope)) setScope("all");
+  }, [boxes, scope]);
+
+  const inScope = useMemo(() => (boxes ?? []).filter((box) => scope === "all" || box.connectionId === scope), [boxes, scope]);
+  const readable = useMemo(() => inScope.filter((box) => box.state === "active"), [inScope]);
+  const readableAll = useMemo(() => (boxes ?? []).filter((box) => box.state === "active"), [boxes]);
+  const sendOnlyIds = useMemo(() => new Set(inScope.filter((box) => box.state !== "active").map((box) => box.connectionId)), [inScope]);
   const boxOf = useCallback((connectionId: string) => (boxes ?? []).find((box) => box.connectionId === connectionId), [boxes]);
   const versions = readable.map((box) => `${box.connectionId}:${box.version}`).join(",");
   const schools = useMemo(() => new Set((boxes ?? []).map((box) => schoolDomain(box.address)).filter((domain): domain is string => Boolean(domain))), [boxes]);
   const sortingOn = (boxes ?? []).some((box) => box.sorting);
   const needs = useMemo(() => new Set(needsLane ?? []), [needsLane]);
-  const serverFilter: ListFilter = chip === "unread" || chip === "attachments" ? chip : null;
+  const serverFilter: ListFilter = chip === "unread" || chip === "attachments" || chip === "flagged" ? chip : null;
+  const standard = folder.kind === "standard" ? folder.id : null;
+  const providerFolder = folder.kind === "own" || (standard !== null && standard !== "scheduled");
+  // With only sending accounts in view, the provider folders stay greyed; Spectra's own still open.
+  const readsNone = boxes !== undefined && readable.length === 0;
 
-  // Each Outlook account's folders, once, and its inbox count for the rail.
+  // A folder the chosen accounts can't open sends the list to Drafts.
   useEffect(() => {
-    for (const box of readable) {
+    if (readsNone && standard && !SPECTRA_HELD.has(standard)) setFolder({ kind: "standard", id: "drafts" });
+    if (folder.kind === "own" && scope !== folder.connectionId) setFolder({ kind: "standard", id: "inbox" });
+  }, [readsNone, standard, folder, scope]);
+
+  // Each readable account's folders, once, and its inbox count for the rail.
+  useEffect(() => {
+    for (const box of readableAll) {
       if (folders[box.connectionId]) continue;
       setFolders((current) => ({ ...current, [box.connectionId]: { list: [] } }));
       listFolders(box.connectionId)
         .then((list) => {
           setFolders((current) => ({ ...current, [box.connectionId]: { list } }));
-          const inbox = list.find((folder) => folder.well === "inbox");
+          const inbox = list.find((entry) => entry.well === "inbox");
           if (inbox && inbox.unread !== box.unread) void noteUnread({ mailboxId: box.id, unread: inbox.unread }).catch(() => undefined);
         })
         .catch((error: Error) => setFolders((current) => ({ ...current, [box.connectionId]: { list: [], error: error.message } })));
     }
-  }, [readable, folders, noteUnread]);
+  }, [readableAll, folders, noteUnread]);
 
-  const sortNew = useCallback(
-    (box: MailboxWire, items: MailSummary[]) => {
-      if (!box.sorting) return;
-      const fresh = items.filter((item) => !sorted.current.has(item.id)).slice(0, SORT_BATCH);
-      if (!fresh.length) return;
-      for (const item of fresh) sorted.current.add(item.id);
-      void requestSpectra("/api/spectra/mail/sort", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mailboxId: box.id,
-          emails: fresh.map((item) => ({
-            id: item.id,
-            from: item.from ? `${recipientLabel(item.from)} <${item.from.address}>` : "",
-            subject: item.subject,
-            snippet: item.snippet.slice(0, SNIPPET_CHARS),
-            receivedAt: item.receivedAt,
-          })),
-        }),
-      }).catch(() => undefined);
-    },
-    [],
-  );
+  const sortNew = useCallback((box: MailboxWire, items: MailSummary[]) => {
+    if (!box.sorting) return;
+    const fresh = items.filter((item) => !sorted.current.has(item.id)).slice(0, SORT_BATCH);
+    if (!fresh.length) return;
+    for (const item of fresh) sorted.current.add(item.id);
+    void requestSpectra("/api/spectra/mail/sort", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mailboxId: box.id,
+        emails: fresh.map((item) => ({
+          id: item.id,
+          from: item.from ? `${recipientLabel(item.from)} <${item.from.address}>` : "",
+          subject: item.subject,
+          snippet: item.snippet.slice(0, SNIPPET_CHARS),
+          receivedAt: item.receivedAt,
+        })),
+      }),
+    }).catch(() => undefined);
+  }, []);
+
+  const targets = useMemo(() => {
+    if (folder.kind === "own") return readable.filter((box) => box.connectionId === folder.connectionId).map((box) => ({ box, folderId: folder.folderId }));
+    if (!standard || standard === "scheduled") return [];
+    return readable.map((box) => ({ box, folderId: folderIdFor(box, standard) }));
+  }, [folder, standard, readable]);
 
   const load = useCallback(
     async (quiet = false, more = false) => {
-      if (place.kind === "spectra") return;
       const token = ++loadToken.current;
-      const targets =
-        place.kind === "all"
-          ? readable.map((box) => ({ box, folderId: "inbox" }))
-          : readable.filter((box) => box.connectionId === place.connectionId).map((box) => ({ box, folderId: place.folderId }));
       if (!targets.length) {
         setListing({ items: [], next: {}, loading: false, error: null });
         return;
@@ -183,18 +253,19 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
         for (const page of pages) next[page.box.connectionId] = page.next;
         return { items: merged, next, loading: false, error: failure && !pages.length ? words(failure.reason) : null };
       });
-      for (const page of pages) if (place.kind === "all" || (place.kind === "folder" && folders[page.box.connectionId]?.list.find((folder) => folder.id === place.folderId)?.well === "inbox")) sortNew(page.box, page.items);
+      if (failure && pages.length) toast.error(`One account didn't answer: ${words(failure.reason)}`);
+      if (standard === "inbox") for (const page of pages) sortNew(page.box, page.items);
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [place, readable.length, serverFilter, listing.next, sortNew],
+    [targets, serverFilter, listing.next, sortNew, standard],
   );
 
-  // A new place or filter reads afresh; a ping from the provider or the two-minute check reads quietly.
-  const placeKey = place.kind === "folder" ? `${place.connectionId}/${place.folderId}` : place.kind === "spectra" ? `spectra/${place.folder}` : "all";
+  // A new place, account or filter reads afresh; a ping from the provider or the two-minute check reads quietly.
+  const placeKey = `${scope}|${folder.kind === "own" ? `${folder.connectionId}/${folder.folderId}` : folder.id}|${readable.length}`;
   useEffect(() => {
+    setSelected(new Set());
     void load(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [placeKey, serverFilter, readable.length]);
+  }, [placeKey, serverFilter]);
   const seenVersions = useRef(versions);
   useEffect(() => {
     if (seenVersions.current === versions) return;
@@ -209,27 +280,34 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  // Outlook's own search, across the accounts shown.
+  // The provider's own search, across the accounts shown.
   useEffect(() => {
-    const words = search.trim();
-    if (place.kind === "spectra" || words.length < 2) {
+    const term = search.trim();
+    if (term.length < 2 || !readable.length) {
       setFound(null);
       setSearching(false);
       return;
     }
     setSearching(true);
     const timer = window.setTimeout(() => {
-      const scope = place.kind === "folder" ? readable.filter((box) => box.connectionId === place.connectionId) : readable;
-      void Promise.allSettled(scope.map((box) => searchMessages(box.connectionId, words))).then((results) => {
+      const accounts = folder.kind === "own" ? readable.filter((box) => box.connectionId === folder.connectionId) : readable;
+      void Promise.allSettled(accounts.map((box) => searchMessages(box.connectionId, term))).then((results) => {
         setFound(results.flatMap((result) => (result.status === "fulfilled" ? result.value : [])).sort((a, b) => b.receivedAt - a.receivedAt));
         setSearching(false);
       });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [search, place, readable]);
+  }, [search, folder, readable]);
 
-  const spectraFolder = place.kind === "spectra" ? place.folder : null;
-  const envelopes = useQuery(api.mail.envelopes, useAuthedArgs(spectraFolder ? { folder: spectraFolder } : "skip", "account"));
+  const envelopeFolder = standard === "drafts" ? "drafts" : standard === "scheduled" ? "scheduled" : standard === "sentitems" && sendOnlyIds.size ? "sent" : null;
+  const envelopesRaw = useQuery(api.mail.envelopes, useAuthedArgs(envelopeFolder ? { folder: envelopeFolder } : "skip", "account"));
+  const envelopes = useMemo(() => {
+    if (!envelopesRaw) return envelopesRaw;
+    return envelopesRaw.filter((row) => {
+      if (envelopeFolder === "sent") return Boolean(row.connectionId && sendOnlyIds.has(row.connectionId));
+      return scope === "all" || !row.connectionId || row.connectionId === scope;
+    });
+  }, [envelopesRaw, envelopeFolder, sendOnlyIds, scope]);
 
   const shown = useMemo(() => {
     const base = found ?? listing.items;
@@ -239,48 +317,80 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
       if (chip === "needs") return needs.has(item.id);
       if (found && chip === "unread") return item.unread;
       if (found && chip === "attachments") return item.attachments;
+      if (found && chip === "flagged") return item.flagged;
       return true;
     });
   }, [found, listing.items, chip, schools, needs]);
 
   const known = useMemo(() => {
     let list: Recipient[] = [];
-    for (const item of listing.items) if (item.from) list = addRecipients(list, [item.from]);
+    for (const item of listing.items) {
+      if (item.from) list = addRecipients(list, [item.from]);
+      list = addRecipients(list, item.to);
+    }
     return list.slice(0, 300);
   }, [listing.items]);
 
-  const unreadAll = readable.reduce((sum, box) => sum + box.unread, 0);
-  const defaultBox = (boxes ?? []).find((box) => box.isDefault) ?? (boxes ?? [])[0];
+  const defaultBox = (scope !== "all" ? boxOf(scope) : undefined) ?? (boxes ?? []).find((box) => box.isDefault) ?? (boxes ?? [])[0];
 
-  function goTo(next: Place) {
-    if (!samePlace(place, next)) {
-      setPlace(next);
-      setOpen(null);
-      setFound(null);
-      setSearch("");
-      if (chip === "unread" || chip === "attachments" || next.kind === "spectra") setChip(null);
-    }
+  function goTo(next: Folder) {
+    if (sameFolder(folder, next)) return;
+    setFolder(next);
+    setReading(null);
+    setOpen((current) => (current?.kind === "compose" ? current : null));
+    setFound(null);
+    setSearch("");
+    if (next.kind === "standard" && SPECTRA_HELD.has(next.id) && !["sentitems", "drafts"].includes(next.id)) setChip(null);
+  }
+
+  function changeScope(next: string) {
+    if (next === scope) return;
+    setScope(next);
+    setReading(null);
+    setOpen((current) => (current?.kind === "compose" ? current : null));
+    setFound(null);
+    setSearch("");
+    if (folder.kind === "own") setFolder({ kind: "standard", id: "inbox" });
+  }
+
+  /** Shows an email in the pane: one being written joins the tabs, one being read takes the reading tab. */
+  function show(next: Open) {
+    if (next?.kind === "compose") setDrafts((current) => (current.includes(next.id) ? current : [...current, next.id].slice(-MAX_DRAFTS)));
+    else if (next) setReading(next);
+    setOpen(next);
+  }
+
+  /** Closes an email being written; the pane goes back to what was read, or the last other draft. */
+  function closeDraft(id: Id<"emailEnvelopes">) {
+    const rest = drafts.filter((entry) => entry !== id);
+    setDrafts(rest);
+    setOpen((current) =>
+      current?.kind === "compose" && current.id === id ? (reading ?? (rest.length ? { kind: "compose", id: rest[rest.length - 1] } : null)) : current,
+    );
+  }
+
+  function closeReading() {
+    setReading(null);
+    setOpen((current) => (current && current.kind !== "compose" ? (drafts.length ? { kind: "compose", id: drafts[drafts.length - 1] } : null) : current));
   }
 
   async function write() {
     try {
       const id = await createEmail({ bodyHtml: signatureHtml(defaultBox), ...(defaultBox ? { connectionId: defaultBox.connectionId } : {}) });
-      setOpen({ kind: "compose", id });
+      show({ kind: "compose", id });
     } catch (error) {
       toast.error(words(error));
     }
   }
 
-  function leave(id: string) {
-    setLeaving((current) => new Set(current).add(id));
+  function leave(ids: readonly string[]) {
+    setLeaving((current) => new Set([...current, ...ids]));
     window.setTimeout(() => {
-      setListing((current) => ({ ...current, items: current.items.filter((item) => item.id !== id) }));
-      setFound((current) => current?.filter((item) => item.id !== id) ?? null);
-      setLeaving((current) => {
-        const next = new Set(current);
-        next.delete(id);
-        return next;
-      });
+      const gone = new Set(ids);
+      setListing((current) => ({ ...current, items: current.items.filter((item) => !gone.has(item.id)) }));
+      setFound((current) => current?.filter((item) => !gone.has(item.id)) ?? null);
+      setLeaving((current) => new Set([...current].filter((id) => !gone.has(id))));
+      setSelected((current) => new Set([...current].filter((id) => !gone.has(id))));
     }, LEAVE_MS);
   }
 
@@ -291,11 +401,72 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     return next && next.id !== id ? ({ kind: "mail", id: next.id, connectionId: next.connectionId } as const) : null;
   }
 
+  const patchItem = (id: string, patch: Partial<MailSummary>) => {
+    setListing((current) => ({ ...current, items: current.items.map((item) => (item.id === id ? { ...item, ...patch } : item)) }));
+    setFound((current) => current?.map((item) => (item.id === id ? { ...item, ...patch } : item)) ?? null);
+  };
+
+  /** Where an email goes back to when a move is undone. */
+  const origin = (): MoveTarget => (folder.kind === "own" ? { folderId: folder.folderId } : standard && standard !== "scheduled" && standard !== "starred" ? standard : "inbox");
+
+  async function moveAway(items: MailSummary[], to: MoveTarget, done: string) {
+    if (!items.length) return;
+    const openId = open?.kind === "mail" ? open.id : null;
+    const nextOpen = openId && items.some((item) => item.id === openId) ? after(items[items.length - 1]!.id) : undefined;
+    const moved = await Promise.allSettled(items.map(async (item) => ({ item, id: await moveMessage(item.connectionId, item.id, to) })));
+    const ok = moved.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    const failed = moved.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    leave(ok.map((entry) => entry.item.id));
+    if (nextOpen !== undefined) {
+      if (nextOpen && !items.some((item) => item.id === nextOpen.id)) show(nextOpen);
+      else {
+        setReading(null);
+        setOpen(null);
+      }
+    }
+    if (failed) toast.error(words(failed.reason));
+    if (!ok.length) return;
+    const back = origin();
+    toast(ok.length > 1 ? `${done}: ${ok.length} emails` : done, {
+      action: {
+        label: "Undo",
+        onClick: () =>
+          void Promise.all(ok.map((entry) => moveMessage(entry.item.connectionId, entry.id, back)))
+            .then(() => load(true))
+            .catch((error) => toast.error(words(error))),
+      },
+    });
+  }
+
+  async function toggleStar(items: MailSummary[], flagged?: boolean) {
+    const value = flagged ?? !items.every((item) => item.flagged);
+    for (const item of items) patchItem(item.id, { flagged: value });
+    const results = await Promise.allSettled(items.map((item) => setFlag(item.connectionId, item.id, value)));
+    const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failed) {
+      for (const item of items) patchItem(item.id, { flagged: item.flagged });
+      toast.error(words(failed.reason));
+    } else if (standard === "starred" && !value) leave(items.map((item) => item.id));
+  }
+
+  async function markRead(items: MailSummary[], read: boolean) {
+    for (const item of items) patchItem(item.id, { unread: !read });
+    const results = await Promise.allSettled(items.map((item) => setRead(item.connectionId, item.id, read)));
+    const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    if (failed) toast.error(words(failed.reason));
+    for (const box of readable) {
+      const change = items.filter((item) => item.connectionId === box.connectionId && item.unread === read).length;
+      if (change) void noteUnread({ mailboxId: box.id, unread: Math.max(0, box.unread + (read ? -change : change)) }).catch(() => undefined);
+    }
+  }
+
   async function act(action: ReaderAction, message: MailMessage) {
     const box = boxOf(message.connectionId);
     try {
       if (action === "reply" || action === "replyAll" || action === "forward") {
-        const people = replyRecipients(message, box?.address ?? "", action);
+        // An email that asks for replies elsewhere (Reply-To) gets them there.
+        const answerTo = { ...message, from: message.replyTo[0] ?? message.from };
+        const people = replyRecipients(answerTo, box?.address ?? "", action);
         const id = await createEmail({
           connectionId: message.connectionId as Id<"cloudConnections">,
           to: people.to,
@@ -310,45 +481,68 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
             quoteHtml: cleanEmail(message.html, { showImages: false }).html.slice(0, 200_000),
           },
         });
-        setOpen({ kind: "compose", id });
+        show({ kind: "compose", id });
         return;
       }
       if (action === "unread") {
-        await setRead(message.connectionId, message.id, false);
-        setListing((current) => ({ ...current, items: current.items.map((item) => (item.id === message.id ? { ...item, unread: true } : item)) }));
-        if (box) void noteUnread({ mailboxId: box.id, unread: box.unread + 1 }).catch(() => undefined);
+        await markRead([message], false);
+        setReading(null);
         setOpen(null);
         toast("Marked unread");
         return;
       }
-      const to = action === "archive" ? "archive" : "deleteditems";
-      const nextOpen = after(message.id);
-      const movedId = await moveMessage(message.connectionId, message.id, to);
-      leave(message.id);
-      setOpen(nextOpen);
-      toast(action === "archive" ? "Archived" : "Moved to Trash", {
-        action: {
-          label: "Undo",
-          onClick: () =>
-            void moveMessage(message.connectionId, movedId, "inbox")
-              .then(() => load(true))
-              .catch((error) => toast.error(words(error))),
-        },
-      });
+      if (action === "star") {
+        await toggleStar([message], !message.flagged);
+        return;
+      }
+      if (action === "archive") await moveAway([message], "archive", "Archived");
+      else if (action === "delete") await moveAway([message], "deleteditems", "Moved to Trash");
+      else if (action === "junk") await moveAway([message], "junkemail", "Moved to Junk");
+      else if (action === "restore") await moveAway([message], "inbox", "Moved to Inbox");
     } catch (error) {
       toast.error(words(error));
     }
   }
 
+  function quick(action: QuickAction, item: MailSummary) {
+    if (action === "archive") void moveAway([item], "archive", "Archived");
+    else if (action === "delete") void moveAway([item], standard === "deleteditems" ? "inbox" : "deleteditems", standard === "deleteditems" ? "Moved to Inbox" : "Moved to Trash");
+    else if (action === "star") void toggleStar([item]);
+    else void markRead([item], item.unread);
+  }
+
+  function pick(item: MailSummary, range: boolean) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (range && lastPicked.current) {
+        const from = shown.findIndex((entry) => entry.id === lastPicked.current);
+        const to = shown.findIndex((entry) => entry.id === item.id);
+        if (from >= 0 && to >= 0) for (const entry of shown.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(entry.id);
+      } else if (next.has(item.id)) next.delete(item.id);
+      else next.add(item.id);
+      return next;
+    });
+    lastPicked.current = item.id;
+  }
+
+  function bulk(action: "archive" | "delete" | "read" | "unread" | "star") {
+    const items = shown.filter((item) => selected.has(item.id));
+    if (action === "archive") void moveAway(items, "archive", "Archived");
+    else if (action === "delete") void moveAway(items, "deleteditems", "Moved to Trash");
+    else if (action === "star") void toggleStar(items);
+    else void markRead(items, action === "read");
+    if (action === "read" || action === "unread" || action === "star") setSelected(new Set());
+  }
+
   function sent(id: Id<"emailEnvelopes">, scheduled: boolean, sendAt: number) {
-    setOpen(null);
+    closeDraft(id);
     const undo = {
       label: "Undo",
       onClick: () =>
         void unsend({ id })
           .then(() => {
-            setPlace({ kind: "spectra", folder: "drafts" });
-            setOpen({ kind: "compose", id });
+            setFolder({ kind: "standard", id: "drafts" });
+            show({ kind: "compose", id });
           })
           .catch((error) => toast.error(words(error))),
     };
@@ -356,109 +550,202 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     else toast("Sending…", { duration: Math.max(3_000, sendAt - Date.now()), action: undo });
   }
 
+  // The keys Outlook and Gmail share: J and K to move, E to archive, # to delete, R to reply, S to star.
+  const keyState = useRef({ shown, open, standard });
+  keyState.current = { shown, open, standard };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (target && (target.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], [role='menu']") || target.isContentEditable)) return;
+      if (!target?.closest(".mail-app")) return;
+      const { shown: list, open: current } = keyState.current;
+      const index = current?.kind === "mail" ? list.findIndex((item) => item.id === current.id) : -1;
+      const item = index >= 0 ? list[index] : undefined;
+      const go = (step: number) => {
+        const next = list[Math.max(0, Math.min(list.length - 1, index + step))];
+        if (next) show({ kind: "mail", id: next.id, connectionId: next.connectionId });
+      };
+      if (event.key === "j" || event.key === "ArrowDown") go(1);
+      else if (event.key === "k" || event.key === "ArrowUp") go(index < 0 ? 1 : -1);
+      else if (event.key === "Escape") {
+        if (selected.size) setSelected(new Set());
+        else return;
+      } else if (!item) return;
+      else if (event.key === "e") void moveAway([item], "archive", "Archived");
+      else if (event.key === "#" || event.key === "Delete") void moveAway([item], "deleteditems", "Moved to Trash");
+      else if (event.key === "s") void toggleStar([item]);
+      else if (event.key === "u") void markRead([item], item.unread);
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected.size]);
+
   const commands: BarCommand[] = [
-    { id: "write", command: "mail.write", icon: "edit", label: "Write", pinned: true, onSelect: () => void write() },
+    { id: "write", command: "mail.write", icon: "edit", label: "New email", pinned: true, onSelect: () => void write() },
     { id: "refresh", icon: "retry", label: "Check for new mail", labelPolicy: "never", disabled: !readable.length, onSelect: () => void load(true) },
     { id: "settings", icon: "settings", label: "Mail settings", labelPolicy: "never", onSelect: () => setSettings(true) },
   ];
 
   const noAccounts = boxes !== undefined && boxes.length === 0;
-  const listTitle =
-    place.kind === "all" ? "All inboxes" : place.kind === "folder" ? place.name : SPECTRA_FOLDERS.find((entry) => entry.folder === place.folder)!.name;
-  const chips: { id: Chip; label: string; icon?: IconName }[] =
-    place.kind === "spectra"
-      ? []
-      : [
-          ...(sortingOn ? [{ id: "needs" as const, label: "Needs you", icon: "needsYou" as const }] : []),
-          { id: "unread", label: "Unread" },
-          { id: "attachments", label: "Has files", icon: "attach" },
-          ...(schools.size ? [{ id: "school" as const, label: "From school", icon: "school" as const }] : []),
-          { id: "people", label: "From people", icon: "person" },
-        ];
+  const chosen = scope === "all" ? null : boxOf(scope);
+  const folderName = folder.kind === "own" ? folder.name : STANDARD.find((entry) => entry.id === folder.id)!.name;
+  const scopeName = chosen ? chosen.nickname : (boxes?.length ?? 0) > 1 ? "All accounts" : boxes?.[0]?.nickname;
+  const unreadHere = standard === "inbox" ? readable.reduce((sum, box) => sum + box.unread, 0) : 0;
+  const outgoing = standard === "sentitems" || standard === "drafts";
+  const canArchive = standard !== "archive" && standard !== "deleteditems" && standard !== "sentitems" && standard !== "drafts";
+  const chips: { id: Chip; label: string; icon?: IconName }[] = !providerFolder
+    ? []
+    : [
+        ...(sortingOn && standard === "inbox" ? [{ id: "needs" as const, label: "Needs you", icon: "needsYou" as const }] : []),
+        { id: "unread", label: "Unread" },
+        ...(standard !== "starred" ? [{ id: "flagged" as const, label: "Starred", icon: "star" as const }] : []),
+        { id: "attachments", label: "Has files", icon: "attach" },
+        ...(schools.size && !outgoing ? [{ id: "school" as const, label: "From school", icon: "school" as const }] : []),
+        ...(!outgoing ? [{ id: "people" as const, label: "From people", icon: "person" as const }] : []),
+      ];
+
+  const sideCounts = {
+    inbox: readable.reduce((sum, box) => sum + box.unread, 0),
+    drafts: counts?.drafts ?? 0,
+    scheduled: counts?.scheduled ?? 0,
+    junkemail: readable.reduce((sum, box) => sum + (folders[box.connectionId]?.list.find((entry) => entry.well === "junkemail")?.unread ?? 0), 0),
+    failed: (counts?.failed ?? 0) > 0,
+  };
+
+  const readingTitle = (entry: Reading) =>
+    entry.kind === "mail"
+      ? (listing.items.find((item) => item.id === entry.id) ?? found?.find((item) => item.id === entry.id))?.subject || "Email"
+      : envelopes?.find((row) => row.id === entry.id)?.subject || "Sent email";
+
+  const openEnvelope = (row: EnvelopeWire) => show(row.state === "sent" ? { kind: "sent", id: row.id } : { kind: "compose", id: row.id });
+  const openId = open?.kind === "mail" || open?.kind === "sent" || open?.kind === "compose" ? open.id : null;
+
+  const providerList =
+    listing.error && !shown.length ? (
+      <Empty
+        icon="problem"
+        title="Couldn't open your mail"
+        tone="warn"
+        action={
+          <Button variant="secondary" onClick={() => void load(false)}>
+            Try again
+          </Button>
+        }
+      >
+        {listing.error}
+      </Empty>
+    ) : (listing.loading && !listing.items.length) || (searching && !found) ? (
+      <MailGhost />
+    ) : !shown.length ? (
+      envelopeFolder && envelopes?.length ? null : (
+        <Empty icon={found ? "search" : chip ? "filter" : standard === "inbox" ? "done" : "inbox"} title={found ? "No emails match" : chip ? "Nothing matches this filter" : standard === "inbox" ? "All caught up" : `Nothing in ${folderName}`}>
+          {found ? "Try other words." : chip ? "Click the filter again to see everything." : standard === "inbox" ? "New emails show up here as they arrive." : "Emails you move here show up here."}
+        </Empty>
+      )
+    ) : (
+      <>
+        <MailRows
+          items={shown}
+          now={now}
+          boxOf={boxOf}
+          showAccount={readable.length > 1 && folder.kind !== "own"}
+          outgoing={outgoing}
+          openId={open?.kind === "mail" ? open.id : null}
+          selected={selected}
+          leaving={leaving}
+          needs={needs}
+          canArchive={canArchive}
+          onOpen={(item) => show({ kind: "mail", id: item.id, connectionId: item.connectionId })}
+          onSelect={pick}
+          onQuick={quick}
+        />
+        {!found && Object.values(listing.next).some(Boolean) ? (
+          <div className="mail-more">
+            <Button variant="ghost" disabled={listing.loading} onClick={() => void load(true, true)}>
+              {listing.loading ? "Loading…" : "Show older emails"}
+            </Button>
+          </div>
+        ) : null}
+      </>
+    );
+
+  const envelopeList = envelopeFolder ? (
+    envelopes === undefined ? (
+      <MailGhost />
+    ) : envelopes.length ? (
+      <EnvelopeRows rows={envelopes} now={now} openId={openId} boxOf={boxOf} onOpen={openEnvelope} />
+    ) : standard === "scheduled" ? (
+      <Empty icon="clock" title="Nothing scheduled">
+        Open the menu next to Send and pick a time to have an email go later.
+      </Empty>
+    ) : standard === "drafts" && !targets.length ? (
+      <Empty icon="edit" title="No drafts" action={<NewDraftButton onWrite={() => void write()} />}>
+        Emails you start and don&apos;t send wait here.
+      </Empty>
+    ) : null
+  ) : null;
+
+  let list: React.ReactNode;
+  if (noAccounts && standard !== "drafts" && standard !== "scheduled") list = <ConnectHero />;
+  else if (standard === "scheduled") list = envelopeList;
+  else if (envelopeFolder && targets.length && !found) {
+    const writtenTitle = standard === "drafts" ? "Written in Spectra" : "Sent from Spectra";
+    const providerTitle = standard === "drafts" ? `In ${readable.length > 1 ? "your accounts" : readable[0]?.provider === "google" ? "Gmail" : "Outlook"}` : "In your accounts";
+    list = (
+      <>
+        {envelopes?.length ? <ListSection title={writtenTitle}>{envelopeList}</ListSection> : null}
+        {envelopes?.length && shown.length ? <ListSection title={providerTitle}>{providerList}</ListSection> : providerList}
+      </>
+    );
+  } else if (envelopeFolder && !targets.length) list = envelopeList ?? providerList;
+  else list = providerList;
 
   return (
-    <div className="spectra-wave-y relative flex h-full min-h-0 overflow-hidden text-[var(--text-primary)]">
+    <div className="mail-app spectra-wave-y relative flex h-full min-h-0 overflow-hidden text-[var(--text-primary)]">
       <div className="cal-page mail-page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-spectra-app-surface="true">
         <div className="cal-head">
           <PageHeader title="Mail" commands={commands} barLabel="Mail commands" />
         </div>
-        <div className="cal-body mail-body-grid" data-side="open">
-          <div className="cal-side-shell" data-spectra-section="mailboxes">
-            <nav className="cal-side mail-side" aria-label="Mailboxes">
-              <PlaceRow
-                name="All inboxes"
-                icon="inbox"
-                count={unreadAll}
-                on={place.kind === "all"}
-                disabled={!readable.length}
-                onPick={() => goTo({ kind: "all" })}
-              />
-              {(boxes ?? []).map((box) => (
-                <LayerGroup key={box.id} title={box.nickname} ink={boxInk(box.colour)} mark={box.provider === "microsoft" ? "outlook" : "google"}>
-                  {box.state === "send_only" ? (
-                    <li className="mail-side-note">
-                      <b>Sending only</b>
-                      <span>Gmail can send from Spectra for now. Reading it here comes later.</span>
-                    </li>
-                  ) : box.state === "needs_permission" ? (
-                    <li className="mail-side-note" data-tone="warn">
-                      <b>Spectra can&apos;t reach this mailbox</b>
-                      <button type="button" onClick={() => goConnect(box.provider, box.connectionId)}>
-                        Reconnect
-                      </button>
-                    </li>
-                  ) : folders[box.connectionId]?.error ? (
-                    <li className="mail-side-note" data-tone="warn">
-                      <span>{folders[box.connectionId]!.error}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setFolders((current) => {
-                            const next = { ...current };
-                            delete next[box.connectionId];
-                            return next;
-                          })
-                        }
-                      >
-                        Try again
-                      </button>
-                    </li>
-                  ) : (
-                    <FolderRows
-                      box={box}
-                      folders={folders[box.connectionId]?.list ?? null}
-                      place={place}
-                      onPick={(folder) => goTo({ kind: "folder", connectionId: box.connectionId, folderId: folder.id, name: `${folder.name} · ${box.nickname}` })}
-                    />
-                  )}
-                </LayerGroup>
-              ))}
-              <LayerGroup title="Written in Spectra" ink="var(--brand-primary)">
-                {SPECTRA_FOLDERS.map((entry) => (
-                  <li key={entry.folder}>
-                    <PlaceRow
-                      name={entry.name}
-                      icon={entry.icon}
-                      count={entry.folder === "drafts" ? (counts?.drafts ?? 0) : entry.folder === "scheduled" ? (counts?.scheduled ?? 0) : 0}
-                      alert={entry.folder === "drafts" && (counts?.failed ?? 0) > 0}
-                      on={place.kind === "spectra" && place.folder === entry.folder}
-                      onPick={() => goTo({ kind: "spectra", folder: entry.folder })}
-                    />
-                  </li>
-                ))}
-              </LayerGroup>
-              <div className="mail-side-foot">
-                <AddAccount />
-              </div>
-            </nav>
+        <div className="mail-frame" data-side={collapsed ? "closed" : "open"}>
+          <div className="mail-side-shell" data-spectra-section="mailboxes">
+            <MailSide
+              boxes={boxes ?? []}
+              scope={scope}
+              folder={folder}
+              folders={folders}
+              counts={sideCounts}
+              collapsed={collapsed}
+              onScope={changeScope}
+              onFolder={goTo}
+              onWrite={() => void write()}
+              onCollapse={setCollapsed}
+              onSettings={() => setSettings(true)}
+              onRetryFolders={(connectionId) =>
+                setFolders((current) => {
+                  const next = { ...current };
+                  delete next[connectionId];
+                  return next;
+                })
+              }
+            />
           </div>
 
-          <section className="cal-sheet mail-sheet" data-spectra-section="mail" data-open={open ? true : undefined}>
+          <section className="mail-sheet" data-spectra-section="mail" data-open={open ? true : undefined}>
             <div className="mail-list-col">
               <header className="mail-list-head">
-                <h2>{found ? `Results for “${search.trim()}”` : listTitle}</h2>
-                {place.kind !== "spectra" && readable.length ? (
-                  <SearchField value={search} onChange={setSearch} label="Search mail" placeholder="Search mail" className="mail-search" />
+                <div className="mail-list-title">
+                  <h2>{found ? `Results for “${search.trim()}”` : folderName}</h2>
+                  <span>
+                    {scopeName ?? ""}
+                    {unreadHere ? `${scopeName ? ", " : ""}${unreadHere} unread` : ""}
+                  </span>
+                </div>
+                {readable.length && providerFolder ? (
+                  <SearchField value={search} onChange={setSearch} label="Search mail" placeholder={`Search ${scopeName ?? "mail"}`} className="mail-search" />
                 ) : null}
                 {chips.length && readable.length ? (
                   <div className="mail-chips-row" role="group" aria-label="Show only">
@@ -479,122 +766,66 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
                   </div>
                 ) : null}
               </header>
+              {selected.size ? <BulkBar count={selected.size} canArchive={canArchive} onAction={bulk} onClear={() => setSelected(new Set())} /> : null}
 
-              <div className="mail-list-scroll">
-                {place.kind === "spectra" ? (
-                  <EnvelopeList
-                    rows={envelopes}
-                    folder={place.folder}
-                    now={now}
-                    open={open}
-                    boxOf={boxOf}
-                    onOpen={(row) => setOpen(row.state === "sent" ? { kind: "sent", id: row.id } : { kind: "compose", id: row.id })}
-                    onWrite={() => void write()}
-                  />
-                ) : noAccounts ? (
-                  <ConnectHero />
-                ) : !readable.length && boxes ? (
-                  <div className="mail-empty">
-                    <span className="mail-empty-mark" aria-hidden>
-                      <Icon name="send" size={24} />
-                    </span>
-                    <p>Nothing to read here yet</p>
-                    <span>Gmail sends from Spectra for now. Connect Outlook to read your mail here too.</span>
-                    <button type="button" className="mail-connect" onClick={() => goConnect("microsoft")}>
-                      <Icon name="outlook" size={16} />
-                      Connect Outlook
-                    </button>
-                  </div>
-                ) : listing.error && !shown.length ? (
-                  <div className="mail-empty">
-                    <span className="mail-empty-mark" data-tone="warn" aria-hidden>
-                      <Icon name="problem" size={24} />
-                    </span>
-                    <p>Couldn&apos;t open your mail</p>
-                    <span>{listing.error}</span>
-                    <Button variant="secondary" onClick={() => void load(false)}>
-                      Try again
-                    </Button>
-                  </div>
-                ) : (listing.loading && !listing.items.length) || (searching && !found) ? (
-                  <MailGhost />
-                ) : !shown.length ? (
-                  <div className="mail-empty">
-                    <span className="mail-empty-mark" aria-hidden>
-                      <Icon name={found ? "search" : "inbox"} size={24} />
-                    </span>
-                    <p>{found ? "No emails match" : chip ? "Nothing here" : "All caught up"}</p>
-                    <span>{found ? "Try other words, or search all inboxes." : chip ? "Nothing matches this filter. Tap it again to see everything." : "New emails show up here as they arrive."}</span>
-                  </div>
-                ) : (
-                  <ul className="mail-rows" aria-label={listTitle}>
-                    {shown.map((item, index) => {
-                      const box = boxOf(item.connectionId);
-                      return (
-                        <MailRow
-                          key={item.id}
-                          item={item}
-                          index={index}
-                          ink={boxInk(box?.colour)}
-                          account={readable.length > 1 ? box?.nickname : undefined}
-                          now={now}
-                          needs={needs.has(item.id)}
-                          leaving={leaving.has(item.id)}
-                          on={open?.kind === "mail" && open.id === item.id}
-                          onOpen={() => setOpen({ kind: "mail", id: item.id, connectionId: item.connectionId })}
-                        />
-                      );
-                    })}
-                    {!found && Object.values(listing.next).some(Boolean) ? (
-                      <li className="mail-more">
-                        <Button variant="ghost" disabled={listing.loading} onClick={() => void load(true, true)}>
-                          {listing.loading ? "Loading…" : "Show older emails"}
-                        </Button>
-                      </li>
-                    ) : null}
-                  </ul>
-                )}
-              </div>
+              <div className="mail-list-scroll">{list}</div>
             </div>
 
-            <div className="mail-pane">
-              {open?.kind === "compose" ? (
-                <MailCompose key={open.id} id={open.id} boxes={boxes ?? []} known={known} onClose={() => setOpen(null)} onSent={sent} />
-              ) : open?.kind === "sent" ? (
-                <SentEmail key={open.id} id={open.id} boxOf={boxOf} />
-              ) : open?.kind === "mail" ? (
-                (() => {
-                  const summary = shown.find((item) => item.id === open.id) ?? listing.items.find((item) => item.id === open.id);
-                  return summary ? (
-                    <MailReader
-                      key={summary.id}
-                      summary={summary}
-                      box={boxOf(summary.connectionId)}
-                      onAction={(action, message) => void act(action, message)}
-                      onRead={(id) => {
-                        setListing((current) => ({ ...current, items: current.items.map((item) => (item.id === id ? { ...item, unread: false } : item)) }));
-                        const box = boxOf(summary.connectionId);
-                        if (box && box.unread > 0) void noteUnread({ mailboxId: box.id, unread: box.unread - 1 }).catch(() => undefined);
-                      }}
+            <div className="mail-pane" data-tabs={drafts.length ? true : undefined}>
+              <div className="mail-pane-scroll">
+                {drafts.map((id) => (
+                  <div key={id} className="mail-pane-slot" hidden={!(open?.kind === "compose" && open.id === id)}>
+                    <MailCompose
+                      id={id}
+                      boxes={boxes ?? []}
+                      known={known}
+                      onClose={() => closeDraft(id)}
+                      onTitle={(draftId, title) => setTitles((current) => (current[draftId] === title ? current : { ...current, [draftId]: title }))}
+                      onSent={sent}
                     />
-                  ) : null;
-                })()
-              ) : (
-                <div className="mail-pane-empty">
-                  {noAccounts && place.kind !== "spectra" ? (
-                    <span>You can write one now. It waits in Drafts until an account is connected.</span>
-                  ) : (
-                    <>
-                      <span className="mail-envelope" aria-hidden />
-                      <p>{place.kind === "spectra" ? "Pick an email to open it" : "Pick an email to read it"}</p>
-                    </>
-                  )}
-                  <Button variant="secondary" onClick={() => void write()}>
-                    <Icon name="edit" size={16} />
-                    Write an email
-                  </Button>
-                </div>
-              )}
+                  </div>
+                ))}
+                {open?.kind === "sent" ? (
+                  <SentEmail key={open.id} id={open.id} boxOf={boxOf} />
+                ) : open?.kind === "mail" ? (
+                  (() => {
+                    const summary = shown.find((item) => item.id === open.id) ?? listing.items.find((item) => item.id === open.id);
+                    return summary ? (
+                      <MailReader
+                        key={summary.id}
+                        summary={summary}
+                        box={boxOf(summary.connectionId)}
+                        where={found ? null : folder.kind === "standard" && folder.id !== "scheduled" ? folder.id : null}
+                        folders={(folders[summary.connectionId]?.list ?? []).filter((entry) => !entry.well)}
+                        onAction={(action, message) => void act(action, message)}
+                        onMove={(message, to, name) => void moveAway([message], to, `Moved to ${name}`)}
+                        onRead={(id) => {
+                          patchItem(id, { unread: false });
+                          const box = boxOf(summary.connectionId);
+                          if (box && box.unread > 0) void noteUnread({ mailboxId: box.id, unread: box.unread - 1 }).catch(() => undefined);
+                        }}
+                      />
+                    ) : null;
+                  })()
+                ) : open ? null : (
+                  <BlankPane
+                    onWrite={() => void write()}
+                    selected={selected.size}
+                    hint={noAccounts ? "Write an email now. It waits in Drafts until you connect an account." : shown.length || envelopes?.length ? "Choose an email to read it." : "Nothing open."}
+                  />
+                )}
+              </div>
+              {drafts.length ? (
+                <MailTabs
+                  reading={reading ? { title: readingTitle(reading), on: open?.kind === reading.kind && open.id === reading.id } : null}
+                  drafts={drafts.map((id) => ({ id, title: titles[id] ?? "New email", on: open?.kind === "compose" && open.id === id }))}
+                  onReading={() => reading && setOpen(reading)}
+                  onCloseReading={closeReading}
+                  onDraft={(id) => setOpen({ kind: "compose", id })}
+                  onCloseDraft={closeDraft}
+                  onWrite={() => void write()}
+                />
+              ) : null}
             </div>
           </section>
         </div>
@@ -613,313 +844,156 @@ function ClearEmailParam({ router }: { router: ReturnType<typeof useRouter> }) {
   return null;
 }
 
-function PlaceRow({
-  name,
-  icon,
-  ink,
-  count,
-  on,
-  alert,
-  disabled,
-  onPick,
-}: {
-  name: string;
-  icon?: IconName;
-  ink?: string;
-  count: number;
-  on: boolean;
-  alert?: boolean;
-  disabled?: boolean;
-  onPick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="tasks-filter mail-place"
-      data-on={on || undefined}
-      aria-current={on ? "page" : undefined}
-      disabled={disabled}
-      style={{ "--filter-ink": ink ?? "var(--brand-primary)" } as CSSProperties}
-      onClick={onPick}
-    >
-      {icon ? <Icon name={icon} size={15} className="tasks-filter-icon" /> : <span className="tasks-filter-dot" aria-hidden />}
-      <span className="tasks-filter-name">{name}</span>
-      {alert ? <span className="mail-place-alert" aria-label="Something couldn't be sent" /> : null}
-      {count ? (
-        <span key={count} className="tasks-filter-count mail-count">
-          {count > 999 ? "999+" : count}
-        </span>
-      ) : null}
-    </button>
-  );
-}
-
-function FolderRows({ box, folders, place, onPick }: { box: MailboxWire; folders: MailFolder[] | null; place: Place; onPick: (folder: MailFolder) => void }) {
-  const [more, setMore] = useState(false);
-  if (!folders || !folders.length)
-    return (
-      <li className="mail-side-loading" aria-busy>
-        <span />
-        <span />
-      </li>
-    );
-  const known = folders.filter((folder) => folder.well);
-  const own = folders.filter((folder) => !folder.well);
-  const row = (folder: MailFolder) => (
-    <li key={folder.id}>
-      <PlaceRow
-        name={folder.name}
-        icon={folder.well ? FOLDER_ICON[folder.well] : "folder"}
-        ink={boxInk(box.colour)}
-        count={folder.well === "inbox" || !folder.well ? folder.unread : 0}
-        on={place.kind === "folder" && place.connectionId === box.connectionId && place.folderId === folder.id}
-        onPick={() => onPick(folder)}
-      />
-    </li>
-  );
-  return (
-    <>
-      {known.map(row)}
-      {own.length ? (
-        <li>
-          <button type="button" className="mail-more-folders" aria-expanded={more} onClick={() => setMore((value) => !value)}>
-            <Icon name="chevronRight" size={13} className="mail-more-caret" />
-            {more ? "Fewer folders" : `${own.length} more ${own.length === 1 ? "folder" : "folders"}`}
-          </button>
-        </li>
-      ) : null}
-      {more ? own.map(row) : null}
-    </>
-  );
-}
-
-function MailRow({
-  item,
-  index,
-  ink,
-  account,
-  now,
-  needs,
-  leaving,
-  on,
-  onOpen,
-}: {
-  item: MailSummary;
-  index: number;
-  ink: string;
-  account?: string;
-  now: number;
-  needs: boolean;
-  leaving: boolean;
-  on: boolean;
-  onOpen: () => void;
-}) {
-  return (
-    <li
-      className="mail-row"
-      data-unread={item.unread || undefined}
-      data-on={on || undefined}
-      data-leaving={leaving || undefined}
-      style={{ "--box-ink": ink, "--row-index": Math.min(index, 14) } as CSSProperties}
-    >
-      <button type="button" className="mail-row-hit" aria-current={on || undefined} onClick={onOpen}>
-        <span className="mail-row-stripe" aria-hidden />
-        <span className="mail-avatar" aria-hidden>
-          {initialOf(item.from)}
-        </span>
-        <span className="mail-row-main">
-          <span className="mail-row-line">
-            <span className="mail-row-from">{item.from ? recipientLabel(item.from) : "Unknown sender"}</span>
-            {needs ? (
-              <span className="mail-needs" title="Asks you for something">
-                <Icon name="needsYou" size={12} />
-              </span>
-            ) : null}
-            {item.attachments ? <Icon name="attach" size={13} className="mail-row-mark" aria-label="Has files" /> : null}
-            <time className="mail-row-time">{listTime(item.receivedAt, now)}</time>
-          </span>
-          <span className="mail-row-subject">{item.subject}</span>
-          <span className="mail-row-snippet">
-            {account ? <i>{account}</i> : null}
-            {item.snippet}
-          </span>
-        </span>
-      </button>
-    </li>
-  );
-}
-
-function EnvelopeList({
-  rows,
-  folder,
-  now,
-  open,
-  boxOf,
-  onOpen,
-  onWrite,
-}: {
-  rows: EnvelopeWire[] | undefined;
-  folder: "drafts" | "scheduled" | "sent";
-  now: number;
-  open: Open;
-  boxOf: (connectionId: string) => MailboxWire | undefined;
-  onOpen: (row: EnvelopeWire) => void;
-  onWrite: () => void;
-}) {
-  if (rows === undefined) return <MailGhost />;
-  if (!rows.length)
-    return (
-      <div className="mail-empty">
-        <span className="mail-empty-mark" aria-hidden>
-          <Icon name={folder === "drafts" ? "edit" : folder === "scheduled" ? "clock" : "send"} size={24} />
-        </span>
-        <p>{folder === "drafts" ? "No drafts" : folder === "scheduled" ? "Nothing scheduled" : "Nothing sent lately"}</p>
-        <span>
-          {folder === "drafts"
-            ? "Emails you start and don't send wait here."
-            : folder === "scheduled"
-              ? "Pick “Send later” next to Send to have an email go at a set time."
-              : "Emails sent from Spectra stay here for 30 days. Your account's Sent folder keeps them for good."}
-        </span>
-        {folder === "drafts" ? (
-          <Button variant="secondary" onClick={onWrite}>
-            <Icon name="edit" size={16} />
-            Write an email
-          </Button>
-        ) : null}
-      </div>
-    );
-  return (
-    <ul className="mail-rows">
-      {rows.map((row, index) => {
-        const box = row.connectionId ? boxOf(row.connectionId) : undefined;
-        const people = [...row.to, ...row.cc, ...row.bcc].map(recipientLabel);
-        const waiting = row.state === "scheduled" && row.editingAt !== undefined && (row.sendAt ?? 0) <= now;
-        const badge =
-          row.state === "failed"
-            ? { tone: "error", text: "Couldn't send" }
-            : row.state === "sending"
-              ? { tone: "info", text: "Sending" }
-              : row.state === "scheduled"
-                ? { tone: waiting ? "wait" : "info", text: waiting ? "Waiting for you" : `Sends ${sendLabel(row.sendAt ?? now, now)}` }
-                : row.state === "sent"
-                  ? { tone: "quiet", text: `Sent ${listTime(row.sentAt ?? row.updatedAt, now)}` }
-                  : row.origin === "ai"
-                    ? { tone: "quiet", text: "Written by Spectra" }
-                    : null;
-        const on = (open?.kind === "compose" || open?.kind === "sent") && open.id === row.id;
-        return (
-          <li key={row.id} className="mail-row is-envelope" data-on={on || undefined} style={{ "--box-ink": boxInk(box?.colour), "--row-index": Math.min(index, 14) } as CSSProperties}>
-            <button type="button" className="mail-row-hit" aria-current={on || undefined} onClick={() => onOpen(row)}>
-              <span className="mail-row-stripe" aria-hidden />
-              <span className="mail-row-main">
-                <span className="mail-row-line">
-                  <span className="mail-row-from">{people.length ? `To ${people.slice(0, 3).join(", ")}${people.length > 3 ? ` and ${people.length - 3} more` : ""}` : "No one yet"}</span>
-                  {row.attachments.length ? <Icon name="attach" size={13} className="mail-row-mark" aria-label="Carries artifacts" /> : null}
-                  <time className="mail-row-time">{listTime(row.updatedAt, now)}</time>
-                </span>
-                <span className="mail-row-subject">{row.subject || "(no subject)"}</span>
-                <span className="mail-row-snippet">{row.preview || (row.replyTo ? `Reply to “${row.replyTo.subject}”` : "Nothing written yet")}</span>
-                {badge ? (
-                  <span className="mail-badge" data-tone={badge.tone} title={row.state === "failed" ? row.lastError : undefined}>
-                    {badge.text}
-                  </span>
-                ) : null}
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 function SentEmail({ id, boxOf }: { id: Id<"emailEnvelopes">; boxOf: (connectionId: string) => MailboxWire | undefined }) {
   const row = useQuery(api.mail.envelope, useAuthedArgs({ id }, "account"));
   const html = useMemo(() => (row ? cleanEmail(row.bodyHtml || "<p></p>", { showImages: true }).html : ""), [row]);
-  if (row === undefined) return <div className="mail-paper is-loading" aria-busy />;
+  if (row === undefined) return <div className="mail-body-ghost" aria-busy />;
   if (row === null) return <div className="mail-reader-note">This email isn&apos;t here any more.</div>;
   const box = row.connectionId ? boxOf(row.connectionId) : undefined;
+  const people = [...row.to, ...row.cc, ...row.bcc];
   return (
-    <article className="mail-reader" style={{ "--box-ink": boxInk(box?.colour) } as CSSProperties}>
-      <header className="mail-reader-head">
-        <h2 className="mail-reader-subject">{row.subject || "(no subject)"}</h2>
-        <div className="mail-reader-from">
-          <span className="mail-avatar" aria-hidden>
-            <Icon name="send" size={15} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="mail-reader-sender">
-              <b>From {box?.address ?? "your account"}</b>
-            </p>
-            <p className="mail-reader-to">To {[...row.to, ...row.cc, ...row.bcc].map(recipientLabel).join(", ")}</p>
+    <article className="mail-reader" style={{ "--box-ink": boxInk(box?.colour) } as React.CSSProperties}>
+      <div className="mail-read">
+        <header className="mail-read-head">
+          <h2 className="mail-read-subject">{row.subject || "(no subject)"}</h2>
+          <div className="mail-read-tags">
+            {box ? (
+              <span className="mail-read-tag is-account">
+                <Icon name={box.provider === "microsoft" ? "outlook" : "google"} size={12} />
+                {box.nickname}
+              </span>
+            ) : null}
+            <span className="mail-read-tag is-quiet">Sent from Spectra</span>
           </div>
-          <time className="mail-reader-time">Sent {row.sentAt ? sendLabel(row.sentAt).replace(/^today at /, "today, ") : ""}</time>
-        </div>
-      </header>
-      <div className="mail-paper-wrap">
-        <EmailFrame html={`<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:20px 24px;font:14px/1.55 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#1b1b1f;background:#fff}</style></head><body>${html}</body></html>`} title={row.subject} />
+        </header>
+        <section className="mail-letter">
+          <div className="mail-letter-head">
+            <Avatar person={box ? { address: box.address } : null} size={42} />
+            <div className="mail-letter-who">
+              <p className="mail-letter-from">
+                <b>{box?.address ?? "Your account"}</b>
+              </p>
+              <p className="mail-letter-to is-static">to {people.map(recipientLabel).join(", ") || "no one"}</p>
+            </div>
+            <div className="mail-letter-side">
+              <time className="mail-letter-time">{row.sentAt ? sendLabel(row.sentAt) : ""}</time>
+            </div>
+          </div>
+          <div className="mail-letter-body">
+            <EmailFrame
+              html={`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent;color:${typeof window === "undefined" ? "#1b1b1f" : getComputedStyle(document.documentElement).getPropertyValue("--text-primary") || "#1b1b1f"}}body{padding:4px 0 28px;font:14.5px/1.6 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif}</style></head><body>${html}</body></html>`}
+              title={row.subject}
+            />
+            {plainWords(row.bodyHtml) ? null : <p className="mail-reader-note is-inline">This email had no words, only what it carried.</p>}
+          </div>
+          {row.attachments.length ? (
+            <section className="mail-files" aria-label="What it carried">
+              <header className="mail-files-head">
+                <b>
+                  {row.attachments.length} {row.attachments.length === 1 ? "artifact" : "artifacts"}
+                </b>
+              </header>
+              <ul>
+                {row.attachments.map((entry) => (
+                  <li key={entry.workId} className="mail-file">
+                    <span className="mail-file-open">
+                      <span className="mail-file-face">
+                        <Icon name="document" size={22} />
+                      </span>
+                      <span className="mail-file-words">
+                        <b>{entry.title}</b>
+                        <span>From your Library</span>
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </section>
       </div>
-      {plainWords(row.bodyHtml) ? null : <p className="mail-reader-note">This email had no words, only what it carried.</p>}
     </article>
-  );
-}
-
-/** To the provider's sign-in, with Mail ticked, and back here after. */
-function goConnect(provider: "microsoft" | "google", connectionId?: string) {
-  window.location.assign(connectHref(provider, hereForReturn(), { abilities: ["mail"], ...(connectionId ? { connectionId } : {}) }));
-}
-
-function AddAccount() {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="mail-add" data-open={open || undefined}>
-      <button type="button" className="mail-add-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <Icon name="add" size={14} />
-        Add an account
-      </button>
-      {open ? (
-        <div className="mail-add-options">
-          <button type="button" onClick={() => goConnect("microsoft")}>
-            <Icon name="outlook" size={16} />
-            Outlook
-          </button>
-          <button type="button" onClick={() => goConnect("google")}>
-            <Icon name="google" size={16} />
-            Gmail
-          </button>
-        </div>
-      ) : null}
-    </div>
   );
 }
 
 function ConnectHero() {
   return (
-    <div className="mail-hero">
-      <span className="mail-envelope is-big" aria-hidden />
-      <p>Bring your email here</p>
-      <span>Read Outlook and write emails with Spectra&apos;s editor. Gmail can send from here for now.</span>
-      <div className="mail-hero-actions">
-        <button type="button" className="mail-connect" onClick={() => goConnect("microsoft")}>
-          <Icon name="outlook" size={16} />
-          Connect Outlook
-        </button>
-        <button type="button" className="mail-connect" data-quiet onClick={() => goConnect("google")}>
-          <Icon name="google" size={16} />
-          Connect Gmail
-        </button>
-      </div>
+    <Empty
+      icon="mail"
+      title="Bring your email here"
+      action={
+        <span className="mail-empty-actions">
+          <Button variant="secondary" onClick={() => goConnect("microsoft")}>
+            <Icon name="outlook" size={16} />
+            Connect Outlook
+          </Button>
+          <Button variant="secondary" onClick={() => goConnect("google")}>
+            <Icon name="google" size={16} />
+            Connect Gmail
+          </Button>
+        </span>
+      }
+    >
+      Read, reply and file your Outlook and Gmail mail here, together or one account at a time.
+    </Empty>
+  );
+}
+
+/** The reading pane with nothing open: what to do, quietly, as Outlook says it. */
+function BlankPane({ hint, selected, onWrite }: { hint: string; selected: number; onWrite: () => void }) {
+  return (
+    <div className="mail-pane-empty">
+      <span className="mail-pane-empty-mark" aria-hidden>
+        <Icon name="mail" size={26} />
+      </span>
+      <p>{selected ? `${selected} selected. Use the tools above the list.` : hint}</p>
+      <Button variant="secondary" onClick={onWrite}>
+        <Icon name="edit" size={16} />
+        New email
+      </Button>
     </div>
   );
 }
 
-function MailGhost() {
-  return (
-    <div className="mail-ghost" aria-hidden>
-      {Array.from({ length: 7 }, (_, index) => (
-        <span key={index} style={{ "--row-index": index } as CSSProperties} />
-      ))}
+/**
+ * The emails open at once, along the bottom of Mail as Outlook keeps them,
+ * drawn as the Library's tabs: the one being read, then each being written.
+ */
+function MailTabs({
+  reading,
+  drafts,
+  onReading,
+  onCloseReading,
+  onDraft,
+  onCloseDraft,
+  onWrite,
+}: {
+  reading: { title: string; on: boolean } | null;
+  drafts: { id: Id<"emailEnvelopes">; title: string; on: boolean }[];
+  onReading: () => void;
+  onCloseReading: () => void;
+  onDraft: (id: Id<"emailEnvelopes">) => void;
+  onCloseDraft: (id: Id<"emailEnvelopes">) => void;
+  onWrite: () => void;
+}) {
+  const tab = (key: string, icon: IconName, title: string, on: boolean, choose: () => void, close: () => void) => (
+    <div key={key} className="mail-tab" data-on={on || undefined}>
+      <button type="button" className="mail-tab-body" aria-current={on ? "page" : undefined} onClick={choose}>
+        <Icon name={icon} size={14} />
+        <span>{title}</span>
+      </button>
+      <button type="button" className="mail-tab-close" aria-label={`Close ${title}`} onClick={close}>
+        <Icon name="close" size={12} />
+      </button>
     </div>
+  );
+  return (
+    <nav className="mail-tabs" aria-label="Open emails">
+      {reading ? tab("reading", "mail", reading.title, reading.on, onReading, onCloseReading) : null}
+      {drafts.map((entry) => tab(entry.id, "edit", entry.title, entry.on, () => onDraft(entry.id), () => onCloseDraft(entry.id)))}
+      <button type="button" className="mail-tab-new" aria-label="Write another email" title="Write another email" onClick={onWrite}>
+        <Icon name="add" size={14} />
+      </button>
+    </nav>
   );
 }

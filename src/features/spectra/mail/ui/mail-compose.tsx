@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation } from "convex/react";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import type { MailboxWire } from "../../../../../convex/mail";
 import { useQuery } from "../../data/use-kept-query";
 import { useAuthedArgs } from "../../data/use-authed-args";
 import { TaskLinks } from "../../components/task/task-links";
-import { boxInk } from "../ink";
+import { goConnect, sendFailure } from "../connect-mail";
 import { addRecipients, readRecipients, recipientLabel, type Recipient } from "../recipients";
 import { mondayMorning, sendLabel, tomorrowMorning } from "../when-words";
 
@@ -29,10 +29,13 @@ const ArtifactRichTextEditor = dynamic(() => import("../../components/artifact-r
 });
 
 /*
- * Writing an email (docs/workspace/05-mail.md, "The Email artifact"): the
- * envelope on top, Spectra's editor for the words, artifacts from the Library
- * carried as links, and Send (with ten seconds to undo) or Schedule. It saves
- * as the person writes; closing an empty one leaves nothing behind.
+ * Writing an email (docs/workspace/05-mail.md, "The Email artifact"), laid
+ * out as Outlook does: Send and the draft's tools in the bar on top; one box
+ * with the From, To, Cc and Subject lines; what it carries from the Library;
+ * then Spectra's editor filling the rest of the pane. A failed send says why
+ * here, with the button that fixes it. It saves as the person writes;
+ * closing an empty one leaves nothing behind. Several can be open at once,
+ * each a tab along the bottom of Mail.
  */
 
 type Draft = {
@@ -56,6 +59,7 @@ export function MailCompose({
   boxes,
   known,
   onClose,
+  onTitle,
   onSent,
 }: {
   id: Id<"emailEnvelopes">;
@@ -63,6 +67,8 @@ export function MailCompose({
   /** Addresses seen in the lists, offered as the person types. */
   known: readonly Recipient[];
   onClose: () => void;
+  /** Its name for the tab along the bottom: the subject, or what it is. */
+  onTitle?: (id: Id<"emailEnvelopes">, title: string) => void;
   /** After Send or Schedule; the email can be brought back with Undo. */
   onSent: (id: Id<"emailEnvelopes">, scheduled: boolean, sendAt: number) => void;
 }) {
@@ -148,6 +154,13 @@ export function MailCompose({
     blank.current = row?.state === "draft" && Boolean(draft) && empty;
   }, [row?.state, draft, empty]);
 
+  // The tab along the bottom shows the subject as it is typed.
+  const tabTitle = draft ? draft.subject.trim() || (row?.replyTo ? `Reply to ${row.replyTo.from ?? "an email"}` : "New email") : "";
+  useEffect(() => {
+    if (tabTitle) onTitle?.(id, tabTitle);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tabTitle, id]);
+
   async function close() {
     if (row?.state === "draft" && empty && !pending.current) {
       await remove({ id }).catch(() => undefined);
@@ -193,14 +206,22 @@ export function MailCompose({
 
   const scheduled = row.state === "scheduled" || row.state === "sending";
   const waiting = row.state === "scheduled" && row.editingAt !== undefined && (row.sendAt ?? 0) <= now;
-  const from = senders.find((box) => box.connectionId === draft.connectionId) ?? null;
   const replying = row.replyTo;
+  const failure = row.state === "failed" ? sendFailure(row.lastError) : null;
+  // The account it went from, even one that lost its permission (and so can't be picked to send).
+  const account = boxes.find((box) => box.connectionId === draft.connectionId) ?? null;
+  const kind = replying
+    ? replying.mode === "forward"
+      ? `Forward “${replying.subject || "(no subject)"}”`
+      : `Reply to ${replying.from ?? "their email"}`
+    : row.state === "draft" && empty
+      ? "New email"
+      : "Draft";
 
   return (
     <article
       className="mail-compose"
       data-leaving={leaving ?? undefined}
-      style={{ "--box-ink": boxInk(from?.colour) } as CSSProperties}
       aria-label={draft.subject ? `Email: ${draft.subject}` : "New email"}
       onKeyDown={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
@@ -209,161 +230,15 @@ export function MailCompose({
         }
       }}
     >
-      <header className="mail-compose-top">
-        <span className="mail-compose-kind">
-          <Icon name={replying ? "reply" : "edit"} size={15} />
-          {replying ? (replying.mode === "forward" ? "Forward" : "Reply") : "New email"}
-        </span>
-        <span className="mail-saved" data-state={saving} aria-live="polite">
-          {saving === "saving" ? "Saving" : saving === "saved" ? "Saved" : saving === "failed" ? "Not saved" : ""}
-        </span>
-        <IconButton icon="close" label="Close" size="compact" onClick={() => void close()} />
-      </header>
-
-      {row.state === "failed" ? (
-        <div className="mail-banner" data-tone="error" role="status">
-          <Icon name="problem" size={16} />
-          <span>
-            <b>Couldn&apos;t send.</b> {row.lastError ?? "The mail provider refused it."}
-          </span>
-          <Button
-            variant="secondary"
-            onClick={() =>
-              void retry({ id })
-                .then(() => onSent(id, false, Date.now()))
-                .catch((error) => toast.error(words(error)))
-            }
-          >
-            Try again
-          </Button>
-        </div>
-      ) : scheduled ? (
-        <div className="mail-banner" data-tone={waiting ? "wait" : "info"} role="status">
-          <Icon name="clock" size={16} />
-          <span>
-            {row.state === "sending"
-              ? "Sending now."
-              : waiting
-                ? "Waiting for you to finish. It goes a minute after you stop writing."
-                : `Sends ${sendLabel(row.sendAt ?? now, now)}. Changes you make go with it.`}
-          </span>
-          {row.state === "scheduled" ? (
-            <Button variant="secondary" onClick={() => void unsend({ id }).catch((error) => toast.error(words(error)))}>
-              Unschedule
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="mail-fields">
-        <div className="mail-field">
-          <span className="mail-field-name">From</span>
-          {senders.length ? (
-            <SelectField
-              ariaLabel="Send from"
-              size="sm"
-              value={draft.connectionId ?? ""}
-              onChange={(value) => change({ connectionId: value as Id<"cloudConnections"> })}
-              placeholder="Choose an account"
-              options={senders.map((box) => ({ value: box.connectionId, label: box.nickname === box.address ? box.address : `${box.nickname} · ${box.address}` }))}
-              triggerClassName="mail-from"
-            />
-          ) : (
-            <span className="mail-field-note">Connect Outlook or Gmail to send. You can still write it now.</span>
-          )}
-        </div>
-        <RecipientField label="To" value={draft.to} known={known} autoFocus={!draft.to.length && !replying} onChange={(to) => change({ to })}>
-          {showCopies ? null : (
-            <button type="button" className="mail-copies" onClick={() => setShowCopies(true)}>
-              Cc Bcc
-            </button>
-          )}
-        </RecipientField>
-        {showCopies ? (
-          <>
-            <RecipientField label="Cc" value={draft.cc} known={known} onChange={(cc) => change({ cc })} />
-            <RecipientField label="Bcc" value={draft.bcc} known={known} onChange={(bcc) => change({ bcc })} />
-          </>
-        ) : null}
-        <label className="mail-field">
-          <span className="mail-field-name">Subject</span>
-          <input
-            className="mail-subject"
-            value={draft.subject}
-            maxLength={500}
-            placeholder="What it's about"
-            onChange={(event) => change({ subject: event.target.value })}
-          />
-        </label>
-      </div>
-
-      <div className="mail-body">
-        <ArtifactRichTextEditor
-          value={draft.bodyHtml}
-          format="html"
-          variant="planner"
-          label="Email"
-          placeholder="Write your email"
-          autoFocus={Boolean(replying)}
-          onChange={(bodyHtml) => change({ bodyHtml })}
-        />
-        {replying?.from || row.quoteHtml ? (
-          <p className="mail-quote-note">
-            <Icon name="reply" size={13} />
-            {replying?.mode === "forward" ? "The forwarded email goes underneath." : `${replying?.from ?? "Their"} email goes underneath.`}
-          </p>
-        ) : null}
-        <div className="mail-attach">
-          <TaskLinks
-            bare
-            canEdit
-            addLabel="Attach from Library"
-            pickFirst={false}
-            ids={draft.attachments.map((entry) => entry.workId)}
-            onChange={(ids) =>
-              change({
-                attachments: ids.map((workId) => draft.attachments.find((entry) => entry.workId === workId) ?? { workId: workId as Id<"spectraArtifacts">, title: "" }),
-              })
-            }
-          />
-        </div>
-      </div>
-
-      <footer className="mail-compose-foot">
-        <IconButton
-          icon="trash"
-          label={row.state === "draft" || row.state === "failed" ? "Delete draft" : "Delete"}
-          onClick={() =>
-            void remove({ id })
-              .then(() => {
-                pending.current = null;
-                onClose();
-                toast("Draft deleted");
-              })
-              .catch((error) => toast.error(words(error)))
-          }
-        />
-        <span className="mail-foot-hint">Ctrl Enter sends</span>
-        <Popover open={picking} onOpenChange={setPicking}>
-          <PopoverAnchor asChild>
-            <span className="mail-pick-anchor" aria-hidden />
-          </PopoverAnchor>
-          <PopoverContent align="end" side="top" className="mail-pick">
-            <SchedulePicker
-              onPick={(at) => {
-                setPicking(false);
-                void go(at);
-              }}
-            />
-          </PopoverContent>
-        </Popover>
+      {/* Send sits at the top, where Outlook keeps it, clear of the island below. */}
+      <header className="mail-bar">
         <SplitButton
           className="mail-send"
           label={
-            <>
-              <Icon name="send" size={16} />
+            <span className="mail-send-label" title="Ctrl Enter sends">
+              <Icon name="send" size={15} />
               {scheduled ? "Send now" : "Send"}
-            </>
+            </span>
           }
           disabled={busy || !senders.length}
           onClick={() => void go()}
@@ -379,7 +254,159 @@ export function MailCompose({
             else window.setTimeout(() => setPicking(true), 0);
           }}
         />
-      </footer>
+        <Popover open={picking} onOpenChange={setPicking}>
+          <PopoverAnchor asChild>
+            <span className="mail-pick-anchor" aria-hidden />
+          </PopoverAnchor>
+          <PopoverContent align="start" side="bottom" className="mail-pick">
+            <SchedulePicker
+              onPick={(at) => {
+                setPicking(false);
+                void go(at);
+              }}
+            />
+          </PopoverContent>
+        </Popover>
+        <span className="mail-bar-title">{kind}</span>
+        <span className="mail-saved" data-state={saving} aria-live="polite">
+          {saving === "saving" ? "Saving" : saving === "saved" ? "Saved" : saving === "failed" ? "Not saved" : ""}
+        </span>
+        <IconButton
+          icon="trash"
+          label={row.state === "draft" || row.state === "failed" ? "Delete draft" : "Delete"}
+          size="compact"
+          onClick={() =>
+            void remove({ id })
+              .then(() => {
+                pending.current = null;
+                onClose();
+                toast("Draft deleted");
+              })
+              .catch((error) => toast.error(words(error)))
+          }
+        />
+        <IconButton icon="close" label="Close" size="compact" onClick={() => void close()} />
+      </header>
+
+      <div className="mail-compose-body">
+        {failure ? (
+          <div className="mail-banner" data-tone="error" role="status">
+            <Icon name="problem" size={16} />
+            <span>
+              <b>Couldn&apos;t send.</b> {failure.words}
+            </span>
+            {failure.reconnect && account ? (
+              <Button variant="secondary" onClick={() => goConnect(account.provider, account.connectionId)}>
+                Reconnect {account.provider === "google" ? "Gmail" : "Outlook"}
+              </Button>
+            ) : null}
+            {failure.chooseAnother ? null : (
+              <Button
+                variant={failure.reconnect ? "ghost" : "secondary"}
+                onClick={() =>
+                  void retry({ id })
+                    .then(() => onSent(id, false, Date.now()))
+                    .catch((error) => toast.error(words(error)))
+                }
+              >
+                Try again
+              </Button>
+            )}
+          </div>
+        ) : scheduled ? (
+          <div className="mail-banner" data-tone={waiting ? "wait" : "info"} role="status">
+            <Icon name="clock" size={16} />
+            <span>
+              {row.state === "sending"
+                ? "Sending now."
+                : waiting
+                  ? "Waiting for you to finish. It goes a minute after you stop writing."
+                  : `Sends ${sendLabel(row.sendAt ?? now, now)}. Changes you make go with it.`}
+            </span>
+            {row.state === "scheduled" ? (
+              <Button variant="secondary" onClick={() => void unsend({ id }).catch((error) => toast.error(words(error)))}>
+                Unschedule
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="mail-fields">
+          <div className="mail-field">
+            <span className="mail-field-name">From</span>
+            {senders.length ? (
+              <SelectField
+                ariaLabel="Send from"
+                size="sm"
+                value={draft.connectionId ?? ""}
+                onChange={(value) => change({ connectionId: value as Id<"cloudConnections"> })}
+                placeholder="Choose an account"
+                options={senders.map((box) => ({ value: box.connectionId, label: box.nickname === box.address ? box.address : `${box.nickname} (${box.address})` }))}
+                triggerClassName="mail-from"
+              />
+            ) : (
+              <span className="mail-field-note">Connect Outlook or Gmail to send. You can still write it now.</span>
+            )}
+          </div>
+          <RecipientField label="To" value={draft.to} known={known} autoFocus={!draft.to.length && !replying} onChange={(to) => change({ to })}>
+            {showCopies ? null : (
+              <button type="button" className="mail-copies" onClick={() => setShowCopies(true)}>
+                Cc Bcc
+              </button>
+            )}
+          </RecipientField>
+          {showCopies ? (
+            <>
+              <RecipientField label="Cc" value={draft.cc} known={known} onChange={(cc) => change({ cc })} />
+              <RecipientField label="Bcc" value={draft.bcc} known={known} onChange={(bcc) => change({ bcc })} />
+            </>
+          ) : null}
+          <label className="mail-field">
+            <span className="mail-field-name">Subject</span>
+            <input
+              className="mail-subject"
+              value={draft.subject}
+              maxLength={500}
+              placeholder="Add a subject"
+              onChange={(event) => change({ subject: event.target.value })}
+            />
+          </label>
+        </div>
+
+        <div className="mail-attach">
+          <TaskLinks
+            bare
+            canEdit
+            addLabel="Attach from Library"
+            pickFirst={false}
+            ids={draft.attachments.map((entry) => entry.workId)}
+            onChange={(ids) =>
+              change({
+                attachments: ids.map((workId) => draft.attachments.find((entry) => entry.workId === workId) ?? { workId: workId as Id<"spectraArtifacts">, title: "" }),
+              })
+            }
+          />
+        </div>
+
+        <div className="mail-body">
+          <ArtifactRichTextEditor
+            value={draft.bodyHtml}
+            format="html"
+            variant="planner"
+            label="Email"
+            placeholder="Write your email"
+            autoFocus={Boolean(replying)}
+            onChange={(bodyHtml) => change({ bodyHtml })}
+          />
+          {replying?.from || row.quoteHtml ? (
+            <p className="mail-quote-note">
+              <Icon name="reply" size={13} />
+              {replying?.mode === "forward" ? "The forwarded email goes underneath." : `${replying?.from ?? "Their"} email goes underneath.`}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
       {leaving ? (
         <span className="mail-flight" aria-hidden>
           <Icon name={leaving === "scheduled" ? "clock" : "send"} size={22} />

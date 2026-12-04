@@ -147,6 +147,10 @@ export async function streamAgentBench(input: {
   releaseNumber?: number;
   /** The editor's newest draft, so a rerun right after an edit uses it. */
   content?: unknown;
+  /** Earlier turns of a Try it conversation, oldest first. */
+  history?: Array<{ role: "user" | "assistant"; content: string }>;
+  /** Files sent with this message, as the composer reads them. */
+  attachments?: Array<{ name: string; mimeType: string; size: number; handling: string; data?: string }>;
   signal?: AbortSignal;
   onText: (text: string) => void;
 }): Promise<BenchRun> {
@@ -163,6 +167,8 @@ export async function streamAgentBench(input: {
       ...(input.target === "release" && input.releaseNumber !== undefined
         ? { releaseNumber: input.releaseNumber }
         : {}),
+      ...(input.history?.length ? { history: input.history } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     }),
     signal: input.signal,
   });

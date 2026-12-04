@@ -1,8 +1,6 @@
 "use client";
 
-import { ConnectedSection, type ConnectedSource } from "./connected-section";
 import { useTypeHidden } from "./hidden-types";
-import { FolderIssueMark } from "../bridge/folder-issues";
 import { ShelfSection } from "./shelf-fold";
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -24,6 +22,7 @@ import { classWorkspaceIdentity, isClassWorkspace } from "./class-shelf";
 import { DueTask } from "./due-task";
 import { LibraryShelfSkeleton } from "./library-shelf-skeleton";
 import { PlaceRow, type WorkPicking } from "./library-note";
+import { FolderCards } from "./folder-cards";
 import { relativeTime, workspaceInk } from "./node-identity";
 import { groupByWhen } from "./shelf-model";
 import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
@@ -99,7 +98,6 @@ export function LibraryShelf({
   onMenu,
   onNewWorkspace,
   picking,
-  onOpenSource,
 }: {
   /** The top level of the Library, as the list would show it. */
   nodes: readonly TreeNode[];
@@ -110,8 +108,6 @@ export function LibraryShelf({
   onMenu: (event: React.MouseEvent, node: TreeNode) => void;
   onNewWorkspace?: () => void;
   picking?: WorkPicking;
-  /** Opens a connected computer or account in the Library. */
-  onOpenSource?: (source: ConnectedSource) => void;
 }) {
   const book = useClassBook();
   const shelfSelection = useShelfSelection();
@@ -144,13 +140,11 @@ export function LibraryShelf({
     ({ nodeId, intoPlaceId }) => (intoPlaceId ? moveInto(nodeId, intoPlaceId) : undefined),
     !picking,
   );
-  const loose = [
-    ...nodes.filter((node) => node.kind !== "workspace" && isPlaceNode(node)),
-    ...nodes.filter((node) => !isPlaceNode(node)),
-  ];
+  // Folders kept at the top wear the same folders as inside a workspace; the rare loose work sits beside.
+  const folders = nodes.filter((node) => node.kind !== "workspace" && isPlaceNode(node));
+  const loose = nodes.filter((node) => !isPlaceNode(node));
   const shownLoose = allLoose ? loose : loose.slice(0, LOOSE_SHOWN);
-  // Work with no other home is General's; beside the workspaces sit the folders kept at the top.
-  const looseTitle = loose.every(isPlaceNode) ? "Folders" : "Folders and loose items";
+  const looseTitle = "Loose items";
   // ManageBac's tasks are touched by every sync, not by the student; they live on each class's page.
   const recentWork = recent.nodes.filter((node) => node.source?.blueprintKey !== "planner_task");
   const recentItems = useShelfStacks(recentWork);
@@ -228,6 +222,12 @@ export function LibraryShelf({
           </ShelfSection>
         ) : null}
 
+        {folders.length ? (
+          <ShelfSection foldKey="library:folders" id="shelf-folders" title="Folders" count={folders.length}>
+            <FolderCards folders={folders} now={now} onOpen={onOpen} onMenu={onMenu} picking={picking} onGather={beginDrag} />
+          </ShelfSection>
+        ) : null}
+
         {comingUp.length && !tasksHidden ? (
           <ShelfSection foldKey="library:coming-up" id="shelf-coming-up" title="Due soon">
             <ol className="class-due">
@@ -253,13 +253,8 @@ export function LibraryShelf({
 
       </div>
 
-      {loose.length || onOpenSource ? (
+      {loose.length ? (
         <aside aria-label={looseTitle} className="library-shelf-side">
-          {onOpenSource ? (
-            <ShelfSection foldKey="library:connected" id="shelf-connected" title="Connected">
-              <ConnectedSection bare activeKey={null} onOpen={onOpenSource} />
-            </ShelfSection>
-          ) : null}
           {loose.length ? (
           <ShelfSection foldKey="library:loose" id="shelf-loose" title={looseTitle}>
             <ul className="library-loose">
@@ -268,11 +263,9 @@ export function LibraryShelf({
                   key={node.nodeId}
                   className="library-loose-slot"
                   data-shelf-drag={node.nodeId}
-                  data-shelf-place={isPlaceNode(node) ? (node.target?.nodeId ?? node.nodeId) : undefined}
                   onPointerDown={(event) => beginDrag(event, node.nodeId, false, true)}
                 >
                   <PlaceRow node={node} onOpen={onOpen} onMenu={onMenu} picking={picking} />
-                  <FolderIssueMark nodeId={node.target?.nodeId ?? node.nodeId} className="library-loose-issue" />
                 </li>
               ))}
             </ul>

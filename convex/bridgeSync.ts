@@ -9,7 +9,7 @@ import type { MutationCtx } from "./_generated/server";
 import { getActorForAccountId, getAuthenticatedActor } from "./identityShared";
 import { activeDevice, digest, requireDevice } from "./bridgeAuth";
 import { moveSignal } from "./deviceMovesShared";
-import { createFolderNode, placeSourceNode, purgeNode, purgeSourceNodes, trashNode, findNodesForSource, findPrimaryNode, moveNode, renameNode, restoreTrashedNode, ensureGeneralNode, artifactSummaryFor, ARTIFACT_SUMMARY_READ_MODEL_VERSION } from "./orgTreeShared";
+import { createFolderNode, placeSourceNode, purgeNode, purgeSourceNodes, trashNode, findNodesForSource, findPrimaryNode, moveNode, renameNode, restoreTrashedNode, ensureGeneralNode, isGeneralWorkspace, artifactSummaryFor, ARTIFACT_SUMMARY_READ_MODEL_VERSION } from "./orgTreeShared";
 import { z } from "zod";
 import {
   activeReplicaWriteTarget,
@@ -405,9 +405,31 @@ async function mountRootFor(
     const { node } = await ensureGeneralNode(ctx, actor.accountId, actor.schoolId);
     return { rootNodeId: node._id };
   }
-  const classNode = matchClass(rootLabel, await classWorkspaceNodes(ctx, actor.accountId));
-  const rootNode = await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: rootLabel, parentId: classNode?._id ?? null });
+  const rootNode = await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: rootLabel, parentId: await mountPlaceFor(ctx, actor, rootLabel) });
   return { rootNodeId: rootNode._id };
+}
+
+/** Whether a node is General, where synced folders land when nothing else fits. */
+async function isGeneralPlace(ctx: MutationCtx, nodeId: Id<"orgNodes">) {
+  const node = await ctx.db.get(nodeId);
+  if (!node || node.kind !== "workspace" || !node.sourceId) return false;
+  const workspaceId = ctx.db.normalizeId("spectraWorkspaces", node.sourceId);
+  const workspace = workspaceId ? await ctx.db.get(workspaceId) : null;
+  return !!workspace && isGeneralWorkspace(workspace);
+}
+
+/**
+ * The place a synced folder lands in: the class it is named for, else
+ * General. A folder never lands loose at the top of the Library.
+ */
+async function mountPlaceFor(
+  ctx: MutationCtx,
+  actor: { accountId: Id<"accounts">; schoolId: Id<"schools"> },
+  rootLabel: string,
+): Promise<Id<"orgNodes">> {
+  const classNode = matchClass(rootLabel, await classWorkspaceNodes(ctx, actor.accountId));
+  if (classNode) return classNode._id;
+  return (await ensureGeneralNode(ctx, actor.accountId, actor.schoolId)).node._id;
 }
 
 async function failStorageTransitionForRequest(
@@ -554,7 +576,8 @@ async function joinLargerFolder(
   if (!root || root.kind !== "folder" || root.deletedAt !== undefined) return;
   if (root.bridgeFolder?.mountId === mount._id && root.bridgeFolder.path === prefix) return;
   await ctx.db.patch(root._id, { bridgeFolder: { mountId: mount._id, path: prefix } });
-  if (root.parentId !== null) return;
+  // Only a folder still where it first landed follows: one filed elsewhere stays.
+  if (root.parentId !== null && !(await isGeneralPlace(ctx, root.parentId))) return;
   const parts = prefix.split("/");
   const parent = parts.length > 1
     ? await ensureMountFolder(ctx, actor, mount, parts.slice(0, -1))
@@ -581,14 +604,21 @@ export const registerMount = mutation({
     if (input.selectedFile && (input.fileCount > 1 || input.rootLabel !== input.selectedFile)) throw new Error("BRIDGE_FILE_SELECTION_INVALID");
     if (args.provider && input.selectedFile) throw new Error("BRIDGE_FILE_SELECTION_INVALID");
     const byRootKey = await ctx.db.query("bridgeMounts").withIndex("by_device_root_key", (q) => q.eq("deviceId", device._id).eq("rootKey", input.rootKey)).unique();
-    const [activeMounts, detachedMounts] = await Promise.all([
-      ctx.db.query("bridgeMounts").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "active")).take(500),
-      ctx.db.query("bridgeMounts").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "detached")).take(500),
-    ]);
-    const sameLabelLegacy = [...activeMounts, ...detachedMounts].filter((mount) => mount.rootLabel === input.rootLabel && !mount.rootKey && mount.selectedFile === input.selectedFile);
     const byGrant = await ctx.db.query("bridgeMounts").withIndex("by_device_grant", (q) => q.eq("deviceId", device._id).eq("grantId", input.grantId)).unique();
-    const existing = byRootKey ?? byGrant ?? (sameLabelLegacy.length === 1 ? sameLabelLegacy[0] : null);
+    const direct = byRootKey ?? byGrant;
     const now = Date.now();
+    // Reading every mount of the device puts each in this mutation's read set,
+    // so the Bridge registering its folders side by side conflicted on every
+    // write (BE-1). The frequent case, a rescan of a known folder inside its
+    // stamp window, has no legacy twin to look for and reads only its own row.
+    const quietRescan = direct !== null && direct.rootLabel === input.rootLabel && direct.state === "active" && now - (direct.lastScanAt ?? 0) < MOUNT_SCAN_STAMP_MS;
+    const sameLabelLegacy = quietRescan
+      ? []
+      : (await Promise.all([
+          ctx.db.query("bridgeMounts").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "active")).take(500),
+          ctx.db.query("bridgeMounts").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "detached")).take(500),
+        ])).flat().filter((mount) => mount.rootLabel === input.rootLabel && !mount.rootKey && mount.selectedFile === input.selectedFile);
+    const existing = direct ?? (sameLabelLegacy.length === 1 ? sameLabelLegacy[0] : null);
     if (existing) {
       if (existing.selectedFile !== input.selectedFile || existing.provider !== args.provider) throw new Error("BRIDGE_SELECTION_SCOPE_CHANGED");
       // Its folder was deleted in the Library: the same grant stays stopped.
@@ -604,11 +634,10 @@ export const registerMount = mutation({
         const { rootNodeId } = await mountRootFor(ctx, actor, input);
         await ctx.db.patch(existing._id, { rootOrgNodeId: rootNodeId, updatedAt: now });
       }
-      if (!input.selectedFile && existingRoot && existing.state !== "active" && existingRoot.parentId === null) {
-        // A folder coming back (a reinstall, a re-pair) settles into its class
-        // if it was left at the top level.
-        const classNode = matchClass(input.rootLabel, await classWorkspaceNodes(ctx, actor.accountId));
-        if (classNode) await moveNode(ctx, (await ctx.db.get(existingRoot._id))!, { parentId: classNode._id });
+      if (!input.selectedFile && existingRoot && existingRoot.kind === "folder" && existingRoot.parentId === null) {
+        // A folder left loose at the top of the Library settles into its
+        // class, or General: a synced folder always has a place.
+        await moveNode(ctx, (await ctx.db.get(existingRoot._id))!, { parentId: await mountPlaceFor(ctx, actor, input.rootLabel) });
       }
       // A rescan that finds the folder as it was only moves its scan time, and
       // only now and then: every write here wakes each page watching the folder.

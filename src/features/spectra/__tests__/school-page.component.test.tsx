@@ -165,7 +165,7 @@ describe("School page", () => {
 
   it("remembers the section in the address", () => {
     render(<SchoolPage />);
-    fireEvent.click(screen.getByRole("tab", { name: "Sync" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Choose what syncs" }));
     expect(new URL(window.location.href).searchParams.get("section")).toBe("sync");
     expect(screen.getByText("Current tasks")).toBeTruthy();
   });
@@ -175,7 +175,7 @@ describe("School page", () => {
     preferences.kinds.push({ ...preferences.kinds[0], kind: "cas", label: "CAS", available: false, unavailableReason: "Not shared.", mode: "off" });
     render(<SchoolPage />);
     expect(screen.queryByRole("tab", { name: "CAS" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "Sync" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Choose what syncs" }));
     expect(screen.getByText("Current tasks")).toBeTruthy();
     expect(screen.queryByText("CAS")).toBeNull();
   });

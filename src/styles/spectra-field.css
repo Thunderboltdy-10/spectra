@@ -862,15 +862,10 @@ html[data-spectra-sidebar-collapsed="true"]
   min-height: 0 !important;
 }
 
-/* Loading placeholders: with the field on, the field draws them as ghosts, so their own pulse stops.
-   The one tiny animation left is how a placeholder announces itself: its `animationstart` tells the field
-   it is drawn (life-field.tsx), so nothing watches the whole page for it. */
-html[data-life="on"] [data-life-ghost] {
-  animation: spectra-life-ghost-seen 1ms;
-}
-html[data-life="on"] [data-life-ghost] [data-life-ghost-bar] {
-  animation: none;
-}
+/* Loading placeholders stay solid skeleton bars with their own soft pulse
+   (08, "Loading"): the field no longer turns them into drifting particles,
+   which read as noise rather than as the page arriving. Opting back in is
+   one rule: give [data-life-ghost] the `spectra-life-ghost-seen` animation. */
 @keyframes spectra-life-ghost-seen {
   to {
     --spectra-life-ghost-seen: 1;

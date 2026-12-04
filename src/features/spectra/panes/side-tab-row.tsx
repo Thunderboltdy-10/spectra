@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
-import { AccountPage } from "../connections/account-page";
+import { SideAccount } from "../connections/side-account";
 import type { PaneTab } from "./pane-model";
 import { usePanes } from "./pane-store";
 import { TAB_MIME, closePaneTab, dropIndexAt, land } from "./pane-drop";
@@ -105,7 +105,7 @@ export function SidePagePanel({ tab, width }: { tab: PaneTab; width: number; onW
         />
         <IconButton icon="close" label="Close" size="compact" tooltipSide="bottom" onClick={() => closePaneTab("side", tab.id)} />
       </header>
-      <div className="pane-side-page-body">{kind === "account" && id ? <AccountPage connectionId={id} /> : null}</div>
+      <div className="pane-side-page-body">{kind === "account" && id ? <SideAccount connectionId={id} onClose={() => closePaneTab("side", tab.id)} /> : null}</div>
     </section>
   );
 }

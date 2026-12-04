@@ -672,7 +672,7 @@ export const recentWorks = query({
       if (row.kind !== "work" || !row.sourceId || seen.has(row.sourceId) || NOT_RECENT_WORK.has(row.typeKey ?? "")) continue;
       seen.add(row.sourceId);
       const view = (await hydrateNodes(ctx, [row], { withSource: true }))[0];
-      if (!view?.source?.available) continue;
+      if (!view?.source?.available || view.source.archived) continue;
       if (!view.source.owned) {
         const artifactId = normalizeArtifactId(ctx, row.sourceId);
         const access = artifactId ? await evaluateArtifactAccessForActor(ctx, actor, artifactId) : null;
@@ -729,13 +729,17 @@ export const listTrash = query({
       )
       .order("desc")
       .take(Math.min(args.limit ?? 100, 500));
-    return {
-      nodes: await hydrateNodes(ctx, roots, {
-        withChildCounts: true,
-        withSource: true,
-        accountId: actor.accountId,
-      }),
-    };
+    const views = await hydrateNodes(ctx, roots, {
+      withChildCounts: true,
+      withSource: true,
+      accountId: actor.accountId,
+    });
+    // Where each was deleted from, so Trash reads as real places and Restore says where it goes back.
+    const nodes = await Promise.all(views.map(async (view, index) => ({
+      ...view,
+      parentPath: (await breadcrumbNodes(ctx, roots[index]!)).map((node) => node.name),
+    })));
+    return { nodes };
   },
 });
 

@@ -32,6 +32,9 @@ vi.mock("convex/react", () => ({
     const name = String((ref as { _name?: string })?._name ?? ref);
     if (/deviceWorks|deviceMoves|bridge:hub|needsYou/.test(name)) return undefined;
     if (/bridge:syncedNodes/.test(name)) return [{ grantId: "grant_a", relativePath: "Labs/Results.xlsx", nodeId: "results" }];
+    if (/connections:list/.test(name)) return { sources: [], syncedRoots: [] };
+    if (/cloudConnections:activity/.test(name)) return { rows: [], more: false };
+    if (/cloudConnections:overview/.test(name)) return { connections: [] };
     if (/identity:session/.test(name)) return { catalog: { accountId: "account", schoolId: "school", membershipId: "membership" }, hasDevice: true };
     return /syncPolicy/.test(name) ? { contentDirection: "manual" } : h.cloud;
   },
@@ -52,6 +55,8 @@ vi.mock("../../../../../convex/_generated/api", () => {
       catalogGraph: { identity: ref("catalogGraph:identity") },
       identity: { session: ref("identity:session") },
       needsYou: { list: ref("needsYou:list") },
+      connections: { list: ref("connections:list") },
+      cloudConnections: { activity: ref("cloudConnections:activity"), overview: ref("cloudConnections:overview") },
       syncPolicy: { effective: ref("syncPolicy:effective"), overrideAccount: ref("syncPolicy:overrideAccount"), setFolderNewFiles: ref("syncPolicy:setFolderNewFiles") },
       deviceMoves: { current: ref("deviceMoves:current"), start: ref("deviceMoves:start"), report: ref("deviceMoves:report") },
       deviceWorks: { settings: ref("deviceWorks:settings"), counts: ref("deviceWorks:counts"), onThisComputer: ref("deviceWorks:onThisComputer"), movable: ref("deviceWorks:movable"), backupsToRestore: ref("deviceWorks:backupsToRestore"), choose: ref("deviceWorks:choose"), backupUploadUrl: ref("deviceWorks:backupUploadUrl"), recordBackup: ref("deviceWorks:recordBackup"), adoptRestored: ref("deviceWorks:adoptRestored"), deleteBackups: ref("deviceWorks:deleteBackups") },
@@ -163,35 +168,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const SHEET = { mode: "computers" } as const;
+
 describe("Devices page", () => {
   it("continues a Library file-selection request once after this computer connects", async () => {
     window.history.replaceState(null, "", "/devices?connect=1&select=files");
     h.local = bridge(false);
-    const view = render(<DevicesPage />);
+    const view = render(<DevicesPage embed={SHEET} />);
     await waitFor(() => expect(h.requestPairing).toHaveBeenCalled());
     expect(h.runLocalDeviceAction).not.toHaveBeenCalled();
     h.local = bridge(true);
-    view.rerender(<DevicesPage />);
+    view.rerender(<DevicesPage embed={SHEET} />);
     await waitFor(() => expect(h.runLocalDeviceAction).toHaveBeenCalledWith({ action: "add_files" }));
-    view.rerender(<DevicesPage />);
+    view.rerender(<DevicesPage embed={SHEET} />);
     expect(h.runLocalDeviceAction).toHaveBeenCalledTimes(1);
-    expect(window.location.search).toBe("");
+    expect(window.location.pathname + window.location.search).toBe("/connections/computers");
   });
   it("offers native file selection and uses file-specific removal copy", async () => {
     h.local = { ...bridge(true), status: status({ mounts: [{ ...status().mounts[0], label: "Essay.docx", selectionKind: "file", friendlyPath: "Documents › Essay.docx" }] }) };
-    render(<DevicesPage />);
-    await fromMenu("Add", /^Files/);
+    render(<DevicesPage embed={SHEET} />);
+    await fromMenu("Add a folder or file", /^Files/);
     await waitFor(() => expect(h.runLocalDeviceAction).toHaveBeenCalledWith({ action: "add_files" }));
     await fromMenu("More for Essay.docx", /^Stop syncing this file/);
-    expect(await screen.findByText("Stop using this file in Spectra?")).toBeTruthy();
+    expect(await screen.findByText("Stop syncing this file?")).toBeTruthy();
     expect(screen.getByText(/The file stays on this computer/)).toBeTruthy();
   });
-  it("shows one list of computers, this one marked, with its folder controls", async () => {
-    render(<DevicesPage />);
-    expect(screen.getByRole("heading", { name: "Your computers" })).toBeTruthy();
-    expect(screen.getByText("This computer")).toBeTruthy();
+  it("manages this computer in its sheet, with its folder controls", async () => {
+    render(<DevicesPage embed={SHEET} />);
+    expect(screen.getAllByText("This computer").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Pablo's laptop").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Desk PC").length).toBeGreaterThan(0);
+    // Every computer has its card on Computers.
+    expect(screen.getByRole("heading", { name: "Desk PC" })).toBeTruthy();
     await fromMenu("More for Biology", /^Pause syncing/);
     await waitFor(() => expect(h.runLocalDeviceAction).toHaveBeenCalledWith({ action: "pause_folder", grantId: "grant_a" }));
     expect(await screen.findByText("Paused the folder.")).toBeTruthy();
@@ -204,7 +211,7 @@ describe("Devices page", () => {
       { grantId: "grant_a", workId: "w3", path: "Essay.docx", direction: "toSpectra" },
       { grantId: "grant_a", workId: "w4", path: "Plan.docx", direction: "conflict" },
     ] };
-    render(<DevicesPage />);
+    render(<DevicesPage embed={SHEET} />);
     const lanes = screen.getByLabelText("Still to sync");
     expect(within(lanes).getByLabelText("2 files on the way to this computer")).toBeTruthy();
     expect(within(lanes).getByLabelText("1 file on the way to Spectra")).toBeTruthy();
@@ -213,12 +220,12 @@ describe("Devices page", () => {
 
   it("keeps the page when the backlog can't be read", () => {
     h.backlog = new Error("Could not find public function for 'bridge:syncBacklog'");
-    render(<DevicesPage />);
+    render(<DevicesPage embed={SHEET} />);
     expect(screen.getByText("Biology", { selector: ".device-folder-name" })).toBeTruthy();
     expect(screen.queryByLabelText("Still to sync")).toBeNull();
   });
 
-  it("shows titles for regular files and OneNote and loads more of the history", () => {
+  it("shows what synced lately, regular files and OneNote alike, in Activity", () => {
     h.local = { ...bridge(true), status: status({
       syncLog: [
         { at: NOW, folder: "OneNote", kind: "toSpectra", detail: "38 pages up to date", repeats: 0 },
@@ -229,19 +236,11 @@ describe("Devices page", () => {
         })),
       ],
     }) };
-    render(<DevicesPage />);
-    const recent = screen.getByRole("region", { name: "Recent activity" });
-    expect(within(recent).getByRole("button", { name: /Results.xlsx/ })).toBeTruthy();
+    render(<DevicesPage embed={{ mode: "activity" }} />);
+    const recent = screen.getByRole("region", { name: "Synced lately" });
+    expect(within(recent).getByText("Results.xlsx")).toBeTruthy();
     expect(within(recent).getByText("Biology notes 1")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
-    const history = screen.getByRole("region", { name: "History" });
-    expect(within(history).getByText("Biology notes 1")).toBeTruthy();
-    expect(within(history).getByText("Results.xlsx")).toBeTruthy();
-    expect(within(history).queryByText("38 pages checked")).toBeNull();
-    const before = within(history).getAllByRole("listitem").length;
-    fireEvent.click(within(history).getByRole("button", { name: "Show more" }));
-    expect(within(history).getAllByRole("listitem").length).toBeGreaterThan(before);
-    expect(within(history).getByText("Biology notes 60")).toBeTruthy();
+    expect(within(recent).queryByText("38 pages checked")).toBeNull();
   });
 
   it("puts open Office files on the desk, knows the synced ones, and opens them by handle", async () => {
@@ -252,8 +251,7 @@ describe("Devices page", () => {
       { app: "excel", name: "Results.xlsx", handle: "open-synced", local: true, open: true, grantId: "grant_a", relativePath: "Labs/Results.xlsx" },
       { app: "word", name: "Cloud.docx", handle: "open-cloud", local: false, open: true },
     ] });
-    render(<DevicesPage />);
-    fireEvent.click(screen.getByRole("tab", { name: "Office" }));
+    render(<DevicesPage embed={SHEET} />);
     const desk = await screen.findByRole("list", { name: "Opened last" });
     expect(within(desk).getAllByRole("listitem")).toHaveLength(6);
     expect(within(desk).getByRole("link", { name: /Open Results.* in Spectra/ })).toBeTruthy();
@@ -265,15 +263,15 @@ describe("Devices page", () => {
   });
 
   it("asks before it stops using a folder", async () => {
-    render(<DevicesPage />);
+    render(<DevicesPage embed={SHEET} />);
     await fromMenu("More for Biology", /^Stop syncing this folder/);
     expect(h.runLocalDeviceAction).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Stop using it" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop syncing" }));
     await waitFor(() => expect(h.runLocalDeviceAction).toHaveBeenCalledWith({ action: "remove_folder", grantId: "grant_a" }));
   });
 
   it("says another computer's folders change on that computer", () => {
-    render(<DevicesPage />);
+    render(<DevicesPage embed={{ mode: "computers", device: "device-desk" }} />);
     expect(screen.getByRole("region", { name: "Files and folders on Desk PC" })).toBeTruthy();
     expect(screen.getByText("Change what syncs in Spectra on that computer.")).toBeTruthy();
     const card = screen.getByRole("heading", { name: "Desk PC" }).closest("[data-device-row]") as HTMLElement;
@@ -283,7 +281,7 @@ describe("Devices page", () => {
   it("connects this computer: the page shows progress, then the row forms", async () => {
     h.local = bridge(false);
     h.cloud = { devices: [], mounts: [] };
-    render(<DevicesPage />);
+    render(<DevicesPage embed={SHEET} />);
     // A first-time browser leads with the download and an installed-Bridge
     // shortcut. Both start the same web connection flow.
     fireEvent.click(screen.getByRole("button", { name: "I already have it" }));
@@ -298,14 +296,14 @@ describe("Devices page", () => {
   it("starts connecting by itself when Spectra AI or the command bar asks", async () => {
     h.local = bridge(false);
     h.cloud = { devices: [], mounts: [] };
-    render(<DevicesPage />);
+    render(<DevicesPage embed={SHEET} />);
     act(() => h.pairing.want());
     expect(await screen.findByText("Connecting this computer.")).toBeTruthy();
   });
 
   it("offers Try again on this computer when Bridge is unreachable: it looks again, then reconnects", async () => {
     h.local = { ...bridge(true), reachability: "not-running", status: status({ paired: false }), discovery: { kind: "not-running" } };
-    render(<DevicesPage />);
+    render(<DevicesPage embed={SHEET} />);
     // One on the card that needs it, one on this computer's own row.
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Try again" }).length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
@@ -319,7 +317,7 @@ describe("Devices page", () => {
     try {
       h.local = { ...bridge(false), reachability: "not-running" };
       h.cloud = { devices: [{ ...cloud.devices[1], lastSeenAt: Date.now() }], mounts: [] };
-      render(<DevicesPage />);
+      render(<DevicesPage embed={SHEET} />);
       expect((await screen.findByText(/Desk PC is connected to Spectra\. If that's this computer/)).hasAttribute("data-likely-here")).toBe(true);
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       await waitFor(() => expect(h.local.refresh).toHaveBeenCalled());
@@ -331,7 +329,7 @@ describe("Devices page", () => {
 
   it("asks before reconnecting a computer whose Bridge was disconnected on purpose", () => {
     h.local = { ...bridge(false), reachability: "running", discovery: { kind: "running", health: { version: "1", paired: false, protocolVersion: "1.0", disconnectedHere: true } } };
-    render(<DevicesPage />);
+    render(<DevicesPage embed={SHEET} />);
     expect(screen.getByText(/This computer was disconnected\. Spectra for desktop is still running here/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Connect this computer" })).toBeTruthy();
   });
@@ -339,15 +337,15 @@ describe("Devices page", () => {
   it("starts connecting from ?connect=1", async () => {
     h.local = bridge(false);
     window.history.replaceState(null, "", "/devices?connect=1");
-    render(<DevicesPage />);
+    render(<DevicesPage embed={SHEET} />);
     expect(await screen.findByText("Connecting this computer.")).toBeTruthy();
-    expect(window.location.search).toBe("");
+    expect(window.location.pathname + window.location.search).toBe("/connections/computers");
   });
 
   it("removes this device: Spectra forgets it and Bridge unpairs", async () => {
     window.history.replaceState(null, "", "/devices?tab=settings");
-    render(<DevicesPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Remove this device" }));
+    render(<DevicesPage embed={SHEET} />);
+    await fromMenu("More for this computer", /^Remove this device/);
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(Array.from(dialog.querySelectorAll("button")).find((button) => button.textContent === "Remove")!);
     await waitFor(() => expect(h.revokeDevice).toHaveBeenCalledWith({ deviceId: "device-here", removeFiles: false }));
@@ -362,8 +360,8 @@ describe("Devices page", () => {
     h.unpairBridge.mockReturnValue(stage === "unpair" ? pending : Promise.resolve());
     const local = h.local;
     window.history.replaceState(null, "", "/devices?tab=settings");
-    const view = render(<DevicesPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Remove this device" }));
+    const view = render(<DevicesPage embed={SHEET} />);
+    await fromMenu("More for this computer", /^Remove this device/);
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(stage === "revoke" ? h.revokeDevice : h.unpairBridge).toHaveBeenCalledOnce());
@@ -379,7 +377,7 @@ describe("Devices page", () => {
     let finish!: () => void;
     h.overrideAccount.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
     window.history.replaceState(null, "", "/devices?tab=settings");
-    const view = render(<DevicesPage />);
+    const view = render(<DevicesPage embed={SHEET} />);
     fireEvent.click(screen.getByRole("radio", { name: /^Always/ }));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Allow writes" }));
@@ -392,7 +390,7 @@ describe("Devices page", () => {
 
   it("shows native writes for the account, Never by default", () => {
     window.history.replaceState(null, "", "/devices?tab=settings");
-    render(<DevicesPage />);
+    render(<DevicesPage embed={SHEET} />);
     expect(screen.getByText("Applies to every device.", { exact: false })).toBeTruthy();
     expect(screen.getByText("Desktop files stay as they are. Changes stay in Spectra.")).toBeTruthy();
   });

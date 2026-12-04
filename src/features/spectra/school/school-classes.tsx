@@ -103,7 +103,7 @@ export function ClassesSection({ status, selectedId, onSelect, onOpenSync }: { s
         icon="school"
         title="No classes yet"
         detail="Your classes arrive with the first sync of Classes and timetable."
-        action={<Button size="sm" onClick={onOpenSync}>Open Sync</Button>}
+        action={<Button size="sm" onClick={onOpenSync}>Choose what syncs</Button>}
       />
     );
   const placed = book.classes.map((cls) => ({ cls, identity: book.of(cls.providerClassId, cls.title)! }));

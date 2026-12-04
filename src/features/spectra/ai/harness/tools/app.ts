@@ -1096,7 +1096,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
           : args.action === "link_folders"
             ? "Treat these two folders as one? Files that came in from both keep one copy; the other goes to the Trash."
           : args.action === "remove_folder"
-            ? "Stop using this folder in Spectra? Its files stay on the computer."
+            ? "Stop syncing this folder? Its files stay on the computer, and their copies stay in Spectra."
             : "Remove this device? It stops syncing; its files stay on the computer.",
       parse: (raw) => parseDevicesArgs(raw),
       command: (args) =>

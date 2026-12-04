@@ -1,4 +1,5 @@
 import { unedited } from "../shared/work-edit";
+import { contentOf } from "./syllabusContent";
 import { liveVectorOf, deleteLiveState } from "./artifactLiveState";
 import { action, query } from "./functions";
 import { makeFunctionReference } from "convex/server";
@@ -677,7 +678,12 @@ export const list = query({
             new Set<string>();
           const agentRelease =
             row.blueprintKey === "agent"
-              ? await latestPublishedAgentRelease(ctx, row.artifactId)
+              ? // The owner sees releases made only to themselves, too.
+                await latestPublishedAgentRelease(
+                  ctx,
+                  row.artifactId,
+                  ownership === "owned" ? ["internal_test", "limited", "published"] : ["published"],
+                )
               : undefined;
           const owner =
             row.blueprintKey === "agent"
@@ -864,7 +870,8 @@ export const get = query({
         (!invitation.expiresAt || invitation.expiresAt > Date.now()),
     );
     return {
-      ...projectArtifactForAccess(artifact, decision.level),
+      // A course document's words come from the shared guide, not a copy per student.
+      ...projectArtifactForAccess(artifact.syllabus ? { ...artifact, content: await contentOf(ctx, artifact) } : artifact, decision.level),
       placements,
       ownership,
       accessLevel: decision.level,
@@ -964,6 +971,9 @@ function enabledReleaseToolKeys(content: Record<string, unknown>) {
       ? [tool.key] : [];
   }).slice(0, 60) : [];
 }
+
+/** What a new agent is described as before its creator says anything. */
+const NEW_AGENT_PLACEHOLDER_SUMMARY = "Reusable instructions, skills, tools, and permissioned knowledge.";
 
 function publicAgentProjection(
   snapshot: unknown,
@@ -1090,6 +1100,55 @@ export const listInstalledAgents = query({
         installedAt: follow.createdAt,
         pinnedReleaseId: follow.pinnedReleaseId ?? undefined,
         ownedByViewer: artifact.ownerAccountId === actor.accountId,
+        rating: null,
+        ratingCount: 0,
+      });
+    }
+
+    // The agents you made are yours to use as soon as they have a release,
+    // including one released only to you to try in a chat. Nobody follows
+    // their own agent, so without this the chat's agent switch never offered
+    // them.
+    const listed = new Set(rows.map((row) => String(row.agentId)));
+    const owned = await ctx.db
+      .query("spectraArtifacts")
+      .withIndex("by_account_blueprint", (q) =>
+        q.eq("ownerAccountId", actor._id).eq("blueprintKey", "agent"),
+      )
+      .take(100);
+    for (const artifact of owned) {
+      if (
+        listed.has(String(artifact._id)) ||
+        artifact.schoolId !== actor.schoolId ||
+        artifact.status !== "active"
+      )
+        continue;
+      const release = await latestPublishedAgentRelease(ctx, artifact._id, [
+        "internal_test",
+        "limited",
+        "published",
+      ]);
+      if (!release) continue;
+      const version = await ctx.db.get(release.versionId);
+      if (!version) continue;
+      const projected = publicAgentProjection(await loadVersionAfter(ctx, version), artifact);
+      // Your own agent goes by the name it has now, which may postdate the
+      // release; the new-agent placeholder is not a summary.
+      const summary = artifact.summary?.trim();
+      rows.push({
+        agentId: artifact._id,
+        ...projected,
+        title: artifact.title,
+        summary:
+          summary && summary !== NEW_AGENT_PLACEHOLDER_SUMMARY
+            ? summary
+            : projected.purpose || undefined,
+        owner: { name: actor.name, avatarUrl: actor.avatarUrl },
+        releaseNumber: release.releaseNumber,
+        publishedAt: release.publishedAt,
+        installedAt: release.publishedAt,
+        pinnedReleaseId: undefined,
+        ownedByViewer: true,
         rating: null,
         ratingCount: 0,
       });
@@ -2075,7 +2134,10 @@ export const getAgentRuntime = query({
     return {
       agentId: artifact._id,
       versionId: release.versionId,
+      // Its maker sees the name it has now, which a rename after the release
+      // changed; everyone else sees the name it was released under.
       title:
+        artifact.ownerAccountId !== actor.accountId &&
         typeof releaseState.title === "string"
           ? releaseState.title
           : artifact.title,

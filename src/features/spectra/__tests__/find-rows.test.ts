@@ -28,9 +28,16 @@ describe("Ctrl+K rows", () => {
     expect(groups.at(-1)?.rows.every((row) => row.kind === "place")).toBe(true);
   });
 
-  it("always ends a search with asking Spectra", () => {
-    const rows = flatRows(findGroups(input({ query: "what is due friday" })));
-    expect(rows.at(-1)).toMatchObject({ kind: "ask", text: "what is due friday" });
+  it("ends a name search with asking Spectra", () => {
+    const rows = flatRows(findGroups(input({ query: "biology", indexRows: [node({ nodeId: "f1", name: "Biology", kind: "folder" })] })));
+    expect(rows.at(-1)).toMatchObject({ kind: "ask", text: "biology" });
+  });
+
+  it("puts asking Spectra first when the query reads as a question, so Enter asks", () => {
+    const rows = flatRows(
+      findGroups(input({ query: "where do I change my AI model", indexRows: [node({ nodeId: "f1", name: "AI model notes", kind: "folder" })] })),
+    );
+    expect(rows[0]).toMatchObject({ kind: "ask", text: "where do I change my AI model" });
   });
 
   it("puts the group with the best match first", () => {

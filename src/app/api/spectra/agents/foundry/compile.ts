@@ -11,6 +11,7 @@ import {
 } from "@/features/spectra/agents/foundry";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { admitAgentModelWork } from "../model-work";
+import { agentRuntime } from "../background-runtime";
 import {
   answeredDigest,
   COMPILE_SYSTEM,
@@ -126,10 +127,21 @@ function strings(value: unknown, limit: number) {
     .slice(0, limit);
 }
 
+/** "1 skill", "2 skills". */
+function count(value: number, noun: string) {
+  return `${value} ${noun}${value === 1 ? "" : "s"}`;
+}
+
 export async function compileAgentDraft(input: {
   userId: string;
   agentId: string;
   signal?: AbortSignal;
+  /**
+   * The creator's own draft as the studio holds it. The studio saves on a
+   * delay, so a source read a moment ago may not be stored yet; building from
+   * the stored copy alone left it out. Only what a build reads is taken.
+   */
+  draft?: { mission?: unknown; state?: unknown; evidenceBindings?: unknown };
 }): Promise<AgentCompilation> {
   const { userId, agentId } = input;
   // Reading the draft through the permissioned query checks the caller may edit it.
@@ -142,7 +154,20 @@ export async function compileAgentDraft(input: {
 
   const spend = foundrySpend();
   const now = Date.now();
-  const content = normalizeFoundryContent(artifact.content);
+  const stored =
+    artifact.content && typeof artifact.content === "object" && !Array.isArray(artifact.content)
+      ? (artifact.content as Record<string, unknown>)
+      : {};
+  const sent = input.draft ?? {};
+  const content = normalizeFoundryContent({
+    ...stored,
+    foundry: {
+      ...((stored.foundry && typeof stored.foundry === "object" ? stored.foundry : {}) as Record<string, unknown>),
+      ...(sent.mission ? { mission: sent.mission } : {}),
+      ...(sent.state ? { state: sent.state } : {}),
+      ...(Array.isArray(sent.evidenceBindings) ? { evidenceBindings: sent.evidenceBindings } : {}),
+    },
+  });
   const mission = content.foundry.mission;
 
   // Compilation is a durable internal run. Its stages surface inside Agent
@@ -201,7 +226,7 @@ export async function compileAgentDraft(input: {
         processed: content.foundry.evidenceBindings.length,
       });
       await advance("extract_evidence", "completed", {
-        detail: `${content.foundry.evidenceBindings.length} source(s) read`,
+        detail: count(content.foundry.evidenceBindings.length, "source") + " read",
       });
     }
 
@@ -212,6 +237,7 @@ export async function compileAgentDraft(input: {
         system: COMPILE_SYSTEM,
         user: `Agent mission:\n${missionDigest(mission)}\n\nCreator's answers:\n${answeredDigest(content.foundry.state.sections)}\n\nExtracted evidence:\n${evidenceDigest(content) || "(no evidence supplied)"}`,
         spend,
+        runtime: await agentRuntime(userId),
         ...(input.signal ? { signal: input.signal } : {}),
       });
       try {
@@ -233,11 +259,11 @@ export async function compileAgentDraft(input: {
       .map((entry, index) => normalizeSkillCandidate(entry, index, now))
       .filter((skill): skill is SpectraSkill => skill !== null)
       .slice(0, 24);
-    await advance("propose_skills", "completed", { detail: `${skills.length} skill(s)` });
+    await advance("propose_skills", "completed", { detail: count(skills.length, "skill") });
 
     const evaluationCases = skills.reduce((total, skill) => total + skill.evaluationCases.length, 0);
     await advance("create_evaluations", "running", { total: evaluationCases, processed: evaluationCases });
-    await advance("create_evaluations", "completed", { detail: `${evaluationCases} check(s)` });
+    await advance("create_evaluations", "completed", { detail: count(evaluationCases, "check") });
 
     const routing = {
       description: typeof parsed.routingDescription === "string" ? parsed.routingDescription.slice(0, 4_000) : "",
@@ -246,12 +272,12 @@ export async function compileAgentDraft(input: {
     };
     await advance("produce_routing_signature", "running");
     await advance("produce_routing_signature", "completed", {
-      detail: `${routing.examples.length} example(s), ${routing.negativeExamples.length} exclusion(s)`,
+      detail: `${count(routing.examples.length, "example")}, ${count(routing.negativeExamples.length, "exclusion")}`,
     });
 
     const failureModes = skills.reduce((total, skill) => total + skill.failureModes.length, 0);
     await advance("identify_failure_modes", "running");
-    await advance("identify_failure_modes", "completed", { detail: `${failureModes} failure mode(s)` });
+    await advance("identify_failure_modes", "completed", { detail: count(failureModes, "weak point") });
 
     // Deterministic checks run over the compiled result, so an obviously
     // incomplete release never reaches publish.
@@ -264,7 +290,7 @@ export async function compileAgentDraft(input: {
     if (!skip.includes("detect_overlap")) {
       await advance("detect_overlap", "running");
       await advance("detect_overlap", "completed", {
-        detail: `${diagnostics.filter((entry) => entry.stage === "detect_overlap").length} overlap(s)`,
+        detail: count(diagnostics.filter((entry) => entry.stage === "detect_overlap").length, "overlap"),
       });
     }
 

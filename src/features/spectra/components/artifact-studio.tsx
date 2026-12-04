@@ -47,6 +47,7 @@ import {
 } from "../lenses/document-projection";
 import type { LucideIcon } from "lucide-react";
 import {
+  Archive,
   Bold,
   CalendarCheck2,
   Code2,
@@ -2011,7 +2012,7 @@ const TRANSIENT_COLLABORATION_FAILURE =
 const QUIET_SAVE_WINDOW_MS = 45_000;
 
 /** Another tab moved this work to Trash while it was open here (F17). */
-function TrashedWorkNotice({ artifactId, trashedNodeId }: { artifactId: string; trashedNodeId: string }) {
+function TrashedWorkNotice({ artifactId, trashedNodeId, readOnly = false }: { artifactId: string; trashedNodeId: string; readOnly?: boolean }) {
   const restore = useMutation(api.orgTree.restore);
   const [restoring, setRestoring] = useState(false);
   return (
@@ -2036,7 +2037,7 @@ function TrashedWorkNotice({ artifactId, trashedNodeId }: { artifactId: string; 
         </button>
       }
     >
-      This artifact is in Trash. What you type is kept and comes back if you restore it.
+      {readOnly ? "This artifact is in Trash. Restore it to keep it in your Library." : "This artifact is in Trash. What you type is kept and comes back if you restore it."}
     </StudioNote>
   );
 }
@@ -2286,7 +2287,7 @@ export function ArtifactStudio({
             <>
               {awayCopy.state === "ready" ? <AwayCopyBanner artifactId={artifact._id} copy={awayCopy} /> : null}
               {replicaTruth?.trashedNodeId ? (
-                <TrashedWorkNotice artifactId={artifact._id} trashedNodeId={replicaTruth.trashedNodeId} />
+                <TrashedWorkNotice artifactId={artifact._id} trashedNodeId={replicaTruth.trashedNodeId} readOnly={artifact.accessLevel === "read" || Boolean(artifact.syllabus)} />
               ) : null}
             </>
           }
@@ -6139,6 +6140,11 @@ function ArtifactStudioEditor({
                 <WorkbarMenuAction onSelect={() => setLocalDraftsArtifactId(artifact._id)}>
                   <RotateCcw className="h-4 w-4" /> Local drafts
                 </WorkbarMenuAction>
+                {onArchive ? (
+                  <WorkbarMenuAction onSelect={() => void onArchive()}>
+                    <Archive className="h-4 w-4" /> Archive
+                  </WorkbarMenuAction>
+                ) : null}
               </>
             }
             close={
@@ -6481,6 +6487,9 @@ function ArtifactStudioEditor({
                     canPublishAgentArtifact(artifact)
                   }
                   onActiveRegionChange={handleActiveRegionChange}
+                  onRename={(nextTitle, nextSummary) =>
+                    changeBase({ title: nextTitle, ...(nextSummary ? { summary: nextSummary } : {}) })
+                  }
                 />
               ) : null}
               {artifact.blueprintKey === "thread_reference" ? (

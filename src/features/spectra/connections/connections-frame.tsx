@@ -59,7 +59,13 @@ export function ConnectionsFrame({ current, children }: { current: ConnectionsPa
       <PageBody className="connections-body">
         <PageHeader title="Connections" lifeKey="Connections" commands={[ADD_CONNECTION]} barLabel="Connections commands" />
         <ConnectionsTabs current={current} />
-        <SubPage group="connections" id={current} order={index} className="connections-sub" data-spectra-section={current === "connections" ? "map" : current.split(".").pop()}>
+        <SubPage
+          group="connections"
+          id={current}
+          order={index}
+          className="connections-sub"
+          data-spectra-section={current === "connections" ? "map" : current.split(".").pop()}
+        >
           {children}
         </SubPage>
       </PageBody>

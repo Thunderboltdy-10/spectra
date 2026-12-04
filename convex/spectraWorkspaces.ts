@@ -30,7 +30,10 @@ import {
   placeSourceNode,
   purgeSourceNodes,
   relativeFolderPath,
+  requireOwnNode,
+  stampSubtreeContext,
   syncSourceNodes,
+  typeKeyFor,
   workspaceContextNodes,
 } from "./orgTreeShared";
 
@@ -256,6 +259,57 @@ export const create = mutation({
         syllabusId,
         level: args.syllabusLevel,
       });
+    await incrementOperationalCounter(ctx, {
+      schoolId: actor.schoolId,
+      category: "workspace_created",
+      dimension: "manual",
+      occurredAt: now,
+    });
+    return workspaceId;
+  },
+});
+
+/**
+ * A folder becomes a workspace where it is: same name, same place, same
+ * contents, now with people, a course and plans available (one kind of
+ * container, LIB-4). Synced folders stay folders: their source owns them.
+ */
+export const fromFolder = mutation({
+  args: { nodeId: v.id("orgNodes") },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    const node = await requireOwnNode(ctx, args.nodeId, actor._id);
+    if (node.kind !== "folder" || node.deletedAt !== undefined)
+      throw new Error("NOT_A_FOLDER: Only a folder in your Library can become a workspace.");
+    if (node.bridgeFolder)
+      throw new Error("SYNCED_FOLDER: A folder from your computer stays a folder.");
+    const mounted =
+      (await ctx.db.query("bridgeMounts").withIndex("by_root_org_node", (q) => q.eq("rootOrgNodeId", node._id)).first()) ??
+      (await ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", node._id)).first()) ??
+      (await ctx.db.query("syncedFolders").withIndex("by_node", (q) => q.eq("nodeId", node._id)).first());
+    if (mounted)
+      throw new Error("SYNCED_FOLDER: A synced folder stays a folder. Stop syncing it first.");
+    const now = Date.now();
+    const workspaceId = await ctx.db.insert("spectraWorkspaces", {
+      ownerAccountId: actor._id,
+      schoolId: actor.schoolId,
+      title: node.name.trim() || "Untitled workspace",
+      icon: "Sparkles",
+      color: node.color?.trim() || "var(--ink-violet)",
+      status: "active",
+      defaultView: "library",
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
+    });
+    await ctx.db.patch(node._id, {
+      kind: "workspace",
+      sourceId: workspaceId,
+      typeKey: typeKeyFor("workspace"),
+      updatedAt: now,
+    });
+    const converted = (await ctx.db.get(node._id))!;
+    await stampSubtreeContext(ctx, converted, workspaceId);
     await incrementOperationalCounter(ctx, {
       schoolId: actor.schoolId,
       category: "workspace_created",

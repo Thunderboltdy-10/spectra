@@ -81,7 +81,7 @@ export const GUIDES: Readonly<Record<string, Guide>> = {
     ],
   },
   school: {
-    intro: { picture: "school", lines: ["Your classes, timetable and ManageBac tasks."], show: ["managebac.sync_now"] },
+    intro: { picture: "school", lines: ["Your classes, timetable and ManageBac tasks."] },
     help: [
       { question: "How do I hide a class?", answer: "Untick it in Classes. Its things stay; it just stops showing." },
       { question: "When does ManageBac update?", answer: "Every few hours on its own. Sync now updates it straight away.", show: ["managebac.sync_now"] },

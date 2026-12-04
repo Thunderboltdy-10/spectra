@@ -57,9 +57,17 @@ export type RuntimeProviderStatus = {
   state: "ready" | "signed-out" | "not-installed" | "no-bridge" | "error";
   account?: string;
   plan?: string;
+  /** The CLI's version, read from its own answer, so any Bridge reports it. */
+  version?: string;
   usage?: SubscriptionUsage;
   models: Array<{ id: string; label: string }>;
 };
+
+/** Codex names itself and its version in `userAgent` ("codex_cli_rs/0.173.0 (…)"). */
+export function codexVersion(initialized: Record<string, unknown>) {
+  const agent = typeof initialized.userAgent === "string" ? initialized.userAgent : "";
+  return /\/(\d+\.\d+\.\d+)/.exec(agent)?.[1];
+}
 
 export type OneShotRequest = RuntimeTarget & {
   messages: HarnessMessage[];
@@ -1320,7 +1328,8 @@ async function codexStatus(accountId: string | undefined, includeUsage: boolean)
     return await withinStatusTime(
       (async (): Promise<RuntimeProviderStatus> => {
         await relay.ready;
-        await request("initialize", { clientInfo: { name: "spectra", title: "Spectra", version: "0.1.0" }, capabilities: { experimentalApi: true } });
+        const initialized = await request("initialize", { clientInfo: { name: "spectra", title: "Spectra", version: "0.1.0" }, capabilities: { experimentalApi: true } });
+        const version = codexVersion(initialized);
         relay.send({ method: "initialized" });
         const read = await request("account/read", { refreshToken: false });
         const account = read.account as { email?: string; planType?: string } | null | undefined;
@@ -1342,7 +1351,7 @@ async function codexStatus(accountId: string | undefined, includeUsage: boolean)
         );
         const small = smallestCodexModel(models);
         if (small) smallestCodexModels.set(accountId ?? "", small);
-        return { state: "ready", account: account.email, plan: account.planType, models, usage: await usage };
+        return { state: "ready", account: account.email, plan: account.planType, ...(version ? { version } : {}), models, usage: await usage };
       })(),
     );
   } catch (error) {

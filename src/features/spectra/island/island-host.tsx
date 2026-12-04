@@ -11,10 +11,12 @@ import { useSideThread } from "./side-thread";
 import { HOME_PATH } from "../chat/home-routes";
 
 /** Pages that lend the island their own run engine (they show the runs they start): Home's conversation among them. */
-const ROUTES_WITH_OWN_ENGINE = [HOME_PATH, "/workspace", "/library", "/agents"];
+const ROUTES_WITH_OWN_ENGINE = [HOME_PATH, "/workspace", "/library"];
+/** The shelf lends one; an agent's own page does not, so the general engine stays there. */
+const EXACT_ROUTES_WITH_OWN_ENGINE = ["/agents"];
 
 function ownsEngine(pathname: string) {
-  return ROUTES_WITH_OWN_ENGINE.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  return EXACT_ROUTES_WITH_OWN_ENGINE.includes(pathname) || ROUTES_WITH_OWN_ENGINE.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
 /**

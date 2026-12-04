@@ -6,7 +6,6 @@ import { cn } from "@/lib/utils";
 import { useTreeContainers, type QuickViewKey, type TreeNode } from "./tree-client";
 import { nodeIdentity } from "./node-identity";
 import { FolderIssueMark } from "../bridge/folder-issues";
-import { ConnectedSection } from "./connected-section";
 import { clickIntent, type ClickIntent } from "./tree-model";
 
 /**
@@ -21,9 +20,7 @@ import { clickIntent, type ClickIntent } from "./tree-model";
 export type OrganizerLocation =
   | { kind: "folder"; nodeId: string | null }
   | { kind: "quick"; view: QuickViewKey }
-  | { kind: "trash" }
-  /** One connected computer or account (01, "A connected source's view"). */
-  | { kind: "source"; key: string; name: string };
+  | { kind: "trash" };
 
 export type RailHandlers = {
   /** `trail` is the way down to a folder from the top, the folder last. */
@@ -142,6 +139,7 @@ export function OrganizerRail({
   className?: string;
 }) {
   const navRef = useRef<HTMLElement>(null);
+  const treeScroll = useScrollCue<HTMLDivElement>();
   const known = useRef(new Map<string, TreeNode>());
   const seen = handlers.onNodesSeen;
   const railHandlers: RailHandlers = {
@@ -221,7 +219,7 @@ export function OrganizerRail({
         Places
       </div>
       {/* A long tree scrolls inside its own region instead of pushing the Trash away. */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={treeScroll} className="organizer-rail-tree min-h-0 flex-1 overflow-y-auto">
         <RailBranch
           parentId={floorId}
           depth={0}
@@ -231,10 +229,6 @@ export function OrganizerRail({
           dropNodeId={dropNodeId}
           handlers={railHandlers}
           picked={picked}
-        />
-        <ConnectedSection
-          activeKey={location.kind === "source" ? location.key : null}
-          onOpen={(source) => handlers.onNavigate({ kind: "source", key: source.key, name: source.name })}
         />
       </div>
 
@@ -427,4 +421,35 @@ function RailSkeleton() {
       ))}
     </div>
   );
+}
+
+/**
+ * Marks a scroll region with what lies past its edges (data-more="above",
+ * "below" or "both"), so a long tree fades where there is more (LIB-1).
+ */
+function useScrollCue<T extends HTMLElement>() {
+  const ref = useRef<T | null>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const mark = () => {
+      const above = element.scrollTop > 2;
+      const below = element.scrollTop + element.clientHeight < element.scrollHeight - 2;
+      const value = above && below ? "both" : above ? "above" : below ? "below" : "";
+      if (value) element.dataset.more = value;
+      else delete element.dataset.more;
+    };
+    mark();
+    element.addEventListener("scroll", mark, { passive: true });
+    const resize = new ResizeObserver(mark);
+    resize.observe(element);
+    const mutation = new MutationObserver(mark);
+    mutation.observe(element, { childList: true, subtree: true });
+    return () => {
+      element.removeEventListener("scroll", mark);
+      resize.disconnect();
+      mutation.disconnect();
+    };
+  }, []);
+  return ref;
 }

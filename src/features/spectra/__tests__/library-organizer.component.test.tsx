@@ -190,7 +190,8 @@ describe("LibraryOrganizer", () => {
     window.localStorage.setItem("spectra.library.view", "shelf");
     tree.folder = [node("folder-1", "Audit folder", { kind: "folder", isContainer: true, sourceId: undefined, source: undefined })];
     renderOrganizer();
-    fireEvent.contextMenu(await screen.findByText("Audit folder"));
+    const cards = await screen.findAllByText("Audit folder");
+    fireEvent.contextMenu(cards.find((element) => element.classList.contains("folder-card-name")) ?? cards[0]!);
     fireEvent.click(await screen.findByRole("menuitem", { name: /Rename/ }));
     const name = await screen.findByRole("textbox", { name: "Name" });
     fireEvent.change(name, { target: { value: "Renamed folder" } });

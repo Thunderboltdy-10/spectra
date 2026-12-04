@@ -1,12 +1,8 @@
-import { ConnectionsFrame } from "@/features/spectra/connections/connections-frame";
-import { AccountsList } from "@/features/spectra/connections/accounts-list";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
 
+/* Accounts are rows in Connections' one list (03). */
 export default function AccountsPage() {
-  return (
-    <ConnectionsFrame current="connections.accounts">
-      <AccountsList />
-    </ConnectionsFrame>
-  );
+  redirect("/connections");
 }

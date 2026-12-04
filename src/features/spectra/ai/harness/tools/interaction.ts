@@ -19,7 +19,7 @@ export function askUserTool(): HarnessTool<AskArgs> {
   return {
     name: "ask_user",
     description:
-      "Ask a question the user explicitly requests, or one needed to proceed (which of two similar items, a missing choice that changes the result). Offer 2-4 short options when you can; the user may also type an answer. The run waits for the reply. Otherwise do not ask for anything you can find out or sensibly assume. When the choice is between things in Spectra (which board, document, task, thread or folder), give each option its item ({ type, id }) and its name as the label: it shows as that thing, with its icon.",
+      "Ask a question the user explicitly requests, or one needed to proceed (which of two similar items, a missing choice that changes the result). Almost always offer 2-4 options: concrete, likely answers written from what you know of the user and the task (each a short label, with a description when the difference is not obvious), so the user can answer with one press. The user can always add a note or write their own answer, so never add an \"Other\" option. Leave options out only for a truly open answer (a name, a title, a topic to write about). The run waits for the reply. Otherwise do not ask for anything you can find out or sensibly assume. When the choice is between things in Spectra (which board, document, task, thread or folder), give each option its item ({ type, id }) and its name as the label: it shows as that thing, with its icon.",
     parameters: {
       type: "object",
       properties: {
@@ -88,10 +88,18 @@ export function askUserTool(): HarnessTool<AskArgs> {
       if (answer.kind !== "question") return { ok: false, content: "The user did not answer the question." };
       const option = answer.choiceKey ? args.options.find((candidate) => candidate.key === answer.choiceKey) : undefined;
       const chosen = option ? `${option.label}${option.item ? ` (${option.item.type} ${option.item.id})` : ""}` : undefined;
-      const reply = answer.text?.trim() || chosen || answer.choiceLabel;
+      const picked = chosen || answer.choiceLabel;
+      const note = answer.text?.trim();
+      const content =
+        picked && note
+          ? `The user chose: ${picked}
+Their note: ${note}`
+          : picked || note
+            ? `The user answered: ${picked || note}`
+            : "The user skipped the question. Use your best judgement and say what you assumed.";
       return {
         ok: true,
-        content: reply ? `The user answered: ${reply}` : "The user skipped the question. Use your best judgement and say what you assumed.",
+        content,
         doneLabel: "Got your answer",
       };
     },

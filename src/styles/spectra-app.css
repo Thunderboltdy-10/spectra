@@ -38,6 +38,22 @@ body {
   position: relative;
 }
 
+/* The rail's groups (01-map.md, "The shell"): everyday pages, then tools under
+   a hairline, then admin pages under a plain label. */
+.spectra-rail-group-rule {
+  display: block;
+  height: 1px;
+  margin: 0.5rem 0.625rem;
+  background: var(--border-subtle);
+}
+.spectra-rail-group-label {
+  display: block;
+  padding: 0.875rem 0.625rem 0.25rem;
+  color: var(--text-tertiary);
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+
 /* Search in the rail: the command bar's door, shaped like a field so it reads
    as "type here", with its shortcut on the right (08, "Hints"). */
 .spectra-rail-search {
@@ -7323,8 +7339,7 @@ button[data-spectra-context-trigger="true"]::after {
 
 .foundry-compile-stage-detail {
   color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -7494,9 +7509,7 @@ button[data-spectra-context-trigger="true"]::after {
 
 .foundry-skill-state {
   color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-caption);
 }
 
 .foundry-skill-purpose {
@@ -14649,3 +14662,45 @@ html[data-spectra-motion="none"] .needs-held-row {
 @media (prefers-reduced-motion: reduce) {
   .needs-held-row { animation: none; }
 }
+
+/* Find on this page (08, "Search"): a slim bar at the page's top right, and
+   matches marked without touching the page. */
+.spectra-page-find {
+  position: absolute;
+  top: 0.75rem;
+  right: 1rem;
+  z-index: var(--z-panel);
+  display: flex;
+  width: min(380px, calc(100% - 2rem));
+  height: 2.5rem;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0 0.375rem 0 0.75rem;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+  animation: spectra-page-find-in var(--motion-fast) var(--ease-standard);
+}
+@keyframes spectra-page-find-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spectra-page-find {
+    animation: none;
+  }
+}
+
+.spectra-thinking-more {
+  padding: 0;
+  font-size: var(--text-caption);
+  line-height: 18px;
+  color: var(--text-tertiary);
+  border-radius: var(--chip-radius);
+  outline: none;
+}
+.spectra-thinking-more:hover { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
+.spectra-thinking-more:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring-color); }

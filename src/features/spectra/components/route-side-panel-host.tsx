@@ -112,15 +112,19 @@ export function RouteSidePanelHost() {
     async (workId: string, restoring = false) => {
       const result = await workLoad.load(workId);
       if (!result) return;
-      // Agents brings its own agents back itself.
-      if (restoring && page === "agents" && result.artifact.blueprintKey === "agent") return;
+      // An agent has a page of its own (who it is beside Try it), so it opens
+      // there from anywhere rather than as a studio beside this page.
+      if (result.artifact.blueprintKey === "agent") {
+        if (!restoring) router.push(`/agents/${encodeURIComponent(result.artifact._id)}`);
+        return;
+      }
       setWork(result.artifact);
       const panes = usePanes.getState();
       for (const tab of panes.side) if (tab.kind === "artifact" && tab.ref !== result.artifact._id) panes.close("side", tab.id);
       usePanes.getState().open("side", artifactSeed(result.artifact._id, result.artifact.title, presentArtifact(result.artifact).glyph));
       openSplit(result.artifact);
     },
-    [openSplit, page, workLoad],
+    [openSplit, router, workLoad],
   );
   const loadWork = useCallback(
     async (workId: string, failureToastId?: string | number, restoring = false) => {

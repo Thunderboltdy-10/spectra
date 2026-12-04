@@ -11,6 +11,7 @@ import { NeedsYouRow, useNeedsYou } from "../sync/needs-you";
 import { SYNC_STATES } from "../sync/states";
 import { useConnectedSources } from "../organization/connected-section";
 import { ConnectionsMap } from "./connections-map";
+import { YourConnections } from "./connections-list";
 import { openConnectSheet } from "./connect-sheet-store";
 import { plainFailure, reconnect, useSwitchAbility } from "./account-actions";
 import { accountNode, computerNode, schoolNode, stateSentence, usedIn, type AccountOverview, type ComputerSource, type MapNode, type SchoolCard } from "./model";
@@ -102,6 +103,8 @@ export function ConnectionsOverview() {
           </ul>
         </section>
       ) : null}
+
+      {loading ? null : <YourConnections computers={computers} accounts={accounts} school={school} />}
 
       <UsedIn accounts={accounts} computers={computers} />
     </div>

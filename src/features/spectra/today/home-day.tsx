@@ -18,7 +18,6 @@ import { TodayThreads } from "./today-threads";
 import { TodayWeek } from "./today-week";
 import { useToday } from "./use-today";
 import { editedWorks, subscribeEditedWorks } from "./recent-edits";
-import { NeedsYouLine, useNeedsYou } from "../sync/needs-you";
 import { useSpectraRouter } from "../hooks/use-spectra-router";
 import { useGoneWorks, WorkDeskMenu, type WorkDeskMenuAt } from "./work-desk-menu";
 import { HelpButton, PageIntro } from "../onboarding/page-guide";
@@ -84,25 +83,19 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
     [moving, threads],
   );
 
-  // Needs you is one line here; the list lives on Connections and behind the bell.
-  const needsYou = useNeedsYou(1);
+  // Beside the day: what is new, then setup, folded. What needs them lives in
+  // the bell and on Connections, not on Home.
   return (
-      <div data-mockup={mockup || undefined} className="today mx-auto flex max-w-[1480px] flex-wrap gap-x-12 gap-y-14 px-4 pb-40 pt-4 sm:px-6">
+    <div className="today-frame mx-auto max-w-[1480px] px-4 pb-40 pt-4 sm:px-6">
+    <div className="today-page" data-side={mockup ? undefined : true}>
+      <div data-mockup={mockup || undefined} className="today flex flex-wrap gap-x-12 gap-y-14">
         <header className="-mb-4 max-w-[760px]">
           <div className="flex items-center gap-3">
             <h1 className="page-greeting">{now ? greeting(new Date(now).getHours(), name) : " "}</h1>
             {mockup ? null : <HelpButton />}
           </div>
           <p className="page-greeting-line mt-3 min-h-[1.6em]">{now ? daySentence({ moving: moving.size, agenda, now }) : ""}</p>
-          <NeedsYouLine list={needsYou} />
-          {/* First run (08): the page's intro, what was just gained, and what is left to set up. */}
-          {mockup ? null : (
-            <>
-              <PageIntro pageId="home" />
-              <NewForYou />
-              <FinishSetupCard />
-            </>
-          )}
+          {mockup ? null : <PageIntro pageId="home" />}
         </header>
 
         {needsSchool ? (
@@ -196,5 +189,15 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
         </section>
         )}
       </div>
+      {/* First run (08) and sync: one column beside the day, never above it. */}
+      {mockup ? null : (
+        <aside className="today-side" aria-label="New and setup">
+          <NewForYou />
+          <FinishSetupCard />
+        </aside>
+      )}
+    </div>
+    </div>
   );
 }
+

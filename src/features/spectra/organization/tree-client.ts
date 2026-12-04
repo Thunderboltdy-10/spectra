@@ -84,6 +84,8 @@ export type TreeNode = {
     /** The Office or OneNote format the work came from, so it wears that app's icon. */
     nativeFormat?: string;
   };
+  /** The connection it syncs with (`computer:<id>`, `cloud:<id>`); absent when made or uploaded in Spectra. */
+  from?: string;
   /** Present on flat listings (search, quick views) so a row stays locatable. */
   parentPath?: string[];
 };

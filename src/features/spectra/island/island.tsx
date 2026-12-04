@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 import type { SpectraRunPointer } from "../ai/use-spectra-run";
 import { postSpectra } from "../data/api";
 import { spectraBus, type ThreadScope } from "../events";
-import { usePathname } from "next/navigation";
 import { MEMORY_AGENT_ID } from "../../../../shared/agents/builtin";
 import { agentAtEnd } from "../agents/agent-identity";
 import type { LightColour } from "../life/engine";
@@ -257,9 +256,6 @@ export function Island() {
       ? agentAtEnd(live.agentStart, live.handoffs ?? [])
       : undefined;
   const threadAgentId = focus ? liveAgent ?? threadAgents[focus.threadId] : undefined;
-  // The profile is where memory lives: a new thread there starts with the Memory agent.
-  const pathname = usePathname();
-  const pageAgentId = pathname === "/profile" || pathname?.startsWith("/profile/") ? MEMORY_AGENT_ID : undefined;
 
   // A thread the page has open is seen, and what is typed goes on in it.
   const focusThread = slot?.focus?.threadId ?? null;
@@ -701,8 +697,11 @@ export function Island() {
   useEffect(() => {
     if (!openOnArrival.current || !live?.runId || !allTabs.some((tab) => tab.runId === live.runId)) return;
     openOnArrival.current = false;
+    // Only the island keeps a thread open after sending: a thread already full size on the page, or beside it, stays as it is.
+    const threadId = live.threadId ?? allTabs.find((tab) => tab.runId === live.runId)?.threadId;
+    if (bindsThread || (threadId && (slot?.focus?.threadId === threadId || spectraBus.getQuery("side.thread")?.threadId === threadId))) return;
     openView(live.runId, true);
-  }, [allTabs, live?.runId, openView]);
+  }, [allTabs, bindsThread, live?.runId, live?.threadId, openView, slot?.focus?.threadId]);
 
   useEffect(() => {
     openRunRef.current = (runId) => {
@@ -986,13 +985,26 @@ export function Island() {
     [engine, inSetup],
   );
 
+  // Typed on the passport: Memory files it in the background, the same way.
+  useEffect(
+    () =>
+      spectraBus.on("memory.tell", ({ text, done }) => {
+        if (!engine || inSetup || !text.trim()) return done?.(false);
+        setHidden(false);
+        void engine
+          .run(text.trim(), [], { threadId: null, agentId: MEMORY_AGENT_ID })
+          .then((started) => done?.(started), () => done?.(false));
+      }),
+    [engine, inSetup],
+  );
+
   /* ------------------------------------------------------------ keyboard */
 
   // Ctrl J, the global shortcuts and the rest of the app open the composer here.
   const latestSend = useRef(send);
   latestSend.current = send;
   const compose = useCallback(
-    (fresh = false, prefill?: { text?: string; references?: SpectraRunPointer[] }, sendNow = false) => {
+    (fresh = false, prefill?: { text?: string; references?: SpectraRunPointer[] }, sendNow = false, agentId?: string) => {
       if (fresh) {
         slot?.startNewThread?.();
         if (!slot?.bindsThread) setReplyTo("new");
@@ -1001,6 +1013,7 @@ export function Island() {
       setHidden(false);
       window.setTimeout(() => {
         void go("composer", { focus: true }).then(() => {
+          if (agentId) composerRef.current?.pickAgent(agentId);
           // Sent at once, the words go as the student's own message, from the thread now in focus.
           if (sendNow && prefill?.text) {
             // Words typed into the field on the way (a demonstration types them) go with it.
@@ -1016,10 +1029,10 @@ export function Island() {
   );
   useEffect(
     () =>
-      spectraBus.on("island.compose", ({ fresh, text, references, send: sendNow, thread }) => {
+      spectraBus.on("island.compose", ({ fresh, text, references, send: sendNow, thread, agentId }) => {
         // Pressed in a thread on screen: what is typed goes on in that one.
         if (thread) setReplyTo(bindsThread || slot?.focus?.threadId === thread.threadId ? null : { runId: "", ...thread });
-        compose(fresh, { text, references }, sendNow);
+        compose(fresh, { text, references }, sendNow, agentId);
       }),
     [bindsThread, compose, slot?.focus?.threadId],
   );
@@ -1162,6 +1175,15 @@ export function Island() {
       if (view) setView(null);
       setReplyTo(null);
       if (!onScreen(tab.threadId)) openThread(tab.runId, tab.threadId, tab.title);
+      void go("composer", { focus: true });
+      return;
+    }
+    // By default a press puts the thread beside the page; its card only shows while pointing.
+    if (preferences.ai.islandTabOpens !== "card") {
+      window.clearTimeout(viewTimer.current);
+      if (view) setView(null);
+      setReplyTo(null);
+      openThread(tab.runId, tab.threadId, tab.title);
       void go("composer", { focus: true });
       return;
     }
@@ -1476,7 +1498,6 @@ export function Island() {
             visible={composerVisible}
             busy={Boolean(focus && engine?.submitting)}
             threadAgentId={threadAgentId}
-            pageAgentId={pageAgentId}
             working={Boolean(workingElsewhere)}
             unread={unread}
             onStop={engine ? () => void engine.stop() : undefined}

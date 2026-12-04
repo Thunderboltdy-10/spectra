@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { PROVIDER_NAME, connectHref, type Ability, type CloudProvider, type ConnectionColour } from "../connectors/cloud-links";
 import { closeConnectSheet, openConnectSheet, showConnected, useConnectSheet, type ConnectSheetState } from "./connect-sheet-store";
-import { ABILITY_LOOK, PROVIDER_GLYPH, abilityWord, hueOf, type AccountOverview } from "./model";
+import { ABILITY_LOOK, PROVIDER_GLYPH, abilityPermission, abilityWord, hueOf, type AccountOverview } from "./model";
 import { ColourSwatches, GlyphTile } from "./parts";
 import { plainFailure } from "./account-actions";
 
@@ -208,7 +208,7 @@ function Abilities({ state, provider }: { state: NonNullable<ConnectSheetState>;
                   {abilityWord(provider, ability)}
                   {ready ? null : <span className="cx-soon">Soon</span>}
                 </span>
-                <span className="cx-ability-permission">{provider === "notion" ? "See and change the pages you share" : ABILITY_LOOK[ability].permission}</span>
+                <span className="cx-ability-permission">{abilityPermission(provider, ability)}</span>
               </label>
               <Switch
                 id={`cx-ability-${ability}`}
@@ -313,11 +313,8 @@ function Connected({ provider, connectionId }: { provider: CloudProvider; connec
         </div>
       ) : null}
       <div className="cx-sheet-foot">
-        <Button variant="ghost" onClick={() => void finish()}>
+        <Button variant="primary" onClick={() => void finish()}>
           Done
-        </Button>
-        <Button variant="primary" onClick={() => void finish(`/connections/accounts/${connectionId}`)}>
-          Open its page
         </Button>
       </div>
     </>

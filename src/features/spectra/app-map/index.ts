@@ -59,7 +59,11 @@ export type RailDestination = {
   routes: string[];
   exact?: boolean;
   roles: readonly AppRole[];
+  /** Where it sits: the everyday pages, the tools under them, the admin pages under their label, or the account menu. */
+  group: "main" | "tools" | "admin" | "menu";
 };
+
+const GROUP_RANK: Record<RailDestination["group"], number> = { main: 0, tools: 1, admin: 2, menu: 3 };
 
 const childrenOf = (id: string) => APP_PAGES.filter((page) => page.parent === id);
 
@@ -73,6 +77,14 @@ export const RAIL_DESTINATIONS: readonly RailDestination[] = APP_PAGES.filter((p
   .sort((a, b) => a.rail!.order - b.rail!.order)
   .map((page) => {
     const homeLike = page.id === "home";
+    const roles = page.audience === "public" ? [] : page.audience.roles;
+    const group: RailDestination["group"] = page.rail!.menu
+      ? "menu"
+      : !roles.includes("member")
+        ? "admin"
+        : page.rail!.order >= 4
+          ? "tools"
+          : "main";
     const own = [page.route, ...(page.aliases ?? []).filter((alias) => alias !== "/")];
     const children = childrenOf(page.id).flatMap((child) => [baseRoute(child.route), ...(child.aliases ?? [])]);
     return {
@@ -82,9 +94,15 @@ export const RAIL_DESTINATIONS: readonly RailDestination[] = APP_PAGES.filter((p
       glyph: page.rail!.glyph,
       routes: [...new Set([...own, ...children])],
       ...(homeLike ? { exact: true } : {}),
-      roles: page.audience === "public" ? [] : page.audience.roles,
+      roles,
+      group,
     };
   });
+
+/** Orders destinations by their group first, so a reorder within a group never crosses into another. */
+export function byRailGroup<T extends { group: RailDestination["group"] }>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => GROUP_RANK[a.group] - GROUP_RANK[b.group]);
+}
 
 /** The rail for one person: admin pages only for those who hold them. */
 export function railFor(person: { schoolAdmin: boolean; operator: boolean }): RailDestination[] {

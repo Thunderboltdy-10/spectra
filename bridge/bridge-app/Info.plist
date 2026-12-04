@@ -16,6 +16,8 @@
   <string>Spectra syncs the files and folders you choose.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Spectra writes down what you say when you dictate.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Spectra opens Terminal to install and sign in to Codex or Claude Code when you ask it to.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>Spectra writes down what you say when you dictate.</string>
 </dict>

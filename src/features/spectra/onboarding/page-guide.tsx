@@ -15,7 +15,7 @@ import { visibleBox } from "../collaboration/ai-touch";
 import { spectraBus } from "../events";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { HINT_GIVE_UP, HINT_SETTLE_MS, hintDue } from "./first-run";
-import { showMe, showMeLabel, takePendingShowMe } from "./show-me";
+import { showMe, showMeLabel, shownLabel, takePendingShowMe } from "./show-me";
 
 /*
  * Every page explains itself (docs/workspace/08-first-run.md): the intro the
@@ -71,7 +71,7 @@ export function GuidePicture({ picture, size = 56 }: { picture: string; size?: n
   if (picture === "connections") return <ConnectionMini size={size * 1.15} className="guide-picture" />;
   return (
     <span className="guide-picture guide-glyph" style={{ "--guide-size": `${size}px` } as CSSProperties} aria-hidden>
-      <Icon name={picture as IconName} size={Math.round(size * 0.56)} />
+      <Icon name={picture as IconName} size={Math.round(size * 0.72)} />
     </span>
   );
 }
@@ -139,10 +139,18 @@ function PageIntroCard({ page }: { page: PageManifest }) {
 
 /** A Show me button: Spectra's cursor does the command on the page. `onPress` steps aside first. */
 function ShowMeChip({ command, onPress }: { command: string; onPress?: (command: string) => void }) {
+  // The catalog's words first; the page's own once it has drawn the control.
+  const [label, setLabel] = useState(() => showMeLabel(command));
+  useEffect(() => {
+    const read = () => setLabel(shownLabel(command) ?? showMeLabel(command));
+    read();
+    const timer = window.setTimeout(read, 400);
+    return () => window.clearTimeout(timer);
+  }, [command]);
   return (
     <button type="button" className="guide-chip" onClick={() => (onPress ? onPress(command) : void showMe(command))}>
       <Icon name="pointer" size={13} />
-      {showMeLabel(command)}
+      {label}
     </button>
   );
 }

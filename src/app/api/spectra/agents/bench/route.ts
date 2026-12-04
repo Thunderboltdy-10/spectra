@@ -4,7 +4,8 @@ import type { BenchStreamEvent, BenchTarget } from "@/features/spectra/agents/fo
 import { ProviderUnavailableError } from "@/features/spectra/ai/harness/types";
 import { createNdjsonResponse } from "@/features/spectra/runs/streaming/ndjson-response";
 import { readConvexError } from "../../../../../../shared/convex-error.mjs";
-import { answerOnBench, prepareBenchAnswer } from "./answer";
+import { answerOnBench, prepareBenchAnswer, type BenchTurn } from "./answer";
+import type { AttachmentInput } from "@/features/spectra/compute/files/attachment-preprocessor";
 
 /*
  * The agent bench: one sample prompt, answered by the agent's draft or by one
@@ -76,6 +77,8 @@ export async function POST(request: Request) {
       target,
       ...(target === "release" && releaseNumber ? { releaseNumber } : {}),
       ...(target === "draft" ? { content: record(body.content) } : {}),
+      ...(Array.isArray(body.history) ? { history: body.history as BenchTurn[] } : {}),
+      ...(Array.isArray(body.attachments) ? { attachments: body.attachments as AttachmentInput[] } : {}),
     });
 
     return createNdjsonResponse(

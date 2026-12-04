@@ -1,0 +1,236 @@
+"use client";
+
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Icon } from "@/components/icons";
+import { Button } from "@/components/ui/button";
+import { AccountSettings } from "./account-row";
+import { SchoolSettings } from "./school-connection";
+import { PROVIDER_NAME, type Ability, type CloudProvider } from "../connectors/cloud-links";
+import { openConnectSheet } from "./connect-sheet-store";
+import { accountNode, computerNode, connectionHref, schoolNode, abilityWord, type AccountOverview, type ComputerSource, type LineState, type SchoolCard } from "./model";
+import { GlyphTile } from "./parts";
+
+/*
+ * Connections › "Your connections" (03): every computer, account and the
+ * school as one list, each with what it brings and how it is. An account
+ * opens in its own row (there is no page per account; `?account=` opens
+ * one, `?open=school` the school); a computer opens on Computers. Providers
+ * not connected yet sit at the end with Connect, which opens the Connect
+ * sheet.
+ */
+
+const STATE_WORD: Record<LineState, string> = {
+  synced: "In sync",
+  syncing: "Syncing",
+  waiting: "Waiting",
+  "needs-you": "Needs you",
+  paused: "Paused",
+  "no-access": "Signed out",
+  unused: "Nothing in use yet",
+};
+
+const PROVIDERS: readonly CloudProvider[] = ["google", "microsoft", "notion"];
+const OFFERS: Record<CloudProvider, string> = {
+  google: "Drive files you pick, Calendar, sending from Gmail, Tasks",
+  microsoft: "OneDrive, Outlook mail and calendar, To Do",
+  notion: "Pages, synced both ways",
+};
+
+/** What an account brings, in a few words. */
+function brings(account: AccountOverview) {
+  const on = (Object.entries(account.abilities) as Array<[Ability, string]>)
+    .filter(([ability, state]) => state === "on" && (account.provider !== "notion" || ability === "files"))
+    .map(([ability]) => abilityWord(account.provider, ability));
+  if (!on.length) return "Nothing switched on yet";
+  return on.length === 1 ? on[0]! : `${on.slice(0, -1).join(", ")} and ${on.at(-1)}`;
+}
+
+export function YourConnections({
+  computers,
+  accounts,
+  school,
+}: {
+  computers: ComputerSource[];
+  accounts: AccountOverview[];
+  school: SchoolCard | null | undefined;
+}) {
+  const asked = useSearchParams().get("open");
+  const [open, setOpen] = useState<string | null>(asked);
+  useEffect(() => {
+    if (asked) setOpen(asked);
+  }, [asked]);
+  const missing = PROVIDERS.filter((provider) => !accounts.some((account) => account.provider === provider));
+  let index = 0;
+  return (
+    <section className="cx-list-section" aria-labelledby="cx-list-title" data-spectra-section="your-connections">
+      <h2 id="cx-list-title" className="cx-heading">
+        Your connections
+      </h2>
+      <ul className="cx-list">
+        {!computers.length ? (
+          <Row
+            index={index++}
+            glyph="computer"
+            tint="var(--accent-cyan)"
+            name="This computer"
+            detail="Folders and Office files, synced both ways"
+            state="unused"
+            stateWord="Not connected"
+            action={{ label: "Connect", primary: true, href: "/connections/computers?connect=1" }}
+          />
+        ) : null}
+        {computers.map((computer) => {
+          const node = computerNode(computer);
+          return (
+            <Row
+              key={computer.key}
+              index={index++}
+              glyph="computer"
+              tint={node.tint}
+              name={computer.name}
+              detail={node.detail ?? ""}
+              state={node.line}
+              title={node.sentence}
+              action={{ label: "Open", href: connectionHref(computer.key) }}
+            />
+          );
+        })}
+        {accounts.map((account) => (
+          <AccountRow
+            key={account._id}
+            index={index++}
+            account={account}
+            open={open === account._id}
+            onToggle={() => setOpen((current) => (current === account._id ? null : account._id))}
+          />
+        ))}
+        {school ? (
+          <SchoolRow
+            index={index++}
+            school={school}
+            open={open === "school"}
+            onToggle={() => setOpen((current) => (current === "school" ? null : "school"))}
+          />
+        ) : null}
+        {missing.map((provider) => (
+          <Row
+            key={provider}
+            index={index++}
+            glyph={provider}
+            tint="var(--text-tertiary)"
+            name={PROVIDER_NAME[provider]}
+            detail={OFFERS[provider]}
+            state="unused"
+            stateWord="Not connected"
+            quiet
+            action={{ label: "Connect", run: () => openConnectSheet({ provider }) }}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Row({
+  index,
+  glyph,
+  tint,
+  name,
+  detail,
+  state,
+  stateWord,
+  title,
+  quiet,
+  action,
+}: {
+  index: number;
+  glyph: Parameters<typeof GlyphTile>[0]["glyph"];
+  tint: string;
+  name: string;
+  detail: string;
+  state: LineState;
+  stateWord?: string;
+  title?: string;
+  quiet?: boolean;
+  action: { label: string; primary?: boolean; href?: string; run?: () => void };
+}) {
+  return (
+    <li className="cx-list-row" data-line={state} data-quiet={quiet || undefined} style={{ "--cx-tint": tint, "--cx-i": index } as CSSProperties}>
+      <GlyphTile glyph={glyph} tint={tint} size={36} />
+      <span className="min-w-0 flex-1">
+        <span className="cx-list-name">{name}</span>
+        <span className="cx-list-detail">{detail}</span>
+      </span>
+      <span className="cx-list-state" data-line={state} title={title}>
+        <span className="cx-list-dot" aria-hidden />
+        {stateWord ?? STATE_WORD[state]}
+      </span>
+      {action.href ? (
+        <Button asChild variant={action.primary ? "primary" : "secondary"} size="sm">
+          <Link href={action.href}>{action.label}</Link>
+        </Button>
+      ) : (
+        <Button variant={action.primary ? "primary" : "secondary"} size="sm" onClick={action.run}>
+          {action.label}
+        </Button>
+      )}
+    </li>
+  );
+}
+
+function AccountRow({ index, account, open, onToggle }: { index: number; account: AccountOverview; open: boolean; onToggle: () => void }) {
+  const node = accountNode(account);
+  const row = useRef<HTMLLIElement>(null);
+  // Arriving with ?account= (from the map, Library or a notice) brings the row into view.
+  useEffect(() => {
+    if (open) row.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [open]);
+  return (
+    <li ref={row} className="cx-list-item" data-open={open || undefined} data-line={node.line} style={{ "--cx-tint": node.tint, "--cx-i": index } as CSSProperties}>
+      <button type="button" className="cx-list-row cx-list-toggle" aria-expanded={open} aria-controls={`cx-row-${account._id}`} onClick={onToggle}>
+        <GlyphTile glyph={node.glyph} tint={node.tint} size={36} />
+        <span className="min-w-0 flex-1">
+          <span className="cx-list-name">{account.nickname}</span>
+          <span className="cx-list-detail">{`${PROVIDER_NAME[account.provider]}: ${brings(account)}`}</span>
+        </span>
+        <span className="cx-list-state" data-line={node.line} title={node.sentence}>
+          <span className="cx-list-dot" aria-hidden />
+          {STATE_WORD[node.line]}
+        </span>
+        <Icon name="chevronDown" size={16} className="cx-list-chevron" />
+      </button>
+      {open ? (
+        <div id={`cx-row-${account._id}`}>
+          <AccountSettings account={account} onGone={onToggle} />
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function SchoolRow({ index, school, open, onToggle }: { index: number; school: SchoolCard; open: boolean; onToggle: () => void }) {
+  const node = schoolNode(school);
+  return (
+    <li className="cx-list-item" data-open={open || undefined} data-line={node.line} style={{ "--cx-tint": node.tint, "--cx-i": index } as CSSProperties}>
+      <button type="button" className="cx-list-row cx-list-toggle" aria-expanded={open} aria-controls="cx-row-school" onClick={onToggle}>
+        <GlyphTile glyph="school" tint={node.tint} size={36} />
+        <span className="min-w-0 flex-1">
+          <span className="cx-list-name">School</span>
+          <span className="cx-list-detail">ManageBac classes, tasks and lessons, connected by your school</span>
+        </span>
+        <span className="cx-list-state" data-line={node.line} title={node.sentence}>
+          <span className="cx-list-dot" aria-hidden />
+          {STATE_WORD[node.line]}
+        </span>
+        <Icon name="chevronDown" size={16} className="cx-list-chevron" />
+      </button>
+      {open ? (
+        <div id="cx-row-school">
+          <SchoolSettings card={school} />
+        </div>
+      ) : null}
+    </li>
+  );
+}

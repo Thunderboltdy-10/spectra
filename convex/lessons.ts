@@ -42,17 +42,16 @@ const isoDay = (value: unknown) => {
 /** The school year holding `at`, from the timetable's own year dates; Aug–Jul when it names none. */
 function yearAround(at: number, records: readonly Doc<"externalRecords">[]) {
   const today = dayKey(at);
+  let latest: { startsOn: string; endsOn: string | undefined } | undefined;
   for (const row of records) {
     const normalized = record(row.normalized);
     const startsOn = isoDay(normalized.academicYearStartsOn);
     const endsOn = isoDay(normalized.academicYearEndsOn);
     if (startsOn && endsOn && startsOn <= today && today <= endsOn) return { startsOn, endsOn };
+    if (startsOn && (!latest || startsOn > latest.startsOn)) latest = { startsOn, endsOn };
   }
-  const first = records.map((row) => isoDay(record(row.normalized).academicYearStartsOn)).find(Boolean);
-  if (first) {
-    const ends = isoDay(record(records[0]!.normalized).academicYearEndsOn);
-    return { startsOn: first, endsOn: ends ?? dayKey(Date.parse(`${first}T00:00:00Z`) + 365 * DAY) };
-  }
+  // No year holds the day (a summer gap): the newest year the timetable names.
+  if (latest) return { startsOn: latest.startsOn, endsOn: latest.endsOn ?? dayKey(Date.parse(`${latest.startsOn}T00:00:00Z`) + 365 * DAY) };
   const date = new Date(at);
   const year = date.getUTCMonth() >= 7 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
   return { startsOn: `${year}-08-01`, endsOn: `${year + 1}-07-31` };
@@ -68,9 +67,16 @@ export async function readTimetable(ctx: Ctx, schoolId: Id<"schools">, accountId
   ]);
   // Only the classes the person chose in School; before they chose any, every class.
   const chosen = new Set(choices.filter((row) => row.selected && row.schoolId === schoolId).map((row) => row.providerClassId));
-  const live = records.filter(
+  const kept = records.filter(
     (row) => !row.tombstone && row.schoolId === schoolId && (!choices.length || !row.providerClassId || chosen.has(row.providerClassId)),
   );
+  // One school year only: ManageBac also returns past years' slots for the same
+  // classes, which would double-book this year's periods.
+  const year = yearAround(at, kept);
+  const live = kept.filter((row) => {
+    const startsOn = isoDay(record(row.normalized).academicYearStartsOn);
+    return !startsOn || startsOn === year.startsOn;
+  });
   const names = new Map<string, string>();
   for (const row of classes) {
     const name = text(record(row.normalized).name ?? record(row.normalized).title, 180);
@@ -97,7 +103,6 @@ export async function readTimetable(ctx: Ctx, schoolId: Id<"schools">, accountId
       ...(text(normalized.location) ? { location: text(normalized.location) } : {}),
     });
   }
-  const year = yearAround(at, live);
   const stored = await ctx.db
     .query("schoolDays")
     .withIndex("by_school_year", (q) => q.eq("schoolId", schoolId).eq("yearStartsOn", year.startsOn))

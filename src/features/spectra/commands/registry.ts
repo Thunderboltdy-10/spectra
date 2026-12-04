@@ -227,6 +227,9 @@ export function commandForBinding(type: WorkType, binding: CommandBinding, order
     ...(binding.visibility ? { visibility: binding.visibility } : {}),
     execute: (_ctx, params) => binding.onSelect(params),
     availability: (ctx) => {
+      // A tool that changes the work stays in its place, greyed, for someone
+      // who may only read it: the bar keeps its shape and says why.
+      if (binding.requires === "edit" && !ctx.can("edit")) return { state: "disabled", reason: "Read only" };
       if (binding.requires && !ctx.can(binding.requires)) return { state: "hidden" };
       if (binding.disabled) return { state: "disabled", reason: binding.hint ?? "Unavailable in the current selection" };
       if (

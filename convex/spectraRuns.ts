@@ -1,7 +1,7 @@
 import { builtinAgent, isBuiltinAgentId } from "../shared/agents/builtin";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import { commandCanBeReversed } from "../shared/run-undo";
@@ -2073,6 +2073,7 @@ export const listTabs = query({
               ? compactResultCardForRead(cards[0])
               : null,
           inputRequest: dockSummary?.inputRequest ?? null,
+          harnessInput: await waitingHarnessInput(ctx, tab.runId, run),
           checkpointSummary: dockSummary?.checkpointSummary,
           recentSteps: dockSummary?.recentSteps ?? [],
         };
@@ -2080,6 +2081,38 @@ export const listTabs = query({
     );
   },
 });
+
+/**
+ * The question or approval a harness run is paused on, with its options, so
+ * it can be answered where it was asked after a reload, not only from the
+ * live stream. Read only for runs that wait.
+ */
+async function waitingHarnessInput(
+  ctx: QueryCtx,
+  runId: Id<"spectraAiRuns">,
+  run: { status?: string; outcome?: string; executionId?: string },
+) {
+  if (run.outcome !== "awaiting_input" || (run.status !== "awaiting_resolution" && run.status !== "awaiting_confirmation")) return null;
+  const row = await ctx.db
+    .query("spectraHarnessStates")
+    .withIndex("by_run", (q) => q.eq("runId", runId))
+    .unique();
+  const pending = row?.pending as
+    | { kind?: string; toolCallId?: string; question?: string; options?: Array<{ key?: string; label?: string; description?: string; item?: { type: string; id: string } }>; allowText?: boolean }
+    | undefined;
+  if (!row || !pending?.toolCallId || !pending.question || (pending.kind !== "question" && pending.kind !== "approval")) return null;
+  if (run.executionId && row.executionId !== run.executionId) return null;
+  return {
+    kind: pending.kind,
+    toolCallId: pending.toolCallId,
+    question: pending.question,
+    options: (pending.options ?? [])
+      .filter((option) => option.key && option.label)
+      .slice(0, 6)
+      .map((option) => ({ key: option.key!, label: option.label!, ...(option.description ? { description: option.description } : {}), ...(option.item ? { item: option.item } : {}) })),
+    allowText: pending.kind === "question" && (pending.allowText !== false || !pending.options?.length),
+  };
+}
 
 export const backfillRunTabProjections = internalMutation({
   args: {

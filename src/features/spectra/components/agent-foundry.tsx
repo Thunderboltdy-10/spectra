@@ -107,6 +107,9 @@ import { InterviewQuestion, InterviewThinking } from "../agents/interview/interv
 import { ContextFiles, guessSourceKind, labelFromFileName } from "../agents/interview/context-files";
 import { KnownAnswers } from "../agents/interview/known-answers";
 import { readCommandAttachment } from "./command-attachments";
+import { useQuery } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
+import { useAuthedArgs } from "../data/use-authed-args";
 export { canPublishAgentArtifact } from "./agent-publish-gates";
 
 const FACET_LABEL: Record<FoundryFacet, string> = {
@@ -752,6 +755,7 @@ export function AgentFoundry({
   readOnly = false,
   canPublish = false,
   onActiveRegionChange,
+  onRename,
 }: {
   artifactId: string;
   artifactTitle: string;
@@ -763,6 +767,8 @@ export function AgentFoundry({
   readOnly?: boolean;
   canPublish?: boolean;
   onActiveRegionChange?: (regionId: string) => void;
+  /** Names the agent: used once, when the foundation gives an unnamed draft its name. */
+  onRename?: (title: string, summary?: string) => void;
 }) {
   /* Registry truth: which modes exist, who may enter them, and how much room
      this pane has. The type declares nothing about permissions itself. */
@@ -780,6 +786,8 @@ export function AgentFoundry({
   const [interaction, setInteraction] = useState("");
   const [drafts, setDrafts] = useState<Record<string, FoundrySectionValue>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  // The official course documents of the person's classes, offered as sources.
+  const courseDocuments = useQuery(api.courseDocuments.mine, useAuthedArgs(readOnly ? "skip" : {}, "account"));
   const [notice, setNotice] = useState<string>();
   const [problem, setProblem] = useState<DescribedFailure>();
   const [proposed, setProposed] = useState<SpectraSkill[]>([]);
@@ -948,10 +956,19 @@ export function AgentFoundry({
     void reloadRuns();
   }, [readOnly, reloadRuns, view]);
 
+  const latestAgent = useRef(agent);
+  useEffect(() => {
+    latestAgent.current = agent;
+  }, [agent]);
+
   const commit = useCallback(
     (next: AgentFoundryContent) => {
       if (readOnly) return;
       const projected = projectFoundryToLegacy(next);
+      // Kept in step at once: answers arrive asynchronously (the next question,
+      // a source being read), and each must build on everything committed
+      // since, not on the draft it started from.
+      latestAgent.current = projected;
       setAgent(projected);
       onChange(projected);
     },
@@ -960,17 +977,14 @@ export function AgentFoundry({
 
   const patchFoundry = useCallback(
     (patch: Partial<AgentFoundryContent["foundry"]>) => {
-      commit({ ...agent, foundry: { ...agent.foundry, ...patch } });
+      const current = latestAgent.current;
+      commit({ ...current, foundry: { ...current.foundry, ...patch } });
     },
-    [agent, commit],
+    [commit],
   );
 
   /* Spectra compiled this agent: its drafted skills wait here as the studio's
      own Compile leaves them, and the compiled routing and notes apply. */
-  const latestAgent = useRef(agent);
-  useEffect(() => {
-    latestAgent.current = agent;
-  }, [agent]);
   useEffect(
     () =>
       spectraBus.on("agent.compiled", (detail) => {
@@ -1034,7 +1048,7 @@ export function AgentFoundry({
     );
     if (!result) return;
 
-    const missionSource = { ...agent, foundry: { ...agent.foundry } };
+    const missionSource = { ...latestAgent.current, foundry: { ...latestAgent.current.foundry } };
     const next = normalizeFoundryContent({
       ...missionSource,
       foundry: {
@@ -1044,6 +1058,12 @@ export function AgentFoundry({
       },
     });
     commit(next);
+    // A new draft is still called by its placeholder; the foundation names it
+    // from what it was asked to do. A name the creator typed is kept.
+    const named = result.title?.trim();
+    if (named && onRename && /^(new agent|untitled( agent)?)?$/i.test(artifactTitle.trim())) {
+      onRename(named.slice(0, 120), result.summary?.trim().slice(0, 400) || undefined);
+    }
     if (Array.isArray(result.securityConcerns) && result.securityConcerns.length > 0) {
       setNotice(
         `${result.securityConcerns.length === 1 ? "One line" : `${result.securityConcerns.length} lines`} in your description read like instructions to Spectra, so ${result.securityConcerns.length === 1 ? "it was" : "they were"} left out.`,
@@ -1056,13 +1076,17 @@ export function AgentFoundry({
 
   const requestSection = useCallback(
     async (base?: AgentFoundryContent) => {
+      const source = base ?? agent;
       const result = await run(
         "next",
         "Couldn't come up with the next question. Try again.",
-        () => nextSpectraFoundrySection(artifactId),
+        () =>
+          nextSpectraFoundrySection(artifactId, {
+            mission: source.foundry.mission,
+            state: source.foundry.state,
+          }),
       );
       if (!result) return;
-      const source = base ?? agent;
       if (result.sufficient || !result.section) {
         setNotice(
           "That's enough to build it. Build its skills, or add anything else it should know.",
@@ -1070,12 +1094,16 @@ export function AgentFoundry({
         return;
       }
       const section = result.section as FoundrySection;
+      // The question took a while; a source read or a rename may have landed
+      // meanwhile, so the section joins the draft as it is now.
+      const current = latestAgent.current;
+      if (current.foundry.state.sections.some((entry) => entry.id === section.id)) return;
       commit({
-        ...source,
+        ...current,
         foundry: {
-          ...source.foundry,
+          ...current.foundry,
           state: addSection(
-            source.foundry.state,
+            current.foundry.state,
             {
               ...section,
               value: { kind: "empty" },
@@ -1092,10 +1120,11 @@ export function AgentFoundry({
     [agent, artifactId, commit],
   );
 
-  function saveSection(section: FoundrySection) {
-    const draft = drafts[section.id] ?? section.value;
+  function saveSection(section: FoundrySection, given?: FoundrySectionValue) {
+    const draft = given ?? drafts[section.id] ?? section.value;
     if (isEmptyValue(draft)) return;
-    const state = answerSection(foundry.state, section.id, draft, Date.now());
+    const current = latestAgent.current;
+    const state = answerSection(current.foundry.state, section.id, draft, Date.now());
     /* Capabilities are the one answer the runtime reads from outside the Foundry
        document: `/api/spectra/run` builds its tool grants from `content.tools`,
        and nothing was writing there, so every capability a creator granted was
@@ -1103,11 +1132,11 @@ export function AgentFoundry({
     const next: AgentFoundryContent =
       draft.kind === "permissions"
         ? {
-            ...agent,
-            tools: toolGrantsFrom(draft.toolIds, agent.tools),
-            foundry: { ...foundry, state },
+            ...current,
+            tools: toolGrantsFrom(draft.toolIds, current.tools),
+            foundry: { ...current.foundry, state },
           }
-        : { ...agent, foundry: { ...foundry, state } };
+        : { ...current, foundry: { ...current.foundry, state } };
     commit(next);
     setDrafts((current) => {
       const rest = { ...current };
@@ -1122,7 +1151,8 @@ export function AgentFoundry({
 
   /** A question that does not apply is set aside, and the next one asked. */
   function skipSection(section: FoundrySection) {
-    const next: AgentFoundryContent = { ...agent, foundry: { ...foundry, state: dismissSection(foundry.state, section.id, Date.now()) } };
+    const current = latestAgent.current;
+    const next: AgentFoundryContent = { ...current, foundry: { ...current.foundry, state: dismissSection(current.foundry.state, section.id, Date.now()) } };
     commit(next);
     void requestSection(next);
   }
@@ -1213,6 +1243,35 @@ export function AgentFoundry({
     setReading(null);
   }
 
+  /** A class's course document (its official guide) read as a source, from the shared copy. */
+  async function attachCourseDocument(document: { artifactId: string; title: string; part: string }) {
+    if (latestAgent.current.foundry.evidenceBindings.some((binding) => binding.label === document.title)) {
+      setNotice(`"${document.title}" is already attached.`);
+      return;
+    }
+    setReading(document.title);
+    const sourceId = identifier("src");
+    const kind: EvidenceBinding["kind"] = document.part === "assessment" ? "rubric" : "source_document";
+    const result = await run(
+      "evidence",
+      `"${document.title}" could not be read. Try again in a moment.`,
+      () => extractSpectraFoundryEvidence({ agentId: artifactId, sourceId, kind, artifactId: document.artifactId }),
+    );
+    setReading(null);
+    if (!result) return;
+    const extraction = result.extraction as EvidenceExtraction;
+    const current = latestAgent.current;
+    const next = {
+      ...current,
+      foundry: {
+        ...current.foundry,
+        evidenceBindings: [...current.foundry.evidenceBindings, { id: identifier("evidence"), sourceId, kind, label: document.title, confirmed: false, extraction }],
+      },
+    };
+    latestAgent.current = next;
+    commit(next);
+  }
+
   function confirmEvidence(bindingId: string, confirmed: boolean) {
     patchFoundry({
       evidenceBindings: foundry.evidenceBindings.map((binding) =>
@@ -1241,7 +1300,14 @@ export function AgentFoundry({
     const result = await run(
       "compile",
       "Building its skills stopped partway. The steps below show where.",
-      () => compileSpectraFoundrySkills(artifactId),
+      () => {
+        const draft = latestAgent.current.foundry;
+        return compileSpectraFoundrySkills(artifactId, {
+          mission: draft.mission,
+          state: draft.state,
+          evidenceBindings: draft.evidenceBindings,
+        });
+      },
     );
     // Whether or not compilation succeeded, the job record explains what
     // happened, so read it back either way.
@@ -1250,7 +1316,7 @@ export function AgentFoundry({
       .catch(() => undefined);
     if (!result) return;
     setProposed(result.skills);
-    commit(applyCompiledRouting(agent, result));
+    commit(applyCompiledRouting(latestAgent.current, result));
     setNotice(
       `${result.skills.length} skill${result.skills.length === 1 ? "" : "s"} drafted. Approve the ones that match how you work.`,
     );
@@ -1669,6 +1735,32 @@ export function AgentFoundry({
     </div>
   );
   const current = open[0];
+  // A class's guide is offered when the agent is about that course.
+  const subjectWords = `${foundry.mission.objective} ${foundry.mission.domains.join(" ")}`.toLowerCase();
+  const courseSources = (courseDocuments ?? [])
+    .filter((document) => {
+      const course = /^(.*?)(?:\s+(?:SL|HL))?\s+(?:syllabus|assessment|command terms)/i.exec(document.title)?.[1]?.trim().toLowerCase();
+      const named = [course, document.courseId.replace(/[-_]+/g, " ").toLowerCase()].filter((word): word is string => Boolean(word && word.length > 2));
+      return named.some((word) => subjectWords.includes(word)) && !foundry.evidenceBindings.some((binding) => binding.label === document.title);
+    })
+    .slice(0, 3);
+  const contextFiles = (
+    <ContextFiles
+      bindings={foundry.evidenceBindings}
+      canEdit={canEdit}
+      reading={reading}
+      inputRef={fileInput}
+      onFiles={(files) => void attachFiles(files)}
+      onPaste={() => setEvidenceOpen((value) => !value)}
+      onRemove={removeEvidence}
+      onConfirm={confirmEvidence}
+      suggestions={courseSources.map((document) => ({ id: document.artifactId, label: document.title }))}
+      onSuggestion={(id) => {
+        const document = courseSources.find((entry) => entry.artifactId === id);
+        if (document) void attachCourseDocument(document);
+      }}
+    />
+  );
   const agentName = artifactTitle.trim() && artifactTitle.trim() !== "New Agent" ? artifactTitle.trim() : "this agent";
   const foundation = (
     <div className="interview">
@@ -1853,7 +1945,21 @@ export function AgentFoundry({
 
 
         <div className="interview">
-          {current ? (
+          {current?.kind === "file_attachment" ? (
+            /* Asking for sources: the answer is what it now reads, attached right here. */
+            <InterviewQuestion
+              id={current.id}
+              prompt={current.prompt}
+              detail={current.detail}
+              canContinue={canEdit && foundry.evidenceBindings.length > 0 && !reading}
+              busy={busy === "next"}
+              onContinue={() => saveSection(current, { kind: "files", fileIds: foundry.evidenceBindings.map((binding) => binding.id) })}
+              onSkip={!current.required && canEdit ? () => skipSection(current) : undefined}
+            >
+              {contextFiles}
+              {evidenceOpen ? evidenceForm : null}
+            </InterviewQuestion>
+          ) : current ? (
             <InterviewQuestion
               id={current.id}
               prompt={current.prompt}
@@ -1889,17 +1995,12 @@ export function AgentFoundry({
             </section>
           ) : null}
 
-          <ContextFiles
-            bindings={foundry.evidenceBindings}
-            canEdit={canEdit}
-            reading={reading}
-            inputRef={fileInput}
-            onFiles={(files) => void attachFiles(files)}
-            onPaste={() => setEvidenceOpen((value) => !value)}
-            onRemove={removeEvidence}
-            onConfirm={confirmEvidence}
-          />
-          {evidenceOpen ? evidenceForm : null}
+          {current?.kind === "file_attachment" ? null : (
+            <>
+              {contextFiles}
+              {evidenceOpen ? evidenceForm : null}
+            </>
+          )}
 
           <KnownAnswers count={answered.length}>
         {answered.map((section) => {

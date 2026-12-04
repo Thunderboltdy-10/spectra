@@ -85,17 +85,28 @@ export type ComposerSend = {
 export type ComposerHandle = {
   focus(): void;
   hasContent(): boolean;
+  /** Pick an agent for the thread being written (Use in chat on Agents). */
+  pickAgent(agentId: string): void;
   element(): HTMLDivElement | null;
   /** Start the message written: a suggestion the student can still change before sending. */
   prefill(text: string, references?: SpectraRunPointer[]): void;
 };
 
-const MAX_LINES = 8;
+const MAX_LINES = 5;
 const LINE = 22;
+/** The island's resting width, and how wide a long line may stretch it before it wraps. */
+const ISLAND_BASE = 680;
+const ISLAND_MAX = 960;
+let measurer: CanvasRenderingContext2D | null = null;
 const drafts = new Map<string, string>();
 
 let agentsCache: Promise<SpectraInstalledAgent[]> | null = null;
+let agentsReadAt = 0;
 function loadAgents() {
+  // Read again after a minute, so an agent released since then is offered
+  // without reloading the page.
+  if (agentsCache && Date.now() - agentsReadAt > 60_000) agentsCache = null;
+  if (!agentsCache) agentsReadAt = Date.now();
   agentsCache ??= getSpectraInstalledAgents()
     .then((result) => result.agents)
     .catch(() => {
@@ -169,6 +180,15 @@ export const IslandComposer = forwardRef<
   useImperativeHandle(forwarded, () => ({
     focus: () => fieldRef.current?.focus({ preventScroll: true }),
     hasContent: () => Boolean(fieldRef.current?.value.trim()) || attachments.length > 0,
+    pickAgent: (agentId) => {
+      setPicked(agentId);
+      // One just released may not be in the switch yet: read the list again and keep it offered.
+      agentsCache = null;
+      void loadAgents().then((list) => {
+        const found = list.find((item) => item.agentId === agentId);
+        setInstalled((current) => (found && !current.some((item) => item.agentId === agentId) ? [found, ...current].slice(0, 6) : current));
+      });
+    },
     element: () => rootRef.current,
     prefill: (next, pointers) => {
       setText(next);
@@ -201,11 +221,22 @@ export const IslandComposer = forwardRef<
     };
   }, [visible]);
 
-  // The field grows upward, line by line, and scrolls only past its eight lines. Empty, it is as tall as the
-  // line it shows, so a long one takes a second line instead of being cut.
+  // A long line first widens the island (up to its widest), then wraps; the field grows upward line by
+  // line and scrolls only past five lines. Empty, it is as tall as the line it shows.
   useLayoutEffect(() => {
     const field = fieldRef.current;
+    const root = rootRef.current;
     if (!field) return;
+    if (root) {
+      measurer ??= document.createElement("canvas").getContext("2d");
+      let longest = 0;
+      if (measurer && text) {
+        measurer.font = getComputedStyle(field).font;
+        for (const line of text.split("\n")) longest = Math.max(longest, measurer.measureText(line).width);
+      }
+      const chrome = root.offsetWidth - field.clientWidth + 24;
+      root.style.setProperty("--island-width", `${Math.round(Math.min(ISLAND_MAX, Math.max(ISLAND_BASE, longest + chrome)))}px`);
+    }
     const max = LINE * MAX_LINES + 8;
     field.style.height = "auto";
     const hint = text ? 0 : rootRef.current?.querySelector<HTMLElement>("[data-placeholder-current]")?.offsetHeight ?? 0;
@@ -362,7 +393,7 @@ export const IslandComposer = forwardRef<
       onDrop={onDrop}
       data-agent={edgeAgent ?? undefined}
       style={edgeInk ? ({ "--composer-edge": `color-mix(in oklab, ${edgeInk} 62%, var(--card-border))` } as CSSProperties) : undefined}
-      className="relative box-border flex w-[min(680px,calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] flex-col rounded-surface border border-[var(--composer-edge,var(--card-border))] bg-[var(--card-paper)] shadow-[var(--shadow-lg)] transition-[border-color] duration-300"
+      className="relative box-border flex w-[min(var(--island-width,680px),calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] flex-col rounded-surface border border-[var(--composer-edge,var(--card-border))] bg-[var(--card-paper)] shadow-[var(--shadow-lg)] transition-[border-color,width] duration-300 ease-[var(--ease-standard)] motion-reduce:transition-none"
     >
       {chips.length ? (
         <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
@@ -622,7 +653,7 @@ function RuntimeControls({ threadId }: { threadId?: string }) {
   const standingIn = current.provider !== "spectra" && Boolean(unavailable);
   const value = current.provider === "spectra" || standingIn ? "spectra" : `${current.provider}:${chosenModel}`;
   const modelLabel = current.provider === "spectra"
-    ? "Spectra default"
+    ? "Spectra AI"
     : standingIn
       ? "Spectra for now"
       : models(current.provider).find((item) => item.id === chosenModel)?.label ?? (chosenModel || "Preferred");
@@ -692,7 +723,7 @@ function RuntimeControls({ threadId }: { threadId?: string }) {
                 </div>
               );
             })}
-            <DropdownMenuRadioItem value="spectra">Spectra default</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="spectra">Spectra AI</DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
         </DropdownMenuSubContent>
       </DropdownMenuSub>

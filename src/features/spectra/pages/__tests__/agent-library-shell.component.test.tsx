@@ -23,7 +23,7 @@ const seams = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() },
 }));
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn(), replace: vi.fn(), prefetch: vi.fn() }), usePathname: () => "/agents" }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
 vi.mock("@/components/ui/toast", () => ({ toast: seams.toast }));
 vi.mock("@/components/ui/page-header", () => ({

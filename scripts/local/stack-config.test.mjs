@@ -38,6 +38,7 @@ describe("local stack instance configuration", () => {
         collaboration: 3001,
         convexCloud: 3002,
         convexSite: 3003,
+        blobs: 3004,
       },
       {
         blockStart: 3020,
@@ -45,6 +46,7 @@ describe("local stack instance configuration", () => {
         collaboration: 3021,
         convexCloud: 3022,
         convexSite: 3023,
+        blobs: 3024,
       },
       {
         blockStart: 3040,
@@ -52,11 +54,12 @@ describe("local stack instance configuration", () => {
         collaboration: 3041,
         convexCloud: 3042,
         convexSite: 3043,
+        blobs: 3044,
       },
     ]);
     expect(
       new Set(instances.flatMap((ports) => Object.values(ports).slice(1))).size,
-    ).toBe(12);
+    ).toBe(15);
   });
 
   it("rejects ids and strides that cannot produce a safe port block", () => {

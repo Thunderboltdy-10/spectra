@@ -150,7 +150,7 @@ describe("readPanes", () => {
     const panes = readPanes({
       main: [{ id: "1", kind: "page", ref: "/a", href: "/a", title: "A", glyph: "home" }, { id: "2", kind: "page", ref: "/b", href: "https://evil.example", title: "B", glyph: "home" }, null],
       mainActive: "2",
-      side: [{ id: "3", kind: "page", ref: "/library", href: "/library", title: "L", glyph: "home" }, { id: "4", kind: "page", ref: "side:account:x", href: "/connections/accounts/x", title: "X", glyph: "google" }],
+      side: [{ id: "3", kind: "page", ref: "/library", href: "/library", title: "L", glyph: "home" }, { id: "4", kind: "page", ref: "side:account:x", href: "/connections?open=x", title: "X", glyph: "google" }],
       sideActive: "3",
     });
     expect(panes.main.map((tab) => tab.id)).toEqual(["1"]);

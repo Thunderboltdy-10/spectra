@@ -1,4 +1,5 @@
 import { internalQuery } from "./functions";
+import { contentOf } from "./syllabusContent";
 import { internalMutation } from "./orgNodeMutation";
 import { v, type ObjectType } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -448,7 +449,7 @@ export const load = internalQuery({
               // (Object has too many fields) and leaves Live Reconnecting.
               // Gateway decodeSheetsContentForYjs + client sheetCellEntries
               // expand after the boundary.
-              content: artifact.content,
+              content: await contentOf(ctx, artifact),
               artifactUpdatedAt: artifact.updatedAt,
             }
           : null,

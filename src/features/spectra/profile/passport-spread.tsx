@@ -10,6 +10,7 @@ import { MEMORY_ALWAYS_GUIDE_CHARS, alwaysLoadedChars, topicLoad, type MemoryHea
 import type { SpectraProfile } from "../data/api";
 import { meaningfulTexts } from "../settings/ui/settings-meaning";
 import { ProfilePhoto } from "./profile-photo";
+import { spectraBus } from "../events";
 
 /*
  * The passport: what Spectra knows about the person, drawn as an open
@@ -354,6 +355,7 @@ export function PassportSpread({
             Add a note
           </Button>
         </div>
+        <TellSpectra />
         {topics.length ? (
           <label className="passport-search">
             <Icon name="search" size={15} />
@@ -416,5 +418,72 @@ export function PassportSpread({
         </ul>
       </div>
     </section>
+  );
+}
+
+/**
+ * Tell Spectra something to remember in your own words: Memory files it in
+ * the background (your AI subscription first, then Spectra's own), so it
+ * turns up here as notes without opening a thread.
+ */
+function TellSpectra() {
+  const [text, setText] = useState("");
+  const [state, setState] = useState<"idle" | "sending" | "sent" | "failed">("idle");
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const element = field.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
+  }, [text]);
+  useEffect(() => {
+    if (state !== "sent") return;
+    const timer = window.setTimeout(() => setState("idle"), 6000);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+  const send = () => {
+    const clean = text.trim();
+    if (!clean || state === "sending") return;
+    setState("sending");
+    spectraBus.emit("memory.tell", {
+      text: clean,
+      done: (started) => {
+        setState(started ? "sent" : "failed");
+        if (started) setText("");
+      },
+    });
+  };
+  return (
+    <form
+      className="passport-tell"
+      onSubmit={(event) => {
+        event.preventDefault();
+        send();
+      }}
+    >
+      <textarea
+        ref={field}
+        rows={1}
+        value={text}
+        aria-label="Tell Spectra something to remember"
+        placeholder="Tell Spectra something to remember: a goal, how a class works, a deadline"
+        onChange={(event) => {
+          setText(event.target.value);
+          if (state !== "sending") setState("idle");
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            send();
+          }
+        }}
+      />
+      <button type="submit" className="passport-tell-send" aria-label="Remember this" disabled={!text.trim() || state === "sending"}>
+        <Icon name={state === "sending" ? "syncing" : "send"} size={14} className={state === "sending" ? "animate-spin" : undefined} />
+      </button>
+      <p className="passport-tell-status" aria-live="polite">
+        {state === "sent" ? "Memory is filing it. The notes update when it is done." : state === "failed" ? "That didn't reach Memory. Try again." : ""}
+      </p>
+    </form>
   );
 }

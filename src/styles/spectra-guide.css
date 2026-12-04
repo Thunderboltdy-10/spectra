@@ -12,9 +12,6 @@
   width: var(--guide-size, 56px);
   height: var(--guide-size, 56px);
   place-items: center;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  background: var(--bg-elevated);
   color: var(--text-primary);
   --icon-accent: var(--brand-primary);
 }

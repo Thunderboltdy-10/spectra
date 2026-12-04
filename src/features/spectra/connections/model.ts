@@ -63,6 +63,15 @@ export const ABILITY_LOOK: Record<Ability, { glyph: IconName; word: string; perm
   tasks: { glyph: "task", word: "Tasks", permission: "See and change your task lists" },
 };
 
+/** What an ability lets Spectra do with this provider, in its own words: Google's mail permission only sends. */
+export function abilityPermission(provider: CloudProvider | undefined, ability: Ability) {
+  if (provider === "notion") return "See and change the pages you share";
+  if (provider === "google" && ability === "mail") return "Send email from your Gmail. Spectra can't read your inbox.";
+  if (provider === "google" && ability === "files") return "Open and save the Drive files you pick";
+  if (provider === "microsoft" && ability === "mail") return "Read your Outlook mail and send it for you";
+  return ABILITY_LOOK[ability].permission;
+}
+
 /** Words for what Notion's one ability is: pages, not files. */
 export function abilityWord(provider: CloudProvider | undefined, ability: Ability) {
   return provider === "notion" && ability === "files" ? "Pages" : ABILITY_LOOK[ability].word;
@@ -125,6 +134,20 @@ export function accountDetail(account: AccountOverview) {
   return parts.length ? parts.join(", ") : account.email ?? account.label;
 }
 
+/**
+ * Where a connection opens, by its key: a computer is a card on Computers,
+ * an account and the school open in their row on Connections.
+ */
+export function connectionHref(key: string) {
+  if (key === "school") return "/connections?open=school";
+  if (key.startsWith("cloud:")) return `/connections?open=${encodeURIComponent(key.slice("cloud:".length))}`;
+  if (key.startsWith("computer:")) {
+    const id = key.slice("computer:".length);
+    return id && id !== "this" ? `/connections/computers?device=${encodeURIComponent(id)}` : "/connections/computers";
+  }
+  return "/connections";
+}
+
 export function accountNode(account: AccountOverview, now = Date.now()): MapNode {
   return {
     id: `account:${account._id}`,
@@ -135,7 +158,7 @@ export function accountNode(account: AccountOverview, now = Date.now()): MapNode
     tint: hueOf(account.colour, "var(--accent)"),
     line: accountLine(account),
     sentence: accountSentence(account, now),
-    href: `/connections/accounts/${account._id}`,
+    href: connectionHref(`cloud:${account._id}`),
     chips: (Object.entries(account.abilities) as Array<[Ability, AbilityState]>)
       .filter(([ability]) => account.provider !== "notion" || ability === "files")
       .map(([ability, state]) => ({ ability, state })),
@@ -158,7 +181,7 @@ export function computerNode(computer: ComputerSource): MapNode {
     tint: "var(--accent-cyan)",
     line,
     sentence,
-    href: `/connections/computers`,
+    href: connectionHref(computer.key),
     chips: [],
   };
 }
@@ -193,7 +216,7 @@ export function schoolNode(card: SchoolCard, now = Date.now()): MapNode {
     tint: "var(--ink-violet)",
     line,
     sentence,
-    href: "/connections/school",
+    href: connectionHref("school"),
     chips: [],
   };
 }
@@ -206,11 +229,13 @@ export function stateSentence(nodes: MapNode[]): string {
   for (const state of PRESSING) {
     const hit = nodes.filter((node) => node.line === state);
     if (!hit.length) continue;
+    // One connection says its own reason, which names the fix.
+    if (hit.length === 1 && hit[0]!.sentence && state !== "syncing") return hit[0]!.sentence;
     const who = hit.length === 1 ? hit[0]!.name : `${hit.length} connections`;
     const many = hit.length > 1;
     if (state === "no-access") return `${who} ${many ? "are" : "is"} signed out.`;
     if (state === "needs-you") return `${who} need${many ? "" : "s"} you.`;
-    if (state === "waiting") return `${who} ${many ? "are" : "is"} waiting a little.`;
+    if (state === "waiting") return `${who} ${many ? "are" : "is"} off for now. ${many ? "They catch" : "It catches"} up when back.`;
     if (state === "paused") return `${who} ${many ? "are" : "is"} paused.`;
     return many ? "Syncing now." : `Syncing with ${who}.`;
   }
@@ -243,15 +268,22 @@ export function usedIn(accounts: AccountOverview[], computers: ComputerSource[],
     ...computers.map((computer) => ({ id: computer.key, glyph: "computer" as IconName, tint: "var(--accent-cyan)", name: computer.name })),
     ...by("files").map(feed),
   ];
-  const tile = (id: UsedInTile["id"], title: string, glyph: IconName, ability: Ability, noun: string, none: string): UsedInTile => {
-    const feeds = by(ability).map(feed);
+  const tile = (id: UsedInTile["id"], title: string, glyph: IconName, ability: Ability, noun: string): UsedInTile => {
+    const on = by(ability);
+    const feeds = on.map(feed);
+    // Gmail only sends from Spectra; Outlook also brings the inbox in.
+    const verb = ability === "mail" && on.every((account) => account.provider === "google") ? (on.length === 1 ? "sends" : "send") : on.length === 1 ? "brings" : "bring";
+    const could = live.filter((account) => account.provider !== "notion" && account.abilities[ability] === "off");
+    const none = could.length
+      ? `Switch on ${title} for ${could[0]!.nickname} to use it here`
+      : `Connect Google or Microsoft to use your ${noun} here`;
     return {
       id,
       title,
       glyph,
       href: hrefs[id] ?? null,
       feeds,
-      line: feeds.length ? `${feeds.length === 1 ? feeds[0]!.name : plural(feeds.length, "account")} ${feeds.length === 1 ? "brings" : "bring"} your ${noun}` : none,
+      line: feeds.length ? `${feeds.length === 1 ? feeds[0]!.name : plural(feeds.length, "account")} ${verb} your ${noun}` : none,
     };
   };
   return [
@@ -265,8 +297,8 @@ export function usedIn(accounts: AccountOverview[], computers: ComputerSource[],
         ? `${plural(libraryFeeds.length, "connection")} bring${libraryFeeds.length === 1 ? "s" : ""} files`
         : "Connect a computer or an account to bring files in",
     },
-    tile("calendar", "Calendar", "calendar", "calendar", "calendar", "Google and Outlook calendars come here soon"),
-    tile("mail", "Mail", "mail", "mail", "mail", "Gmail and Outlook come here soon"),
-    tile("tasks", "Tasks", "task", "tasks", "task lists", "Google Tasks and To Do come here soon"),
+    tile("calendar", "Calendar", "calendar", "calendar", "calendar"),
+    tile("mail", "Mail", "mail", "mail", "mail"),
+    tile("tasks", "Tasks", "task", "tasks", "task lists"),
   ];
 }

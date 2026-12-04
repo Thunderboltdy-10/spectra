@@ -20,6 +20,7 @@ import { withStagedBody } from "@/lib/staged-body";
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { convexQuery } from "@/lib/convex-server";
+import { documentToMarkdown } from "@/features/spectra/ai/harness/authoring/document";
 import { admitAgentModelWork } from "../model-work";
 import {
   assessSufficiency,
@@ -30,6 +31,7 @@ import {
   type EvidenceExtraction,
 } from "@/features/spectra/agents/foundry";
 import { compileAgentDraft } from "./compile";
+import { agentRuntime } from "../background-runtime";
 import { prepareAttachments, type AttachmentInput } from "@/features/spectra/compute/files/attachment-preprocessor";
 import {
   answeredDigest,
@@ -91,6 +93,7 @@ async function handlePost(request: Request) {
         userId: session.userId,
         agentId: body.agentId,
         signal: request.signal,
+        ...(body.foundry && typeof body.foundry === "object" ? { draft: record(body.foundry) } : {}),
       });
       return NextResponse.json({ ok: true, ...compiled });
     }
@@ -98,6 +101,8 @@ async function handlePost(request: Request) {
     await admitAgentModelWork(body.agentId);
     meterFor = { userId: session.userId, agentId: body.agentId };
     const now = Date.now();
+    // The person's own subscription when they chose one, Spectra's model otherwise.
+    const runtime = await agentRuntime(session.userId);
 
     // Reading the draft through the existing permissioned query keeps the
     // creator route from inventing its own access path.
@@ -109,7 +114,24 @@ async function handlePost(request: Request) {
       throw new Error("This item is not an agent.");
     }
 
-    const content = normalizeFoundryContent(artifact.content);
+    // The studio saves on a short delay, so the answer just given may not be
+    // stored yet. It sends its own mission and interview state with the
+    // request; they only shape the next question, and are the creator's own
+    // draft either way. Everything else still comes from the stored draft.
+    const stored = record(artifact.content);
+    const sent = record(body.foundry);
+    const content = normalizeFoundryContent(
+      body.operation === "next" && (sent.mission || sent.state)
+        ? {
+            ...stored,
+            foundry: {
+              ...record(stored.foundry),
+              ...(sent.mission ? { mission: sent.mission } : {}),
+              ...(sent.state ? { state: sent.state } : {}),
+            },
+          }
+        : artifact.content,
+    );
     const mission = content.foundry.mission;
 
     if (body.operation === "foundation") {
@@ -125,6 +147,7 @@ async function handlePost(request: Request) {
 
       const raw = await foundryCompletion({
         spend,
+        runtime,
         signal: request.signal,
         system: FOUNDATION_SYSTEM,
         user: `What should this agent do?\n${objective}\n\nHow should it feel to work with?\n${interaction || "(not answered)"}`,
@@ -147,8 +170,13 @@ async function handlePost(request: Request) {
     }
 
     if (body.operation === "next") {
-      const plan = nextFacetPlan(mission, content.foundry.state);
       const sufficiency = assessSufficiency(mission, content.foundry.state);
+      // Once the planner has nothing left, the creator can still ask for more:
+      // a general question that deepens what is there (an example, a hard
+      // case, a habit of theirs) keeps it going until they finish up.
+      const plan =
+        nextFacetPlan(mission, content.foundry.state) ??
+        (body.more === true ? generalPlan(content.foundry.state.sections.length) : null);
 
       if (!plan) {
         return NextResponse.json({
@@ -211,6 +239,7 @@ async function handlePost(request: Request) {
           : {}),
         ...(parsed.multiSelect === true ? { multiSelect: true } : {}),
         ...(parsed.allowOther !== false ? { allowOther: true } : {}),
+        ...(parsed.suggestFiles === true || plan.suggestedKind === "file_attachment" ? { suggestFiles: true } : {}),
         required: parsed.required === true,
         order: maxOrder + 1,
       };
@@ -228,8 +257,19 @@ async function handlePost(request: Request) {
       const sourceId =
         typeof body.sourceId === "string" ? body.sourceId : undefined;
       // A file the creator attached is read here, the same way a message's attachment is.
-      const text =
-        typeof body.text === "string"
+      // A Spectra document (a class's official course documents) is read
+      // through the same permissioned query the studio opens it with.
+      const work =
+        typeof body.artifactId === "string" && body.artifactId
+          ? await convexQuery<{ artifactId: string }, { blueprintKey: string; content: unknown }>(
+              "spectraArtifacts:get",
+              { artifactId: body.artifactId },
+            )
+          : null;
+      if (work && work.blueprintKey !== "document") throw new Error("Only documents can be read as a source.");
+      const text = work
+        ? documentToMarkdown(work.content)
+        : typeof body.text === "string"
           ? body.text
           : body.attachment && typeof body.attachment === "object"
             ? ((await prepareAttachments([body.attachment as AttachmentInput]))[0]?.extractedText ?? "")
@@ -244,6 +284,7 @@ async function handlePost(request: Request) {
 
       const raw = await foundryCompletion({
         spend,
+        runtime,
         signal: request.signal,
         system: EXTRACT_SYSTEM,
         user: `Agent mission:\n${missionDigest(mission)}\n\nSource kind: ${kind}\n\nSource content:\n<<<SOURCE\n${text.slice(0, 120_000)}\nSOURCE`,
@@ -266,6 +307,19 @@ async function handlePost(request: Request) {
   } finally {
     if (meterFor) await meterFoundryWork(meterFor.userId, meterFor.agentId, spend);
   }
+}
+
+/** A question past what the planner needs, asked when the creator wants to keep going. */
+function generalPlan(asked: number) {
+  const facets = ["calibration", "criteria", "procedure", "boundaries"] as const;
+  const facet = facets[asked % facets.length];
+  return {
+    facet,
+    weight: 0,
+    suggestedKind: "long_text" as const,
+    rationale:
+      "The essentials are covered and the creator asked to keep going. Ask about something that would make this agent noticeably better at its real work: a hard or borderline case, a habit or judgement of theirs, a common mistake it must catch, or an example of excellent work.",
+  };
 }
 
 export const POST = withStagedBody(handlePost);

@@ -9,6 +9,7 @@ import { SplitButton } from "@/components/ui/split-button";
 import { cn } from "@/lib/utils";
 import { InlineEmphasis } from "../components/inline-emphasis";
 import { readCommandAttachment } from "../components/command-attachments";
+import { QuestionAnswer as AnswerForm } from "../components/question-answer";
 import type { PendingQuestion, QuestionAnswer, QuestionOption } from "./questions";
 import { Folder } from "@/components/icons/glyph-icons";
 import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "../artifacts/types";
@@ -79,6 +80,18 @@ function OptionPill({
   );
 }
 
+/** A choice that is a thing in Spectra shows its type's mark. */
+function OptionGlyph({ option }: { option: QuestionOption }) {
+  const look = option.item ? itemLook(option.item.type) : undefined;
+  const Glyph = look?.icon;
+  if (!Glyph) return null;
+  return (
+    <span aria-hidden className="flex size-5 shrink-0 items-center justify-center" style={{ color: look.color }}>
+      <Glyph className="size-[16px]" />
+    </span>
+  );
+}
+
 const footerLink =
   "rounded-control underline-offset-2 outline-none hover:text-[var(--text-primary)] hover:underline focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)] disabled:opacity-45";
 
@@ -116,13 +129,11 @@ export const QuestionCard = forwardRef<
   }
 >(function QuestionCard({ question, index, count, visible, onStep, onAnswer, onOpenThread, onLater, onActivity }, ref) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [text, setText] = useState("");
   const [batch, setBatch] = useState<Record<string, string>>({});
   const fileRef = useRef<HTMLInputElement>(null);
   const approval = question.kind === "approval";
 
   useEffect(() => {
-    setText("");
     setBatch({});
     setBusy(null);
   }, [question.key]);
@@ -136,12 +147,6 @@ export const QuestionCard = forwardRef<
     } catch {
       setBusy(null);
     }
-  };
-
-  const submitText = () => {
-    const clean = text.trim();
-    if (!clean) return;
-    void send("text", approval ? { kind: "deny", text: clean } : { kind: "text", text: clean });
   };
 
   return (
@@ -240,17 +245,7 @@ export const QuestionCard = forwardRef<
           >
             Continue
           </button>
-        ) : (
-          question.options.map((option) => (
-            <OptionPill
-              key={option.key}
-              option={option}
-              busy={busy === option.key}
-              disabled={Boolean(busy)}
-              onClick={() => void send(option.key, { kind: "choice", key: option.key, label: option.label })}
-            />
-          ))
-        )}
+        ) : null}
         {question.file ? (
           <>
             <input
@@ -275,23 +270,21 @@ export const QuestionCard = forwardRef<
         ) : null}
       </div>
 
-      {question.allowText ? (
-        <form
-          className="mt-2.5 flex gap-1.5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitText();
+      {!question.batch && (approval ? question.allowText : true) ? (
+        <AnswerForm
+          className="mt-3"
+          questionKey={question.key}
+          options={approval ? [] : question.options.map((option) => ({ key: option.key, label: option.label, description: option.description, glyph: <OptionGlyph option={option} /> }))}
+          allowText={question.allowText}
+          allowFiles={!approval}
+          busy={Boolean(busy)}
+          placeholder={approval ? "Or say what to do instead" : undefined}
+          onSubmit={(answer) => {
+            if (approval) return void send("text", { kind: "deny", text: answer.kind === "text" ? answer.text : answer.label });
+            if (answer.kind === "choice") void send(answer.key, { kind: "choice", key: answer.key, label: answer.label, note: answer.note, attachments: answer.attachments });
+            else void send("text", { kind: "text", text: answer.text, attachments: answer.attachments });
           }}
-        >
-          <input
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder={approval ? "Or say what to do instead" : "Write your answer"}
-            aria-label={approval ? "What to do instead" : "Your answer"}
-            className="h-8 min-w-0 flex-1 rounded-control border border-[var(--border-default)] bg-transparent px-2.5 text-caption text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)] focus-visible:border-[var(--border-strong)]"
-          />
-          <IconButton icon="send" label="Send answer" type="submit" disabled={!text.trim() || Boolean(busy)} />
-        </form>
+        />
       ) : null}
 
       <div className="mt-2.5 flex items-center gap-3 text-micro text-[var(--text-tertiary)]">

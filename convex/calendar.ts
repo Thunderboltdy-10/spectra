@@ -1555,6 +1555,8 @@ export const taskList = query({
           ...itemWire(row),
           ...(classId ? { classId } : {}),
           ...(row.sourceRecordId && row.status === "active" && !record ? { schoolGone: true } : {}),
+          // ManageBac moved it to its past tasks: School stops calling it late, and so does this list.
+          ...(record && record.syncKind === "past_tasks" ? { schoolPast: true } : {}),
           createdAt: row.createdAt,
           ...(dueAt !== undefined ? { dueAt } : {}),
           ...(deadline ? { dueAllDay: deadline.allDay } : {}),

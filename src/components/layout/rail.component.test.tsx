@@ -47,6 +47,7 @@ afterEach(() => cleanup());
 describe("the rail", () => {
   it("lists the destinations in SHELL.md's order, then the admin pages for those who hold them", () => {
     expect(RAIL_DESTINATIONS.map((destination) => destination.label)).toEqual(["Home", "Library", "Calendar", "Mail", "School", "Agents", "Connections", "Profile", "School admin", "Superadmin"]);
+    expect(RAIL_DESTINATIONS.map((destination) => destination.group)).toEqual(["main", "main", "main", "main", "main", "tools", "tools", "menu", "admin", "admin"]);
   });
 
   it("marks the current destination", () => {

@@ -58,7 +58,7 @@ describe("Connections in one shape", () => {
   it("says a computer that's off is waiting, with why", async () => {
     const { t } = await setup({ offline: true });
     const result = await t.withIdentity(identity).query(api.connections.list, {});
-    expect(result.sources[0]).toMatchObject({ state: "waiting", why: "Ana's laptop is off." });
+    expect(result.sources[0]).toMatchObject({ state: "waiting", why: expect.stringMatching(/^Ana's laptop has been off.*Its folders catch up when it's back\.$/) });
   });
 
   it("is someone's own", async () => {

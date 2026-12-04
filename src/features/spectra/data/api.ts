@@ -348,7 +348,7 @@ export type SpectraArtifact = {
   /** Kept on a computer through Bridge. */
   storageHome?: "device";
   /** An official course syllabus: shown read-only. */
-  syllabus?: { id: string; level?: "SL" | "HL" };
+  syllabus?: { id: string; level?: "SL" | "HL"; part?: "syllabus" | "assessment" | "reference" };
   storageStoreId?: string;
   /** Counts moves between a computer and the cloud; each starts a fresh live history. */
   storageEpoch?: number;
@@ -760,6 +760,14 @@ export type SpectraRunTab = {
         }>;
       }
     | null;
+  /** The question or approval a run is paused on, with its options: answerable after a reload. */
+  harnessInput?: {
+    kind: "question" | "approval";
+    toolCallId: string;
+    question: string;
+    options: Array<{ key: string; label: string; description?: string; item?: { type: string; id: string } }>;
+    allowText: boolean;
+  } | null;
   checkpointSummary?: string;
   recentSteps?: string[];
 };
@@ -2197,6 +2205,11 @@ export async function getSpectraAgentReleases(agentId: string) {
   );
 }
 
+/** Saves the agent page's changes; each save is one step in the agent's history. */
+export async function saveSpectraAgentDraft(input: { agentId: string; content: unknown; title?: string; summary?: string; note?: string }) {
+  return postSpectra<{ agentId: string; updatedAt: number }>({ action: "saveAgentDraft", ...input });
+}
+
 export async function publishSpectraAgent(
   agentId: string,
   releaseNotes?: string,
@@ -2467,13 +2480,18 @@ export async function compileSpectraAgentFoundation(input: {
   }>({ operation: "foundation", ...input });
 }
 
-export async function nextSpectraFoundrySection(agentId: string) {
+/** The next interview question, planned from `foundry` (the studio's latest draft) when given. */
+export async function nextSpectraFoundrySection(
+  agentId: string,
+  foundry?: { mission: unknown; state: unknown },
+  options?: { more?: boolean },
+) {
   return foundryRequest<{
     sufficient: boolean;
     sufficiency: unknown;
     section: unknown;
     archetypes?: string[];
-  }>({ operation: "next", agentId });
+  }>({ operation: "next", agentId, ...(foundry ? { foundry } : {}), ...(options?.more ? { more: true } : {}) });
 }
 
 /** Reads a source for an agent: pasted `text`, or an attached file read on the server. */
@@ -2481,7 +2499,7 @@ export async function extractSpectraFoundryEvidence(input: {
   agentId: string;
   sourceId: string;
   kind: string;
-} & ({ text: string } | { attachment: { name: string; mimeType: string; size: number; handling: string; data?: string } })) {
+} & ({ text: string } | { artifactId: string } | { attachment: { name: string; mimeType: string; size: number; handling: string; data?: string } })) {
   return foundryRequest<{ extraction: unknown }>({
     operation: "extract",
     ...input,
@@ -2507,13 +2525,16 @@ export type SpectraFoundryCompilerJob = {
   result: CompiledAgentResult | null;
 };
 
-export async function compileSpectraFoundrySkills(agentId: string) {
+export async function compileSpectraFoundrySkills(
+  agentId: string,
+  foundry?: { mission: unknown; state: unknown; evidenceBindings: unknown },
+) {
   return foundryRequest<
     CompiledAgentResult & {
       jobId: string;
       diagnostics: SpectraFoundryCompilerJob["diagnostics"];
     }
-  >({ operation: "compile", agentId });
+  >({ operation: "compile", agentId, ...(foundry ? { foundry } : {}) });
 }
 
 /** Latest background compilation, shown inside Foundry rather than the Live Dock. */

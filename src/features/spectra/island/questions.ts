@@ -40,7 +40,7 @@ export type PendingQuestion = {
 export type QuestionAnswer =
   | { kind: "allow"; always?: boolean }
   | { kind: "deny"; text?: string }
-  | { kind: "choice"; key: string; label: string }
+  | { kind: "choice"; key: string; label: string; note?: string; attachments?: CommandAttachment[] }
   | { kind: "batch"; selections: Record<string, string> }
   | { kind: "text"; text: string; attachments?: CommandAttachment[] }
   | { kind: "skip" };
@@ -53,7 +53,7 @@ export function questionAnswerLabel(question: PendingQuestion, answer: QuestionA
     case "deny":
       return answer.text?.trim() || "Not allowed";
     case "choice":
-      return answer.label;
+      return answer.note?.trim() ? `${answer.label}. ${answer.note.trim()}` : answer.label;
     case "text":
       return answer.text.trim();
     case "skip":
@@ -92,6 +92,21 @@ export function pendingQuestions(engine: SpectraRunEngine | null, tabs: readonly
   }
   for (const tab of tabs) {
     if (tab.hiddenAt || tab.runId === live?.runId) continue;
+    // A run paused on a question keeps it, options and all, through a reload.
+    const saved = tab.harnessInput;
+    if (saved) {
+      list.push({
+        key: `live:${tab.runId}:${saved.toolCallId}`,
+        runId: tab.runId,
+        threadId: tab.threadId,
+        threadTitle: tab.thread.title,
+        kind: saved.kind,
+        prompt: saved.question,
+        options: saved.options.slice(0, 4),
+        allowText: saved.kind === "question" ? saved.allowText : true,
+      });
+      continue;
+    }
     const model = deriveLiveDockTab(runTabSource(tab));
     const request = model.inputRequest;
     if (!request || model.state !== "needs_input") continue;
@@ -159,7 +174,14 @@ export async function answerQuestion(
       if (answer.text?.trim()) return engine.revise({ runId: question.runId } as ResultCardStreamView, answer.text);
       return engine.answer(question.runId, toolCallId, { kind: "approval", allowed: false });
     }
-    if (answer.kind === "choice") return engine.answer(question.runId, toolCallId, { kind: "question", choiceKey: answer.key });
+    // Files go along as a message to the waiting run, which takes it as the answer.
+    if ((answer.kind === "choice" || answer.kind === "text") && answer.attachments?.length && question.threadId) {
+      const words = answer.kind === "choice" ? (answer.note?.trim() ? `${answer.label}
+
+${answer.note.trim()}` : answer.label) : answer.text;
+      return engine.run(words, answer.attachments, { threadId: question.threadId });
+    }
+    if (answer.kind === "choice") return engine.answer(question.runId, toolCallId, { kind: "question", choiceKey: answer.key, ...(answer.note?.trim() ? { text: answer.note.trim() } : {}) });
     if (answer.kind === "text") return engine.answer(question.runId, toolCallId, { kind: "question", text: answer.text });
     if (answer.kind === "skip") return engine.answer(question.runId, toolCallId, { kind: "question", text: SKIP_PROMPT });
     return false;
@@ -210,7 +232,9 @@ export async function answerQuestion(
         return false;
       }
       choiceKey = option.key;
-      response = option.title;
+      response = answer.note?.trim() ? `${option.title}
+
+${answer.note.trim()}` : option.title;
     } else if (answer.kind === "text") {
       // A written answer goes into the thread as the reply.
       return engine.run(answer.text, answer.attachments ?? [], { threadId: tab.threadId });

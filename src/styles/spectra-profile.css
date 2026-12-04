@@ -1271,3 +1271,54 @@
     transform: translate(-50%, -50%) rotate(-10deg);
   }
 }
+
+/* Tell Spectra: typed here, Memory files it in the background. */
+.passport-tell {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  transition: border-color 140ms ease;
+}
+.passport-tell:focus-within { border-color: var(--border-strong); }
+.passport-tell textarea {
+  min-height: 24px;
+  max-height: 200px;
+  padding: 4px 0;
+  border: 0;
+  resize: none;
+  background: transparent;
+  outline: none;
+  font-size: var(--text-ui);
+  line-height: 20px;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+}
+.passport-tell textarea::placeholder { color: var(--text-tertiary); }
+.passport-tell-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--text-primary);
+  color: var(--bg-primary);
+}
+.passport-tell-send:disabled { opacity: 0.3; }
+.passport-tell-send:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 2px; }
+.passport-tell-status:empty { display: none; }
+.passport-tell-status {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+}

@@ -10,6 +10,7 @@ import { calendarTouchHref, isCalendarTouch } from "../calendar/domain/touch";
 import type { HarnessAnswerValue } from "../ai/harness-exchange";
 import { mergeTouch } from "../ai/harness-exchange";
 import { InlineEmphasis } from "./inline-emphasis";
+import { QuestionAnswer } from "./question-answer";
 import type { HarnessArtifactTouchView, HarnessInputView } from "../ai/stream-events";
 
 /*
@@ -51,13 +52,11 @@ export function HarnessInputPanel({
   onAnswer: (value: HarnessAnswerValue) => Promise<boolean> | boolean;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const [text, setText] = useState("");
   const send = async (key: string, value: HarnessAnswerValue) => {
     if (busy) return;
     setBusy(key);
     try {
-      const accepted = await onAnswer(value);
-      if (accepted !== false) setText("");
+      await onAnswer(value);
     } finally {
       setBusy(null);
     }
@@ -77,8 +76,8 @@ export function HarnessInputPanel({
           <InlineEmphasis text={input.question} />
         </p>
       </div>
+      {approval ? (
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-        {approval ? (
           <>
             <AnswerButton
               primary
@@ -102,45 +101,20 @@ export function HarnessInputPanel({
               Don&apos;t allow
             </AnswerButton>
           </>
-        ) : (
-          input.options?.map((option) => (
-            <AnswerButton
-              key={option.key}
-              busy={busy === option.key}
-              disabled={Boolean(busy)}
-              title={option.description}
-              onClick={() => void send(option.key, { kind: "question", choiceKey: option.key })}
-            >
-              <InlineEmphasis text={option.label} />
-            </AnswerButton>
-          ))
-        )}
       </div>
-      {showText ? (
-        <form
-          className="mt-2 flex gap-1.5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const clean = text.trim();
-            if (clean) void send("text", { kind: "question", text: clean });
+      ) : (
+        <QuestionAnswer
+          className="mt-2.5"
+          questionKey={input.toolCallId}
+          options={(input.options ?? []).map((option) => ({ key: option.key, label: option.label, description: option.description }))}
+          allowText={showText}
+          busy={Boolean(busy)}
+          onSubmit={(answer) => {
+            if (answer.kind === "choice") void send(answer.key, { kind: "question", choiceKey: answer.key, ...(answer.note ? { text: answer.note } : {}) });
+            else void send("text", { kind: "question", text: answer.text });
           }}
-        >
-          <input
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            placeholder="Write your answer"
-            aria-label="Your answer"
-            className="h-8 min-w-0 flex-1 rounded-chip border border-[var(--border-default)] bg-[var(--bg-elevated)] px-2.5 text-micro text-[var(--text-primary)] outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_oklab,var(--accent-cyan)_35%,transparent)]"
-          />
-          <button
-            type="submit"
-            disabled={!text.trim() || Boolean(busy)}
-            className={buttonVariants({ variant: "primary" })}
-          >
-            {busy === "text" ? <Loader2 className="h-3 w-3 animate-spin" /> : "Send"}
-          </button>
-        </form>
-      ) : null}
+        />
+      )}
     </section>
   );
 }

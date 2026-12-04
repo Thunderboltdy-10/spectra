@@ -127,6 +127,8 @@ export type SpectraEvents = {
   "agent.benchChanged": { agentId: string };
   /** Spectra compiled an agent in the Foundry: its drafted skills wait on the compiler job. */
   "agent.compiled": { agentId: string };
+  /** Open an agent in the Agents page's own studio (rather than in Side beside it). */
+  "agent.open": { agentId: string };
   "notifications.changed": Record<string, never>;
   /** Open the account's notifications (the profile page's Notifications row). */
   "notifications.open": Record<string, never>;
@@ -166,7 +168,12 @@ export type SpectraEvents = {
     file: { name: string; text: string };
     done?: (started: boolean) => void;
   };
-  "island.compose": { fresh?: boolean; text?: string; references?: Array<{ id: string; type: string; title: string }>; send?: boolean; thread?: { threadId: string; title: string } };
+  /**
+   * Something to remember, typed on the passport: the island hands it to the
+   * Memory agent in a thread that works in the background, its tab on the rail.
+   */
+  "memory.tell": { text: string; done?: (started: boolean) => void };
+  "island.compose": { fresh?: boolean; text?: string; references?: Array<{ id: string; type: string; title: string }>; send?: boolean; thread?: { threadId: string; title: string }; /** Start with this agent picked (Use in chat). */ agentId?: string };
   /** A thread opened from elsewhere arrives in the island: `from` is what it leaves (ISLAND.md, "Arriving threads"). */
   "island.arrive": { threadId: string; from?: Figure };
   /** A notification reaches the user through the island (SHELL.md). */

@@ -5,17 +5,14 @@ import { openWorkInSide } from "../components/side-open";
 import { useNetworkPermission } from "../bridge/network-permission";
 import { useDesktop } from "../desktop/desktop";
 import { SubscriptionStatus } from "../ai/provider-setup";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useConvexAuth, useMutation } from "convex/react";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useSyncBacklog } from "./sync-backlog";
-import type { BarCommand, CollapseStep } from "@/components/ui/adaptive-bar";
-import { Icon, type IconName } from "@/components/icons";
+import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { PageBody, PageHeader } from "@/components/ui/page-header";
-import { PanelTabs } from "@/components/ui/side-panel";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { readConvexError } from "../../../../shared/convex-error.mjs";
@@ -45,13 +42,9 @@ import { accountStorageMatches, accountStorageRevision } from "@/lib/account-sto
 import { buildQueue, folderInks, hubSummary, type HubCloud, type HubPlace, type QueueRun } from "./hub-model";
 import { HubContext, isHubTab, type Hub, type HubFocus, type HubTab } from "./hub-context";
 import { NotebooksDialog } from "./onenote-notebooks";
-import { OverviewSection } from "./sections/overview-section";
-import { ActivitySection } from "./sections/activity-section";
-import { FilesSection } from "./sections/files-section";
-import { OfficeSection } from "./sections/office-section";
 import { SettingsSection } from "./sections/settings-section";
-
-const BAR_PLAN: readonly CollapseStep[] = [{ hideLabel: "pause" }, { hideLabel: "sync" }, { toMenu: "pause" }];
+import { ComputerManage } from "./sections/computer-manage";
+import { SyncBoard } from "../connections/sync-board";
 
 /** While something moves (or Activity is open), the Bridge is asked this often; otherwise less. */
 const LIVE_POLL_MS = 2_500;
@@ -85,10 +78,14 @@ type Confirm =
  * starts here (or from the command bar and Spectra AI, which ask this page
  * to), and every action is also an app command.
  */
-/** Inside Connections (03) the page keeps its own sections as a second, quieter row of tabs under Connections' tabs. */
-export type DevicesEmbed = { title: string; tabs: ReactNode };
+/**
+ * Where the hub shows inside Connections (03): the Computers page (every
+ * computer, `device` scrolled to), or Activity's board of what synced and
+ * what is still on its way.
+ */
+export type DevicesEmbed = { mode: "computers"; device?: string } | { mode: "activity" };
 
-export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
+export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
   const local = useBridgeHealth();
   const permission = useNetworkPermission();
   const { isAuthenticated } = useConvexAuth();
@@ -111,7 +108,6 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
   const pairing = devicePairing();
   const pairingState = useSyncExternalStore(pairing.subscribe, pairing.get, pairing.get);
 
-  const [tab, setTab] = useState<HubTab>("overview");
   const [focus, setFocus] = useState<HubFocus>({});
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState<string | null>(null);
@@ -155,19 +151,19 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
   const inks = useMemo(() => folderInks(model), [model]);
   const places = useMemo(() => new Map<string, HubPlace>((cloudHub?.places ?? []).map((place) => [place.grantId, place])), [cloudHub]);
 
+  /* The hub's old sections live elsewhere now: Activity is Connections ›
+     Activity, a computer's files are Library items, Office and Settings are
+     sections of Computers. Asking for one goes there. */
   const go = useCallback((next: HubTab, nextFocus: HubFocus = {}) => {
-    setTab(next);
     setFocus(nextFocus);
-    const url = new URL(window.location.href);
-    for (const key of ["tab", "folder", "filter", "group"]) url.searchParams.delete(key);
-    if (next !== "overview") url.searchParams.set("tab", next);
-    if (nextFocus.folder) url.searchParams.set("folder", nextFocus.folder);
-    if (nextFocus.filter) url.searchParams.set("filter", nextFocus.filter);
-    if (nextFocus.group) url.searchParams.set("group", nextFocus.group);
-    window.history.replaceState(window.history.state, "", url);
-    const scroll = document.querySelector<HTMLElement>(".devices-scroll");
-    if (scroll) scroll.scrollTop = 0;
-  }, []);
+    if (next === "activity" && embed.mode !== "activity") router.push("/connections/activity");
+    else if (next === "files") {
+      const place = nextFocus.folder ? places.get(nextFocus.folder) : undefined;
+      router.push(place ? `/library?nodeId=${encodeURIComponent(place.nodeId)}` : "/library");
+    } else if (next === "overview" || next === "office" || next === "settings") {
+      document.querySelector<HTMLElement>(`[data-computer-section="${next}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [embed.mode, places, router]);
 
   const connect = useCallback(() => {
     setNotice(undefined);
@@ -188,7 +184,6 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
     const asked = query.get("tab");
     if (isHubTab(asked)) {
       const filter = query.get("filter");
-      setTab(asked);
       setFocus({
         folder: query.get("folder") ?? undefined,
         filter: filter === "needs" || filter === "next" || filter === "now" || filter === "done" ? filter : undefined,
@@ -242,7 +237,7 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
   const summary = hubSummary({ model, queue, online, connecting, timeAgo: (at) => timeAgo(at, now) });
 
   // Live while anything moves or Activity is open: the Bridge is asked again every few seconds.
-  const lively = tab === "activity" || queue.now.length > 0 || Boolean(here?.folders.some((folder) => folder.tone === "busy"));
+  const lively = embed.mode === "activity" || queue.now.length > 0 || Boolean(here?.folders.some((folder) => folder.tone === "busy"));
   useEffect(() => {
     if (!here?.live) return;
     const timer = window.setInterval(() => {
@@ -425,59 +420,6 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
     }
   }
 
-  const commands: BarCommand[] = [
-    ...(here?.live
-      ? [
-          {
-            id: "add",
-            command: "devices.add_folder",
-            icon: "add",
-            label: "Add",
-            pinned: true,
-            render: () => (
-              <AddMenu align="end">
-                <Button variant="primary" size="sm" disabled={busy === "add_folder" || busy === "add_files"}>
-                  <Icon name="add" size={16} />
-                  Add
-                </Button>
-              </AddMenu>
-            ),
-          },
-          {
-            id: "sync",
-            icon: "syncing",
-            label: "Sync now",
-            disabled: busy === "sync_now" || here.paused || !here.folders.length,
-            onSelect: () => void syncNow(),
-          },
-          {
-            id: "pause",
-            icon: here.paused ? "play" : "pause",
-            label: here.paused ? "Resume syncing" : "Pause syncing",
-            active: here.paused,
-            onSelect: () => void act({ action: here.paused ? "resume_syncing" : "pause_syncing" }),
-          },
-        ] satisfies BarCommand[]
-      : []),
-    // Connecting for the first time is the page's own call to action; the bar offers it again only to reconnect.
-    ...(here && !here.live && !here.sealed && !connecting
-      ? [
-          {
-            id: "connect",
-            command: "devices.pair",
-            icon: "devices",
-            label: "Reconnect this computer",
-            pinned: true,
-            render: () => (
-              <Button variant="primary" size="sm" disabled={!isAuthenticated} onClick={reconnect}>
-                Reconnect this computer
-              </Button>
-            ),
-          },
-        ] satisfies BarCommand[]
-      : []),
-  ];
-
   const hub: Hub = {
     local,
     model,
@@ -514,48 +456,53 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
     removeDevice: (device) => setConfirm({ kind: "remove-device", device }),
     openNotebooks: (name) => setNotebooks({ name }),
   };
-  const moving = queue.now.length > 0;
-  const tabs = [
-    { id: "overview", label: embed ? "Computers" : "Overview", icon: (embed ? "computer" : "home") as IconName },
-    { id: "activity", label: "Activity", icon: "syncing" as const, count: queue.needs.length || undefined, busy: moving, alert: queue.needs.length > 0 },
-    { id: "files", label: "Files", icon: "folder" as const },
-    { id: "office", label: "Office", icon: "document" as const },
-    { id: "settings", label: "Settings", icon: "settings" as const },
-  ];
+  const content =
+    embed.mode === "computers" ? (
+      <ComputerManage
+        device={embed.device}
+        permission={permission}
+        bridgeMissing={bridgeMissing(local.reachability)}
+        notice={notice}
+        actions={
+          here?.live ? (
+            <>
+              <AddMenu align="start">
+                <Button variant="primary" size="sm" disabled={busy === "add_folder" || busy === "add_files"}>
+                  <Icon name="add" size={16} />
+                  Add a folder or file
+                </Button>
+              </AddMenu>
+              <Button variant="secondary" size="sm" disabled={busy === "sync_now" || here.paused || !here.folders.length} onClick={() => void syncNow()}>
+                <Icon name="syncing" size={14} animate={busy === "sync_now"} />
+                Sync now
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => void act({ action: here.paused ? "resume_syncing" : "pause_syncing" })}>
+                <Icon name={here.paused ? "play" : "pause"} size={14} />
+                {here.paused ? "Resume syncing" : "Pause syncing"}
+              </Button>
+            </>
+          ) : null
+        }
+        settings={
+          <SettingsSection
+            nativeWrites={nativeWrites}
+            policyReady={Boolean(policy)}
+            onNativeWrites={chooseNativeWrites}
+            newFilesOn={newFilesOn}
+            onNewFiles={(on) => void chooseNewFiles(on)}
+          />
+        }
+        aiStatus={<SubscriptionStatus />}
+      />
+    ) : (
+      <SyncBoard />
+    );
 
   return (
     <HubContext.Provider value={hub}>
-      <div className="spectra-wave-y relative isolate flex h-full min-h-0 flex-1" data-spectra-app-surface="true" data-devices-page>
-        <div className="devices-scroll min-w-0 flex-1 overflow-y-auto">
-          <PageBody className="hub-body">
-            <PageHeader title={embed?.title ?? "Devices"} lifeKey={embed?.title} commands={commands} plan={BAR_PLAN} barLabel={embed ? "Computers commands" : "Devices commands"} accessory={<SubscriptionStatus />} description={tab === "overview" ? undefined : summary.sentence} />
-            {embed?.tabs}
-            <PanelTabs label={embed ? "Computers sections" : "Devices sections"} tabs={tabs} value={tab} onChange={(id) => go(id as HubTab)} className={embed ? "hub-tabs hub-tabs--inner" : "hub-tabs"} />
-            <p role="status" aria-live="polite" className="hub-notice">
-              {notice}
-            </p>
-            {alreadySynced ? (
-              <div className="mb-4">
-                <AlreadySyncedNotice files={alreadySynced} onDismiss={() => setAlreadySynced(null)} />
-              </div>
-            ) : null}
-            <div className="hub-section" key={tab} data-hub-section={tab} data-spectra-section={tab}>
-              {tab === "overview" ? <OverviewSection permission={permission} bridgeMissing={bridgeMissing(local.reachability)} /> : null}
-              {tab === "activity" ? <ActivitySection /> : null}
-              {tab === "files" ? <FilesSection /> : null}
-              {tab === "office" ? <OfficeSection /> : null}
-              {tab === "settings" ? (
-                <SettingsSection
-                  nativeWrites={nativeWrites}
-                  policyReady={Boolean(policy)}
-                  onNativeWrites={chooseNativeWrites}
-                  newFilesOn={newFilesOn}
-                  onNewFiles={(on) => void chooseNewFiles(on)}
-                />
-              ) : null}
-            </div>
-          </PageBody>
-        </div>
+      <div className="contents" data-devices-hub={embed.mode}>
+        {alreadySynced ? <AlreadySyncedNotice files={alreadySynced} onDismiss={() => setAlreadySynced(null)} /> : null}
+        {content}
 
         <NotebooksDialog open={notebooks !== null} name={notebooks?.name} onClose={() => setNotebooks(null)} />
 
@@ -567,7 +514,7 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
             confirm?.kind === "native-writes"
               ? "Let Spectra write to desktop files?"
               : confirm?.kind === "remove-folder"
-                ? `Stop using this ${confirm.selection === "onenote" ? "notebook" : confirm.selection} in Spectra?`
+                ? `Stop syncing this ${confirm.selection === "onenote" ? "notebook" : confirm.selection}?`
                 : confirm?.device.isThisComputer
                   ? "Remove this device?"
                   : `Remove ${confirm?.device.name ?? "this device"}?`
@@ -578,7 +525,7 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
                 ? "Spectra saves your changes back to the files on your computers. This applies to every device."
                 : "Spectra may save changes back to the files on your computers, and Spectra AI asks first. This applies to every device."
               : confirm?.kind === "remove-folder"
-                ? `${confirm.name} stops syncing. ${confirm.selection === "file" ? "The file stays on this computer." : confirm.selection === "onenote" ? "It stays in OneNote." : "Its files stay on this computer."}`
+                ? `${confirm.name} stops syncing. ${confirm.selection === "file" ? "The file stays on this computer, and its copy stays in Spectra." : confirm.selection === "onenote" ? "It stays in OneNote, and its pages stay in Spectra as copies." : "Its files stay on this computer, and their copies stay in Spectra."}`
                 : (
                   <span className="flex flex-col gap-3">
                     <span>It stops syncing. Files stay on the computer, and you can connect it again later.</span>
@@ -589,7 +536,7 @@ export function DevicesPage({ embed }: { embed?: DevicesEmbed } = {}) {
                   </span>
                 )
           }
-          confirmLabel={confirm?.kind === "native-writes" ? "Allow writes" : confirm?.kind === "remove-folder" ? "Stop using it" : "Remove"}
+          confirmLabel={confirm?.kind === "native-writes" ? "Allow writes" : confirm?.kind === "remove-folder" ? "Stop syncing" : "Remove"}
           onCancel={() => {
             setRemoveFiles(false);
             setConfirm(null);

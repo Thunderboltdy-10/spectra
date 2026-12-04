@@ -17,6 +17,8 @@ import { useLifeArrival } from "../life/use-life";
 import type { TreeNode } from "./tree-client";
 import { nodeIdentity, relativeTime } from "./node-identity";
 import { trashGoesAt } from "../../../../shared/trash";
+import { FromCell } from "./from-source";
+import type { ConnectedSource } from "./connected-section";
 
 export const ROW_HEIGHT = 42;
 
@@ -56,6 +58,7 @@ export const OrganizerRow = memo(function OrganizerRow({
   searchMatch,
   syncSource,
   ink,
+  sources,
 }: {
   node: TreeNode;
   top: number;
@@ -79,6 +82,8 @@ export const OrganizerRow = memo(function OrganizerRow({
   syncSource?: SyncSource;
   /** A class's ink (School), which a class workspace wears instead of its own colour. */
   ink?: string;
+  /** The connections by key, for the From column; absent where the list has none (Trash). */
+  sources?: ReadonlyMap<string, ConnectedSource>;
 }) {
   const type = nodeIdentity(node);
   const identity = ink
@@ -265,7 +270,13 @@ export const OrganizerRow = memo(function OrganizerRow({
 
       {showLocation ? (
         <span className="hidden w-[190px] shrink-0 truncate text-caption text-[var(--text-tertiary)] @3xl/rows:block">
-          {node.parentPath?.length ? node.parentPath.join(" / ") : "Library"}
+          {node.parentPath?.length ? node.parentPath.join(" / ") : "Library home"}
+        </span>
+      ) : null}
+
+      {sources ? (
+        <span className="hidden w-[150px] shrink-0 @2xl/rows:block">
+          <FromCell node={node} sources={sources} />
         </span>
       ) : null}
 
@@ -274,8 +285,14 @@ export const OrganizerRow = memo(function OrganizerRow({
       </span>
 
       <span className="hidden w-[76px] shrink-0 text-right text-caption text-[var(--text-tertiary)] tabular-nums @lg/rows:block">
-        {node.trashedAt !== undefined ? <TrashGoes trashedAt={node.trashedAt} now={now} /> : relativeTime(node.source?.updatedAt ?? node.updatedAt, now)}
+        {relativeTime(node.trashedAt ?? node.source?.updatedAt ?? node.updatedAt, now)}
       </span>
+
+      {node.trashedAt !== undefined ? (
+        <span className="hidden w-[96px] shrink-0 text-right text-caption text-[var(--text-tertiary)] tabular-nums @lg/rows:block">
+          <TrashGoes trashedAt={node.trashedAt} now={now} />
+        </span>
+      ) : null}
 
       <span className="flex w-[52px] shrink-0 items-center justify-end gap-0.5">
         <button
@@ -384,7 +401,7 @@ function TrashGoes({ trashedAt, now }: { trashedAt: number; now: number }) {
   const goes = trashGoesAt(trashedAt);
   const days = Math.max(0, Math.ceil((goes - now) / 86_400_000));
   const date = new Date(goes).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-  return <span title={`Deleted for good on ${date}`}>{days <= 1 ? "Goes today" : `Goes ${date}`}</span>;
+  return <span title={`Deleted for good on ${date}`} className={days <= 3 ? "text-[var(--warning)]" : undefined}>{days <= 1 ? "Today" : date}</span>;
 }
 
 /** Two small arrows on a folder's tile: it is a synced folder (01, "What a synced folder looks like"). */

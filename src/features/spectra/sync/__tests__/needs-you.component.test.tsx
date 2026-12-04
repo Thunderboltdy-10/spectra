@@ -2,7 +2,7 @@
 
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { withoutHubDuplicates } from "@/features/spectra/devices/sections/overview-section";
+import { withoutHubDuplicates } from "@/features/spectra/devices/sections/computer-parts";
 import { NeedsYouLine, NeedsYouSection, actionHref, needsYouCountWords, type NeedsYouItem } from "../needs-you";
 
 afterEach(cleanup);

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSkill, normalizeFoundryContent, projectFoundryToLegacy, type AgentFoundryContent } from "../agents/foundry";
 
 const mocks = vi.hoisted(() => ({ job: vi.fn(), runs: vi.fn(), evaluate: vi.fn() }));
-vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => ({})), useQuery: () => undefined }));
+vi.mock("convex/react", () => ({ useMutation: () => vi.fn(async () => ({})), useQuery: () => undefined, useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }) }));
 vi.mock("../data/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../data/api")>()),
   getSpectraAgentReleases: vi.fn(async () => ({ releases: [] })),

@@ -164,6 +164,19 @@ export type FindInput = {
   whereIs?: (workId: string) => IndexRow | undefined;
 };
 
+const QUESTION_START = /^(what|where|when|why|how|who|which|whose|can|could|should|would|do|does|did|is|are|was|will|help|explain|tell|show me|make|write|summari[sz]e|plan|teach|give)\b/i;
+
+/**
+ * A query that reads as something to ask rather than a name to find: a
+ * question, a request, or a sentence. Then "Ask Spectra" comes first, so
+ * Enter asks instead of opening, or flipping, whatever happened to match.
+ */
+export function readsAsQuestion(query: string) {
+  const text = query.trim();
+  if (!text) return false;
+  return text.endsWith("?") || QUESTION_START.test(text) || text.split(/\s+/).length >= 5;
+}
+
 /** The box's groups, in the order they are shown. */
 export function findGroups(input: FindInput): FindGroup[] {
   const query = input.query.trim();
@@ -224,11 +237,9 @@ export function findGroups(input: FindInput): FindGroup[] {
     ...input.looks.map((look): FindRow => ({ id: `look:${look.sourceKey}`, kind: "look", label: `Look in ${look.name}`, within: "Add from there", glyph: look.glyph, sourceKey: look.sourceKey, score: 0 })),
   ];
 
-  return [
-    ...ranked,
-    ...(outside.length ? [{ key: "outside" as const, title: GROUP_TITLES.outside, rows: outside }] : []),
-    { key: "ask" as const, rows: [{ id: "ask", kind: "ask", label: query, glyph: "agent", text: query, score: 0 } satisfies FindRow] },
-  ];
+  const ask = { key: "ask" as const, rows: [{ id: "ask", kind: "ask", label: query, glyph: "agent", text: query, score: 0 } satisfies FindRow] };
+  const rest = [...ranked, ...(outside.length ? [{ key: "outside" as const, title: GROUP_TITLES.outside, rows: outside }] : [])];
+  return readsAsQuestion(query) ? [ask, ...rest] : [...rest, ask];
 }
 
 function placeRow(place: FindPlace, score: number): FindRow {

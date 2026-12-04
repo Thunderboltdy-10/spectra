@@ -1,8 +1,8 @@
-import { AgentLibraryShell } from "@/features/spectra/pages/agent-library-shell";
+import { AgentPage } from "@/features/spectra/agents/page/agent-page";
 
 export const dynamic = "force-dynamic";
 
-export default async function AgentPage({ params }: { params: Promise<{ agentId: string }> }) {
+export default async function AgentRoute({ params }: { params: Promise<{ agentId: string }> }) {
   const { agentId } = await params;
-  return <AgentLibraryShell initialAgentId={agentId} />;
+  return <AgentPage agentId={agentId} />;
 }

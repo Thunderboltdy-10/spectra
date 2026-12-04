@@ -106,13 +106,13 @@ describe("UniversalKBar", () => {
     expect(push).toHaveBeenCalledWith("/library?view=trash");
   });
 
-  it("asks Spectra when nothing else is wanted", () => {
+  it("asks Spectra first when the words read as a question", () => {
     const composed = vi.fn();
     const off = spectraBus.on("island.compose", composed);
     const input = openBox();
     fireEvent.change(input, { target: { value: "what is due on friday" } });
     const options = screen.getAllByRole("option");
-    const ask = options.at(-1)!;
+    const ask = options[0]!;
     expect(ask.getAttribute("aria-label")).toBe("Ask Spectra: what is due on friday");
     fireEvent.click(ask);
     expect(composed).toHaveBeenCalledWith(expect.objectContaining({ text: "what is due on friday", send: true }));

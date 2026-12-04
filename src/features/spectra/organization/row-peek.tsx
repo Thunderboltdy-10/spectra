@@ -20,7 +20,7 @@ import type { TreeNode } from "./tree-client";
  * (a scroll, a press, a drag) puts it away.
  */
 
-const FIRST_DELAY = 450;
+const FIRST_DELAY = 700;
 const CARD_WIDTH = 296;
 const CARD_HEIGHT = 300;
 const GAP = 12;
@@ -71,7 +71,9 @@ export function useRowPeek(nodeById: (nodeId: string) => TreeNode | undefined, d
       }
       const place = () => {
         const box = row.getBoundingClientRect();
-        const left = Math.min(event.clientX + 32, window.innerWidth - CARD_WIDTH - GAP);
+        // Beside the name, never over it: the card starts past the end of the title.
+        const titleEnd = row.querySelector("[data-node-title]")?.getBoundingClientRect().right ?? box.left;
+        const left = Math.min(Math.max(event.clientX + 32, titleEnd + 120), window.innerWidth - CARD_WIDTH - GAP);
         const top = Math.max(GAP, Math.min(box.top + box.height / 2 - CARD_HEIGHT / 2, window.innerHeight - CARD_HEIGHT - GAP));
         setPeek((current) => (current?.node.nodeId === node.nodeId ? current : { node, left, top }));
       };

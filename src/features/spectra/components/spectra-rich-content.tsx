@@ -152,9 +152,7 @@ function Inlines({ content, verified }: { content: readonly RichInline[]; verifi
       case "footnote_ref":
         return <sup key={index} data-footnote-ref="">{node.id}</sup>;
       case "image":
-        // User-authored media URLs are not known at build time.
-        // eslint-disable-next-line @next/next/no-img-element
-        return safeMediaSrc(node.url) ? <img key={index} src={node.url} alt={node.alt} data-view-image={node.url} /> : <Fragment key={index}>{node.alt}</Fragment>;
+        return safeMediaSrc(node.url) ? <Picture key={index} url={node.url} alt={node.alt} /> : <Fragment key={index}>{node.alt}</Fragment>;
       case "break":
         return <br key={index} />;
       case "revision":
@@ -258,9 +256,7 @@ const Block = memo(function Block({ block, verified }: { block: RichBlock; verif
     }
     case "media":
       return safeMediaSrc(block.url)
-        // User-authored media URLs are not known at build time.
-        // eslint-disable-next-line @next/next/no-img-element
-        ? <figure><img src={block.url} alt={block.alt} data-view-image={block.url} /></figure>
+        ? <figure><Picture url={block.url} alt={block.alt} /></figure>
         : null;
     case "embed":
       return <div data-spectra-reference="" data-reference-id={block.embedId}>
@@ -313,6 +309,15 @@ export const SpectraRichContent = memo(function SpectraRichContent({ content, as
     {reply ? <InReply.Provider value>{blocks}</InReply.Provider> : blocks}
   </div>;
 });
+
+/** A picture from the web or a note. One that fails to load leaves no broken frame behind. */
+function Picture({ url, alt }: { url: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  // User-authored and web media URLs are not known at build time.
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={url} alt={alt} title={alt || undefined} data-view-image={url} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+}
 
 const NO_SOURCES: Verified = { ids: new Set(), sources: new Map() };
 

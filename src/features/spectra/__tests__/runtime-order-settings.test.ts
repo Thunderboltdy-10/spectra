@@ -7,8 +7,8 @@ describe("If it can't answer", () => {
   it("offers the other subscription only when it is ready, and always Spectra and Stop", async () => {
     const { runtimeThenOptions } = await import("../settings/ui/runtime-settings");
     expect(runtimeThenOptions("codex", true, ["spectra"]).map((option) => [option.value, option.label])).toEqual([
-      ["claude,spectra", "Claude Code, then Spectra"],
-      ["spectra", "Spectra"],
+      ["claude,spectra", "Claude Code, then Spectra AI"],
+      ["spectra", "Spectra AI"],
       ["claude", "Claude Code"],
       ["stop", "Stop"],
     ]);
@@ -23,7 +23,7 @@ describe("If it can't answer", () => {
 
   it("keeps a saved choice visible after that runtime stops being ready", async () => {
     const { runtimeThenOptions } = await import("../settings/ui/runtime-settings");
-    expect(runtimeThenOptions("codex", false, ["claude", "spectra"])[0]).toEqual({ value: "claude,spectra", label: "Claude Code, then Spectra" });
+    expect(runtimeThenOptions("codex", false, ["claude", "spectra"])[0]).toEqual({ value: "claude,spectra", label: "Claude Code, then Spectra AI" });
   });
 
   it("defaults to Spectra's model, as before, and keeps an emptied order empty", async () => {

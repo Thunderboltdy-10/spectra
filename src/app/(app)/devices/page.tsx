@@ -9,5 +9,5 @@ export default async function Devices({ searchParams }: { searchParams: Promise<
     for (const entry of Array.isArray(value) ? value : value === undefined ? [] : [value]) query.append(key, entry);
   }
   const rest = query.toString();
-  redirect(`/connections/computers${rest ? `?${rest}` : ""}`);
+  redirect(`/connections/computers${rest ? `?${rest}` : ""}`); // which opens this computer's Manage sheet
 }

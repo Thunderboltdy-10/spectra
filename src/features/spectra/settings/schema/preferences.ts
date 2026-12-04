@@ -25,12 +25,14 @@ const aiSchema = z.object({
   /** "Open the thread when I send" (LAUNCH-REVIEW D3): the card opens over its tab at send; off, the answer peeks from the tab. */
   openConversationAfterSend: z.boolean().default(false),
   showLiveDockProgress: z.boolean().default(true),
-  /** The island at rest: up (default), folded into Spectra's icon, or nothing until the pointer reaches the bottom edge. */
-  islandWake: z.enum(["prism", "icon", "edge"]).default("prism"),
+  /** The island at rest: folded into Spectra's icon (default), up, or nothing until the pointer reaches the bottom edge. */
+  islandWake: z.enum(["prism", "icon", "edge"]).default("icon"),
   /** The middle the island keeps to: of the page between the columns, or of the whole screen. */
   islandCentre: z.enum(["page", "screen"]).default("screen"),
   /** Thread tabs stand on the rail at all times, instead of tucking away while the island isn't hovered. */
   islandTabsAlwaysShown: z.boolean().default(false),
+  /** Pressing a thread tab opens it in the side panel (default), or keeps it in its card over the island. Hover still shows the card. */
+  islandTabOpens: z.enum(["side", "card"]).default("side"),
   autoRouteSpecialists: z.boolean().default(true),
   parallelSafeReads: z.boolean().default(true),
   researchDepth: z.enum(["automatic", "quick", "verified", "deep"]).default("automatic"),

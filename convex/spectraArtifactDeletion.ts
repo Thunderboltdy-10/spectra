@@ -5,7 +5,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedActor } from "./identityShared";
 import { requireArtifactCapability } from "./spectraShared";
-import { tombstoneArtifactEmbeds } from "./orgTreeShared";
+import { adjustChildCount, tombstoneArtifactEmbeds } from "./orgTreeShared";
 import { releaseSnapshotObject, releaseVersionIfUnpinned } from "./artifactSnapshots";
 import { releaseArtifactIntakePage } from "./artifactIntakeLifecycle";
 import { releasePayloadIfUnreferenced } from "./payloadLifecycle";
@@ -151,9 +151,17 @@ async function processPlacementPage(ctx: MutationCtx, job: Job, state: State): P
     const nodeId = ctx.db.normalizeId("orgNodes", state.nodeId);
     if (!nodeId) throw new Error("DELETION_CURSOR_INVALID");
     const links = await ctx.db.query("orgNodes").withIndex("by_kind_source", (q) => q.eq("kind", "link").eq("sourceId", state.nodeId!)).paginate({ numItems: PAGE, cursor: state.cursor ?? null });
-    for (const link of links.page) await ctx.db.delete(link._id);
+    // Each place it leaves counts one item fewer.
+    for (const link of links.page) {
+      await ctx.db.delete(link._id);
+      if (link.deletedAt === undefined) await adjustChildCount(ctx, link.parentId ?? null, -1);
+    }
     if (!links.isDone) return resultBase(stateFor(job, "placements", links.continueCursor, { nodeId: state.nodeId, nodeParentCursor: state.nodeParentCursor }), { done: false, scanned: links.page.length, changed: links.page.length, retained: 0, terminal: 0, released: 0 });
-    await ctx.db.delete(nodeId);
+    const node = await ctx.db.get(nodeId);
+    if (node) {
+      await ctx.db.delete(nodeId);
+      if (node.deletedAt === undefined) await adjustChildCount(ctx, node.parentId ?? null, -1);
+    }
     return resultBase(stateFor(job, "placements", state.nodeParentCursor ?? null), { done: false, scanned: links.page.length + 1, changed: links.page.length + 1, retained: 0, terminal: 0, released: 0 });
   }
   const rows = await ctx.db.query("orgNodes").withIndex("by_kind_source", (q) => q.eq("kind", "work").eq("sourceId", String(job.artifactId))).paginate({ numItems: 1, cursor: state.cursor ?? null });

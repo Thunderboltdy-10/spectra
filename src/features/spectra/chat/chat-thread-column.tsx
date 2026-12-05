@@ -1,11 +1,12 @@
 "use client";
 
-import { forwardRef } from "react";
+import { forwardRef, useRef } from "react";
+import { PanelResizer } from "@/components/ui/panel-resizer";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
 import type { SpectraThread } from "../data/api";
 import { ThreadsBrowser, type ThreadsBrowserHandle } from "../threads/threads-view";
-import { THREAD_COLUMN_WIDTH } from "./use-thread-column";
+import { THREAD_COLUMN_KEY, THREAD_COLUMN_MAX, THREAD_COLUMN_MIN, THREAD_COLUMN_WIDTH } from "./use-thread-column";
 
 /*
  * Every thread beside the conversation (SHELL.md, "The chat page"): a new one
@@ -22,8 +23,11 @@ export const ChatThreadColumn = forwardRef<
     onHide: () => void;
   }
 >(function ChatThreadColumn({ selectedId, onChoose, onNewThread, onHide }, ref) {
+  // The width lives on the page root, where the island reads it to centre itself over the conversation.
+  const root = useRef<HTMLElement | null>(typeof document === "undefined" ? null : document.documentElement);
   return (
-    <aside aria-label="Threads" style={{ width: THREAD_COLUMN_WIDTH }} className="chat-thread-column flex shrink-0 flex-col">
+    <aside aria-label="Threads" style={{ width: `var(--spectra-lead-width, ${THREAD_COLUMN_WIDTH}px)` }} className="chat-thread-column relative flex shrink-0 flex-col">
+      <PanelResizer target={root} variable="--spectra-lead-width" storageKey={THREAD_COLUMN_KEY} min={THREAD_COLUMN_MIN} max={THREAD_COLUMN_MAX} initial={THREAD_COLUMN_WIDTH} label="Resize threads" alwaysSet />
       <div className="flex h-14 shrink-0 items-center gap-2 pl-5 pr-3">
         <h2 className="min-w-0 flex-1 font-display text-heading font-medium leading-none text-[var(--text-primary)]">Threads</h2>
         <IconButton icon="sidebar" label="Hide threads" onClick={onHide} />

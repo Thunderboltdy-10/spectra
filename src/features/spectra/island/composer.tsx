@@ -136,11 +136,14 @@ export const IslandComposer = forwardRef<
     threadAgentId?: string;
     /** The agent a new thread on this page starts with (Memory on the profile), until another is picked. */
     pageAgentId?: string;
-    onSend: (send: ComposerSend) => void;
+    /** Resolves false when Spectra refused the message: the field gets it back. */
+    onSend: (send: ComposerSend) => void | Promise<boolean>;
+    /** Only these words may go (Setup's first message): anything else stays in the field. */
+    accepts?: (text: string) => boolean;
     onStop?: () => void;
     onCancel: () => void;
   }
->(function IslandComposer({ draftKey, threadId, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, threadAgentId, pageAgentId, onSend, onStop, onCancel }, forwarded) {
+>(function IslandComposer({ draftKey, threadId, placeholder: restingPlaceholder, focusedPlaceholder, visible, busy, working, unread = 0, threadAgentId, pageAgentId, onSend, accepts, onStop, onCancel }, forwarded) {
   const [fieldFocused, setFieldFocused] = useState(false);
   const placeholder = fieldFocused && focusedPlaceholder ? focusedPlaceholder : restingPlaceholder;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -286,6 +289,14 @@ export const IslandComposer = forwardRef<
   const edgeAgent = choice === null ? null : agent?.agentId ?? (fresh ? null : threadAgentId ?? null);
   const edgeInk = edgeAgent && !isSpectra(edgeAgent) ? agentInk(edgeAgent) : null;
 
+  const [refused, setRefused] = useState(0);
+  useEffect(() => {
+    if (!refused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    rootRef.current?.animate(
+      [{ translate: "0 0" }, { translate: "-7px 0" }, { translate: "6px 0" }, { translate: "-4px 0" }, { translate: "2px 0" }, { translate: "0 0" }],
+      { duration: 380, easing: "ease-out" },
+    );
+  }, [refused]);
   const sending = useRef(false);
   // Each send turns the prism once: the message has gone to Spectra.
   const [sends, setSends] = useState(0);
@@ -297,17 +308,32 @@ export const IslandComposer = forwardRef<
     dictation.stop();
     if (!canSend) return;
     const clean = text.trim() || wordsForFiles(ready);
+    if (accepts && !accepts(clean)) {
+      // Not the words asked for: the field shakes once and keeps them to fix.
+      setRefused((count) => count + 1);
+      return;
+    }
     const field = fieldRef.current;
     const wordsRect = field?.getBoundingClientRect() ?? null;
     const lineCount = Math.max(1, Math.round((field?.scrollHeight ?? LINE) / LINE));
     sentFresh.current = fresh;
-    onSend({
+    const sentText = text;
+    const sentAttachments = attachments;
+    const sentReferences = references;
+    const taken = onSend({
       text: clean,
       attachments: attachmentsToSend(attachments),
       references,
       agentId: choice === undefined ? undefined : choice,
       wordsRect,
       lineCount,
+    });
+    // A refused message comes back to an untouched field, so nothing typed is lost.
+    void taken?.then((accepted) => {
+      if (accepted) return;
+      setText((current) => (current ? current : sentText));
+      setAttachments((current) => (current.length ? current : sentAttachments));
+      setReferences((current) => (current.length ? current : sentReferences));
     });
     // What was sent goes into the prism with the words; it does not part here.
     sending.current = true;

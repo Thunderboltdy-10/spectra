@@ -698,8 +698,23 @@ export const importConversation = mutation({
       .order("desc")
       .take(200);
     const brought = recent.filter((thread) => thread.importedFrom?.runId === args.runId);
-    const same = brought.find((thread) => thread.title === title);
-    if (same) return { threadId: same._id, title: same.title, existing: true };
+    // Brought before, by this passport or an earlier one: the same conversation stays one thread.
+    const key = title.toLocaleLowerCase();
+    const same = recent.find((thread) => thread.importedFrom && thread.title.toLocaleLowerCase() === key);
+    if (same) {
+      // Not carried on yet: it takes the newer account of where the work got to.
+      if ((same.messageCount ?? 1) <= 1) {
+        const first = await ctx.db
+          .query("spectraMessages")
+          .withIndex("by_thread", (q) => q.eq("threadId", same._id))
+          .first();
+        if (first && first.role === "assistant" && first.content !== summary) {
+          await ctx.db.patch(first._id, { content: summary });
+          await ctx.db.patch(same._id, { previewText: previewContent(summary), updatedAt: Date.now() });
+        }
+      }
+      return { threadId: same._id, title: same.title, existing: true };
+    }
     if (brought.length >= MAX_IMPORTS_PER_PASSPORT)
       throw new Error(`One passport brings at most ${MAX_IMPORTS_PER_PASSPORT} conversations.`);
     let workspaceId: Id<"spectraWorkspaces"> | undefined;
@@ -1120,7 +1135,8 @@ export const list = query({
         return !node || node.deletedAt === undefined;
       }),
     );
-    const visible = page.page.filter((_, index) => kept[index]);
+    // The thread a passport was read in is Spectra's own background work, never one of the person's conversations.
+    const visible = page.page.filter((thread, index) => kept[index] && !thread.passport);
     const nextCursor = page.isDone
       ? includeArchived && status === "active"
         ? encodeCursor({
@@ -1353,6 +1369,33 @@ export const setRuntime = mutation({
 });
 
 /**
+ * What a run that broke off had got to, read from its last checkpoint: the
+ * words it had written and the steps it had taken (each tool and the start of
+ * its arguments, with whether it worked). Null when it had done nothing.
+ */
+function brokenOff(state: unknown): { text: string; work: string[] } | null {
+  const loop = record(state);
+  const messages = Array.isArray(loop.messages) ? (loop.messages as unknown[]).map(record) : [];
+  const results = new Map(messages.filter((message) => message.role === "tool").map((message) => [String(message.tool_call_id ?? ""), String(message.content ?? "")]));
+  const work: string[] = [];
+  for (const message of messages) {
+    if (message.role !== "assistant" || !Array.isArray(message.tool_calls)) continue;
+    for (const call of (message.tool_calls as unknown[]).map(record)) {
+      const fn = record(call.function);
+      const name = String(fn.name ?? "");
+      if (!name) continue;
+      const args = String(fn.arguments ?? "").replace(/\s+/g, " ").slice(0, 160);
+      const result = results.get(String(call.id ?? ""));
+      const outcome = result === undefined ? "not finished" : /^\s*\{?\s*"?(error|ok"\s*:\s*false)/i.test(result) ? "failed" : "done";
+      work.push(`${name}(${args}) ${outcome}`);
+    }
+  }
+  const text = typeof loop.text === "string" ? loop.text.trim().slice(-4_000) : "";
+  if (!text && !work.length) return null;
+  return { text, work: work.slice(-30) };
+}
+
+/**
  * What a run needs of its thread's past: the running notes and every message
  * after them (newest `limit`), as role and text only.
  */
@@ -1381,15 +1424,18 @@ export const agentHistory = query({
         }),
       ),
     );
-    // A run that stopped at a question without ever replying: its question is part of what was said.
-    const unanswered = new Map(
+    // A run left without a reply: stopped at its question, or broken off mid-way (a runtime that went quiet, a
+    // failure). Its question, the words it had written and the work it had done are part of what was said, so a
+    // "carry on" picks up there instead of starting the request over.
+    const leftOff = new Map(
       await Promise.all(
         [...new Map(page.filter((message) => message.role === "user" && message.runId && !replied.has(message.runId)).map((message) => [message.runId!, message])).values()]
           .slice(-4)
           .map(async (message) => {
             const row = await ctx.db.query("spectraHarnessStates").withIndex("by_run", (q) => q.eq("runId", message.runId!)).unique();
             const pending = record(row?.pending);
-            return [message._id, pending.kind === "question" && typeof pending.question === "string" ? pending.question : null] as const;
+            const asked = pending.kind === "question" && typeof pending.question === "string" ? pending.question : null;
+            return [message._id, { asked, brokeOff: asked ? null : brokenOff(row?.state) }] as const;
           }),
       ),
     );
@@ -1402,7 +1448,8 @@ export const agentHistory = query({
         .map((message) => ({
           role: message.role, content: message.content, runId: message.runId, createdAt: message.createdAt,
           ...(files.get(message._id)?.length ? { files: files.get(message._id) } : {}),
-          ...(unanswered.get(message._id) ? { asked: unanswered.get(message._id) } : {}),
+          ...(leftOff.get(message._id)?.asked ? { asked: leftOff.get(message._id)!.asked } : {}),
+          ...(leftOff.get(message._id)?.brokeOff ? { brokeOff: leftOff.get(message._id)!.brokeOff } : {}),
           ...(message.role === "user" && typeof record(message.metadata).answersInput === "string" ? { answersInput: record(message.metadata).answersInput } : {}),
           ...(message.role === "assistant" && Array.isArray(record(message.metadata).answers) ? { answers: record(message.metadata).answers } : {}),
           // Course guides the run read, so the next run starts with them instead of reading again.
@@ -1921,6 +1968,18 @@ export const update = mutation({
       updatedAt: now,
       readSchemaVersion: THREAD_READ_SCHEMA_VERSION,
     });
+    // An archived conversation leaves the island too: its tabs close with it.
+    if (args.status === "archived" && thread.status !== "archived") {
+      const tabs = await ctx.db
+        .query("spectraRunTabs")
+        .withIndex("by_account_thread", (q) =>
+          q.eq("ownerAccountId", actor._id).eq("threadId", args.threadId),
+        )
+        .take(32);
+      for (const tab of tabs)
+        if (!tab.hiddenAt)
+          await ctx.db.patch(tab._id, { selected: false, hiddenAt: now, updatedAt: now });
+    }
     /* The tree is what the reader sees, so the new name, pin and home land there
        in this same transaction. A changed workspace moves the thread's one node
        (I1, I4) instead of hiding a row here and inserting one there; clearing the

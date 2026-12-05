@@ -6000,10 +6000,7 @@ function ArtifactStudioEditor({
               <HandInBar artifactId={artifact._id} />
               <SharedPeopleButton artifactId={artifact._id} onShare={onShare} onCopy={() => void makeCopy()} />
               {onShare ? (
-                <button type="button" className="artifact-share-button" onClick={() => onShare()} {...commandTarget("sharing.change")}>
-                  <Share2 className="size-4" aria-hidden />
-                  Share
-                </button>
+                <IconButton label="Share" icon={Share2} onClick={() => onShare()} {...commandTarget("sharing.change")} />
               ) : null}
               <StudioPresenceIndicator
                 transport={live.transport}
@@ -7228,11 +7225,12 @@ function IconButton({
   label,
   icon: Icon,
   onClick,
+  ...target
 }: {
   label: string;
   icon: LucideIcon;
   onClick: () => void;
-}) {
+} & { [data: `data-${string}`]: string | undefined }) {
   return (
     <Tooltip label={label}>
       <button
@@ -7240,6 +7238,7 @@ function IconButton({
         className={iconButtonClass()}
         onClick={onClick}
         aria-label={label}
+        {...target}
       >
         <Icon className="h-4 w-4" />
       </button>

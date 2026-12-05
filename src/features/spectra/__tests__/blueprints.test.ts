@@ -14,10 +14,11 @@ describe("Spectra blueprint registry", () => {
     ]);
   });
 
-  it("offers every creatable type from Library New and empty-board New artifact here", () => {
-    expect(blueprintChoices.map((choice) => choice.key)).toEqual([
-      ...WORK_TYPE_KEYS,
-    ]);
+  it("offers every creatable type except agents from Library New, most made first", () => {
+    const keys = blueprintChoices.map((choice) => choice.key);
+    // Agents are made in Agents.
+    expect([...keys].sort()).toEqual(WORK_TYPE_KEYS.filter((key) => key !== "agent").sort());
+    expect(keys.slice(0, 3)).toEqual(["document", "presentation", "whiteboard"]);
   });
 
   it("rejects unknown blueprint keys", () => {

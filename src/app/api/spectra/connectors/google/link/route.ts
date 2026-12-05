@@ -1,3 +1,4 @@
+import { createImportedArtifact } from "@/lib/connectors/create-imported";
 import { NextResponse, type NextRequest } from "next/server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 import { convexMutation } from "@/lib/convex-server";
@@ -63,7 +64,7 @@ export async function POST(request: NextRequest) {
       const kind = kindOfMime(file.mimeType);
       if (!kind) throw new Error("REMOTE_INVALID: Pick a Google Doc, Sheet or Slides deck.");
       const read = await readGoogleFile(client, connection._id, kind, file);
-      const created = await convexMutation<Record<string, unknown>, { artifactId: string }>("spectraArtifacts:create", {
+      const created = await createImportedArtifact({
         blueprintKey: read.blueprintKey,
         title: (file.name || "Untitled").slice(0, 300),
         content: read.content,

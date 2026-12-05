@@ -262,15 +262,93 @@ export const update = mutation({
     // A passport's notes wait for the person: they read them, change or remove lines, and save at once.
     const runId = args.runId;
     const now = Date.now();
-    const row = await ctx.db.query("passportDrafts").withIndex("by_account_run", (q) => q.eq("accountId", actor.accountId).eq("runId", runId)).unique();
-    if (row && row.state !== "open") return { ok: false, message: "The person already saved or put away this passport's notes." };
+    const own = await ctx.db.query("passportDrafts").withIndex("by_account_run", (q) => q.eq("accountId", actor.accountId).eq("runId", runId)).unique();
+    if (own && own.state !== "open") return { ok: false, message: "The person already saved or put away this passport's notes." };
+    // One draft waits at a time: a second passport read before the first is saved (another app, a project) adds to it.
+    const row = own ?? (await openDraft(ctx, actor.accountId));
     if ((row?.changes.length ?? 0) >= DRAFT_CHANGES)
       return { ok: false, message: `A passport saves at most ${DRAFT_CHANGES} changes. Merge what is left into fewer, fuller notes.` };
     if (args.file === "topic" && !memorySlug(args.slug ?? args.title ?? "")) return { ok: false, message: "A topic needs a slug, such as mit-interview." };
     const change = draftChange(args);
-    if (row) await ctx.db.patch(row._id, { changes: [...row.changes, change], updatedAt: now });
-    else await ctx.db.insert("passportDrafts", { accountId: actor.accountId, runId, app: draft.app.slice(0, 40), state: "open", changes: [change], createdAt: now, updatedAt: now });
+    if (await alreadyKnown(ctx, actor.accountId, change, row?.changes ?? []))
+      return { ok: true, message: "Already in the notes or the draft, so nothing was added. Go on with what is new." };
+    const app = draft.app.slice(0, 40);
+    if (row) {
+      const apps = row.app.split(", ").includes(app) ? row.app : `${row.app}, ${app}`.slice(0, 80);
+      await ctx.db.patch(row._id, { changes: [...row.changes, change], app: apps, updatedAt: now });
+    } else await ctx.db.insert("passportDrafts", { accountId: actor.accountId, runId, app, state: "open", changes: [change], createdAt: now, updatedAt: now });
     return { ok: true, message: "Added to the draft. The person reads every note before it is saved, so keep each line plain and true to the passport." };
+  },
+});
+
+/** Words only, so the same line written twice with other commas or capitals is still the same line. */
+const plain = (text: string) =>
+  text
+    .normalize("NFKD")
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/**
+ * A passport line the notes or the waiting draft already hold, so bringing
+ * from two apps, or the same app twice, never writes anything twice.
+ */
+async function alreadyKnown(ctx: MutationCtx, accountId: Id<"accounts">, change: DraftChange, waiting: DraftChange[]) {
+  const line = change.add ?? change.replace;
+  if (!line || change.remove || change.rewrite !== undefined) return false;
+  const wanted = plain(line);
+  if (!wanted) return false;
+  const sameFile = (entry: DraftChange) => entry.file === change.file && (change.file !== "topic" || memorySlug(entry.slug ?? entry.title ?? "") === memorySlug(change.slug ?? change.title ?? ""));
+  if (waiting.some((entry) => sameFile(entry) && plain(entry.add ?? entry.replace ?? entry.rewrite ?? "").includes(wanted))) return true;
+  if (change.file === "topic") {
+    const slug = memorySlug(change.slug ?? change.title ?? "");
+    const topic = slug ? await topicRow(ctx, accountId, slug) : null;
+    return Boolean(topic && plain(topic.content).includes(wanted));
+  }
+  const head = await headRow(ctx, accountId);
+  return plain(change.file === "about" ? head?.about ?? "" : head?.preferences ?? "").includes(wanted);
+}
+
+/**
+ * Every passport the person brought, newest first, and how each went: Profile
+ * shows them as done, with their dates, and picks up where an unfinished one stopped.
+ */
+export const passports = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return null;
+    const [threads, account] = await Promise.all([
+      ctx.db
+        .query("spectraThreads")
+        .withIndex("by_account_school_status_updated", (q) => q.eq("ownerAccountId", actor.accountId).eq("schoolId", actor.schoolId).eq("status", "active"))
+        .order("desc")
+        .take(400),
+      ctx.db.get(actor.accountId),
+    ]);
+    const read = await Promise.all(
+      threads
+        .filter((thread) => thread.passport)
+        .slice(0, 40)
+        .map(async (thread) => {
+          const run = thread.lastRunId ? await ctx.db.get(thread.lastRunId) : null;
+          const status = run?.status;
+          const state = !run || status === "queued" || status === "running" || status === "awaiting_confirmation" || status === "awaiting_resolution" ? "reading" : status === "completed" ? "done" : "stopped";
+          return { kind: thread.passport!.kind, app: thread.passport!.app, title: thread.passport!.title, at: thread.passport!.at, state };
+        }),
+    );
+    return { passports: read, apps: account?.aiApps ?? null };
+  },
+});
+
+/** The AI apps the person uses, as they said on the passport. */
+export const setAiApps = mutation({
+  args: { apps: v.array(v.string()) },
+  handler: async (ctx, args) => {
+    const actor = await requireActor(ctx);
+    const apps = [...new Set(args.apps.map((app) => app.trim().slice(0, 40)).filter(Boolean))].slice(0, 8);
+    await ctx.db.patch(actor.accountId, { aiApps: apps, aiAppsAt: Date.now() });
+    return { apps };
   },
 });
 

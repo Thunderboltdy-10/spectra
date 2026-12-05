@@ -17,6 +17,8 @@ export type ReflectionRequest = {
   /** The workspace the conversation is in, so a topic that belongs to it can be read there. */
   place?: { id: string; title: string };
   head: MemoryHead;
+  /** Typed into their notes on purpose: it is kept, not weighed. */
+  told?: boolean;
 };
 
 export type MemoryReflector = (request: ReflectionRequest, signal: AbortSignal) => Promise<MemoryChange[]>;
@@ -43,7 +45,7 @@ A change is one of:
 {"file": "about" | "preferences", "find": "exact text", "replace": "new text"}
 {"file": "about" | "preferences", "rewrite": "the whole file, shorter"} — only when a file is close to its limit
 {"file": "topic", "slug": "short-slug", "title": "Title", "summary": "One line that says when to open it", "add": "new line"}
-A new topic about the workspace this happened in (when one is named below) can add "load": "place", "placeIds": ["its id"], so it is read whenever they work there. Never set "load": "always": that is the user's or the Memory agent's call.
+A new topic about the workspace this happened in (when one is named below) can add "load": "place", "placeIds": ["its id"], so it is read whenever they work there. Never set "load": "always": that is the user's call.
 
 Write in the user's language. Write notes, not sentences about the conversation.`;
 
@@ -56,8 +58,11 @@ function describe(request: ReflectionRequest) {
       : "",
     request.context ? `Where this happened: ${request.context}` : "",
     request.place ? `Workspace: ${request.place.title} (id ${request.place.id})` : "",
-    `The user wrote:\n${request.prompt.slice(0, 3_000)}`,
-    `Spectra replied (cut short):\n${request.reply.slice(0, 1_200)}`,
+    ...(request.told
+      ? [
+          `The user typed this into their notes on purpose, for Spectra to remember. Keep it: at least one change, in their meaning, written as a note (a fact in about, how they want Spectra to work in preferences, a matter that will come up again in a topic). Leave out only what the rules above never keep.\n${request.prompt.slice(0, 4_000)}`,
+        ]
+      : [`The user wrote:\n${request.prompt.slice(0, 3_000)}`, `Spectra replied (cut short):\n${request.reply.slice(0, 1_200)}`]),
   ]
     .filter(Boolean)
     .join("\n\n");

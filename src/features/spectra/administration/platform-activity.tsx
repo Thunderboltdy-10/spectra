@@ -386,6 +386,8 @@ export type PlatformPerson = {
   schoolName: string;
   seenAt?: number;
   days?: number[];
+  /** The AI apps they use, as they said on their passport. */
+  aiApps?: string[];
 };
 
 export const ROLE_WORDS: Record<PlatformPerson["role"], string> = { student: "Student", teacher: "Teacher", school_admin: "Admin" };
@@ -434,6 +436,7 @@ export function SchoolPeople({ schoolId }: { schoolId: string }) {
                     <span>
                       {ROLE_WORDS[person.role]}
                       {count ? `, ${count === 1 ? "one day" : `${count} days`} of the last 28` : ""}
+                      {person.aiApps?.length ? `, uses ${person.aiApps.join(", ")}` : ""}
                     </span>
                   </span>
                   <ActivityPulse values={days.length ? days : Array.from({ length: 28 }, () => 0)} label={`${person.name}: ${minutesWords(sum(days))} in four weeks`} />

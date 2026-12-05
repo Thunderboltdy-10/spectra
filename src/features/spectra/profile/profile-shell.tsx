@@ -8,15 +8,14 @@ import { toast } from "@/components/ui/toast";
 import type { MemoryChange, MemoryHead, MemoryTopicEntry } from "../../../../shared/memory-files";
 import { getSpectraMemoryFiles, getSpectraMemoryTopic, getSpectraProfile, updateSpectraMemoryFile, type SpectraProfile } from "../data/api";
 import { spectraBus } from "../events";
-import { MemoryNotes } from "./memory-notes";
 import { PassportImport } from "./passport-import";
-import { PassportCopy, PassportDraft } from "./passport-draft";
+import { PassportDraft } from "./passport-draft";
 import { PassportSpread } from "./passport-spread";
 
 /*
  * Profile › Passport: the passport (who the person is and every note Spectra
- * keeps, drawn as one), the ways to bring what another AI knows, and the notes
- * open to change. The island here starts with the Memory agent.
+ * keeps, drawn as one, each note opening in place), the draft of what Memory
+ * read to check, and the steps that bring what another AI knows.
  */
 
 export function ProfileShell() {
@@ -24,7 +23,6 @@ export function ProfileShell() {
   const [head, setHead] = useState<MemoryHead | null>(null);
   const [failed, setFailed] = useState(false);
   const [openSlug, setOpenSlug] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
 
   const loadHead = useCallback(() => getSpectraMemoryFiles().then(setHead), []);
   const load = useCallback(() => {
@@ -38,10 +36,12 @@ export function ProfileShell() {
   useEffect(() => {
     const refresh = () => void loadHead().catch(() => null);
     const offRun = spectraBus.on("threads.changed", refresh);
+    const offMemory = spectraBus.on("memory.changed", refresh);
     const onFocus = () => refresh();
     window.addEventListener("focus", onFocus);
     return () => {
       offRun();
+      offMemory();
       window.removeEventListener("focus", onFocus);
     };
   }, [loadHead]);
@@ -109,14 +109,7 @@ export function ProfileShell() {
     [loadHead, openSlug],
   );
 
-  const openNote = (slug: string) => {
-    setOpenSlug(slug);
-    window.setTimeout(() => document.getElementById(`note-${slug}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 60);
-  };
-  const addNote = () => {
-    setAdding(true);
-    window.setTimeout(() => document.getElementById("profile-notes-title")?.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
-  };
+  const toggleTopic = (slug: string) => setOpenSlug((current) => (current === slug ? null : slug));
 
   return (
           <div className="profile-main">
@@ -136,9 +129,11 @@ export function ProfileShell() {
                   <PassportSpread
                     profile={profile}
                     head={head}
-                    onOpenTopic={openNote}
-                    onAddNote={addNote}
+                    openSlug={openSlug}
+                    onToggleTopic={toggleTopic}
+                    change={change}
                     onForget={(topic) => void forget(topic)}
+                    onTold={() => void loadHead().catch(() => null)}
                     onAvatar={(avatarUrl) => setProfile((current) => (current ? { ...current, me: current.me ? { ...current.me, avatarUrl } : current.me } : current))}
                   />
                 ) : (
@@ -147,28 +142,7 @@ export function ProfileShell() {
                   </div>
                 )}
                 <PassportDraft />
-                {/* Side by side when the column is wide enough for both. */}
-                <div className="profile-pair">
-                  <PassportImport />
-                  <section className="profile-section" aria-labelledby="profile-notes-title">
-                    <h2 id="profile-notes-title" className="profile-section-title">Notes about you</h2>
-                    {head ? (
-                      <MemoryNotes
-                        head={head}
-                        places={profile?.places ?? []}
-                        change={change}
-                        openSlug={openSlug}
-                        onOpen={setOpenSlug}
-                        adding={adding}
-                        onAdding={setAdding}
-                        onForget={(topic) => void forget(topic)}
-                      />
-                    ) : (
-                      <Skeleton className="h-40 w-full" />
-                    )}
-                  </section>
-                </div>
-                <PassportCopy />
+                <PassportImport />
               </>
             )}
           </div>

@@ -16,7 +16,8 @@
 }
 
 .mail-frame {
-  --mail-side-w: 252px;
+  /* Both widths can be dragged (PanelResizer keeps them per browser). */
+  --mail-side-w: var(--mail-side-open, 252px);
   position: relative;
   display: grid;
   min-height: 0;
@@ -31,13 +32,15 @@
 }
 
 .mail-side-shell {
+  position: relative;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
 .mail-sheet {
-  --cal-sheet: var(--bg-elevated);
+  /* The page's own paper with a hairline round it, as Calendar's sheet: part of the page, not a card on it. */
+  --cal-sheet: var(--bg-primary);
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -45,17 +48,21 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
   background: var(--cal-sheet);
-  box-shadow: var(--shadow-soft, 0 1px 2px rgb(27 20 12 / 0.04));
 }
 
 .mail-list-col {
+  position: relative;
   display: flex;
-  width: 400px;
+  width: var(--mail-list-width, 400px);
   min-width: 0;
   min-height: 0;
   flex-shrink: 0;
   flex-direction: column;
   border-right: 1px solid var(--border-subtle);
+}
+
+.mail-side-shell > .panel-resizer {
+  right: 0;
 }
 
 .mail-pane {
@@ -79,10 +86,6 @@
   scrollbar-width: thin;
 }
 
-.mail-pane[data-tabs] .mail-pane-scroll {
-  padding-bottom: 0;
-}
-
 .mail-pane-slot {
   display: flex;
   flex: 1 0 auto;
@@ -95,112 +98,15 @@
 
 @container cal-page (max-width: 1240px) {
   .mail-list-col {
-    width: 340px;
+    width: var(--mail-list-width, 340px);
   }
-}
-
-/* Open emails along the bottom: the Library's tabs, set on the pane's floor. */
-.mail-tabs {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  margin-bottom: max(0px, calc(var(--spectra-composer-safe-area, 0px) - 26px));
-  padding: 6px 12px;
-  border-top: 1px solid var(--border-subtle);
-  background: color-mix(in oklab, var(--bg-primary) 50%, var(--bg-elevated));
-  scrollbar-width: none;
-}
-
-.mail-tab {
-  display: flex;
-  height: 32px;
-  min-width: 120px;
-  max-width: 220px;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  padding: 0 6px 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.mail-tab:hover {
-  background: var(--bg-hover);
-}
-
-.mail-tab[data-on] {
-  border-color: var(--border-default);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  box-shadow: 0 1px 4px rgb(27 20 12 / 0.06);
-}
-
-.mail-tab-body {
-  display: flex;
-  height: 100%;
-  min-width: 0;
-  flex: 1;
-  align-items: center;
-  gap: 6px;
-  text-align: left;
-  outline: none;
-}
-
-.mail-tab-body > svg {
-  flex-shrink: 0;
-  color: var(--text-tertiary);
-}
-
-.mail-tab-body > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mail-tab-close,
-.mail-tab-new {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  border-radius: var(--radius-pill);
-  color: var(--text-tertiary);
-  outline: none;
-}
-
-.mail-tab-close {
-  width: 20px;
-  height: 20px;
-}
-
-.mail-tab-new {
-  width: 30px;
-  height: 30px;
-}
-
-.mail-tab-close:hover,
-.mail-tab-new:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.mail-tab-body:focus-visible,
-.mail-tab-close:focus-visible,
-.mail-tab-new:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus-ring-color);
 }
 
 /* ------------------------------------------------------------------ sidebar */
 
 .mail-side {
   display: flex;
-  width: 240px;
+  width: calc(var(--mail-side-w) - 12px);
   height: 100%;
   flex-direction: column;
   gap: 12px;
@@ -314,22 +220,14 @@
   color: color-mix(in oklab, var(--box-ink) 80%, var(--text-primary));
 }
 
-/* All accounts: each account's colour as overlapping dots. */
+/* All accounts: each account's own mark, side by side. */
 .mail-account-mark.is-all {
+  gap: 2px;
   color: var(--text-secondary);
 }
 
 .mail-account-mark.is-all i {
-  width: 11px;
-  height: 11px;
-  margin-left: -4px;
-  border-radius: 50%;
-  background: var(--box-ink);
-  box-shadow: 0 0 0 2px var(--bg-primary);
-}
-
-.mail-account-mark.is-all i:first-child {
-  margin-left: 0;
+  display: flex;
 }
 
 .mail-account-menu {
@@ -359,10 +257,6 @@
 
 .mail-account-option[data-on] {
   background: color-mix(in oklab, var(--brand-primary) 9%, transparent);
-}
-
-.mail-account-option .mail-account-mark.is-all i {
-  box-shadow: 0 0 0 2px var(--bg-elevated);
 }
 
 .mail-account-tick {
@@ -397,24 +291,29 @@
 .mail-new {
   display: flex;
   width: 100%;
-  height: 40px;
+  height: 38px;
   align-items: center;
   gap: 10px;
-  padding: 0 14px;
+  padding: 0 12px;
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  background: color-mix(in oklab, var(--brand-primary) 13%, var(--bg-elevated));
-  font-size: 14px;
+  background: var(--bg-elevated);
+  font-size: 13.5px;
   font-weight: 600;
-  color: color-mix(in oklab, var(--brand-primary) 70%, var(--text-primary));
+  color: var(--text-primary);
   outline: none;
   transition:
     background-color var(--motion-fast) var(--ease-standard),
-    box-shadow var(--motion-fast) var(--ease-standard);
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.mail-new > svg {
+  color: var(--text-secondary);
 }
 
 .mail-new:hover {
-  background: color-mix(in oklab, var(--brand-primary) 20%, var(--bg-elevated));
-  box-shadow: 0 2px 10px color-mix(in oklab, var(--brand-primary) 18%, transparent);
+  border-color: var(--border-strong, var(--border-default));
+  background: color-mix(in oklab, var(--bg-hover) 70%, var(--bg-elevated));
 }
 
 .mail-new:focus-visible {
@@ -659,20 +558,31 @@
   display: flex;
   flex-shrink: 0;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px 16px 12px;
 }
 
+/* The title band is as tall as the bar over the email beside it, so one line runs across the sheet. */
 .mail-list-title {
   display: flex;
   min-width: 0;
-  align-items: baseline;
+  min-height: 52px;
+  align-items: center;
   gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.mail-list-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .mail-list-title h2 {
   min-width: 0;
   margin: 0;
+  line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -758,8 +668,7 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
-  padding: 0 8px calc(var(--spectra-composer-safe-area, 0px) + 8px);
-  border-top: 1px solid var(--border-subtle);
+  padding: 4px 8px calc(var(--spectra-composer-safe-area, 0px) + 8px);
   scrollbar-width: thin;
 }
 
@@ -1053,14 +962,6 @@ button.mail-row-pick:hover .mail-row-tick,
   font-weight: 600;
   white-space: nowrap;
   color: var(--text-secondary);
-}
-
-.mail-row-account i {
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--box-ink);
 }
 
 .mail-row-tag[data-tone="needs"] {
@@ -1616,6 +1517,9 @@ button.mail-row-pick:hover .mail-row-tick,
   position: absolute;
   top: 9px;
   right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   font-size: 12px;
@@ -1674,8 +1578,58 @@ button.mail-row-pick:hover .mail-row-tick,
 }
 
 .mail-attach {
+  display: flex;
+  flex-direction: row-reverse;
   flex-shrink: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   margin: -2px 0;
+}
+
+.mail-attach > :last-child {
+  min-width: 0;
+  flex: 1;
+}
+
+.mail-sign {
+  display: inline-flex;
+  height: 30px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  outline: none;
+}
+
+.mail-sign:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mail-sign:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+
+.mail-sign-pop {
+  display: flex;
+  width: 300px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+}
+
+.mail-sign-pop p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.mail-sign-pop button {
+  align-self: flex-end;
 }
 
 .mail-pick-anchor {
@@ -2596,5 +2550,12 @@ button.mail-row-pick:hover .mail-row-tick,
 
   .mail-row[data-leaving] {
     transform: none;
+  }
+}
+
+/* Under the row of tabs the title lands where every page's does (76px from the top). */
+@media (min-width: 1024px) {
+  .mail-page > .cal-head {
+    padding-top: 26px;
   }
 }

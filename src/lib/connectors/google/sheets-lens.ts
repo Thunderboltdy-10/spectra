@@ -100,6 +100,8 @@ type GoogleCellData = {
     horizontalAlignment?: string; verticalAlignment?: string; wrapStrategy?: string;
     numberFormat?: { type?: string; pattern?: string };
   };
+  /** What Google shows, including the format it infers for a formula (a MIN of dates is a date). */
+  effectiveFormat?: { numberFormat?: { type?: string; pattern?: string } };
   note?: string;
 };
 
@@ -163,6 +165,7 @@ function googleCell(data: GoogleCellData): GCell | undefined {
   else if (entered?.boolValue !== undefined) cell.v = entered.boolValue;
   const format = data.userEnteredFormat;
   const text = format?.textFormat;
+  const shown = format?.numberFormat?.type ? format.numberFormat : entered?.formulaValue ? data.effectiveFormat?.numberFormat : undefined;
   const fmt = cleanFormat({
     bold: text?.bold, italic: text?.italic, underline: text?.underline, strike: text?.strikethrough,
     fontFamily: text?.fontFamily, fontSize: text?.fontSize,
@@ -171,8 +174,8 @@ function googleCell(data: GoogleCellData): GCell | undefined {
     align: format?.horizontalAlignment ? ALIGN[format.horizontalAlignment] : undefined,
     verticalAlign: format?.verticalAlignment ? VALIGN[format.verticalAlignment] : undefined,
     wrap: format?.wrapStrategy === "WRAP" ? true : undefined,
-    numberFormat: format?.numberFormat?.type ? NUMBER_TYPES[format.numberFormat.type] : undefined,
-    customFormat: format?.numberFormat?.pattern || undefined,
+    numberFormat: shown?.type ? NUMBER_TYPES[shown.type] : undefined,
+    customFormat: shown?.pattern || undefined,
   });
   if (fmt) cell.fmt = fmt;
   if (data.note) cell.note = data.note;

@@ -84,8 +84,10 @@ export function TodayWeek({ agenda, failed, now }: { agenda: TodayAgenda | null;
       const held = deadlinesInLessons(
         all.map((entry) => entry.item),
         (deadline, lesson) => {
-          const ink = byId.get(deadline.id)?.identity?.ink;
-          return Boolean(ink) && ink === byId.get(lesson.id)?.identity?.ink;
+          // Inside the lesson only when the deadline is that class's; otherwise it sits beside it.
+          const due = byId.get(deadline.id)?.identity;
+          const taught = byId.get(lesson.id)?.identity;
+          return Boolean(due && taught) && (due!.name === taught!.name || (due!.code !== null && due!.code === taught!.code));
         },
       );
       const inside = new Set([...held.values()].flat().map((item) => item.id));
@@ -109,7 +111,7 @@ export function TodayWeek({ agenda, failed, now }: { agenda: TodayAgenda | null;
         <h2 id="today-week">This week</h2>
         <span className="ml-auto flex items-baseline gap-5">
           {late ? (
-            <Link href="/school?section=tasks" prefetch={false} className="today-link today-link--late">
+            <Link href="/school" prefetch={false} className="today-link today-link--late">
               {late} late
             </Link>
           ) : null}

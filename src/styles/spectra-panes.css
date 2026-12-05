@@ -210,7 +210,7 @@
   box-shadow: 0 0 0 2px var(--focus-ring-color);
 }
 
-/* The Library's own tabs, unfolded in its tab's place: one soft group. */
+/* The Library's (a workspace's, Mail's) own tabs, straight on the bar as a browser's, the "+" after them. */
 .pane-slot {
   display: flex;
   min-width: 0;
@@ -218,9 +218,33 @@
   height: 34px;
   align-items: center;
   padding: 0 2px;
-  border-radius: calc(var(--radius-chip) + 2px);
-  background: color-mix(in oklab, var(--bg-hover) 70%, transparent);
   animation: pane-tab-in 260ms var(--ease-spring) both;
+}
+.rail-tab-add {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  margin-left: 2px;
+  place-items: center;
+  border-radius: 999px;
+  color: var(--text-tertiary);
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-spring);
+}
+.rail-tab-add:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.rail-tab-add:active {
+  transform: scale(0.9);
+}
+.rail-tab-add:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+.rail-tab-add:disabled {
+  opacity: 0.35;
+  pointer-events: none;
 }
 .pane-slot[hidden] {
   display: none;

@@ -8,6 +8,7 @@ import { notionPalette } from "@/lib/connectors/notion/lens";
 import { ownNotionConnection } from "@/lib/connectors/notion/owned";
 import { mediaUrl, remoteError, seedNotionLink } from "@/lib/connectors/notion/sync";
 import { readRegions } from "@/lib/connectors/notion/write";
+import { createImportedArtifact } from "@/lib/connectors/create-imported";
 import { alreadyLinked, discardWork, existingLink, priorLink, unlink } from "@/lib/connectors/link-guard";
 
 /*
@@ -82,7 +83,7 @@ export async function POST(request: NextRequest) {
       const regions = await readRegions(client, pageId, { mediaUrl: mediaUrl(connection._id) }).catch(remoteError);
       const title = notionPageTitle(page) || "Untitled";
       const doc = regionsToDocument(regions, notionPalette);
-      const created = await convexMutation<Record<string, unknown>, { artifactId: string }>("spectraArtifacts:create", {
+      const created = await createImportedArtifact({
         blueprintKey: "document",
         title: title.slice(0, 300),
         content: { tiptap: doc, blocks: documentBlocksFromJson(doc as never) },

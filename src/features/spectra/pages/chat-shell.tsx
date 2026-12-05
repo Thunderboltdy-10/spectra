@@ -53,6 +53,7 @@ import {
   type SpectraWorkspace,
 } from "../data/api";
 import { useSpectraPreferences } from "../settings/preference-store";
+import { useSetupDue } from "../onboarding/setup-state";
 import { expectLanding } from "../anchors/open-anchor";
 import {
   acknowledgeViewportReady,
@@ -598,16 +599,20 @@ export function ChatShell() {
   );
   const activeCards = useMemo(() => runEngine.cards, [runEngine.cards]);
   // The island is this page's composer: it rests as the reply bar for the open thread.
+  // While Setup is over Home, the island stays the everyday one: what is sent
+  // there runs on its rail and answers as a peek, without Home opening a thread
+  // behind Setup.
+  const inSetup = useSetupDue(preferences.integrations);
   useProvideIslandEngine(
     useMemo(
-      () => ({
+      () => inSetup ? null : ({
         engine: runEngine,
         focus: composerThread ? { threadId: composerThread.id, title } : null,
         bindsThread: true,
         startNewThread: () => selectThread(null),
         openThread: (_runId: string, id: string, threadTitle: string) => selectThread(id, threadTitle),
       }),
-      [composerThread, runEngine, selectThread, title],
+      [composerThread, inSetup, runEngine, selectThread, title],
     ),
   );
 

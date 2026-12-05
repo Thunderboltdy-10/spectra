@@ -1,20 +1,24 @@
 import type { CalendarItem, CalendarLayerKey } from "./model";
 
+// Making a formatter is slow and a week draws hundreds of times; one per zone is kept.
+const timeFormatters = new Map<string, Intl.DateTimeFormat>();
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatterFor(cache: Map<string, Intl.DateTimeFormat>, timezone: string, options: Intl.DateTimeFormatOptions) {
+  let formatter = cache.get(timezone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(undefined, { ...options, timeZone: timezone });
+    cache.set(timezone, formatter);
+  }
+  return formatter;
+}
+
 export function formatTime(value: number, timezone: string) {
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: timezone,
-  }).format(value);
+  return formatterFor(timeFormatters, timezone, { hour: "numeric", minute: "2-digit" }).format(value);
 }
 
 export function formatDay(value: number, timezone: string) {
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    timeZone: timezone,
-  }).format(value);
+  return formatterFor(dayFormatters, timezone, { weekday: "short", day: "numeric", month: "short" }).format(value);
 }
 
 export function layerFor(item: CalendarItem): CalendarLayerKey {

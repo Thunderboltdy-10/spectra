@@ -2,7 +2,6 @@
 
 import { useMutation, useQuery } from "convex/react";
 import { Icon } from "@/components/icons";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -107,7 +106,8 @@ function RuntimeOption({ provider, current }: { provider: RuntimeId; current: bo
 
 /**
  * The thread header's runtime chip. When the runtime can't answer from here,
- * the chip says why and the fix sits beside it: Continue with Spectra.
+ * the chip says why and that Spectra answers meanwhile: a run falls back to
+ * Spectra on its own, so there is nothing to press. The menu picks another.
  */
 export function ThreadRuntimeChip({ threadId }: { threadId: string }) {
   const { runtime, choose } = useThreadRuntime(threadId);
@@ -116,13 +116,13 @@ export function ThreadRuntimeChip({ threadId }: { threadId: string }) {
   return (
     <span className="runtime-chip-group">
       <DropdownMenu>
-        <Tooltip label={problem ? problem.reason : `This conversation answers with ${label}. Change it for the next message.`}>
+        <Tooltip label={problem ? `${problem.reason} Spectra answers here until it's back.` : `This conversation answers with ${label}. Change it for the next message.`}>
           <DropdownMenuTrigger
-            aria-label={problem ? `${problem.short}. Change runtime` : `Runtime: ${label}. Change runtime`}
+            aria-label={problem ? `${problem.short}, Spectra answers. Change runtime` : `Runtime: ${label}. Change runtime`}
             className={cn("runtime-chip", problem && "runtime-chip--problem")}
           >
             <RuntimeDot provider={runtime.provider} problem={Boolean(problem)} />
-            <span className="truncate">{problem ? problem.short : label}</span>
+            <span className="truncate">{problem ? `${problem.short}, Spectra answers` : label}</span>
             <Icon name="chevronDown" size={14} className="shrink-0 text-[var(--text-tertiary)]" />
           </DropdownMenuTrigger>
         </Tooltip>
@@ -135,11 +135,6 @@ export function ThreadRuntimeChip({ threadId }: { threadId: string }) {
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      {problem ? (
-        <Button variant="primary" className="runtime-chip-fix" onClick={() => void choose("spectra")}>
-          Continue with Spectra
-        </Button>
-      ) : null}
     </span>
   );
 }

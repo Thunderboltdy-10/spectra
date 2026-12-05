@@ -26,6 +26,7 @@ import { movedWords, undoMove, useWorkspaceTransfer, type Destination } from "./
 import { MoveToPicker } from "./move-to-picker";
 import { useFileDrop } from "./file-drop";
 import { PlacesDock } from "./places-dock";
+import { PanelResizer } from "@/components/ui/panel-resizer";
 import { toast } from "@/components/ui/toast";
 import { showRetryToast } from "@/components/ui/retry-toast";
 import { useConvexAuth, useMutation } from "convex/react";
@@ -549,6 +550,8 @@ function LibraryOrganizerBody({
   );
   const trash = useTreeTrash(!searching && location.kind === "trash");
   const path = useTreePath(inFolder ? location.nodeId : null);
+  /* A folder opened from a link or a tab after it went to the Trash says so: nothing can be added to it until it is back. */
+  const trashedHere = path ? [...path.ancestors, path.node].find((node) => node.trashedAt !== undefined) : undefined;
 
   /* A flat listing is one that shows nodes from all over the tree. It cannot be
      reordered — there is no single sibling list to reorder within — and it earns
@@ -1069,6 +1072,7 @@ function LibraryOrganizerBody({
      a card chosen there is known by the card itself. */
   const shelfKnown = useRef(new Map<string, TreeNode>());
   const railRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const selectedNodes = useMemo(
     () =>
       [...selection.ids]
@@ -1408,6 +1412,7 @@ function LibraryOrganizerBody({
         onClose={() => setAdding(null)}
         onUpload={(file, parentNodeId) => onImportFile?.(file, parentNodeId, { quiet: true }) ?? Promise.resolve(null)}
         onShow={(place) => navigate({ kind: "folder", nodeId: place.nodeId })}
+        onOpen={(target) => ("workId" in target ? onOpenWork(target.workId) : navigate({ kind: "folder", nodeId: target.nodeId }))}
       />
       <ArtifactComposer
         open={composing !== null}
@@ -1557,8 +1562,28 @@ function LibraryOrganizerBody({
           onRemove={() => trashNodes([path.node.nodeId])}
         />
       ) : null}
+      {trashedHere && !searching ? (
+        <div className="library-trash-head" role="status">
+          <p className="min-w-0 flex-1">
+            “{trashedHere.name}” is in the Trash. Restore it to add work here or ask Spectra to.
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            onClick={() =>
+              void run("It stayed in the Trash.", async () => {
+                await actions.restore([trashedHere.nodeId]);
+                toast.success("Restored.");
+              })
+            }
+          >
+            Restore
+          </Button>
+        </div>
+      ) : null}
 
-      <div className="library-body relative flex min-h-0 flex-1">
+      <div ref={bodyRef} className="library-body relative flex min-h-0 flex-1">
 
         {shelf && classFolder ? (
           <section className="spectra-composer-clearance min-w-0 flex-1 overflow-y-auto px-8 pt-6" data-spectra-section="contents">
@@ -1623,9 +1648,19 @@ function LibraryOrganizerBody({
         ) : (
           <>
           {showRail && paneOpen ? (
-            <aside ref={railRef} className="library-quick-pane spectra-composer-clearance">{rail}</aside>
+            <aside ref={railRef} className="library-quick-pane spectra-composer-clearance">
+              {rail}
+              <PanelResizer target={bodyRef} variable="--library-pane-width" storageKey="spectra.library.paneWidth" min={208} max={420} initial={256} label="Resize the list's side" />
+            </aside>
           ) : null}
-          <section className="@container/rows flex min-w-0 flex-1 flex-col" data-spectra-section="contents">
+          <section
+            className="@container/rows flex min-w-0 flex-1 flex-col"
+            data-spectra-section="contents"
+            // One press opens a row, so a habitual double press lands its second half on what opened: it never selects text there.
+            onMouseDown={(event) => {
+              if (event.detail > 1 && !(event.target as HTMLElement).closest("input, textarea, [contenteditable='true']")) event.preventDefault();
+            }}
+          >
             {/* What others shared with the person leads the Shared view; their own shared artifacts list below. */}
             {location.kind === "quick" && location.view === "shared" && !searching ? <SharedWithMe onOpenWork={onOpenWork} /> : null}
             {location.kind === "trash" && !searching && rows.length > 0 ? (

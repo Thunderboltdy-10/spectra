@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock("@clerk/nextjs", () => ({ useUser: () => ({ user: null }) }));
 vi.mock("next/navigation", () => ({
   useRouter: () => mocks.router,
   useSearchParams: () => mocks.searchParams,

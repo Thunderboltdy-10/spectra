@@ -43,6 +43,7 @@ export type Body = {
     | "stop"
     | "revert"
     | "clear_agent"
+    | "tell_memory"
     | "scheduled_run"
     | "scheduled_resume"
     | "ui_observer"

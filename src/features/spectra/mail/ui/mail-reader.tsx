@@ -12,7 +12,7 @@ import type { MailboxWire } from "../../../../../convex/mail";
 import { requestSpectra } from "../../data/request";
 import { spectraBus } from "../../events";
 import { handOffToLibrary } from "../../workbench/library-handoff";
-import { cleanEmail, emailDocument, themeLook } from "../clean-email";
+import { cleanEmail, emailDocument, fitEmailToTheme, themeLook, type EmailLook } from "../clean-email";
 import { findWhen } from "../find-when";
 import { boxInk } from "../ink";
 import { attachmentFile, conversation, readMessage, setRead, type MailAttachment, type MailFolder, type MailMessage, type MailSummary, type MoveTarget, type WellKnown } from "../reading";
@@ -20,37 +20,19 @@ import { recipientLabel, type Recipient } from "../recipients";
 import { fullTime, listTime, sendLabel } from "../when-words";
 import { downloadDocumentBlob } from "../../components/artifact-studio-file-utils";
 import { Avatar } from "./mail-list";
+import { ProviderMark, boxName } from "./provider-mark";
 
 /*
  * One email, read (docs/workspace/05-mail.md, "The page"), the same for
  * Outlook and Gmail: its tools on top, as Outlook keeps them; the subject
  * with where it lives; who sent it and to whom, with every address one click
  * away; the earlier emails of the conversation, folded; then the email
- * itself, in the theme's own ink, and what it carries. Remote pictures wait
- * for "Show pictures"; a link that says one address and goes to another is
- * marked.
+ * itself, in the theme's own ink, and what it carries. Pictures load as
+ * the email shows them (only Junk keeps them back); a link that says one
+ * address and goes to another is marked.
  */
 
 export type ReaderAction = "reply" | "replyAll" | "forward" | "archive" | "delete" | "unread" | "star" | "junk" | "restore";
-
-const ALWAYS_KEY = "spectra.mail.pictures";
-
-function alwaysShown(): Set<string> {
-  try {
-    return new Set(JSON.parse(window.localStorage.getItem(ALWAYS_KEY) ?? "[]") as string[]);
-  } catch {
-    return new Set();
-  }
-}
-
-function rememberSender(address: string) {
-  try {
-    const next = [...alwaysShown(), address.toLowerCase()].slice(-400);
-    window.localStorage.setItem(ALWAYS_KEY, JSON.stringify(next));
-  } catch {
-    // Remembered for this email only.
-  }
-}
 
 export const sizeWords = (bytes: number) => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
@@ -93,7 +75,6 @@ export function MailReader({
   const router = useRouter();
   const [message, setMessage] = useState<MailMessage | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
-  const [pictures, setPictures] = useState(false);
   const [thread, setThread] = useState<MailSummary[]>([]);
   const [details, setDetails] = useState(false);
 
@@ -103,7 +84,6 @@ export function MailReader({
     setFailed(null);
     setThread([]);
     setDetails(false);
-    setPictures(Boolean(summary.from && alwaysShown().has(summary.from.address.toLowerCase())));
     readMessage(summary.connectionId, summary.id)
       .then((read) => {
         if (!live) return;
@@ -121,8 +101,11 @@ export function MailReader({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summary.connectionId, summary.id]);
 
+  // Pictures show as the email meant them; only Junk keeps them back, so a spammer can't see it was opened.
+  const pictures = where !== "junkemail";
   const clean = useMemo(() => (message ? cleanEmail(message.html, { showImages: pictures, inline: message.inline }) : null), [message, pictures]);
-  const look = useMemo(() => (message ? themeLook(message.html) : undefined), [message]);
+  const themed = useThemeLook();
+  const look = message ? themed : undefined;
 
   const shown = message ?? summary;
   const plain = message ? message.html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim() : "";
@@ -282,9 +265,9 @@ export function MailReader({
             <h2 className="mail-read-subject">{shown.subject || "(no subject)"}</h2>
             <div className="mail-read-tags">
               {box ? (
-                <span className="mail-read-tag is-account">
-                  <Icon name={box.provider === "microsoft" ? "outlook" : "google"} size={12} />
-                  {box.nickname}
+                <span className="mail-read-tag is-account" title={box.address}>
+                  <ProviderMark provider={box.provider} size={12} />
+                  {boxName(box)}
                 </span>
               ) : null}
               {shown.labels?.map((label) => (
@@ -346,29 +329,8 @@ export function MailReader({
               </dl>
             ) : null}
 
-            {clean && (clean.blocked > 0 || clean.misleading > 0) ? (
+            {clean && clean.misleading > 0 ? (
               <div className="mail-guards">
-                {clean.blocked > 0 && !pictures ? (
-                  <div className="mail-banner" data-tone="info">
-                    <Icon name="image" size={16} />
-                    <span>Pictures are hidden so the sender can&apos;t see you opened it.</span>
-                    <Button variant="secondary" size="sm" onClick={() => setPictures(true)}>
-                      Show pictures
-                    </Button>
-                    {message?.from ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          rememberSender(message.from!.address);
-                          setPictures(true);
-                        }}
-                      >
-                        Always from this sender
-                      </Button>
-                    ) : null}
-                  </div>
-                ) : null}
                 {clean.misleading > 0 ? (
                   <div className="mail-banner" data-tone="warn">
                     <Icon name="problem" size={16} />
@@ -382,7 +344,7 @@ export function MailReader({
             ) : null}
 
             <div className="mail-letter-body" data-paper={look?.paper || undefined}>
-              {clean ? <EmailFrame html={emailDocument(clean.html, pictures, look)} title={shown.subject} /> : <div className="mail-body-ghost" aria-busy />}
+              {clean ? <EmailFrame html={emailDocument(clean.html, pictures, look)} title={shown.subject} look={look} /> : <div className="mail-body-ghost" aria-busy />}
               {message && !plain && !message.files.length ? <p className="mail-reader-note is-inline">This email has no words.</p> : null}
             </div>
 
@@ -491,10 +453,10 @@ function Thread({ entries }: { entries: MailSummary[] }) {
 
 function ThreadBody({ message }: { message: MailMessage }) {
   const clean = useMemo(() => cleanEmail(message.html, { showImages: false, inline: message.inline }), [message]);
-  const look = useMemo(() => themeLook(message.html), [message]);
+  const look = useThemeLook();
   return (
     <div className="mail-letter-body is-thread" data-paper={look.paper || undefined}>
-      <EmailFrame html={emailDocument(clean.html, false, look)} title={message.subject} />
+      <EmailFrame html={emailDocument(clean.html, false, look)} title={message.subject} look={look} />
     </div>
   );
 }
@@ -618,7 +580,22 @@ function FileCard({
 }
 
 /** The email on its paper: no scripts, its own height, links open in a new tab. */
-export function EmailFrame({ html, title }: { html: string; title: string }) {
+/** The theme's ink for emails, read again whenever light and dark swap, so an open email follows. */
+export function useThemeLook(): EmailLook {
+  const [mode, setMode] = useState<string | null>(null);
+  useEffect(() => {
+    const root = document.documentElement;
+    const read = () => setMode(`${root.getAttribute("data-spectra-dark")}:${root.getAttribute("data-spectra-contrast")}`);
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(root, { attributes: true, attributeFilter: ["data-spectra-dark", "data-spectra-contrast"] });
+    return () => observer.disconnect();
+  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => themeLook(), [mode]);
+}
+
+export function EmailFrame({ html, title, look }: { html: string; title: string; look?: EmailLook }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(120);
   useEffect(() => {
@@ -628,6 +605,13 @@ export function EmailFrame({ html, title }: { html: string; title: string }) {
     const fit = () => {
       const body = node.contentDocument?.body;
       if (!body) return;
+      if (look && !look.paper) {
+        try {
+          fitEmailToTheme(node.contentDocument!, look);
+        } catch {
+          // An email Spectra can't walk keeps its own colours.
+        }
+      }
       setHeight(Math.max(60, Math.ceil(node.contentDocument!.documentElement.scrollHeight)));
       observer?.disconnect();
       observer = new ResizeObserver(() => setHeight(Math.max(60, Math.ceil(node.contentDocument?.documentElement.scrollHeight ?? 60))));
@@ -638,6 +622,7 @@ export function EmailFrame({ html, title }: { html: string; title: string }) {
       node.removeEventListener("load", fit);
       observer?.disconnect();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [html]);
   return (
     <iframe

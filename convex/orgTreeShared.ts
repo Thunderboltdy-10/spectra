@@ -417,7 +417,8 @@ export function isContainerKind(kind: OrgNodeKind) {
  * bomb. Migrated rows take the constant-read delta path. Missing counts
  * are repaired by `backfillChildCounts`, never by a sibling scan.
  */
-async function adjustChildCount(
+/** Keeps a container's live child count in step when a child comes or goes. */
+export async function adjustChildCount(
   ctx: OrgWriteCtx,
   parentId: Id<"orgNodes"> | null,
   delta: number,
@@ -671,7 +672,7 @@ export function assertParentAcceptsChild(
         : "Only folders and workspaces can contain items.",
     );
   if (parent.deletedAt !== undefined)
-    throw new Error("That destination is in the trash.");
+    throw new Error("That place is in the Trash. Restore it, then try again.");
   void childKind;
 }
 

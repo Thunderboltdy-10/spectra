@@ -127,7 +127,7 @@ function IslandSettings({ p, update }: SectionProps<"ai">) {
     <SettingGroup title="The island" description="How the island at the bottom of every page waits for you.">
       <SettingRow label="The island when you aren't using it" description="The icon opens as the pointer comes near it. Hidden, the island comes up when the pointer reaches the bottom of the screen. Ctrl+J opens it either way." control={<SelectField ariaLabel="The island when you aren't using it" value={p.islandWake} onChange={(islandWake) => update({ islandWake: islandWake as "prism" | "icon" | "edge" })} options={ISLAND_WAKE_OPTIONS} />} />
       <SettingRow label="Where the island sits" description="The middle of the page moves as side columns open and close. The middle of the screen stays put." control={<SelectField ariaLabel="Where the island sits" value={p.islandCentre} onChange={(islandCentre) => update({ islandCentre: islandCentre as "page" | "screen" })} options={ISLAND_CENTRE_OPTIONS} />} />
-      <SettingRow label="Pressing a thread tab" description="Pointing at a tab always shows its card. Pressing it can open the thread in the side panel, or keep it in the card." control={<SelectField ariaLabel="Pressing a thread tab" value={p.islandTabOpens} onChange={(islandTabOpens) => update({ islandTabOpens: islandTabOpens as "side" | "card" })} options={ISLAND_TAB_OPTIONS} />} />
+      <SettingRow label="Pressing a thread tab" description="Pointing at a tab shows its card and leaves the thread unread. Pressing it opens the thread in the side panel, or keeps it in the card." control={<SelectField ariaLabel="Pressing a thread tab" value={p.islandTabOpens} onChange={(islandTabOpens) => update({ islandTabOpens: islandTabOpens as "side" | "card" })} options={ISLAND_TAB_OPTIONS} />} />
       <ToggleRow label="Always show thread tabs" description="When off, quiet tabs tuck away until you point at the island." checked={p.islandTabsAlwaysShown} onCheckedChange={(islandTabsAlwaysShown) => update({ islandTabsAlwaysShown })} />
     </SettingGroup>
   );
@@ -563,7 +563,7 @@ export function SettingsApplication({ initialSection = "ai" }: { initialSection?
     notifications: <ReminderSettings p={preferences.notifications} update={updateSection("notifications")} />,
     storage: (
       <div className="space-y-10">
-        <div className="max-w-xl"><WorkHomeChoice /></div>
+        <div className="max-w-5xl"><WorkHomeChoice /></div>
         <PrivacySettings />
         <SchoolTasksRow />
       </div>

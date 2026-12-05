@@ -6,6 +6,10 @@ export type PersistedWorkspaceHubTab = {
   workspaceId?: string;
   /** Works side by side in this tab: kept, so a reload brings back the set and not a second Library. */
   workSet?: PersistedWorkSetItem[];
+  /** The Library tab the "+" opened: there is at most one, and "+" goes back to it. */
+  fresh?: true;
+  /** A "+" tab that went somewhere, kept as a view of its own. */
+  own?: true;
 };
 
 function parseWorkSet(value: unknown): PersistedWorkSetItem[] | undefined {
@@ -60,6 +64,8 @@ export function parseWorkspaceHubTabs(
           // The Library tab is named by the place, whatever an older session stored for it.
           label: workspaceId ? row.label.slice(0, 88) || LIBRARY_TAB_LABEL : LIBRARY_TAB_LABEL,
           workspaceId,
+          ...(!workspaceId && row.fresh === true ? { fresh: true as const } : {}),
+          ...(!workspaceId && row.own === true ? { own: true as const } : {}),
         },
       ];
     });

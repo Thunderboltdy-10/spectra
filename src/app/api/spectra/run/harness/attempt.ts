@@ -18,7 +18,7 @@ import { citedSources, withoutCitations } from "@/features/spectra/ai/harness/so
 import type { ArtifactTouch, HarnessMessage, InputAnswer, PendingInput, Steer } from "@/features/spectra/ai/harness/types";
 import { SPECTRA_RUN_HEARTBEAT_INTERVAL_MS, SPECTRA_RUN_QUIET_HEARTBEAT_MS } from "@/features/spectra/ai/run-lease";
 import { runLog, withSpectraRunLog } from "@/features/spectra/ai/run-log";
-import { runUsageSnapshot, withRunUsageLedger } from "@/features/spectra/ai/run-usage";
+import { mainRunModel, runUsageSnapshot, withRunUsageLedger } from "@/features/spectra/ai/run-usage";
 import { getSpectraModelId } from "@/features/spectra/ai/model-config";
 import { plainEmphasis } from "@/features/spectra/ai/inline-emphasis";
 import type { PreparedAttachment, ResultAction, RunPointers, Surface } from "./contract";
@@ -86,6 +86,32 @@ async function reflectOnRun(actorClerkId: string, runId: string, request: Omit<R
   } catch (error) {
     runLog().warn("spectra.harness.memory_reflection", { error: error instanceof Error ? error.message : String(error) });
   }
+}
+
+/**
+ * Something the person typed into their notes on Profile: filed by the same
+ * small call, with their own runtime (their AI subscription when they chose
+ * one), and written as theirs. No thread, no run: it only changes the notes.
+ */
+export async function tellMemory(actorClerkId: string, said: string): Promise<{ ok: boolean; saved: number; message: string }> {
+  const [preferences, head] = await Promise.all([readRunPreferences(actorClerkId), readMemoryHead(actorClerkId)]);
+  if (!head.enabled) return { ok: false, saved: 0, message: "Memory is turned off in Settings." };
+  const runtime = await runtimeFor(actorClerkId, preferences.runtime);
+  const changes = await modelMemoryReflector({ prompt: said, reply: "", told: true, runtime, head }, AbortSignal.timeout(90_000)).catch(() => []);
+  // The model kept nothing: their words still go in, as they wrote them.
+  const kept = changes.length ? changes : [{ file: "about" as const, add: said.replace(/\s+/g, " ").slice(0, 400) }];
+  const runId = `told:${Date.now().toString(36)}`;
+  let saved = 0;
+  for (const change of kept) {
+    const result = await mutate<unknown & object, MemoryChangeResult>("spectraMemory:update", {
+      actorClerkId,
+      runId,
+      ...change,
+      ...(change.file === "topic" ? { source: "you" as const } : {}),
+    }).catch(() => null);
+    if (result?.ok) saved += 1;
+  }
+  return saved ? { ok: true, saved, message: "Saved to your notes." } : { ok: false, saved: 0, message: "That couldn't be saved. Try again." };
 }
 
 /*
@@ -975,7 +1001,7 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       },
       providerUsed: result.finishedWith,
       outcome: backend.executedAny ? "canonical_saved" : "answer_only",
-      modelUsed: getSpectraModelId(),
+      modelUsed: mainRunModel() ?? getSpectraModelId(),
       ...(usage ? { usage } : {}),
     });
     await saveAssistantMessage({

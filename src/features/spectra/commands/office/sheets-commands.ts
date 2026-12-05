@@ -311,6 +311,7 @@ export const SHEETS_FUNCTION_LIBRARY: readonly SheetsFunctionSpec[] = [
   { name: "DAY", template: "=DAY({cell})", summary: "Day of a date", group: "Date" },
   { name: "WEEKDAY", template: "=WEEKDAY({cell})", summary: "Day of the week as a number", group: "Date" },
   { name: "DAYS", template: "=DAYS({cell}, {cell})", summary: "Days between two dates", group: "Date" },
+  { name: "DAYS360", template: "=DAYS360({cell}, {cell})", summary: "Days between two dates on a 360-day year", group: "Date" },
 ];
 
 /**

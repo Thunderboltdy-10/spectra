@@ -1,6 +1,6 @@
 import { deleteStorageIfNoOtherBinding } from "./durableStorageBindings";
 import { v } from "convex/values";
-import { internalMutation, mutation, query } from "./functions";
+import { internalMutation, internalQuery, mutation, query } from "./functions";
 import { writeAuditEvent } from "./auditShared";
 import { recordMeterEvent } from "./metering";
 import { assertStorageRoom } from "./limitsShared";
@@ -346,6 +346,17 @@ export const getContent = query({
       if (!actor || !(await canReadRetainedPinnedAsset(ctx, actor, asset)))
         throw error;
     }
+    if (asset.status !== "active" || !asset.storageId) throw new Error("ASSET_NOT_AVAILABLE");
+    return { url: await ctx.storage.getUrl(asset.storageId), mediaType: asset.mediaType, name: asset.name, bytes: asset.bytes, sha256: asset.sha256, assetId: asset._id };
+  },
+});
+
+/** A picture in a linked work, for a connector sync writing it into the outside file (convex/cloudGateway.ts). */
+export const contentForLink = internalQuery({
+  args: { bindingId: v.id("cloudBindings"), assetId: v.id("artifactAssets") },
+  handler: async (ctx, args) => {
+    const [binding, asset] = await Promise.all([ctx.db.get(args.bindingId), ctx.db.get(args.assetId)]);
+    if (!binding || !asset || asset.artifactId !== binding.workId) throw new Error("ASSET_NOT_FOUND");
     if (asset.status !== "active" || !asset.storageId) throw new Error("ASSET_NOT_AVAILABLE");
     return { url: await ctx.storage.getUrl(asset.storageId), mediaType: asset.mediaType, name: asset.name, bytes: asset.bytes, sha256: asset.sha256, assetId: asset._id };
   },

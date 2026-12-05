@@ -1,5 +1,6 @@
 "use client";
 
+import { PanelResizer } from "@/components/ui/panel-resizer";
 import { GripVertical, PanelLeft, Plus } from "@/components/icons/glyph-icons";
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 
@@ -59,10 +60,12 @@ export function StudioItemRail({
   footer?: ReactNode;
 }) {
   const skipClickRef = useRef(false);
+  const railRef = useRef<HTMLElement>(null);
   const canDrag = Boolean(onMove) || exportable;
   if (collapsed) return null;
   return (
-    <aside className="spectra-item-rail" aria-label={label}>
+    <aside ref={railRef} className="spectra-item-rail" aria-label={label}>
+      <PanelResizer target={railRef} variable="--item-rail-width" storageKey="spectra.studio.itemRailWidth" min={220} max={440} initial={292} label={`Resize ${label.toLowerCase()}`} />
       <div className="spectra-item-rail-head">
         <button
           type="button"

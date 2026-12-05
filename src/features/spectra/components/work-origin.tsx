@@ -56,6 +56,30 @@ export function useWorkPlaces(work: SpectraArtifact): WorkPlace[] {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convex, key]);
 
+  // Not filed in a workspace: where it sits in the Library tree, its own folders.
+  const filedId = placements.length || work.ownership === "shared" ? null : String(work._id);
+  const [filed, setFiled] = useState<{ workId: string; ancestors: { id: string; title: string }[] } | null>(null);
+  useEffect(() => {
+    if (!filedId) return;
+    let current = true;
+    void remember(`work:${filedId}`, async () => {
+      const found = await convex.query(api.orgTree.liveIdentities, { sources: [{ kind: "work", sourceId: filedId }] });
+      const nodeId = found.identities[0]?.nodeId;
+      if (!nodeId) return null;
+      const path = await convex.query(api.orgTree.path, { nodeId: String(nodeId) });
+      return path ? path.ancestors.filter((node) => node.kind !== "work").map((node) => ({ id: String(node.nodeId), title: node.name })) : null;
+    }).then((ancestors) => {
+      if (current && ancestors) setFiled({ workId: filedId, ancestors });
+    });
+    return () => {
+      current = false;
+    };
+  }, [convex, filedId]);
+  if (filedId && filed?.workId === filedId && filed.ancestors.length) {
+    const last = filed.ancestors.at(-1)!;
+    return [{ key: `work:${filedId}`, segments: filed.ancestors.map((node) => node.title), href: spectraShellHref({ surface: "library", nodeId: last.id }) }];
+  }
+
   return placements.map((placement) => {
     const ancestors = paths[placement.nodeId] ?? [];
     const last = ancestors.at(-1);

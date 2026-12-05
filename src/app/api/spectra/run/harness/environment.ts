@@ -206,6 +206,19 @@ function carriedReadsFrom(value: unknown): CarriedRead[] {
 
 export const EMPTY_HISTORY: ThreadHistory = { messages: [], unfolded: [] };
 
+/** The reply a broken-off run stands for in the history: what it had done and written before it stopped. */
+export function brokeOffNote(left: Record<string, unknown>) {
+  const work = Array.isArray(left.work) ? left.work.filter((step): step is string => typeof step === "string") : [];
+  const words = typeof left.text === "string" ? left.text.trim() : "";
+  return [
+    "(My reply to this broke off before it finished, so nothing after this was said. If asked to carry on, continue from here: don't redo steps marked done unless their results are needed again.)",
+    work.length ? `Steps I had taken:\n${work.map((step) => `- ${step}`).join("\n")}` : "",
+    words ? `What I had written so far:\n${words}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export async function readThreadHistory(actorClerkId: string, threadId: string | undefined, runId: string): Promise<ThreadHistory> {
   if (!threadId) return EMPTY_HISTORY;
   const page = await query<unknown & object, { notes?: unknown; messages?: unknown } | null>("spectraThreads:agentHistory", {
@@ -253,6 +266,8 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
     add(role, [content, ...files].join("\n"));
     // A run left at its question: what was asked stays part of the conversation.
     if (role === "user" && text(message.asked)) add("assistant", text(message.asked));
+    // A run that broke off before replying: where it got to, so carrying on starts there and not from scratch.
+    else if (role === "user" && message.brokeOff && typeof message.brokeOff === "object") add("assistant", brokeOffNote(message.brokeOff as Record<string, unknown>));
   }
   const notes = text(page?.notes).trim() || undefined;
   const replay = unfolded.map(({ role, content }) => ({ role, content }) as HarnessMessage);

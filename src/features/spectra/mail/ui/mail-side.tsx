@@ -15,6 +15,7 @@ import type { MailboxWire } from "../../../../../convex/mail";
 import { goConnect } from "../connect-mail";
 import { boxInk } from "../ink";
 import type { MailFolder, WellKnown } from "../mail-types";
+import { ProviderMark, boxName } from "./provider-mark";
 
 /*
  * Mail's sidebar, as Apple Mail and Outlook keep it: which accounts are shown
@@ -76,8 +77,9 @@ export function MailSide({
   const readsNone = chosen ? chosen.state !== "active" : boxes.length > 0 && boxes.every((box) => box.state !== "active");
   const own = chosen ? (folders[chosen.connectionId]?.list ?? []).filter((entry) => !entry.well) : [];
   const folderError = chosen ? folders[chosen.connectionId]?.error : undefined;
-  // The account that needs a hand: the chosen one, or in All accounts the one blocking every folder.
-  const stuck = chosen ?? (readsNone ? (boxes.find((box) => box.state !== "active") ?? null) : null);
+  // The account that needs a hand: the chosen one, or in All accounts any one Spectra can't read,
+  // so a Gmail that only sends never hides behind an Outlook inbox that reads fine.
+  const stuck = chosen ?? boxes.find((box) => box.state !== "active") ?? null;
   const why = stuck?.state === "send_only" ? "Reconnect this Gmail to read it here" : stuck?.state === "needs_permission" ? "Reconnect to reach this mailbox" : "Connect Outlook or Gmail to read mail here";
 
   const rows = STANDARD.map((entry) => {
@@ -137,8 +139,8 @@ export function MailSide({
           <b>{stuck.state === "send_only" ? "Sending only" : "Can't reach this mailbox"}</b>
           <span>
             {stuck.state === "send_only"
-              ? "Spectra sends from this Gmail but can't read it yet. Reconnect it to bring its inbox here."
-              : "Microsoft or Google stopped letting Spectra in."}
+              ? `Spectra sends from ${chosen ? "this Gmail" : stuck.address} but can't read it yet. Reconnect it and allow reading mail to bring its inbox here.`
+              : `Microsoft or Google stopped letting Spectra into ${chosen ? "this mailbox" : stuck.address}.`}
           </span>
           <button type="button" onClick={() => goConnect(stuck.provider, stuck.connectionId)}>
             Reconnect
@@ -184,7 +186,7 @@ function AccountMenu({
   onSettings: () => void;
 }) {
   const unreadAll = boxes.reduce((sum, box) => sum + (box.state === "active" ? box.unread : 0), 0);
-  const title = chosen ? chosen.nickname : boxes.length ? "All accounts" : "Mail";
+  const title = chosen ? boxName(chosen) : boxes.length ? "All accounts" : "Mail";
   const detail = chosen ? chosen.address : boxes.length ? `${boxes.length} ${boxes.length === 1 ? "account" : "accounts"}` : "No account yet";
   return (
     <DropdownMenu>
@@ -217,7 +219,7 @@ function AccountMenu({
               <DropdownMenuItem key={box.id} onSelect={() => onScope(box.connectionId)} className="mail-account-option" data-on={chosen?.id === box.id || undefined}>
                 <AccountMark box={box} boxes={boxes} />
                 <span className="mail-account-words">
-                  <b>{box.nickname}</b>
+                  <b>{boxName(box)}</b>
                   <span>{box.state === "send_only" ? "Sending only" : box.address}</span>
                 </span>
                 {box.state === "active" && box.unread ? <span className="mail-folder-count">{box.unread > 999 ? "999+" : box.unread}</span> : null}
@@ -256,14 +258,18 @@ export function AccountMark({ box, boxes }: { box: MailboxWire | null; boxes: Ma
   if (box)
     return (
       <span className="mail-account-mark" style={{ "--box-ink": boxInk(box.colour) } as CSSProperties} aria-hidden>
-        <Icon name={box.provider === "microsoft" ? "outlook" : "google"} size={15} />
+        <ProviderMark provider={box.provider} size={16} />
       </span>
     );
   const shown = boxes.slice(0, 3);
   return (
     <span className="mail-account-mark is-all" aria-hidden>
       {shown.length ? (
-        shown.map((entry) => <i key={entry.id} style={{ "--box-ink": boxInk(entry.colour) } as CSSProperties} />)
+        shown.map((entry) => (
+          <i key={entry.id}>
+            <ProviderMark provider={entry.provider} size={12} />
+          </i>
+        ))
       ) : (
         <Icon name="mail" size={15} />
       )}

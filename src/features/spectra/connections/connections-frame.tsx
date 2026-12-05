@@ -8,6 +8,7 @@ import { PanelTabs } from "@/components/ui/side-panel";
 import { SubPage } from "@/components/ui/sub-page";
 import { subPagesOf } from "../app-map";
 import { openConnectSheet } from "./connect-sheet-store";
+import { SubscriptionStatus } from "../ai/provider-setup";
 
 /*
  * Connections' frame (03): one header, its sub-pages as tabs (each an
@@ -57,7 +58,7 @@ export function ConnectionsFrame({ current, children }: { current: ConnectionsPa
   return (
     <div className="spectra-wave-y spectra-page-scroll relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true" data-connections-page>
       <PageBody className="connections-body">
-        <PageHeader title="Connections" lifeKey="Connections" commands={[ADD_CONNECTION]} barLabel="Connections commands" />
+        <PageHeader title="Connections" lifeKey="Connections" commands={[ADD_CONNECTION]} barLabel="Connections commands" accessory={<SubscriptionStatus />} />
         <ConnectionsTabs current={current} />
         <SubPage
           group="connections"

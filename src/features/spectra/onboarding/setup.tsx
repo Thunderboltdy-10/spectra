@@ -9,6 +9,8 @@ import { useSchoolOnboardingStatus } from "../data/shared-queries";
 import { api } from "../../../../convex/_generated/api";
 import { Icon, type IconName } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { PrismLoader } from "@/components/spectra-prism-optic";
+import { createPortal } from "react-dom";
 import { FeedbackButton } from "@/components/layout/feedback-button";
 import { ClassShelfChoice, type ClassShelfAnswer } from "../components/class-shelf-onboarding";
 import { useSpectraPreferences } from "../settings/preference-store";
@@ -32,26 +34,28 @@ import type { Ability, CloudProvider } from "../connectors/cloud-links";
 import { life } from "../life/life";
 import { useIslandShowcase } from "../island/phone-rest";
 import { BridgeFlow } from "./bridge-flow";
-import { useSetupDue } from "./setup-state";
+import { endSetupPreview, useSetupDue } from "./setup-state";
 import { firstMessage, reach } from "./first-run";
 import { useFirstRunStatus } from "./first-run-mount";
 import { showMeAfter } from "./show-me";
+import { PassportImport } from "../profile/passport-import";
 
 /*
  * Setup (08): a few short screens on the first day, each with one picture
  * and one choice, every one skippable: Welcome, Classes (with a school),
- * Your accounts, Spectra for desktop (Windows and Mac), Try Spectra. Done is
+ * Your accounts, What your AI knows, Spectra for desktop (Windows and Mac), Try Spectra. Done is
  * Home itself, with the Finish setup card holding whatever was left. Every
  * screen has Finish later; Setup never blocks the app, and it carries on
  * where it was, on any computer.
  */
 
-type StepId = "welcome" | "classes" | "accounts" | "desktop" | "try";
+type StepId = "welcome" | "classes" | "accounts" | "passport" | "desktop" | "try";
 
 const STEP_NAME: Record<StepId, string> = {
   welcome: "Welcome",
   classes: "Classes",
   accounts: "Your accounts",
+  passport: "What your AI knows",
   desktop: "Spectra for desktop",
   try: "Try Spectra",
 };
@@ -65,7 +69,7 @@ function usePlatform(): BridgePlatform | null {
   return useSyncExternalStore(noop, () => bridgePlatform(), () => null);
 }
 
-const STEP_ORDER: readonly StepId[] = ["welcome", "classes", "accounts", "desktop", "try"];
+const STEP_ORDER: readonly StepId[] = ["welcome", "classes", "accounts", "passport", "desktop", "try"];
 /** Steps saved by the Setup before this one, resumed at the screen that now holds them. */
 const OLDER_STEP: Record<string, StepId> = {
   bridge: "desktop",
@@ -117,6 +121,7 @@ function Setup() {
     const list: StepId[] = ["welcome"];
     if (schoolConnected) list.push("classes");
     list.push("accounts");
+    list.push("passport");
     // Chromebooks, iPads and phones: Spectra for desktop is for Windows and Mac.
     if (platform !== null && platform !== "other") list.push("desktop");
     list.push("try");
@@ -135,6 +140,7 @@ function Setup() {
   /** Home, with the Finish setup card; `then` is a Show me waiting there (Upload's Add). */
   const finish = (choice: Partial<ClassShelfAnswer> = {}, then?: { path: string; command: string }) => {
     finishedHere = true;
+    endSetupPreview();
     update("integrations", { ...choice, setupStatus: "done", setupStep: "" });
     reach("setup_finished");
     spectraBus.emit("workspace.refreshRequested", {});
@@ -207,6 +213,8 @@ function Setup() {
             <ClassesStep phase={phase} onDone={advance} onBack={back} />
           ) : step === "accounts" ? (
             <AccountsStep onDone={next} onBack={back} upload={uploadAfter} onUpload={setUploadAfter} />
+          ) : step === "passport" ? (
+            <PassportStep onDone={next} onBack={back} />
           ) : step === "desktop" ? (
             <DesktopStep platform={platform} ready={bridgeHere} onDone={next} onBack={back} />
           ) : (
@@ -278,18 +286,21 @@ function PrismPicture() {
   return (
     <div className="setup-prism" aria-hidden>
       <svg viewBox="0 0 360 152" width="360" height="152">
-        <line className="setup-prism-beam" x1="0" y1="80" x2="118" y2="80" />
+        <line className="setup-prism-beam" x1="0" y1="80" x2="112" y2="80" />
         {RAYS.map((ray, at) => (
           <path
             key={ray.glyph}
             className="setup-prism-ray"
-            d={`M150 80 C 200 80, 230 ${ray.y}, 300 ${ray.y}`}
+            d={`M168 80 C 210 80, 236 ${ray.y}, 300 ${ray.y}`}
             style={{ "--ray": `var(${ray.hue})`, "--ray-i": at } as CSSProperties}
             pathLength={100}
           />
         ))}
-        <path className="setup-prism-body" d="M108 116 L140 40 L172 116 Z" />
       </svg>
+      {/* The app's own prism, the one on the rail and the island, turning once as the light goes through. */}
+      <span className="setup-prism-body">
+        <PrismLoader size={72} optics="dormant" interactive />
+      </span>
       {RAYS.map((ray, at) => (
         <span key={ray.glyph} className="setup-prism-end" style={{ "--ray": `var(${ray.hue})`, "--ray-i": at, top: `${ray.y - 14}px` } as CSSProperties}>
           <Icon name={ray.glyph} size={16} />
@@ -427,6 +438,26 @@ function AccountsStep({ onDone, onBack, upload, onUpload }: { onDone: () => void
   );
 }
 
+/* ── What your AI knows ─────────────────────────────────────────────── */
+
+function PassportStep({ onDone, onBack }: { onDone: () => void; onBack?: () => void }) {
+  return (
+    <StepFrame
+      title="What your AI knows"
+      about="Used ChatGPT, Claude or Gemini? Spectra can start from what they already know about you. Stop whenever you like: it picks up here, or in your Passport."
+      actions={
+        <Actions onBack={onBack}>
+          <Button variant="primary" onClick={onDone}>
+            Continue
+          </Button>
+        </Actions>
+      }
+    >
+      <PassportImport setup />
+    </StepFrame>
+  );
+}
+
 /* ── Spectra for desktop ─────────────────────────────────────────────── */
 
 const DESKTOP_GAINS: readonly { glyph: IconName; words: string }[] = [
@@ -528,6 +559,7 @@ function DesktopPaired({ computer, onDone, onBack }: { computer: string; onDone:
   const [pick, setPick] = useState<WorkStorage | null>(null);
   const shown: WorkStorage = pick ?? stored ?? "device_backup";
   const [saving, setSaving] = useState(false);
+  // Offered whether or not Codex or Claude Code is on this computer yet: the rows install what's missing.
   const { status } = useAgentRuntime();
   const found = (["codex", "claude"] as const).some((runtime) => status?.[runtime]?.state === "ready" || status?.[runtime]?.state === "signed-out");
   const [offer, setOffer] = useState<"asked" | "using" | "declined">("asked");
@@ -563,10 +595,12 @@ function DesktopPaired({ computer, onDone, onBack }: { computer: string; onDone:
         <p className="setup-sub-title">Where new artifacts are kept</p>
         <WorkHomeChoice compact value={shown} onValue={setPick} computers="several" />
       </div>
-      {found && offer !== "declined" ? (
+      {offer !== "declined" ? (
         <div className="setup-sub setup-offer">
           <p className="setup-sub-title">Use your own AI subscription</p>
-          <p className="setup-sub-line">Spectra can use your Claude or ChatGPT plan on this computer.</p>
+          <p className="setup-sub-line">
+            {found ? "Spectra can use your Claude or ChatGPT plan on this computer." : "Have a Claude or ChatGPT plan? Spectra sets up what it needs on this computer and uses it."}
+          </p>
           {offer === "using" ? (
             <div className="spectra-setup-card">
               <SubscriptionSetup compact />
@@ -611,50 +645,107 @@ function useIslandLight() {
   }, []);
 }
 
+/**
+ * Where to look, drawn over Setup on the real island: a ring around its field
+ * while the words are to be typed, then a fall of light onto the new tab above
+ * it. Lined up with wherever the island and the tab are.
+ */
+function IslandBeam({ phase, runId }: { phase: Guided; runId: string | null }) {
+  const [at, setAt] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const typing = phase === "type" || phase === "refused";
+  useEffect(() => {
+    if (phase === "opened") return;
+    let frame = 0;
+    const place = () => {
+      const target = typing
+        ? document.querySelector("[data-island-composer]")
+        : runId
+          ? document.querySelector(`[data-island-tab][data-run-id="${CSS.escape(runId)}"]`)
+          : null;
+      if (!target) return setAt(null);
+      const box = target.getBoundingClientRect();
+      setAt({ left: box.left, top: box.top, width: box.width, height: box.height });
+    };
+    const soon = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(place);
+    };
+    soon();
+    // The island and its tabs settle after they move: look again a little later, and while it works.
+    const again = window.setInterval(soon, 700);
+    window.addEventListener("resize", soon);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearInterval(again);
+      window.removeEventListener("resize", soon);
+    };
+  }, [phase, runId, typing]);
+  if (!at || phase === "opened") return null;
+  return createPortal(
+    typing ? (
+      <span className="setup-try-ring" style={{ left: at.left - 5, top: at.top - 5, width: at.width + 10, height: at.height + 10 }} aria-hidden />
+    ) : (
+      <span className="setup-try-beam" style={{ left: at.left + at.width / 2, top: at.top - 64 }} aria-hidden />
+    ),
+    document.body,
+  );
+}
+
+type Guided = "type" | "refused" | "sent" | "answered" | "opened";
+
+const TRY_WORDS: Record<Guided, { title: string; about: string }> = {
+  type: { title: "Meet the island", about: "It sits at the bottom of every page. Type this into it, then press Enter." },
+  refused: { title: "Meet the island", about: "Type it just as it's written here, then press Enter." },
+  sent: { title: "It became a tab", about: "Each message gets a tab above the island and keeps working there, even if you go to another page." },
+  answered: { title: "The answer is ready", about: "Press the tab above the island to read it." },
+  opened: { title: "That's all there is to it", about: "Press a tab to open it, press anywhere else to put it away. Ctrl J opens the island from any page." },
+};
+
 function TryStep({ school, onDone, onBack }: { school: boolean; onDone: () => void; onBack?: () => void }) {
   const message = useFirstMessage(school);
-  const { preferences } = useSpectraPreferences();
+  const [phase, setPhase] = useState<Guided>("type");
+  const [runId, setRunId] = useState<string | null>(null);
   useIslandShowcase();
   useIslandLight();
-  const send = () => {
-    spectraBus.emit("island.compose", { fresh: true, text: message, send: true });
-    onDone();
-  };
+  // The island takes only these words while this step is open, and says how its thread does.
+  useEffect(() => {
+    spectraBus.emit("island.guide", { text: message });
+    spectraBus.emit("island.compose", {});
+    return () => spectraBus.emit("island.guide", { text: null });
+  }, [message]);
+  useEffect(
+    () =>
+      spectraBus.on("island.guided", ({ phase: next, runId: guided }) => {
+        if (guided) setRunId(guided);
+        setPhase((current) => {
+          const rank: Guided[] = ["type", "refused", "sent", "answered", "opened"];
+          return rank.indexOf(next) > rank.indexOf(current) ? next : current;
+        });
+      }),
+    [],
+  );
+  const words = TRY_WORDS[phase];
+  const typing = phase === "type" || phase === "refused";
   return (
     <StepFrame
-      title="Ask Spectra anything"
-      about="The island below is on every page. Ask it something, hand it a task or drop in a file."
+      title={words.title}
+      about={words.about}
       actions={
-        <Actions onBack={onBack}>
-          <Button variant="ghost" onClick={onDone}>
-            Skip
-          </Button>
-          <Button variant="primary" onClick={send}>
-            Send it
+        <Actions onBack={typing ? onBack : undefined}>
+          <Button variant={phase === "opened" ? "primary" : "ghost"} onClick={onDone}>
+            {typing ? "Skip" : "Finish setup"}
           </Button>
         </Actions>
       }
     >
-      <button type="button" className="setup-first-message" onClick={send}>
-        <Icon name="send" size={15} />
-        <span>{message}</span>
-      </button>
-      <div className="setup-island-pictures" aria-hidden>
-        <figure>
-          <span className="setup-island-page" data-centre={preferences.ai.islandCentre}>
-            <span className="setup-island-rail" />
-            <span className="setup-island-bar" />
-          </span>
-          <figcaption>Always at the bottom</figcaption>
-        </figure>
-        <figure>
-          <span className="setup-island-keys">
-            <kbd>Ctrl</kbd>
-            <kbd>J</kbd>
-          </span>
-          <figcaption>Opens it from anywhere</figcaption>
-        </figure>
+      <div className="setup-try" data-phase={phase} aria-live="polite">
+        {typing ? (
+          <p className="setup-try-words" data-refused={phase === "refused" || undefined}>
+            {message}
+          </p>
+        ) : null}
       </div>
+      <IslandBeam phase={phase} runId={runId} />
     </StepFrame>
   );
 }

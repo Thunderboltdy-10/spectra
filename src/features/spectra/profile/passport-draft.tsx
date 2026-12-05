@@ -1,17 +1,15 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
-import { useConvex, useMutation } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { useQuery } from "../data/use-kept-query";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/icons";
-import { Segmented } from "@/components/ui/segmented";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { downloadDocumentText } from "../components/artifact-studio-file-utils";
 import { reach } from "../onboarding/first-run";
 
 /*
@@ -162,82 +160,6 @@ export function PassportDraft() {
       <span className="passport-draft-stamp" aria-hidden>
         Saved
       </span>
-    </section>
-  );
-}
-
-/* ── Copy for another AI ─────────────────────────────────────────────── */
-
-type Depth = "about" | "topics" | "everything";
-const DEPTHS: ReadonlyArray<{ value: Depth; label: string }> = [
-  { value: "about", label: "About me" },
-  { value: "topics", label: "With topics" },
-  { value: "everything", label: "Everything" },
-];
-
-type Files = { about: string; preferences: string; topics: { slug: string; title: string; summary: string; content: string }[] };
-
-/** What Spectra knows, written for another AI to read. */
-export function passportText(files: Files, depth: Depth) {
-  const parts = ["This is what Spectra knows about me. Use it as background when you help me."];
-  if (files.about.trim()) parts.push(`About me\n${files.about.trim()}`);
-  if (files.preferences.trim()) parts.push(`How I like to work\n${files.preferences.trim()}`);
-  if (depth !== "about" && files.topics.length)
-    parts.push(
-      `What I'm working on\n${files.topics
-        .map((topic) => {
-          const head = `${topic.title}: ${topic.summary.trim()}`;
-          return depth === "everything" && topic.content.trim() ? `${head}\n${topic.content.trim()}` : head;
-        })
-        .join("\n\n")}`,
-    );
-  return parts.join("\n\n");
-}
-
-export function PassportCopy() {
-  const convex = useConvex();
-  const [depth, setDepth] = useState<Depth>("topics");
-  const [done, setDone] = useState<"copied" | null>(null);
-  const read = async () => passportText((await convex.query(api.spectraMemory.exportFiles, {})) as Files, depth);
-  return (
-    <section className="profile-section" aria-labelledby="passport-copy-title">
-      <div className="profile-section-head">
-        <h2 id="passport-copy-title">Copy for another AI</h2>
-        <p>What Spectra knows about you, ready to paste into ChatGPT, Claude or Gemini.</p>
-      </div>
-      <div className="passport-copy">
-        <Segmented label="How much" value={depth} onChange={setDepth} options={DEPTHS} />
-        <span className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(await read());
-                setDone("copied");
-                window.setTimeout(() => setDone(null), 2400);
-              } catch {
-                toast.error("Copying was blocked. Use Download as text instead.");
-              }
-            }}
-          >
-            <Icon name={done ? "check" : "copy"} size={16} />
-            {done ? "Copied" : "Copy"}
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() =>
-              void read()
-                .then((text) => downloadDocumentText("Spectra passport.txt", "text/plain;charset=utf-8", text))
-                .catch(() => toast.error("Your notes couldn't be read. Try again."))
-            }
-          >
-            <Icon name="download" size={16} />
-            Download as text
-          </Button>
-        </span>
-      </div>
     </section>
   );
 }

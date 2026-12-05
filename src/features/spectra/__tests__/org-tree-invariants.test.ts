@@ -234,7 +234,7 @@ describe("I5 — no cycles, and only containers hold children", () => {
 
     await expect(
       moveNode(ctx, work, { parentId: folder._id }),
-    ).rejects.toThrow(/in the trash/);
+    ).rejects.toThrow(/in the trash/i);
   });
 });
 

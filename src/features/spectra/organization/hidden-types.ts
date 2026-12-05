@@ -36,6 +36,11 @@ const KNOWN = new Set<string>(workTypeFilters.map((type) => type.key));
 /** Tasks start out of sight: they live in Calendar › Tasks, and the Library is for work. */
 const DEFAULT_HIDDEN: readonly string[] = [TASK_TYPE];
 
+/** Only what starts out of sight is: nothing the reader narrowed themselves. */
+export function hiddenAsDefault(hidden: readonly string[]) {
+  return hidden.length === DEFAULT_HIDDEN.length && DEFAULT_HIDDEN.every((type) => hidden.includes(type));
+}
+
 function read(): readonly string[] {
   if (typeof window === "undefined") return DEFAULT_HIDDEN;
   try {

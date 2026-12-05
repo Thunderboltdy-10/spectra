@@ -755,6 +755,8 @@ const smoothstep = (a: number, b: number, v: number) => {
 };
 
 const DETENT = 52;
+/** The fastest a spin that was asked for (not flung by hand) turns, in radians a second. */
+const SPIN_LIMIT = 14;
 
 /**
  * The prism's body: where it points, how fast it turns, how big it is, and
@@ -856,10 +858,11 @@ export class PrismBody {
     if (!on) this.leanTarget = [0, 0];
   }
 
-  /** Adds roughly `turns` turns about the vertical axis. */
+  /** Adds roughly `turns` turns about the vertical axis. Spins asked for (hovers, events) never pile up past a lively whirl; a fling by hand can go further. */
   spin(turns: number, direction = 1) {
     if (this.still) return;
-    this.w[1] += direction * (3.2 + turns * 5.4);
+    const next = this.w[1] + direction * (3.2 + turns * 5.4);
+    this.w[1] = Math.sign(next) * Math.min(Math.abs(next), Math.max(SPIN_LIMIT, Math.abs(this.w[1])));
     this.settled = false;
   }
 
@@ -872,10 +875,12 @@ export class PrismBody {
   }
 
   release() {
+    const pressed = this.holding;
     this.holding = false;
     this.sizeTarget = 1;
     this.settled = false;
-    if (this.still) return;
+    // Only a press rebounds: a pointer passing out of the control is not a release.
+    if (this.still || !pressed) return;
     this.sizeV += 2.6;
     if (!this.dragged) this.spin(0.5, this.leanTarget[0] < 0 ? -1 : 1);
     const speed = Math.hypot(this.w[0], this.w[1], this.w[2]);

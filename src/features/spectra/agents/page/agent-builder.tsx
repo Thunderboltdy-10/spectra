@@ -303,7 +303,7 @@ function Question({ draft, section, number }: { draft: AgentDraft; section: Foun
                   <span className="ap-option-label">{option.label}</span>
                   {option.detail ? <span className="ap-option-detail">{option.detail}</span> : null}
                 </span>
-                {option.recommended ? <span className="ap-option-tag">Most teachers pick this</span> : null}
+                {option.recommended ? <span className="ap-option-tag">Suggested</span> : null}
               </button>
             );
           })}

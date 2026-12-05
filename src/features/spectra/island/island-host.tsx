@@ -9,6 +9,8 @@ import { useProvideIslandEngine } from "./engine";
 import { Island } from "./island";
 import { useSideThread } from "./side-thread";
 import { HOME_PATH } from "../chat/home-routes";
+import { useSpectraPreferences } from "../settings/preference-store";
+import { useSetupDue } from "../onboarding/setup-state";
 
 /** Pages that lend the island their own run engine (they show the runs they start): Home's conversation among them. */
 const ROUTES_WITH_OWN_ENGINE = [HOME_PATH, "/workspace", "/library"];
@@ -26,7 +28,10 @@ function ownsEngine(pathname: string) {
  */
 export function IslandHost() {
   const pathname = usePathname();
-  const general = !ownsEngine(pathname);
+  const { preferences } = useSpectraPreferences();
+  // Setup over Home: Home lends nothing, so this engine runs the island there.
+  const inSetup = useSetupDue(preferences.integrations);
+  const general = inSetup || !ownsEngine(pathname);
   const engine = useSpectraRun({
     surface: "chat",
     currentView: pathname,

@@ -1,5 +1,6 @@
 "use client";
 
+import { RAIL_ADD, RAIL_TAB_BODY, RAIL_TAB_CLOSE, railTabClass } from "./rail-tabs";
 import { EDITOR_SKELETON_TYPES, EditorSkeleton, type EditorSkeletonType } from "./editor-skeleton";
 import { creationPending, usePendingCreation } from "../life/use-life";
 import { useStudioPanelHost } from "@/components/ui/island-marks";
@@ -889,16 +890,9 @@ export function StudioTabRail({
   // `role="button"` span nested inside the activate <button>: interactive
   // content inside a button is invalid, and assistive tech announced one
   // control whose name swallowed both.
-  const tabBodyClass =
-    "flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-chip text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]";
-  const tabCloseClass =
-    "ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-chip text-[var(--text-tertiary)] outline-none hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]";
-  const tabClass = (active: boolean) =>
-    `group flex h-8 min-w-[120px] max-w-[220px] shrink-0 items-center gap-1.5 rounded-chip border px-2.5 text-caption font-medium transition-colors duration-[var(--motion-fast)] ${
-      active
-        ? "border-[color-mix(in_oklab,var(--brand-primary)_36%,var(--border-default))] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-[inset_0_2px_var(--brand-primary),0_1px_6px_rgba(27,20,12,0.06)]"
-        : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-    }`;
+  const tabBodyClass = RAIL_TAB_BODY;
+  const tabCloseClass = RAIL_TAB_CLOSE;
+  const tabClass = railTabClass;
 
   // A single hub is the page itself, not a meaningful browser tab. Keeping an
   // entire 44px rail for “All” added a second header before any work was open.
@@ -1024,7 +1018,7 @@ export function StudioTabRail({
         })}
         <button
           type="button"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-chip text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className={RAIL_ADD}
           onClick={onAddHub}
           aria-label="Open a new home view"
           title="Open a new home view"

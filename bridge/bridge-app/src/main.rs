@@ -2,6 +2,7 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
 mod desktop;
+mod first_run;
 #[cfg(target_os = "macos")]
 mod mac;
 mod onenote_sync;
@@ -7181,7 +7182,10 @@ fn main() {
             page_bridge::bridge_request,
             page_bridge::bridge_socket_open,
             page_bridge::bridge_socket_send,
-            page_bridge::bridge_socket_close
+            page_bridge::bridge_socket_close,
+            first_run::desktop_first_run,
+            first_run::desktop_first_run_setup,
+            first_run::desktop_first_run_done
         ])
         .plugin(tauri_plugin_dialog::init())
         .plugin(
@@ -7253,6 +7257,7 @@ fn main() {
                     state.set_device_id(device_id);
                 }
             page_bridge::allow(app.handle(), &state.origins());
+            first_run::allow(app.handle());
             app.manage(state.clone());
             let grants = Arc::new(GrantRegistry::default());
             let mut persisted_mounts = journal.config_prefix("mount:")?;

@@ -24,7 +24,7 @@ import {
   createDefaultArtifactPayload,
 } from "../components/artifact-blueprint-sheet";
 import { workTypeFilters } from "./node-identity";
-import { hiddenTypesLabel, TASK_TYPE } from "./hidden-types";
+import { hiddenAsDefault, hiddenTypesLabel, TASK_TYPE } from "./hidden-types";
 import type { SortDirection, SortKey } from "./tree-model";
 
 /**
@@ -519,15 +519,18 @@ export function SurfaceMoreMenu({
   /** Chooses everything in view, the way Ctrl+A does. */
   onSelectAll?: () => void;
 }) {
-  const narrowed = hidden.length > 0 || sortKey !== "manual";
+  // Tasks start out of sight; only a choice the reader made shows the dot.
+  const narrowed = (hidden.length > 0 && !hiddenAsDefault(hidden)) || sortKey !== "manual";
   return (
     <DropdownMenu>
+      {/* A filter or an order in force shows as a dot on the menu, never as a pressed button. */}
       <DropdownMenuTrigger
-        className={cn(controlClass, "w-8 justify-center px-0", narrowed && controlActiveClass)}
-        aria-label="View options"
+        className={cn(controlClass, "relative w-8 justify-center px-0 data-[state=open]:bg-[var(--bg-hover)]")}
+        aria-label={narrowed ? "View options, a filter or order is on" : "View options"}
         title="View options"
       >
         <MoreHorizontal className="size-4" />
+        {narrowed ? <span aria-hidden className="absolute right-1 top-1.5 size-1.5 rounded-full bg-[var(--brand-primary)]" /> : null}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[230px]">
         {onSelectAll ? (

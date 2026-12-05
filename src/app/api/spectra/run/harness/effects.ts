@@ -275,6 +275,14 @@ export async function executeApplicationCommand(
     );
     if (action === "create_folder") {
       const name = String(parsed.name ?? "").trim();
+      // A workspace's own id may stand for the destination: same-named folders are looked for under its node.
+      const workspacePlace = destinationId
+        ? await query<{ kind: "workspace"; sourceId: string }, { node?: { nodeId?: string } } | null>(
+            "orgTree:placementForSource",
+            { kind: "workspace", sourceId: destinationId },
+          ).catch(() => null)
+        : null;
+      const parentKey = String(workspacePlace?.node?.nodeId ?? destinationId ?? "");
       const existingSearch = await query<unknown & object, unknown>(
         "orgTree:search",
         {
@@ -295,7 +303,7 @@ export async function executeApplicationCommand(
           String(item.name ?? "")
             .trim()
             .toLocaleLowerCase() === name.toLocaleLowerCase() &&
-          String(item.parentId ?? "") === String(destinationId ?? ""),
+          String(item.parentId ?? "") === parentKey,
       );
       if (existing)
         return {
@@ -305,7 +313,7 @@ export async function executeApplicationCommand(
             nodeId: String(
               existing.nodeId ?? existing._id ?? existing.id ?? "",
             ),
-            parentId: destinationId ?? null,
+            parentId: parentKey || null,
             reused: true,
           },
         };
@@ -325,6 +333,8 @@ export async function executeApplicationCommand(
       });
       const created = result as Record<string, unknown>;
       const nodeId = String(created.nodeId ?? created._id ?? "");
+      // Where Convex put it: a workspace's id given as the destination resolves to that workspace's node.
+      const placedIn = String(created.parentId ?? "");
       const observed = nodeId
         ? await query<unknown & object, unknown>("orgTree:path", { nodeId })
         : null;
@@ -340,7 +350,8 @@ export async function executeApplicationCommand(
           : created;
       if (
         String(observedNode.name ?? "") !== name ||
-        String(observedNode.parentId ?? "") !== String(destinationId ?? "")
+        String(observedNode.parentId ?? "") !== placedIn ||
+        Boolean(destinationId) !== Boolean(placedIn)
       )
         throw new Error("LIBRARY_CREATE_POSTCONDITION_FAILED");
       return {
@@ -351,7 +362,7 @@ export async function executeApplicationCommand(
           kind: "library.create_folder",
           name,
           nodeId,
-          parentId: destinationId ?? null,
+          parentId: placedIn || null,
           reused: false,
         },
       };
@@ -1204,7 +1215,7 @@ export async function executeOperation(
     assertCreateContentNotHollow(input.blueprintKey, input.content, "create");
     const summary = (input.summary ?? "").trim() || input.title;
     const { storeId: storageStoreId } = await deviceHomeForNewWork(input.blueprintKey);
-    const pending = await mutate<unknown & object, { artifactId: string; nodeId?: string }>(
+    const pending = await mutate<unknown & object, { artifactId: string; nodeId?: string; keptOnDevice?: boolean }>(
       "spectraArtifacts:createPending",
       {
         actorClerkId,
@@ -1243,8 +1254,10 @@ export async function executeOperation(
     // The work is saved from here on: the Yjs acknowledgement just arrives before
     // the Convex projection is written. Telling the model it failed now would
     // only make it write a second copy, so a slow projection finishes behind the run.
+    // Where it was really kept: work in a shared workspace stays online even for someone who keeps work on their computer.
+    const onDevice = pending.keptOnDevice ?? Boolean(storageStoreId);
     const finalize = () =>
-      (storageStoreId
+      (onDevice
         ? mutate("deviceWorks:finishCreate", {
             artifactId: pending.artifactId,
             runId,

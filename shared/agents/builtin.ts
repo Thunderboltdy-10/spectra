@@ -120,8 +120,13 @@ export const classMarkerWorkspace = (id: unknown) =>
 /** Whether an agent id is one of the Markers, general or for a class. */
 export const isMarkerId = (id: unknown) => id === MARKER_AGENT_ID || classMarkerWorkspace(id) !== null;
 
-export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
-  {
+/**
+ * Memory works out of sight: it is never listed, chosen or handed a
+ * conversation. Notes keep themselves current after each reply
+ * (memory-reflection.ts) and Spectra writes them itself when asked; Memory only
+ * reads a passport, in a thread of its own that nobody sees.
+ */
+export const MEMORY_AGENT: BuiltinAgent = {
     id: MEMORY_AGENT_ID,
     title: "Memory",
     hue: "violet",
@@ -135,11 +140,12 @@ export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [
     ],
     negativeExamples: ["Write my history essay", "Make flashcards on cell biology"],
     instructions: MEMORY_INSTRUCTIONS,
-  },
-  GENERAL_MARKER,
-];
+};
 
-/** Every agent of Spectra's own this person has: Memory, the general Marker and one Marker per class. */
+/** The agents of Spectra's own a person sees and can choose. */
+export const BUILTIN_AGENTS: readonly BuiltinAgent[] = [GENERAL_MARKER];
+
+/** Every agent of Spectra's own this person can be handed to: the general Marker and one Marker per class. */
 export function builtinAgentsFor(classes: readonly MarkerClass[]): BuiltinAgent[] {
   return [...BUILTIN_AGENTS, ...classes.map(classMarker)];
 }
@@ -153,7 +159,7 @@ export const isBuiltinAgentId = (id: unknown): id is BuiltinAgent["id"] =>
  */
 export function builtinAgent(id: unknown, classes: readonly MarkerClass[] = []): BuiltinAgent | null {
   if (!isBuiltinAgentId(id)) return null;
-  const fixed = BUILTIN_AGENTS.find((agent) => agent.id === id);
+  const fixed = id === MEMORY_AGENT_ID ? MEMORY_AGENT : BUILTIN_AGENTS.find((agent) => agent.id === id);
   if (fixed) return fixed;
   const workspaceId = classMarkerWorkspace(id);
   if (!workspaceId) return null;

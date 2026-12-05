@@ -23,7 +23,6 @@ export function ComputerManage({
   notice,
   actions,
   settings,
-  aiStatus,
 }: {
   /** A computer's cloud id to bring into view. */
   device?: string;
@@ -32,7 +31,6 @@ export function ComputerManage({
   notice?: string;
   actions: ReactNode;
   settings: ReactNode;
-  aiStatus: ReactNode;
 }) {
   const hub = useHub();
   const { here, model, now } = hub;
@@ -123,17 +121,6 @@ export function ComputerManage({
         {settings}
       </section>
 
-      {here ? (
-        <section className="cx-computer-section" data-computer-section="ai" aria-labelledby="cx-computer-ai">
-          <h2 id="cx-computer-ai" className="hub-heading">
-            Your AI subscriptions
-          </h2>
-          <div className="cx-computer-ai">
-            <p className="cx-quiet">Spectra AI can run on your Codex or Claude plan through Spectra for desktop. Usage shows as the last 5 hours / this week.</p>
-            {aiStatus}
-          </div>
-        </section>
-      ) : null}
     </div>
   );
 }

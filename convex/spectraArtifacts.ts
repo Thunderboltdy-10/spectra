@@ -2413,6 +2413,47 @@ export const create = mutation({
 
 
 /**
+ * A file brought in from a connection can nest deeper than a Convex row
+ * allows. Its work is created with the empty default, the full content is
+ * stored as a durable payload, and this sets it — only on the creator's own
+ * work, untouched since it was made a few minutes ago.
+ */
+export const adoptImportedContent = mutation({
+  args: {
+    artifactId: v.id("spectraArtifacts"),
+    content: v.any(),
+    textIndex: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const { actor, artifact } = await requireArtifactCapability(ctx, args.artifactId, "modify");
+    if (
+      artifact.ownerAccountId !== actor.accountId ||
+      artifact.updatedAt !== artifact.createdAt ||
+      Date.now() - artifact.createdAt > 10 * 60_000 ||
+      !isDurableContentRef(args.content)
+    )
+      throw new Error("IMPORT_CONTENT_NOT_ADOPTABLE");
+    const content = await contentForArtifactStorage(ctx, artifact.blueprintKey, args.content, {
+      artifactId: artifact._id,
+      accountId: actor.accountId,
+    });
+    const textIndex = args.textIndex.slice(0, 4000) || artifact.title;
+    await ctx.db.patch(artifact._id, { content, textIndex });
+    if (artifact.currentVersionId) {
+      const snapshots = await versionSnapshotFields(
+        ctx,
+        artifact.schoolId,
+        artifact.blueprintKey,
+        { title: "Untitled artifact", summary: undefined, content: null, tags: [] },
+        { title: artifact.title, summary: artifact.summary, content, tags: artifact.tags },
+      );
+      await ctx.db.patch(artifact.currentVersionId, snapshots);
+    }
+    return { artifactId: artifact._id };
+  },
+});
+
+/**
  * Library Import for ordinary files (CANON D29): PDFs, images, and unknown
  * binaries land as real `resource` work with preserved bytes — never as a
  * hollow document projection.
@@ -2535,6 +2576,8 @@ export const createPending = mutation({
     const summary = `Spectra is building ${title}.`;
     const content = defaultArtifactContent(args.blueprintKey as BlueprintKey);
     const allocationContentDigest = await artifactScopeDigest(canonicalArtifactWriteContent(args.blueprintKey, content));
+    // A shared workspace's work is always kept here, whatever the person keeps on their computer.
+    const keptOnDevice = Boolean(args.storageStoreId && !(await workspaceIsShared(ctx, args.workspaceId)));
     const artifactId = await ctx.db.insert("spectraArtifacts", {
       ownerAccountId: actor._id,
       schoolId: actor.schoolId,
@@ -2545,9 +2588,7 @@ export const createPending = mutation({
       title,
       summary,
       content,
-      ...(args.storageStoreId && !(await workspaceIsShared(ctx, args.workspaceId))
-        ? { storageHome: "device" as const, storageStoreId: args.storageStoreId }
-        : {}),
+      ...(keptOnDevice ? { storageHome: "device" as const, storageStoreId: args.storageStoreId } : {}),
       textIndex: `${title} ${summary}`,
       tags: [],
       status: "active",
@@ -2612,7 +2653,7 @@ export const createPending = mutation({
       dimension: args.blueprintKey,
       occurredAt: now,
     });
-    return { artifactId, nodeId };
+    return { artifactId, nodeId, keptOnDevice };
   },
 });
 

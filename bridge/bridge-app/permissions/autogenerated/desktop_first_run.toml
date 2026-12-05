@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-first-run"
+description = "Enables the desktop_first_run command without any pre-configured scope."
+commands.allow = ["desktop_first_run"]
+
+[[permission]]
+identifier = "deny-desktop-first-run"
+description = "Denies the desktop_first_run command without any pre-configured scope."
+commands.deny = ["desktop_first_run"]

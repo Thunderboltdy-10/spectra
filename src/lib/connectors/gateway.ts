@@ -12,7 +12,7 @@ import { getConvexUrl } from "@/lib/env";
  * the collaboration bridge or the scheduler accepts.
  */
 
-export type GatewayOperation = "context" | "connection" | "commit" | "seed" | "token" | "changes" | "channel" | "refreshLease" | "calendar" | "mail";
+export type GatewayOperation = "context" | "connection" | "commit" | "seed" | "token" | "changes" | "channel" | "refreshLease" | "calendar" | "mail" | "payload";
 
 const exchange = makeFunctionReference<"action">("cloudGateway:exchange");
 /** Convex caps a function's arguments; past this the work is too large to sync. */

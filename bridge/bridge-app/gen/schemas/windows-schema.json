@@ -201,6 +201,24 @@
           "markdownDescription": "Enables the bridge_socket_send command without any pre-configured scope."
         },
         {
+          "description": "Enables the desktop_first_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-first-run",
+          "markdownDescription": "Enables the desktop_first_run command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_first_run_done command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-first-run-done",
+          "markdownDescription": "Enables the desktop_first_run_done command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the desktop_first_run_setup command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-desktop-first-run-setup",
+          "markdownDescription": "Enables the desktop_first_run_setup command without any pre-configured scope."
+        },
+        {
           "description": "Denies the bridge_request command without any pre-configured scope.",
           "type": "string",
           "const": "deny-bridge-request",
@@ -223,6 +241,24 @@
           "type": "string",
           "const": "deny-bridge-socket-send",
           "markdownDescription": "Denies the bridge_socket_send command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_first_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-first-run",
+          "markdownDescription": "Denies the desktop_first_run command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_first_run_done command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-first-run-done",
+          "markdownDescription": "Denies the desktop_first_run_done command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the desktop_first_run_setup command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-desktop-first-run-setup",
+          "markdownDescription": "Denies the desktop_first_run_setup command without any pre-configured scope."
         },
         {
           "description": "This permission set configures if your\napplication can enable or disable auto\nstarting the application on boot.\n\n#### Granted Permissions\n\nIt allows all to check, enable and\ndisable the automatic start on boot.\n\n\n#### This default permission set includes:\n\n- `allow-enable`\n- `allow-disable`\n- `allow-is-enabled`",

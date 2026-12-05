@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useMutation } from "convex/react";
 import { Icon, type IconName } from "@/components/icons";
 import type { BarCommand } from "@/components/ui/adaptive-bar";
 import { Button } from "@/components/ui/button";
+import { PanelResizer } from "@/components/ui/panel-resizer";
 import { PageHeader } from "@/components/ui/page-header";
 import { SearchField } from "@/components/ui/search-field";
 import { toast } from "@/components/ui/toast";
@@ -39,10 +41,12 @@ import { SNIPPET_CHARS, SORT_BATCH } from "../sorting";
 import { sendLabel } from "../when-words";
 import { MailCompose, plainWords } from "./mail-compose";
 import { BulkBar, Empty, EnvelopeRows, ListSection, MailGhost, MailRows, NewDraftButton, type QuickAction } from "./mail-list";
-import { EmailFrame, MailReader, type ReaderAction } from "./mail-reader";
+import { EmailFrame, MailReader, useThemeLook, type ReaderAction } from "./mail-reader";
 import { MailSettings } from "./mail-settings";
+import { RAIL_ADD, RAIL_TAB_BODY, RAIL_TAB_CLOSE, railTabClass } from "../../components/rail-tabs";
 import { MailSide, SPECTRA_HELD, STANDARD, sameFolder, type Folder } from "./mail-side";
 import { Avatar } from "./mail-list";
+import { ProviderMark, boxName } from "./provider-mark";
 
 /*
  * Mail (docs/workspace/05-mail.md): every inbox in one place, Outlook and
@@ -50,8 +54,8 @@ import { Avatar } from "./mail-list";
  * or one of them; the folders below are the same for both providers. The
  * list and the email read are fetched straight from the provider by this
  * page; Spectra keeps only what was written here (Drafts, Scheduled, and
- * what was sent from an account it can't read). Emails being written stay
- * open as tabs along the bottom, as in Outlook.
+ * what was sent from an account it can't read). Mail and the emails being
+ * written stay open as tabs in the row along the top, as the Library's.
  */
 
 type Chip = "unread" | "attachments" | "flagged" | "school" | "people" | "needs";
@@ -63,6 +67,16 @@ type Reading = Extract<Open, { kind: "mail" | "sent" }>;
 type Listing = { items: MailSummary[]; next: Record<string, string | null>; loading: boolean; error: string | null };
 
 const POLL_MS = 120_000;
+/** What an empty standard folder is for. */
+const EMPTY_FOLDER: Record<string, string> = {
+  inbox: "New emails show up here as they arrive.",
+  starred: "Star an email to keep it here.",
+  drafts: "Emails you start and don't send yet wait here.",
+  sentitems: "Emails you send show up here.",
+  archive: "Archived emails leave the inbox and wait here.",
+  junkemail: "Emails your provider takes for junk land here.",
+  deleteditems: "Deleted emails wait here until your provider clears them.",
+};
 /** Emails being written that stay open as tabs; the oldest closes (saved) past this. */
 const MAX_DRAFTS = 6;
 const LEAVE_MS = 320;
@@ -70,15 +84,7 @@ const SCOPE_KEY = "spectra.mail.scope";
 const SIDE_KEY = "spectra.mail.side";
 
 /** Each provider's name for the folders every account shows. */
-const GMAIL_IDS: Record<WellKnown, string> = {
-  inbox: "INBOX",
-  starred: "STARRED",
-  sentitems: "SENT",
-  drafts: "DRAFT",
-  archive: "ALL",
-  junkemail: "SPAM",
-  deleteditems: "TRASH",
-};
+const GMAIL_IDS: Record<WellKnown, string> = { inbox: "INBOX", starred: "STARRED", sentitems: "SENT", drafts: "DRAFT", archive: "ALL", junkemail: "SPAM", deleteditems: "TRASH" };
 const folderIdFor = (box: MailboxWire, well: WellKnown) => (box.provider === "google" ? GMAIL_IDS[well] : well);
 
 const words = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^[A-Z_]+:\s*/, "").replace(/^Uncaught Error:\s*/, "");
@@ -120,6 +126,9 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
   const [drafts, setDrafts] = useState<Id<"emailEnvelopes">[]>(() => (openEmail ? [openEmail as Id<"emailEnvelopes">] : []));
   const [reading, setReading] = useState<Reading | null>(null);
   const [titles, setTitles] = useState<Record<string, string>>({});
+  /** Drafts still exactly as "New email" made them: "+" goes back to one instead of making another. */
+  const [blanks, setBlanks] = useState<ReadonlySet<string>>(new Set());
+  const frameRef = useRef<HTMLDivElement>(null);
   const [chip, setChip] = useState<Chip | null>(null);
   const [search, setSearch] = useState("");
   const [found, setFound] = useState<MailSummary[] | null>(null);
@@ -360,21 +369,30 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     setOpen(next);
   }
 
-  /** Closes an email being written; the pane goes back to what was read, or the last other draft. */
+  /** Closes an email being written; the pane goes back to Mail (what was being read). */
   function closeDraft(id: Id<"emailEnvelopes">) {
-    const rest = drafts.filter((entry) => entry !== id);
-    setDrafts(rest);
-    setOpen((current) =>
-      current?.kind === "compose" && current.id === id ? (reading ?? (rest.length ? { kind: "compose", id: rest[rest.length - 1] } : null)) : current,
-    );
+    setDrafts((current) => current.filter((entry) => entry !== id));
+    setBlanks((current) => (current.has(id) ? new Set([...current].filter((entry) => entry !== id)) : current));
+    setOpen((current) => (current?.kind === "compose" && current.id === id ? reading : current));
   }
 
-  function closeReading() {
-    setReading(null);
-    setOpen((current) => (current && current.kind !== "compose" ? (drafts.length ? { kind: "compose", id: drafts[drafts.length - 1] } : null) : current));
+  function markBlank(id: Id<"emailEnvelopes">, blank: boolean) {
+    setBlanks((current) => {
+      if (current.has(id) === blank) return current;
+      const next = new Set(current);
+      if (blank) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   }
 
   async function write() {
+    // A new email nobody has written in yet is the one to open again.
+    const untouched = [...drafts].reverse().find((id) => blanks.has(id));
+    if (untouched) {
+      show({ kind: "compose", id: untouched });
+      return;
+    }
     try {
       const id = await createEmail({ bodyHtml: signatureHtml(defaultBox), ...(defaultBox ? { connectionId: defaultBox.connectionId } : {}) });
       show({ kind: "compose", id });
@@ -616,11 +634,6 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     failed: (counts?.failed ?? 0) > 0,
   };
 
-  const readingTitle = (entry: Reading) =>
-    entry.kind === "mail"
-      ? (listing.items.find((item) => item.id === entry.id) ?? found?.find((item) => item.id === entry.id))?.subject || "Email"
-      : envelopes?.find((row) => row.id === entry.id)?.subject || "Sent email";
-
   const openEnvelope = (row: EnvelopeWire) => show(row.state === "sent" ? { kind: "sent", id: row.id } : { kind: "compose", id: row.id });
   const openId = open?.kind === "mail" || open?.kind === "sent" || open?.kind === "compose" ? open.id : null;
 
@@ -642,8 +655,11 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
       <MailGhost />
     ) : !shown.length ? (
       envelopeFolder && envelopes?.length ? null : (
-        <Empty icon={found ? "search" : chip ? "filter" : standard === "inbox" ? "done" : "inbox"} title={found ? "No emails match" : chip ? "Nothing matches this filter" : standard === "inbox" ? "All caught up" : `Nothing in ${folderName}`}>
-          {found ? "Try other words." : chip ? "Click the filter again to see everything." : standard === "inbox" ? "New emails show up here as they arrive." : "Emails you move here show up here."}
+        <Empty
+          icon={found ? "search" : chip ? "filter" : standard === "inbox" ? "done" : "inbox"}
+          title={found ? "No emails match" : chip ? "Nothing matches this filter" : standard === "inbox" ? "All caught up" : `Nothing in ${folderName}`}
+        >
+          {found ? "Try other words." : chip ? "Click the filter again to see everything." : (standard && EMPTY_FOLDER[standard]) ?? "Emails you move to this folder show up here."}
         </Empty>
       )
     ) : (
@@ -710,8 +726,9 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
         <div className="cal-head">
           <PageHeader title="Mail" commands={commands} barLabel="Mail commands" />
         </div>
-        <div className="mail-frame" data-side={collapsed ? "closed" : "open"}>
+        <div ref={frameRef} className="mail-frame" data-side={collapsed ? "closed" : "open"}>
           <div className="mail-side-shell" data-spectra-section="mailboxes">
+            {collapsed ? null : <PanelResizer target={frameRef} variable="--mail-side-open" storageKey="spectra.mail.sideWidth" min={208} max={380} initial={252} label="Resize mailboxes" />}
             <MailSide
               boxes={boxes ?? []}
               scope={scope}
@@ -736,6 +753,7 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
 
           <section className="mail-sheet" data-spectra-section="mail" data-open={open ? true : undefined}>
             <div className="mail-list-col">
+              <PanelResizer target={frameRef} variable="--mail-list-width" storageKey="spectra.mail.listWidth" min={300} max={680} initial={400} label="Resize email list" />
               <header className="mail-list-head">
                 <div className="mail-list-title">
                   <h2>{found ? `Results for “${search.trim()}”` : folderName}</h2>
@@ -744,25 +762,29 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
                     {unreadHere ? `${scopeName ? ", " : ""}${unreadHere} unread` : ""}
                   </span>
                 </div>
-                {readable.length && providerFolder ? (
-                  <SearchField value={search} onChange={setSearch} label="Search mail" placeholder={`Search ${scopeName ?? "mail"}`} className="mail-search" />
-                ) : null}
-                {chips.length && readable.length ? (
-                  <div className="mail-chips-row" role="group" aria-label="Show only">
-                    {chips.map((entry) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        className="mail-filter"
-                        data-on={chip === entry.id || undefined}
-                        data-needs={entry.id === "needs" || undefined}
-                        aria-pressed={chip === entry.id}
-                        onClick={() => setChip(chip === entry.id ? null : entry.id)}
-                      >
-                        {entry.icon ? <Icon name={entry.icon} size={13} /> : <span className="mail-filter-dot" aria-hidden />}
-                        {entry.label}
-                      </button>
-                    ))}
+                {(readable.length && providerFolder) || (chips.length && readable.length) ? (
+                  <div className="mail-list-tools">
+                    {readable.length && providerFolder ? (
+                      <SearchField value={search} onChange={setSearch} label="Search mail" placeholder={`Search ${scopeName ?? "mail"}`} className="mail-search" />
+                    ) : null}
+                    {chips.length && readable.length ? (
+                      <div className="mail-chips-row" role="group" aria-label="Show only">
+                        {chips.map((entry) => (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            className="mail-filter"
+                            data-on={chip === entry.id || undefined}
+                            data-needs={entry.id === "needs" || undefined}
+                            aria-pressed={chip === entry.id}
+                            onClick={() => setChip(chip === entry.id ? null : entry.id)}
+                          >
+                            {entry.icon ? <Icon name={entry.icon} size={13} /> : <span className="mail-filter-dot" aria-hidden />}
+                            {entry.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </header>
@@ -771,7 +793,7 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
               <div className="mail-list-scroll">{list}</div>
             </div>
 
-            <div className="mail-pane" data-tabs={drafts.length ? true : undefined}>
+            <div className="mail-pane">
               <div className="mail-pane-scroll">
                 {drafts.map((id) => (
                   <div key={id} className="mail-pane-slot" hidden={!(open?.kind === "compose" && open.id === id)}>
@@ -780,6 +802,7 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
                       boxes={boxes ?? []}
                       known={known}
                       onClose={() => closeDraft(id)}
+                      onBlank={markBlank}
                       onTitle={(draftId, title) => setTitles((current) => (current[draftId] === title ? current : { ...current, [draftId]: title }))}
                       onSent={sent}
                     />
@@ -815,21 +838,18 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
                   />
                 )}
               </div>
-              {drafts.length ? (
-                <MailTabs
-                  reading={reading ? { title: readingTitle(reading), on: open?.kind === reading.kind && open.id === reading.id } : null}
-                  drafts={drafts.map((id) => ({ id, title: titles[id] ?? "New email", on: open?.kind === "compose" && open.id === id }))}
-                  onReading={() => reading && setOpen(reading)}
-                  onCloseReading={closeReading}
-                  onDraft={(id) => setOpen({ kind: "compose", id })}
-                  onCloseDraft={closeDraft}
-                  onWrite={() => void write()}
-                />
-              ) : null}
             </div>
           </section>
         </div>
       </div>
+      <MailTabs
+        home={{ title: found ? "Search" : folderName, on: open?.kind !== "compose" }}
+        drafts={drafts.map((id) => ({ id, title: titles[id] ?? "New email", on: open?.kind === "compose" && open.id === id }))}
+        onHome={() => setOpen(reading)}
+        onDraft={(id) => setOpen({ kind: "compose", id })}
+        onCloseDraft={closeDraft}
+        onWrite={() => void write()}
+      />
       <MailSettings open={settings} boxes={boxes ?? []} onClose={() => setSettings(false)} />
       {openEmail ? <ClearEmailParam router={router} /> : null}
     </div>
@@ -845,6 +865,7 @@ function ClearEmailParam({ router }: { router: ReturnType<typeof useRouter> }) {
 }
 
 function SentEmail({ id, boxOf }: { id: Id<"emailEnvelopes">; boxOf: (connectionId: string) => MailboxWire | undefined }) {
+  const look = useThemeLook();
   const row = useQuery(api.mail.envelope, useAuthedArgs({ id }, "account"));
   const html = useMemo(() => (row ? cleanEmail(row.bodyHtml || "<p></p>", { showImages: true }).html : ""), [row]);
   if (row === undefined) return <div className="mail-body-ghost" aria-busy />;
@@ -858,9 +879,9 @@ function SentEmail({ id, boxOf }: { id: Id<"emailEnvelopes">; boxOf: (connection
           <h2 className="mail-read-subject">{row.subject || "(no subject)"}</h2>
           <div className="mail-read-tags">
             {box ? (
-              <span className="mail-read-tag is-account">
-                <Icon name={box.provider === "microsoft" ? "outlook" : "google"} size={12} />
-                {box.nickname}
+              <span className="mail-read-tag is-account" title={box.address}>
+                <ProviderMark provider={box.provider} size={12} />
+                {boxName(box)}
               </span>
             ) : null}
             <span className="mail-read-tag is-quiet">Sent from Spectra</span>
@@ -881,8 +902,9 @@ function SentEmail({ id, boxOf }: { id: Id<"emailEnvelopes">; boxOf: (connection
           </div>
           <div className="mail-letter-body">
             <EmailFrame
-              html={`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent;color:${typeof window === "undefined" ? "#1b1b1f" : getComputedStyle(document.documentElement).getPropertyValue("--text-primary") || "#1b1b1f"}}body{padding:4px 0 28px;font:14.5px/1.6 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif}</style></head><body>${html}</body></html>`}
+              html={`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:transparent;color:${look.text}}body{padding:4px 0 28px;font:14.5px/1.6 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif}</style></head><body>${html}</body></html>`}
               title={row.subject}
+              look={look}
             />
             {plainWords(row.bodyHtml) ? null : <p className="mail-reader-note is-inline">This email had no words, only what it carried.</p>}
           </div>
@@ -956,44 +978,55 @@ function BlankPane({ hint, selected, onWrite }: { hint: string; selected: number
 }
 
 /**
- * The emails open at once, along the bottom of Mail as Outlook keeps them,
- * drawn as the Library's tabs: the one being read, then each being written.
+ * Mail's row of tabs, in the row along the top of the page as the Library's:
+ * Mail itself (the list and what is being read), then each email being
+ * written, then "+" for a new one. It never goes away, so writing is one
+ * click from anywhere in Mail.
  */
 function MailTabs({
-  reading,
+  home,
   drafts,
-  onReading,
-  onCloseReading,
+  onHome,
   onDraft,
   onCloseDraft,
   onWrite,
 }: {
-  reading: { title: string; on: boolean } | null;
+  home: { title: string; on: boolean };
   drafts: { id: Id<"emailEnvelopes">; title: string; on: boolean }[];
-  onReading: () => void;
-  onCloseReading: () => void;
+  onHome: () => void;
   onDraft: (id: Id<"emailEnvelopes">) => void;
   onCloseDraft: (id: Id<"emailEnvelopes">) => void;
   onWrite: () => void;
 }) {
-  const tab = (key: string, icon: IconName, title: string, on: boolean, choose: () => void, close: () => void) => (
-    <div key={key} className="mail-tab" data-on={on || undefined}>
-      <button type="button" className="mail-tab-body" aria-current={on ? "page" : undefined} onClick={choose}>
-        <Icon name={icon} size={14} />
-        <span>{title}</span>
-      </button>
-      <button type="button" className="mail-tab-close" aria-label={`Close ${title}`} onClick={close}>
-        <Icon name="close" size={12} />
-      </button>
-    </div>
-  );
-  return (
-    <nav className="mail-tabs" aria-label="Open emails">
-      {reading ? tab("reading", "mail", reading.title, reading.on, onReading, onCloseReading) : null}
-      {drafts.map((entry) => tab(entry.id, "edit", entry.title, entry.on, () => onDraft(entry.id), () => onCloseDraft(entry.id)))}
-      <button type="button" className="mail-tab-new" aria-label="Write another email" title="Write another email" onClick={onWrite}>
-        <Icon name="add" size={14} />
-      </button>
-    </nav>
+  // The slot is the shell's, found after the first commit so the server's tree and the browser's agree.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setSlot(document.getElementById("spectra-shell-tab-slot")), []);
+  if (!slot) return null;
+  return createPortal(
+    <nav className="flex h-full min-w-0 flex-1 items-center overflow-hidden" aria-label="Mail tabs">
+      <div className="spectra-studio-tab-scroller inline-flex w-max max-w-full items-center gap-1.5 overflow-x-auto pr-1">
+        <div className={railTabClass(home.on)}>
+          <button type="button" className={RAIL_TAB_BODY} aria-current={home.on ? "page" : undefined} onClick={onHome}>
+            <Icon name="mail" size={14} className="shrink-0 text-[var(--text-secondary)]" />
+            <span className="min-w-0 flex-1 truncate text-left">{home.title}</span>
+          </button>
+        </div>
+        {drafts.map((entry) => (
+          <div key={entry.id} className={railTabClass(entry.on)}>
+            <button type="button" className={RAIL_TAB_BODY} aria-current={entry.on ? "page" : undefined} onClick={() => onDraft(entry.id)}>
+              <Icon name="edit" size={14} className="shrink-0 text-[var(--text-secondary)]" />
+              <span className="min-w-0 flex-1 truncate text-left">{entry.title}</span>
+            </button>
+            <button type="button" className={RAIL_TAB_CLOSE} aria-label={`Close ${entry.title}`} onClick={() => onCloseDraft(entry.id)}>
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+        ))}
+        <button type="button" className={RAIL_ADD} aria-label="New email" title="New email" onClick={onWrite}>
+          <Icon name="add" size={14} />
+        </button>
+      </div>
+    </nav>,
+    slot,
   );
 }

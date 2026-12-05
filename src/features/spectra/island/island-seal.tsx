@@ -7,7 +7,8 @@ import type { PrismStatus } from "../life/prism";
 /*
  * The island folded into Spectra's mark (the "icon" rest). It stands alone at
  * the bottom of the screen, says with its own body what Spectra is doing, and
- * feels the pointer coming: inside NEAR the bar unrolls out of it and the mark
+ * feels the pointer coming: inside NEAR, or on the bottom strip it stands on
+ * out to SIDE either way, the bar unrolls out of it and the mark
  * rolls to the left, to the place it has on the bar. Nothing invisible covers
  * the page for that; the distance is measured as the pointer moves.
  */
@@ -16,17 +17,24 @@ import type { PrismStatus } from "../life/prism";
 const NEAR = 92;
 /** The pointer has to mean it: passing by on the way elsewhere opens nothing. */
 const DWELL_MS = 110;
+/** Beside the mark it opens too: a band along the bottom of the screen, as wide as the bar. */
+const SIDE = 280;
 /** Opened this way, how far from the bar the pointer goes before it folds again. */
 const KEEP = 64;
 
-const OPTICS: Partial<Record<PrismStatus, PrismOptics>> = { working: "working", needs: "waiting", done: "completed", problem: "failed" };
+// Finished work is told by the unread count and the notice, not by a dot that
+// lingers on the folded mark until the island is opened and then vanishes.
+const OPTICS: Partial<Record<PrismStatus, PrismOptics>> = { working: "working", needs: "waiting", problem: "failed" };
 
 const apart = (event: PointerEvent, box: DOMRect) =>
   Math.hypot(Math.max(box.left - event.clientX, 0, event.clientX - box.right), Math.max(box.top - event.clientY, 0, event.clientY - box.bottom));
 
 function within(seat: Element | null | undefined, at: { clientX: number; clientY: number } | null) {
   const box = seat?.getBoundingClientRect();
-  return Boolean(box && at && Math.hypot(at.clientX - (box.x + box.width / 2), at.clientY - (box.y + box.height / 2)) <= NEAR);
+  if (!box || !at) return false;
+  const dx = at.clientX - (box.x + box.width / 2);
+  // Near the mark, or anywhere on the strip it stands on, out to either side.
+  return Math.hypot(dx, at.clientY - (box.y + box.height / 2)) <= NEAR || (Math.abs(dx) <= SIDE && at.clientY >= box.top - 8);
 }
 
 /** The pointer is still over what the island was a moment ago. */

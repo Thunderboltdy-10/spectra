@@ -45,7 +45,7 @@ const under = (pathname: string, roots: readonly string[]) =>
 /** Pages that manage their own scrolling. */
 const FIXED_PAGES = ["/agents", "/calendar", "/home", "/library", "/workspace"];
 /** Pages that keep open works as tabs. */
-const TABBED_PAGES = ["/library", "/workspace"];
+const TABBED_PAGES = ["/library", "/mail", "/workspace"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const ready = useAccountStorageReady();

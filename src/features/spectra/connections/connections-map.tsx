@@ -66,6 +66,10 @@ export function ConnectionsMap({
   const kept = preferences.integrations.mapPlaces;
   // The node in hand moves locally every frame; it is kept with the account when it is put down.
   const [held, setHeld] = useState<{ id: string; place: Place } | null>(null);
+  // How far an unmoved node steps down so it never sits under one that was put somewhere (a new account, "Add a connection").
+  const [avoid, setAvoid] = useState<Record<string, number>>({});
+  const avoidRef = useRef(avoid);
+  avoidRef.current = avoid;
   const placeOf = (id: string): Place => (held?.id === id ? held.place : kept[id] ?? ORIGIN);
   const moved = nodes.some((node) => {
     const place = kept[node.id];
@@ -79,7 +83,7 @@ export function ConnectionsMap({
   const right = nodes.filter((node) => node.side === "right");
   const bottom = nodes.filter((node) => node.side === "bottom");
   const places = nodes.map((node) => `${node.id}:${placeOf(node.id).x},${placeOf(node.id).y}`).join("|");
-  const shape = `${nodes.map((node) => `${node.id}:${node.line}:${node.tint}`).join("|")}#${places}`;
+  const shape = `${nodes.map((node) => `${node.id}:${node.line}:${node.tint}`).join("|")}#${places}#${Object.entries(avoid).join("|")}`;
 
   useLayoutEffect(() => {
     const root = stage.current;
@@ -123,6 +127,37 @@ export function ConnectionsMap({
       }
       setSize({ w: box.width, h: box.height });
       setLines(next);
+      if (!held) clearOverlaps(root);
+    };
+    // Unmoved nodes, in reading order, step down below any moved node they would sit under.
+    const clearOverlaps = (root: HTMLElement) => {
+      const all = [...root.querySelectorAll<HTMLElement>(".cx-node")].map((element) => {
+        const key = element.dataset.cxNode ?? `empty:${element.dataset.side}`;
+        const r = element.getBoundingClientRect();
+        // Where the node sits untranslated, then where its translate is headed: a node mid-glide
+        // must not be read at its in-between place, or the step-down chases itself forever.
+        const [nowX = 0, nowY = nowX] = getComputedStyle(element).translate.split(" ").map((part) => parseFloat(part) || 0);
+        const toX = parseFloat(element.style.getPropertyValue("--cx-dx")) || 0;
+        const moved = element.dataset.moved !== undefined;
+        const toY = moved ? parseFloat(element.style.getPropertyValue("--cx-dy")) || 0 : 0;
+        const dx = toX - nowX;
+        const dy = toY - nowY;
+        return { key, moved, left: r.left + dx, right: r.right + dx, top: r.top + dy, bottom: r.bottom + dy };
+      });
+      const placed = all.filter((entry) => entry.moved).map((entry) => ({ ...entry }));
+      const nextAvoid: Record<string, number> = {};
+      for (const entry of all.filter((item) => !item.moved)) {
+        let shift = 0;
+        for (let round = 0; round < 6; round += 1) {
+          const hit = placed.find((other) => other.left < entry.right && entry.left < other.right && other.top < entry.bottom + shift && entry.top + shift < other.bottom);
+          if (!hit) break;
+          shift = hit.bottom + 12 - entry.top;
+        }
+        if (shift > 0) nextAvoid[entry.key] = Math.round(shift);
+        placed.push({ ...entry, top: entry.top + shift, bottom: entry.bottom + shift });
+      }
+      const same = Object.keys(nextAvoid).length === Object.keys(avoidRef.current).length && Object.entries(nextAvoid).every(([key, value]) => avoidRef.current[key] === value);
+      if (!same) setAvoid(nextAvoid);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -192,24 +227,24 @@ export function ConnectionsMap({
 
       <div className="cx-column" data-side="left">
         {left.map((node) => (
-          <Node key={node.id} node={node} held={held?.id === node.id} place={placeOf(node.id)} stage={stage} onHold={(place) => setHeld({ id: node.id, place })} onPutDown={(place) => putDown(node.id, place)} onFocus={setFocus} onSwitchOn={onSwitchOn} />
+          <Node key={node.id} node={node} held={held?.id === node.id} place={placeOf(node.id)} avoid={avoid[node.id] ?? 0} stage={stage} onHold={(place) => setHeld({ id: node.id, place })} onPutDown={(place) => putDown(node.id, place)} onFocus={setFocus} onSwitchOn={onSwitchOn} />
         ))}
         {!left.length ? (
-          <EmptyNode label="Connect a computer" detail="Sync folders with Spectra for desktop" href="/connections/computers?connect=1" side="left" />
+          <EmptyNode label="Connect a computer" detail="Sync folders with Spectra for desktop" href="/connections/computers?connect=1" side="left" avoid={avoid["empty:left"] ?? 0} />
         ) : null}
       </div>
 
       <div className="cx-centre">
-        <div ref={prism} className="cx-prism" data-optics={prismOptics(nodes)}>
-          <PrismLoader size={84} optics={prismOptics(nodes)} label="Spectra" />
+        <div ref={prism} className="cx-prism" data-optics={prismOptics(nodes)} data-prism-host>
+          <PrismLoader size={84} optics={prismOptics(nodes)} label="Spectra" interactive />
         </div>
       </div>
 
       <div className="cx-column" data-side="right">
         {right.map((node) => (
-          <Node key={node.id} node={node} held={held?.id === node.id} place={placeOf(node.id)} stage={stage} onHold={(place) => setHeld({ id: node.id, place })} onPutDown={(place) => putDown(node.id, place)} onFocus={setFocus} onSwitchOn={onSwitchOn} />
+          <Node key={node.id} node={node} held={held?.id === node.id} place={placeOf(node.id)} avoid={avoid[node.id] ?? 0} stage={stage} onHold={(place) => setHeld({ id: node.id, place })} onPutDown={(place) => putDown(node.id, place)} onFocus={setFocus} onSwitchOn={onSwitchOn} />
         ))}
-        <EmptyNode label="Add a connection" detail="Google, Microsoft or Notion" onClick={() => openConnectSheet({})} side="right" />
+        <EmptyNode label="Add a connection" detail="Google, Microsoft or Notion" onClick={() => openConnectSheet({})} side="right" avoid={avoid["empty:right"] ?? 0} />
       </div>
 
       {moved && !held ? (
@@ -224,7 +259,7 @@ export function ConnectionsMap({
       {bottom.length ? (
         <div className="cx-column" data-side="bottom">
           {bottom.map((node) => (
-            <Node key={node.id} node={node} held={held?.id === node.id} place={placeOf(node.id)} stage={stage} onHold={(place) => setHeld({ id: node.id, place })} onPutDown={(place) => putDown(node.id, place)} onFocus={setFocus} onSwitchOn={onSwitchOn} />
+            <Node key={node.id} node={node} held={held?.id === node.id} place={placeOf(node.id)} avoid={avoid[node.id] ?? 0} stage={stage} onHold={(place) => setHeld({ id: node.id, place })} onPutDown={(place) => putDown(node.id, place)} onFocus={setFocus} onSwitchOn={onSwitchOn} />
           ))}
         </div>
       ) : null}
@@ -236,6 +271,7 @@ function Node({
   node,
   held,
   place,
+  avoid,
   stage,
   onHold,
   onPutDown,
@@ -245,6 +281,7 @@ function Node({
   node: MapNode;
   held: boolean;
   place: Place;
+  avoid: number;
   stage: React.RefObject<HTMLDivElement | null>;
   onHold: (place: Place) => void;
   onPutDown: (place: Place) => void;
@@ -318,7 +355,7 @@ function Node({
       data-line={node.line}
       data-held={held || undefined}
       data-moved={place.x || place.y ? "" : undefined}
-      style={{ "--cx-tint": node.tint, "--cx-dx": `${place.x}px`, "--cx-dy": `${place.y}px` } as CSSProperties}
+      style={{ "--cx-tint": node.tint, "--cx-dx": `${place.x}px`, "--cx-dy": `${place.y + avoid}px` } as CSSProperties}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -369,7 +406,7 @@ function Node({
   );
 }
 
-function EmptyNode({ label, detail, href, onClick, side }: { label: string; detail: string; href?: string; onClick?: () => void; side: "left" | "right" }) {
+function EmptyNode({ label, detail, href, onClick, side, avoid }: { label: string; detail: string; href?: string; onClick?: () => void; side: "left" | "right"; avoid: number }) {
   const inner = (
     <>
       <span className="cx-node-anchor">
@@ -384,7 +421,7 @@ function EmptyNode({ label, detail, href, onClick, side }: { label: string; deta
     </>
   );
   return (
-    <div className="cx-node cx-node--empty" data-side={side}>
+    <div className="cx-node cx-node--empty" data-side={side} style={avoid ? ({ "--cx-dy": `${avoid}px` } as CSSProperties) : undefined}>
       {href ? (
         <Link href={href} className="cx-node-card">
           {inner}

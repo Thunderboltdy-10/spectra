@@ -321,7 +321,10 @@
   .spectra-setup-body,
   .setup-account,
   .setup-gains li,
-  .setup-first-message {
+  .setup-try-words,
+  .setup-try-words::after,
+  .setup-try-ring,
+  .setup-try-beam {
     animation: none;
   }
   .setup-prism-beam,
@@ -373,11 +376,14 @@
   animation: setup-draw 620ms calc(520ms + var(--ray-i) * 90ms) var(--ease-out-expo) forwards;
 }
 .setup-prism-body {
-  fill: var(--bg-elevated);
-  stroke: var(--border-strong);
-  stroke-width: 1.5;
-  stroke-linejoin: round;
+  position: absolute;
+  top: 80px;
+  left: 140px;
+  display: grid;
+  place-items: center;
+  translate: -50% -50%;
 }
+/* What each ray lands on: the bare glyph in the ray's colour. */
 .setup-prism-end {
   position: absolute;
   left: 306px;
@@ -385,10 +391,7 @@
   width: 28px;
   height: 28px;
   place-items: center;
-  border-radius: 50%;
-  background: color-mix(in oklab, var(--ray) 18%, var(--bg-elevated));
-  color: color-mix(in oklab, var(--ray) 70%, var(--text-primary));
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ray) 40%, transparent);
+  color: color-mix(in oklab, var(--ray) 78%, var(--text-primary));
   opacity: 0;
   transform: scale(0.4);
   animation: setup-pop 420ms calc(980ms + var(--ray-i) * 90ms) var(--ease-spring) forwards;
@@ -532,11 +535,8 @@
 }
 .setup-paired-glyph {
   display: grid;
-  width: 34px;
-  height: 34px;
   place-items: center;
-  border-radius: 10px;
-  background: var(--bg-secondary);
+  color: var(--text-secondary);
 }
 .setup-sub {
   display: grid;
@@ -554,119 +554,92 @@
   font-size: var(--text-ui);
 }
 
-/* Try Spectra: the suggested first message, ready to send, and the island in two pictures. */
-.setup-first-message {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 18px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  box-shadow:
-    inset 0 0 0 1px var(--border-default),
-    0 0 0 0 color-mix(in oklab, var(--brand-primary) 30%, transparent);
-  color: var(--text-primary);
-  font-size: 17px;
-  text-align: left;
-  animation:
-    setup-rise 460ms var(--ease-out-expo) both,
-    setup-call 1.6s 700ms var(--ease-standard) 2;
-  transition:
-    transform var(--motion-base) var(--ease-spring),
-    box-shadow var(--motion-base) var(--ease-standard);
-}
-.setup-first-message svg {
-  flex: none;
-  color: var(--brand-primary);
-  transition: transform var(--motion-base) var(--ease-spring);
-}
-.setup-first-message:hover {
-  transform: translateY(-1px);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in oklab, var(--brand-primary) 50%, var(--border-default)),
-    var(--shadow-hover);
-}
-.setup-first-message:hover svg {
-  transform: translateX(3px) rotate(-8deg);
-}
-@keyframes setup-call {
-  50% {
-    box-shadow:
-      inset 0 0 0 1px color-mix(in oklab, var(--brand-primary) 50%, var(--border-default)),
-      0 0 0 6px color-mix(in oklab, var(--brand-primary) 0%, transparent);
-  }
-  0%,
-  100% {
-    box-shadow:
-      inset 0 0 0 1px var(--border-default),
-      0 0 0 0 color-mix(in oklab, var(--brand-primary) 26%, transparent);
-  }
-}
-.setup-island-pictures {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 28px;
-  margin-top: 26px;
-}
-.setup-island-pictures figure {
+/* Try Spectra: the words to type, and a fall of light down to the real
+   island below, which is where everything happens on this step. */
+.setup-try {
   display: grid;
   justify-items: start;
-  gap: 8px;
+  gap: 18px;
 }
-.setup-island-pictures figcaption {
-  color: var(--text-tertiary);
-  font-size: var(--text-caption);
-}
-.setup-island-page {
+.setup-try-words {
   position: relative;
-  display: block;
-  width: 132px;
-  height: 80px;
-  border-radius: 8px;
-  background: var(--bg-secondary);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
-}
-.setup-island-rail {
-  position: absolute;
-  inset: 6px auto 6px 6px;
-  width: 14px;
-  border-radius: 4px;
-  background: var(--border-subtle);
-}
-.setup-island-bar {
-  position: absolute;
-  bottom: 8px;
-  left: 50%;
-  width: 56px;
-  height: 10px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--hue-red), var(--hue-yellow), var(--hue-green), var(--hue-blue), var(--hue-violet));
-  transform: translateX(-50%);
-}
-.setup-island-page[data-centre="page"] .setup-island-bar {
-  left: calc(50% + 10px);
-}
-.setup-island-keys {
-  display: flex;
-  height: 80px;
-  align-items: center;
-  gap: 6px;
-}
-.setup-island-keys kbd {
-  display: inline-grid;
-  min-width: 38px;
-  height: 38px;
-  place-items: center;
-  padding: 0 10px;
-  border-radius: 9px;
+  margin: 0;
+  padding: 16px 22px;
+  border-radius: var(--radius-surface);
   background: var(--bg-elevated);
-  box-shadow:
-    inset 0 0 0 1px var(--border-default),
-    0 2px 0 var(--border-default);
+  box-shadow: inset 0 0 0 1px var(--border-default);
   color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--text-ui);
+  font-size: 22px;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  animation: setup-rise 460ms var(--ease-out-expo) both;
+  user-select: none;
+}
+.setup-try-words::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  background: var(--brand-primary);
+  animation: setup-caret 1.1s steps(1) infinite;
+}
+.setup-try-words[data-refused] {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--danger) 55%, var(--border-default));
+}
+@keyframes setup-caret {
+  50% {
+    opacity: 0;
+  }
+}
+/* Where to look on the real island (IslandBeam): a ring around its field,
+   then light falling onto the new tab. */
+.setup-try-ring {
+  position: fixed;
+  z-index: var(--z-composer-dock);
+  border-radius: calc(var(--radius-surface) + 5px);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand-primary) 55%, transparent);
+  pointer-events: none;
+  animation: setup-ring 1.8s var(--ease-standard) infinite;
+}
+@keyframes setup-ring {
+  0%,
+  100% {
+    opacity: 0.35;
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand-primary) 55%, transparent);
+  }
+  50% {
+    opacity: 1;
+    box-shadow:
+      0 0 0 2px color-mix(in oklab, var(--brand-primary) 70%, transparent),
+      0 0 24px 2px color-mix(in oklab, var(--brand-primary) 22%, transparent);
+  }
+}
+.setup-try-beam {
+  position: fixed;
+  z-index: var(--z-composer-dock);
+  width: 2px;
+  height: 56px;
+  border-radius: 2px;
+  background: linear-gradient(to bottom, transparent, var(--brand-primary));
+  transform: translateX(-50%);
+  transform-origin: bottom;
+  pointer-events: none;
+  animation: setup-beam 1.6s var(--ease-standard) infinite;
+}
+@keyframes setup-beam {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) scaleY(0.2) translateY(-24px);
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) scaleY(1) translateY(0);
+  }
 }
 
 @media (max-width: 560px) {

@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { mutation, query } from "./functions";
+import { internalMutation, mutation, query } from "./functions";
 import { getAuthenticatedActor } from "./identityShared";
 import { requireArtifactCapabilityByAuthority } from "./authorityShared";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -88,56 +88,93 @@ async function assertWorkPayloadWriteAllowed(
  * size and hash the Worker itself measured; nothing the caller says is taken
  * on trust.
  */
+type PutArgs = { workId: Id<"spectraArtifacts">; hash: string; storageId?: Id<"_storage">; receipt?: string; bytes: number; mediaType: string };
+
+/** Takes bytes sent to an `issueUpload` address as one account's payload. The caller has checked who may write. */
+async function putPayload(ctx: Parameters<typeof forgetPayloadBytes>[0], accountId: Id<"accounts">, args: PutArgs) {
+  assertHash(args.hash);
+  if (!Number.isSafeInteger(args.bytes) || args.bytes < 0) throw new Error("PAYLOAD_BYTES_INVALID");
+  if (args.receipt) return putFromReceipt(ctx, accountId, args.receipt, args);
+  if (!args.storageId) throw new Error("PAYLOAD_STORAGE_REQUIRED");
+  const storageId = args.storageId;
+  const metadata = await ctx.db.system.get(storageId);
+  if (!metadata || metadata.size !== args.bytes) throw new Error("PAYLOAD_SIZE_MISMATCH");
+  if (normalizeSha256(metadata.sha256) !== args.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
+  const existing = await ctx.db.query("payloadObjects").withIndex("by_account_hash", (q) => q.eq("accountId", accountId).eq("hash", args.hash)).unique();
+  if (await storageHasOtherBinding(ctx, storageId,
+    { table: "payloadObjects", id: existing ? String(existing._id) : "" }))
+    throw new Error("PAYLOAD_STORAGE_OWNERSHIP");
+  if (existing) {
+    if (existing.state === "quarantined") {
+      // A caller-supplied redundant storage ID is not proof of upload ownership.
+      throw new Error("PAYLOAD_HASH_QUARANTINED");
+    }
+    if (existing.state === "active") {
+      // Legacy rows may predate storage digest verification. Never return a
+      // corrupt hash slot as a successful retry of newly verified bytes.
+      const stored = existing.storageId === storageId
+        ? { size: metadata.size, sha256: normalizeSha256(metadata.sha256) }
+        : await storedPayloadFacts(ctx, existing);
+      if (!stored || stored.size !== existing.bytes || existing.bytes !== args.bytes)
+        throw new Error("PAYLOAD_SIZE_MISMATCH");
+      if (stored.sha256 !== args.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
+      // A caller-supplied redundant storage ID is not proof of upload ownership.
+      return { payloadRef: String(existing._id), deduplicated: true };
+    }
+    await ctx.db.patch(existing._id, {
+      storageId,
+      blobKey: undefined,
+      bytes: args.bytes,
+      mediaType: args.mediaType.slice(0, 120),
+      refCount: 0,
+      state: "active",
+      releasedAt: undefined,
+      verifiedAt: Date.now(),
+    });
+    return { payloadRef: String(existing._id), deduplicated: false };
+  }
+  const id = await ctx.db.insert("payloadObjects", { accountId, hash: args.hash, storageId, bytes: args.bytes, mediaType: args.mediaType.slice(0, 120), refCount: 0, state: "active", createdAt: Date.now(), verifiedAt: Date.now() });
+  return { payloadRef: String(id), deduplicated: false };
+}
+
+const putArgs = { workId: v.id("spectraArtifacts"), hash: v.string(), storageId: v.optional(v.id("_storage")), receipt: v.optional(v.string()), bytes: v.number(), mediaType: v.string() };
+
 export const put = mutation({
-  args: { workId: v.id("spectraArtifacts"), hash: v.string(), storageId: v.optional(v.id("_storage")), receipt: v.optional(v.string()), bytes: v.number(), mediaType: v.string() },
+  args: putArgs,
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
     await requireArtifactCapabilityByAuthority(ctx, actor, args.workId, "modify");
     await assertWorkPayloadWriteAllowed(ctx, actor.accountId, args.workId);
-    assertHash(args.hash);
-    if (!Number.isSafeInteger(args.bytes) || args.bytes < 0) throw new Error("PAYLOAD_BYTES_INVALID");
-    if (args.receipt) return putFromReceipt(ctx, actor.accountId, args.receipt, args);
-    if (!args.storageId) throw new Error("PAYLOAD_STORAGE_REQUIRED");
-    const storageId = args.storageId;
-    const metadata = await ctx.db.system.get(storageId);
-    if (!metadata || metadata.size !== args.bytes) throw new Error("PAYLOAD_SIZE_MISMATCH");
-    if (normalizeSha256(metadata.sha256) !== args.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
-    const existing = await ctx.db.query("payloadObjects").withIndex("by_account_hash", (q) => q.eq("accountId", actor.accountId).eq("hash", args.hash)).unique();
-    if (await storageHasOtherBinding(ctx, storageId,
-      { table: "payloadObjects", id: existing ? String(existing._id) : "" }))
-      throw new Error("PAYLOAD_STORAGE_OWNERSHIP");
-    if (existing) {
-      if (existing.state === "quarantined") {
-        // A caller-supplied redundant storage ID is not proof of upload ownership.
-        throw new Error("PAYLOAD_HASH_QUARANTINED");
-      }
-      if (existing.state === "active") {
-        // Legacy rows may predate storage digest verification. Never return a
-        // corrupt hash slot as a successful retry of newly verified bytes.
-        const stored = existing.storageId === storageId
-          ? { size: metadata.size, sha256: normalizeSha256(metadata.sha256) }
-          : await storedPayloadFacts(ctx, existing);
-        if (!stored || stored.size !== existing.bytes || existing.bytes !== args.bytes)
-          throw new Error("PAYLOAD_SIZE_MISMATCH");
-        if (stored.sha256 !== args.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
-        // A caller-supplied redundant storage ID is not proof of upload ownership.
-        return { payloadRef: String(existing._id), deduplicated: true };
-      }
-      await ctx.db.patch(existing._id, {
-        storageId,
-        blobKey: undefined,
-        bytes: args.bytes,
-        mediaType: args.mediaType.slice(0, 120),
-        refCount: 0,
-        state: "active",
-        releasedAt: undefined,
-        verifiedAt: Date.now(),
-      });
-      return { payloadRef: String(existing._id), deduplicated: false };
-    }
-    const id = await ctx.db.insert("payloadObjects", { accountId: actor.accountId, hash: args.hash, storageId, bytes: args.bytes, mediaType: args.mediaType.slice(0, 120), refCount: 0, state: "active", createdAt: Date.now(), verifiedAt: Date.now() });
-    return { payloadRef: String(id), deduplicated: false };
+    return putPayload(ctx, actor.accountId, args);
+  },
+});
+
+/*
+ * A connector sync runs with no student session (convex/cloudGateway.ts): it
+ * keeps the file it agreed on as the linked work's payload, for the account
+ * that made the link.
+ */
+async function linkedWork(ctx: Parameters<typeof forgetPayloadBytes>[0], bindingId: Id<"cloudBindings">, workId?: Id<"spectraArtifacts">) {
+  const binding = await ctx.db.get(bindingId);
+  if (!binding || (workId && binding.workId !== workId)) throw new Error("CONNECTOR_BINDING_NOT_FOUND");
+  await assertWorkPayloadWriteAllowed(ctx, binding.accountId, binding.workId);
+  return binding;
+}
+
+export const issueUploadForLink = internalMutation({
+  args: { bindingId: v.id("cloudBindings") },
+  handler: async (ctx, { bindingId }) => {
+    const binding = await linkedWork(ctx, bindingId);
+    return payloadUploadAddress(ctx, binding.accountId);
+  },
+});
+
+export const putForLink = internalMutation({
+  args: { bindingId: v.id("cloudBindings"), ...putArgs },
+  handler: async (ctx, { bindingId, ...args }) => {
+    const binding = await linkedWork(ctx, bindingId, args.workId);
+    return putPayload(ctx, binding.accountId, args);
   },
 });
 

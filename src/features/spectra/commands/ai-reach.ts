@@ -1303,6 +1303,8 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "spectraMemory:clear": "Settings clears the AI's notes on the user's own request.",
   "spectraMemory:editDraft": "The person checks a passport's notes before they are saved; the AI only fills the draft.",
   "spectraMemory:saveDraft": "The person checks a passport's notes before they are saved; the AI only fills the draft.",
+  "spectraMemory:setAiApps": "Setup notes which AI apps the person uses, so the import step offers those first; it moves no notes.",
+  "spectraArtifacts:adoptImportedContent": "Finishes a connector import that was too big to make in one write; the AI imports through the library's import commands.",
   "spectraMemory:undoDraft": "The person checks a passport's notes before they are saved; the AI only fills the draft.",
   "spectraMemory:discardDraft": "The person checks a passport's notes before they are saved; the AI only fills the draft.",
   "firstRun:reach": "Counts a first-run milestone once, as a telemetry line; nothing is stored.",

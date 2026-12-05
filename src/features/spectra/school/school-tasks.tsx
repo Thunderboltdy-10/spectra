@@ -18,7 +18,7 @@ import { TaskGroup, TaskTicket } from "./school-tickets";
 import { inkStyle, useClassBook } from "./use-class-book";
 
 /*
- * Tasks: every task as a ticket. Current work is grouped by when it is due;
+ * The Overview's tasks: every task as a ticket. Current work is grouped by when it is due;
  * past work by class, each class under its own ink, and by term within it.
  * Past tasks older than the two weeks Spectra keeps come from this device's
  * own shelf, and come back from ManageBac when opened.
@@ -39,7 +39,6 @@ export function TasksSection({
   preferences,
   onSync,
   syncing,
-  onOpenSync,
 }: {
   now: number;
   status: SchoolSyncStatus | undefined;
@@ -50,7 +49,6 @@ export function TasksSection({
   preferences: SchoolPreferences | undefined;
   onSync: (kind?: SchoolSyncKind) => void;
   syncing: boolean;
-  onOpenSync: () => void;
 }) {
   const [query, setQuery] = useState("");
   const pastMode = preferences?.kinds.find((kind) => kind.kind === "past_tasks")?.mode;
@@ -105,8 +103,7 @@ export function TasksSection({
           compact
           icon="task"
           title={`${label} are off`}
-          detail="Turn them on in Choose what syncs to see them here."
-          action={<Button size="sm" onClick={onOpenSync}>Choose what syncs</Button>}
+          detail="Turn them on in What syncs, beside this list, to see them here."
         />
       );
     if (!hasSchoolTaskSnapshot(status, view)) return null;

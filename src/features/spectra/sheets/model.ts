@@ -2055,6 +2055,28 @@ class FormulaParser {
     if (name === "DAYS") {
       return numeric(args[0] ?? 0) - numeric(args[1] ?? 0);
     }
+    if (name === "DAYS360") {
+      // Days between two dates on a 360-day year: the US (NASD) rule by default, European when the third argument is TRUE.
+      const start = serialToDate(numeric(args[0] ?? 0), this.date1904);
+      const end = serialToDate(numeric(args[1] ?? 0), this.date1904);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) throw new Error("#VALUE!");
+      const european = Boolean(args[2]);
+      const lastDay = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+      let d1 = start.getUTCDate();
+      let d2 = end.getUTCDate();
+      if (european) {
+        d1 = Math.min(d1, 30);
+        d2 = Math.min(d2, 30);
+      } else {
+        const startFebEnd = start.getUTCMonth() === 1 && d1 === lastDay(start);
+        const endFebEnd = end.getUTCMonth() === 1 && d2 === lastDay(end);
+        if (startFebEnd && endFebEnd) d2 = 30;
+        if (startFebEnd) d1 = 30;
+        if (d2 === 31 && d1 >= 30) d2 = 30;
+        if (d1 === 31) d1 = 30;
+      }
+      return (end.getUTCFullYear() - start.getUTCFullYear()) * 360 + (end.getUTCMonth() - start.getUTCMonth()) * 30 + (d2 - d1);
+    }
     if (name === "HOUR" || name === "MINUTE" || name === "SECOND") {
       const date = serialToDate(numeric(args[0] ?? 0), this.date1904);
       if (Number.isNaN(date.getTime())) throw new Error("#VALUE!");
@@ -2227,7 +2249,11 @@ function calculationCore(content: SheetsContent) {
         error instanceof Error && /^#[A-Z0-9/?!]+$/.test(error.message)
           ? error.message
           : "#VALUE!";
-      const calculated = { value: null, error: message };
+      // A function Spectra can't compute yet: the source app's own last result (Excel, Google)
+      // beats a bare #NAME? on a sheet the student only brought in.
+      const calculated = message === "#NAME?" && cell.value !== undefined && cell.value !== null
+        ? { value: cell.value }
+        : { value: null, error: message };
       result.set(key, calculated);
       resolving.delete(key);
       return calculated;

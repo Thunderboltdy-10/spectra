@@ -1,5 +1,7 @@
 import { createHash } from "crypto";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { connectorGateway } from "@/lib/connectors/gateway";
+import { linkScope } from "@/lib/connectors/link-scope";
 import { convexQuery } from "@/lib/convex-server";
 
 export type ResolvedArtifactAsset = {
@@ -17,10 +19,12 @@ export type ResolvedArtifactAsset = {
  * this helper verifies the physical object again before returning it.
  */
 export async function resolveArtifactAssetBytes(assetId: Id<"artifactAssets">) {
-  const asset = await convexQuery<
-    { assetId: Id<"artifactAssets"> },
-    { url: string | null; mediaType: string; name: string; bytes: number; sha256: string; assetId: Id<"artifactAssets"> }
-  >("artifactAssets:getContent", { assetId });
+  type Asset = { url: string | null; mediaType: string; name: string; bytes: number; sha256: string; assetId: Id<"artifactAssets"> };
+  // A connector sync has no student session: it reads its linked work's pictures through the link.
+  const link = linkScope();
+  const asset = link
+    ? await connectorGateway<Asset>("payload", { action: "asset", bindingId: link.bindingId, assetId })
+    : await convexQuery<{ assetId: Id<"artifactAssets"> }, Asset>("artifactAssets:getContent", { assetId });
   if (!asset.url) throw new Error("ASSET_NOT_AVAILABLE");
   const response = await fetch(asset.url, { cache: "no-store" });
   if (!response.ok) throw new Error("ASSET_FETCH_FAILED");

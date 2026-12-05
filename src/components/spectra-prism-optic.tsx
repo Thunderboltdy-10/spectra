@@ -122,12 +122,23 @@ export function PrismLoader({
       body.setLean((event.clientX - (r.x + r.width / 2)) / (size * 1.2), (event.clientY - (r.y + r.height / 2)) / (size * 1.2));
       wake();
     };
+    // A control that goes inert or moves out from under the pointer sends no
+    // pointerleave: the next move anywhere else lets the prism go, so it
+    // never stays leaned over.
+    let hovering = false;
+    const stray = (event: PointerEvent) => {
+      if (hovering && host && !host.contains(event.target as Node | null)) leave();
+    };
     const enter = (event: PointerEvent) => {
       lean(event);
       body.hover(true);
+      if (!hovering) window.addEventListener("pointermove", stray, { passive: true });
+      hovering = true;
       wake();
     };
     const leave = () => {
+      if (hovering) window.removeEventListener("pointermove", stray);
+      hovering = false;
       body.hover(false);
       body.release();
       wake();
@@ -154,6 +165,7 @@ export function PrismLoader({
       host?.removeEventListener("pointerleave", leave);
       host?.removeEventListener("pointerdown", press);
       host?.removeEventListener("pointerup", lift);
+      window.removeEventListener("pointermove", stray);
     };
   }, [box, interactive, optics, size]);
 

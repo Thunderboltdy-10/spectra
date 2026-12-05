@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 import type { SpectraRunPointer } from "../ai/use-spectra-run";
 import { postSpectra } from "../data/api";
 import { spectraBus, type ThreadScope } from "../events";
-import { MEMORY_AGENT_ID } from "../../../../shared/agents/builtin";
 import { agentAtEnd } from "../agents/agent-identity";
 import type { LightColour } from "../life/engine";
 import { life, rectOf } from "../life/life";
@@ -31,7 +30,6 @@ import { api } from "../../../../convex/_generated/api";
 import { setWorkSpeeds } from "../collaboration/work-speed";
 import { IslandComposer, type ComposerHandle, type ComposerSend } from "./composer";
 import { useIslandEngine } from "./engine";
-import { useSetupDue } from "../onboarding/setup-state";
 import { forgetThread, placeThread, useArrangement } from "./arrange";
 import { arrangeTabs, dropTab, isPendingTab, islandStatus, pendingRunTab, statusLight, stepTab, type IslandSide, type IslandTab } from "./island-model";
 import { IslandRail, RAIL_DONE, RailGhost, useRailSeat, type RailHandlers } from "./island-rail";
@@ -110,6 +108,12 @@ function stageHalf() {
   return root ? root.getBoundingClientRect().width / 2 : window.innerWidth / 2;
 }
 
+/** The same words, whatever the case, spacing or end punctuation. */
+function sameWords(typed: string, asked: string) {
+  const plain = (words: string) => words.toLowerCase().replace(/[‘’]/g, "'").replace(/[^a-z0-9']+/g, " ").trim();
+  return plain(typed) === plain(asked);
+}
+
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 const within = (promise: Promise<unknown>, ms: number) => Promise.race([promise, new Promise((resolve) => window.setTimeout(resolve, ms))]);
 
@@ -123,7 +127,6 @@ export function Island() {
   const islandMarks = useIslandMarks();
   const router = useSpectraRouter();
   const { preferences, update } = useSpectraPreferences();
-  const inSetup = useSetupDue(preferences.integrations);
   const followingAi = useFollowAi().following;
   setWorkSpeeds({ speed: "fast", followSpeed: "fast", following: followingAi });
   const motion = useSpectraMotion();
@@ -285,6 +288,28 @@ export function Island() {
     setLastSent(sent);
     if (!bindsThread) setReplyTo((current) => (current === null || current === "new" ? sent : current));
   }, [allTabs, bindsThread, live]);
+
+  /* ------------------------------------------------------------ Setup's first message */
+
+  // Setup hands the island the words to send first: only those go, and Setup
+  // hears how its thread does (sent, answered, opened) to teach the tabs.
+  const [guide, setGuide] = useState<{ text: string; sending?: boolean; before?: string; runId?: string } | null>(null);
+  useEffect(() => spectraBus.on("island.guide", ({ text }) => setGuide(text ? { text } : null)), []);
+  const guideAccepts = useMemo(() => (guide && !guide.sending && !guide.runId ? (words: string) => {
+    if (sameWords(words, guide.text)) return true;
+    spectraBus.emit("island.guided", { phase: "refused" });
+    return false;
+  } : undefined), [guide]);
+  useEffect(() => {
+    if (!guide?.sending || guide.runId || !lastSent?.runId || lastSent.runId === guide.before) return;
+    setGuide({ ...guide, runId: lastSent.runId });
+    spectraBus.emit("island.guided", { phase: "sent", runId: lastSent.runId });
+  }, [guide, lastSent]);
+  const guideTab = guide?.runId ? allTabs.find((tab) => tab.runId === guide.runId) : undefined;
+  const guideAnswered = Boolean(guideTab && guideTab.status !== "working");
+  useEffect(() => {
+    if (guideAnswered && guide?.runId) spectraBus.emit("island.guided", { phase: "answered", runId: guide.runId });
+  }, [guideAnswered, guide?.runId]);
 
   /* ------------------------------------------------------------ shapes */
 
@@ -567,8 +592,8 @@ export function Island() {
   const [viewShown, setViewShown] = useState(false);
   const viewTab = view ? allTabs.find((tab) => tab.runId === view.runId) ?? null : null;
   const viewOpen = Boolean(viewTab);
-  // It finished under the user's eyes.
-  const viewFinished = viewTab && !viewTab.seen && viewTab.status !== "working" && viewTab.status !== "needs" ? viewTab.runId : null;
+  // It finished under the user's eyes, in a card they pressed open: a card only shown while pointing leaves it unread.
+  const viewFinished = view?.pinned && viewTab && !viewTab.seen && viewTab.status !== "working" && viewTab.status !== "needs" ? viewTab.runId : null;
   useEffect(() => {
     if (viewFinished) markSeen(viewFinished);
   }, [markSeen, viewFinished]);
@@ -595,6 +620,12 @@ export function Island() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewOpen]);
 
+  // Setup's first thread opened from its tab: the lesson is learnt.
+  const guideOpened = Boolean(guide?.runId && viewShown && view?.runId === guide.runId);
+  useEffect(() => {
+    if (guideOpened && guide?.runId) spectraBus.emit("island.guided", { phase: "opened", runId: guide.runId });
+  }, [guideOpened, guide?.runId]);
+
   const closeView = useCallback(() => {
     // It folds back into its tab, and the field lets go of the thread it was turned to.
     if (viewShown) morphShape(frameRef.current, boxOf(viewRef.current), boxOf(tabRefs.current.get(view?.runId ?? "")));
@@ -610,7 +641,8 @@ export function Island() {
       // Opened over its peek, the card grows from the peek: one surface getting bigger.
       if (replyPeekRun.current === runId && replyPeekRef.current) growFrom.current = boxOf(replyPeekRef.current);
       setView((current) => (current?.pinned && !pinned && current.runId !== runId ? current : { runId, pinned: pinned || Boolean(current?.pinned && current.runId === runId) }));
-      markSeen(runId);
+      // Pointing at a tab only looks: the thread stays unread until it is pressed open.
+      if (pinned) markSeen(runId);
     },
     [markSeen],
   );
@@ -926,6 +958,7 @@ export function Island() {
     (message: ComposerSend) => {
       if (!engine) return;
       sentAt.current = performance.now();
+      setGuide((current) => (current && !current.runId ? { ...current, sending: true, before: lastSent?.runId } : current));
       reach("first_island_message");
       // Answered, a thread brought to the rail stays there.
       if (focus?.threadId === brought.current) brought.current = null;
@@ -949,9 +982,6 @@ export function Island() {
       openOnArrival.current = preferences.ai.openConversationAfterSend;
       const options = {
         ...(slot?.bindsThread ? {} : { threadId: focus?.threadId ?? null }),
-        // During Setup the island works, but Spectra's AI is off: the thread is
-        // real and answered with a practice note, and carries on after Setup.
-        ...(inSetup ? { practice: true } : {}),
         ...(message.references.length ? { references: message.references } : {}),
         ...(message.agentId !== undefined ? { agentId: message.agentId } : {}),
       };
@@ -963,39 +993,20 @@ export function Island() {
         awaitsThread.current = { after: live?.id };
         setStarting(true);
       }
-      if (steering) void engine.steer(steering, message.text, message.attachments);
-      else void engine.run(message.text, message.attachments, options);
+      const taken = steering ? engine.steer(steering, message.text, message.attachments) : engine.run(message.text, message.attachments, options);
+      // Refused (the reason shows as a toast): nothing is waiting for a tab, and the field gets its words back.
+      return taken.then((accepted) => {
+        if (!accepted) {
+          if (!focus) {
+            awaitsThread.current = null;
+            setStarting(false);
+          }
+          setGuide((current) => (current?.sending && !current.runId ? { text: current.text } : current));
+        }
+        return accepted;
+      });
     },
-    [allTabs, engine, focus, live?.id, inSetup, islandHome, preferences.ai.openConversationAfterSend, receive, slot],
-  );
-
-  // A passport goes to the Memory agent in a thread of its own, which works in the background:
-  // nothing opens, its tab stands on the rail until Memory is done.
-  useEffect(
-    () =>
-      spectraBus.on("passport.bring", ({ kind, app, message, file, done }) => {
-        if (!engine || inSetup) return done?.(false);
-        const size = new Blob([file.text]).size;
-        const attachment = { id: crypto.randomUUID(), name: file.name, mimeType: "text/plain", size, handling: "text" as const, data: file.text };
-        setHidden(false);
-        void engine
-          .run(message, [attachment], { threadId: null, agentId: MEMORY_AGENT_ID, passport: { kind, app } })
-          .then((started) => done?.(started), () => done?.(false));
-      }),
-    [engine, inSetup],
-  );
-
-  // Typed on the passport: Memory files it in the background, the same way.
-  useEffect(
-    () =>
-      spectraBus.on("memory.tell", ({ text, done }) => {
-        if (!engine || inSetup || !text.trim()) return done?.(false);
-        setHidden(false);
-        void engine
-          .run(text.trim(), [], { threadId: null, agentId: MEMORY_AGENT_ID })
-          .then((started) => done?.(started), () => done?.(false));
-      }),
-    [engine, inSetup],
+    [allTabs, engine, focus, lastSent?.runId, live?.id, islandHome, preferences.ai.openConversationAfterSend, receive, slot],
   );
 
   /* ------------------------------------------------------------ keyboard */
@@ -1131,7 +1142,9 @@ export function Island() {
   const liveCaption = workingElsewhere && live?.runId === workingElsewhere.runId ? live.steps.at(-1)?.title : undefined;
   // The tab's title as it is now: a reply's first words stand in until the thread is named.
   const focusTitle = focus ? allTabs.find((tab) => tab.threadId === focus.threadId)?.title ?? focus.title : "";
-  const placeholder = focus
+  const placeholder = guide && !guide.sending && !guide.runId
+    ? `Type: ${guide.text}`
+    : focus
     ? `Continue in ${shortTitle(focusTitle)}`
     : workingElsewhere
       ? workingLine(liveCaption ?? workingElsewhere.caption)
@@ -1372,7 +1385,7 @@ export function Island() {
       ) : null}
 
       {viewTab ? (
-        <div className="pointer-events-auto -mb-3 pb-3 transition-transform duration-200 ease-[var(--ease-standard)]" style={{ transform: `translateX(${viewOffset}px)` }} onPointerEnter={keepPeek} onPointerLeave={() => view && !view.pinned && schedulePeekClose()}>
+        <div className="pointer-events-auto -mb-3 pb-3 transition-transform duration-200 ease-[var(--ease-standard)]" style={{ transform: `translateX(${viewOffset}px)` }} onPointerEnter={keepPeek} onPointerLeave={() => view && !view.pinned && schedulePeekClose()} onPointerDown={() => view && !view.pinned && openView(viewTab.runId, true)}>
           <ThreadView
             ref={viewRef}
             tab={viewTab}
@@ -1502,6 +1515,7 @@ export function Island() {
             unread={unread}
             onStop={engine ? () => void engine.stop() : undefined}
             onSend={send}
+            accepts={guideAccepts}
             onCancel={() => {
               if (view) closeView();
               if (restRef.current === "composer") (document.activeElement as HTMLElement | null)?.blur();

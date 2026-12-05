@@ -284,7 +284,7 @@ export function canDrop(
           : "Only folders and workspaces can contain items.",
     };
   if (destination?.trashedAt !== undefined && destination !== null)
-    return { allowed: false, reason: "That destination is in the trash." };
+    return { allowed: false, reason: "That place is in the Trash. Restore it, then try again." };
   for (const node of dragged) {
     if (destination && node.nodeId === destination.nodeId)
       return {

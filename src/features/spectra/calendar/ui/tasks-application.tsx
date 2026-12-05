@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type R
 import { useMutation } from "convex/react";
 import { Icon, type IconName } from "@/components/icons";
 import type { BarCommand } from "@/components/ui/adaptive-bar";
+import { PanelResizer } from "@/components/ui/panel-resizer";
 import { PageHeader } from "@/components/ui/page-header";
 import { toast } from "@/components/ui/toast";
 import { objectAttrs } from "@/components/ui/spectra-targets";
@@ -24,7 +25,8 @@ import { spectraBus } from "../../events";
 import { TaskLinks } from "../../components/task/task-links";
 import { CalendarTabs } from "./calendar-frame";
 import { MakePlanButton, OwnNotes, OwnTitle, richNotes } from "./own-item-fields";
-import { LayerGroup } from "./calendar-sidebar";
+import { useCalendarPicks, aboutTasks } from "./calendar-filter";
+import { FilterRow, LayerGroup } from "./calendar-sidebar";
 import { useSpectraRouter } from "../../hooks/use-spectra-router";
 import { workspaceInk } from "../../organization/node-identity";
 import { workTypeMeta } from "../../artifacts/presentation";
@@ -37,7 +39,6 @@ import { MEMBER_STATE_WORDS, type MemberState } from "../../sharing/sharing-word
  * Calendar keeps its calendars.
  */
 
-type Filter = "all" | "spectra" | "school" | `class:${string}` | `list:${string}`;
 
 type Shown = TaskRow & {
   ink: string;
@@ -79,7 +80,8 @@ export function TasksApplication() {
   const book = useClassBook();
   const school = useOpenSchoolTask();
   const setOutsideDone = useMutation(api.calendarLayers.setTaskDone);
-  const [filter, setFilter] = useState<Filter>("all");
+  // The same filter as the Calendar's side (calendar-filter.ts): a pick there is a pick here.
+  const { picked, pick, drop } = useCalendarPicks();
   const [opened, setOpened] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const [arrived, setArrived] = useState<string | null>(null);
@@ -87,6 +89,7 @@ export function TasksApplication() {
   const [showDone, setShowDone] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const addInput = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [called, setCalled] = useState(0);
 
   useEffect(() => {
@@ -164,12 +167,17 @@ export function TasksApplication() {
     });
   }
 
-  const matches = (row: Shown) =>
-    filter === "all" ||
+  const fits = (filter: string, row: Shown) =>
     (filter === "spectra" && row.source === "spectra") ||
-    (filter === "school" && row.source === "school") ||
+    ((filter === "school" || filter === "deadlines") && row.source === "school") ||
     (filter.startsWith("class:") && row.classKey === filter.slice(6)) ||
-    (filter.startsWith("list:") && row.layerId === filter.slice(5));
+    (filter.startsWith("layer:") && row.layerId === filter.slice(6)) ||
+    (filter.startsWith("account:") && row.layerId !== undefined && String(lists.get(String(row.layerId))?.connection?.id ?? "") === filter.slice(8));
+  // Only the picks about tasks filter here; Events or Lessons picked on the Calendar leave every task showing.
+  const taskPicks = [...picked].filter((id) => aboutTasks(id, new Set(lists.keys())));
+  const matches = (row: Shown) => !taskPicks.length || taskPicks.some((filter) => fits(filter, row));
+  const on = (id: string) => picked.has(id);
+  const shows = (...ids: string[]) => !taskPicks.length || ids.some((id) => picked.has(id));
   // A task just ticked stays where it was while it leaves.
   const visible = rows.filter(matches).map((row) => (leaving.has(row.key) ? { ...row, done: false } : row));
   const { sections, old, done } = groupTasks(visible, now);
@@ -306,52 +314,53 @@ export function TasksApplication() {
   return (
     <div className="spectra-wave-y relative flex h-full min-h-0 overflow-hidden text-[var(--text-primary)]">
       <div className="cal-page flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-spectra-app-surface="true">
-        <div className="cal-head">
+        <div className="cal-head page-title-lane">
           <PageHeader title="Calendar" commands={commands} barLabel="Task commands" />
           <CalendarTabs current="calendar.tasks" />
         </div>
-        <div className="cal-body" data-side="open">
+        <div ref={bodyRef} className="cal-body" data-side="open" data-settled>
           <div className="cal-side-shell tasks-side-shell" data-spectra-section="lists">
+            <PanelResizer target={bodyRef} variable="--cal-side-open" storageKey="spectra.calendar.sideWidth" min={220} max={380} initial={252} label="Resize lists" />
             <nav className="cal-side tasks-side" aria-label="Task lists">
-              <FilterRow id="all" name="All tasks" icon="checklist" count={openCount(() => true)} filter={filter} onFilter={setFilter} />
+              <ul className="cal-layers">
+                <FilterRow id="all" name="All tasks" icon="checklist" count={openCount(() => true)} on={!taskPicks.length} shown onFilter={pick} />
+              </ul>
               <LayerGroup title="Spectra" ink="var(--brand-primary)">
-                <FilterRow
-                  id="spectra"
-                  name="Your tasks"
-                  ink="var(--brand-primary)"
-                  count={openCount((row) => row.source === "spectra")}
-                  filter={filter}
-                  onFilter={setFilter}
-                />
+                <FilterRow id="spectra" name="Your tasks" ink="var(--brand-primary)" count={openCount((row) => row.source === "spectra")} on={on("spectra")} shown={shows("spectra")} onFilter={pick} />
               </LayerGroup>
               {hasSchool ? (
                 <LayerGroup title="School" ink="var(--accent-mint)">
-                  <FilterRow
-                    id="school"
-                    name="Every class"
-                    ink="var(--accent-mint)"
-                    count={openCount((row) => row.source === "school")}
-                    filter={filter}
-                    onFilter={setFilter}
-                  />
+                  <FilterRow id="school" name="All" ink="var(--accent-mint)" count={openCount((row) => row.source === "school")} on={on("school")} shown={shows("school", "deadlines")} onFilter={pick} />
                   {[...classes.entries()]
                     .sort((a, b) => a[0].localeCompare(b[0]))
                     .map(([name, entry]) => (
-                      <FilterRow key={name} id={`class:${name}`} name={name} ink={entry.ink} count={entry.count} filter={filter} onFilter={setFilter} />
+                      <FilterRow key={name} id={`class:${name}`} name={name} ink={entry.ink} count={entry.count} on={on(`class:${name}`)} shown={shows(`class:${name}`, "school", "deadlines")} onFilter={pick} />
                     ))}
                 </LayerGroup>
               ) : null}
               {[...accounts.entries()].map(([id, group]) => (
                 <LayerGroup key={id} title={group.name} ink="var(--text-tertiary)" mark={group.mark}>
+                  {group.lists.length > 1 ? (
+                    <FilterRow
+                      id={`account:${id}`}
+                      name="All"
+                      ink="var(--text-tertiary)"
+                      count={openCount((row) => group.lists.some((list) => list.id === row.layerId))}
+                      on={on(`account:${id}`)}
+                      shown={shows(`account:${id}`)}
+                      onFilter={pick}
+                    />
+                  ) : null}
                   {group.lists.map((list) => (
                     <FilterRow
                       key={list.id}
-                      id={`list:${list.id}`}
+                      id={`layer:${list.id}`}
                       name={list.name}
                       ink={list.ink}
                       count={openCount((row) => row.layerId === list.id)}
-                      filter={filter}
-                      onFilter={setFilter}
+                      on={on(`layer:${list.id}`)}
+                      shown={shows(`layer:${list.id}`, `account:${id}`)}
+                      onFilter={pick}
                     />
                   ))}
                 </LayerGroup>
@@ -370,7 +379,8 @@ export function TasksApplication() {
               input={addInput}
               called={called}
               onAdded={(id) => {
-                setFilter((current) => (current === "all" || current === "spectra" ? current : "all"));
+                // The new task is Spectra's own: a filter that would hide it lets go.
+                if (taskPicks.length && !taskPicks.includes("spectra")) drop(taskPicks);
                 setArrived(`item:${id}`);
                 window.setTimeout(() => setArrived((current) => (current === `item:${id}` ? null : current)), ARRIVE_MS);
               }}
@@ -385,7 +395,7 @@ export function TasksApplication() {
                   </span>
                   <p>Nothing to do</p>
                   <span>
-                    {filter === "all"
+                    {!taskPicks.length
                       ? "Add a task above. School tasks and your lists show up here on their own."
                       : "Nothing left here. Pick another list to see the rest."}
                   </span>
@@ -446,40 +456,6 @@ export function TasksApplication() {
         </div>
       </div>
     </div>
-  );
-}
-
-function FilterRow({
-  id,
-  name,
-  ink,
-  icon,
-  count,
-  filter,
-  onFilter,
-}: {
-  id: Filter;
-  name: string;
-  ink?: string;
-  icon?: IconName;
-  count: number;
-  filter: Filter;
-  onFilter: (next: Filter) => void;
-}) {
-  const on = filter === id;
-  return (
-    <button
-      type="button"
-      className="tasks-filter"
-      data-on={on || undefined}
-      aria-pressed={on}
-      style={{ "--filter-ink": ink ?? "var(--text-secondary)" } as CSSProperties}
-      onClick={() => onFilter(on && id !== "all" ? "all" : id)}
-    >
-      {icon ? <Icon name={icon} size={15} className="tasks-filter-icon" /> : <span className="tasks-filter-dot" aria-hidden />}
-      <span className="tasks-filter-name">{name}</span>
-      {count ? <span className="tasks-filter-count">{count}</span> : null}
-    </button>
   );
 }
 

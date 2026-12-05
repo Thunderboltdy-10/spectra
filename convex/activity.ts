@@ -191,6 +191,8 @@ export const people = query({
               schoolId: school._id,
               schoolName: school.name,
               seenAt: row?.seenAt || undefined,
+              // The AI apps they said they use, from their passport.
+              aiApps: account.aiApps?.length ? account.aiApps : undefined,
               // Four weeks of minutes, oldest first, for one school only.
               days: args.schoolId ? (row ? activityOn(row, day).slice(0, 28).map(dayMinutes).reverse() : []) : undefined,
             };

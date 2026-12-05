@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { desktopCapable, finishItems, firstMessage, gainsOf, hintDue, newForYouDue, type FirstRunStatus } from "./first-run";
 import { activeDayDue } from "./first-run-mount";
 import { savedStepIndex } from "./setup";
-import { passportText } from "../profile/passport-draft";
+import { passportBody, passportTitle } from "../../../../shared/passport/prompts";
 
 const nothing: FirstRunStatus = { desktop: null, providers: {}, school: false, shared: false, leads: null };
 const DAY = 86_400_000;
@@ -65,12 +65,13 @@ describe("setup", () => {
   });
 });
 
-describe("copy for another AI", () => {
-  const files = { about: "Ana, Year 11.", preferences: "Short answers.", topics: [{ slug: "mit", title: "MIT essay", summary: "Draft two.", content: "Full notes." }] };
-  it("comes in three depths", () => {
-    expect(passportText(files, "about")).not.toContain("MIT essay");
-    expect(passportText(files, "topics")).toContain("MIT essay: Draft two.");
-    expect(passportText(files, "topics")).not.toContain("Full notes.");
-    expect(passportText(files, "everything")).toContain("Full notes.");
+describe("passport paste", () => {
+  it("keeps the passport and drops the code block around it", () => {
+    const pasted = "Sure! Here it is:\n```text\nSPECTRA PASSPORT v1\nApp: Claude\nKind: project\nTitle: MIT essay\n\n## What this is\nDraft two.\n\nEND OF PASSPORT\n```\nAnything else?";
+    const body = passportBody(pasted);
+    expect(body.startsWith("SPECTRA PASSPORT v1")).toBe(true);
+    expect(body.endsWith("END OF PASSPORT")).toBe(true);
+    expect(passportTitle(body)).toBe("MIT essay");
+    expect(passportBody("```\n## About me\nAna\n```")).toBe("## About me\nAna");
   });
 });

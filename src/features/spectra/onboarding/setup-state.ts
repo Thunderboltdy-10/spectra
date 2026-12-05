@@ -1,5 +1,6 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { useUser } from "@clerk/nextjs";
 
 // Accounts already present when Setup was disabled must not be forced back
@@ -13,7 +14,20 @@ export function setupDue(integrations: SetupPreferences, accountCreatedAt?: numb
     integrations.setupStatus === "pending";
 }
 
+/** Development only: `localStorage["spectra.dev.setup"] = "1"` shows Setup to any account, to try it. */
+export const SETUP_PREVIEW_KEY = "spectra.dev.setup";
+const noSubscription = () => () => {};
+function previewing() {
+  return process.env.NODE_ENV === "development" && window.localStorage.getItem(SETUP_PREVIEW_KEY) === "1";
+}
+
 export function useSetupDue(integrations: SetupPreferences) {
   const { user } = useUser();
-  return setupDue(integrations, user?.createdAt?.getTime());
+  const preview = useSyncExternalStore(noSubscription, previewing, () => false);
+  return preview || setupDue(integrations, user?.createdAt?.getTime());
+}
+
+/** Setup finished: a preview ends with it. */
+export function endSetupPreview() {
+  if (process.env.NODE_ENV === "development") window.localStorage.removeItem(SETUP_PREVIEW_KEY);
 }

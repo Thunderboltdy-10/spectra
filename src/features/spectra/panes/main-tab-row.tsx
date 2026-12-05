@@ -22,7 +22,7 @@ import { TAB_MIME, closePaneTab, dropIndexAt, land, openBeside, setPaneNavigator
  * the same everywhere.
  */
 
-const TABBED = ["/library", "/workspace"];
+const TABBED = ["/library", "/mail", "/workspace"];
 const under = (pathname: string, roots: readonly string[]) => roots.some((root) => pathname === root || pathname.startsWith(`${root}/`));
 
 export function MainTabRow() {

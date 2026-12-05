@@ -8,15 +8,19 @@ import { PROVIDER_ABILITIES } from "../../../../convex/connectionsShared";
 import { Icon, type IconName } from "@/components/icons";
 import { SpectraMark } from "@/components/spectra-mark";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { PROVIDER_NAME, connectHref, type Ability, type CloudProvider, type ConnectionColour } from "../connectors/cloud-links";
-import { closeConnectSheet, openConnectSheet, showConnected, useConnectSheet, type ConnectSheetState } from "./connect-sheet-store";
+import { bringFrom, closeConnectSheet, openConnectSheet, showConnected, useBringing, useConnectSheet, type ConnectSheetState } from "./connect-sheet-store";
+import { AddSheet } from "../organization/add-sheet";
 import { ABILITY_LOOK, PROVIDER_GLYPH, abilityPermission, abilityWord, hueOf, type AccountOverview } from "./model";
 import { ColourSwatches, GlyphTile } from "./parts";
 import { plainFailure } from "./account-actions";
+import { useSpectraPreferences } from "../settings/preference-store";
+import { useSetupDue } from "../onboarding/setup-state";
 
 /*
  * The Connect sheet (03): provider tiles, then "What should Spectra use?"
@@ -76,7 +80,8 @@ function ConnectSheetAddress() {
     const add = params.get("add") === "1" && pathname.startsWith("/connections");
     if (!outcome && !add) return;
     const url = new URL(window.location.href);
-    for (const key of ["connector", "connection", "add", "provider", "use"]) url.searchParams.delete(key);
+    const again = params.get("again") === "1";
+    for (const key of ["connector", "connection", "add", "provider", "use", "again"]) url.searchParams.delete(key);
     router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false });
     if (add) {
       const provider = params.get("provider");
@@ -90,7 +95,8 @@ function ConnectSheetAddress() {
     if (!(provider in PROVIDER_NAME)) return;
     const connectionId = params.get("connection");
     if (result === "connected" && connectionId) {
-      showConnected(provider, connectionId);
+      if (again) setTimeout(() => toast.success(`${PROVIDER_NAME[provider]} is connected again.`), 0);
+      else showConnected(provider, connectionId);
       return;
     }
     const said = RETURNS[result];
@@ -107,18 +113,60 @@ function ConnectSheetAddress() {
 
 function ConnectSheetHost() {
   const state = useConnectSheet();
+  const bringing = useBringing();
+  const router = useRouter();
+  // Choices made in "What should Spectra use?" are only kept by going on to
+  // the provider, so closing after changing one asks first.
+  const [changed, setChanged] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const stepKey = state ? (state.step === "providers" ? "providers" : `${state.step}:${state.provider}`) : null;
+  const [seenKey, setSeenKey] = useState(stepKey);
+  if (seenKey !== stepKey) {
+    setSeenKey(stepKey);
+    setChanged(false);
+    setAsking(false);
+  }
   return (
-    <Dialog open={state !== null} onOpenChange={(open) => !open && closeConnectSheet()}>
+    <>
+    <AddSheet
+      request={bringing ? { sourceKey: `cloud:${bringing}`, place: { nodeId: null, name: "your Library" } } : null}
+      lockSource
+      onClose={() => bringFrom(null)}
+      onUpload={() => Promise.resolve(null)}
+      onShow={(place) => router.push(place.nodeId ? `/library?nodeId=${encodeURIComponent(place.nodeId)}` : "/library")}
+    />
+    <Dialog
+      open={state !== null}
+      onOpenChange={(open) => {
+        if (open) return;
+        if (changed) setAsking(true);
+        else closeConnectSheet();
+      }}
+    >
       {state ? (
         <DialogContent className="cx-sheet" aria-describedby={undefined}>
-          <div className="cx-sheet-step" key={state.step === "providers" ? "providers" : `${state.step}:${state.provider}`} data-step={state.step}>
+          <div className="cx-sheet-step" key={stepKey} data-step={state.step}>
             {state.step === "providers" ? <Providers state={state} /> : null}
-            {state.step === "abilities" ? <Abilities state={state} provider={state.provider} /> : null}
+            {state.step === "abilities" ? <Abilities state={state} provider={state.provider} onChanged={setChanged} /> : null}
             {state.step === "connected" ? <Connected provider={state.provider} connectionId={state.connectionId} /> : null}
           </div>
         </DialogContent>
       ) : null}
     </Dialog>
+    <ConfirmDialog
+      open={asking}
+      title="Leave without connecting?"
+      detail={state?.step === "abilities" ? `What you picked for ${PROVIDER_NAME[state.provider]} isn't saved until you continue.` : "What you picked isn't saved until you continue."}
+      confirmLabel="Leave"
+      cancelLabel="Keep going"
+      onCancel={() => setAsking(false)}
+      onConfirm={() => {
+        setAsking(false);
+        setChanged(false);
+        closeConnectSheet();
+      }}
+    />
+    </>
   );
 }
 
@@ -172,8 +220,11 @@ function Providers({ state }: { state: NonNullable<ConnectSheetState> }) {
   );
 }
 
-function Abilities({ state, provider }: { state: NonNullable<ConnectSheetState>; provider: CloudProvider }) {
-  const [ticked, setTicked] = useState(() => startingTicks(provider, state.ticked));
+function Abilities({ state, provider, onChanged }: { state: NonNullable<ConnectSheetState>; provider: CloudProvider; onChanged: (changed: boolean) => void }) {
+  const [start] = useState(() => startingTicks(provider, state.ticked));
+  const [ticked, setTicked] = useState(start);
+  const changed = ticked.size !== start.size || [...ticked].some((ability) => !start.has(ability));
+  useEffect(() => onChanged(changed), [changed, onChanged]);
   const [leaving, setLeaving] = useState(false);
   const offered = ORDER.filter((ability) => PROVIDER_ABILITIES[provider][ability]);
   const go = () => {
@@ -229,7 +280,7 @@ function Abilities({ state, provider }: { state: NonNullable<ConnectSheetState>;
       </ul>
       <div className="cx-sheet-foot">
         <Button variant="primary" disabled={!ticked.size || leaving} onClick={go}>
-          {leaving ? <Icon name="working" size={14} animate /> : <Icon name="external" size={14} />}
+          {leaving ? <Icon name="working" size={14} animate /> : null}
           Continue to {PROVIDER_NAME[provider]}
         </Button>
       </div>
@@ -239,6 +290,12 @@ function Abilities({ state, provider }: { state: NonNullable<ConnectSheetState>;
 
 function Connected({ provider, connectionId }: { provider: CloudProvider; connectionId: string }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const inLibrary = pathname.startsWith("/library");
+  const inConnections = pathname.startsWith("/connections");
+  // Over Setup, Connections would open behind it: Setup goes on instead.
+  const { preferences } = useSpectraPreferences();
+  const inSetup = useSetupDue(preferences.integrations);
   const overview = useQuery(api.cloudConnections.overview, {}) as { connections: AccountOverview[] } | undefined;
   const account = overview?.connections.find((entry) => entry._id === connectionId);
   const rename = useMutation(api.cloudConnections.rename);
@@ -301,7 +358,15 @@ function Connected({ provider, connectionId }: { provider: CloudProvider; connec
         <div className="cx-next">
           <span className="cx-field-label">Next</span>
           {next.includes("files") ? (
-            <button type="button" className="cx-next-row" onClick={() => void finish(`/library?add=${encodeURIComponent(`cloud:${connectionId}`)}`)}>
+            <button
+              type="button"
+              className="cx-next-row"
+              onClick={() => {
+                // Stay on this page: the Library opens its own sheet, anywhere else the sheet opens over the page.
+                if (inLibrary) void finish(`/library?add=${encodeURIComponent(`cloud:${connectionId}`)}`);
+                else void finish().then(() => bringFrom(connectionId));
+              }}
+            >
               <Icon name="folder" size={16} />
               <span className="min-w-0 flex-1">
                 <span className="cx-next-name">{provider === "notion" ? "Bring in pages" : "Bring in files"}</span>
@@ -313,6 +378,11 @@ function Connected({ provider, connectionId }: { provider: CloudProvider; connec
         </div>
       ) : null}
       <div className="cx-sheet-foot">
+        {inConnections || inSetup ? null : (
+          <Button variant="secondary" onClick={() => void finish("/connections")}>
+            See in Connections
+          </Button>
+        )}
         <Button variant="primary" onClick={() => void finish()}>
           Done
         </Button>

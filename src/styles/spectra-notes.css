@@ -484,12 +484,18 @@
 .spectra-rail-arrive {
   animation: issue-mark-arrive 520ms var(--ease-standard) both;
 }
+/* A round seat in the desk colour, inside the item's corner: it never cuts the
+   item's rounded edge or its own mark. */
 .spectra-rail-issue.spectra-rail-issue-corner {
-  top: 0;
-  right: 0;
+  top: 1px;
+  right: 1px;
   translate: none;
-  width: 16px;
-  height: 16px;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  overflow: visible;
   background: var(--bg-desk, var(--bg-primary));
 }
 .spectra-rail-issue.spectra-rail-issue-corner svg {

@@ -235,7 +235,8 @@ export const link = mutation({
     if (connection.provider !== providerOf(args.kind)) throw new Error("CONNECTION_NOT_FOUND");
     if (!kindFitsWork(args.kind, work.blueprintKey)) throw new Error("WORK_TYPE_UNSUPPORTED");
     const externalId = args.kind === "notion_page" ? args.externalId.replace(/-/g, "").toLowerCase() : args.externalId;
-    if (!/^[A-Za-z0-9_-]{8,200}$/.test(externalId)) throw new Error("REMOTE_INVALID");
+    // Personal OneDrive item ids carry a "!" (ABC123!456).
+    if (!(connection.provider === "microsoft" ? /^[A-Za-z0-9_!-]{8,200}$/ : /^[A-Za-z0-9_-]{8,200}$/).test(externalId)) throw new Error("REMOTE_INVALID");
     const existing = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", work._id)).take(BINDINGS_PER_WORK);
     const same = existing.find((binding) => binding.provider === connection.provider);
     if (same) {

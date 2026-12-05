@@ -11,6 +11,19 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
  */
 
 export const THREAD_COLUMN_WIDTH = 304;
+export const THREAD_COLUMN_MIN = 240;
+export const THREAD_COLUMN_MAX = 460;
+/** Where the width dragged on its edge is kept (PanelResizer). */
+export const THREAD_COLUMN_KEY = "spectra.chat.threadsWidth";
+
+function keptWidth() {
+  try {
+    const saved = Number(window.localStorage.getItem(THREAD_COLUMN_KEY));
+    return saved >= THREAD_COLUMN_MIN && saved <= THREAD_COLUMN_MAX ? saved : THREAD_COLUMN_WIDTH;
+  } catch {
+    return THREAD_COLUMN_WIDTH;
+  }
+}
 
 export function useThreadColumn(studioBeside: boolean) {
   const [open, setOpen] = useState(false);
@@ -35,7 +48,7 @@ export function useThreadColumn(studioBeside: boolean) {
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    if (open) root.style.setProperty("--spectra-lead-width", `${THREAD_COLUMN_WIDTH}px`);
+    if (open) root.style.setProperty("--spectra-lead-width", `${keptWidth()}px`);
     else root.style.removeProperty("--spectra-lead-width");
     return () => {
       root.style.removeProperty("--spectra-lead-width");

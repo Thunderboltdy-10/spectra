@@ -129,6 +129,26 @@ export function accountSentence(account: AccountOverview, now = Date.now()): str
   }
 }
 
+/** How the account syncs, as a pill's few words and its tone: "Synced 2 days ago", "Signed out". */
+export function accountStatus(account: AccountOverview, now = Date.now()): { text: string; tone: "good" | "busy" | "warn" | "quiet" } {
+  switch (accountLine(account)) {
+    case "no-access":
+      return { text: "Signed out", tone: "warn" };
+    case "needs-you":
+      return account.needsYou ? { text: `${plural(account.needsYou, "file")} need${account.needsYou === 1 ? "s" : ""} you`, tone: "warn" } : { text: "Couldn't reach it", tone: "warn" };
+    case "waiting":
+      return { text: `Resting until ${at(account.waitingUntil!)}`, tone: "quiet" };
+    case "paused":
+      return { text: "Paused", tone: "quiet" };
+    case "syncing":
+      return { text: `Syncing ${plural(account.syncing, "file")}`, tone: "busy" };
+    case "unused":
+      return { text: "Connected", tone: "quiet" };
+    default:
+      return { text: account.syncedAt ? `Synced ${ago(account.syncedAt, now)}` : "In sync", tone: "good" };
+  }
+}
+
 export function accountDetail(account: AccountOverview) {
   const parts = [account.folders ? plural(account.folders, "folder") : "", account.files ? plural(account.files, "file") : ""].filter(Boolean);
   return parts.length ? parts.join(", ") : account.email ?? account.label;

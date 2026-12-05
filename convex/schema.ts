@@ -71,6 +71,9 @@ export default defineSchema({
     emailVerified: v.boolean(),
     name: v.string(),
     avatarUrl: v.optional(v.string()),
+    /** The AI apps the person said they use (ChatGPT, Claude, Gemini, ...), asked on the passport; read by platform operators. */
+    aiApps: v.optional(v.array(v.string())),
+    aiAppsAt: v.optional(v.number()),
     status: v.union(v.literal("active"), v.literal("deactivated")),
     lastSeenAt: v.optional(v.number()),
     createdAt: v.number(),
@@ -5920,6 +5923,8 @@ export default defineSchema({
       v.object({
         kind: v.union(v.literal("everything"), v.literal("project"), v.literal("export")),
         app: v.string(),
+        /** A project's own name, as the other AI titled it. */
+        title: v.optional(v.string()),
         at: v.number(),
       }),
     ),

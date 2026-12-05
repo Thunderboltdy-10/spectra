@@ -92,10 +92,24 @@ function mirroredReplicaPath(currentPath: string, name: string) {
 async function resolveParentId(
   ctx: Parameters<typeof requireSpectraActor>[0],
   raw: string | undefined | null,
+  accountId: Id<"accounts">,
 ) {
   if (raw === undefined || raw === null || raw === "" || raw === "root")
     return null;
-  return ctx.db.normalizeId("orgNodes", raw);
+  const nodeId = ctx.db.normalizeId("orgNodes", raw);
+  if (nodeId) return nodeId;
+  /* A workspace's own id stands for its place in the tree: a caller (the AI
+     among them) often holds the workspace it just made, not that node. */
+  if (ctx.db.normalizeId("spectraWorkspaces", raw)) {
+    const node = await findPrimaryNode(ctx, accountId, "workspace", raw);
+    if (node) return node._id;
+  }
+  return null;
+}
+
+/** A named place that resolves to nothing is refused, never quietly read as the top level. */
+function requireResolvedParent(raw: string | undefined | null, parentId: Id<"orgNodes"> | null) {
+  if (raw && raw !== "root" && !parentId) throw new Error("That place isn't in your Library.");
 }
 
 /* -------------------------------------------------------------------- reads */
@@ -165,7 +179,7 @@ export const listChildren = query({
   },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    const parentId = await resolveParentId(ctx, args.parentId ?? null);
+    const parentId = await resolveParentId(ctx, args.parentId ?? null, actor.accountId);
     if (args.parentId && args.parentId !== "root" && !parentId)
       return { page: [], isDone: true, continueCursor: "" };
     if (parentId) {
@@ -378,7 +392,7 @@ export const listContainers = query({
   args: { parentId: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    const parentId = await resolveParentId(ctx, args.parentId ?? null);
+    const parentId = await resolveParentId(ctx, args.parentId ?? null, actor.accountId);
     if (args.parentId && args.parentId !== "root" && !parentId)
       return { nodes: [] };
     const rows = await ctx.db
@@ -494,10 +508,7 @@ export const search = query({
     const actor = await requireSpectraActor(ctx);
     const term = args.term.trim();
     if (!term) return { results: [], provider: "name" as const };
-    const scopeId =
-      args.scopeNodeId && args.scopeNodeId !== "root"
-        ? ctx.db.normalizeId("orgNodes", args.scopeNodeId)
-        : null;
+    const scopeId = await resolveParentId(ctx, args.scopeNodeId, actor.accountId);
     const limit = Math.min(args.limit ?? 40, 200);
     const matches = await ctx.db
       .query("orgNodes")
@@ -778,7 +789,8 @@ export const createFolder = mutation({
   },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    const parentId = await resolveParentId(ctx, args.parentId ?? null);
+    const parentId = await resolveParentId(ctx, args.parentId ?? null, actor.accountId);
+    requireResolvedParent(args.parentId, parentId);
     const node = await createFolderNode(ctx, {
       accountId: actor.accountId,
       schoolId: actor.schoolId ?? undefined,
@@ -853,7 +865,8 @@ export const move = mutation({
     if (args.nodeIds.length === 0) return { moved: [], previous: [] };
     if (args.nodeIds.length > 200)
       throw new Error("Move at most 200 items at a time.");
-    const parentId = await resolveParentId(ctx, args.parentId ?? null);
+    const parentId = await resolveParentId(ctx, args.parentId ?? null, actor.accountId);
+    requireResolvedParent(args.parentId, parentId);
     // Work and threads with no other home live in General: the top level holds places.
     let general: Id<"orgNodes"> | null = null;
     const homeOf = async (node: Doc<"orgNodes">) => {
@@ -909,7 +922,8 @@ export const createReference = mutation({
   },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
-    const parentId = await resolveParentId(ctx, args.parentId ?? null);
+    const parentId = await resolveParentId(ctx, args.parentId ?? null, actor.accountId);
+    requireResolvedParent(args.parentId, parentId);
     const node = await createLinkNode(ctx, {
       accountId: actor.accountId,
       schoolId: actor.schoolId ?? undefined,
@@ -1289,7 +1303,7 @@ export const workspaceTallies = query({
   },
 });
 
-/** One-time, cursor-shaped repair for rows created before childCount existed. */
+/** Cursor-shaped recount of every container's live children: for rows made before childCount existed, and for counts that artifact deletions left too high before they kept them. */
 export const backfillChildCounts = internalMutation({
   args: { cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, args) => {

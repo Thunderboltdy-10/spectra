@@ -32,7 +32,7 @@ export function SchoolSettings({ card }: { card: SchoolCard }) {
       </ul>
       <div className="cx-row-foot">
         {card.toReview ? (
-          <Link href="/school?section=sync" className="cx-fix">
+          <Link href="/school" className="cx-fix">
             Look at {card.toReview} {card.toReview === 1 ? "change" : "changes"}
           </Link>
         ) : null}

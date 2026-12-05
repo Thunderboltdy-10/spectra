@@ -7,10 +7,10 @@ import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { MEMORY_ALWAYS_GUIDE_CHARS, alwaysLoadedChars, topicLoad, type MemoryHead, type MemoryLoad, type MemoryTopicEntry } from "../../../../shared/memory-files";
-import type { SpectraProfile } from "../data/api";
+import { tellSpectraMemory, type SpectraProfile } from "../data/api";
 import { meaningfulTexts } from "../settings/ui/settings-meaning";
+import { NoteBody, type MemoryChangeSaver } from "./memory-notes";
 import { ProfilePhoto } from "./profile-photo";
-import { spectraBus } from "../events";
 
 /*
  * The passport: what Spectra knows about the person, drawn as an open
@@ -19,7 +19,8 @@ import { spectraBus } from "../events";
  * it is over the page, a foil seal and a ghost of the photo the way real
  * passports carry one. The right page lists every note as a bullet, grouped by when it
  * is read, with a search that finds notes by meaning as well as by word. A
- * note is forgotten from its row, and the toast that follows can undo it.
+ * note opens in place to change; it is forgotten from its row, and the toast
+ * that follows can undo it. Telling Spectra something files it as notes.
  */
 
 const ROLE: Record<string, string> = { student: "Student", teacher: "Teacher", school_admin: "School admin" };
@@ -184,13 +185,17 @@ function NoteRow({
   topic,
   places,
   meaning,
-  onOpen,
+  open,
+  onToggle,
+  change,
   onForget,
 }: {
   topic: MemoryTopicEntry;
   places: SpectraProfile["places"];
   meaning: boolean;
-  onOpen: (slug: string) => void;
+  open: boolean;
+  onToggle: () => void;
+  change: MemoryChangeSaver;
   onForget: (topic: MemoryTopicEntry) => void;
 }) {
   const load = topicLoad(topic);
@@ -199,8 +204,8 @@ function NoteRow({
   const from = ink === "passport" ? `From ${topic.origin || "another AI"}` : ink === "you" ? "Yours" : null;
   const meta = [where, from].filter(Boolean).join(", ");
   return (
-    <li className="passport-note" data-load={load} data-ink={ink}>
-      <button type="button" className="passport-note-open" onClick={() => onOpen(topic.slug)}>
+    <li id={`note-${topic.slug}`} className="passport-note" data-load={load} data-ink={ink} data-open={open || undefined}>
+      <button type="button" className="passport-note-open" aria-expanded={open} onClick={onToggle}>
         <span aria-hidden className="passport-bullet" />
         <span className="passport-note-text">
           <span className="passport-note-title">{topic.title}</span>
@@ -211,6 +216,7 @@ function NoteRow({
       <button type="button" className="passport-note-forget" aria-label={`Forget ${topic.title}`} title="Forget" onClick={() => onForget(topic)}>
         <Icon name="close" size={14} />
       </button>
+      {open ? <NoteBody topic={topic} places={places} change={change} onForget={onForget} /> : null}
     </li>
   );
 }
@@ -218,16 +224,21 @@ function NoteRow({
 export function PassportSpread({
   profile,
   head,
-  onOpenTopic,
-  onAddNote,
+  openSlug,
+  onToggleTopic,
+  change,
   onForget,
+  onTold,
   onAvatar,
 }: {
   profile: SpectraProfile | null;
   head: MemoryHead | null;
-  onOpenTopic: (slug: string) => void;
-  onAddNote: () => void;
+  openSlug: string | null;
+  onToggleTopic: (slug: string) => void;
+  change: MemoryChangeSaver;
   onForget: (topic: MemoryTopicEntry) => void;
+  /** Spectra filed what was told: the notes are read again. */
+  onTold: () => void;
   onAvatar: (url?: string) => void;
 }) {
   const me = profile?.me;
@@ -350,12 +361,16 @@ export function PassportSpread({
       <div className="passport-page passport-page--notes">
         <div className="passport-notes-head">
           <h3>Notes</h3>
-          <Button size="sm" variant="ghost" command="memory.remember" onClick={onAddNote}>
+          <Button size="sm" variant="ghost" command="memory.remember" onClick={() => document.getElementById("passport-tell")?.focus()}>
             <Icon name="add" size={14} />
             Add a note
           </Button>
         </div>
-        <TellSpectra />
+        {head?.enabled === false ? (
+          <p className="passport-notes-empty">Memory is turned off in Settings, so Spectra isn’t keeping notes about you.</p>
+        ) : (
+          <TellSpectra onTold={onTold} />
+        )}
         {topics.length ? (
           <label className="passport-search">
             <Icon name="search" size={15} />
@@ -396,7 +411,9 @@ export function PassportSpread({
                     topic={topic}
                     places={places}
                     meaning={Boolean(search && !search.words.has(topic.slug))}
-                    onOpen={onOpenTopic}
+                    open={openSlug === topic.slug}
+                    onToggle={() => onToggleTopic(topic.slug)}
+                    change={change}
                     onForget={onForget}
                   />
                 ))}
@@ -422,11 +439,11 @@ export function PassportSpread({
 }
 
 /**
- * Tell Spectra something to remember in your own words: Memory files it in
- * the background (your AI subscription first, then Spectra's own), so it
- * turns up here as notes without opening a thread.
+ * Tell Spectra something to remember in your own words: it is filed in the
+ * background by your own AI (your subscription when you chose one, else
+ * Spectra's), so it turns up here as notes without a conversation.
  */
-function TellSpectra() {
+function TellSpectra({ onTold }: { onTold: () => void }) {
   const [text, setText] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent" | "failed">("idle");
   const field = useRef<HTMLTextAreaElement>(null);
@@ -445,13 +462,14 @@ function TellSpectra() {
     const clean = text.trim();
     if (!clean || state === "sending") return;
     setState("sending");
-    spectraBus.emit("memory.tell", {
-      text: clean,
-      done: (started) => {
-        setState(started ? "sent" : "failed");
-        if (started) setText("");
-      },
-    });
+    void tellSpectraMemory(clean)
+      .then((result) => {
+        setState(result.ok ? "sent" : "failed");
+        if (!result.ok) return;
+        setText("");
+        onTold();
+      })
+      .catch(() => setState("failed"));
   };
   return (
     <form
@@ -463,6 +481,7 @@ function TellSpectra() {
     >
       <textarea
         ref={field}
+        id="passport-tell"
         rows={1}
         value={text}
         aria-label="Tell Spectra something to remember"
@@ -482,7 +501,7 @@ function TellSpectra() {
         <Icon name={state === "sending" ? "syncing" : "send"} size={14} className={state === "sending" ? "animate-spin" : undefined} />
       </button>
       <p className="passport-tell-status" aria-live="polite">
-        {state === "sent" ? "Memory is filing it. The notes update when it is done." : state === "failed" ? "That didn't reach Memory. Try again." : ""}
+        {state === "sending" ? "Filing it in your notes" : state === "sent" ? "Saved to your notes." : state === "failed" ? "That couldn't be saved. Try again." : ""}
       </p>
     </form>
   );

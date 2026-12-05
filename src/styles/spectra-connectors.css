@@ -297,3 +297,14 @@
     transition: none;
   }
 }
+
+/*
+ * Google's file picker is added to <body>, outside any open dialog. A modal
+ * dialog sets pointer-events: none on <body>, which the picker would inherit
+ * and ignore every click, so it takes them back and sits above the dialog.
+ */
+.picker-dialog-bg,
+.picker-dialog {
+  pointer-events: auto;
+  z-index: 2147483000 !important;
+}

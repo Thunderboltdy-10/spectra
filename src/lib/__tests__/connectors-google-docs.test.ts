@@ -245,3 +245,35 @@ describe("Google Docs lens", () => {
     expect(outline(write(doc, again, back).regions)).toEqual(outline(back));
   });
 });
+
+describe("documents exported from other apps", () => {
+  const paragraph = (start: number, text: string, listId?: string, named = "NORMAL_TEXT") => ({
+    startIndex: start, endIndex: start + text.length + 1,
+    paragraph: {
+      elements: [{ startIndex: start, endIndex: start + text.length + 1, textRun: { content: `${text}\n`, textStyle: {} } }],
+      paragraphStyle: { namedStyleType: named },
+      ...(listId ? { bullet: { listId, nestingLevel: 0 } } : {}),
+    },
+  });
+
+  it("reads a list with only a start number as numbered, and one with nothing as a checklist", () => {
+    const doc: GoogleDocument = {
+      documentId: "exported", revisionId: "r1",
+      body: { content: [{ endIndex: 1, sectionBreak: {} }, paragraph(1, "First", "plain"), paragraph(7, "Buy milk", "check")] },
+      lists: {
+        plain: { listProperties: { nestingLevels: [{ glyphType: "GLYPH_TYPE_UNSPECIFIED", startNumber: 1 }] } },
+        check: { listProperties: { nestingLevels: [{ glyphType: "GLYPH_TYPE_UNSPECIFIED" }] } },
+      },
+    };
+    const regions = docRegions(identify(readDocument(doc, { mediaUrl }), []));
+    expect(flatten(regions).map(({ region }) => region.type)).toEqual(["numbered", "todo"]);
+  });
+
+  it("shows a heading deeper than three levels as level 3 and keeps its own level going back", () => {
+    const deep: Region = { id: "h4", type: "heading", level: 4, spans: [{ text: "Detail" }] };
+    const shown = regionsToDocument([deep], docsPalette);
+    expect((shown.content?.[0]?.attrs as { level?: number }).level).toBe(3);
+    const back = documentToRegions(shown, docsPalette, hintsFrom([deep]));
+    expect(back.regions[0]).toMatchObject({ type: "heading", level: 4 });
+  });
+});

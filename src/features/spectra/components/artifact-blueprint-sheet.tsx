@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, CalendarCheck2, Code2, HelpCircle, Table2, Bot, FileText, Presentation, Workflow, type GlyphIcon } from "@/components/icons/glyph-icons";
+import { BookOpen, CalendarCheck2, Code2, HelpCircle, Table2, FileText, Presentation, Workflow, type GlyphIcon } from "@/components/icons/glyph-icons";
 import { workTypeMeta } from "./artifact-card";
 import { requireBlueprint, requireArtifactTypeManifest } from "../artifacts/blueprint-catalog";
 import type { ArtifactTypeKey } from "../artifacts/types";
@@ -22,16 +22,16 @@ export type ArtifactPayload = {
 };
 
 
+// The kinds made most come first. Agents are made in Agents, not here.
 export const blueprintChoices: Array<{ key: EditableBlueprintKey; label: string; icon: GlyphIcon; description: string }> = [
   { key: "document", label: "Document", icon: FileText, description: "Notes, essay plans, and structured writing." },
+  { key: "presentation", label: "Presentation", icon: Presentation, description: "Slides for a talk or explanation." },
+  { key: "whiteboard", label: "Whiteboard", icon: Workflow, description: "A spatial board for notes and diagrams." },
+  { key: "sheets", label: "Sheets", icon: Table2, description: "A workbook with cells, formulas, and charts." },
   { key: "flashcard_deck", label: "Flashcard deck", icon: BookOpen, description: "A real deck with editable cards." },
   { key: "quiz", label: "Quiz", icon: HelpCircle, description: "Questions, answers, and review notes." },
-  { key: "planner_task", label: "Task", icon: CalendarCheck2, description: "One thing to do, and when." },
-  { key: "agent", label: "Agent", icon: Bot, description: "A specialist with a purpose, skills, and sources." },
-  { key: "presentation", label: "Presentation", icon: Presentation, description: "Slides for a talk or explanation." },
-  { key: "sheets", label: "Sheets", icon: Table2, description: "A workbook with cells, formulas, and charts." },
   { key: "code", label: "Code", icon: Code2, description: "Source and a preview you can run." },
-  { key: "whiteboard", label: "Whiteboard", icon: Workflow, description: "A spatial board for notes and diagrams." },
+  { key: "planner_task", label: "Task", icon: CalendarCheck2, description: "One thing to do, and when." },
 ];
 
 export function defaultArtifactSummary(blueprintKey: EditableBlueprintKey) {

@@ -4,7 +4,6 @@ import { useThisMac } from "./this-mac";
 import { openWorkInSide } from "../components/side-open";
 import { useNetworkPermission } from "../bridge/network-permission";
 import { useDesktop } from "../desktop/desktop";
-import { SubscriptionStatus } from "../ai/provider-setup";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { useConvexAuth, useMutation } from "convex/react";
@@ -492,7 +491,6 @@ export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
             onNewFiles={(on) => void chooseNewFiles(on)}
           />
         }
-        aiStatus={<SubscriptionStatus />}
       />
     ) : (
       <SyncBoard />

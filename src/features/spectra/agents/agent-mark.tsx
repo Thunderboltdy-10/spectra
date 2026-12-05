@@ -1,6 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
+import { MEMORY_AGENT_ID } from "../../../../shared/agents/builtin";
 import { agentFill, agentInk, isSpectra } from "./agent-identity";
 
 /**
@@ -20,6 +21,8 @@ export function AgentMark({
   /** The reply began with this agent rather than being handed to it part way. */
   start?: boolean;
 }) {
+  // Memory works behind the scenes: its turns are not marked.
+  if (agentId === MEMORY_AGENT_ID) return null;
   const spectra = isSpectra(agentId);
   const style = {
     "--agent-mark-ink": agentInk(agentId) ?? "var(--text-secondary)",

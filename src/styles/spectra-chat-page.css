@@ -570,15 +570,6 @@ html[data-spectra-motion="none"] .spectra-stream-active :is(.reply-steps > li, .
   border-color: color-mix(in oklab, var(--hue-yellow) 55%, var(--border-subtle));
   background: color-mix(in oklab, var(--hue-yellow) 8%, var(--bg-elevated));
 }
-.runtime-chip-fix {
-  animation: runtime-fix-in var(--motion-base) var(--ease-standard) both;
-}
-@keyframes runtime-fix-in {
-  from {
-    opacity: 0;
-    transform: translateX(-6px);
-  }
-}
 
 /* The divider: a dot, then the rule opening out from it to both sides. */
 .runtime-mark {
@@ -629,13 +620,12 @@ html[data-spectra-motion="none"] .spectra-stream-active :is(.reply-steps > li, .
 
 @media (prefers-reduced-motion: reduce) {
   .runtime-dot,
-  .runtime-chip-fix,
   .runtime-mark[data-fresh] .runtime-mark__rule,
   .runtime-mark[data-fresh] .runtime-mark__detail {
     animation: none;
   }
 }
-html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) :is(.runtime-dot, .runtime-chip-fix, .runtime-mark__rule, .runtime-mark__detail) {
+html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) :is(.runtime-dot, .runtime-mark__rule, .runtime-mark__detail) {
   animation: none;
 }
 

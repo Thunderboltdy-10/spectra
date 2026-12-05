@@ -156,26 +156,17 @@ export type SpectraEvents = {
   /** `send` sends the text at once, as if the student had pressed send (the daily brief's "Make it"). */
   /** Who an open thread is with now (an agent's id, or "spectra"): the island's edge takes its colour. */
   "thread.agent": { threadId: string; agentId: string };
-  /**
-   * A passport to bring (the profile page): the island sends it to the Memory
-   * agent in a new thread that works in the background, its tab on the rail.
-   * `done` says whether the run started.
-   */
-  "passport.bring": {
-    kind: "everything" | "project" | "export";
-    app: string;
-    message: string;
-    file: { name: string; text: string };
-    done?: (started: boolean) => void;
-  };
-  /**
-   * Something to remember, typed on the passport: the island hands it to the
-   * Memory agent in a thread that works in the background, its tab on the rail.
-   */
-  "memory.tell": { text: string; done?: (started: boolean) => void };
+  /** A passport began to be read, or Spectra filed something typed into the notes: Profile reads them again. */
+  "memory.changed": Record<string, never>;
   "island.compose": { fresh?: boolean; text?: string; references?: Array<{ id: string; type: string; title: string }>; send?: boolean; thread?: { threadId: string; title: string }; /** Start with this agent picked (Use in chat). */ agentId?: string };
+  /** Setup's first message: the island takes only these words (null lets go). */
+  "island.guide": { text: string | null };
+  /** How Setup's first message is going: sent (its tab stands), answered, opened. */
+  "island.guided": { phase: "refused" | "sent" | "answered" | "opened"; runId?: string };
   /** A thread opened from elsewhere arrives in the island: `from` is what it leaves (ISLAND.md, "Arriving threads"). */
   "island.arrive": { threadId: string; from?: Figure };
+  /** Open the feedback form, as the rail's feedback button does. */
+  "feedback.open": Record<string, never>;
   /** A notification reaches the user through the island (SHELL.md). */
   "island.notify": { id: string; title: string; detail?: string; tone: "done" | "problem" | "needs" | "info" };
   /** The user opened a notification from the island; the account's notifications act on it. */

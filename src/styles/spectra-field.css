@@ -974,9 +974,13 @@ button[aria-busy="true"]:disabled {
   width: 64%;
 }
 
-/* Zero specificity: anything already placed (a board node, an event) keeps its position. */
-:where([data-life-working]) {
-  position: relative;
+/* Zero specificity, and in the base layer: anything already placed (a board
+   node, an event, a fixed panel with Tailwind's `fixed`) keeps its position.
+   Unlayered, this beat every utility class and threw fixed panels to the top. */
+@layer base {
+  :where([data-life-working]) {
+    position: relative;
+  }
 }
 [data-life-working]::after {
   content: "";
@@ -1006,5 +1010,47 @@ button[aria-busy="true"]:disabled {
 @media (prefers-reduced-motion: reduce) {
   [data-life-working="arrival"] {
     animation: none;
+  }
+}
+
+/* A side panel's draggable edge (PanelResizer): invisible until hovered, like the sidebar's. */
+.panel-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  width: 9px;
+  cursor: ew-resize;
+  touch-action: none;
+  outline: none;
+}
+.panel-resizer[data-edge="right"] {
+  right: -5px;
+}
+.panel-resizer[data-edge="left"] {
+  left: -5px;
+}
+.panel-resizer::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 3px;
+  width: 3px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.panel-resizer:hover::after,
+.panel-resizer:focus-visible::after,
+html[data-panel-resizing] .panel-resizer:active::after {
+  background: color-mix(in oklab, var(--brand-primary) 45%, transparent);
+}
+html[data-panel-resizing] * {
+  transition-property: none !important;
+}
+@media (max-width: 1023px) {
+  .panel-resizer {
+    display: none;
   }
 }

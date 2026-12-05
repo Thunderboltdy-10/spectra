@@ -25,7 +25,7 @@ const GRID_FIELDS = [
   "sheets(properties(sheetId,title,index,hidden,gridProperties(rowCount,columnCount,frozenRowCount,frozenColumnCount)),merges," +
     "data(startRow,startColumn,columnMetadata(pixelSize,hiddenByUser),rowMetadata(pixelSize,hiddenByUser)," +
     "rowData.values(userEnteredValue,effectiveValue,note,userEnteredFormat(textFormat,backgroundColor,backgroundColorStyle," +
-    "horizontalAlignment,verticalAlignment,wrapStrategy,numberFormat))))",
+    "horizontalAlignment,verticalAlignment,wrapStrategy,numberFormat),effectiveFormat.numberFormat)))",
 ].join(",");
 
 export async function getSpreadsheet(client: GoogleClient, fileId: string) {

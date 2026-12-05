@@ -31,9 +31,11 @@ import { SYLLABUS_BUNDLE_VERSION } from "../shared/syllabus/catalog.generated";
 const level = v.optional(v.union(v.literal("SL"), v.literal("HL")));
 const PAGE = 100;
 /** Bumped when the folder's layout changes, so every workspace is checked again once. */
-const LAYOUT = "folder-3";
+const LAYOUT = "folder-4";
 const STAMP = `${SYLLABUS_BUNDLE_VERSION}|${LAYOUT}`;
 const FOLDER_NAME = "Syllabus";
+/** Course documents were once dated 1 ms after 1970 to stay out of Recent; any date before 2001 is that. */
+const EPOCH_FLOOR = Date.UTC(2001, 0, 1);
 
 type Choice = { entry: BundledSyllabus; level?: SyllabusLevel };
 
@@ -129,6 +131,11 @@ async function ensurePart(
     if (placed.node) await trashNode(ctx, placed.node);
     placed = { artifact: null, node: null, removed: false };
   }
+  // Filed by Spectra, not worked on: dated when the account began, so it
+  // never crowds what the person did lately and never reads as 1970.
+  const account = await ctx.db.get(workspace.ownerAccountId);
+  const filedAt = account?._creationTime ?? workspace._creationTime;
+  const quiet = (at: number | undefined) => (at !== undefined && at > EPOCH_FLOOR ? Math.min(at, filedAt) : filedAt);
   let artifactId = placed.artifact?._id;
   if (placed.artifact) {
     const syllabus = { id: choice.entry.id, ...(choice.level ? { level: choice.level } : {}), version: choice.entry.version, part };
@@ -159,8 +166,10 @@ async function ensurePart(
       typeKey: "document",
       pinned: false,
     });
-    // Filed by Spectra, not worked on: it does not crowd what the person did lately.
-    await ctx.db.patch(node._id, { activityAt: Math.min(node.activityAt ?? 1, placed.node?.activityAt ?? 1) });
+    await ctx.db.patch(node._id, { activityAt: Math.min(quiet(node.activityAt), quiet(placed.node?.activityAt)) });
+  } else if (placed.node && !(placed.node.activityAt! > EPOCH_FLOOR)) {
+    // Filed before it was dated this way.
+    await ctx.db.patch(placed.node._id, { activityAt: filedAt });
   }
   return { id: artifactId, removed: false };
 }

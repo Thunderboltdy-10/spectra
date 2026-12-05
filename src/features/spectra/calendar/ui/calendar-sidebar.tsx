@@ -16,7 +16,8 @@ import { layerInk, type CalendarLayer, type LayersState, type useCalendarLayers 
 /*
  * Calendar's left column (04, "Layers sidebar"): a small month to jump with,
  * then every calendar as a coloured layer, grouped by where it comes from.
- * The dot is the switch: full when the layer shows, a ring when it doesn't.
+ * The rows are the same filter as Tasks' (calendar-filter.ts): pressing one
+ * filters to it, pressing more adds them, "All" shows everything again.
  * Resting on a layer lights its events in the week and quiets the rest.
  */
 
@@ -24,17 +25,16 @@ const PALETTE = ["blue", "green", "violet", "orange", "red", "yellow"] as const;
 const COLOUR_NAME: Record<(typeof PALETTE)[number], string> = { blue: "Blue", green: "Green", violet: "Violet", orange: "Orange", red: "Red", yellow: "Yellow" };
 const PROVIDER_LABEL: Record<CloudProvider, string> = { google: "Google", microsoft: "Outlook", notion: "Notion" };
 
-/** Spectra's own layers and the school's, as the sidebar names them. */
-const OWN_LAYERS: ReadonlyArray<{ key: CalendarLayerKey; label: string }> = [
-  { key: "personal", label: "Events" },
-  { key: "tasks", label: "Tasks" },
-  { key: "work", label: "Planned work" },
+/** Spectra's own layers and the school's, as the sidebar names them, with the filter id each one is. */
+const OWN_LAYERS: ReadonlyArray<{ key: CalendarLayerKey; id: string; label: string }> = [
+  { key: "personal", id: "events", label: "Events" },
+  { key: "tasks", id: "spectra", label: "Tasks" },
+  { key: "work", id: "work", label: "Planned work" },
 ];
-const SCHOOL_LAYERS: ReadonlyArray<{ key: CalendarLayerKey; label: string }> = [
-  { key: "classes", label: "Lessons" },
-  { key: "deadlines", label: "Deadlines" },
+const SCHOOL_LAYERS: ReadonlyArray<{ key: CalendarLayerKey; id: string; label: string }> = [
+  { key: "classes", id: "lessons", label: "Lessons" },
+  { key: "deadlines", id: "deadlines", label: "Deadlines" },
 ];
-const ONLY: readonly OverflowItem<string>[] = [{ key: "only", label: "Only show this", icon: "target" }];
 const inkOf = (key: CalendarLayerKey) => CALENDAR_LAYERS.find((layer) => layer.key === key)?.color ?? "var(--text-tertiary)";
 
 export type Spotlight = { layer: string } | null;
@@ -44,10 +44,9 @@ export function CalendarSidebar({
   span,
   busyDays,
   onJump,
-  hidden,
-  onToggleLocal,
-  onOnlyLocal,
-  onShowAll,
+  picked,
+  onPick,
+  classes,
   layers,
   onSpotlight,
   feedUrl,
@@ -58,12 +57,11 @@ export function CalendarSidebar({
   /** Days (local midnight) with something on them, for the small month's dots. */
   busyDays: ReadonlySet<number>;
   onJump: (day: number) => void;
-  /** Layers hidden on this device: Spectra's own, the school's, and school calendar links (shared, so hidden per person here). */
-  hidden: ReadonlySet<string>;
-  onToggleLocal: (key: string) => void;
-  /** Hides every local layer but `key` (none, for null). */
-  onOnlyLocal: (key: string | null) => void;
-  onShowAll: () => void;
+  /** The shared filter (calendar-filter.ts): none picked is everything. */
+  picked: ReadonlySet<string>;
+  onPick: (id: string) => void;
+  /** The student's classes, to filter lessons and deadlines by. */
+  classes: ReadonlyArray<{ name: string; ink: string }>;
   layers: ReturnType<typeof useCalendarLayers>;
   onSpotlight: (layer: string | null) => void;
   feedUrl: (token: string) => string;
@@ -82,77 +80,53 @@ export function CalendarSidebar({
     groups.set(key, group);
   }
   const accounts = [...groups.entries()];
-
-  const onlyOutside = async (layer: CalendarLayer | null) => {
-    try {
-      await layers.onlyShow({ layerId: layer?.id });
-    } catch {
-      toast.error("That didn't change. Try again.");
-    }
+  /** A row shows while nothing is picked, or it (or a group it sits in) is. */
+  const shows = (...ids: string[]) => !picked.size || ids.some((id) => picked.has(id));
+  const serverHidden = calendars.some((layer) => !layer.school && !layer.shown);
+  const pickOutside = (layer: CalendarLayer) => {
+    // A calendar hidden before the filter came in shows again when it is picked.
+    if (!layer.shown) void layers.setShown({ layerId: layer.id, shown: true }).catch(() => toast.error("That didn't change. Try again."));
+    onPick(`layer:${layer.id}`);
   };
-  const onlyLocal = (key: string) => {
-    onOnlyLocal(key);
-    void onlyOutside(null);
+  const all = () => {
+    onPick("all");
+    if (serverHidden) void layers.showAll({}).catch(() => toast.error("That didn't change. Try again."));
   };
-  const onlyOwnLayer = (layer: CalendarLayer) => {
-    onOnlyLocal(null);
-    void onlyOutside(layer);
-  };
-  const somethingHidden = hidden.size > 0 || calendars.some((layer) => !layer.school && !layer.shown);
 
   return (
     <nav className="cal-side" aria-label="Calendars">
       <MiniMonth focusedStart={focusedStart} span={span} busyDays={busyDays} onJump={onJump} />
 
+      <ul className="cal-layers">
+        <FilterRow id="all" name="All" icon="layers" on={!picked.size} shown onFilter={all} />
+      </ul>
+
       <LayerGroup title="Spectra" ink="var(--brand-primary)" menu={<FeedMenu layers={layers} feedUrl={feedUrl} />}>
-        {OWN_LAYERS.map(({ key, label }) => (
-          <LayerRow
-            key={key}
-            id={key}
-            name={label}
-            ink={inkOf(key)}
-            shown={!hidden.has(key)}
-            onToggle={() => onToggleLocal(key)}
-            onSpotlight={onSpotlight}
-            menu={ONLY}
-            onMenu={() => onlyLocal(key)}
-          />
+        {OWN_LAYERS.map(({ key, id, label }) => (
+          <FilterRow key={key} id={id} spot={key} name={label} ink={inkOf(key)} on={picked.has(id)} shown={shows(id)} onFilter={onPick} onSpotlight={onSpotlight} />
         ))}
       </LayerGroup>
 
       {hasSchool ? (
         <LayerGroup title="School" ink="var(--accent-mint)">
-          {SCHOOL_LAYERS.map(({ key, label }) => (
-            <LayerRow
-              key={key}
-              id={key}
-              name={label}
-              ink={inkOf(key)}
-              shown={!hidden.has(key)}
-              locked
-              onToggle={() => onToggleLocal(key)}
-              onSpotlight={onSpotlight}
-              menu={ONLY}
-              onMenu={() => onlyLocal(key)}
-            />
+          <FilterRow id="school" name="All" ink="var(--accent-mint)" on={picked.has("school")} shown={shows("school")} onFilter={onPick} />
+          {SCHOOL_LAYERS.map(({ key, id, label }) => (
+            <FilterRow key={key} id={id} spot={key} name={label} ink={inkOf(key)} locked on={picked.has(id)} shown={shows(id, "school")} onFilter={onPick} onSpotlight={onSpotlight} />
+          ))}
+          {classes.map((entry) => (
+            <FilterRow key={entry.name} id={`class:${entry.name}`} name={entry.name} ink={entry.ink} on={picked.has(`class:${entry.name}`)} shown={shows(`class:${entry.name}`, "school")} onFilter={onPick} />
           ))}
           {schoolLinks.map((layer) => (
-            <OutsideLayerRow
-              key={layer.id}
-              layer={{ ...layer, shown: !hidden.has(String(layer.id)) }}
-              layers={layers}
-              onSpotlight={onSpotlight}
-              onToggle={() => onToggleLocal(String(layer.id))}
-              onOnly={() => onlyLocal(String(layer.id))}
-            />
+            <OutsideLayerRow key={layer.id} layer={layer} layers={layers} on={picked.has(`layer:${layer.id}`)} shown={layer.shown && shows(`layer:${layer.id}`, "school")} onSpotlight={onSpotlight} onPick={() => pickOutside(layer)} />
           ))}
         </LayerGroup>
       ) : null}
 
       {accounts.map(([id, group]) => (
         <LayerGroup key={id} title={group.name} ink={group.ink} mark={group.provider === "microsoft" ? "outlook" : (group.provider as IconName)}>
+          {group.layers.length > 1 ? <FilterRow id={`account:${id}`} name="All" ink={group.ink} on={picked.has(`account:${id}`)} shown={shows(`account:${id}`)} onFilter={onPick} /> : null}
           {group.layers.map((layer) => (
-            <OutsideLayerRow key={layer.id} layer={layer} layers={layers} onSpotlight={onSpotlight} onOnly={() => onlyOwnLayer(layer)} />
+            <OutsideLayerRow key={layer.id} layer={layer} layers={layers} on={picked.has(`layer:${layer.id}`)} shown={layer.shown && shows(`layer:${layer.id}`, `account:${id}`)} onSpotlight={onSpotlight} onPick={() => pickOutside(layer)} />
           ))}
         </LayerGroup>
       ))}
@@ -160,32 +134,23 @@ export function CalendarSidebar({
       {linkLayers.length ? (
         <LayerGroup title="Calendar links" ink="var(--text-tertiary)" mark="link">
           {linkLayers.map((layer) => (
-            <OutsideLayerRow key={layer.id} layer={layer} layers={layers} onSpotlight={onSpotlight} onOnly={() => onlyOwnLayer(layer)} />
+            <OutsideLayerRow key={layer.id} layer={layer} layers={layers} on={picked.has(`layer:${layer.id}`)} shown={layer.shown && shows(`layer:${layer.id}`)} onSpotlight={onSpotlight} onPick={() => pickOutside(layer)} />
           ))}
         </LayerGroup>
       ) : null}
 
       <div className="cal-side-foot">
         <AddCalendar layers={layers} state={state} />
-        {somethingHidden ? (
-          <button
-            type="button"
-            className="cal-show-all"
-            onClick={() => {
-              onShowAll();
-              void layers.showAll({}).catch(() => toast.error("That didn't change. Try again."));
-            }}
-          >
-            <Icon name="layers" size={14} />
-            Show all
-          </button>
-        ) : null}
       </div>
     </nav>
   );
 }
 
 // ------------------------------------------------------------------ small month
+
+const WEEKDAY_NARROW = new Intl.DateTimeFormat(undefined, { weekday: "narrow" });
+const MONTH_YEAR = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const DAY_LONG = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
 
 function MiniMonth({ focusedStart, span, busyDays, onJump }: { focusedStart: number; span: number; busyDays: ReadonlySet<number>; onJump: (day: number) => void }) {
   // Browsing the small month lasts until the big page moves; then it follows the page again.
@@ -201,11 +166,11 @@ function MiniMonth({ focusedStart, span, busyDays, onJump }: { focusedStart: num
   const today = startOfLocalDay(Date.now());
   const rangeEnd = addLocalDays(focusedStart, span);
   const step = (by: number) => setBrowsed({ month: new Date(year, month + by, 1).getTime(), from: focusedStart });
-  const weekdays = Array.from({ length: 7 }, (_, index) => new Intl.DateTimeFormat(undefined, { weekday: "narrow" }).format(addLocalDays(first, index)));
+  const weekdays = Array.from({ length: 7 }, (_, index) => WEEKDAY_NARROW.format(addLocalDays(first, index)));
   return (
     <div className="cal-mini">
       <div className="cal-mini-head">
-        <span className="cal-mini-title">{new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" }).format(anchor)}</span>
+        <span className="cal-mini-title">{MONTH_YEAR.format(anchor)}</span>
         <IconButton icon="chevronLeft" size="compact" label="Previous month" onClick={() => step(-1)} />
         <IconButton icon="chevronRight" size="compact" label="Next month" onClick={() => step(1)} />
       </div>
@@ -228,7 +193,7 @@ function MiniMonth({ focusedStart, span, busyDays, onJump }: { focusedStart: num
               data-in-range={inRange || undefined}
               data-range-start={(inRange && (day === focusedStart || date.getDay() === 1)) || undefined}
               data-range-end={(inRange && (addLocalDays(day, 1) === rangeEnd || date.getDay() === 0)) || undefined}
-              aria-label={new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" }).format(date)}
+              aria-label={DAY_LONG.format(date)}
               aria-current={day === today ? "date" : undefined}
               onClick={() => {
                 setBrowsed(null);
@@ -260,46 +225,62 @@ export function LayerGroup({ title, ink, mark, menu, children }: { title: string
   );
 }
 
-function LayerRow({
+/**
+ * One row of either side column (Calendar and Tasks): pressing filters to it,
+ * pressing more adds them. Its tint says it is picked; its dot is full while
+ * what it holds shows, a ring while the filter leaves it out.
+ */
+export function FilterRow({
   id,
   name,
   ink,
+  icon,
+  count,
+  on,
   shown,
+  spot,
   locked,
   issue,
   busy,
-  onToggle,
+  onFilter,
   onSpotlight,
   menu,
   onMenu,
 }: {
   id: string;
   name: string;
-  ink: string;
+  ink?: string;
+  icon?: IconName;
+  count?: number;
+  on: boolean;
   shown: boolean;
+  /** The layer key the week lights while resting on the row. */
+  spot?: string;
   locked?: boolean;
   issue?: ReactNode;
   busy?: boolean;
-  onToggle: () => void;
-  onSpotlight: (layer: string | null) => void;
-  menu: readonly OverflowItem<string>[];
-  onMenu: (key: string) => void;
+  onFilter: (id: string) => void;
+  onSpotlight?: (layer: string | null) => void;
+  menu?: readonly OverflowItem<string>[];
+  onMenu?: (key: string) => void;
 }) {
   return (
     <li
-      className="cal-layer"
+      className="cal-filter"
+      data-on={on || undefined}
       data-shown={shown || undefined}
-      style={{ "--layer-ink": ink } as CSSProperties}
-      onPointerEnter={() => shown && onSpotlight(id)}
-      onPointerLeave={() => onSpotlight(null)}
+      style={{ "--filter-ink": ink ?? "var(--text-secondary)" } as CSSProperties}
+      onPointerEnter={spot && onSpotlight ? () => shown && onSpotlight(spot) : undefined}
+      onPointerLeave={spot && onSpotlight ? () => onSpotlight(null) : undefined}
     >
-      <button type="button" className="cal-layer-toggle" role="switch" aria-checked={shown} onClick={onToggle} title={shown ? `Hide ${name}` : `Show ${name}`}>
-        <span className="cal-layer-dot" data-busy={busy || undefined} aria-hidden />
-        <span className="cal-layer-name">{name}</span>
-        {locked ? <Icon name="locked" size={12} className="cal-layer-lock" label="Read only" /> : null}
+      <button type="button" className="cal-filter-button" aria-pressed={on} onClick={() => onFilter(id)}>
+        {icon ? <Icon name={icon} size={15} className="cal-filter-icon" /> : <span className="cal-filter-dot" data-busy={busy || undefined} aria-hidden />}
+        <span className="cal-filter-name">{name}</span>
+        {locked ? <Icon name="locked" size={12} className="cal-filter-lock" label="Read only" /> : null}
+        {count ? <span className="cal-filter-count">{count}</span> : null}
       </button>
       {issue}
-      <OverflowMenu label={`${name} options`} items={menu} onSelect={onMenu} size={24} triggerClassName="cal-layer-more" />
+      {menu?.length && onMenu ? <OverflowMenu label={`${name} options`} items={menu} onSelect={onMenu} size={24} triggerClassName="cal-filter-more" /> : null}
     </li>
   );
 }
@@ -307,16 +288,17 @@ function LayerRow({
 function OutsideLayerRow({
   layer,
   layers,
+  on,
+  shown,
   onSpotlight,
-  onOnly,
-  onToggle,
+  onPick,
 }: {
   layer: CalendarLayer;
   layers: ReturnType<typeof useCalendarLayers>;
+  on: boolean;
+  shown: boolean;
   onSpotlight: (layer: string | null) => void;
-  onOnly: () => void;
-  /** A school calendar is shared: hiding it is this person's own choice, kept on the device. */
-  onToggle?: () => void;
+  onPick: () => void;
 }) {
   const provider = layer.connection?.provider;
   const openIn = provider === "google" ? "Open Google Calendar" : provider === "microsoft" ? "Open Outlook" : undefined;
@@ -325,7 +307,6 @@ function OutsideLayerRow({
     ...(!layer.school
       ? [{ key: "colour", label: "Colour", icon: "theme" as IconName, items: PALETTE.map((colour) => ({ key: `colour:${colour}`, label: COLOUR_NAME[colour], checked: layer.colour === colour })) }]
       : []),
-    { key: "only", label: "Only show this", icon: "target" },
     ...(!layer.school ? [{ key: "duplicates", label: "Hide events also in another calendar", checked: layer.hideDuplicates }] : []),
     ...(layer.source !== "link" ? [{ key: "declined", label: "Show declined invitations", checked: layer.showDeclined }] : []),
     ...(openIn ? [{ key: "open", label: openIn, icon: "external" as IconName, divided: true }] : []),
@@ -361,20 +342,21 @@ function OutsideLayerRow({
       </IssueMark>
     ) : null;
   return (
-    <LayerRow
-      id={String(layer.id)}
+    <FilterRow
+      id={`layer:${layer.id}`}
+      spot={String(layer.id)}
       name={layer.name}
       ink={layerInk(layer.colour)}
-      shown={layer.shown}
+      on={on}
+      shown={shown}
       locked={!layer.writable}
       busy={layer.state === "syncing"}
       issue={issue}
-      onToggle={onToggle ?? (() => run(layers.setShown({ layerId: layer.id, shown: !layer.shown })))}
+      onFilter={onPick}
       onSpotlight={onSpotlight}
       menu={items}
       onMenu={(key) => {
         if (key.startsWith("colour:")) return run(layers.setColour({ layerId: layer.id, colour: key.slice(7) }));
-        if (key === "only") return onOnly();
         if (key === "duplicates") return run(layers.setOptions({ layerId: layer.id, hideDuplicates: !layer.hideDuplicates }));
         if (key === "declined") return run(layers.setOptions({ layerId: layer.id, showDeclined: !layer.showDeclined }));
         if (key === "open") return window.open(provider === "google" ? "https://calendar.google.com/calendar/r" : "https://outlook.office.com/calendar/", "_blank", "noopener");

@@ -183,7 +183,7 @@ it("moves past Spectra for desktop with Later and stays there after acknowledgem
   // An older Setup's saved step resumes at the screen that now holds it.
   await screen.findByRole("heading", { name: "Put Spectra for desktop on this computer" });
   fireEvent.click(screen.getByRole("button", { name: "Later" }));
-  const tryIt = { name: "Ask Spectra anything" };
+  const tryIt = { name: "Meet the island" };
   await screen.findByRole("heading", tryIt);
   expect(remote.state.mutation.mock.calls.at(-1)![1].values).toEqual({ integrations: { setupStep: "try" } });
   await act(async () => resolve());

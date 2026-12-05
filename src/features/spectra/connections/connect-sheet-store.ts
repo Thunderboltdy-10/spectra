@@ -34,6 +34,24 @@ export function showConnected(provider: CloudProvider, connectionId: string) {
   set({ step: "connected", provider, connectionId });
 }
 
+/** "Bring in files" from the Connected step, on a page without its own Add sheet: the sheet opens right there. */
+let bringing: string | null = null;
+const bringListeners = new Set<() => void>();
+export function bringFrom(connectionId: string | null) {
+  bringing = connectionId;
+  for (const listener of bringListeners) listener();
+}
+export function useBringing() {
+  return useSyncExternalStore(
+    (listener) => {
+      bringListeners.add(listener);
+      return () => bringListeners.delete(listener);
+    },
+    () => bringing,
+    () => null,
+  );
+}
+
 export function closeConnectSheet() {
   set(null);
 }

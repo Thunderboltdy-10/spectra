@@ -26,6 +26,7 @@ const operation = v.union(
   v.literal("refreshLease"),
   v.literal("calendar"),
   v.literal("mail"),
+  v.literal("payload"),
 );
 
 /** A base is a list of regions; a work past this is too large to sync anyway. */
@@ -240,6 +241,25 @@ export const exchange = action({
       if (payload.action === "channel")
         return ctx.runMutation(internal.mail.storeMailChannel, { connectionId, channelId: String(payload.channelId ?? "").slice(0, 200), expiresAt: Number(payload.expiresAt ?? 0) });
       throw new Error("MAIL_ACTION_UNKNOWN");
+    }
+
+    // The outside file a sync agreed on, kept as the linked work's payload, and the pictures it writes out.
+    if (args.operation === "payload") {
+      const bindingId = payload.bindingId as Id<"cloudBindings">;
+      if (payload.action === "issue") return ctx.runMutation(internal.payloads.issueUploadForLink, { bindingId });
+      if (payload.action === "put")
+        return ctx.runMutation(internal.payloads.putForLink, {
+          bindingId,
+          workId: payload.workId as Id<"spectraArtifacts">,
+          hash: String(payload.hash ?? ""),
+          ...(typeof payload.receipt === "string" ? { receipt: payload.receipt } : {}),
+          ...(typeof payload.storageId === "string" ? { storageId: payload.storageId as Id<"_storage"> } : {}),
+          bytes: Number(payload.bytes ?? -1),
+          mediaType: String(payload.mediaType ?? "application/octet-stream"),
+        });
+      if (payload.action === "asset")
+        return ctx.runQuery(internal.artifactAssets.contentForLink, { bindingId, assetId: payload.assetId as Id<"artifactAssets"> });
+      throw new Error("PAYLOAD_ACTION_UNKNOWN");
     }
 
     if (args.operation === "channel")

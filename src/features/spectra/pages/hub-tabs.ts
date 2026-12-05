@@ -1,7 +1,16 @@
 import type { SpectraOpenObject } from "@/stores/spectra-context-store";
 
 /** A page in the top rail: the Library, a workspace, or picked work laid side by side (`workSet`, for this session only). */
-export type WorkspaceHubTab = { id: string; label: string; workspaceId?: string; workSet?: SpectraOpenObject[] };
+export type WorkspaceHubTab = {
+  id: string;
+  label: string;
+  workspaceId?: string;
+  workSet?: SpectraOpenObject[];
+  /** The blank Library tab "+" opened: one at a time, and "+" goes back to it. */
+  fresh?: true;
+  /** A "+" tab that went somewhere: a view of its own, as a browser's tab is, that never folds into another. */
+  own?: true;
+};
 
 /** A work set's tab says what is in it: "A and B", or "A, B and 3 more". */
 export function workSetLabel(titles: string[]) {
@@ -27,7 +36,7 @@ export function hubTabsWithoutWorkspace(
 }
 
 /**
- * One tab per place: the Library once, each workspace once (a work set is its
+ * One tab per place: the Library once (plus the one "+" opened), each workspace once (a work set is its
  * own thing and always stays). A duplicate gives way to the tab that is open,
  * so collapsing never moves the person somewhere else.
  */
@@ -35,7 +44,8 @@ export function distinctHubTabs(
   tabs: WorkspaceHubTab[],
   activeId: string | null,
 ): { tabs: WorkspaceHubTab[]; activeId: string | null } {
-  const placeOf = (tab: WorkspaceHubTab) => (tab.workSet ? `set:${tab.id}` : `place:${tab.workspaceId ?? ""}`);
+  // The "+" tab is a second, separate view of the Library: it never folds into the first.
+  const placeOf = (tab: WorkspaceHubTab) => (tab.workSet || tab.own ? `own:${tab.id}` : tab.fresh ? "fresh" : `place:${tab.workspaceId ?? ""}`);
   const kept = new Map<string, WorkspaceHubTab>();
   for (const tab of tabs) {
     const place = placeOf(tab);

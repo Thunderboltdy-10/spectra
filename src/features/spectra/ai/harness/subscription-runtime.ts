@@ -93,11 +93,18 @@ const CONNECTION_IDLE_MS = 5 * 60_000;
 const HUB_REUSE_MS = 45_000;
 const STATUS_TIMEOUT_MS = 12_000;
 /**
- * Nothing at all from the CLI for this long means it has gone away. Twice the
- * longest healthy gap in the launch traces (64 s of Codex reasoning between two
- * items, 2026-11-08), held to the 45–120 s range.
+ * Nothing at all from the CLI for this long means it has gone away. A lost
+ * connection is told at once, so this only catches a CLI that hangs. The
+ * launch traces had 64 s of Codex reasoning between two items (2026-11-08);
+ * high effort on the larger models thinks for minutes with nothing to show,
+ * and 120 s cut those runs off mid-thought, then retried them from scratch.
  */
-const IDLE_TIMEOUT_MS = 120_000;
+const IDLE_TIMEOUT_MS = 300_000;
+/**
+ * The run's own stall watch for a CLI runtime: past the CLI's idle limit, so a
+ * quiet CLI is caught here first and moves on through the runtime order.
+ */
+export const SUBSCRIPTION_STALL_MS = IDLE_TIMEOUT_MS + 15_000;
 /** Starting a thread or a turn is bookkeeping; it should never take long. */
 const CONTROL_TIMEOUT_MS = 25_000;
 /** A warm app-server is reused for this many threads, then replaced. */
@@ -693,7 +700,11 @@ function routeCodexNotification(stream: TurnStream, method: string, params: Reco
   } else if (method === "error") {
     const error = params.error as { message?: string } | undefined;
     if (!params.willRetry) stream.push({ type: "completed", error: error?.message ?? "Codex reported an error." });
-    else traceEvent("codex.retrying", { message: error?.message?.slice(0, 200) });
+    else {
+      // Codex is retrying on its own (a dropped stream, a busy server): alive, not silent.
+      traceEvent("codex.retrying", { message: error?.message?.slice(0, 200) });
+      stream.push({ type: "activity" });
+    }
   } else stream.push({ type: "activity" });
 }
 
@@ -712,6 +723,8 @@ async function readTurn(input: {
   onText: (delta: string) => void;
   onToolDraft?: (draft: { id: string; name: string; arguments: string }) => void;
   onReasoning?: (delta: string) => void;
+  /** Any event at all: the run's stall watch hears that the CLI is still working. */
+  onAlive?: () => void;
   model: string;
   provider: string;
   mark: { firstReasoning?: number; firstText?: number };
@@ -724,6 +737,7 @@ async function readTurn(input: {
     const event = toolCalls.length
       ? await input.stream.next(input.signal, TOOL_BATCH_MS)
       : await input.stream.next(input.signal);
+    if (event) input.onAlive?.();
     if (event?.type === "draft") input.onToolDraft?.({ id: event.id, name: event.name, arguments: event.arguments });
     // While a batch of tool calls gathers, a sign of life must not hold it open.
     if (toolCalls.length && (event?.type === "activity" || event?.type === "draft")) {
@@ -919,6 +933,7 @@ function codexModelCaller(target: RuntimeTarget): DisposableModelCaller {
         signal: input.signal,
         onText: input.onText,
         onReasoning: input.onReasoning,
+        onAlive: input.onAlive,
         model,
         provider: "codex",
         mark,
@@ -1196,6 +1211,7 @@ function claudeModelCaller(target: RuntimeTarget): DisposableModelCaller {
       signal: input.signal,
       onText: input.onText,
       onReasoning: input.onReasoning,
+      onAlive: input.onAlive,
       ...(input.onToolDraft ? { onToolDraft: input.onToolDraft } : {}),
       model,
       provider: "claude",

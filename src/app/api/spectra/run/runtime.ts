@@ -3,11 +3,12 @@ import type { PassportKind } from "../../../../../shared/passport/prompts";
 
 const PASSPORT_KINDS: readonly PassportKind[] = ["everything", "project", "export"];
 /** A passport as the client sent it, or nothing. */
-function passportOf(value: unknown): { kind: PassportKind; app: string } | undefined {
+function passportOf(value: unknown): { kind: PassportKind; app: string; title?: string } | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { kind, app } = value as { kind?: unknown; app?: unknown };
+  const { kind, app, title } = value as { kind?: unknown; app?: unknown; title?: unknown };
   if (!PASSPORT_KINDS.includes(kind as PassportKind) || typeof app !== "string") return undefined;
-  return { kind: kind as PassportKind, app: app.trim().slice(0, 40) || "Other" };
+  const named = typeof title === "string" ? title.trim().slice(0, 88) : "";
+  return { kind: kind as PassportKind, app: app.trim().slice(0, 40) || "Other", ...(named ? { title: named } : {}) };
 }
 import { revertRun } from "./harness/revert-run";
 import { getSpectraModelId } from "@/features/spectra/ai/model-config";
@@ -18,7 +19,7 @@ import { requireActor } from "@/lib/auth-server";
 import { errorStatus } from "@/lib/route-handler";
 import { NextRequest } from "next/server";
 import { asOwner, verifyScheduledCallback } from "@/lib/scheduled-callback";
-import { runHarnessAttempt, stopLiveAttempt, type AttemptMode, type AttemptParams } from "./harness/attempt";
+import { runHarnessAttempt, stopLiveAttempt, tellMemory, type AttemptMode, type AttemptParams } from "./harness/attempt";
 import { AGENT_UNAVAILABLE, AGENT_UNAVAILABLE_MESSAGE } from "./harness/agents";
 import { loadRunAttachments, persistRunAttachments } from "./harness/attachments";
 import type {
@@ -474,6 +475,17 @@ async function handleSpectraRunRequestInLog(request: NextRequest) {
       return Response.json(await mutate("spectraRuns:clearRetainedAgent", { runId }));
     } catch (error) {
       return new Response(publicError(error), { status: 409 });
+    }
+  }
+
+  // Typed into the notes on Profile: filed in the background, never a conversation.
+  if (action === "tell_memory") {
+    const said = body.prompt?.trim();
+    if (!said) return new Response("Write what to remember first.", { status: 400 });
+    try {
+      return Response.json(await tellMemory(actor.clerkId, said.slice(0, 4_000)));
+    } catch (error) {
+      return new Response(publicError(error), { status: 502 });
     }
   }
 

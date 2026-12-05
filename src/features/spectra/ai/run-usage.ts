@@ -103,3 +103,13 @@ export function runUsageSnapshot<T extends object>(passUsage?: T) {
   if (!totals || totals.providerCalls === 0) return passUsage;
   return { ...(passUsage ?? {}), ...totals };
 }
+
+/** The model that did most of this run's work (most calls, then most output), for the run's record. */
+export function mainRunModel(): string | undefined {
+  const totals = ledger.getStore();
+  if (!totals) return undefined;
+  const ranked = Object.values(totals.byModel).sort(
+    (a, b) => b.calls - a.calls || b.output - a.output,
+  );
+  return ranked[0]?.model;
+}

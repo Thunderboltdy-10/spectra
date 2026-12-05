@@ -134,6 +134,8 @@ export type ModelCaller = (input: {
   onToolDraft?: (draft: { id: string; name: string; arguments: string }) => void;
   /** The model's reasoning (or its summary, where a provider gives only that). */
   onReasoning?: (delta: string) => void;
+  /** The provider is working with nothing to show yet (a CLI thinking, retrying on its own): not a stall. */
+  onAlive?: () => void;
 }) => Promise<ModelTurn>;
 
 export type PermissionDecision = "allow" | "ask" | "deny";
@@ -924,6 +926,7 @@ export async function runHarnessLoop(
           drafted.add(draft.id);
           hooks.onToolDraft({ id: draft.id, tool, label });
         },
+        onAlive: alive,
         onRetry: () => {
           alive();
           for (const id of drafts.withdraw()) hooks.onVisualDraft?.({ id, withdrawn: true });

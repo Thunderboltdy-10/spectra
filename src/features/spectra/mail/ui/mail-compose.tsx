@@ -7,7 +7,8 @@ import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { IconButton } from "@/components/ui/icon-button";
-import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Textarea } from "@/components/ui/textarea";
 import { SelectField } from "@/components/ui/select";
 import { SplitButton } from "@/components/ui/split-button";
 import { toast } from "@/components/ui/toast";
@@ -20,6 +21,7 @@ import { useQuery } from "../../data/use-kept-query";
 import { useAuthedArgs } from "../../data/use-authed-args";
 import { TaskLinks } from "../../components/task/task-links";
 import { goConnect, sendFailure } from "../connect-mail";
+import { boxName } from "./provider-mark";
 import { addRecipients, readRecipients, recipientLabel, type Recipient } from "../recipients";
 import { mondayMorning, sendLabel, tomorrowMorning } from "../when-words";
 
@@ -60,6 +62,7 @@ export function MailCompose({
   known,
   onClose,
   onTitle,
+  onBlank,
   onSent,
 }: {
   id: Id<"emailEnvelopes">;
@@ -69,6 +72,8 @@ export function MailCompose({
   onClose: () => void;
   /** Its name for the tab along the bottom: the subject, or what it is. */
   onTitle?: (id: Id<"emailEnvelopes">, title: string) => void;
+  /** Whether it is still a new email nobody has touched, so "+" opens it again rather than another. */
+  onBlank?: (id: Id<"emailEnvelopes">, blank: boolean) => void;
   /** After Send or Schedule; the email can be brought back with Undo. */
   onSent: (id: Id<"emailEnvelopes">, scheduled: boolean, sendAt: number) => void;
 }) {
@@ -87,6 +92,8 @@ export function MailCompose({
   const [busy, setBusy] = useState(false);
   const timer = useRef<number | null>(null);
   const pending = useRef<Draft | null>(null);
+  /** The words it started with (the signature, say): only those is still blank. */
+  const startWords = useRef("");
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -97,6 +104,7 @@ export function MailCompose({
   // The envelope is read once; after that the page holds what is typed.
   useEffect(() => {
     if (!row || draft) return;
+    startWords.current = plainWords(row.bodyHtml);
     setDraft({
       connectionId: row.connectionId,
       to: row.to,
@@ -149,10 +157,17 @@ export function MailCompose({
   }
 
   const senders = useMemo(() => boxes.filter((box) => box.state !== "needs_permission"), [boxes]);
-  const empty = draft ? !draft.to.length && !draft.cc.length && !draft.bcc.length && !draft.subject.trim() && !plainWords(draft.bodyHtml) && !draft.attachments.length : true;
+  const empty = draft
+    ? !draft.to.length && !draft.cc.length && !draft.bcc.length && !draft.subject.trim() && plainWords(draft.bodyHtml) === startWords.current && !draft.attachments.length
+    : true;
   useEffect(() => {
     blank.current = row?.state === "draft" && Boolean(draft) && empty;
   }, [row?.state, draft, empty]);
+  const untouched = row?.state === "draft" && Boolean(draft) && empty && !row.replyTo;
+  useEffect(() => {
+    onBlank?.(id, untouched);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [untouched, id]);
 
   // The tab along the bottom shows the subject as it is typed.
   const tabTitle = draft ? draft.subject.trim() || (row?.replyTo ? `Reply to ${row.replyTo.from ?? "an email"}` : "New email") : "";
@@ -350,14 +365,19 @@ export function MailCompose({
           </div>
           <RecipientField label="To" value={draft.to} known={known} autoFocus={!draft.to.length && !replying} onChange={(to) => change({ to })}>
             {showCopies ? null : (
-              <button type="button" className="mail-copies" onClick={() => setShowCopies(true)}>
-                Cc Bcc
+              <button type="button" className="mail-copies" aria-expanded={false} onClick={() => setShowCopies(true)}>
+                Cc Bcc{draft.cc.length + draft.bcc.length ? ` (${draft.cc.length + draft.bcc.length})` : ""}
               </button>
             )}
           </RecipientField>
           {showCopies ? (
             <>
-              <RecipientField label="Cc" value={draft.cc} known={known} onChange={(cc) => change({ cc })} />
+              <RecipientField label="Cc" value={draft.cc} known={known} onChange={(cc) => change({ cc })}>
+                <button type="button" className="mail-copies" aria-expanded onClick={() => setShowCopies(false)} title="Hide Cc and Bcc">
+                  <Icon name="chevronUp" size={13} />
+                  Hide
+                </button>
+              </RecipientField>
               <RecipientField label="Bcc" value={draft.bcc} known={known} onChange={(bcc) => change({ bcc })} />
             </>
           ) : null}
@@ -374,6 +394,13 @@ export function MailCompose({
         </div>
 
         <div className="mail-attach">
+          {account ? (
+            <SignatureButton
+              box={account}
+              bodyHtml={draft.bodyHtml}
+              onInsert={(signature) => change({ bodyHtml: `${draft.bodyHtml}<p></p><p>${escapeHtml(signature).replace(/\n/g, "<br>")}</p>` })}
+            />
+          ) : null}
           <TaskLinks
             bare
             canEdit
@@ -426,6 +453,60 @@ export function MailCompose({
         }}
       />
     </article>
+  );
+}
+
+const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/**
+ * The signature, from the email itself: adds the account's signature where it
+ * is missing, or, for an account without one, writes it here once (saved to
+ * the account, so new emails from it start with it).
+ */
+function SignatureButton({ box, bodyHtml, onInsert }: { box: MailboxWire; bodyHtml: string; onInsert: (signature: string) => void }) {
+  const setMailbox = useMutation(api.mail.setMailbox);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const signature = box.signature.trim();
+  const flat = (words: string) => words.replace(/\s+/g, " ").trim();
+  if (signature && flat(plainWords(bodyHtml)).includes(flat(signature))) return null;
+  if (signature)
+    return (
+      <button type="button" className="mail-sign" onClick={() => onInsert(signature)}>
+        <Icon name="edit" size={13} />
+        Add signature
+      </button>
+    );
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" className="mail-sign">
+          <Icon name="edit" size={13} />
+          Add signature
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" side="bottom" className="mail-sign-pop">
+        <Textarea autoFocus rows={4} value={text} maxLength={2000} placeholder="Your name, class or role" onChange={(event) => setText(event.target.value)} />
+        <p>Saved for {boxName(box)}: new emails from it start with it.</p>
+        <Button
+          size="sm"
+          disabled={!text.trim() || saving}
+          onClick={() => {
+            setSaving(true);
+            void setMailbox({ mailboxId: box.id, signature: text.trim() })
+              .then(() => {
+                onInsert(text.trim());
+                setOpen(false);
+              })
+              .catch((error) => toast.error(words(error)))
+              .finally(() => setSaving(false));
+          }}
+        >
+          Save and add
+        </Button>
+      </PopoverContent>
+    </Popover>
   );
 }
 

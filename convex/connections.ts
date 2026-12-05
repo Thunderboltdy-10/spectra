@@ -256,3 +256,39 @@ export const source = query({
     return null;
   },
 });
+
+/** Files already synced from a computer folder that sits inside a cloud drive, read per mount. */
+const ALSO_ON_READ = { mounts: 40, files: 2_000, names: 300 } as const;
+const fileKey = (name: string) => name.trim().toLowerCase();
+
+/**
+ * Which of these file names Spectra already has from a computer folder that
+ * lives inside OneDrive, Google Drive or the like (the Bridge marks those).
+ * The Add sheet shows "Already on <computer>" on them, so bringing the same
+ * file in again through Microsoft or Google is a choice, not an accident.
+ */
+export const alsoOnComputers = query({
+  args: { names: v.array(v.string()) },
+  handler: async (ctx, { names }) => {
+    const actor = await me(ctx);
+    if (!actor || !names.length) return {} as Record<string, string>;
+    const wanted = new Set(names.slice(0, ALSO_ON_READ.names).map(fileKey));
+    const mounts = (await ctx.db.query("bridgeMounts").withIndex("by_account_state", (q) => q.eq("accountId", actor.accountId).eq("state", "active")).take(ALSO_ON_READ.mounts))
+      .filter((mount) => mount.doubleSyncRisk || mount.cloudKey);
+    const found: Record<string, string> = {};
+    const deviceNames = new Map<string, string>();
+    let read = 0;
+    for (const mount of mounts) {
+      if (read >= ALSO_ON_READ.files) break;
+      const replicas = await ctx.db.query("workReplicas").withIndex("by_mount", (q) => q.eq("mountId", mount._id)).take(ALSO_ON_READ.files - read);
+      read += replicas.length;
+      for (const replica of replicas) {
+        const name = replica.relativePath?.split("/").pop();
+        if (!name || !wanted.has(fileKey(name)) || found[fileKey(name)]) continue;
+        if (!deviceNames.has(String(mount.deviceId))) deviceNames.set(String(mount.deviceId), (await ctx.db.get(mount.deviceId))?.name ?? "your computer");
+        found[fileKey(name)] = deviceNames.get(String(mount.deviceId))!;
+      }
+    }
+    return found;
+  },
+});

@@ -6,7 +6,7 @@ import { openWorkInSide, sideClick } from "@/features/spectra/components/side-op
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Icon } from "@/components/icons";
+import { Icon, type IconName } from "@/components/icons";
 import { presentNode } from "@/features/spectra/artifacts/presentation";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 import { IconButton } from "@/components/ui/icon-button";
@@ -34,7 +34,7 @@ import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { FeedbackButton } from "./feedback-button";
 import { MessageLetter } from "./message-letter";
-import { reviewShareInvitations, type ShellNotification } from "./shell-notifications";
+import { reviewShareInvitations, SHARE_INVITATIONS_HREF, type ShellNotification } from "./shell-notifications";
 import { useShellNotifications } from "./use-shell-notifications";
 import { NeedsYouRow, needsYouCountWords, useNeedsYou, type NeedsYouList } from "@/features/spectra/sync/needs-you";
 import { WorkingMark } from "@/components/ui/skeleton";
@@ -281,7 +281,7 @@ export function Rail() {
   const [reading, setReading] = useState<SpectraSchoolMessage | null>(null);
   const openNotification = useCallback(
     (item: ShellNotification) => {
-      if (item.kind === "message") setReading(item.message ?? null);
+      if (item.kind === "message" || item.kind === "feedback") setReading(item.message ?? null);
       else if (item.kind === "share") reviewShareInvitations(router);
       else if (item.href || !openWorkInSide(item.artifactId)) router.push(item.href ?? `/library/${encodeURIComponent(item.artifactId)}`);
       void notifications.markRead(item);
@@ -397,27 +397,6 @@ export function Rail() {
               <IconButton icon="sidebar" label="Collapse the rail" size="compact" tooltipSide="bottom" onClick={toggle} />
             </>
           )}
-        </div>
-
-        <div className={cn("px-2 pb-1", collapsed && "flex justify-center")}>
-          <Tooltip label="Search" shortcut="Ctrl K" side="right" disabled={!collapsed} className={collapsed ? undefined : "flex w-full"}>
-            <button
-              type="button"
-              aria-label="Search"
-              aria-keyshortcuts="Control+K"
-              className={cn("spectra-rail-search", collapsed && "is-collapsed")}
-              onClick={() => spectraBus.emit("shell.openCommandBar", {})}
-              {...commandTarget("work.search")}
-            >
-              <Icon name="search" size={16} aria-hidden="true" />
-              {collapsed ? null : (
-                <>
-                  <span data-sidebar-expanded="" className="min-w-0 flex-1 truncate text-left">Search</span>
-                  <kbd data-sidebar-expanded="" className="spectra-rail-search-key">Ctrl K</kbd>
-                </>
-              )}
-            </button>
-          </Tooltip>
         </div>
 
         <nav ref={railNavRef} aria-label="Main destinations" className="spectra-shell-nav relative flex flex-col gap-px px-2" onMouseLeave={settleMarker}>
@@ -548,6 +527,18 @@ export function Rail() {
           <div className={collapsed ? undefined : "min-w-0 flex-1"}>
             <AccountMenu identity={identity} collapsed={collapsed} />
           </div>
+          <Tooltip label="Search" shortcut="Ctrl K" side={collapsed ? "right" : "top"}>
+            <button
+              type="button"
+              aria-label="Search"
+              aria-keyshortcuts="Control+K"
+              className="feedback-trigger"
+              onClick={() => spectraBus.emit("shell.openCommandBar", {})}
+              {...commandTarget("work.search")}
+            >
+              <Icon name="search" size={16} aria-hidden="true" />
+            </button>
+          </Tooltip>
           <Tooltip label="Notifications" side={collapsed ? "right" : "top"}>
             <button
               type="button"
@@ -821,6 +812,57 @@ function RestorableNotice({ item, onRestore, children }: { item: ShellNotificati
   );
 }
 
+const NOTIFICATION_MARK: Record<ShellNotification["kind"], IconName> = {
+  comment: "conversations",
+  planner: "task",
+  timetable: "calendar",
+  share: "share",
+  sharing: "people",
+  message: "mail",
+  "source-delete": "trash",
+  feedback: "reply",
+};
+
+function NotificationHeading({ children }: { children: ReactNode }) {
+  return <p className="px-2.5 pb-0.5 pt-2 text-micro font-semibold text-[var(--text-tertiary)] first:pt-1">{children}</p>;
+}
+
+function NotificationRow({ item, onChoose, onRestore }: { item: ShellNotification; onChoose: (item: ShellNotification) => void; onRestore: (item: ShellNotification) => Promise<void> }) {
+  const unread = !item.readAt && item.kind !== "share" && item.kind !== "sharing";
+  const face = (
+    <>
+      <Icon name={NOTIFICATION_MARK[item.kind]} size={15} className="mt-px shrink-0 text-[var(--text-tertiary)]" />
+      <span className="min-w-0 flex-1">
+        <strong className="block truncate text-micro font-semibold">{item.title}</strong>
+        <span className="mt-0.5 line-clamp-2 block text-micro leading-3.5 text-[var(--text-secondary)]">{item.detail}</span>
+      </span>
+      {unread ? <i className="mt-1 size-1.5 shrink-0 rounded-full bg-[var(--brand-primary)]" /> : null}
+    </>
+  );
+  const row = "flex w-full gap-2.5 rounded-control px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]";
+  // Deleted at its source: Restore sits on the row, so putting it back is one click.
+  if (item.restorable)
+    return (
+      <RestorableNotice item={item} onRestore={onRestore}>
+        <Link href={item.href ?? `/library/${encodeURIComponent(item.artifactId)}`} prefetch={false} onClick={() => onChoose(item)} className="flex min-w-0 flex-1 gap-2.5">
+          {face}
+        </Link>
+      </RestorableNotice>
+    );
+  // A message, or a reply to feedback, opens where it is read, not on a page of its own.
+  if (item.kind === "message" || item.kind === "feedback")
+    return (
+      <button type="button" onClick={() => onChoose(item)} className={row}>
+        {face}
+      </button>
+    );
+  return (
+    <Link href={item.href ?? `/library/${encodeURIComponent(item.artifactId)}`} prefetch={false} onClick={sideClick(() => onChoose(item))} className={row}>
+      {face}
+    </Link>
+  );
+}
+
 function NotificationsPanel({
   needsYou,
   items,
@@ -855,6 +897,12 @@ function NotificationsPanel({
       window.removeEventListener("pointerdown", onPointer);
     };
   }, [onClose]);
+  // Unread first, then the rest; each row says by its mark what kind it is.
+  const shown = items.slice(0, 30);
+  const groups = [
+    { label: "New", items: shown.filter((item) => !item.readAt && item.kind !== "share" && item.kind !== "sharing") },
+    { label: needsYou?.count || shown.some((item) => !item.readAt && item.kind !== "share" && item.kind !== "sharing") ? "Earlier" : "Recent", items: shown.filter((item) => item.readAt || item.kind === "share" || item.kind === "sharing") },
+  ].filter((group) => group.items.length);
   return (
     <section
       ref={panelRef}
@@ -879,8 +927,8 @@ function NotificationsPanel({
       </header>
       <div className="spectra-thin-scrollbar max-h-[480px] min-h-0 flex-1 overflow-y-auto p-1.5">
         {needsYou?.count ? (
-          <section aria-label="Needs you" className="mb-1 border-b border-[var(--border-subtle)] pb-1" data-needs-you-bell>
-            <p className="px-2.5 pb-0.5 pt-1 text-micro font-semibold text-[var(--text-tertiary)]">Needs you</p>
+          <section aria-label="Needs you" data-needs-you-bell>
+            <NotificationHeading>Needs you</NotificationHeading>
             <ul>
               {needsYou.entries.map((entry) => (
                 <NeedsYouRow key={entry.id} entry={entry} onChoose={onClose} />
@@ -888,50 +936,38 @@ function NotificationsPanel({
             </ul>
           </section>
         ) : null}
-        {items.slice(0, 30).map((item) => {
-          const face = (
-            <>
-              <span className="min-w-0 flex-1">
-                <strong className="block truncate text-micro font-semibold">{item.title}</strong>
-                <span className="mt-0.5 line-clamp-2 block text-micro leading-3.5 text-[var(--text-secondary)]">{item.detail}</span>
-              </span>
-              {!item.readAt && item.kind !== "share" && item.kind !== "sharing" ? <i className="mt-1 size-1.5 shrink-0 rounded-full bg-[var(--brand-primary)]" /> : null}
-            </>
-          );
-          const row = "flex w-full gap-2.5 rounded-control px-2.5 py-2 text-left hover:bg-[var(--bg-hover)]";
-          // Deleted at its source: Restore sits on the row, so putting it back is one click.
-          if (item.restorable)
-            return (
-              <RestorableNotice key={`${item.kind}:${item.id}`} item={item} onRestore={onRestore}>
-                <Link
-                  href={item.href ?? `/library/${encodeURIComponent(item.artifactId)}`}
-                  prefetch={false}
-                  onClick={() => onChoose(item)}
-                  className="flex min-w-0 flex-1 gap-2.5"
-                >
-                  {face}
-                </Link>
-              </RestorableNotice>
-            );
-          // A message opens where it is read, not on a page of its own.
-          return item.kind === "message" ? (
-            <button key={`${item.kind}:${item.id}`} type="button" onClick={() => onChoose(item)} className={row}>
-              {face}
-            </button>
-          ) : (
-            <Link
-              key={`${item.kind}:${item.id}`}
-              href={item.href ?? `/library/${encodeURIComponent(item.artifactId)}`}
-              prefetch={false}
-              onClick={sideClick(() => onChoose(item))}
-              className={row}
-            >
-              {face}
-            </Link>
-          );
-        })}
-        {!items.length && !loading && !needsYou?.count ? <p className="px-4 py-8 text-center text-micro text-[var(--text-tertiary)]">You are all caught up.</p> : null}
+        {groups.map((group) => (
+          <section key={group.label} aria-label={group.label}>
+            <NotificationHeading>{group.label}</NotificationHeading>
+            {group.items.map((item) => (
+              <NotificationRow key={`${item.kind}:${item.id}`} item={item} onChoose={onChoose} onRestore={onRestore} />
+            ))}
+          </section>
+        ))}
+        {!items.length && !loading && !needsYou?.count ? (
+          <div className="px-6 py-8 text-center">
+            <p className="text-caption font-semibold">You are all caught up.</p>
+            <p className="mt-1 text-micro leading-4 text-[var(--text-tertiary)]">Replies to your feedback, messages from your school, shares and reminders arrive here.</p>
+          </div>
+        ) : null}
       </div>
+      <footer className="flex items-center gap-1 border-t border-[var(--border-subtle)] px-1.5 py-1.5">
+        <Link href={SHARE_INVITATIONS_HREF} prefetch={false} onClick={onClose} className="flex h-7 items-center gap-1.5 rounded-chip px-2 text-micro text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]">
+          <Icon name="people" size={14} />
+          Shared with you
+        </Link>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            spectraBus.emit("feedback.open", {});
+          }}
+          className="ml-auto flex h-7 items-center gap-1.5 rounded-chip px-2 text-micro text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        >
+          <Icon name="reply" size={14} />
+          Send feedback
+        </button>
+      </footer>
     </section>
   );
 }

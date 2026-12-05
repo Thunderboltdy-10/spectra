@@ -395,9 +395,16 @@
   position: relative;
 }
 
-/* Stacked under the story on a narrow page, the moves come sooner. */
+/* Stacked under the story on a narrow page, the moves come sooner. Side by
+   side, both folds stop at the same height, so their fades and Show all line up. */
 .morning-story-fold {
   --morning-limit-px: 300;
+}
+
+@media (min-width: 1280px) {
+  .morning-story-fold {
+    --morning-limit-px: 372;
+  }
 }
 
 .morning-scroll {

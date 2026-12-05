@@ -719,6 +719,7 @@ export const beginRun = mutation({
       v.object({
         kind: v.union(v.literal("everything"), v.literal("project"), v.literal("export")),
         app: v.string(),
+        title: v.optional(v.string()),
       }),
     ),
     sourceSurface: vSurface,
@@ -1069,13 +1070,23 @@ export const beginRun = mutation({
         status: "active",
         messageCount: 0,
         readSchemaVersion: 1,
-        ...(args.passport ? { passport: { kind: args.passport.kind, app: args.passport.app.trim().slice(0, 40) || "Other", at: now } } : {}),
+        ...(args.passport
+          ? {
+              passport: {
+                kind: args.passport.kind,
+                app: args.passport.app.trim().slice(0, 40) || "Other",
+                ...(args.passport.title?.trim() ? { title: args.passport.title.trim().slice(0, 88) } : {}),
+                at: now,
+              },
+            }
+          : {}),
         createdAt: now,
         updatedAt: now,
       });
       thread = await ctx.db.get(threadId);
     }
-    const nodeId = await ensureThreadWorkspacePlacement(ctx, {
+    // A passport is read out of sight: its thread is no conversation of the person's, so it gets no place in the Library.
+    const nodeId = thread?.passport ? undefined : await ensureThreadWorkspacePlacement(ctx, {
       threadId,
       ownerAccountId: actor._id,
       workspaceId,
@@ -1275,6 +1286,8 @@ export const beginRun = mutation({
         projectionVersion: RUN_TAB_PROJECTION_VERSION,
         threadTitle: thread?.title ?? title,
         runSummary,
+        // Nor a tab on the rail: the passport page shows its progress.
+        ...(thread?.passport ? { hiddenAt: now } : {}),
         createdAt: now,
         updatedAt: now,
       });

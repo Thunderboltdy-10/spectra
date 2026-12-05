@@ -21,13 +21,19 @@
   flex: none;
   place-items: center;
 }
+/* The name, and under it, small, the folder it is kept in. */
 .spectra-artifact-identity {
   display: flex;
   min-width: 0;
   flex: 1 1 auto;
-  align-items: baseline;
-  gap: 14px;
-  padding-top: 3px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding-top: 1px;
+}
+.spectra-artifact-identity .work-origin {
+  margin-top: -1px;
+  line-height: 16px;
 }
 .spectra-artifact-studio[data-studio-mode] .spectra-artifact-title {
   min-width: 4ch;
@@ -64,14 +70,7 @@
 }
 .spectra-artifact-identity > .flex,
 .spectra-artifact-identity > .work-origin {
-  flex-shrink: 1000;
-}
-/* No room for both: the name stays, and where it is kept is its folder alone. */
-@container work-header (max-width: 34rem) {
-  .spectra-artifact-identity .work-origin-path,
-  .spectra-artifact-identity > .flex > span {
-    display: none;
-  }
+  max-width: 100%;
 }
 
 .work-description {

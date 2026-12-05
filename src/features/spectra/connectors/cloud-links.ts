@@ -71,8 +71,17 @@ export const providerOfKind = (kind: CloudKind): CloudProvider =>
   kind === "notion_page" ? "notion" : kind.startsWith("onedrive_") ? "microsoft" : "google";
 
 /** The provider's own sign-in; Microsoft is asked only for `abilities`, and `connectionId` adds them to that account. */
-export function connectHref(provider: CloudProvider, returnTo: string, options: { abilities?: readonly Ability[]; connectionId?: string } = {}) {
-  const query = new URLSearchParams({ return: returnTo });
+export function connectHref(provider: CloudProvider, returnTo: string, options: { abilities?: readonly Ability[]; connectionId?: string; browse?: boolean } = {}) {
+  // Signing in again to an account already here (more permissions, a lapsed token) comes back
+  // marked, so the page says it's done instead of asking to name a new connection.
+  let back = returnTo;
+  if (options.connectionId) {
+    const url = new URL(returnTo, "http://spectra.local");
+    url.searchParams.set("again", "1");
+    back = `${url.pathname}${url.search}${url.hash}`;
+  }
+  const query = new URLSearchParams({ return: back });
+  if (options.browse) query.set("browse", "1");
   if (options.abilities?.length) query.set("abilities", options.abilities.join(","));
   if (options.connectionId) query.set("connection", options.connectionId);
   return `/api/spectra/connectors/${provider}/connect?${query.toString()}`;
@@ -119,6 +128,18 @@ async function post<T>(path: string, body: Record<string, unknown>, fallback: st
 }
 
 export type NotionPageChoice = { id: string; title: string; url?: string; editedAt?: string; icon?: string; inDatabase?: boolean };
+
+export type NotionTreePage = { id: string; title: string; icon?: string; editedAt?: string; parentId?: string; group?: string };
+export type NotionTreeContainer = { id: string; title: string; kind: "database" | "page" };
+
+/** Every page shared with Spectra, with the database and group each sits in, so the Add sheet can browse it like folders. */
+export function notionTree(connectionId: string) {
+  return post<{ pages: NotionTreePage[]; containers: NotionTreeContainer[]; more: boolean }>(
+    "/api/spectra/connectors/notion/tree",
+    { connectionId },
+    "Notion didn't answer. Try again.",
+  );
+}
 
 export function searchNotionPages(connectionId: string, query: string, cursor?: string | null) {
   return post<{ pages: NotionPageChoice[]; cursor: string | null }>(
@@ -274,7 +295,7 @@ export function exportCloud(input: { kind: CloudKind; connectionId: string; work
 
 /* ------------------------------------------------------------ Google Picker */
 
-type PickerConfig = { accessToken: string; developerKey: string; appId: string };
+type PickerConfig = { accessToken: string; developerKey: string; appId: string; browse?: { offered: boolean; allowed: boolean } };
 type PickedDoc = { id: string; name?: string; mimeType?: string };
 export type DrivePick = { id: string; name: string; folder: boolean; kind?: CloudKind };
 
@@ -341,14 +362,53 @@ const KIND_OF_MIME: Record<string, CloudKind> = {
   "application/vnd.google-apps.presentation": "google_slides",
 };
 
+const driveTokens = new Map<string, { config: PickerConfig; until: number }>();
+
+async function driveConfig(connectionId: string, fresh = false) {
+  const kept = driveTokens.get(connectionId);
+  if (!fresh && kept && kept.until > Date.now()) return kept.config;
+  const response = await requestSpectra(`/api/spectra/connectors/google/picker?connection=${encodeURIComponent(connectionId)}`, { cache: "no-store" });
+  if (!response.ok) throw new Error(await failureOf(response, "Google didn't answer. Try again."));
+  const config = (await response.json()) as PickerConfig;
+  driveTokens.set(connectionId, { config, until: Date.now() + 40 * 60_000 });
+  return config;
+}
+
+/** Whether this Google account lets Spectra list its whole Drive, and whether this Spectra offers it. */
+export async function driveAccess(connectionId: string) {
+  const config = await driveConfig(connectionId);
+  return { offered: !!config.browse?.offered, allowed: !!config.browse?.allowed, picker: !!config.developerKey };
+}
+
+/**
+ * One Drive folder's folders, Docs, Sheets and Slides, read by the browser
+ * straight from Google with the account's own short-lived token. Listing
+ * copies nothing: a file comes into Spectra only once it is picked.
+ */
+export async function listDrive(connectionId: string, folderId: string | null): Promise<DrivePick[]> {
+  const { accessToken } = await driveConfig(connectionId);
+  const mimes = [...PICKER_MIMES.split(","), "application/vnd.google-apps.folder"].map((mime) => `mimeType = '${mime}'`).join(" or ");
+  const q = `'${(folderId ?? "root").replace(/'/g, "")}' in parents and trashed = false and (${mimes})`;
+  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent("files(id,name,mimeType)")}&orderBy=${encodeURIComponent("folder,name")}&pageSize=200&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+  const response = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` } });
+  if (response.status === 401) driveTokens.delete(connectionId);
+  if (!response.ok) throw new Error(response.status === 404 ? "That folder isn't in Drive anymore." : "Drive didn't answer. Try again.");
+  const body = (await response.json()) as { files?: Array<{ id: string; name: string; mimeType: string }> };
+  return (body.files ?? []).map((file) => ({
+    id: file.id,
+    name: file.name || "Untitled",
+    folder: file.mimeType === "application/vnd.google-apps.folder",
+    kind: KIND_OF_MIME[file.mimeType],
+  }));
+}
+
 /**
  * Drive's own picker for the Add sheet: several files and folders at once.
  * Resolves with what was picked, or nothing when it is closed.
  */
 export async function pickDriveItems(connectionId: string): Promise<DrivePick[]> {
-  const response = await requestSpectra(`/api/spectra/connectors/google/picker?connection=${encodeURIComponent(connectionId)}`, { cache: "no-store" });
-  if (!response.ok) throw new Error(await failureOf(response, "Google didn't answer. Try again."));
-  const config = (await response.json()) as PickerConfig;
+  const config = await driveConfig(connectionId, true);
+  if (!config.developerKey) throw new Error("Google's file picker isn't set up on this Spectra.");
   await loadPicker();
   const google = (window as unknown as { google: { picker: Record<string, any> } }).google; // eslint-disable-line @typescript-eslint/no-explicit-any -- Google's picker has no types here
   return new Promise<DrivePick[]>((resolve) => {

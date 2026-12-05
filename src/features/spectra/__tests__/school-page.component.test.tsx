@@ -91,8 +91,6 @@ describe("School page", () => {
     render(<SchoolPage />);
     expect(screen.queryAllByText(/Nothing due/)).toHaveLength(0);
     expect(screen.queryAllByLabelText("Nothing due", { exact: true })).toHaveLength(0);
-    fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
-    expect(screen.queryAllByText(/Nothing due/)).toHaveLength(0);
     fireEvent.click(screen.getByRole("tab", { name: "Classes" }));
     expect(screen.queryAllByText(/Nothing due/)).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: /Physics HL/ }));
@@ -103,8 +101,6 @@ describe("School page", () => {
     mocks.data["school:tasks"] = { tasks: [] };
     render(<SchoolPage />);
     expect(screen.getByText(/^Nothing due this week\./)).toBeTruthy();
-    expect(screen.getByText("Nothing due", { exact: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
     expect(screen.getByText("Nothing due", { exact: true })).toBeTruthy();
   });
 
@@ -163,11 +159,18 @@ describe("School page", () => {
     expect(screen.getByText("Lab report")).toBeTruthy();
   });
 
-  it("remembers the section in the address", () => {
+  it("has two sections, Overview with what syncs and Classes, and remembers the section in the address", () => {
     render(<SchoolPage />);
-    fireEvent.click(screen.getByRole("tab", { name: "Choose what syncs" }));
-    expect(new URL(window.location.href).searchParams.get("section")).toBe("sync");
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Overview", "Classes"]);
     expect(screen.getByText("Current tasks")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Classes" }));
+    expect(new URL(window.location.href).searchParams.get("section")).toBe("classes");
+  });
+
+  it("opens old Tasks and Sync links on the Overview", () => {
+    window.history.replaceState(null, "", "/school?section=sync");
+    render(<SchoolPage />);
+    expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("offers only what ManageBac can bring in", () => {
@@ -175,7 +178,6 @@ describe("School page", () => {
     preferences.kinds.push({ ...preferences.kinds[0], kind: "cas", label: "CAS", available: false, unavailableReason: "Not shared.", mode: "off" });
     render(<SchoolPage />);
     expect(screen.queryByRole("tab", { name: "CAS" })).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "Choose what syncs" }));
     expect(screen.getByText("Current tasks")).toBeTruthy();
     expect(screen.queryByText("CAS")).toBeNull();
   });

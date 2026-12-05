@@ -50,7 +50,7 @@ export type GoogleDocument = {
   title?: string;
   revisionId?: string;
   body?: { content?: StructuralElement[] };
-  lists?: Record<string, { listProperties?: { nestingLevels?: Array<{ glyphType?: string; glyphSymbol?: string }> } }>;
+  lists?: Record<string, { listProperties?: { nestingLevels?: Array<{ glyphType?: string; glyphSymbol?: string; glyphFormat?: string; startNumber?: number }> } }>;
   inlineObjects?: Record<string, {
     inlineObjectProperties?: { embeddedObject?: { title?: string; description?: string; imageProperties?: { contentUri?: string } } };
   }>;
@@ -111,8 +111,10 @@ function listKind(doc: GoogleDocument, bullet: Paragraph["bullet"]): ListKind | 
   const level = doc.lists?.[bullet.listId]?.listProperties?.nestingLevels?.[bullet.nestingLevel ?? 0];
   if (level?.glyphType && NUMBERED_GLYPHS.has(level.glyphType)) return "numbered";
   if (level?.glyphSymbol) return "bulleted";
-  // A checklist has neither a numbering glyph nor a symbol.
-  return level ? "todo" : "bulleted";
+  // A document exported from another app can number with no glyph type: a number format, or only a start number.
+  if (level && level.glyphType !== "NONE" && ((level.glyphFormat && /%\d\s*[.)]|\(%\d/.test(level.glyphFormat)) || level.startNumber !== undefined)) return "numbered";
+  // A checklist has neither a numbering glyph, a number nor a symbol.
+  return level && level.glyphType !== "NONE" ? "todo" : "bulleted";
 }
 
 function headingLevel(style: string | undefined) {

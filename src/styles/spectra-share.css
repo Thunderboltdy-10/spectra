@@ -479,40 +479,6 @@
   font-weight: 600;
   transition: background-color var(--motion-fast, 120ms) ease, color var(--motion-fast, 120ms) ease;
 }
-/* Share, always in the header: the one way to send a copy or invite people. */
-.artifact-share-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control, 8px);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 600;
-  transition:
-    background-color var(--motion-fast, 120ms) var(--ease-standard),
-    border-color var(--motion-fast, 120ms) var(--ease-standard);
-}
-.artifact-share-button svg {
-  transition: transform var(--motion-base, 220ms) var(--ease-spring, var(--ease-standard));
-}
-.artifact-share-button:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-strong, var(--border-default));
-}
-.artifact-share-button:hover svg {
-  transform: translate(1px, -1px);
-}
-.artifact-share-button:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--focus-ring-color);
-}
-@media (prefers-reduced-motion: reduce) {
-  .artifact-share-button:hover svg { transform: none; }
-}
 .shared-people-button:hover,
 .shared-people-button[data-state="open"] {
   background: var(--bg-hover);

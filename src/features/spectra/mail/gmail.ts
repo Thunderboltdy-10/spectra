@@ -13,6 +13,7 @@ import {
   type MoveTarget,
   type WellKnown,
 } from "./mail-types";
+import { pause, slowDownWait } from "./slow-down";
 
 /*
  * Reading Gmail from the browser (05-mail.md, "Stage B"), as Outlook is read:
@@ -60,13 +61,17 @@ export function knowGmailAddress(connectionId: string, address: string) {
   accountOf(connectionId).address = address;
 }
 
-async function gmail<T>(connectionId: string, path: string, init: RequestInit = {}, retried = false): Promise<T> {
+async function gmail<T>(connectionId: string, path: string, init: RequestInit = {}, retried = false, waited = false): Promise<T> {
   const token = await tokenFor(connectionId, retried);
   const response = await fetch(`${GMAIL}${path}`, {
     ...init,
     headers: { authorization: `Bearer ${token}`, ...(init.body ? { "content-type": "application/json" } : {}) },
   });
   if (response.status === 401 && !retried) return gmail<T>(connectionId, path, init, true);
+  if (response.status === 429 && !waited) {
+    await pause(slowDownWait(response));
+    return gmail<T>(connectionId, path, init, retried, true);
+  }
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
     const words =

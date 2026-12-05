@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { LedgerSkeleton } from "@/components/ui/page-skeletons";
 import { useMutation } from "convex/react";
 import { Button } from "@/components/ui/button";
@@ -7,15 +8,14 @@ import { Segmented } from "@/components/ui/segmented";
 import { api } from "../../../../convex/_generated/api";
 import { SCHOOL_SYNC_KIND_INFO, type SchoolSyncKind, type SchoolSyncMode } from "../../../../shared/school-sync";
 import { sendInto } from "../life/use-life";
-import { ClassChoice } from "./school-class-choice";
 import { MODE_HINT, MODE_LABEL, kindLine, sentenceOf, type SchoolPreferences, type SchoolSyncStatus } from "./school-model";
 
 /*
- * Sync: what comes in from ManageBac, a card for each kind of data. The card
- * says what the data is, how it is kept (a light in its corner: green kept
- * up to date, blue only when asked, grey off, red a problem), when it last
- * came in, and holds its own choice and Sync now. Kinds ManageBac's API does
- * not serve are not a choice and are not shown.
+ * What comes in from ManageBac, on the Overview's side: a row for each kind
+ * of data with how it is kept (a light: green kept up to date, blue only when
+ * asked, grey off, red a problem), when it last came in, its own choice and
+ * Sync now. Kinds ManageBac's API does not serve are not a choice and are not
+ * shown. Which classes sync is chosen on the Classes tiles.
  */
 
 const MODE_OPTIONS = (["auto", "manual", "off"] as const).map((value) => ({ value, label: MODE_LABEL[value] }));
@@ -32,7 +32,7 @@ function cadence(minutes: number) {
   return `Kept up to date every ${minutes} minutes`;
 }
 
-export function SyncSection({
+export function SyncSlip({
   now,
   preferences,
   status,
@@ -48,13 +48,13 @@ export function SyncSection({
   onNotice: (message: string) => void;
 }) {
   const setMode = useMutation(api.school.setMode);
-  if (preferences === undefined || status === undefined) return <LedgerSkeleton label="Loading sync" rows={8} className="mt-4" />;
+  if (preferences === undefined || status === undefined) return <LedgerSkeleton label="Loading sync" rows={3} />;
 
-  async function choose(kind: SchoolSyncKind, mode: SchoolSyncMode, card: HTMLElement | null) {
+  async function choose(kind: SchoolSyncKind, mode: SchoolSyncMode, row: HTMLElement | null) {
     try {
       await setMode({ kind, mode });
       if (mode === "off") onNotice(`${SCHOOL_SYNC_KIND_INFO[kind].label} is off. What was synced is removed.`);
-      else sendInto(card);
+      else sendInto(row);
     } catch (error) {
       onNotice(sentenceOf(error, "That didn't save. Try again."));
     }
@@ -65,10 +65,12 @@ export function SyncSection({
   const refused = preferences.kinds.filter((kind) => !kind.available && kind.choice !== false && SCHOOL_SYNC_KIND_INFO[kind.kind].availability === "available");
 
   return (
-    <section aria-label="Sync" className="min-w-0">
-      <p className="mb-5 max-w-2xl text-ui leading-6 text-[var(--text-secondary)]">
-        Choose what comes in from ManageBac. {MODE_LABEL.auto} keeps it up to date in the background, {MODE_LABEL.manual} brings it in only when you press Sync now, and{" "}
-        {MODE_LABEL.off} never brings it in and removes what was.
+    <section className="school-slip" aria-labelledby="school-sync-heading">
+      <h3 id="school-sync-heading" className="school-slip-heading">
+        What syncs
+      </h3>
+      <p className="mb-3 text-caption leading-5 text-[var(--text-secondary)]">
+        {MODE_LABEL.auto} keeps it up to date, {MODE_LABEL.manual} waits for Sync now, {MODE_LABEL.off} removes it.
       </p>
       <ul className="school-kinds">
         {preferences.kinds.filter((kind) => kind.available && kind.choice !== false).map((kind) => {
@@ -88,14 +90,11 @@ export function SyncSection({
               aria-labelledby={`${id}-name`}
               className="school-kind"
             >
-              <div className="flex items-start gap-3">
-                <div className="min-w-0 flex-1">
-                  <h3 id={`${id}-name`} className="school-kind-name">
-                    {kind.label}
-                  </h3>
-                  <p className="school-kind-about">{info.description}</p>
-                </div>
-                <span aria-hidden className="school-kind-light mt-2" />
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span aria-hidden className="school-kind-light" />
+                <h4 id={`${id}-name`} className="school-kind-name" title={info.description}>
+                  {kind.label}
+                </h4>
               </div>
               <p className="school-kind-state">
                 {problem ? (
@@ -124,7 +123,7 @@ export function SyncSection({
                   disabled={kind.mode === "off" || running || !preferences.connected}
                   onClick={() => onSync(kind.kind)}
                 >
-                  {running ? "Syncing" : "Sync now"}
+                  {running ? "Syncing" : problem && problem.fixBy !== "nobody" ? "Try again" : "Sync now"}
                 </Button>
               </div>
             </li>
@@ -132,12 +131,17 @@ export function SyncSection({
         })}
       </ul>
       {refused.length > 0 ? (
-        <p className="mt-3 max-w-2xl text-caption leading-5 text-[var(--text-tertiary)]">
+        <p className="mt-3 text-caption leading-5 text-[var(--text-tertiary)]">
           Your school&apos;s ManageBac doesn&apos;t share {listOf(refused.map((kind) => kind.label.toLowerCase()))} with Spectra, so{" "}
           {refused.length === 1 ? "it isn't" : "they aren't"} synced. If your school grants it, it comes back here.
         </p>
       ) : null}
-      <ClassChoice onNotice={onNotice} />
+      <p className="mt-4 text-caption text-[var(--text-tertiary)]">
+        Spectra reads only your own ManageBac data.{" "}
+        <Link className="underline underline-offset-2" href="/settings/storage">
+          Privacy
+        </Link>
+      </p>
     </section>
   );
 }

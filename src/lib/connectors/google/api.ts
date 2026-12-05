@@ -38,9 +38,21 @@ export type GoogleAbility = keyof typeof GOOGLE_ABILITY_SCOPES;
 export const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
 export const gmailReadAsked = () => process.env.SPECTRA_GMAIL_READ === "1";
 
-export function googleScopes(abilities: readonly GoogleAbility[]) {
+/**
+ * Browsing the whole Drive inside Spectra's Add sheet, without Google's
+ * picker. Nothing is copied or synced until the student picks it; the scope
+ * only lets Spectra list folders. Also restricted (Google's review before a
+ * public launch), so a deployment opts in with SPECTRA_DRIVE_BROWSE=1, and
+ * only a student who asks for it is asked.
+ */
+export const GOOGLE_DRIVE_ALL_SCOPE = "https://www.googleapis.com/auth/drive";
+export const driveBrowseOffered = () => process.env.SPECTRA_DRIVE_BROWSE === "1";
+export const driveBrowseAllowed = (scopes: readonly string[] | undefined) => !!scopes?.includes(GOOGLE_DRIVE_ALL_SCOPE);
+
+export function googleScopes(abilities: readonly GoogleAbility[], options: { browse?: boolean } = {}) {
   const read = abilities.includes("mail") && gmailReadAsked() ? [GMAIL_READ_SCOPE] : [];
-  return [...new Set([...GOOGLE_SCOPES.slice(0, 3), ...abilities.flatMap((ability) => GOOGLE_ABILITY_SCOPES[ability]), ...read])];
+  const browse = options.browse && driveBrowseOffered() ? [GOOGLE_DRIVE_ALL_SCOPE] : [];
+  return [...new Set([...GOOGLE_SCOPES.slice(0, 3), ...abilities.flatMap((ability) => GOOGLE_ABILITY_SCOPES[ability]), ...read, ...browse])];
 }
 
 /** Which abilities Google's granted scopes switch on. */

@@ -15,7 +15,8 @@ import { SCHOOL_SYNC_KIND_INFO, type SchoolSyncKind, type SchoolSyncMode } from 
 import { fetchMyClassCandidates, type ClassShelfCandidate } from "../components/class-shelf-picker";
 import { selectSpectraManageBacClasses } from "../data/api";
 import { useAuthedArgs } from "../data/use-authed-args";
-import type { ClassIdentity } from "../../../../shared/class-identity";
+import { classIdentity, type ClassIdentity } from "../../../../shared/class-identity";
+import { useClassSelection } from "./school-class-choice";
 import { CLASS_KIND_ORDER, MODE_LABEL, hasSchoolTaskSnapshot, sentenceOf, type SchoolClass, type SchoolTask, type SchoolSyncStatus } from "./school-model";
 import { DetailHeading } from "./school-task-details";
 import { TaskTicket } from "./school-tickets";
@@ -24,8 +25,9 @@ import { inkStyle, useClassBook } from "./use-class-book";
 /*
  * Classes: the subjects a student takes as tiles in their own inks, the
  * groups that are not subjects (mentoring, registration, drop-ins) smaller
- * beneath, and last year's classes after them. A class chosen opens beside
- * the stage with what is coming up in it and what syncs for it.
+ * beneath, and last year's classes after them. Each tile has its tick for
+ * whether the class syncs (saved together). A class chosen opens beside the
+ * stage with what is coming up in it and what syncs for it.
  */
 
 const MODE_OPTIONS = (["auto", "manual", "off"] as const).map((value) => ({ value, label: MODE_LABEL[value] }));
@@ -83,9 +85,22 @@ export function ClassTile({
   );
 }
 
-export function ClassesSection({ status, selectedId, onSelect, onOpenSync }: { status: SchoolSyncStatus | undefined; selectedId: string | null; onSelect: (providerClassId: string) => void; onOpenSync: () => void }) {
+export function ClassesSection({
+  status,
+  selectedId,
+  onSelect,
+  onNotice,
+  onOpenSync,
+}: {
+  status: SchoolSyncStatus | undefined;
+  selectedId: string | null;
+  onSelect: (providerClassId: string) => void;
+  onNotice: (message: string) => void;
+  onOpenSync: () => void;
+}) {
   const book = useClassBook();
   const { counts } = useDueByClass();
+  const choice = useClassSelection(onNotice);
   if (book.loading)
     return (
       <section role="status" aria-label="Loading classes" className="min-w-0">
@@ -97,36 +112,88 @@ export function ClassesSection({ status, selectedId, onSelect, onOpenSync }: { s
         </div>
       </section>
     );
-  if (!book.classes.length)
+  if (!book.classes.length && !choice.candidates?.length)
     return (
       <EmptyState
         icon="school"
         title="No classes yet"
         detail="Your classes arrive with the first sync of Classes and timetable."
-        action={<Button size="sm" onClick={onOpenSync}>Choose what syncs</Button>}
+        action={<Button size="sm" onClick={onOpenSync}>See what syncs</Button>}
       />
     );
   const placed = book.classes.map((cls) => ({ cls, identity: book.of(cls.providerClassId, cls.title)! }));
   const subjects = placed.filter(({ cls, identity }) => !cls.archived && identity.subject);
   const groups = placed.filter(({ cls, identity }) => !cls.archived && !identity.subject);
   const earlier = placed.filter(({ cls }) => cls.archived);
+  const inBook = new Set<string>(book.classes.map((cls) => cls.recordId));
+  // Classes ManageBac lists that have never synced: no tile yet, only the tick.
+  const waiting = (choice.candidates ?? [])
+    .filter((candidate) => !inBook.has(candidate.recordId))
+    .map((candidate) => ({ candidate, identity: classIdentity({ providerClassId: candidate.recordId, title: candidate.title }) }));
+  const choosable = (recordId: string) => choice.ready && (choice.known as ReadonlySet<string>).has(recordId);
   const tiles = (list: typeof placed, small: boolean) => (
     <div className={small ? "school-tiles school-tiles--groups" : "school-tiles"}>
-      {list.map(({ cls, identity }) => (
-        <ClassTile
-          key={cls.providerClassId}
-          cls={cls}
-          identity={identity}
-          due={counts.get(cls.providerClassId) || (hasSchoolTaskSnapshot(status) && cls.selected && cls.modes.current_tasks !== "off" ? 0 : undefined)}
-          small={small}
-          selected={selectedId === cls.providerClassId}
-          onSelect={() => onSelect(cls.providerClassId)}
-        />
-      ))}
+      {list.map(({ cls, identity }) => {
+        const pickable = choosable(cls.recordId);
+        const on = pickable ? choice.chosen.has(cls.recordId) : cls.selected;
+        return (
+          <div key={cls.providerClassId} className="school-tile-wrap" data-small={small || undefined}>
+            <ClassTile
+              cls={{ ...cls, selected: on }}
+              identity={identity}
+              due={counts.get(cls.providerClassId) || (hasSchoolTaskSnapshot(status) && cls.selected && cls.modes.current_tasks !== "off" ? 0 : undefined)}
+              small={small}
+              selected={selectedId === cls.providerClassId}
+              onSelect={() => onSelect(cls.providerClassId)}
+            />
+            {pickable ? (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={on}
+                aria-label={`Sync ${identity.name}`}
+                title={on ? "Syncs. Untick to stop bringing in more." : "Not syncing. Tick to bring it in."}
+                className="school-tile-pick"
+                style={inkStyle(identity)}
+                disabled={choice.saving}
+                onClick={() => choice.toggle(cls.recordId)}
+              >
+                {on ? <Icon name="check" size={12} /> : null}
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
+  const total = choice.candidates?.length ?? 0;
+  const all = total > 0 && choice.chosen.size === total;
   return (
     <section aria-label="Classes" className="min-w-0">
+      {choice.ready && total ? (
+        <div className="school-choice-bar" data-changed={choice.changed || undefined}>
+          <p className="min-w-0 flex-1 text-ui text-[var(--text-secondary)]">
+            <span className="font-medium text-[var(--text-primary)]">
+              {choice.chosen.size} of {total} classes sync.
+            </span>{" "}
+            Tick a class to bring it in; one left out keeps what&apos;s already here.
+          </p>
+          {choice.changed ? (
+            <>
+              <Button size="sm" variant="ghost" disabled={choice.saving} onClick={choice.undo}>
+                Undo
+              </Button>
+              <Button size="sm" variant="primary" disabled={choice.saving} onClick={() => void choice.save()}>
+                {choice.saving ? "Saving" : "Save classes"}
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="ghost" onClick={() => choice.setAll(!all)}>
+              {all ? "Untick all" : "Tick all"}
+            </Button>
+          )}
+        </div>
+      ) : null}
       {subjects.length ? (
         <>
           <h3 className="school-heading">
@@ -141,6 +208,28 @@ export function ClassesSection({ status, selectedId, onSelect, onOpenSync }: { s
             {subjects.length ? "Groups and drop-ins" : "This year"} <span className="school-heading-count">{groups.length}</span>
           </h3>
           {tiles(groups, true)}
+        </>
+      ) : null}
+      {waiting.length ? (
+        <>
+          <h3 className="school-heading">
+            Not synced yet <span className="school-heading-count">{waiting.length}</span>
+          </h3>
+          <ul className="school-choice">
+            {waiting.map(({ candidate, identity }) => {
+              const on = choice.chosen.has(candidate.recordId);
+              return (
+                <li key={candidate.recordId}>
+                  <button type="button" aria-pressed={on} title={identity.code ?? undefined} disabled={choice.saving} onClick={() => choice.toggle(candidate.recordId)} style={inkStyle(identity)} className="school-choice-item">
+                    <span aria-hidden className="school-choice-box">
+                      {on ? <Icon name="check" size={12} /> : null}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{identity.name}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </>
       ) : null}
       {earlier.length ? (

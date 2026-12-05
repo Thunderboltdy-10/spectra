@@ -102,7 +102,7 @@ export function AccountMenu({
                 ) : (
                   <>
                     <strong className="block truncate text-caption font-semibold text-[var(--text-primary)]">{name}</strong>
-                    <span className="block truncate text-micro text-[var(--text-tertiary)]">Profile and plan</span>
+                    <span className="block truncate text-micro text-[var(--text-tertiary)]">Account</span>
                   </>
                 )}
               </span>

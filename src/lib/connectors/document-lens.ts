@@ -19,20 +19,27 @@ export type LensHints = {
   known: Map<string, Region>;
   /** A child of a paragraph or heading that Spectra shows after it, by id. */
   parentOf: Map<string, string>;
+  /** A heading deeper than Spectra's three levels, by id: shown as level 3, it keeps its own level going back. */
+  deepHeadings?: Map<string, number>;
 };
+
+/** Spectra's documents have three heading levels. */
+const SPECTRA_HEADING_LEVELS = 3;
 
 export function hintsFrom(...trees: Region[][]): LensHints {
   const known = new Map<string, Region>();
   const parentOf = new Map<string, string>();
+  const deepHeadings = new Map<string, number>();
   const walk = (regions: Region[], parent?: Region) => {
     for (const region of regions) {
       if (region.type === "preserved" || region.readOnly || region.type === "image") known.set(region.id, region);
+      if (region.type === "heading" && (region.level ?? 1) > SPECTRA_HEADING_LEVELS) deepHeadings.set(region.id, region.level!);
       if (parent && (parent.type === "paragraph" || parent.type === "heading")) parentOf.set(region.id, parent.id);
       if (region.children) walk(region.children, region);
     }
   };
   for (const tree of trees) walk(tree);
-  return { known, parentOf };
+  return { known, parentOf, deepHeadings };
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -154,9 +161,12 @@ function blockRegions(nodes: PMNode[], path: string, palette: Palette, hints: Le
         out.push({ id, type: "paragraph", spans: spansFrom(node.content, palette) });
         return;
       }
-      case "heading":
-        out.push({ id, type: "heading", level: Math.min(4, Math.max(1, Number(node.attrs?.level) || 1)), spans: spansFrom(node.content, palette) });
+      case "heading": {
+        const level = Math.min(SPECTRA_HEADING_LEVELS, Math.max(1, Number(node.attrs?.level) || 1));
+        const deep = level === SPECTRA_HEADING_LEVELS ? hints.deepHeadings?.get(id) : undefined;
+        out.push({ id, type: "heading", level: deep ?? level, spans: spansFrom(node.content, palette) });
         return;
+      }
       case "blockquote":
       case "callout": {
         const [first, ...rest] = node.content ?? [];
@@ -297,7 +307,7 @@ function regionNode(region: Region, emit: Emit): PMNode[] {
       return [paragraph(id, region.spans, emit.palette, readOnly), ...children];
     case "heading": {
       const content = inlineFrom(region.spans, emit.palette);
-      return [{ type: "heading", attrs: { blockId: id, level: region.level ?? 1, ...(readOnly ? { nativeReadOnly: true } : {}) },
+      return [{ type: "heading", attrs: { blockId: id, level: Math.min(SPECTRA_HEADING_LEVELS, region.level ?? 1), ...(readOnly ? { nativeReadOnly: true } : {}) },
         ...(content.length ? { content } : {}) }, ...children];
     }
     case "quote":

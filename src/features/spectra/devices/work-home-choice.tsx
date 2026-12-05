@@ -421,7 +421,7 @@ export function WorkHomeChoice({
           <p className="device-slip-about">It looks and works the same either way. You can change this whenever you like.</p>
         </>
       )}
-      <div role="radiogroup" aria-label="Where your artifacts are kept" className={compact ? "space-y-2" : "mt-4 space-y-2"}>
+      <div role="radiogroup" aria-label="Where your artifacts are kept" className={compact ? "space-y-2" : "work-home-grid mt-4"}>
         {CHOICES.map((choice) => (
           <ChoiceCard
             key={choice.value}

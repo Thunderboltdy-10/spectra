@@ -2803,6 +2803,77 @@ export async function getSpectraThreadRunTrace(
   }>(await requestSpectra(`/api/spectra?${qs.toString()}`, { cache: "no-store" }));
 }
 
+/** Something typed into the notes: filed in the background by the person's own runtime, no conversation. */
+export async function tellSpectraMemory(text: string) {
+  return readJson<{ ok: boolean; saved: number; message: string }>(
+    await requestSpectra("/api/spectra/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "tell_memory", prompt: text }),
+    }),
+  );
+}
+
+/**
+ * Hands a passport to Memory, which reads it out of sight in a thread nobody
+ * sees: no tab, no island. Resolves once the run exists; the work goes on on
+ * the server after this returns.
+ */
+export async function startPassportRead(input: {
+  kind: "everything" | "project" | "export";
+  app: string;
+  title?: string;
+  message: string;
+  file: { name: string; text: string };
+}) {
+  const response = await requestSpectra("/api/spectra/run", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "run",
+      submissionKey: crypto.randomUUID(),
+      prompt: input.message,
+      surface: "chat",
+      threadId: null,
+      agentId: "spectra:memory",
+      passport: { kind: input.kind, app: input.app, ...(input.title ? { title: input.title } : {}) },
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      attachments: [
+        {
+          id: crypto.randomUUID(),
+          name: input.file.name,
+          mimeType: "text/plain",
+          size: new Blob([input.file.text]).size,
+          handling: "text",
+          data: input.file.text,
+        },
+      ],
+    }),
+  });
+  if (!response.ok || !response.body) throw new Error((await response.text().catch(() => "")) || "Memory couldn't start reading it.");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line) as { type?: string; runId?: string };
+        if (event.type === "run_created" && event.runId) return { runId: event.runId };
+        if (event.type === "error") throw new Error("Memory couldn't start reading it.");
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => undefined);
+  }
+  throw new Error("Memory couldn't start reading it.");
+}
+
 export async function clearSpectraRunAgent(runId: string) {
   return readJson<{ cleared: boolean; threadId?: string }>(
     await requestSpectra("/api/spectra/run", {

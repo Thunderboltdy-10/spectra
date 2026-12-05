@@ -212,10 +212,8 @@ const PAGES: readonly PageManifest[] = [
     rail: { order: 3, glyph: "school" },
     follow: { key: "school", keywords: ["classes", "managebac", "grades"] },
     sections: [
-      { id: "overview", title: "Overview", purpose: "What is due and what changed.", reveal: { kind: "tab", param: "section", value: "overview" } },
-      { id: "tasks", title: "Tasks", purpose: "ManageBac tasks.", reveal: { kind: "tab", param: "section", value: "tasks" } },
-      { id: "classes", title: "Classes", purpose: "Which classes show in Spectra.", reveal: { kind: "tab", param: "section", value: "classes" } },
-      { id: "sync", title: "Choose what syncs", purpose: "What comes in from ManageBac and how often.", reveal: { kind: "tab", param: "section", value: "sync" } },
+      { id: "overview", title: "Overview", purpose: "The week, every ManageBac task (current, past, all), and what syncs and how often.", reveal: { kind: "tab", param: "section", value: "overview" } },
+      { id: "classes", title: "Classes", purpose: "Your classes, and which of them sync into Spectra.", reveal: { kind: "tab", param: "section", value: "classes" } },
     ],
     actions: [
       { command: "managebac.sync_now", placement: "header", words: ["refresh", "update"] },

@@ -10,6 +10,7 @@ import { boxInk } from "../ink";
 import type { MailSummary } from "../mail-types";
 import { recipientLabel, type Recipient } from "../recipients";
 import { dayHeading, listTime, sendLabel } from "../when-words";
+import { ProviderMark, boxName } from "./provider-mark";
 
 /*
  * Mail's list, the same for every account: who it's from (or to, in Sent and
@@ -123,9 +124,9 @@ export function MailRows({
                 {showAccount || item.attachments || item.flagged || needs.has(item.id) || item.labels?.length ? (
                   <span className="mail-row-meta">
                     {showAccount && box ? (
-                      <span className="mail-row-account">
-                        <i aria-hidden />
-                        {box.nickname}
+                      <span className="mail-row-account" title={box.address}>
+                        <ProviderMark provider={box.provider} size={12} />
+                        {boxName(box)}
                       </span>
                     ) : null}
                     {needs.has(item.id) ? (

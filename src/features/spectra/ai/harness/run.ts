@@ -6,6 +6,7 @@ import {
   subscriptionProviderFrom,
   runtimeOrderFor,
   withRuntimeChain,
+  SUBSCRIPTION_STALL_MS,
   type RuntimeChainCaller,
   type RuntimeLink,
   type RuntimeName,
@@ -370,6 +371,7 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
           firstDraft ??= Date.now() - started;
           call.onToolDraft?.(draft);
         },
+        onAlive: () => call.onAlive?.(),
       });
       traceEvent("model.end", {
         index,
@@ -408,6 +410,8 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
       runId: input.runId,
       signal: input.signal,
       budgets: input.budgets,
+      // A CLI thinking at high effort can be quiet for minutes; its own idle limit decides when it has gone.
+      ...(provider ? { stallLimitMs: SUBSCRIPTION_STALL_MS } : {}),
       compact: baseCompactor
         ? (request) => traceSpan("compact.check", { messages: request.messages.length }, () => baseCompactor(request))
         : undefined,

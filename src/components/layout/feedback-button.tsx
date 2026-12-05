@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { spectraBus } from "@/features/spectra/events";
 import { useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Icon } from "@/components/icons";
@@ -123,6 +124,11 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
     if (blob) setShot({ blob, url: URL.createObjectURL(blob) });
     setCapturing(false);
   }
+
+  // The notifications panel's "Send feedback" opens the same form.
+  const beginRef = useRef(begin);
+  beginRef.current = begin;
+  useEffect(() => spectraBus.on("feedback.open", () => void beginRef.current()), []);
 
   function close() {
     setOpen(false);

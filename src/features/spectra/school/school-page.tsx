@@ -20,18 +20,18 @@ import { ClassDetails, ClassesSection } from "./school-classes";
 import { useOpenSchoolTask } from "./open-school-task";
 import { ago, groupCurrentTasks, hasSchoolTaskSnapshot, schoolStatus, sentenceOf, type SchoolSyncStatus } from "./school-model";
 import { Overview } from "./school-overview";
-import { SyncSection } from "./school-sync";
-import { TasksSection, type TaskView } from "./school-tasks";
+import type { TaskView } from "./school-tasks";
 
 /*
  * School (docs/product/SCHOOL.md): the student's ManageBac in Spectra, on
- * the per-student API (convex/school.README.md). The stage holds Overview,
- * Tasks, Classes and Sync. A task opens as its task work in the Side, the
+ * the per-student API (convex/school.README.md). The stage holds Overview
+ * (the week, every task, and what syncs) and Classes (the classes, each
+ * ticked in or out of syncing). A task opens as its task work in the Side, the
  * same as from Home or the Calendar; a class chosen opens beside the stage,
  * and the panel goes when it is let go: nothing waits there empty.
  */
 
-type Section = "overview" | "tasks" | "classes" | "sync";
+type Section = "overview" | "classes";
 
 // The sync asked for here outlives the page: leaving School while it runs and
 // coming back still shows it running. What runs in the background shows from
@@ -52,13 +52,12 @@ function useSyncInFlight() {
     () => null,
   );
 }
-const SECTIONS: { id: Section; label: string; icon: "home" | "task" | "school" | "syncing" }[] = [
+const SECTIONS: { id: Section; label: string; icon: "home" | "school" }[] = [
   { id: "overview", label: "Overview", icon: "home" },
-  { id: "tasks", label: "Tasks", icon: "task" },
   { id: "classes", label: "Classes", icon: "school" },
-  { id: "sync", label: "Choose what syncs", icon: "syncing" },
 ];
-const isSection = (value: string | null): value is Section => SECTIONS.some((section) => section.id === value);
+/** Old links (?section=tasks, ?section=sync) land where those parts live now: the Overview. */
+const sectionOf = (value: string | null): Section | null => (value === "classes" ? "classes" : value === "overview" || value === "tasks" || value === "sync" ? "overview" : null);
 
 type Selection = { kind: "task" | "class"; id: string };
 type ClassSelection = { kind: "class"; id: string };
@@ -103,8 +102,8 @@ export function SchoolPage() {
 
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
-    const section = query.get("section");
-    if (isSection(section)) setSection(section);
+    const section = sectionOf(query.get("section"));
+    if (section) setSection(section);
     // A link to a task opens its card; a class's page in the Library opens the class.
     const task = query.get("task");
     const cls = query.get("class");
@@ -199,32 +198,25 @@ export function SchoolPage() {
               <Overview
                 now={now}
                 status={status}
+                preferences={preferences}
                 chosen={chosen}
                 onChoose={select}
-                onOpenTasks={() => go("tasks")}
                 onOpenClasses={() => go("classes")}
-                onOpenSync={() => go("sync")}
-                onSync={sync}
+                view={taskView}
+                onViewChange={setTaskView}
+                onSync={(kind) => void sync(kind)}
+                syncingKind={asked}
                 syncing={busy}
                 onNotice={setNotice}
               />
-            ) : section === "tasks" ? (
-              <TasksSection
-                now={now}
-                status={status}
-                view={taskView}
-                onViewChange={setTaskView}
-                selectedId={openedTask}
-                onSelect={(id) => select({ kind: "task", id })}
-                preferences={preferences}
-                onSync={(kind) => void sync(kind)}
-                syncing={busy}
-                onOpenSync={() => go("sync")}
-              />
-            ) : section === "classes" ? (
-              <ClassesSection status={status} selectedId={selection?.kind === "class" ? selectedId : null} onSelect={(id) => select({ kind: "class", id })} onOpenSync={() => go("sync")} />
             ) : (
-              <SyncSection now={now} preferences={preferences} status={status} syncingKind={asked} onSync={(kind) => void sync(kind)} onNotice={setNotice} />
+              <ClassesSection
+                status={status}
+                selectedId={selection?.kind === "class" ? selectedId : null}
+                onSelect={(id) => select({ kind: "class", id })}
+                onNotice={setNotice}
+                onOpenSync={() => go("overview")}
+              />
             )}
           </SectionBoundary>
           </div>

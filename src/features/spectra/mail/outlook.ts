@@ -14,6 +14,7 @@ import {
   type MoveTarget,
   type WellKnown,
 } from "./mail-types";
+import { pause, slowDownWait } from "./slow-down";
 
 /*
  * Reading Outlook from the browser (docs/workspace/05-mail.md, "Reading
@@ -46,7 +47,7 @@ type GraphMessage = {
   body?: { contentType?: string; content?: string };
 };
 
-async function graph<T>(connectionId: string, path: string, init: RequestInit & { headers?: Record<string, string> } = {}, retried = false): Promise<T> {
+async function graph<T>(connectionId: string, path: string, init: RequestInit & { headers?: Record<string, string> } = {}, retried = false, waited = false): Promise<T> {
   const token = await tokenFor(connectionId, retried);
   const url = path.startsWith(`${GRAPH}/`) ? path : `${GRAPH}${path}`;
   const response = await fetch(url, {
@@ -54,6 +55,10 @@ async function graph<T>(connectionId: string, path: string, init: RequestInit & 
     headers: { authorization: `Bearer ${token}`, ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers },
   });
   if (response.status === 401 && !retried) return graph<T>(connectionId, path, init, true);
+  if (response.status === 429 && !waited) {
+    await pause(slowDownWait(response));
+    return graph<T>(connectionId, path, init, retried, true);
+  }
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
     const words =

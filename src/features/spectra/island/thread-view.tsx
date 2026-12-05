@@ -32,7 +32,7 @@ function openWork(workId: string, regionId?: string) {
    they drag an edge (top, left, right or a top corner; the bottom sits on the
    island). Kept in this browser. */
 const SIZE_KEY = "spectra:island-thread-size";
-const DEFAULT_SIZE = { width: 560, height: 420 };
+const DEFAULT_SIZE = { width: 720, height: 540 };
 const MIN_SIZE = { width: 380, height: 220 };
 
 function readSize() {

@@ -1,3 +1,4 @@
+import { createImportedArtifact } from "@/lib/connectors/create-imported";
 import { NextResponse, type NextRequest } from "next/server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 import { convexMutation } from "@/lib/convex-server";
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
         if (reuse) return { workId: reuse.workId, bindingId: reuse.bindingId, reused: true };
       }
       const read = await readOneDriveFile(client, file);
-      const created = await convexMutation<Record<string, unknown>, { artifactId: string }>("spectraArtifacts:create", {
+      const created = await createImportedArtifact({
         blueprintKey: read.blueprintKey,
         title: read.title.slice(0, 300),
         content: read.content,

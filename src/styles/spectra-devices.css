@@ -1067,6 +1067,13 @@ a.device-browser-name:hover {
   filter: saturate(0.6);
 }
 
+/* The three homes side by side where there is room, so the choice takes a row, not a column. */
+.work-home-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
 .work-home-card {
   display: flex;
   width: 100%;

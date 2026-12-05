@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useConvex, useMutation, useQuery } from "convex/react";
+import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { Icon } from "@/components/icons/icon";
@@ -23,14 +24,22 @@ import {
   importDriveFolder,
   importNotionTree,
   importOneDriveFolder,
+  connectHref,
+  driveAccess,
+  hereForReturn,
+  listDrive,
   listOneDrive,
+  notionTree,
+  type NotionTreeContainer,
+  type NotionTreePage,
   type OneDriveEntry,
   pickDriveItems,
   searchNotionPages,
   type DrivePick,
   type NotionPageChoice,
 } from "../connectors/cloud-links";
-import { CONNECT_HREF, SOURCE_TINT, sourceTint, useConnectedSources, type ConnectedSource } from "./connected-section";
+import { openConnectSheet } from "../connections/connect-sheet-store";
+import { SOURCE_TINT, sourceTint, useConnectedSources, type ConnectedSource } from "./connected-section";
 import type { SourceData } from "./source-data";
 import { reach } from "../onboarding/first-run";
 
@@ -48,19 +57,23 @@ export type AddSheetRequest = {
   sourceKey?: string;
   /** Where things go unless the person picks another place. */
   place: Place;
-  /** Asked from a folder's own menu: that folder wins over the place remembered for the source. */
+  /** Always this place, even at the top of the Library, over the place remembered for the source. */
   fixedPlace?: boolean;
 };
 
 export type Place = { nodeId: string | null; name: string };
 
 type Mode = "sync" | "copy";
-type Outcome = { added: number; noun: string; note?: string; place?: Place };
+/** What came in first: a single file opens, a folder opens in the Library. */
+export type AddedTarget = { workId: string } | { nodeId: string };
+type Outcome = { added: number; noun: string; note?: string; place?: Place; first?: AddedTarget; /** Picked things that did not come in, by name. */ missed?: string[] };
 
 /** What a source's browser has ticked, as the footer needs it. */
 type Picked = {
   /** "3 files, 1 folder". */
   summary: string;
+  /** How many things are ticked: several can go into one new folder. */
+  count: number;
   modes: readonly Mode[];
   run: (mode: Mode, place: Place, progress: (done: number, total: number) => void) => Promise<Outcome | null>;
 };
@@ -96,46 +109,50 @@ export function pickedSummary(parts: Array<[number, string, string?]>) {
   return parts.filter(([amount]) => amount > 0).map(([amount, one, many]) => count(amount, one, many)).join(", ");
 }
 
-export function AddSheet({
-  request,
-  onClose,
-  onUpload,
-  onShow,
-}: {
-  request: AddSheetRequest | null;
+type SheetProps = {
   onClose: () => void;
   /** One file from this browser into the place, as a copy, quietly. Resolves with the new work, or null. */
   onUpload: (file: File, parentNodeId: string | null) => Promise<string | null>;
   /** The toast's Show: the place in the Library. */
   onShow: (place: Place) => void;
-}) {
+  /**
+   * What came in, opened once it is there: one file opens, a folder opens in
+   * the Library. Left out (Connections), nothing opens and the toast offers
+   * the Library instead.
+   */
+  onOpen?: (target: AddedTarget) => void;
+  /** Opened from one account (Connections): only that source, no list of the others. */
+  lockSource?: boolean;
+};
+
+export function AddSheet({ request, ...props }: SheetProps & { request: AddSheetRequest | null }) {
   return (
-    <Dialog open={request !== null} onOpenChange={(open) => !open && onClose()}>
-      {request ? <AddSheetBody request={request} onClose={onClose} onUpload={onUpload} onShow={onShow} /> : null}
+    <Dialog open={request !== null} onOpenChange={(open) => !open && props.onClose()}>
+      {request ? <AddSheetBody request={request} {...props} /> : null}
     </Dialog>
   );
 }
 
-function AddSheetBody({
-  request,
-  onClose,
-  onUpload,
-  onShow,
-}: {
-  request: AddSheetRequest;
-  onClose: () => void;
-  onUpload: (file: File, parentNodeId: string | null) => Promise<string | null>;
-  onShow: (place: Place) => void;
-}) {
+const DONE_PAUSE_MS = 650;
+
+function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }: SheetProps & { request: AddSheetRequest }) {
   const connected = useConnectedSources();
   const sources = useMemo(() => (connected?.sources ?? []) as ConnectedSource[], [connected]);
   const [sourceKey, setSourceKey] = useState(request.sourceKey ?? DEVICE_KEY);
   const source = sources.find((entry) => entry.key === sourceKey) ?? null;
   const [picked, setPicked] = useState<Picked | null>(null);
   const [placeChoice, setPlaceChoice] = useState<Record<string, Place>>({});
-  const remembered = useMemo(() => (request.fixedPlace ? null : readStored<Place>(placeKey(sourceKey))), [request.fixedPlace, sourceKey]);
+  // Opened inside a folder, that folder is where things go; from the top of the Library, the place last used for the source.
+  const remembered = useMemo(
+    () => (request.fixedPlace || request.place.nodeId ? null : readStored<Place>(placeKey(sourceKey))),
+    [request.fixedPlace, request.place.nodeId, sourceKey],
+  );
   const place = placeChoice[sourceKey] ?? remembered ?? request.place;
   const [running, setRunning] = useState<{ mode: Mode; done: number; total: number } | null>(null);
+  const [finished, setFinished] = useState(false);
+  const [grouping, setGrouping] = useState<{ on: boolean; name: string }>({ on: false, name: "" });
+  const createFolder = useMutation(api.orgTree.createFolder);
+  const groupable = Boolean(picked && picked.count > 1);
   const [hints] = useState(() => {
     const seen = readStored<number>(HINTS_KEY) ?? 0;
     writeStored(HINTS_KEY, seen + 1);
@@ -153,24 +170,46 @@ function AddSheetBody({
     if (!picked || running) return;
     setRunning({ mode, done: 0, total: 0 });
     try {
-      const outcome = await picked.run(mode, place, (done, total) => setRunning({ mode, done, total }));
+      // Several things, asked to stay together: one new folder in the place, and everything goes in it.
+      let into = place;
+      const groupName = grouping.name.trim() || defaultGroupName(source?.name);
+      if (groupable && grouping.on) {
+        const made = await createFolder({ name: groupName, parentId: place.nodeId });
+        into = { nodeId: made.nodeId, name: made.name };
+      }
+      const outcome = await picked.run(mode, into, (done, total) => setRunning({ mode, done, total }));
       if (!outcome) return;
       writeStored(placeKey(sourceKey), place);
-      onClose();
-      const where = outcome.place ?? place;
+      const where = outcome.place ?? into;
+      const missed = missedNote(outcome.missed);
       if (!outcome.added) {
-        toast(outcome.note ?? "Nothing new was added.");
+        onClose();
+        if (missed) toast.error(missed);
+        else toast(outcome.note ?? "Nothing new was added.");
         return;
       }
       reach("first_add");
-      toast.success(`${count(outcome.added, outcome.noun)} ${mode === "sync" ? "syncing" : "added"} in ${where.name}.`, {
-        description: outcome.note,
-        action: { label: "Show", onClick: () => onShow(where) },
-      });
+      // A moment on the finished list, so what came in is seen arriving.
+      setFinished(true);
+      await new Promise((resolve) => setTimeout(resolve, DONE_PAUSE_MS));
+      onClose();
+      // One thing opens; several, put in a new folder, open as that folder; otherwise the toast offers the place.
+      const grouped: AddedTarget | undefined = into !== place && into.nodeId ? { nodeId: into.nodeId } : undefined;
+      const target = grouped ?? (picked.count === 1 ? outcome.first : undefined);
+      const words = `${count(outcome.added, outcome.noun)} ${mode === "sync" ? "syncing" : "added"} in ${where.name}.`;
+      if (missed) toast.error(missed);
+      if (onOpen && target) {
+        onOpen(target);
+        toast.success(words, { description: outcome.note });
+        return;
+      }
+      const shown = target && "nodeId" in target ? { nodeId: target.nodeId, name: where.name } : where;
+      toast.success(words, { description: outcome.note, action: { label: onOpen ? "Show" : "See in Library", onClick: () => onShow(shown) } });
     } catch (error) {
       toast.error(error instanceof Error && error.message ? error.message : "That didn't work. Try again.");
     } finally {
       setRunning(null);
+      setFinished(false);
     }
   };
 
@@ -179,15 +218,25 @@ function AddSheetBody({
   const copyOnly = sourceKey === DEVICE_KEY || (picked !== null && !picked.modes.includes("sync"));
 
   return (
-    <DialogContent className="add-sheet" aria-describedby="add-sheet-hint" onEscapeKeyDown={(event) => running && event.preventDefault()}>
+    <DialogContent
+      className={lockSource ? "add-sheet add-sheet--locked" : "add-sheet"}
+      aria-describedby="add-sheet-hint"
+      data-running={running ? "" : undefined}
+      data-finished={finished ? "" : undefined}
+      onEscapeKeyDown={(event) => running && event.preventDefault()}
+      onInteractOutside={(event) => {
+        // Google's picker opens over the sheet, outside it in the page: using it must not close the sheet.
+        if (running || (event.target instanceof Element && event.target.closest(".picker-dialog, .picker-dialog-bg"))) event.preventDefault();
+      }}
+    >
       <header className="add-sheet-head">
-        <DialogTitle className="text-heading font-semibold">Add to your Library</DialogTitle>
+        <DialogTitle className="text-heading font-semibold">{lockSource && source ? `Bring in from ${source.name}` : "Add to your Library"}</DialogTitle>
         <DialogDescription id="add-sheet-hint" className="sr-only">
           Pick a source, tick what to add, then choose Sync or Copy.
         </DialogDescription>
       </header>
 
-      <nav className="add-sheet-sources" aria-label="Add from">
+      {lockSource ? null : <nav className="add-sheet-sources" aria-label="Add from">
         <SourceButton
           active={sourceKey === DEVICE_KEY}
           glyph="upload"
@@ -210,13 +259,21 @@ function AddSheetBody({
             />
           ))
         )}
-        <Link href={CONNECT_HREF} className="add-sheet-connect" onClick={onClose}>
+        <button
+          type="button"
+          className="add-sheet-connect"
+          onClick={() => {
+            // Connecting happens over this page, and the provider sends you back here.
+            onClose();
+            openConnectSheet({ ticked: ["files"] });
+          }}
+        >
           <span className="connected-tile connected-tile--empty" aria-hidden>
             <Icon name="add" size={13} />
           </span>
           Connect another
-        </Link>
-      </nav>
+        </button>
+      </nav>}
 
       <section className="add-sheet-browser" aria-label={source?.name ?? "From this device"} key={sourceKey}>
         {sourceKey === DEVICE_KEY ? (
@@ -234,7 +291,36 @@ function AddSheetBody({
         )}
       </section>
 
+      {groupable ? (
+        <div className="add-sheet-group" data-on={grouping.on ? "" : undefined}>
+          <label className="add-sheet-group-toggle">
+            <input type="checkbox" checked={grouping.on} disabled={Boolean(running)} onChange={(event) => setGrouping((current) => ({ ...current, on: event.target.checked }))} />
+            <span>Put them in one new folder</span>
+          </label>
+          {grouping.on ? (
+            <input
+              className="add-sheet-group-name"
+              value={grouping.name}
+              placeholder={defaultGroupName(source?.name)}
+              aria-label="New folder name"
+              maxLength={80}
+              disabled={Boolean(running)}
+              autoFocus
+              onChange={(event) => setGrouping((current) => ({ ...current, name: event.target.value }))}
+            />
+          ) : null}
+        </div>
+      ) : null}
+
       <footer className="add-sheet-footer" data-ready={picked ? "true" : undefined} style={{ "--tile-tint": tint } as CSSProperties}>
+        {running ? (
+          <span
+            className="add-sheet-progress"
+            aria-hidden
+            data-measured={running.total > 0 ? "" : undefined}
+            style={{ "--add-progress": finished ? 1 : running.total > 0 ? running.done / running.total : 0 } as CSSProperties}
+          />
+        ) : null}
         <div className="add-sheet-route">
           <span className="add-sheet-what">{picked ? picked.summary : "Tick what to add"}</span>
           <RouteLine mode={running?.mode} />
@@ -253,6 +339,12 @@ function AddSheetBody({
       </footer>
     </DialogContent>
   );
+}
+
+/** "From Google Drive, 5 Dec": what a new folder of several picks is called unless renamed. */
+function defaultGroupName(sourceName?: string) {
+  const day = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return sourceName ? `From ${sourceName}, ${day}` : `Added ${day}`;
 }
 
 function SourceButton({
@@ -367,7 +459,7 @@ function ActionButton({
 
 /* ------------------------------------------------------------ Lists */
 
-type Row = { id: string; name: string; glyph: IconName; detail?: string; inLibrary?: string; onOpen?: () => void };
+type Row = { id: string; name: string; glyph: IconName; detail?: string; inLibrary?: string; alsoOn?: string; onOpen?: () => void };
 
 /** A tickable list: click a row to tick it; rows already in the Library show where and can't be ticked. */
 function PickList({
@@ -403,6 +495,10 @@ function PickList({
               <span className="min-w-0 flex-1 truncate">{row.name}</span>
               {row.inLibrary ? (
                 <span className="add-sheet-where">In {row.inLibrary}</span>
+              ) : row.alsoOn ? (
+                <Tooltip label={`${row.alsoOn} already syncs this file from its OneDrive folder. Adding it here makes a second copy.`}>
+                  <span className="add-sheet-where" data-tone="twin">Already on {row.alsoOn}</span>
+                </Tooltip>
               ) : row.detail ? (
                 <span className="add-sheet-detail">{row.detail}</span>
               ) : null}
@@ -455,14 +551,20 @@ function useUploadAll(onUpload: (file: File, parentNodeId: string | null) => Pro
       return made.nodeId;
     };
     let added = 0;
+    let firstWork: string | null = null;
     progress(0, uploads.length);
     for (const [index, upload] of uploads.entries()) {
-      if (await onUpload(upload.file, await folderFor(upload.path))) added += 1;
+      const workId = await onUpload(upload.file, await folderFor(upload.path));
+      if (workId) {
+        added += 1;
+        firstWork ??= workId;
+      }
       progress(index + 1, uploads.length);
     }
     const top = uploads[0]?.path.includes("/") ? uploads[0].path.split("/")[0]! : null;
     const topId = top ? folders.get(top) : undefined;
-    return { added, place: top && topId ? { nodeId: topId, name: top } : place };
+    const first: AddedTarget | undefined = top && topId ? { nodeId: topId } : firstWork ? { workId: firstWork } : undefined;
+    return { added, first, place: top && topId ? { nodeId: topId, name: top } : place };
   };
 }
 
@@ -504,10 +606,11 @@ function DevicePane({
       chosen.length
         ? {
             summary: pickedSummary([[chosen.length, "file"], [folders ? 1 : 0, "folder"]]),
+            count: folders ? 1 : chosen.length,
             modes: ["copy"],
             run: async (_mode, place, progress) => {
               const done = await uploadAll(chosen, place, progress);
-              return { added: done.added, noun: "file", place: done.place };
+              return { added: done.added, noun: "file", place: done.place, first: done.first };
             },
           }
         : null,
@@ -605,6 +708,7 @@ function ComputerPane({
     if (!kind || !here) return onPicked(null);
     onPicked({
       summary: kind === "folder" ? `A folder on ${source.name}` : `Files on ${source.name}`,
+      count: 1,
       modes: ["copy", "sync"],
       run: async (mode, place, progress) => {
         if (mode === "copy") {
@@ -614,7 +718,7 @@ function ComputerPane({
           const uploads = await chosen;
           if (!uploads.length) return null;
           const done = await uploadAll(uploads, place, progress);
-          return { added: done.added, noun: "file", place: done.place };
+          return { added: done.added, noun: "file", place: done.place, first: done.first };
         }
         toast(kind === "folder" ? "Choose the folder in the window that opened on this computer." : "Choose the files in the window that opened on this computer.");
         const outcome = await runLocalDeviceAction({ action: kind === "folder" ? "add_folder" : "add_files" });
@@ -751,62 +855,171 @@ function useLinked(source: ConnectedSource) {
 
 const connectionIdOf = (source: ConnectedSource) => source.key.slice("cloud:".length);
 
-async function each<T>(items: T[], progress: (done: number, total: number) => void, step: (item: T) => Promise<number>) {
+/** Brings each in turn; one that fails is named in `missed` and the rest still come. */
+async function each<T extends { name: string }>(items: T[], progress: (done: number, total: number) => void, step: (item: T) => Promise<number>) {
   let added = 0;
+  const missed: string[] = [];
   progress(0, items.length);
   for (const [index, item] of items.entries()) {
     try {
       added += await step(item);
     } catch (error) {
       if (items.length === 1) throw error;
+      missed.push(item.name);
     }
     progress(index + 1, items.length);
   }
-  return added;
+  return { added, missed };
 }
 
+/** What did not come in, said once after the rest. */
+function missedNote(missed: string[] | undefined) {
+  if (!missed?.length) return undefined;
+  return missed.length === 1 ? `“${missed[0]}” couldn't be added. Try it again on its own.` : `${missed.length} couldn't be added: ${missed.join(", ")}.`;
+}
+
+type NotionPlace = { kind: "root" } | { kind: "database"; id: string; title: string } | { kind: "group"; id: string; title: string; group: string };
+type NotionTick = { kind: "page"; page: NotionPageChoice } | { kind: "folder"; name: string; pages: NotionTreePage[]; groups?: Array<{ name: string; pages: NotionTreePage[] }> };
+const UNGROUPED = "";
+
+/**
+ * Notion, browsed the way it is arranged there: each database, then its
+ * groups (a class, a subject), then pages. Searching finds any shared page.
+ * Ticking a group or a database brings its pages into a folder of that name.
+ */
 function NotionPane({ source, onPicked }: { source: ConnectedSource; onPicked: (picked: Picked | null) => void }) {
   const linked = useLinked(source);
+  const createFolder = useMutation(api.orgTree.createFolder);
   const [query, setQuery] = useState("");
   const [pages, setPages] = useState<NotionPageChoice[] | null>(null);
+  const [tree, setTree] = useState<{ pages: NotionTreePage[]; containers: NotionTreeContainer[] } | null>(null);
+  const [trail, setTrail] = useState<NotionPlace[]>([{ kind: "root" }]);
   const [failed, setFailed] = useState("");
   const { ticked, toggle } = useTicks();
-  const known = useRef(new Map<string, NotionPageChoice>());
+  const known = useRef(new Map<string, NotionTick>());
   const asked = useRef(0);
+  const here = trail[trail.length - 1]!;
+  const pageKey = (id: string) => id.replace(/-/g, "").toLowerCase();
 
   useEffect(() => {
+    let live = true;
+    notionTree(connectionIdOf(source))
+      .then((found) => {
+        if (!live) return;
+        setTree(found);
+        // One database and nothing else: start inside it.
+        const databases = found.containers.filter((entry) => entry.kind === "database");
+        if (databases.length === 1 && found.pages.every((page) => page.parentId)) setTrail([{ kind: "root" }, { kind: "database", id: databases[0]!.id, title: databases[0]!.title }]);
+      })
+      .catch((error: Error) => live && setFailed(error.message));
+    return () => {
+      live = false;
+    };
+  }, [source]);
+
+  useEffect(() => {
+    if (!query) {
+      setPages(null);
+      return;
+    }
     const ask = ++asked.current;
     const timer = setTimeout(() => {
       setFailed("");
       searchNotionPages(connectionIdOf(source), query)
         .then((found) => {
           if (ask !== asked.current) return;
-          for (const page of found.pages) known.current.set(page.id, page);
+          for (const page of found.pages) known.current.set(page.id, { kind: "page", page });
           setPages(found.pages);
         })
         .catch((error: Error) => ask === asked.current && setFailed(error.message));
-    }, query ? 250 : 0);
+    }, 250);
     return () => clearTimeout(timer);
   }, [source, query]);
 
+  // What this level shows: folders for databases and groups, then pages.
+  const level = useMemo(() => {
+    if (!tree) return null;
+    const containers = new Map(tree.containers.map((entry) => [entry.id, entry]));
+    const databases = tree.containers.filter((entry) => entry.kind === "database");
+    const pagesIn = (id: string) => tree.pages.filter((page) => page.parentId === id);
+    const groupsOf = (id: string) => {
+      const by = new Map<string, NotionTreePage[]>();
+      for (const page of pagesIn(id)) by.set(page.group ?? UNGROUPED, [...(by.get(page.group ?? UNGROUPED) ?? []), page]);
+      return [...by.entries()].filter(([name]) => name !== UNGROUPED).sort(([a], [b]) => a.localeCompare(b)).map(([name, list]) => ({ name, pages: list }));
+    };
+    if (here.kind === "root") {
+      return {
+        folders: databases.map((database) => ({ id: `db:${database.id}`, name: database.title, count: pagesIn(database.id).length, open: { kind: "database" as const, id: database.id, title: database.title },
+          tick: { kind: "folder" as const, name: database.title, pages: pagesIn(database.id).filter((page) => !page.group), groups: groupsOf(database.id) } })),
+        // Loose pages; a subpage comes with its page, so it isn't listed again.
+        pages: tree.pages.filter((page) => !page.parentId || containers.get(page.parentId)?.kind !== "database").filter((page) => !page.parentId || !containers.has(page.parentId)),
+      };
+    }
+    if (here.kind === "database") {
+      return {
+        folders: groupsOf(here.id).map((group) => ({ id: `group:${here.id}:${group.name}`, name: group.name, count: group.pages.length, open: { kind: "group" as const, id: here.id, title: group.name, group: group.name },
+          tick: { kind: "folder" as const, name: group.name, pages: group.pages } })),
+        pages: pagesIn(here.id).filter((page) => !page.group),
+      };
+    }
+    return { folders: [], pages: pagesIn(here.id).filter((page) => page.group === here.group) };
+  }, [tree, here]);
+
   useEffect(() => {
-    const chosen = [...ticked].map((id) => known.current.get(id)).filter((page): page is NotionPageChoice => Boolean(page));
+    if (!level) return;
+    for (const folder of level.folders) known.current.set(folder.id, folder.tick);
+    for (const page of level.pages) known.current.set(page.id, { kind: "page", page: { id: page.id, title: page.title, icon: page.icon } });
+  }, [level]);
+
+  useEffect(() => {
+    const chosen = [...ticked].map((id) => known.current.get(id)).filter((entry): entry is NotionTick => Boolean(entry));
+    const total = chosen.reduce((sum, entry) => sum + (entry.kind === "page" ? 1 : entry.pages.length + (entry.groups ?? []).reduce((n, group) => n + group.pages.length, 0)), 0);
+    const folders = chosen.filter((entry) => entry.kind === "folder").length;
     onPicked(
       chosen.length
         ? {
-            summary: count(chosen.length, "page"),
+            summary: pickedSummary([[chosen.length - folders, "page"], [folders, "folder"]]),
+            count: chosen.length,
             modes: ["copy", "sync"],
             run: async (mode, place, progress) => {
-              // One page counts up as its subpages come in; several count by page.
-              const live = chosen.length === 1;
-              const added = await each(chosen, live ? () => undefined : progress, async (page) => {
-                const done = await importNotionTree(
-                  { connectionId: connectionIdOf(source), pageId: page.id, parentNodeId: place.nodeId, copy: mode === "copy" },
-                  live ? (count) => progress(count, -1) : undefined,
-                );
-                return done.added;
-              });
-              return { added, noun: "page" };
+              const live = chosen.length === 1 && chosen[0]!.kind === "page";
+              let first: AddedTarget | undefined;
+              let done = 0;
+              let added = 0;
+              const missed: string[] = [];
+              const bring = async (page: { id: string; title?: string }, parentNodeId: string | null) => {
+                try {
+                  const made = await importNotionTree(
+                    { connectionId: connectionIdOf(source), pageId: page.id, parentNodeId, copy: mode === "copy" },
+                    live ? (count) => progress(count, -1) : undefined,
+                  );
+                  added += made.added;
+                  return made.folderNodeId;
+                } catch (error) {
+                  if (live) throw error;
+                  missed.push(page.title || "Untitled");
+                  return null;
+                } finally {
+                  done += 1;
+                  if (!live) progress(done, total);
+                }
+              };
+              if (!live) progress(0, total);
+              for (const entry of chosen) {
+                if (entry.kind === "page") {
+                  const folder = await bring(entry.page, place.nodeId);
+                  first ??= folder ? { nodeId: folder } : undefined;
+                  continue;
+                }
+                const made = await createFolder({ name: entry.name, parentId: place.nodeId });
+                first ??= { nodeId: made.nodeId };
+                for (const group of entry.groups ?? []) {
+                  const inner = await createFolder({ name: group.name, parentId: made.nodeId });
+                  for (const page of group.pages) await bring(page, inner.nodeId);
+                }
+                for (const page of entry.pages) await bring(page, made.nodeId);
+              }
+              return { added, missed, noun: "page", first };
             },
           }
         : null,
@@ -814,29 +1027,66 @@ function NotionPane({ source, onPicked }: { source: ConnectedSource; onPicked: (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticked, source]);
 
-  const pageKey = (id: string) => id.replace(/-/g, "").toLowerCase();
+  const crumbs = trail.map((step) => (step.kind === "root" ? "Notion" : step.title));
   return (
     <div className="add-sheet-pane">
       <SearchField label="Find a Notion page" value={query} onChange={setQuery} autoFocus />
-      <p className="add-sheet-quiet add-sheet-note">
-        <Icon name="folder" size={13} />A page with subpages comes in as a folder, and new subpages follow.
-      </p>
+      {query ? null : (
+        <nav className="add-sheet-trail" aria-label="Where in Notion">
+          {crumbs.map((name, index) => (
+            <button
+              key={`${index}:${name}`}
+              type="button"
+              className="add-sheet-trail-step"
+              aria-current={index === crumbs.length - 1 ? "location" : undefined}
+              onClick={() => setTrail((current) => current.slice(0, index + 1))}
+            >
+              {name}
+            </button>
+          ))}
+        </nav>
+      )}
       {failed ? (
         <p className="add-sheet-problem" role="alert">{failed}</p>
-      ) : pages === null ? (
+      ) : query ? (
+        pages === null ? (
+          <div data-life-ghost className="add-sheet-ghost" aria-hidden />
+        ) : !pages.length ? (
+          <p className="add-sheet-quiet">No shared page has that title.</p>
+        ) : (
+          <PickList
+            label="Notion pages"
+            rows={pages.map((page) => ({ id: page.id, name: page.title || "Untitled", glyph: "notion", inLibrary: linked.get(pageKey(page.id)) }))}
+            ticked={ticked}
+            onToggle={toggle}
+          />
+        )
+      ) : !level ? (
         <div data-life-ghost className="add-sheet-ghost" aria-hidden />
-      ) : !pages.length ? (
+      ) : !level.folders.length && !level.pages.length ? (
         <p className="add-sheet-quiet">
-          {query ? "No shared page has that title." : "No pages are shared with Spectra yet. In Notion, open a page's ··· menu, then Connections."}
+          {here.kind === "root" ? "No pages are shared with Spectra yet. In Notion, open a page's ··· menu, then Connections." : "Nothing here."}
         </p>
       ) : (
         <PickList
-          label="Notion pages"
-          rows={pages.map((page) => ({ id: page.id, name: page.title || "Untitled", glyph: "notion", inLibrary: linked.get(pageKey(page.id)) }))}
+          label="Notion databases, groups and pages"
+          rows={[
+            ...level.folders.map((folder) => ({
+              id: folder.id,
+              name: folder.name,
+              glyph: "folder" as IconName,
+              detail: count(folder.count, "page"),
+              onOpen: () => setTrail((current) => [...current, folder.open]),
+            })),
+            ...level.pages.map((page) => ({ id: page.id, name: page.title || "Untitled", glyph: "notion" as IconName, inLibrary: linked.get(pageKey(page.id)) })),
+          ]}
           ticked={ticked}
           onToggle={toggle}
         />
       )}
+      <p className="add-sheet-quiet add-sheet-note">
+        <Icon name="folder" size={13} />A group or a page with subpages comes in as a folder, and new subpages follow.
+      </p>
     </div>
   );
 }
@@ -854,6 +1104,9 @@ function OneDrivePane({ source, onPicked }: { source: ConnectedSource; onPicked:
   const { ticked, toggle } = useTicks();
   const [failed, setFailed] = useState("");
   const here = trail[trail.length - 1]!;
+  // The same file synced from a computer folder inside OneDrive: shown, so a second copy is a choice.
+  const fileNames = useMemo(() => (entries ?? []).filter((entry) => !entry.folder).map((entry) => entry.name), [entries]);
+  const twins = useQuery(api.connections.alsoOnComputers, fileNames.length ? { names: fileNames } : "skip") as Record<string, string> | undefined;
 
   useEffect(() => {
     let live = true;
@@ -879,19 +1132,23 @@ function OneDrivePane({ source, onPicked }: { source: ConnectedSource; onPicked:
       chosen.length
         ? {
             summary: pickedSummary([[files.length, "file"], [folders.length, "folder"]]),
+            count: chosen.length,
             modes: ["copy", "sync"],
             run: async (mode, place, progress) => {
               let empty: string | null = null;
-              const added = await each(chosen, progress, async (item) => {
+              let first: AddedTarget | undefined;
+              const { added, missed } = await each(chosen, progress, async (item) => {
                 if (!item.folder) {
-                  await importCloud({ provider: "microsoft", connectionId: connectionIdOf(source), externalId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+                  const made = await importCloud({ provider: "microsoft", connectionId: connectionIdOf(source), externalId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+                  first ??= { workId: made.workId };
                   return 1;
                 }
                 const made = await importOneDriveFolder({ connectionId: connectionIdOf(source), folderId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+                if (made.folderNodeId) first ??= { nodeId: made.folderNodeId };
                 if (!made.added) empty = item.name;
                 return made.added;
               });
-              return { added, noun: "file", note: empty ? `${empty} has no Word, Excel or PowerPoint files.` : undefined };
+              return { added, missed, noun: "file", first, note: empty ? `${empty} has no Word, Excel or PowerPoint files.` : undefined };
             },
           }
         : null,
@@ -929,6 +1186,7 @@ function OneDrivePane({ source, onPicked }: { source: ConnectedSource; onPicked:
               name: entry.name,
               glyph: entry.folder ? "folder" : entry.kind === "onedrive_xlsx" ? "excel" : entry.kind === "onedrive_pptx" ? "powerpoint" : "word",
               inLibrary: linked.get(entry.id),
+              ...(!entry.folder && twins?.[entry.name.trim().toLowerCase()] ? { alsoOn: twins[entry.name.trim().toLowerCase()] } : {}),
               ...(entry.folder ? { onOpen: () => setTrail((current) => [...current, { id: entry.id, name: entry.name }]) } : {}),
             }))}
             ticked={ticked}
@@ -940,7 +1198,136 @@ function OneDrivePane({ source, onPicked }: { source: ConnectedSource; onPicked:
   );
 }
 
+/** What picked Drive files and folders become: each file linked or copied, each folder's files once. */
+function drivePicked(source: ConnectedSource, chosen: DrivePick[]): Picked | null {
+  if (!chosen.length) return null;
+  const folders = chosen.filter((item) => item.folder);
+  const files = chosen.filter((item) => !item.folder);
+  return {
+    summary: pickedSummary([[files.length, "file"], [folders.length, "folder"]]),
+    count: chosen.length,
+    modes: ["copy", "sync"],
+    run: async (mode, place, progress) => {
+      let empty: string | null = null;
+      let first: AddedTarget | undefined;
+      const { added, missed } = await each(chosen, progress, async (item) => {
+        if (!item.folder) {
+          const made = await importCloud({ provider: "google", connectionId: connectionIdOf(source), externalId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+          first ??= { workId: made.workId };
+          return 1;
+        }
+        const made = await importDriveFolder({ connectionId: connectionIdOf(source), folderId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+        if (made.folderNodeId) first ??= { nodeId: made.folderNodeId };
+        if (!made.added) empty = item.name;
+        return made.added;
+      });
+      return {
+        added,
+        missed,
+        noun: "file",
+        first,
+        note: empty ? `Drive didn't share what's in ${empty}. Pick the files inside it instead.` : undefined,
+      };
+    },
+  };
+}
+
+const driveGlyph = (item: DrivePick): IconName =>
+  item.folder ? "folder" : item.kind === "google_sheet" ? "googleSheets" : item.kind === "google_slides" ? "googleSlides" : "googleDocs";
+
+/**
+ * Google Drive. If the student let Spectra see their whole Drive, its folders
+ * are browsed right here, like OneDrive; otherwise Google's own picker opens,
+ * and Spectra offers the whole-Drive view once.
+ */
 function DrivePane({ source, onPicked }: { source: ConnectedSource; onPicked: (picked: Picked | null) => void }) {
+  const [access, setAccess] = useState<{ offered: boolean; allowed: boolean; picker: boolean } | null>(null);
+  const connectionId = connectionIdOf(source);
+  useEffect(() => {
+    let live = true;
+    setAccess(null);
+    driveAccess(connectionId)
+      .then((next) => live && setAccess(next))
+      .catch(() => live && setAccess({ offered: false, allowed: false, picker: true }));
+    return () => {
+      live = false;
+    };
+  }, [connectionId]);
+  if (!access) return <div className="add-sheet-pane"><div data-life-ghost className="add-sheet-ghost" aria-hidden /></div>;
+  if (access.allowed) return <DriveBrowser source={source} onPicked={onPicked} />;
+  return <DrivePicker source={source} onPicked={onPicked} offerBrowse={access.offered} />;
+}
+
+function DriveBrowser({ source, onPicked }: { source: ConnectedSource; onPicked: (picked: Picked | null) => void }) {
+  const linked = useLinked(source);
+  const [trail, setTrail] = useState<Array<{ id: string | null; name: string }>>([{ id: null, name: "My Drive" }]);
+  const [entries, setEntries] = useState<DrivePick[] | null>(null);
+  const [known, setKnown] = useState<Map<string, DrivePick>>(new Map());
+  const { ticked, toggle } = useTicks();
+  const [failed, setFailed] = useState("");
+  const here = trail[trail.length - 1]!;
+
+  useEffect(() => {
+    let live = true;
+    setEntries(null);
+    setFailed("");
+    listDrive(connectionIdOf(source), here.id)
+      .then((next) => {
+        if (!live) return;
+        setEntries(next);
+        setKnown((current) => new Map([...current, ...next.map((entry) => [entry.id, entry] as const)]));
+      })
+      .catch((error: unknown) => live && setFailed(error instanceof Error ? error.message : "Drive didn't answer. Try again."));
+    return () => {
+      live = false;
+    };
+  }, [source, here.id]);
+
+  useEffect(() => {
+    onPicked(drivePicked(source, [...ticked].flatMap((id) => (known.get(id) ? [known.get(id)!] : []))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticked, known, source]);
+
+  return (
+    <div className="add-sheet-pane">
+      <nav className="add-sheet-trail" aria-label="Where in Google Drive">
+        {trail.map((step, index) => (
+          <button
+            key={step.id ?? "root"}
+            type="button"
+            className="add-sheet-trail-step"
+            aria-current={index === trail.length - 1 ? "location" : undefined}
+            onClick={() => setTrail((current) => current.slice(0, index + 1))}
+          >
+            {step.name}
+          </button>
+        ))}
+      </nav>
+      {failed ? (
+        <p className="add-sheet-problem" role="alert">{failed}</p>
+      ) : entries === null ? (
+        <div data-life-ghost className="add-sheet-ghost" aria-hidden />
+      ) : !entries.length ? (
+        <p className="add-sheet-quiet">No Docs, Sheets or Slides here.</p>
+      ) : (
+        <PickList
+          label="Drive files and folders"
+          rows={entries.map((entry) => ({
+            id: entry.id,
+            name: entry.name,
+            glyph: driveGlyph(entry),
+            inLibrary: linked.get(entry.id),
+            ...(entry.folder ? { onOpen: () => setTrail((current) => [...current, { id: entry.id, name: entry.name }]) } : {}),
+          }))}
+          ticked={ticked}
+          onToggle={toggle}
+        />
+      )}
+    </div>
+  );
+}
+
+function DrivePicker({ source, onPicked, offerBrowse }: { source: ConnectedSource; onPicked: (picked: Picked | null) => void; offerBrowse: boolean }) {
   const linked = useLinked(source);
   const [items, setItems] = useState<DrivePick[]>([]);
   const { ticked, setTicked, toggle } = useTicks();
@@ -962,35 +1349,13 @@ function DrivePane({ source, onPicked }: { source: ConnectedSource; onPicked: (p
     }
   };
 
+  const allowBrowse = () => {
+    const back = window.location.pathname.startsWith("/library") ? `/library?add=${encodeURIComponent(`cloud:${connectionIdOf(source)}`)}` : hereForReturn();
+    window.location.assign(connectHref("google", back, { connectionId: connectionIdOf(source), browse: true }));
+  };
+
   useEffect(() => {
-    const chosen = items.filter((item) => ticked.has(item.id));
-    const folders = chosen.filter((item) => item.folder);
-    const files = chosen.filter((item) => !item.folder);
-    onPicked(
-      chosen.length
-        ? {
-            summary: pickedSummary([[files.length, "file"], [folders.length, "folder"]]),
-            modes: ["copy", "sync"],
-            run: async (mode, place, progress) => {
-              let empty: string | null = null;
-              const added = await each(chosen, progress, async (item) => {
-                if (!item.folder) {
-                  await importCloud({ provider: "google", connectionId: connectionIdOf(source), externalId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
-                  return 1;
-                }
-                const made = await importDriveFolder({ connectionId: connectionIdOf(source), folderId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
-                if (!made.added) empty = item.name;
-                return made.added;
-              });
-              return {
-                added,
-                noun: "file",
-                note: empty ? `Drive didn't share what's in ${empty}. Pick the files inside it instead.` : undefined,
-              };
-            },
-          }
-        : null,
-    );
+    onPicked(drivePicked(source, items.filter((item) => ticked.has(item.id))));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, ticked, source]);
 
@@ -1009,6 +1374,12 @@ function DrivePane({ source, onPicked }: { source: ConnectedSource; onPicked: (p
           {items.length ? "Pick more" : "Open Drive"}
         </Button>
       </div>
+      {offerBrowse && !items.length ? (
+        <div className="add-sheet-browse-offer">
+          <p className="add-sheet-quiet">Rather see your Drive&rsquo;s folders right here? Google asks once. Nothing comes into Spectra until you pick it.</p>
+          <Button variant="secondary" size="sm" onClick={allowBrowse}>Show my whole Drive here</Button>
+        </div>
+      ) : null}
       {failed ? <p className="add-sheet-problem" role="alert">{failed}</p> : null}
       {items.length ? (
         <PickList
@@ -1016,7 +1387,7 @@ function DrivePane({ source, onPicked }: { source: ConnectedSource; onPicked: (p
           rows={items.map((item) => ({
             id: item.id,
             name: item.name,
-            glyph: item.folder ? "folder" : item.kind === "google_sheet" ? "googleSheets" : item.kind === "google_slides" ? "googleSlides" : "googleDocs",
+            glyph: driveGlyph(item),
             detail: item.folder ? "Its files, once" : undefined,
             inLibrary: linked.get(item.id),
           }))}

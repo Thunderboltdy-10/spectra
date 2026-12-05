@@ -50,7 +50,14 @@ const current = () => (slots.findLast((slot) => !slot.fallback) ?? slots.at(-1))
 export function useProvideIslandEngine(value: IslandEngine | null, { fallback = false }: { fallback?: boolean } = {}) {
   const id = useRef(0);
   useEffect(() => {
-    if (!value) return;
+    if (!value) {
+      // Lent before and taken back (Setup over Home): the island goes back to the next engine.
+      if (id.current && slots.some((slot) => slot.id === id.current)) {
+        slots = slots.filter((slot) => slot.id !== id.current);
+        notify();
+      }
+      return;
+    }
     if (!id.current) id.current = nextId++;
     const slotId = id.current;
     const slot = { id: slotId, value, fallback };

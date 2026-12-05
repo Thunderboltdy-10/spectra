@@ -237,6 +237,22 @@ fn open_setup(program: &str, action: SetupAction) -> &'static str {
     }
 }
 
+/// Whether Codex or Claude Code is on this computer, as a run would find it.
+pub fn cli_installed(program: &str) -> bool {
+    matches!(program, "codex" | "claude") && resolve_program(program).is_absolute()
+}
+
+/// The desktop app's first run, before anyone has signed in: a terminal that
+/// logs in to the CLI, installing it first when it isn't here yet. "opened",
+/// "failed" or "unsupported", as for the page's own setup.
+pub fn open_first_setup(program: &str) -> &'static str {
+    if !matches!(program, "codex" | "claude") {
+        return "unsupported";
+    }
+    let action = if cli_installed(program) { SetupAction::Login } else { SetupAction::Install };
+    open_setup(program, action)
+}
+
 /// Runs the official installer with no window. It is left to finish on its own:
 /// the CLI showing up where `resolve_program` looks is the sign it is done.
 fn install_quietly(script: &str) -> bool {

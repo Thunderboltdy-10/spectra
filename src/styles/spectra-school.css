@@ -702,3 +702,99 @@ section:first-child > .school-heading:first-child {
 .agent-starter:disabled {
   opacity: 0.6;
 }
+
+/* Classes: each tile carries its tick for whether the class syncs, in its own ink. */
+.school-tile-wrap {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+
+.school-tile-wrap > .school-tile {
+  padding-right: 44px;
+}
+
+.school-tile-pick {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--card-paper);
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  color: var(--card-paper);
+  outline: none;
+  transition:
+    background-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.school-tile-wrap[data-small] .school-tile-pick {
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+}
+
+.school-tile-wrap[data-small] > .school-tile {
+  padding-right: 40px;
+}
+
+.school-tile-pick:hover {
+  box-shadow: inset 0 0 0 1.5px var(--class-ink);
+}
+
+.school-tile-pick:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+
+.school-tile-pick[aria-checked="true"] {
+  background: var(--class-ink);
+  box-shadow: none;
+}
+
+.school-choice-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 8px;
+  padding: 10px 12px 10px 16px;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--card-border-soft);
+}
+
+.school-choice-bar[data-changed] {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+  background: var(--card-paper);
+  box-shadow:
+    0 0 0 1px var(--card-border),
+    0 12px 24px -18px rgb(52 40 28 / 0.4);
+}
+
+/* What syncs, on the Overview's side: the kinds as quiet rows in the slip. */
+.school-slip .school-kinds {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.school-slip .school-kind {
+  gap: 6px;
+  padding: 12px 12px 10px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--bg-primary) 40%, var(--card-paper));
+}
+
+.school-slip .school-kind-name {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.school-slip .school-kind-foot {
+  padding-top: 8px;
+}

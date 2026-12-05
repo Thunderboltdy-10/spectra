@@ -4,6 +4,7 @@ import { channelToken } from "../../../../shared/provider-events";
 import type { ConnectorTokens } from "../crypto";
 import { connectorGateway } from "../gateway";
 import { readSpectraHead, type SyncContext } from "../spectra-head";
+import { withLinkScope } from "../link-scope";
 import { loadBaseJson, withFreshRetries } from "../sync-shared";
 import { GRAPH, graphClient, graphRemoteError, kindOfName, type DriveItem, type GraphClient, type MicrosoftConnection, type OneDriveKind } from "./api";
 import { BLUEPRINT_OF, FORMAT_OF, officeBaseHash, officeContent, openOffice, syncOneDriveOffice, type OfficeBase } from "./office";
@@ -19,7 +20,7 @@ import { BLUEPRINT_OF, FORMAT_OF, officeBaseHash, officeContent, openOffice, syn
 const SUBSCRIPTION_DAYS = 29;
 
 export function syncMicrosoftLink(job: { bindingId: string; generation: number }) {
-  return withFreshRetries(() => syncOnce(job));
+  return withLinkScope(job.bindingId, () => withFreshRetries(() => syncOnce(job)));
 }
 
 async function liveItem(client: GraphClient, itemId: string, deletedToo = false) {

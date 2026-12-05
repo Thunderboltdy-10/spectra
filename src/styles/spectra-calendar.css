@@ -21,7 +21,7 @@
 }
 
 .cal-body {
-  --cal-side-w: 252px;
+  --cal-side-w: var(--cal-side-open, 252px);
   position: relative;
   display: grid;
   flex: 1;
@@ -35,22 +35,32 @@
   --cal-side-w: 0px;
 }
 
+.cal-body:not([data-settled]),
+.cal-body:not([data-settled]) .cal-side {
+  transition: none;
+}
+
 .cal-body[data-side="none"] {
   grid-template-columns: minmax(0, 1fr);
   padding-left: 24px;
 }
 
 .cal-side-shell {
+  position: relative;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+}
+
+.cal-side-shell > .panel-resizer {
+  right: 0;
 }
 
 /* ------------------------------------------------------------------ sidebar */
 
 .cal-side {
   display: flex;
-  width: 240px;
+  width: calc(var(--cal-side-open, 252px) - 12px);
   height: 100%;
   flex-direction: column;
   gap: 20px;
@@ -220,9 +230,13 @@
   list-style: none;
 }
 
-.cal-layer {
+/* One row of either side column (Calendar and Tasks): pressing filters to
+   it. Tinted while picked; the dot is full while what it holds shows, a ring
+   while the filter leaves it out. */
+.cal-filter {
   position: relative;
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 2px;
   padding-right: 2px;
@@ -230,60 +244,87 @@
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-.cal-layer:hover {
+.cal-filter:hover {
   background: var(--bg-hover);
 }
 
-.cal-layer-toggle {
+.cal-filter[data-on] {
+  background: color-mix(in oklab, var(--filter-ink) 12%, transparent);
+}
+
+.cal-filter-button {
   display: flex;
   min-width: 0;
+  height: 32px;
   flex: 1;
   align-items: center;
   gap: 10px;
-  padding: 6px 4px 6px 9px;
+  padding: 0 6px 0 10px;
   border-radius: var(--radius-control);
   text-align: left;
   font-size: 13px;
-  color: var(--text-primary);
+  color: var(--text-secondary);
+  transition: color var(--motion-fast) var(--ease-standard);
 }
 
-.cal-layer-toggle:focus-visible {
+.cal-filter-button:focus-visible {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: -2px;
 }
 
-/* The dot is the switch: full while the layer shows, a ring while it doesn't. */
-.cal-layer-dot {
+.cal-filter:hover .cal-filter-button,
+.cal-filter[data-shown] .cal-filter-button {
+  color: var(--text-primary);
+}
+
+.cal-filter:not([data-shown]) .cal-filter-name {
+  color: var(--text-tertiary);
+}
+
+.cal-filter[data-on] .cal-filter-button {
+  font-weight: 600;
+}
+
+.cal-filter-dot {
   position: relative;
-  width: 12px;
-  height: 12px;
+  width: 10px;
+  height: 10px;
   flex-shrink: 0;
-  border-radius: var(--radius-pill);
-  box-shadow: inset 0 0 0 2px var(--layer-ink);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px var(--filter-ink);
   transition:
     background-color var(--motion-fast) var(--ease-standard),
     transform var(--motion-base) var(--ease-out-expo);
 }
 
-.cal-layer[data-shown] .cal-layer-dot {
-  background: var(--layer-ink);
+.cal-filter[data-shown] .cal-filter-dot {
+  background: var(--filter-ink);
 }
 
-.cal-layer-toggle:active .cal-layer-dot {
+.cal-filter-button:active .cal-filter-dot {
   transform: scale(0.72);
 }
 
-.cal-layer-dot[data-busy]::after {
+.cal-filter-dot[data-busy]::after {
   content: "";
   position: absolute;
   inset: -4px;
   border-radius: var(--radius-pill);
-  border: 1.5px solid color-mix(in oklab, var(--layer-ink) 70%, transparent);
+  border: 1.5px solid color-mix(in oklab, var(--filter-ink) 70%, transparent);
   border-right-color: transparent;
   animation: cal-spin 900ms linear infinite;
 }
 
-.cal-layer-name {
+.cal-filter-icon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.cal-filter[data-on] .cal-filter-icon {
+  color: var(--brand-primary);
+}
+
+.cal-filter-name {
   min-width: 0;
   flex: 1;
   overflow: hidden;
@@ -292,23 +333,25 @@
   transition: color var(--motion-fast) var(--ease-standard);
 }
 
-.cal-layer:not([data-shown]) .cal-layer-name {
-  color: var(--text-tertiary);
-}
-
-.cal-layer-lock {
+.cal-filter-lock {
   flex-shrink: 0;
   color: var(--text-tertiary);
 }
 
-.cal-layer-more {
+.cal-filter-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.cal-filter-more {
   opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-standard);
 }
 
-.cal-layer:hover .cal-layer-more,
-.cal-layer:focus-within .cal-layer-more,
-.cal-layer-more[data-state="open"] {
+.cal-filter:hover .cal-filter-more,
+.cal-filter:focus-within .cal-filter-more,
+.cal-filter-more[data-state="open"] {
   opacity: 1;
 }
 
@@ -320,8 +363,7 @@
   padding-top: 4px;
 }
 
-.cal-add,
-.cal-show-all {
+.cal-add {
   display: flex;
   height: 34px;
   align-items: center;
@@ -348,10 +390,6 @@
   color: var(--brand-primary);
 }
 
-.cal-show-all:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
 
 /* Popovers from the sidebar: add a calendar, and Spectra's own link. */
 .cal-add-sheet,
@@ -1614,7 +1652,7 @@
   .cal-page-in .cal-tt-cell,
   .cal-sheet .spectra-calendar-now::before,
   .cal-refreshing,
-  .cal-layer-dot[data-busy]::after {
+  .cal-filter-dot[data-busy]::after {
     animation: none;
   }
 
@@ -1654,71 +1692,19 @@
 /* ------------------------------------------------------------------ tasks (/calendar/tasks) */
 
 .tasks-side {
-  gap: 18px;
+  gap: 20px;
 }
 
-.tasks-filter {
-  display: flex;
-  width: 100%;
-  min-width: 0;
-  height: 32px;
-  align-items: center;
-  gap: 10px;
-  padding: 0 10px;
-  border-radius: var(--radius-control);
-  text-align: left;
-  font-size: 13px;
-  color: var(--text-secondary);
-  transition:
-    background-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard);
+/* A group's name is a heading, not one more row to press: a size up, ink, and room under it. */
+.cal-side .cal-group-head {
+  min-height: 30px;
+  padding-bottom: 6px;
 }
 
-.tasks-filter:hover {
-  background: var(--bg-hover);
+.cal-side .cal-group-head h3 {
+  font-size: 13.5px;
+  font-weight: 700;
   color: var(--text-primary);
-}
-
-.tasks-filter[data-on] {
-  background: color-mix(in oklab, var(--filter-ink) 11%, transparent);
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.tasks-filter-dot {
-  width: 10px;
-  height: 10px;
-  flex-shrink: 0;
-  border: 2px solid var(--filter-ink);
-  border-radius: 50%;
-  transition: background-color var(--motion-fast) var(--ease-standard);
-}
-
-.tasks-filter[data-on] .tasks-filter-dot {
-  background: var(--filter-ink);
-}
-
-.tasks-filter-icon {
-  flex-shrink: 0;
-  color: var(--text-tertiary);
-}
-
-.tasks-filter[data-on] .tasks-filter-icon {
-  color: var(--brand-primary);
-}
-
-.tasks-filter-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tasks-filter-count {
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
 }
 
 .tasks-side-connect {

@@ -110,49 +110,109 @@ export function cleanEmail(html: string, options: Options): CleanEmail {
   }
 }
 
-/**
- * The frame's whole page: the email on white paper, whatever Spectra's theme,
- * because most emails are written for white. The policy lets no script run
- * and no remote picture load unless images are shown.
- */
-/** How the email sits on the page: in the theme's own ink, or on light paper when it brings its own colours to a dark theme. */
-export type EmailLook = { text: string; link: string; quote: string; muted: string; paper: boolean };
+/** How the email sits on the page: in the theme's own ink, on the sheet's own ground. */
+export type EmailLook = { text: string; link: string; quote: string; muted: string; paper: boolean; sheet?: string };
 
-/** An email that sets its own colours or backgrounds, which a dark theme can't recolour safely. */
-export const paintsItself = (html: string) => /bgcolor\s*=|background(?:-color)?\s*:|\scolor\s*:|<font[^>]+color/i.test(html);
+/** An email that sets its own colours or backgrounds. */
+export const paintsItself = (html: string) => /bgcolor\s*=|background(?:-color)?\s*:|\scolor\s*:|<font[^>]+color/i.test(html);
 
 /** The theme's ink for emails, read once from the page. */
-export function themeLook(html: string): EmailLook {
+export function themeLook(_html?: string): EmailLook {
   const fallback: EmailLook = { text: "#1b1b1f", link: "#3b5bdb", quote: "#d7d7de", muted: "#4a4a55", paper: false };
   if (typeof window === "undefined") return fallback;
   const style = getComputedStyle(document.documentElement);
   const read = (name: string, otherwise: string) => style.getPropertyValue(name).trim() || otherwise;
-  const bg = read("--bg-primary", "#ffffff");
-  const dark = isDark(bg);
-  if (dark && paintsItself(html)) return { ...fallback, paper: true };
   return {
     text: read("--text-primary", fallback.text),
     link: read("--brand-primary", fallback.link),
     quote: read("--border-strong", fallback.quote),
     muted: read("--text-secondary", fallback.muted),
     paper: false,
+    sheet: read("--bg-primary", "#ffffff"),
   };
 }
 
-function isDark(colour: string) {
-  const probe = document.createElement("span");
-  probe.style.color = colour;
-  document.body.appendChild(probe);
-  const rgb = getComputedStyle(probe).color.match(/[\d.]+/g)?.map(Number) ?? [255, 255, 255];
-  probe.remove();
-  const [r = 255, g = 255, b = 255] = rgb;
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+type Rgba = [number, number, number, number];
+let canvas: CanvasRenderingContext2D | null = null;
+
+/** Any CSS colour as rgba numbers (0-255, alpha 0-1); the canvas reads what a regex can't. */
+function rgba(colour: string): Rgba | null {
+  const plain = colour.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/);
+  if (plain) {
+    const alpha = plain[4] === undefined ? 1 : plain[4].endsWith("%") ? parseFloat(plain[4]) / 100 : parseFloat(plain[4]);
+    return [Number(plain[1]), Number(plain[2]), Number(plain[3]), alpha];
+  }
+  if (typeof document === "undefined") return null;
+  canvas ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  if (!canvas) return null;
+  canvas.clearRect(0, 0, 1, 1);
+  canvas.fillStyle = "rgba(0,0,0,0)";
+  canvas.fillStyle = colour;
+  canvas.fillRect(0, 0, 1, 1);
+  const [r = 0, g = 0, b = 0, a = 0] = canvas.getImageData(0, 0, 1, 1).data;
+  return [r, g, b, a / 255];
+}
+
+function luminance([r, g, b]: Rgba) {
+  const lin = (v: number) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+const contrast = (a: Rgba, b: Rgba) => {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x! + 0.05) / (y! + 0.05);
+};
+
+/** White, black and the greys between: the ground an email paints for itself, not a colour it means. */
+const neutral = ([r, g, b]: Rgba) => Math.max(r, g, b) - Math.min(r, g, b) < 26;
+
+/**
+ * Sets an email on Spectra's sheet rather than on its own slab: every white,
+ * black or grey ground it paints goes, and any words or rules left too faint on
+ * the sheet take the theme's ink (so a dark email reads on a light theme and a
+ * light one on a dark theme). Grounds that mean something, a coloured button or
+ * banner, stay with their own words untouched. Runs in the frame after it loads.
+ */
+export function fitEmailToTheme(doc: Document, look: EmailLook) {
+  const sheet = rgba(look.sheet ?? "#ffffff");
+  const ink = rgba(look.text);
+  const muted = rgba(look.muted);
+  const view = doc.defaultView;
+  if (!sheet || !ink || !view || !doc.body) return;
+  const visit = (element: Element, ground: Rgba | null) => {
+    if (!(element instanceof view.HTMLElement) || element.tagName === "IMG" || element.tagName === "STYLE") return;
+    const style = view.getComputedStyle(element);
+    let own = ground;
+    const back = rgba(style.backgroundColor);
+    const hasPicture = style.backgroundImage && style.backgroundImage !== "none";
+    if (back && back[3] > 0.4 && !hasPicture) {
+      if (neutral(back)) {
+        element.style.setProperty("background-color", "transparent", "important");
+        element.removeAttribute("bgcolor");
+      } else own = back;
+    }
+    // Only words on the sheet itself are recoloured; a coloured ground keeps its own.
+    if (!own) {
+      const words = rgba(style.color);
+      if (words && contrast(words, sheet) < 3.2) element.style.setProperty("color", look.text, "important");
+      if (style.borderTopStyle !== "none" && parseFloat(style.borderTopWidth) > 0) {
+        const rule = rgba(style.borderTopColor);
+        if (rule && neutral(rule) && contrast(rule, sheet) < 1.6 && muted) element.style.setProperty("border-color", look.muted, "important");
+      }
+    }
+    for (const child of Array.from(element.children)) visit(child, own);
+  };
+  visit(doc.body, null);
 }
 
 export function emailDocument(clean: string, showImages: boolean, look?: EmailLook) {
   const images = showImages ? "img-src data: https: http:;" : "img-src data:;";
   const ink = look ?? { text: "#1b1b1f", link: "#3b5bdb", quote: "#d7d7de", muted: "#4a4a55", paper: true };
   const ground = ink.paper ? "#fff" : "transparent";
+  // The frame paints nothing of its own: fitEmailToTheme takes the email's grounds away once it loads.
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; ${images} style-src 'unsafe-inline'; font-src data: https:;"><base target="_blank"><style>
 html,body{margin:0;padding:0;background:${ground};color:${ink.text};color-scheme:${ink.paper ? "light" : "normal"}}
 body{padding:${ink.paper ? "20px 24px 28px" : "4px 0 28px"};font:14.5px/1.6 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;overflow-wrap:anywhere}

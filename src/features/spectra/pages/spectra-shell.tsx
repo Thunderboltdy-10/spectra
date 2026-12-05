@@ -2584,6 +2584,20 @@ export function SpectraShell({
     api.orgTree.path,
     !commandFocusArtifact && currentLibraryNodeId ? { nodeId: currentLibraryNodeId } : "skip",
   );
+  // A Library tab says where it is, as a browser's tab does: the folder it
+  // shows, or the Library at its top. The blank "+" tab that goes somewhere
+  // becomes a view of its own, so "+" makes a new blank one next time.
+  const activeLibraryTab = hubTabs.find((tab) => tab.id === activeHubTabId && !tab.workspaceId && !tab.workSet);
+  const tabPlace = useQuery(api.orgTree.path, activeLibraryTab && currentLibraryNodeId ? { nodeId: currentLibraryNodeId } : "skip");
+  const tabPlaceName = currentLibraryNodeId ? (tabPlace && String(tabPlace.node.nodeId) === currentLibraryNodeId ? tabPlace.node.name : null) : LIBRARY_TAB_LABEL;
+  useEffect(() => {
+    if (!activeLibraryTab || !tabPlaceName) return;
+    const leaves = Boolean(currentLibraryNodeId && activeLibraryTab.fresh);
+    if (tabPlaceName === activeLibraryTab.label && !leaves) return;
+    setHubTabs((current) =>
+      current.map((tab) => (tab.id !== activeLibraryTab.id ? tab : leaves ? { id: tab.id, label: tabPlaceName, own: true as const } : { ...tab, label: tabPlaceName })),
+    );
+  }, [activeLibraryTab, currentLibraryNodeId, tabPlaceName]);
   const placeView = commandFocusArtifact
     ? undefined
     : placePath?.node
@@ -3410,7 +3424,7 @@ export function SpectraShell({
     enterPlace(tabId, undefined, nodeId);
   }
 
-  function enterPlace(tabId: string, workspaceId: string | undefined, nodeId?: string) {
+  function enterPlace(tabId: string, workspaceId: string | undefined, nodeId?: string | null) {
     leaveWorkSet();
     setActiveHubTabId(tabId);
     studio.closeStudio();
@@ -3468,19 +3482,13 @@ export function SpectraShell({
 
   function addHomeHubTab() {
     cancelArtifactOpen();
-    leaveWorkSet();
-    // The Library is one tab: asking for a new one opens the one there is.
-    const home = hubTabs.find((tab) => !tab.workspaceId && !tab.workSet);
-    const next = home ?? workspaceHubTab();
-    if (!home) setHubTabs((current) => [...current, next]);
-    setActiveHubTabId(next.id);
-    studio.closeStudio();
-    setSelection(null);
-    setSelectedWorkspaceId(undefined);
-    pushShellNav({
-      kind: "hub",
-      hubTabId: next.id,
-    });
+    // A browser's "+": a new tab at the top of the Library, wherever the others are.
+    // There is one such tab at a time, so pressing "+" again goes back to it (at the top).
+    const fresh = hubTabs.find((tab) => tab.fresh);
+    const next: WorkspaceHubTab = fresh ?? { ...workspaceHubTab(), fresh: true };
+    if (!fresh) setHubTabs((current) => [...current, next]);
+    setCurrentLibraryNodeId(null);
+    enterPlace(next.id, undefined, null);
   }
 
   function closeHubTab(tabId: string) {

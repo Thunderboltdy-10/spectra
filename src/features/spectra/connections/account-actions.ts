@@ -21,12 +21,16 @@ export function reconnect(provider: CloudProvider, connectionId: string, abiliti
  * Switching an ability on or off. On asks the provider only for what's new
  * (incremental consent); off stops Spectra using it at once.
  */
-export function useSwitchAbility() {
+export function useSwitchAbility(options: { onConsent?: (ability: Ability) => void } = {}) {
   const setAbility = useMutation(api.cloudConnections.setAbility);
   return async (connection: { _id: string; provider: CloudProvider }, ability: Ability, on: boolean) => {
     try {
       const result = await setAbility({ connectionId: connection._id as never, ability, on });
-      if (result.status === "consent") reconnect(connection.provider, connection._id, [ability]);
+      // Asked to gather instead: several new permissions, then one sign-in for all of them.
+      if (result.status === "consent") {
+        if (options.onConsent) options.onConsent(ability);
+        else reconnect(connection.provider, connection._id, [ability]);
+      }
       return result.status;
     } catch (error) {
       toast.error(plainFailure(error), { action: { label: "Try again", onClick: () => void setAbility({ connectionId: connection._id as never, ability, on }) } });

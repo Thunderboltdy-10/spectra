@@ -32,11 +32,49 @@
   }
   button:focus-visible { outline: 2px solid #7c6cf0; outline-offset: 2px; }
   [hidden] { display: none !important; }
+  /* First open: a question before Spectra loads, with the prism lifted to make room. */
+  body[data-first] .opening { top: calc(50% - 150px); }
+  body[data-first] main { top: calc(50% - 30px); }
+  .plans { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; margin-top: 6px; }
+  .plan {
+    display: grid; justify-items: start; gap: 2px; padding: 12px 14px; text-align: left;
+    font-weight: 400; border-radius: 12px; transition: border-color .15s ease-out, background-color .15s ease-out;
+  }
+  .plan:hover { border-color: color-mix(in oklab, var(--ink) 30%, var(--line)); }
+  .plan b { font-weight: 600; }
+  .plan span { color: var(--quiet); font-size: 13px; }
+  .plan[data-opened] { border-color: #7c6cf0; }
+  .plan[data-opened] b::after { content: " \2713"; color: #7c6cf0; }
+  .row { display: flex; gap: 8px; justify-content: center; margin-top: 4px; }
+  button.primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+  button.quiet { background: transparent; border-color: transparent; color: var(--quiet); font-weight: 400; }
+  .ask { display: grid; gap: 10px; justify-items: center; width: 100%; padding: 14px 16px; border-radius: 14px; background: var(--sheet); border: 1px solid var(--line); }
   @media (prefers-reduced-motion: reduce) { .opening { transition: none; } }
 </style>
 </head>
 <body>
 <canvas id="opening" class="opening" aria-hidden="true"></canvas>
+<main id="first" hidden aria-labelledby="first-title">
+  <h1 id="first-title">Do you have an AI plan?</h1>
+  <p>Spectra can use your ChatGPT or Claude plan to work with the files on this computer. Pick one to log in.</p>
+  <div class="plans">
+    <button type="button" class="plan" data-tool="codex"><b>ChatGPT</b><span>Logs in with Codex</span></button>
+    <button type="button" class="plan" data-tool="claude"><b>Claude</b><span>Logs in with Claude Code</span></button>
+  </div>
+  <p id="first-said" hidden></p>
+  <div class="row" id="first-actions">
+    <button type="button" class="quiet" id="first-skip">Skip</button>
+    <button type="button" class="primary" id="first-go" hidden>Continue</button>
+  </div>
+  <div class="ask" id="first-ask" role="alertdialog" aria-labelledby="first-ask-title" hidden>
+    <b id="first-ask-title">Skip for now?</b>
+    <p>Spectra answers with its own AI until you add a plan. You can add one any time in Settings.</p>
+    <div class="row">
+      <button type="button" id="first-back">Go back</button>
+      <button type="button" class="primary" id="first-sure">Skip</button>
+    </div>
+  </div>
+</main>
 <main id="start" data-state="opening" aria-live="polite">
   <h1 id="title">Opening Spectra</h1>
   <p id="detail" hidden>Spectra can&rsquo;t reach the internet. Your folders keep syncing on this computer, and Spectra opens as soon as you&rsquo;re back online.</p>
@@ -106,9 +144,88 @@
     attempt();
   });
   window.addEventListener("online", attempt);
+  // First open: whether there's a ChatGPT or Claude plan to log in to, asked
+  // once before Spectra loads. An app without these commands goes straight on.
+  var tauri = window.__TAURI_INTERNALS__;
+  function ask(command, args) {
+    return tauri ? tauri.invoke(command, args || {}) : Promise.reject(new Error("no app"));
+  }
+  function firstRun() {
+    var first = document.getElementById("first");
+    var said = document.getElementById("first-said");
+    var go = document.getElementById("first-go");
+    var skip = document.getElementById("first-skip");
+    var askBox = document.getElementById("first-ask");
+    var actions = document.getElementById("first-actions");
+    var opened = 0;
+    document.body.dataset.first = "";
+    start.hidden = true;
+    first.hidden = false;
+    function done() {
+      ask("desktop_first_run_done").catch(function () {});
+      delete document.body.dataset.first;
+      first.hidden = true;
+      start.hidden = false;
+      attempt();
+    }
+    Array.prototype.forEach.call(document.querySelectorAll(".plan"), function (plan) {
+      plan.addEventListener("click", function () {
+        var name = plan.querySelector("b").textContent;
+        plan.disabled = true;
+        ask("desktop_first_run_setup", { tool: plan.dataset.tool })
+          .then(function (result) {
+            if (result === "opened") {
+              plan.dataset.opened = "";
+              opened += 1;
+              said.textContent = "Log in to " + name + " in the window that opened, then press Continue.";
+            } else {
+              said.textContent = name + " couldn’t open here. You can log in later in Spectra’s Settings.";
+            }
+          })
+          .catch(function () { said.textContent = name + " couldn’t open here. You can log in later in Spectra’s Settings."; })
+          .finally(function () {
+            plan.disabled = false;
+            said.hidden = false;
+            go.hidden = opened === 0;
+            skip.hidden = opened > 0;
+          });
+      });
+    });
+    go.addEventListener("click", done);
+    skip.addEventListener("click", function () {
+      actions.hidden = true;
+      askBox.hidden = false;
+      document.getElementById("first-back").focus();
+    });
+    document.getElementById("first-back").addEventListener("click", function () {
+      askBox.hidden = true;
+      actions.hidden = false;
+      skip.focus();
+    });
+    document.getElementById("first-sure").addEventListener("click", done);
+  }
+
   // A page that did not load sends the window here: a moment first, so it never spins.
   if (location.hash === "#failed") offline();
-  else attempt();
+  else if (!tauri) attempt();
+  else {
+    var answered = false;
+    var late = setTimeout(function () { if (!answered) { answered = true; attempt(); } }, 1500);
+    ask("desktop_first_run")
+      .then(function (state) {
+        if (answered) return;
+        answered = true;
+        clearTimeout(late);
+        if (state && state.asked === false) firstRun();
+        else attempt();
+      })
+      .catch(function () {
+        if (answered) return;
+        answered = true;
+        clearTimeout(late);
+        attempt();
+      });
+  }
 })();
 </script>
 </body>

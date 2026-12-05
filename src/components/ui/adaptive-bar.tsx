@@ -167,8 +167,16 @@ export function AdaptiveBar({
   const hostRef = React.useRef<HTMLDivElement>(null);
   const measureRef = React.useRef<HTMLDivElement>(null);
   const [layout, setLayout] = React.useState<BarLayout>({ labelHidden: new Set(), inMenu: new Set() });
+  // Pages build their commands afresh on each render; the bar measures again
+  // only when what it lays out changes, not on every keystroke or scroll.
+  const latestCommands = React.useRef(commands);
+  latestCommands.current = commands;
+  const shape = commands
+    .map((command) => [command.id, command.label, command.labelPolicy, command.pinned, command.group, command.shortcut, typeof command.icon === "string" ? command.icon : command.icon ? "glyph" : ""].join(""))
+    .join("");
 
   React.useLayoutEffect(() => {
+    const commands = latestCommands.current;
     const host = hostRef.current;
     const measure = measureRef.current;
     if (!host || !measure) return;
@@ -190,7 +198,7 @@ export function AdaptiveBar({
     observer.observe(measure);
     if (host.parentElement) observer.observe(host.parentElement);
     return () => observer.disconnect();
-  }, [commands, plan]);
+  }, [shape, plan]);
 
   const visible = commands.filter((command) => !layout.inMenu.has(command.id));
   const menu = commands.filter((command) => layout.inMenu.has(command.id));

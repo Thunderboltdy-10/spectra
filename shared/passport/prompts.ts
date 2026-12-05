@@ -27,7 +27,7 @@ export const PASSPORT_END = "END OF PASSPORT";
 /** What the person pastes into the other AI to bring everything it knows. */
 export const EVERYTHING_PROMPT = `I'm moving to a study app called Spectra and want to bring what you know about me. Write out everything you remember or can tell about me from our conversations and your memory. Be specific and complete, and don't make anything up: if you don't know something, leave it out.
 
-Reply with one plain-text block, nothing before or after it, in exactly this shape:
+Reply with a single code block, nothing before or after it, in exactly this shape:
 
 ${PASSPORT_MARK} v1
 App: (your name, e.g. ChatGPT, Claude or Gemini)
@@ -56,7 +56,7 @@ ${PASSPORT_END}`;
 /** What the person pastes inside one project or conversation over there. */
 export const PROJECT_PROMPT = `I'm moving this work to a study app called Spectra and want to carry on there exactly where we are. Hand this project or conversation over in full. Be specific and don't make anything up.
 
-Reply with one plain-text block, nothing before or after it, in exactly this shape:
+Reply with a single code block, nothing before or after it, in exactly this shape:
 
 ${PASSPORT_MARK} v1
 App: (your name, e.g. ChatGPT, Claude or Gemini)
@@ -121,7 +121,12 @@ export function passportBody(text: string) {
   const start = text.indexOf(PASSPORT_MARK);
   const end = text.lastIndexOf(PASSPORT_END);
   const body = start >= 0 ? text.slice(start, end > start ? end + PASSPORT_END.length : undefined) : text;
-  return body.replace(/\u0000/g, "").trim();
+  // Copied with the code block's fences around it: they are not the passport.
+  return body
+    .replace(/\u0000/g, "")
+    .replace(/^\s*```[\w-]*[ \t]*\n/, "")
+    .replace(/\n\s*```\s*$/, "")
+    .trim();
 }
 
 /** What a paste of the project prompt calls its work. */

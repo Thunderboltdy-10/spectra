@@ -17,7 +17,7 @@ function bucket() {
     async head(key: string) { return object(key); },
     async get(key: string) {
       const row = kept.get(key);
-      return row ? { ...object(key)!, body: new Blob([row.bytes as BlobPart]).stream() } : null;
+      return row ? { ...object(key)!, body: new Blob([row.bytes as Uint8Array<ArrayBuffer>]).stream() } : null;
     },
     async put(key: string, body: ArrayBuffer, options?: { httpMetadata?: { contentType?: string } }) {
       kept.set(key, { bytes: new Uint8Array(body), contentType: options?.httpMetadata?.contentType });

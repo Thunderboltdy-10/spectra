@@ -191,7 +191,7 @@ export const checkMoved = internalAction({
         problems.push({ id: row.id, problem: `R2 answered ${response?.status ?? "nothing"}` });
         continue;
       }
-      const size = Number(response.headers.get("Content-Length") ?? NaN);
+      const size = Number(response.headers.get("X-Blob-Size") ?? response.headers.get("Content-Length") ?? NaN);
       const expected = row.bytes;
       if (expected !== null && size !== expected) problems.push({ id: row.id, problem: `R2 holds ${size} bytes, expected ${expected}` });
     }

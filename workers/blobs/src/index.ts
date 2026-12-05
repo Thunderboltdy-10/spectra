@@ -39,7 +39,7 @@ function cors(request: Request, env: Env) {
     headers.set("Access-Control-Allow-Origin", origin);
     headers.set("Access-Control-Allow-Methods", "GET, HEAD");
     headers.set("Access-Control-Allow-Headers", "Range");
-    headers.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, ETag");
+    headers.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, ETag, X-Blob-Size");
     headers.set("Vary", "Origin");
   }
   return headers;
@@ -95,6 +95,8 @@ export async function handle(request: Request, env: Env, now = Date.now()): Prom
   headers.set("Content-Type", object.httpMetadata?.contentType ?? "application/octet-stream");
   headers.set("ETag", object.httpEtag);
   headers.set("Accept-Ranges", "bytes");
+  // Cloudflare drops Content-Length from some HEAD answers; this one it keeps.
+  headers.set("X-Blob-Size", String(object.size));
   // The address itself expires; the bytes under a key never change.
   headers.set("Cache-Control", "private, max-age=3600, immutable");
   const body = "body" in object ? (object as { body: ReadableStream }).body : null;

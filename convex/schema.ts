@@ -450,6 +450,10 @@ export default defineSchema({
     accountId: v.id("accounts"),
     day: v.string(),
     calls: v.number(),
+    /** Files it sent, wrote or reported today; unknown before Spectra for desktop 0.3.0. */
+    work: v.optional(v.number()),
+    /** Its most-called functions today, most first. */
+    callsByPath: v.optional(v.array(v.object({ path: v.string(), calls: v.number() }))),
     /** Bytes this computer sent up today, against its daily budget (docs/workspace/02-sync.md). */
     uploadBytes: v.optional(v.number()),
     /** The person sent the rest today anyway (Sync now). */
@@ -459,7 +463,6 @@ export default defineSchema({
     .index("by_day", ["day"])
     .index("by_account", ["accountId"]),
 
-  /** What the daily cost canary found: who used ten times the median or more. */
   // Cloud connector syncs one account asked for in a day (Notion, Google), for the canary.
   connectorDailySends: defineTable({
     accountId: v.id("accounts"),
@@ -469,6 +472,7 @@ export default defineSchema({
     .index("by_account_day", ["accountId", "day"])
     .index("by_day", ["day"]),
 
+  /** What the daily cost canary found: use that its own work does not explain (convex/costCanary.ts). */
   costCanaryReports: defineTable({
     day: v.string(),
     lines: v.array(v.object({
@@ -476,7 +480,13 @@ export default defineSchema({
       accountId: v.id("accounts"),
       deviceId: v.optional(v.id("bridgeDevices")),
       quantity: v.number(),
-      median: v.number(),
+      /** What the work explains: calls for a computer, the allowance or daily budget otherwise. */
+      expected: v.optional(v.number()),
+      /** Files the computer moved that day, when it says. */
+      work: v.optional(v.number()),
+      callsByPath: v.optional(v.array(v.object({ path: v.string(), calls: v.number() }))),
+      /** Reports before 2026-12-06 compared against the median. */
+      median: v.optional(v.number()),
     })),
     computers: v.number(),
     accounts: v.number(),
@@ -1828,6 +1838,8 @@ export default defineSchema({
     lastSyncRunId: v.optional(v.id("externalSyncRuns")),
     errorCode: v.optional(v.string()),
     errorSummary: v.optional(v.string()),
+    /** Failed runs in a row; each waits twice as long as the last (managebac:failSync). */
+    failureStreak: v.optional(v.number()),
     updatedAt: v.number(),
   })
     .index("by_account_integration_kind", ["accountId", "integrationId", "kind"])
@@ -3556,6 +3568,8 @@ export default defineSchema({
     storageId: v.optional(v.id("_storage")),
     /** Bytes in R2, under the owner's prefix. One of the two is always set. */
     blobKey: v.optional(v.string()),
+    /** The Convex file the mover copied to R2, kept while BLOB_KEEP_CONVEX_COPIES=1 until the move is confirmed. Never read. */
+    convexCopyId: v.optional(v.id("_storage")),
     bytes: v.number(),
     mediaType: v.string(),
     refCount: v.number(),
@@ -3573,6 +3587,7 @@ export default defineSchema({
     .index("by_storage_state", ["storageId", "state"])
     .index("by_state_verified", ["state", "verifiedAt"])
     .index("by_blob_key", ["blobKey"])
+    .index("by_convex_copy", ["convexCopyId"])
     // The mover's queue: live rows not yet in R2, smallest first.
     .index("by_state_blob_bytes", ["state", "blobKey", "bytes"]),
 
@@ -3960,6 +3975,8 @@ export default defineSchema({
      */
     baseStorageId: v.optional(v.id("_storage")),
     baseBlobKey: v.optional(v.string()),
+    /** The Convex snapshot the mover copied to R2, kept like payloadObjects.convexCopyId. */
+    baseConvexCopyId: v.optional(v.id("_storage")),
     baseHash: v.optional(v.string()),
     /** The remote changed / Spectra changed. */
     pull: v.boolean(),

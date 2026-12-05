@@ -4,25 +4,35 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery, query } from "./functions";
 import { resolveActorContext } from "./identityShared";
-import { COMPUTER_UPLOAD_BYTES_PER_DAY } from "../shared/sync-protocol";
+import { COMPUTER_UPLOAD_BYTES_PER_DAY, PERSON_SYNCS_PER_DAY } from "../shared/sync-protocol";
+import { allowanceMicros } from "./aiCost";
 
 /**
- * The daily cost canary. Each morning it lists the computers and accounts that
- * used ten times the median or more the day before, so a bug that makes one
- * computer ask Spectra all day is one line in the operator's console (and one
- * email, when email is set up) the first morning, not a bill at the month's end.
+ * The daily cost canary. Each morning it lists the computers and accounts whose
+ * use the day before is more than their own work explains, so a bug that makes
+ * one computer ask Spectra all day is one line in the operator's console (and
+ * one email) the first morning, not a bill at the month's end.
  *
- * Computers count their own calls and send the count with their health report
- * (Spectra for desktop 0.2.5 and later); accounts are measured by model tokens
- * (this month's so far, from aiUsageMonth: meters are log lines now, 06) and
- * by the cloud connector syncs (Notion, Google) made for them.
+ * It never compares people with each other: with a handful of students the
+ * median is whoever is quietest, and the busiest real student always looked
+ * like a fault. Instead:
+ * - a computer gets an idle allowance plus so many calls for each file it
+ *   actually moved (Spectra for desktop 0.3.0 and later say how many); one
+ *   that does not say gets a flat daily ceiling;
+ * - an account is listed once its month's AI reaches its allowance, or its
+ *   Notion and Google syncs reach the daily budget.
+ *
+ * The counts ride on reports that already happen (the computer's health
+ * report, the AI meter, the connector budget), so measuring costs no extra
+ * calls: one small row per computer per day.
  */
 
-const OUTLIER_TIMES = 10;
-/** Below these, ten times the median is still nothing worth a look. */
-const BRIDGE_CALLS_FLOOR = 2_000;
-const MODEL_TOKENS_FLOOR = 2_000_000;
-const CONNECTOR_SENDS_FLOOR = 1_000;
+/** A computer on all day with nothing to do: health reports, wake-ups, checks. */
+export const IDLE_CALLS_PER_DAY = 1_500;
+/** What one file sent, written or reported takes, generously. */
+export const CALLS_PER_FILE = 30;
+/** For computers that do not say what they moved (before 0.3.0). */
+export const UNKNOWN_WORK_CALLS_PER_DAY = 10_000;
 const LISTED = 20;
 const KEEP_DAYS = 30;
 const DAY_MS = 24 * 60 * 60_000;
@@ -31,22 +41,47 @@ function utcDay(at: number) {
   return new Date(at).toISOString().slice(0, 10);
 }
 
+type CallDetail = { work?: number; byPath?: Array<{ path: string; calls: number }> };
+
 /** Adds what a computer reported to its count for the day, in a row of its own. */
 export async function addBridgeCalls(
   ctx: MutationCtx,
   device: { _id: Id<"bridgeDevices">; accountId: Id<"accounts"> },
   calls: number,
   now: number,
+  detail: CallDetail = {},
 ) {
   if (!Number.isFinite(calls) || calls <= 0) return;
   const day = utcDay(now);
   const quantity = Math.min(Math.round(calls), 1_000_000);
+  const work = detail.work !== undefined && Number.isFinite(detail.work) && detail.work >= 0
+    ? Math.min(Math.round(detail.work), 1_000_000)
+    : undefined;
   const row = await ctx.db
     .query("bridgeDailyCalls")
     .withIndex("by_device_day", (q) => q.eq("deviceId", device._id).eq("day", day))
     .unique();
-  if (row) await ctx.db.patch(row._id, { calls: row.calls + quantity });
-  else await ctx.db.insert("bridgeDailyCalls", { deviceId: device._id, accountId: device.accountId, day, calls: quantity });
+  const fields = {
+    calls: (row?.calls ?? 0) + quantity,
+    ...(work !== undefined ? { work: (row?.work ?? 0) + work } : {}),
+    ...(detail.byPath?.length ? { callsByPath: mergeCallsByPath(row?.callsByPath ?? [], detail.byPath) } : {}),
+  };
+  if (row) await ctx.db.patch(row._id, fields);
+  else await ctx.db.insert("bridgeDailyCalls", { deviceId: device._id, accountId: device.accountId, day, ...fields });
+}
+
+const PATHS_KEPT = 8;
+
+export function mergeCallsByPath(kept: Array<{ path: string; calls: number }>, added: Array<{ path: string; calls: number }>) {
+  const totals = new Map(kept.map((entry) => [entry.path, entry.calls]));
+  for (const entry of added.slice(0, PATHS_KEPT)) {
+    const path = entry.path.slice(0, 120);
+    if (!path || !Number.isFinite(entry.calls) || entry.calls <= 0) continue;
+    totals.set(path, (totals.get(path) ?? 0) + Math.min(Math.round(entry.calls), 1_000_000));
+  }
+  return [...totals].map(([path, calls]) => ({ path, calls }))
+    .sort((left, right) => right.calls - left.calls)
+    .slice(0, PATHS_KEPT);
 }
 
 async function deviceDay(ctx: Pick<QueryCtx, "db">, deviceId: Id<"bridgeDevices">, now: number) {
@@ -101,30 +136,28 @@ export async function addConnectorSend(ctx: MutationCtx, accountId: Id<"accounts
   else await ctx.db.insert("connectorDailySends", { accountId, day, sends: 1 });
 }
 
-function median(values: number[]) {
-  if (!values.length) return 0;
-  const sorted = [...values].sort((left, right) => left - right);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
-}
-
 export type CanaryLine = {
   kind: "bridge_calls" | "model_tokens" | "connector_sends";
   accountId: Id<"accounts">;
   deviceId?: Id<"bridgeDevices">;
   quantity: number;
-  median: number;
+  expected: number;
+  work?: number;
+  callsByPath?: Array<{ path: string; calls: number }>;
 };
 
-export function outliers<T extends { quantity: number }>(rows: T[], floor: number) {
-  const typical = median(rows.map((row) => row.quantity));
-  return {
-    median: typical,
-    rows: rows
-      .filter((row) => row.quantity >= floor && row.quantity >= typical * OUTLIER_TIMES)
-      .sort((left, right) => right.quantity - left.quantity)
-      .slice(0, LISTED),
-  };
+/** The calls a computer's own day explains. */
+export function expectedCalls(work: number | undefined) {
+  return work === undefined ? UNKNOWN_WORK_CALLS_PER_DAY : IDLE_CALLS_PER_DAY + CALLS_PER_FILE * work;
+}
+
+/** The computers whose calls their work does not explain, most over first. */
+export function unexplainedComputers<T extends { calls: number; work?: number }>(rows: T[]) {
+  return rows
+    .map((row) => ({ row, expected: expectedCalls(row.work) }))
+    .filter(({ row, expected }) => row.calls > expected)
+    .sort((left, right) => right.row.calls / right.expected - left.row.calls / left.expected)
+    .slice(0, LISTED);
 }
 
 export const run = internalMutation({
@@ -137,19 +170,34 @@ export const run = internalMutation({
       ctx.db.query("aiUsageMonth").withIndex("by_month", (q) => q.eq("month", day.slice(0, 7))).take(10_000),
       ctx.db.query("connectorDailySends").withIndex("by_day", (q) => q.eq("day", day)).take(5_000),
     ]);
-    const bridge = outliers(calls.map((row) => ({ ...row, quantity: row.calls })), BRIDGE_CALLS_FLOOR);
-    const tokens = new Map<Id<"accounts">, number>();
-    for (const row of months)
-      tokens.set(row.accountId, row.tokens.input + row.tokens.cachedInput + row.tokens.output + row.tokens.reasoning);
-    const model = outliers([...tokens].map(([accountId, quantity]) => ({ accountId, quantity })), MODEL_TOKENS_FLOOR);
-    const connectors = outliers(sends.map((row) => ({ accountId: row.accountId, quantity: row.sends })), CONNECTOR_SENDS_FLOOR);
+    const computers = unexplainedComputers(calls);
+    // Only the month's biggest spenders can have reached an allowance.
+    const spenders = [...months].sort((left, right) => right.costMicros - left.costMicros).slice(0, 50);
+    const model: CanaryLine[] = [];
+    for (const row of spenders) {
+      if (row.costMicros <= 0) break;
+      const allowance = await allowanceMicros(ctx, row.accountId, row.schoolId);
+      if (row.costMicros >= allowance) model.push({ kind: "model_tokens", accountId: row.accountId, quantity: row.costMicros, expected: allowance });
+    }
     const lines: CanaryLine[] = [
-      ...bridge.rows.map((row) => ({ kind: "bridge_calls" as const, accountId: row.accountId, deviceId: row.deviceId, quantity: row.quantity, median: bridge.median })),
-      ...model.rows.map((row) => ({ kind: "model_tokens" as const, accountId: row.accountId, quantity: row.quantity, median: model.median })),
-      ...connectors.rows.map((row) => ({ kind: "connector_sends" as const, accountId: row.accountId, quantity: row.quantity, median: connectors.median })),
+      ...computers.map(({ row, expected }) => ({
+        kind: "bridge_calls" as const,
+        accountId: row.accountId,
+        deviceId: row.deviceId,
+        quantity: row.calls,
+        expected,
+        ...(row.work !== undefined ? { work: row.work } : {}),
+        ...(row.callsByPath ? { callsByPath: row.callsByPath } : {}),
+      })),
+      ...model.slice(0, LISTED),
+      ...sends
+        .filter((row) => row.sends >= PERSON_SYNCS_PER_DAY)
+        .sort((left, right) => right.sends - left.sends)
+        .slice(0, LISTED)
+        .map((row) => ({ kind: "connector_sends" as const, accountId: row.accountId, quantity: row.sends, expected: PERSON_SYNCS_PER_DAY })),
     ];
     const existing = await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.eq("day", day)).unique();
-    const report = { day, lines, computers: calls.length, accounts: tokens.size, createdAt: now };
+    const report = { day, lines, computers: calls.length, accounts: months.length, createdAt: now };
     if (existing) await ctx.db.replace(existing._id, report);
     else await ctx.db.insert("costCanaryReports", report);
 
@@ -201,16 +249,28 @@ export const linesForEmail = internalQuery({
       report.lines.map(async (line) => {
         const [account, device] = await Promise.all([ctx.db.get(line.accountId), line.deviceId ? ctx.db.get(line.deviceId) : null]);
         const who = account?.email ?? account?.name ?? "Unknown account";
-        return { kind: line.kind, quantity: line.quantity, median: line.median, who: device ? `${who}, ${device.name} (${device.appVersion})` : who };
+        return { ...line, who: device ? `${who}, ${device.name} (${device.appVersion})` : who };
       }),
     );
   },
 });
 
-function describe(line: { kind: CanaryLine["kind"]; quantity: number; median: number }) {
-  const what = line.kind === "bridge_calls" ? "calls from one computer"
-    : line.kind === "connector_sends" ? "Notion and Google syncs" : "model tokens";
-  return `${line.quantity.toLocaleString("en")} ${what} (median ${Math.round(line.median).toLocaleString("en")})`;
+type Described = Pick<CanaryLine, "kind" | "quantity" | "work" | "callsByPath"> & { expected?: number; median?: number };
+
+export function describe(line: Described) {
+  const n = (value: number) => Math.round(value).toLocaleString("en");
+  if (line.median !== undefined && line.expected === undefined)
+    return `${n(line.quantity)} (median ${n(line.median)})`;
+  const expected = line.expected ?? 0;
+  if (line.kind === "model_tokens")
+    return `used ${Math.round((line.quantity / Math.max(1, expected)) * 100)}% of this month's AI allowance`;
+  if (line.kind === "connector_sends")
+    return `${n(line.quantity)} Notion and Google syncs, the whole daily budget`;
+  const top = line.callsByPath?.slice(0, 3).map((entry) => `${entry.path} ${n(entry.calls)}`).join(", ");
+  const work = line.work === undefined
+    ? `more than the ${n(expected)} a day allowed when the computer does not say what it moved`
+    : `for ${n(line.work)} files moved, where ${n(expected)} would explain them`;
+  return `${n(line.quantity)} calls ${work}${top ? `. Most: ${top}` : ""}`;
 }
 
 export const email = internalAction({
@@ -230,7 +290,7 @@ export const email = internalAction({
         from,
         to: [to],
         subject: `Spectra cost canary: ${lines.length} to look at on ${args.day}`,
-        html: `<p>These used ten times the median or more on ${args.day}. Superadmin lists them too.</p><ul>${items}</ul>`,
+        html: `<p>On ${args.day} these used more than their own work explains. Superadmin lists them too.</p><ul>${items}</ul>`,
       }),
     });
     if (!response.ok) console.error("[cost canary] Resend error:", await response.text());

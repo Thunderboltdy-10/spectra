@@ -43,8 +43,8 @@ Then open `/dev/events` in the app and press **Send a test event** on a connecti
 address: start a quick tunnel with `npx cloudflared tunnel --url http://localhost:8787` and use that address as the
 test channel's webhook, then stop the tunnel and remove the channel when done.
 
-## Staging
+## Production
 
-`npm run deploy:staging` deploys `spectra-events-staging`. Replace `CONVEX_SITE_URL` under `env.staging` in
-`wrangler.jsonc` with the staging deployment's site address first, and set both secrets with `wrangler secret put
---env staging`. Nothing here deploys to production.
+Set both secrets with `wrangler secret put`, then deploy with production's site address:
+`npx wrangler deploy --var CONVEX_SITE_URL:https://<deployment>.convex.site`. The site address in `wrangler.jsonc` is
+the local instance's.

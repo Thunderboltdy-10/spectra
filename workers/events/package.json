@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev --port 8787 --var LOCAL:1",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "deploy:staging": "wrangler deploy --env staging"
+    "deploy": "wrangler deploy --var LOCAL:0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261128.1",

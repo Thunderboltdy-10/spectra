@@ -584,8 +584,8 @@ export const commit = internalMutation({
       });
       await syncSourceNodes(ctx, "work", artifact._id, title, { edited: true });
     }
-    const newBase = args.baseBlobKey ? { baseBlobKey: args.baseBlobKey, baseStorageId: undefined }
-      : args.baseStorageId ? { baseStorageId: args.baseStorageId, baseBlobKey: undefined } : null;
+    const newBase = args.baseBlobKey ? { baseBlobKey: args.baseBlobKey, baseStorageId: undefined, baseConvexCopyId: undefined }
+      : args.baseStorageId ? { baseStorageId: args.baseStorageId, baseBlobKey: undefined, baseConvexCopyId: undefined } : null;
     // The new snapshot replaces the old one, wherever that was kept.
     if (newBase && (row.baseStorageId !== args.baseStorageId || row.baseBlobKey !== args.baseBlobKey)) await forgetBase(ctx, row);
     const at = Date.now();

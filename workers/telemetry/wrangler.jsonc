@@ -14,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "spectra-telemetry",
-      // Replaced with the real id when the staging database is made (README).
+      // Replaced with the real id when the database is made (README).
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
@@ -22,25 +22,5 @@
   "durable_objects": { "bindings": [{ "name": "ATTRIBUTOR", "class_name": "Attributor" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Attributor"] }],
   "triggers": { "crons": ["20 0 * * *"] },
-  "vars": { "LOCAL_TOTALS": "0", "ALLOWED_ORIGINS": "https://spectra.ink" },
-  "env": {
-    "staging": {
-      "name": "spectra-telemetry-staging",
-      "vars": { "LOCAL_TOTALS": "0", "ALLOWED_ORIGINS": "https://staging.spectra.ink" },
-      "analytics_engine_datasets": [
-        { "binding": "USAGE", "dataset": "spectra_usage_staging" },
-        { "binding": "PAGES", "dataset": "spectra_pages_staging" }
-      ],
-      "d1_databases": [
-        {
-          "binding": "DB",
-          "database_name": "spectra-telemetry-staging",
-          "database_id": "00000000-0000-0000-0000-000000000000",
-          "migrations_dir": "migrations"
-        }
-      ],
-      "durable_objects": { "bindings": [{ "name": "ATTRIBUTOR", "class_name": "Attributor" }] },
-      "triggers": { "crons": ["20 0 * * *"] }
-    }
-  }
+  "vars": { "LOCAL_TOTALS": "0", "ALLOWED_ORIGINS": "https://spectra.ink" }
 }

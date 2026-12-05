@@ -1,3 +1,4 @@
+import { v } from "convex/values";
 import type { WithoutSystemFields } from "convex/server";
 import { internal } from "./_generated/api";
 import { internalMutation } from "./functions";
@@ -74,19 +75,30 @@ export function isFinishedWriteRequest(request: Pick<Doc<"bridgeWriteRequests">,
 /** A finished request's body is freed within the hour, however it finished. */
 const FINISHED_GRACE_MS = 60 * 60_000;
 
+/**
+ * Bodies can be megabytes, so the sweep reads a few at a time and carries on
+ * from where it stopped. Taking 100 at once went over the 16 MB read limit,
+ * failed, and read the same rows again every hour without freeing any.
+ */
+const SWEEP_PAGE = 8;
+const SWEEP_PAGES_PER_RUN = 200;
+
 export const sweepFinishedBases = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const rows = await ctx.db.query("bridgeWriteBases")
+  args: { cursor: v.optional(v.string()), pages: v.optional(v.number()) },
+  handler: async (ctx, args) => {
+    const page = await ctx.db.query("bridgeWriteBases")
       .withIndex("by_created", (q) => q.lt("createdAt", Date.now() - FINISHED_GRACE_MS))
-      .take(100);
+      .paginate({ cursor: args.cursor ?? null, numItems: SWEEP_PAGE });
     let freed = 0;
-    for (const row of rows) {
+    for (const row of page.page) {
       const request = await ctx.db.get(row.requestId);
       if (request && !isFinishedWriteRequest(request)) continue;
       await ctx.db.delete(row._id);
       freed += 1;
     }
+    const pages = (args.pages ?? 0) + 1;
+    if (!page.isDone && pages < SWEEP_PAGES_PER_RUN)
+      await ctx.scheduler.runAfter(0, internal.bridgeWriteBase.sweepFinishedBases, { cursor: page.continueCursor, pages });
     return { freed };
   },
 });

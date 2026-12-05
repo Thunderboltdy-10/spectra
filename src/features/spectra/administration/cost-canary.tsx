@@ -7,13 +7,40 @@ import { AdminSectionHeader } from "./shared";
 
 const number = new Intl.NumberFormat(undefined);
 
+type Line = {
+  kind: "bridge_calls" | "model_tokens" | "connector_sends";
+  quantity: number;
+  expected?: number;
+  work?: number;
+  callsByPath?: Array<{ path: string; calls: number }>;
+  median?: number;
+};
+
+/** What the line says happened, against what the person's own use explains. */
+export function lineText(line: Line) {
+  if (line.expected === undefined) return `${number.format(line.quantity)}, against a median of ${number.format(Math.round(line.median ?? 0))}.`;
+  if (line.kind === "model_tokens")
+    return `Used ${Math.round((line.quantity / Math.max(1, line.expected)) * 100)}% of this month's AI allowance.`;
+  if (line.kind === "connector_sends")
+    return `${number.format(line.quantity)} Notion and Google syncs, the whole daily budget.`;
+  const calls = `${number.format(line.quantity)} calls to Spectra`;
+  const top = line.callsByPath?.slice(0, 3).map((entry) => `${entry.path} (${number.format(entry.calls)})`).join(", ");
+  return [
+    line.work === undefined
+      ? `${calls}. This version does not say what it moved, so anything over ${number.format(line.expected)} is listed.`
+      : `${calls} for ${number.format(line.work)} files moved; about ${number.format(line.expected)} would explain that.`,
+    top ? ` Most: ${top}.` : "",
+  ].join("");
+}
+
 function dayLabel(day: string) {
   return new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 }
 
 /**
- * Yesterday's cost canary: computers and accounts that used ten times the
- * median or more. Empty is the usual answer.
+ * Yesterday's cost canary: computers whose calls the files they moved do not
+ * explain, accounts at their AI allowance or their daily sync budget. Empty is
+ * the usual answer.
  */
 export function CostCanary() {
   const report = useQuery(api.costCanary.reportFor, useAuthedArgs({}, "account"));
@@ -25,7 +52,7 @@ export function CostCanary() {
     <section aria-label="Unusual use">
       <AdminSectionHeader title="Unusual use" count={report.lines.length || undefined} detail={detail} />
       {report.day && !report.lines.length ? (
-        <p className="text-caption text-[var(--text-secondary)]">Nobody used ten times the median or more.</p>
+        <p className="text-caption text-[var(--text-secondary)]">Everyone&rsquo;s use matched their own work.</p>
       ) : (
         <ul className="emergency-stop-list">
           {report.lines.map((line, index) => (
@@ -34,8 +61,7 @@ export function CostCanary() {
                 <p className="text-ui font-medium text-[var(--text-primary)]">{line.device ?? line.account}</p>
                 <p className="text-caption text-[var(--text-secondary)]">
                   {line.device ? `${line.account}. ` : ""}
-                  {number.format(line.quantity)} {line.kind === "bridge_calls" ? "calls to Spectra" : line.kind === "connector_sends" ? "Notion and Google syncs" : "model tokens"}, against a median of{" "}
-                  {number.format(Math.round(line.median))}.
+                  {lineText(line)}
                 </p>
               </div>
             </li>

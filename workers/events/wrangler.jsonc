@@ -14,13 +14,5 @@
   "observability": { "enabled": true },
   "durable_objects": { "bindings": [{ "name": "GATHERER", "class_name": "Gatherer" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Gatherer"] }],
-  "vars": { "LOCAL": "0", "CONVEX_SITE_URL": "http://127.0.0.1:3003" },
-  "env": {
-    "staging": {
-      "name": "spectra-events-staging",
-      // Replaced with the staging deployment's site address when staging is made (README).
-      "vars": { "LOCAL": "0", "CONVEX_SITE_URL": "https://staging-deployment.convex.site" },
-      "durable_objects": { "bindings": [{ "name": "GATHERER", "class_name": "Gatherer" }] }
-    }
-  }
+  "vars": { "LOCAL": "0", "CONVEX_SITE_URL": "http://127.0.0.1:3003" }
 }

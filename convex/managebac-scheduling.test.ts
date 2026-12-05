@@ -6,6 +6,7 @@ import schema from "./schema";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
+import { failureRetryAt } from "./schoolSyncShared";
 
 const modules = import.meta.glob("./**/*.ts");
 afterEach(() => vi.useRealTimers());
@@ -74,5 +75,13 @@ describe("bounded ManageBac scheduling repair", () => {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await t.mutation(internal.managebac.scheduleExisting, { stream: "students" }))
       .toEqual({ scanned: 0, scheduled: 0, done: true });
+  });
+});
+
+describe("ManageBac retries after a failed sync", () => {
+  it("waits twice as long after each failure in a row, up to six hours", () => {
+    const now = 1_000_000;
+    // A sync that failed every minute for a week ran 7,000 times; this runs about 15.
+    expect([1, 2, 3, 4, 10, 20].map((streak) => (failureRetryAt(streak, now) - now) / 60_000)).toEqual([1, 2, 4, 8, 360, 360]);
   });
 });

@@ -4,7 +4,7 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./functions";
 import { platformStopped } from "./platformControls";
 import { deleteUnboundDurableStorage } from "./durableStorageBindings";
-import { blobStoreConfig, forgetPayloadBytes, newPayloadBlobKey } from "./blobStore";
+import { blobStoreConfig, dropConvexCopy, forgetPayloadBytes, keepConvexCopies, newPayloadBlobKey } from "./blobStore";
 import { BLOB_MAX_BYTES, BLOB_UPLOAD_TTL_MS, blobAddress, readBlobReceipt } from "../shared/blob-signing";
 
 /*
@@ -12,7 +12,9 @@ import { BLOB_MAX_BYTES, BLOB_UPLOAD_TTL_MS, blobAddress, readBlobReceipt } from
  * are copied across a few at a time (docs/workspace/06-data.md, "Bytes go to
  * R2"). Each run has a budget in files and bytes; the smallest go first, so a
  * run never stalls behind one large file. A row moves only once R2 holds the
- * exact bytes, and only then does its Convex copy go.
+ * exact bytes, and only then does its Convex copy go. While the first move
+ * is checked (BLOB_KEEP_CONVEX_COPIES=1) the Convex copy stays, unread, until
+ * dropConvexCopies; checkMoved compares what R2 holds with each row.
  */
 
 /** One run copies at most this many files... */
@@ -47,6 +49,10 @@ export const adopt = internalMutation({
       await forgetPayloadBytes(ctx, { blobKey: receipt.key });
       return "changed" as const;
     }
+    if (keepConvexCopies()) {
+      await ctx.db.patch(payloadId, { blobKey: receipt.key, storageId: undefined, convexCopyId: storageId });
+      return "moved" as const;
+    }
     await ctx.db.patch(payloadId, { blobKey: receipt.key, storageId: undefined });
     await deleteUnboundDurableStorage(ctx, storageId);
     return "moved" as const;
@@ -78,6 +84,10 @@ export const adoptBase = internalMutation({
       // A sync replaced the base while it was copied; the copy is not needed.
       await forgetPayloadBytes(ctx, { blobKey: key });
       return "changed" as const;
+    }
+    if (keepConvexCopies()) {
+      await ctx.db.patch(bindingId, { baseBlobKey: key, baseStorageId: undefined, baseConvexCopyId: storageId });
+      return "moved" as const;
     }
     await ctx.db.patch(bindingId, { baseBlobKey: key, baseStorageId: undefined });
     await ctx.storage.delete(storageId).catch(() => undefined);
@@ -131,5 +141,90 @@ export const move = internalAction({
     }
     if (moved) console.info("blob-mover", { moved, bytes });
     return { moved, bytes };
+  },
+});
+
+const CHECK_PAGE = 50;
+
+/** One page of moved rows whose Convex copy is still kept. */
+export const keptPage = internalQuery({
+  args: { table: v.union(v.literal("payloadObjects"), v.literal("cloudBindings")), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { table, cursor }) => {
+    if (table === "payloadObjects") {
+      const page = await ctx.db.query("payloadObjects").paginate({ cursor, numItems: CHECK_PAGE });
+      return {
+        rows: page.page.flatMap((row) => row.convexCopyId && row.blobKey && row.state === "active"
+          ? [{ id: row._id as string, key: row.blobKey, bytes: row.bytes as number | null }] : []),
+        cursor: page.isDone ? null : page.continueCursor,
+      };
+    }
+    const page = await ctx.db.query("cloudBindings").paginate({ cursor, numItems: CHECK_PAGE });
+    const rows = [];
+    for (const row of page.page) {
+      if (!row.baseConvexCopyId || !row.baseBlobKey) continue;
+      // A snapshot's size is the kept copy's.
+      const copy = await ctx.db.system.get(row.baseConvexCopyId);
+      rows.push({ id: row._id as string, key: row.baseBlobKey, bytes: copy ? copy.size : null });
+    }
+    return { rows, cursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/**
+ * Checks one page of moved bytes: R2 must answer for each key with the size
+ * Convex holds (the Worker's receipt already matched the hash when it moved).
+ * Run with cursor null for each table, then again with the returned cursor
+ * until it is null. Changes nothing.
+ */
+export const checkMoved = internalAction({
+  args: { table: v.union(v.literal("payloadObjects"), v.literal("cloudBindings")), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { table, cursor }) => {
+    const config = blobStoreConfig();
+    if (!config) throw new Error("BLOB_STORE_NOT_CONFIGURED");
+    const page: { rows: Array<{ id: string; key: string; bytes: number | null }>; cursor: string | null } =
+      await ctx.runQuery(internal.blobMover.keptPage, { table, cursor });
+    const problems: Array<{ id: string; problem: string }> = [];
+    for (const row of page.rows) {
+      const address = await blobAddress(config.origin, config.secret, "GET", row.key, Date.now() + BLOB_UPLOAD_TTL_MS);
+      const response = await fetch(address, { method: "HEAD" }).catch(() => null);
+      if (!response?.ok) {
+        problems.push({ id: row.id, problem: `R2 answered ${response?.status ?? "nothing"}` });
+        continue;
+      }
+      const size = Number(response.headers.get("Content-Length") ?? NaN);
+      const expected = row.bytes;
+      if (expected !== null && size !== expected) problems.push({ id: row.id, problem: `R2 holds ${size} bytes, expected ${expected}` });
+    }
+    return { checked: page.rows.length, problems, cursor: page.cursor };
+  },
+});
+
+/**
+ * Once the move is confirmed: lets one page of kept Convex copies go. Run
+ * with cursor null for each table, then with the returned cursor until it is
+ * null. Unset BLOB_KEEP_CONVEX_COPIES first, so new moves stop keeping them.
+ */
+export const dropConvexCopies = internalMutation({
+  args: { table: v.union(v.literal("payloadObjects"), v.literal("cloudBindings")), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { table, cursor }) => {
+    let dropped = 0;
+    if (table === "payloadObjects") {
+      const page = await ctx.db.query("payloadObjects").paginate({ cursor, numItems: 100 });
+      for (const row of page.page) {
+        if (!row.convexCopyId) continue;
+        await ctx.db.patch(row._id, { convexCopyId: undefined });
+        await deleteUnboundDurableStorage(ctx, row.convexCopyId);
+        dropped += 1;
+      }
+      return { dropped, cursor: page.isDone ? null : page.continueCursor };
+    }
+    const page = await ctx.db.query("cloudBindings").paginate({ cursor, numItems: 100 });
+    for (const row of page.page) {
+      if (!row.baseConvexCopyId) continue;
+      await ctx.db.patch(row._id, { baseConvexCopyId: undefined });
+      await dropConvexCopy(ctx, row.baseConvexCopyId);
+      dropped += 1;
+    }
+    return { dropped, cursor: page.isDone ? null : page.continueCursor };
   },
 });

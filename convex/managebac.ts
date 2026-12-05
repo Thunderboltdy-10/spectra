@@ -37,7 +37,7 @@ import {
 } from "./managebacProjectionJobs";
 import { vSchoolSyncKind } from "./schoolSyncSchema";
 import {
-  CLASS_IDENTITY_TYPES, hiddenByPreferences, isArchived, loadSyncPreferences, queueSyncJob, syncStateFor, SCHOOL_REFUSAL_CODES,
+  CLASS_IDENTITY_TYPES, failureRetryAt, hiddenByPreferences, isArchived, loadSyncPreferences, queueSyncJob, syncStateFor, SCHOOL_REFUSAL_CODES,
   syncTargets, writeSyncState, settleStudentSyncState, schoolSetupForAccount, LOGIN_SYNC_SETUP_VERSION, scheduleManageBacDispatch,
   type SyncPreferences, type SyncTargets, type SyncTrigger, type PastTaskWindow,
 } from "./schoolSyncShared";
@@ -4850,17 +4850,23 @@ export const failSync = mutation({
       signature: args.signature,
     });
     const now = Date.now();
-    const retryAt =
-      args.retryAfterAt ??
-      (args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED"
+    const jobScope = stateScope(syncRun);
+    const failureStreak = jobScope && !selectionChanged
+      ? ((await syncStateFor(ctx, jobScope.accountId, jobScope.integrationId, jobScope.kind))?.failureStreak ?? 0) + 1
+      : undefined;
+    const retryAt = Math.max(
+      args.retryAfterAt ?? 0,
+      args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED"
         ? now + 365 * 24 * 60 * 60_000
-        : now + Math.min(30 * 60_000, 30_000 * 2 ** syncRun.attemptCount));
+        : failureStreak !== undefined
+          ? failureRetryAt(failureStreak, now)
+          : now + Math.min(30 * 60_000, 30_000 * 2 ** syncRun.attemptCount),
+    );
     const partial =
       syncRun.counts.created +
         syncRun.counts.updated +
         syncRun.counts.unchanged >
       0;
-    const jobScope = stateScope(syncRun);
     if (!selectionChanged) {
       // A student's job marks only its own kind unavailable.
       const sources = jobScope
@@ -4878,6 +4884,8 @@ export const failSync = mutation({
         (item) =>
           item.integrationId === integration._id &&
           !item.tombstone &&
+          // Already marked by an earlier failure: rewriting it each retry only costs writes.
+          item.sourceState !== "temporarily_unavailable" &&
           (syncRun.accountId
             ? item.mappedAccountId === syncRun.accountId
             : item.mappedAccountId === undefined),
@@ -4929,6 +4937,7 @@ export const failSync = mutation({
         dueTrigger: blocked ? (preferences.hasAuto(jobScope.kind) ? "schedule" : undefined) : triggerOfRun(syncRun),
         errorCode: text(args.errorCode, 200),
         errorSummary: text(args.errorSummary, 500),
+        failureStreak,
       });
       if (args.errorCode === "INTEGRATION_CREDENTIAL_REJECTED")
         await ctx.db.patch(integration._id, {

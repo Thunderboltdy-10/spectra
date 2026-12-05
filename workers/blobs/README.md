@@ -42,12 +42,10 @@ instance's Convex env. Once the mover has run, that instance's files live in the
 local bucket under `.wrangler/state`: keep the Worker running, or the files
 cannot be opened.
 
-## Staging
+## Production
 
-1. `npx wrangler r2 bucket create spectra-blobs-staging`.
-2. `npx wrangler secret put BLOB_SIGNING_KEY --env staging`.
-3. `npm run deploy:staging`.
-4. In the staging Convex deployment, set `BLOB_WORKER_URL` to the Worker's
-   address and `BLOB_SIGNING_KEY` to the same value.
-
-Never point production Convex at a staging Worker.
+1. Make the `spectra-blobs` bucket (Western Europe).
+2. `npx wrangler secret put BLOB_SIGNING_KEY`.
+3. `npm run deploy`.
+4. In production Convex, set `BLOB_WORKER_URL` to the Worker's address and
+   `BLOB_SIGNING_KEY` to the same value.

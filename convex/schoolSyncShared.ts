@@ -149,6 +149,16 @@ type StatePatch = Partial<Omit<Doc<"schoolSyncStates">, "_id" | "_creationTime" 
  */
 export const SCHOOL_REFUSAL_CODES: ReadonlySet<string> = new Set(["INTEGRATION_PERMISSION_DENIED", "INTEGRATION_ENDPOINT_UNAVAILABLE"]);
 
+/**
+ * When a job that just failed may run again. Every run is a new row with its
+ * own attempt count, so the wait grows with the job's failures in a row
+ * instead: 1, 2, 4 … minutes, at most 6 hours. One broken student job once
+ * retried every minute for a week.
+ */
+export function failureRetryAt(streak: number, now: number) {
+  return now + Math.min(6 * 60 * 60_000, 60_000 * 2 ** Math.max(0, streak - 1));
+}
+
 /** Writes one job's state, creating its row on first use. Schedules the worker for a new due time. */
 export async function writeSyncState(ctx: MutationCtx, scope: StateScope, patch: StatePatch) {
   const now = Date.now();
@@ -198,7 +208,7 @@ export async function settleStudentSyncState(
     : status === "partial" && preferences.hasAuto(run.syncKind) ? now + 5 * 60_000 : undefined;
   await writeSyncState(ctx, scope, {
     state: status === "running" ? "running" : status === "completed" ? "idle" : "failed",
-    ...(status === "completed" ? { lastSuccessAt: now } : {}),
+    ...(status === "completed" ? { lastSuccessAt: now, failureStreak: undefined } : {}),
     dueAt,
     dueTrigger: dueAt === undefined ? undefined : "schedule",
     errorCode: status === "partial" ? "INTEGRATION_SYNC_PARTIAL" : undefined,

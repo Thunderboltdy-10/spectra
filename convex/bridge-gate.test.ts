@@ -5,7 +5,7 @@ import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { DEVICE_SEEN_EVERY_MS, holdForVersion, touchDevice, versionBelow } from "./bridgeGate";
-import { outliers } from "./costCanary";
+import { describe as describeLine, expectedCalls, mergeCallsByPath, unexplainedComputers } from "./costCanary";
 
 const modules = import.meta.glob("./**/*.ts");
 const credential = "bridge-gate-test-credential-0000000001";
@@ -98,29 +98,43 @@ describe("last seen", () => {
 });
 
 describe("the daily cost canary", () => {
-  it("lists only those ten times the median and above a floor", () => {
-    const rows = [1, 2, 3, 4, 5].map((quantity) => ({ id: String(quantity), quantity: quantity * 100 }));
-    expect(outliers([...rows, { id: "loop", quantity: 18_000 }], 2_000).rows.map((row) => row.id)).toEqual(["loop"]);
-    expect(outliers([...rows, { id: "busy", quantity: 1_500 }], 2_000).rows).toEqual([]);
+  it("judges a computer by the files it moved, not by other people", () => {
+    expect(expectedCalls(undefined)).toBe(10_000);
+    expect(expectedCalls(100)).toBe(4_500);
+    const rows = [
+      { id: "busy", calls: 9_000, work: 400 },
+      { id: "loop", calls: 16_000, work: 70 },
+      { id: "old idle", calls: 600 },
+      { id: "old loop", calls: 37_000 },
+    ];
+    expect(unexplainedComputers(rows).map(({ row }) => row.id)).toEqual(["loop", "old loop"]);
+    expect(describeLine({ kind: "bridge_calls", quantity: 16_000, expected: 3_600, work: 70, callsByPath: [{ path: "bridgeSync:claimWrite", calls: 5_000 }] }))
+      .toBe("16,000 calls for 70 files moved, where 3,600 would explain them. Most: bridgeSync:claimWrite 5,000");
   });
 
-  it("adds a computer's reported calls to its day and reports the outlier the next morning", async () => {
+  it("keeps a computer's busiest functions across reports", () => {
+    expect(mergeCallsByPath([{ path: "a", calls: 5 }], [{ path: "b", calls: 9 }, { path: "a", calls: 6 }]))
+      .toEqual([{ path: "a", calls: 11 }, { path: "b", calls: 9 }]);
+  });
+
+  it("adds a computer's reported calls and work to its day and reports what work does not explain", async () => {
     const t = setupTest();
     const { accountId, deviceId } = await seed(t);
-    await t.mutation(api.bridge.reportHealth, { credential, paused: false, folders: 1, appVersion: "0.1.4", calls: 9_000 });
-    await t.mutation(api.bridge.reportHealth, { credential, paused: false, folders: 1, appVersion: "0.1.4", calls: 9_000 });
+    const byPath = [{ path: "bridgeSync:claimWrite", calls: 4_000 }];
+    await t.mutation(api.bridge.reportHealth, { credential, paused: false, folders: 1, appVersion: "0.3.0", calls: 9_000, work: 10, callsByPath: byPath });
+    await t.mutation(api.bridge.reportHealth, { credential, paused: false, folders: 1, appVersion: "0.3.0", calls: 9_000, work: 10, callsByPath: byPath });
     const rows = await t.run((ctx) => ctx.db.query("bridgeDailyCalls").collect());
-    expect(rows).toEqual([expect.objectContaining({ deviceId, accountId, calls: 18_000 })]);
+    expect(rows).toEqual([expect.objectContaining({ deviceId, accountId, calls: 18_000, work: 20, callsByPath: [{ path: "bridgeSync:claimWrite", calls: 8_000 }] })]);
     // Yesterday, as the morning run sees it.
     const yesterday = new Date(Date.now() - 24 * 60 * 60_000).toISOString().slice(0, 10);
     await t.run(async (ctx) => {
       await ctx.db.patch(rows[0]!._id, { day: yesterday });
-      for (let index = 0; index < 5; index += 1)
-        await ctx.db.insert("bridgeDailyCalls", { deviceId, accountId, day: yesterday, calls: 300 });
+      // A busy computer whose files explain its calls is not listed.
+      await ctx.db.insert("bridgeDailyCalls", { deviceId, accountId, day: yesterday, calls: 20_000, work: 800 });
     });
     const result = await t.mutation(internal.costCanary.run, {});
     expect(result).toEqual({ day: yesterday, lines: 1 });
     const report = await t.run((ctx) => ctx.db.query("costCanaryReports").unique());
-    expect(report!.lines[0]).toMatchObject({ kind: "bridge_calls", quantity: 18_000, median: 300 });
+    expect(report!.lines[0]).toMatchObject({ kind: "bridge_calls", quantity: 18_000, expected: 2_100, work: 20 });
   });
 });

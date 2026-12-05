@@ -296,6 +296,41 @@ pub(crate) async fn cloud_request_within<T: for<'de> Deserialize<'de>>(
     timeout: Duration,
 ) -> anyhow::Result<T> {
     CLOUD_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    count_call(path);
+    let work = work_units(path, &args);
+    let value = cloud_request_inner(deployment_url, kind, path, args, timeout).await?;
+    if work > 0 {
+        CLOUD_WORK.fetch_add(work, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(value)
+}
+
+/// Files this computer actually moved: a file sent up, a write landed, a change
+/// reported. Spectra weighs calls against these, so a busy folder is not
+/// mistaken for a computer stuck asking.
+fn work_units(path: &str, args: &serde_json::Value) -> u64 {
+    match path {
+        "bridgeSync:commitPayloadUpload" | "bridgeSync:completeWrite" => 1,
+        "bridgeSync:reportChanges" => args["changes"].as_array().map_or(0, |changes| changes.len() as u64),
+        _ => 0,
+    }
+}
+
+fn count_call(path: &str) {
+    let mut calls = CLOUD_CALLS_BY_PATH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Function names are a fixed set; the cap only guards against a surprise.
+    if calls.len() < 64 || calls.contains_key(path) {
+        *calls.entry(path.to_owned()).or_insert(0) += 1;
+    }
+}
+
+async fn cloud_request_inner<T: for<'de> Deserialize<'de>>(
+    deployment_url: &str,
+    kind: &str,
+    path: &str,
+    args: serde_json::Value,
+    timeout: Duration,
+) -> anyhow::Result<T> {
     let response = cloud_client()?
         .post(format!(
             "{}/api/{kind}",
@@ -1218,6 +1253,21 @@ pub struct ProviderAvailability {
 
 /// Calls this process made to Spectra's cloud, not yet counted in a health report.
 static CLOUD_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Files moved since the last health report (see `work_units`).
+static CLOUD_WORK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The same calls by function, so a computer asking too much says what it asks.
+static CLOUD_CALLS_BY_PATH: std::sync::Mutex<BTreeMap<String, u64>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// The most-called functions since the last report, most first.
+fn take_calls_by_path() -> Vec<(String, u64)> {
+    let taken = std::mem::take(&mut *CLOUD_CALLS_BY_PATH.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let mut calls: Vec<(String, u64)> = taken.into_iter().collect();
+    calls.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    calls.truncate(HEALTH_CALL_PATHS);
+    calls
+}
+
+const HEALTH_CALL_PATHS: usize = 8;
 
 /// Sends the report with how many calls this computer made since the last
 /// one, so Spectra can see a computer that asks far more than it should.
@@ -1228,17 +1278,28 @@ pub async fn report_health(
 ) -> anyhow::Result<String> {
     use std::sync::atomic::Ordering;
     let calls = CLOUD_CALLS.swap(0, Ordering::Relaxed);
+    let work = CLOUD_WORK.swap(0, Ordering::Relaxed);
+    let by_path = take_calls_by_path();
     let mut args = health_args(credential, report);
     args["calls"] = calls.into();
-    let sent = match mutation(deployment_url, "bridge:reportHealth", args).await {
-        // A Spectra from before this refuses the count: report without it.
-        Err(error) if error.to_string().contains("calls") => {
-            mutation(deployment_url, "bridge:reportHealth", health_args(credential, report)).await
-        }
-        other => other,
-    };
+    let mut counted = args.clone();
+    counted["work"] = work.into();
+    counted["callsByPath"] = by_path
+        .iter()
+        .map(|(path, calls)| serde_json::json!({ "path": path, "calls": calls }))
+        .collect::<Vec<_>>()
+        .into();
+    // Each older Spectra refuses a field it does not know: step down until one is taken.
+    let mut sent = mutation(deployment_url, "bridge:reportHealth", counted).await;
+    if matches!(&sent, Err(error) if refuses_field(error)) {
+        sent = mutation(deployment_url, "bridge:reportHealth", args).await;
+    }
+    if matches!(&sent, Err(error) if refuses_field(error)) {
+        sent = mutation(deployment_url, "bridge:reportHealth", health_args(credential, report)).await;
+    }
     if sent.is_err() {
         CLOUD_CALLS.fetch_add(calls, Ordering::Relaxed);
+        CLOUD_WORK.fetch_add(work, Ordering::Relaxed);
     }
     sent
 }
@@ -1276,6 +1337,12 @@ pub async fn owned_stored_works(
 }
 
 /// Convex optional arguments are absent, never null.
+/// Convex refusing an argument it has no validator for.
+fn refuses_field(error: &anyhow::Error) -> bool {
+    let message = error.to_string();
+    message.contains("extra field") || message.contains("calls") || message.contains("ArgumentValidationError")
+}
+
 fn health_args(credential: &str, report: &DeviceHealthReport) -> serde_json::Value {
     let mut args = serde_json::json!({
         "credential": credential,

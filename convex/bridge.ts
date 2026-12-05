@@ -190,6 +190,9 @@ export const reportHealth = mutation({
     appVersion: v.string(),
     /** Calls this computer made since its last report (Spectra for desktop 0.2.5 and later). */
     calls: v.optional(v.number()),
+    /** Files it moved in that time, and its most-called functions (Spectra for desktop 0.3.0 and later). */
+    work: v.optional(v.number()),
+    callsByPath: v.optional(v.array(v.object({ path: v.string(), calls: v.number() }))),
     providers: v.optional(v.array(v.object({
       key: v.literal("onenote"),
       available: v.boolean(),
@@ -227,7 +230,7 @@ export const reportHealth = mutation({
         ...(providers ? { providers } : {}),
         ...(catchUp ? { filesCaughtUpAt: now } : {}),
       });
-    if (args.calls !== undefined) await addBridgeCalls(ctx, device, args.calls, now);
+    if (args.calls !== undefined) await addBridgeCalls(ctx, device, args.calls, now, { work: args.work, byPath: args.callsByPath });
     if (catchUp) await catchUpFiles(ctx, device._id);
     // Syncing resumed: what waited while it was paused goes now.
     else if (device.health?.paused && !args.paused) await retryParked(ctx, device, 25);

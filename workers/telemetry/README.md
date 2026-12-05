@@ -41,17 +41,15 @@ The instance needs these values to match:
 - **Convex env:** `SPECTRA_USAGE_LOG=1`, `TELEMETRY_URL=http://127.0.0.1:8790`, and `TELEMETRY_READ_SECRET`, the same value as in `.dev.vars`.
 - **`.env.local`** (read by the app and the gateway): `NEXT_PUBLIC_TELEMETRY_URL`, `TELEMETRY_URL` and `GATEWAY_TELEMETRY_SECRET`.
 
-## Staging
+## Production
 
-1. `npx wrangler d1 create spectra-telemetry-staging`, then put its id in `env.staging.d1_databases[0].database_id` in `wrangler.jsonc`.
-2. Set the three secrets: `npx wrangler secret put <NAME> --env staging` for `CONVEX_LOG_SECRET`, `TELEMETRY_READ_SECRET` and `GATEWAY_TELEMETRY_SECRET`.
-3. Run `npm run deploy:staging`. It applies the migrations remotely, then deploys.
-4. In the staging Convex deployment:
+1. `npx wrangler d1 create spectra-telemetry`, then put its id in `d1_databases[0].database_id` in `wrangler.jsonc`.
+2. Set the three secrets with `npx wrangler secret put <NAME>`: `CONVEX_LOG_SECRET`, `TELEMETRY_READ_SECRET` and `GATEWAY_TELEMETRY_SECRET`.
+3. Run `npm run deploy`. It applies the migrations remotely, then deploys.
+4. In production Convex:
    - Add a webhook log stream pointing at `https://<worker>/convex`, with `CONVEX_LOG_SECRET` as its secret.
    - Set `SPECTRA_USAGE_LOG=1`, `TELEMETRY_URL` and `TELEMETRY_READ_SECRET`.
-   - **Without `SPECTRA_USAGE_LOG=1` no usage or meter lines are written, and those meters are lost.** Convex no longer keeps them.
 5. Give the gateway `TELEMETRY_URL` and `GATEWAY_TELEMETRY_SECRET`.
 6. Give the web app `NEXT_PUBLIC_TELEMETRY_URL`.
 
-Deploy the gateway before the web app, as for every gateway change. Never point
-production Convex at a staging Worker.
+Deploy the gateway before the web app, as for every gateway change.

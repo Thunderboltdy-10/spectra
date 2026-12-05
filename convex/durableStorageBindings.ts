@@ -74,7 +74,9 @@ export async function deleteUnboundDurableStorage(ctx: MutationCtx, storageId: I
   if (durable || native || quarantined || await intakeBinding(ctx, storageId) ||
     await ctx.db.query("spectraRuntimeBuilds").withIndex("by_storage", q => q.eq("storageId", storageId)).first() ||
     await ctx.db.query("spectraRunAttachments").withIndex("by_storage", q => q.eq("storageId", storageId)).first() ||
-    await ctx.db.query("schoolFiles").withIndex("by_storage", q => q.eq("storageId", storageId)).first()) return false;
+    await ctx.db.query("schoolFiles").withIndex("by_storage", q => q.eq("storageId", storageId)).first() ||
+    // A Convex copy kept while a move to R2 is checked (blobStore.keepConvexCopies).
+    await ctx.db.query("payloadObjects").withIndex("by_convex_copy", q => q.eq("convexCopyId", storageId)).first()) return false;
   if (!await ctx.db.system.get(storageId)) return false;
   await ctx.storage.delete(storageId);
   return true;

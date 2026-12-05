@@ -8,12 +8,5 @@
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
   "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "spectra-blobs" }],
-  "vars": { "ALLOWED_ORIGINS": "https://spectra.ink" },
-  "env": {
-    "staging": {
-      "name": "spectra-blobs-staging",
-      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "spectra-blobs-staging" }],
-      "vars": { "ALLOWED_ORIGINS": "https://staging.spectra.ink" }
-    }
-  }
+  "vars": { "ALLOWED_ORIGINS": "https://spectra.ink" }
 }

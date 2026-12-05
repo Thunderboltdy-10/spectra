@@ -110,6 +110,45 @@ describe("payload bytes in R2", () => {
     expect(await t.action(internal.blobMover.move, {})).toEqual({ moved: 0, bytes: 0 });
   });
 
+  it("keeps the Convex copy while the move is checked, checks R2, then drops the copies", async () => {
+    vi.stubEnv("BLOB_KEEP_CONVEX_COPIES", "1");
+    const { t, accountId, workId } = await fixture();
+    const ids = await t.run(async (ctx) => {
+      const now = Date.now();
+      const storageId = await ctx.storage.store(new Blob(["old bytes"], { type: "text/plain" }));
+      const payloadId = await ctx.db.insert("payloadObjects", { accountId, hash: sha("old bytes"), storageId, bytes: 9, mediaType: "text/plain", refCount: 0, state: "active", createdAt: now, verifiedAt: now });
+      const baseId = await ctx.storage.store(new Blob(['[{"id":"a"}]'], { type: "application/json" }));
+      const connectionId = await ctx.db.insert("cloudConnections", { accountId, provider: "notion", externalId: "w", label: "Notion",
+        token: { ciphertext: "x", nonce: "x", authTag: "x", keyVersion: 1 }, state: "active", lastUsedAt: now, createdAt: now, updatedAt: now });
+      const bindingId = await ctx.db.insert("cloudBindings", {
+        workId, accountId, connectionId, provider: "notion", kind: "notion_page", externalId: "page", baseStorageId: baseId,
+        pull: false, push: false, state: "settled", generation: 1, changedAt: 0, dueAt: now, attempts: 0, createdAt: now, updatedAt: now,
+      });
+      return { payloadId, storageId, bindingId, baseId };
+    });
+    expect((await t.action(internal.blobMover.move, {})).moved).toBe(2);
+    const row = await t.run((ctx) => ctx.db.get(ids.payloadId));
+    expect(row?.blobKey).toBeTruthy();
+    expect(row?.storageId).toBeUndefined();
+    expect(row?.convexCopyId).toBe(ids.storageId);
+    expect(await t.run((ctx) => ctx.db.system.get(ids.storageId))).not.toBeNull();
+    expect((await t.run((ctx) => ctx.db.get(ids.bindingId)))?.baseConvexCopyId).toBe(ids.baseId);
+    expect(await t.run((ctx) => ctx.db.system.get(ids.baseId))).not.toBeNull();
+    // Reads go to R2, not to the kept copy.
+    expect((await t.query(internal.blobMover.due, { limit: 20 }))).toHaveLength(0);
+
+    for (const table of ["payloadObjects", "cloudBindings"] as const)
+      expect(await t.action(internal.blobMover.checkMoved, { table, cursor: null })).toEqual({ checked: 1, problems: [], cursor: null });
+    store.kept.delete(row!.blobKey!);
+    expect((await t.action(internal.blobMover.checkMoved, { table: "payloadObjects", cursor: null })).problems).toEqual([{ id: ids.payloadId, problem: "R2 answered 404" }]);
+
+    for (const table of ["payloadObjects", "cloudBindings"] as const)
+      expect(await t.mutation(internal.blobMover.dropConvexCopies, { table, cursor: null })).toEqual({ dropped: 1, cursor: null });
+    expect(await t.run((ctx) => ctx.db.system.get(ids.storageId))).toBeNull();
+    expect(await t.run((ctx) => ctx.db.system.get(ids.baseId))).toBeNull();
+    expect((await t.run((ctx) => ctx.db.get(ids.payloadId)))?.convexCopyId).toBeUndefined();
+  });
+
   it("moves a cloud link's snapshot to R2, and lets it go with the link", async () => {
     const { t, accountId, workId } = await fixture();
     const { bindingId, storageId } = await t.run(async (ctx) => {

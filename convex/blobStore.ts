@@ -24,7 +24,7 @@ import {
  * storage and nothing else changes.
  */
 
-type Located = Pick<Doc<"payloadObjects">, "storageId" | "blobKey">;
+type Located = Pick<Doc<"payloadObjects">, "storageId" | "blobKey"> & Partial<Pick<Doc<"payloadObjects">, "convexCopyId">>;
 
 export function blobStoreConfig() {
   const origin = process.env.BLOB_WORKER_URL?.trim();
@@ -73,11 +73,23 @@ export async function storedPayloadFacts(ctx: QueryCtx, payload: Located & Pick<
 
 /** Let the bytes go once nothing holds the row. R2 deletes run as an action. */
 export async function forgetPayloadBytes(ctx: MutationCtx, payload: Located) {
+  if (payload.convexCopyId) await dropConvexCopy(ctx, payload.convexCopyId);
   if (payload.blobKey) {
     await ctx.scheduler.runAfter(0, internal.blobStore.deleteBlob, { key: payload.blobKey, attempt: 0 });
     return true;
   }
   return payload.storageId ? deleteUnboundDurableStorage(ctx, payload.storageId) : false;
+}
+
+/**
+ * While the first move to R2 is being checked, the mover keeps each Convex
+ * file it copied (BLOB_KEEP_CONVEX_COPIES=1). Nothing reads the copy; it is
+ * there to go back to, and blobMover.dropConvexCopies lets them all go.
+ */
+export const keepConvexCopies = () => process.env.BLOB_KEEP_CONVEX_COPIES?.trim() === "1";
+
+export async function dropConvexCopy(ctx: Pick<MutationCtx, "db" | "storage">, storageId: Id<"_storage">) {
+  if (await ctx.db.system.get(storageId)) await ctx.storage.delete(storageId).catch(() => undefined);
 }
 
 const DELETE_ATTEMPTS = 6;

@@ -242,8 +242,9 @@ export function hasBase(binding: Pick<Doc<"cloudBindings">, "baseStorageId" | "b
 /** Lets a snapshot go, wherever it is kept. */
 export async function forgetBase(
   ctx: Pick<MutationCtx, "storage" | "scheduler">,
-  base: Pick<Doc<"cloudBindings">, "baseStorageId" | "baseBlobKey">,
+  base: Pick<Doc<"cloudBindings">, "baseStorageId" | "baseBlobKey"> & Partial<Pick<Doc<"cloudBindings">, "baseConvexCopyId">>,
 ) {
+  if (base.baseConvexCopyId) await ctx.storage.delete(base.baseConvexCopyId).catch(() => undefined);
   if (base.baseStorageId) await ctx.storage.delete(base.baseStorageId).catch(() => undefined);
   if (base.baseBlobKey) await forgetPayloadBytes(ctx as MutationCtx, { blobKey: base.baseBlobKey });
 }

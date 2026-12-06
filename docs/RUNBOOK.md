@@ -100,7 +100,7 @@ A background job counts as a loop past 3,000 runs a day or 25 failures a day
 Run with `node scripts/ops/with-prod.mjs npx convex run <function> '<args>'`.
 Tick an entry once it has run on production.
 
-- [ ] Move the older images, collaboration snapshots, chat attachments and
+- [x] Move the older images, collaboration snapshots, chat attachments and
   desktop backups to R2 (`CLOUDFLARE.md`, step 2), after the release that
   sends their new bytes there (`npm run deploy:prod` keeps the order). With
   `BLOB_KEEP_CONVEX_COPIES=1` still set, for each of `artifactAssets`,
@@ -110,11 +110,12 @@ Tick an entry once it has run on production.
   and 64 MB; rows it lists under `skipped` stay in Convex and still work.
   Then `blobMover:move '{}'` until it moves 0, for payloads that Spectra for
   desktop versions before this release still send to Convex.
-- [ ] `blobMover:checkMoved` until its cursor is null (`CLOUDFLARE.md`, steps
-  3 and 4), for `payloadObjects`, `cloudBindings` and the four tables above,
-  then unset `BLOB_KEEP_CONVEX_COPIES` and run `blobMover:dropConvexCopies` for each of
-  them. Needs Pablo's go-ahead: the Convex copies can't come back.
-- [ ] After the release that replaces the workspace count components with
+- [ ] Only when Pablo says (he first checks that people's files open from R2):
+  unset `BLOB_KEEP_CONVEX_COPIES`, run `blobMover:dropConvexCopies` for
+  `payloadObjects`, `cloudBindings` and the four tables above, and delete the
+  73 never-committed uploads (`CLOUDFLARE.md`, steps 4 and 5). Run
+  `blobMover:checkMoved` again first. The Convex copies can't come back.
+- [x] After the release that replaces the workspace count components with
   counter rows: `orgNodeTallies:continueCountRebuild '{}'` once, right after
   the Convex deploy. It continues by itself and stops when every account is
   counted; until then workspace counts in the Library may read low (the

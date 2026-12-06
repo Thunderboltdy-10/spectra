@@ -86,26 +86,22 @@ A secret is set with `npx wrangler secret put <NAME>` in the Worker's folder, an
 
 ## Where things stand
 
-Measured on production on December 6, 2026. This page is updated as each step below is done.
+Updated on December 6, 2026, after steps 1 to 3.
 
-- **Production runs** commit `38c006b4` (Spectra 3.0). Four commits wait on `main`, including the release that sends
-  images, collaboration snapshots, chat attachments and desktop backups to R2.
-- **R2** holds 1,603 objects, 1.78 GB: every payload (Office, PDF and OneNote files from the Bridge and imports).
-- **Convex file storage** holds 2,059 files, 1.95 GB:
+- **Production runs** the R2 release (`prod-20261206-1710`); Spectra for desktop 0.3.1 sends its payloads to R2.
+- **R2 holds every file**, about 1.96 GB: 1,603 payloads, 297 collaboration snapshots, 167 chat attachments and
+  21 desktop backups, each checked against its row by `blobMover:checkMoved` (no problems).
+- **Convex still holds a copy of each** while `BLOB_KEEP_CONVEX_COPIES=1`. Nothing reads them; they go in step 4,
+  only when Pablo says.
 
-| What | Files | Size | State |
+| Still in Convex | Files | Size | Goes |
 | --- | --- | --- | --- |
-| Payloads already in R2 | 1,603 | 1,781 MB | Convex copy kept while `BLOB_KEEP_CONVEX_COPIES=1`; nothing reads it |
-| Large collaboration snapshots | 297 | 126 MB | Moves after the release (step 2) |
-| Chat attachments | 57 | 23 MB | Moves after the release |
-| Desktop backups | 21 | 0.9 MB | Moves after the release |
+| Copies of files now in R2 | 2,088 | About 1.96 GB | Step 4, when Pablo says |
+| Uploads nothing points to | 73 | 15 MB | Bridge uploads from November 17 to December 4 that were never committed; step 4 |
 | Feedback screenshots | 8 | 0.9 MB | No R2 path; stays |
-| Uploads nothing points to | 73 | 15 MB | Bridge uploads from November 17 to December 4 that were never committed (step 5) |
 
-Link snapshots and document images have no rows yet. In dollars this is small today (Convex includes 1 GB of files,
-then $0.033 per GB a month), so the move is about the months ahead. Every new file goes to R2, where reads cost
-nothing and storage is $0.015 per GB, instead of Convex storage and Convex bandwidth. The 56 GB bandwidth spike in
-November came from Convex serving bytes.
+In dollars this is small (Convex includes 1 GB of files, then $0.033 per GB a month). Every new file goes to R2,
+where reads cost nothing and storage is $0.015 per GB, instead of Convex storage and Convex bandwidth.
 
 ## Moving the rest
 
@@ -116,7 +112,7 @@ Each step says what runs, what to check, and whether it can be undone. Commands 
 prod = node scripts/ops/with-prod.mjs
 ```
 
-**1. Release the pending commits.** About 15 minutes.
+**1. Release the pending commits.** Done December 6, 2026.
 
 - `npm run deploy:prod` shows the plan. With no `prod-*` tag yet it deploys everything: Convex, the blob and events
   Workers (telemetry is skipped until it exists), the gateway, then the app.
@@ -128,7 +124,7 @@ prod = node scripts/ops/with-prod.mjs
 - Undo: deploy the previous commit. Rows written after the release keep only an R2 key, and the old code doesn't
   read R2 keys for images and attachments, so fixing forward is better.
 
-**2. Copy the four tables to R2.** A few minutes; about 375 files, 150 MB.
+**2. Copy the four tables to R2.** Done December 6, 2026: 485 files, 175 MB.
 
 - For each of `collaborationDurablePayloads`, `spectraRunAttachments`, `deviceBackups` and `artifactAssets`:
   `prod npx convex run blobMoverTables:move '{"table":"<table>","cursor":null}'`, then again with the `cursor` it
@@ -139,7 +135,7 @@ prod = node scripts/ops/with-prod.mjs
   `skipped` stay in Convex and keep working.
 - Undo: nothing to undo. Each Convex file stays beside its new key, and reads already prefer the key.
 
-**3. Check every moved key.** A few minutes.
+**3. Check every moved key.** Done December 6, 2026: no problems.
 
 - For each of `payloadObjects`, `cloudBindings` and the four tables:
   `prod npx convex run blobMover:checkMoved '{"table":"<table>","cursor":null}'`, then with the returned cursor until
@@ -147,7 +143,8 @@ prod = node scripts/ops/with-prod.mjs
 - It must report no `problems`. A problem means stop: that row's R2 object is missing or a different size, and its
   Convex copy is the only good one.
 
-**4. Let the Convex copies go.** Can't be undone, so it needs Pablo's go-ahead.
+**4. Let the Convex copies go.** Can't be undone: only when Pablo says, after he has checked that people's files
+still open from R2. The 73 never-committed uploads (step 5) go in the same go, not before.
 
 - `prod npx convex env remove BLOB_KEEP_CONVEX_COPIES`.
 - For each of the six tables: `prod npx convex run blobMover:dropConvexCopies '{"table":"<table>","cursor":null}'`,
@@ -167,7 +164,9 @@ prod = node scripts/ops/with-prod.mjs
   starts `blobMover:move` when such a payload exists, instead of waiting for someone to run it.
 - **Feedback screenshots** (under 1 MB) can stay in Convex.
 
-**6. Telemetry, when it is worth it.** Optional.
+**6. Telemetry, when it is worth it.** Optional, and not active: Convex is still on Starter, and with the bytes on R2
+the bill may stay small enough not to need it. `npm run deploy:prod` skips the telemetry Worker until its D1 database
+exists, and the app sends nothing while `NEXT_PUBLIC_TELEMETRY_URL` is unset on Vercel.
 
 - The telemetry Worker needs a D1 database, three secrets and a Convex log stream (`workers/telemetry/README.md`).
 - Convex log streams come with the Professional plan ($25 a month). On Starter, the Worker would get the gateway's
@@ -176,15 +175,15 @@ prod = node scripts/ops/with-prod.mjs
 
 ## Limits to watch on Cloudflare
 
-| What | Free | Today | When it matters |
+The account is on Workers Paid ($5 a month).
+
+| What | Included | Today | When it matters |
 | --- | --- | --- | --- |
-| R2 storage | 10 GB a month | 1.8 GB | About 5 times today's files |
+| R2 storage | 10 GB a month | About 2 GB | About 5 times today's files |
 | R2 writes (Class A) | 1 million a month | A few thousand | Not soon |
 | R2 reads (Class B) | 10 million a month | Tens of thousands | Not soon |
-| Workers requests | 100,000 a day on the Free plan | Every file opened or saved is one | Workers Paid ($5 a month, 10 million a month) once a day passes about 50,000. On Free, requests over the limit fail |
-| Durable Objects | Included on both plans (SQLite storage), within daily limits | One per connection with pings | Not soon |
-
-Which Workers plan the account is on shows in the dashboard under Workers & Pages, Plans.
+| Workers requests | 10 million a month on Workers Paid | Every file opened or saved is one | Not soon; then $0.30 per million |
+| Durable Objects | Included on Workers Paid (SQLite storage) | One per connection with pings | Not soon |
 
 ## When something breaks
 

@@ -9,6 +9,9 @@ import { ensureArtifactDeletionReconciliation } from "./artifactDeletionScheduli
 import { canonicalSnapshotJson, decodeSnapshotPayload, encodeSnapshotPayload, snapshotHash } from "./snapshotHash";
 import { platformStopped } from "./platformControls";
 
+/** Sent copies and hand-ins of one snapshot read to find one from the same school. */
+const SCHOOL_SCAN = 50;
+
 export { canonicalSnapshotJson, snapshotHash };
 
 export type SnapshotStrategy = "normalized" | "content_addressed" | "yjs_snapshot";
@@ -90,13 +93,15 @@ export async function releaseSnapshotObject(ctx: MutationCtx, schoolId: Id<"scho
   // release was observed; counting the surviving references makes that retry
   // idempotent and never double-releases a shared snapshot object.
   // Sent copies and hand-ins (11-sharing.md) hold snapshots of their own.
-  const [after, before, sent, handedIn] = await Promise.all([
-    ctx.db.query("spectraArtifactVersions").withIndex("by_snapshot_ref", (q) => q.eq("snapshotRef", snapshotRef)).collect(),
-    ctx.db.query("spectraArtifactVersions").withIndex("by_before_snapshot_ref", (q) => q.eq("beforeSnapshotRef", snapshotRef)).collect(),
-    ctx.db.query("sentCopies").withIndex("by_snapshot", (q) => q.eq("snapshotRef", snapshotRef)).collect(),
-    ctx.db.query("handIns").withIndex("by_snapshot", (q) => q.eq("snapshotRef", snapshotRef)).collect(),
-  ]);
-  const refCount = after.length + before.length + sent.filter((row) => row.schoolId === schoolId).length + handedIn.filter((row) => row.schoolId === schoolId).length;
+  // Only whether one reference is left matters (a snapshot goes cold at none), so this stops
+  // at the first: collecting every version sharing a popular snapshot read past 16 MB and
+  // failed the nightly version thinning on production.
+  const referenced =
+    (await ctx.db.query("spectraArtifactVersions").withIndex("by_snapshot_ref", (q) => q.eq("snapshotRef", snapshotRef)).first()) !== null ||
+    (await ctx.db.query("spectraArtifactVersions").withIndex("by_before_snapshot_ref", (q) => q.eq("beforeSnapshotRef", snapshotRef)).first()) !== null ||
+    (await ctx.db.query("sentCopies").withIndex("by_snapshot", (q) => q.eq("snapshotRef", snapshotRef)).take(SCHOOL_SCAN)).some((row) => row.schoolId === schoolId) ||
+    (await ctx.db.query("handIns").withIndex("by_snapshot", (q) => q.eq("snapshotRef", snapshotRef)).take(SCHOOL_SCAN)).some((row) => row.schoolId === schoolId);
+  const refCount = referenced ? Math.max(object.refCount - 1, 1) : 0;
   await ctx.db.patch(object._id, {
     refCount,
     lastReferencedAt: Date.now(),

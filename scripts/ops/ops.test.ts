@@ -11,6 +11,7 @@ describe("production ops", () => {
     const gateway = new Set(["scripts/collaboration-gateway.mjs", "shared/edit-clashes.mjs"]);
     expect(planFor(["convex/ops.ts"], gateway)).toMatchObject({ convex: true, web: true, workers: [], gateway: false });
     expect(planFor(["workers/blobs/src/index.ts", "docs/RUNBOOK.md"], gateway)).toMatchObject({ convex: false, web: false, workers: ["blobs"] });
+    expect(planFor(["workers/.gitignore", "workers/events/src/index.ts"], gateway)).toMatchObject({ workers: ["events"] });
     expect(planFor(["shared/edit-clashes.mjs"], gateway)).toMatchObject({ convex: true, gateway: true });
     expect(planFor(["convex/ops.test.ts", "bridge/bridge-app/src/main.rs"], gateway)).toMatchObject({ convex: false, web: false, bridge: true });
   });

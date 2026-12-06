@@ -55,7 +55,8 @@ function gatewayInputs() {
 
 export function planFor(files, inputs) {
   const code = files.filter((file) => !/\.test\.(ts|tsx|mjs)$/.test(file) && !file.endsWith(".md"));
-  const workers = [...new Set(code.filter((file) => file.startsWith("workers/") && !file.includes("/node_modules/")).map((file) => file.split("/")[1]))];
+  // A worker is a folder under workers/; a file beside them (workers/.gitignore) is none.
+  const workers = [...new Set(code.filter((file) => /^workers\/[^/]+\//.test(file) && !file.includes("/node_modules/")).map((file) => file.split("/")[1]))];
   return {
     convex: code.some((file) => file.startsWith("convex/") || file.startsWith("shared/")),
     web: code.some((file) => !/^(bridge|workers|deploy|docs|scripts\/ops)\//.test(file)),

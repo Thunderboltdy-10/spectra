@@ -15,6 +15,7 @@ import { sweepSentCopies } from "./sentCopies";
 import { sweepMail } from "./mail";
 import { sweepCalendar } from "./calendarLayers";
 import { sweepLimitOverrides } from "./limitsShared";
+import { sweepSchoolSyncRuns } from "./schoolSyncRuns";
 
 /*
  * One nightly sweeper (docs/workspace/06-data.md, "How long things stay").
@@ -53,7 +54,13 @@ export const VERSION_STEPS = [
 export const MAX_PASSES = 20;
 const RUNS_PER_PASS = 20;
 const ROWS_PER_PASS = 400;
-const VERSIONS_PER_PASS = 120;
+const SCHOOL_RUNS_PER_PASS = 100;
+/**
+ * Each version is read with the next one of its artifact and every version sharing its
+ * snapshot, inline content included: 120 at a time read past the 16 MB limit on real data,
+ * so the step failed every night and nothing thinned.
+ */
+const VERSIONS_PER_PASS = 16;
 const TRASH_ROOTS_PER_PASS = 3;
 const SMALL_BATCH = 200;
 
@@ -337,7 +344,7 @@ async function expireRecords(ctx: MutationCtx, now: number): Promise<PassResult>
 async function kickMaintenance(ctx: MutationCtx): Promise<PassResult> {
   await ctx.scheduler.runAfter(0, internal.memory.maintain, {});
   await ctx.scheduler.runAfter(0, internal.spectraArtifacts.continueSummaryBackfill, {});
-  await ctx.scheduler.runAfter(0, internal.orgNodeAggregates.continueCountRebuild, {});
+  await ctx.scheduler.runAfter(0, internal.orgNodeTallies.continueCountRebuild, {});
   await ctx.scheduler.runAfter(0, internal.schoolRecordSummaries.continueBackfill, {});
   await ctx.scheduler.runAfter(0, internal.analytics.advanceReadModels, {});
   return { removed: {}, compacted: {}, more: false };
@@ -361,6 +368,10 @@ export const SWEEPER_TASKS = {
   },
   sharing: async (ctx, now) => {
     const { removed, more } = await sweepSentCopies(ctx, now, ROWS_PER_PASS);
+    return { removed, compacted: {}, more };
+  },
+  schoolRuns: async (ctx, now) => {
+    const { removed, more } = await sweepSchoolSyncRuns(ctx, now, SCHOOL_RUNS_PER_PASS);
     return { removed, compacted: {}, more };
   },
   limits: async (ctx, now) => {

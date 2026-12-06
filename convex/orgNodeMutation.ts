@@ -10,11 +10,7 @@ import {
   internalMutation as rawInternalMutation,
   mutation as rawMutation,
 } from "./functions";
-import {
-  orgNodeAggregates,
-  skipUnchangedCountTrigger,
-  type OrgNodeCountKind,
-} from "./orgNodeAggregates";
+import { tallyOrgNodeChange } from "./orgNodeTallies";
 import {
   deleteResultCardSummary,
   projectResultCardRunSummary,
@@ -86,11 +82,6 @@ triggers.register("nativeOutbox", async (ctx, change) => {
 triggers.register("bridgeWriteRequests", async (ctx, change) => {
   await needsYouForBridgeWrite({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
 });
-const orgNodeCountKinds = [
-  "type",
-  "workspace",
-  "parent",
-] as const satisfies readonly OrgNodeCountKind[];
 
 function projectedRunChanged(
   previous: Parameters<typeof projectRunTabSummary>[0] | null | undefined,
@@ -118,12 +109,10 @@ function projectedRunChanged(
     JSON.stringify(withoutHeartbeat(nextProjection))
   );
 }
-orgNodeAggregates.forEach((aggregate, index) =>
-  triggers.register(
-    "orgNodes",
-    skipUnchangedCountTrigger(aggregate, orgNodeCountKinds[index]!),
-  ),
-);
+// Workspace tallies move only when a node starts or stops being a live card there (orgNodeTallies.ts).
+triggers.register("orgNodes", async (ctx, change) => {
+  await tallyOrgNodeChange(ctx.innerDb, change.oldDoc, change.newDoc);
+});
 
 // Every change to a Library row is stamped, and a removal leaves a marker, so a
 // device's index catches up with one query (libraryIndex.ts).

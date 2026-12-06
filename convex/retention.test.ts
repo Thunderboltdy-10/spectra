@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import schema from "./schema";
 import { CRON_WORK, RETENTION } from "./retention";
 import { SWEEPER_TASKS } from "./sweeper";
+import { HEARTBEAT_JOB_NAMES } from "./heartbeat";
 
 /*
  * check:retention (docs/workspace/06-data.md, "Enforcement"): every table
@@ -16,7 +17,12 @@ type Table = { " indexes"(): Array<{ indexDescriptor: string }> };
 const tables = schema.tables as unknown as Record<string, Table>;
 const indexes = (table: string) => new Set((tables[table]?.[" indexes"]() ?? []).map((index) => index.indexDescriptor));
 const cronSource = readFileSync(fileURLToPath(new URL("./crons.ts", import.meta.url)), "utf8");
-const crons = [...cronSource.matchAll(/crons\.(?:interval|daily|weekly|monthly|cron)\(\s*"([a-z0-9-]+)"/g)].map((match) => match[1]!);
+// The heartbeat cron only starts the jobs heartbeat.ts names; those count as crons.
+const crons = [
+  ...[...cronSource.matchAll(/crons\.(?:interval|daily|weekly|monthly|cron)\(\s*"([a-z0-9-]+)"/g)].map((match) => match[1]!)
+    .filter((name) => name !== "heartbeat"),
+  ...HEARTBEAT_JOB_NAMES,
+];
 const entries = Object.entries(RETENTION) as Array<[string, (typeof RETENTION)[keyof typeof RETENTION]]>;
 
 describe("check:retention", () => {

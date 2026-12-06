@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { internal } from "./_generated/api";
 
@@ -11,8 +10,6 @@ const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 
 it("purges a school's calendars, native replicas, file payloads and runtime blobs", async () => {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-    aggregateTest.register(t, name);
   const nativeBytes = "a student's original Word file";
   const runtimeBytes = "<!doctype html><p>built code</p>";
   const nativeStorageId = await t.run(ctx => ctx.storage.store(new Blob([nativeBytes], { type: DOCX })));

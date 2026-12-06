@@ -485,6 +485,12 @@ export const finish = internalMutation({
   },
 });
 
+/** Whether sweep has work (heartbeat.ts); never narrower than what it reads. */
+export async function outboxSweepDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  return Boolean(await ctx.db.query("nativeOutbox").withIndex("by_state_due", (q) => q.eq("state", "waiting").lt("dueAt", now - 2 * 60_000)).first() ??
+    await ctx.db.query("nativeOutbox").withIndex("by_state_due", (q) => q.eq("state", "sending")).first());
+}
+
 /** Rows whose wake-up was lost (deploy, failed action) are picked up again. */
 export const sweep = internalMutation({
   args: {},

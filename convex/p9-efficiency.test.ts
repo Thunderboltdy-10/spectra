@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { upsertArtifactSummary } from "./orgTreeShared";
@@ -54,10 +53,12 @@ async function seedActor(t: ReturnType<typeof convexTest>) {
 
 describe("P9.I2 run projections and targeted recovery", () => {
   it.each([false, true])("starts a run without reading unrelated tab history (existing thread: %s)", async existing => {
+    // A Library row is stamped once per millisecond (libraryIndexShared.ts): on a moving clock two
+    // patches of one node may or may not share a stamp, so the write count would depend on timing.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 7, 9) });
+    onTestFinished(() => { vi.useRealTimers(); });
     const measure = async (history: number) => {
       const t = convexTest(schema, modules), actor = await seedActor(t), user = t.withIdentity(identity);
-      for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-        aggregateTest.register(t, name);
       const fixture = await t.run(async ctx => {
         const now = Date.now();
         const makeThread = (title: string) => ctx.db.insert("spectraThreads", {
@@ -110,8 +111,6 @@ describe("P9.I2 run projections and targeted recovery", () => {
 
   it("starts a run without reading the previous run when it carried no files (E3)", async () => {
     const t = convexTest(schema, modules), actor = await seedActor(t), user = t.withIdentity(identity);
-    for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-      aggregateTest.register(t, name);
     const threadId = await t.run(async ctx => {
       const now = Date.now();
       const threadId = await ctx.db.insert("spectraThreads", {
@@ -565,7 +564,7 @@ describe("P9.I2 schedule-at-write reminders", () => {
     const rows = await t.run((ctx) =>
       ctx.db
         .query("plannerReminderDeliveries")
-        .withIndex("by_artifact_scheduled", (q) =>
+        .withIndex("by_artifact_status", (q) =>
           q.eq("artifactId", fixture.artifactId),
         )
         .collect(),
@@ -708,7 +707,7 @@ describe("P9.I2 schedule-at-write reminders", () => {
     const rows = await t.run((ctx) =>
       ctx.db
         .query("timetableReminderDeliveries")
-        .withIndex("by_artifact_scheduled", (q) =>
+        .withIndex("by_artifact_status", (q) =>
           q.eq("artifactId", fixture.artifactId),
         )
         .collect(),

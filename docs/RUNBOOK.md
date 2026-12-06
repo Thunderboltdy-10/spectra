@@ -101,6 +101,15 @@ Tick an entry once it has run on production.
   `cloudBindings` and the four tables above, then unset
   `BLOB_KEEP_CONVEX_COPIES` and run `blobMover:dropConvexCopies` for each of
   them. Needs Pablo's go-ahead: the Convex copies can't come back.
+- [ ] After the release that replaces the workspace count components with
+  counter rows: `orgNodeTallies:continueCountRebuild '{}'` once, right after
+  the Convex deploy. It continues by itself and stops when every account is
+  counted; until then workspace counts in the Library may read low (the
+  nightly sweeper starts it anyway).
+- [ ] After that release, delete the three unmounted components
+  `orgNodeCountByWorkspace`, `orgNodeCountByParent` and `orgNodeCountByType`
+  in the Convex dashboard (Data, component picker). Needs Pablo's go-ahead:
+  their rows can't come back, and nothing reads them any more.
 - [x] Blob mover drain: every file under the size limit is in R2.
 - [x] Notion webhook verified.
 

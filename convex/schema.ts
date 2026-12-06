@@ -212,8 +212,7 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_school_status", ["schoolId", "status"])
-    .index("by_school_source", ["schoolId", "source", "sourceKey"]),
+    .index("by_school_status", ["schoolId", "status"]),
 
   schoolGroupMembers: defineTable({
     schoolId: v.id("schools"),
@@ -226,7 +225,6 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_group", ["groupId", "createdAt"])
-    .index("by_group_account", ["groupId", "accountId"])
     .index("by_account", ["accountId", "createdAt"])
     // School export pages through one school's rows instead of every tenant's.
     .index("by_school", ["schoolId", "createdAt"]),
@@ -430,8 +428,7 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_status_updated", ["status", "updatedAt"])
-    .index("by_severity_updated", ["severity", "updatedAt"]),
+    .index("by_status_updated", ["status", "updatedAt"]),
 
   // The platform emergency stop: one row per scope. A stopped scope refuses
   // new work until an operator resumes it; sign-in and the operator console
@@ -869,7 +866,6 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_school_created", ["schoolId", "createdAt"])
-    .index("by_actor_created", ["actorAccountId", "createdAt"])
     .index("by_action_created", ["action", "createdAt"]),
 
   meterEvents: defineTable({
@@ -920,15 +916,7 @@ export default defineSchema({
   })
     .index("by_school_day", ["schoolId", "day"])
     .index("by_account_day", ["accountId", "day"])
-    .index("by_day", ["day"])
-    .index("by_school_category_day", ["schoolId", "category", "day"])
-    .index("by_meter", [
-      "schoolId",
-      "accountId",
-      "category",
-      "day",
-      "dimensionsKey",
-    ]),
+    .index("by_day", ["day"]),
 
   // One row per school, limit category and period ("day:2026-09-28",
   // "month:2026-09", "total"), kept by recordMeterEvent so AI admission
@@ -1031,7 +1019,6 @@ export default defineSchema({
   })
     .index("by_school_day", ["schoolId", "day"])
     .index("by_day", ["day"])
-    .index("by_day_category", ["day", "category"])
     .index("by_counter", ["schoolId", "day", "category", "dimension"]),
 
   limitPolicies: defineTable({
@@ -1243,8 +1230,6 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_integration", ["integrationId"])
-    .index("by_integration_category", ["integrationId", "category"])
-    .index("by_integration_path", ["integrationId", "path"])
     .index("by_school_status", ["schoolId", "verificationStatus"]),
 
   externalIdentityMappings: defineTable({
@@ -1271,8 +1256,7 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_integration_account", ["integrationId", "accountId"])
-    .index("by_school_status", ["schoolId", "status"])
-    .index("by_provider_hash", ["integrationId", "providerUserIdHash"]),
+    .index("by_school_status", ["schoolId", "status"]),
 
   /**
    * A person's explicit ManageBac class scope. This is deliberately separate
@@ -1301,16 +1285,10 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_account_integration", ["accountId", "integrationId"])
-    .index("by_account_period", ["accountId", "academicPeriodKey"])
     .index("by_integration_account_class", [
       "integrationId",
       "accountId",
       "providerClassId",
-    ])
-    .index("by_selection_revision", [
-      "integrationId",
-      "accountId",
-      "selectionRevision",
     ]),
 
   externalRecords: defineTable({
@@ -1434,8 +1412,7 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_legacy_record", ["legacyRecordId"])
-    .index("by_canonical_key", ["integrationId", "canonicalKey"]),
+    .index("by_legacy_record", ["legacyRecordId"]),
 
   externalRecordOverlays: defineTable({
     recordId: v.id("externalRecords"),
@@ -1526,6 +1503,8 @@ export default defineSchema({
     leaseExpiresAt: v.optional(v.number()),
     /** Snapshot of the account's class selection at claim time. */
     selectionRevision: v.optional(v.number()),
+    /** What a scheduled pass read, for the next one to compare (managebac:checkUnchangedPass). */
+    passDigest: v.optional(v.string()),
     /** The student's kind of data this job syncs. A school-wide reconciliation has none. */
     syncKind: v.optional(vSchoolSyncKind),
     /** Optional class scope carried by class-specific sync runs. */
@@ -1540,18 +1519,14 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_status_next_attempt", ["status", "nextAttemptAt"])
     .index("by_integration_created", ["integrationId", "createdAt"])
     .index("by_account_created", ["accountId", "createdAt"])
     .index("by_account_integration_kind_created", ["accountId", "integrationId", "kind", "createdAt"])
-    .index("by_integration_account_status", [
-      "integrationId",
-      "accountId",
-      "status",
-    ])
     .index("by_integration_account_kind_status", ["integrationId", "accountId", "syncKind", "status"])
     .index("by_integration_status", ["integrationId", "status"])
-    .index("by_school_created", ["schoolId", "createdAt"]),
+    .index("by_school_created", ["schoolId", "createdAt"])
+    // Finished runs past their two weeks (schoolSyncRuns.ts).
+    .index("by_status_updated", ["status", "updatedAt"]),
 
   externalSyncCapabilityRuns: defineTable({
     syncRunId: v.id("externalSyncRuns"),
@@ -1578,8 +1553,7 @@ export default defineSchema({
     createdAt: v.number(),
     updatedAt: v.number(),
   })
-    .index("by_sync_run", ["syncRunId"])
-    .index("by_capability_created", ["capabilityId", "createdAt"]),
+    .index("by_sync_run", ["syncRunId"]),
 
   /**
    * One row per record a sync pass saw, written with the page that saw it.
@@ -1657,7 +1631,9 @@ export default defineSchema({
   })
     .index("by_integration_status", ["integrationId", "status"])
     .index("by_account_status", ["accountId", "status"])
-    .index("by_record_status", ["recordId", "status"]),
+    .index("by_record_status", ["recordId", "status"])
+    // A run an open conflict resolves through stays (schoolSyncRuns.ts).
+    .index("by_run_status", ["syncRunId", "status"]),
 
   externalQuarantineRecords: defineTable({
     syncRunId: v.id("externalSyncRuns"),
@@ -1847,6 +1823,8 @@ export default defineSchema({
     errorSummary: v.optional(v.string()),
     /** Failed runs in a row; each waits twice as long as the last (managebac:failSync). */
     failureStreak: v.optional(v.number()),
+    /** What the last completed pass read; a scheduled pass that reads the same finishes without writing. */
+    passDigest: v.optional(v.string()),
     updatedAt: v.number(),
   })
     .index("by_account_integration_kind", ["accountId", "integrationId", "kind"])
@@ -2002,7 +1980,6 @@ export default defineSchema({
     .index("by_source_key", ["ownerAccountId", "sourceKey"])
     .index("by_source_record", ["sourceRecordId"])
     .index("by_plan_task", ["planArtifactId", "planTaskId"])
-    .index("by_task_item", ["taskItemId"])
     .index("by_legacy_event", ["legacyArtifactId", "legacyEventId"])
     .index("by_schedule_idempotency", ["ownerAccountId", "idempotencyKey"])
     .index("by_account_series", ["ownerAccountId", "seriesId"])
@@ -2087,17 +2064,7 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_item", ["itemId"])
-    .index("by_account_status_start", ["ownerAccountId", "status", "startAt"])
-    .index("by_account_status_end", ["ownerAccountId", "status", "endAt"])
-    .index("by_account_status_kind", ["ownerAccountId", "status", "kind"])
-    .index("by_account_status_title", ["ownerAccountId", "status", "title"])
     .index("by_account_status_title_item", ["ownerAccountId", "status", "title", "itemId"])
-    .index("by_account_status_source", [
-      "ownerAccountId",
-      "status",
-      "kind",
-      "sourceRecordId",
-    ])
     .index("by_account_source_kind", ["ownerAccountId", "sourceRecordId", "kind"])
     .index("by_account_task_status", ["ownerAccountId", "taskItemId", "status"])
     .index("by_account_status_kind_updated_item", [
@@ -2158,11 +2125,6 @@ export default defineSchema({
     .index("by_plan_task", ["planArtifactId", "taskId"])
     .index("by_plan", ["planArtifactId"])
     .index("by_account_status", ["ownerAccountId", "planStatus", "taskStatus"])
-    .index("by_account_plan_status_updated", [
-      "ownerAccountId",
-      "planStatus",
-      "updatedAt",
-    ])
     .index("by_account_plan_status_updated_task", [
       "ownerAccountId",
       "planStatus",
@@ -2202,11 +2164,6 @@ export default defineSchema({
       "ownerAccountId",
       "artifactStatus",
       "migrationStatus",
-    ])
-    .index("by_account_artifact_status", [
-      "ownerAccountId",
-      "artifactStatus",
-      "updatedAt",
     ])
     .index("by_account_artifact_status_updated_legacy", [
       "ownerAccountId",
@@ -2312,7 +2269,6 @@ export default defineSchema({
     .index("by_layer_start", ["layerId", "startAt"])
     .index("by_layer_provider", ["layerId", "providerId"])
     .index("by_layer_repeats", ["layerId", "repeats"])
-    .index("by_layer_due", ["layerId", "dueAt"])
     .index("by_layer_done", ["layerId", "doneAt"]),
 
   /*
@@ -2492,8 +2448,7 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_account_workspace", ["accountId", "workspaceId"])
-    .index("by_account_linked", ["accountId", "linkedWorkspaceId"])
-    .index("by_linked", ["linkedWorkspaceId"]),
+    .index("by_account_linked", ["accountId", "linkedWorkspaceId"]),
 
   workspaceDeletionJobs: defineTable({
     workspaceId: v.id("spectraWorkspaces"),
@@ -2521,8 +2476,7 @@ export default defineSchema({
     updatedAt: v.number(),
     completedAt: v.optional(v.number()),
   })
-    .index("by_workspace", ["workspaceId", "createdAt"])
-    .index("by_phase_updated", ["phase", "updatedAt"]),
+    .index("by_workspace", ["workspaceId", "createdAt"]),
 
   deviceBackups: defineTable({
     accountId: v.id("accounts"),
@@ -2774,11 +2728,6 @@ export default defineSchema({
     ])
     .index("by_account_blueprint", ["ownerAccountId", "blueprintKey"])
     .index("by_pending_payload_ref", ["pendingPayloadRef"])
-    .index("by_blueprint_status_updated", [
-      "blueprintKey",
-      "status",
-      "updatedAt",
-    ])
     .index("by_school_status", ["schoolId", "status", "updatedAt"])
     .index("by_ai_run", ["aiRunId"])
     .index("by_created_thread", ["createdFrom.threadId", "updatedAt"])
@@ -3476,7 +3425,9 @@ export default defineSchema({
     .index("by_account_key", ["accountId", "idempotencyKey"])
     .index("by_account_key_replica", ["accountId", "idempotencyKey", "replicaId"])
     .index("by_payload_state", ["payloadRef", "state"])
-    .index("by_state_updated", ["state", "updatedAt"]),
+    .index("by_state_updated", ["state", "updatedAt"])
+    // Pending writes past their expiry (replicas.ts sweepReplicaTruth).
+    .index("by_state_expires", ["state", "expiresAt"]),
   // The document a Bridge write was asked against (convex/bridgeWriteBase.ts):
   // kept apart so batches of write requests stay small.
   bridgeWriteBases: defineTable({
@@ -4078,6 +4029,19 @@ export default defineSchema({
     .index("by_replica", ["replicaId"])
     .index("by_work", ["workId"])
     .index("by_account", ["accountId"]),
+  // Where a watermark sweep stopped (convex/sweepMarks.ts): each sweep reads
+  // only rows that changed since its last pass, never the same rows again.
+  sweepMarks: defineTable({
+    key: v.string(),
+    /** Rows changed at or before this time have been handled. */
+    through: v.number(),
+    /** A pass that stopped part-way: its fixed upper bound, step and cursor. */
+    cutoff: v.optional(v.number()),
+    step: v.optional(v.number()),
+    cursor: v.optional(v.string()),
+    updatedAt: v.number(),
+  }).index("by_key", ["key"]),
+
   replicaTruthMigrations: defineTable({
     key: v.string(),
     state: v.union(
@@ -4146,8 +4110,7 @@ export default defineSchema({
   })
     .index("by_artifact_account_kind", ["artifactId", "accountId", "kind"])
     .index("by_account_updated", ["accountId", "updatedAt"])
-    .index("by_artifact_updated", ["artifactId", "updatedAt"])
-    .index("by_kind_updated", ["kind", "updatedAt"]),
+    .index("by_artifact_updated", ["artifactId", "updatedAt"]),
 
   // The notes Spectra keeps about a user (shared/memory-files.ts). This row is
   // everything always loaded, so a run start reads one small document.
@@ -4316,7 +4279,6 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_account_status_updated", ["accountId", "status", "updatedAt"])
-    .index("by_account_scope_status", ["accountId", "scope", "status"])
     .index("by_account_hash", ["accountId", "propositionHash"])
     .index("by_status_updated", ["status", "updatedAt"])
     .index("by_workspace_status", ["workspaceId", "status"])
@@ -4466,7 +4428,6 @@ export default defineSchema({
     completedAt: v.optional(v.number()),
   })
     .index("by_kind_status_available", ["kind", "status", "availableAt"])
-    .index("by_status_available", ["status", "availableAt"])
     .index("by_status_updated", ["status", "updatedAt"])
     .index("by_account_created", ["accountId", "createdAt"])
     .index("by_idempotency", ["idempotencyKey"]),
@@ -4519,8 +4480,7 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_account_artifact", ["accountId", "artifactId"])
-    .index("by_account_artifact_card", ["accountId", "artifactId", "cardId"])
-    .index("by_account_due", ["accountId", "nextDueAt"]),
+    .index("by_account_artifact_card", ["accountId", "artifactId", "cardId"]),
 
   flashcardStudyReviews: defineTable({
     accountId: v.id("accounts"),
@@ -4542,11 +4502,6 @@ export default defineSchema({
     reviewedAt: v.number(),
   })
     .index("by_account_client", ["accountId", "clientReviewId"])
-    .index("by_account_artifact_created", [
-      "accountId",
-      "artifactId",
-      "reviewedAt",
-    ])
     .index("by_artifact_created", ["artifactId", "reviewedAt"]),
 
   quizPracticeAttempts: defineTable({
@@ -4650,7 +4605,6 @@ export default defineSchema({
     .index("by_artifact_created", ["artifactId", "createdAt"])
     .index("by_run", ["runId"])
     .index("by_parent", ["parentVersionId"])
-    .index("by_integrity_hash", ["integrityHash"])
     .index("by_snapshot_ref", ["snapshotRef"])
     .index("by_before_snapshot_ref", ["beforeSnapshotRef"])
     .index("by_thin_created", ["thinLevel", "createdAt"]),
@@ -4975,9 +4929,7 @@ export default defineSchema({
     .index("by_storage", ["storageId"])
     .index("by_storage_status", ["storageId", "status"])
     .index("by_blob_key", ["blobKey"])
-    .index("by_digest", ["digest"])
     .index("by_artifact_digest", ["artifactId", "digest"])
-    .index("by_artifact_kind", ["artifactId", "kind"])
     .index("by_status_created", ["status", "createdAt"]),
 
   collaborationPayloadOwners: defineTable({
@@ -5063,8 +5015,7 @@ export default defineSchema({
     payloadManifest: v.optional(v.any()),
   })
     .index("by_room_sequence", ["roomId", "sequence"])
-    .index("by_room_idempotency", ["roomId", "idempotencyKey"])
-    .index("by_change_group", ["changeGroupId"]),
+    .index("by_room_idempotency", ["roomId", "idempotencyKey"]),
 
   collaborationSnapshots: defineTable({
     roomId: v.id("collaborationRooms"),
@@ -5140,7 +5091,6 @@ export default defineSchema({
   })
     // Lease expiry last: an update reads only the released claims whose lease is still running.
     .index("by_artifact_status", ["artifactId", "status", "leaseExpiresAt"])
-    .index("by_artifact_expiry", ["artifactId", "leaseExpiresAt"])
     .index("by_run_status", ["runId", "status"])
     .index("by_client_status", ["clientId", "status"])
     .index("by_status_expiry", ["status", "leaseExpiresAt"]),
@@ -5202,7 +5152,6 @@ export default defineSchema({
     readAt: v.optional(v.number()),
   })
     .index("by_recipient_created", ["recipientAccountId", "createdAt"])
-    .index("by_recipient_read", ["recipientAccountId", "readAt"])
     .index("by_comment_recipient", ["commentId", "recipientAccountId"]),
 
   plannerReminderDeliveries: defineTable({
@@ -5232,10 +5181,8 @@ export default defineSchema({
   })
     .index("by_idempotency", ["idempotencyKey"])
     .index("by_recipient_created", ["recipientAccountId", "createdAt"])
-    .index("by_status_retry", ["status", "nextAttemptAt"])
     .index("by_status_next_reminder", ["status", "nextReminderAt"])
-    .index("by_artifact_status", ["artifactId", "status"])
-    .index("by_artifact_scheduled", ["artifactId", "scheduledFor"]),
+    .index("by_artifact_status", ["artifactId", "status"]),
 
   timetableReminderDeliveries: defineTable({
     artifactId: v.id("spectraArtifacts"),
@@ -5274,8 +5221,7 @@ export default defineSchema({
       "artifactId",
       "recipientAccountId",
       "status",
-    ])
-    .index("by_artifact_scheduled", ["artifactId", "scheduledFor"]),
+    ]),
 
   changeGroups: defineTable({
     artifactId: v.id("spectraArtifacts"),
@@ -5468,7 +5414,6 @@ export default defineSchema({
   })
     .index("by_storage", ["originalStorageId"])
     .index("by_candidate_storage", ["candidateStorageId"])
-    .index("by_owner_status", ["ownerAccountId", "status"])
     .index("by_artifact", ["artifactId"])
     .index("by_school_created", ["schoolId", "createdAt"]),
 
@@ -5555,7 +5500,6 @@ export default defineSchema({
     .index("by_candidate_storage", ["candidateStorageId"])
     .index("by_artifact_path", ["artifactId", "path"])
     .index("by_artifact_digest", ["artifactId", "sha256"])
-    .index("by_uploader_created", ["uploadedByAccountId", "createdAt"])
     // School purge deletes one school's assets instead of scanning every tenant's.
     .index("by_school", ["schoolId"]),
 
@@ -5629,6 +5573,11 @@ export default defineSchema({
     // Times the half-hourly recovery queued this item again after every try
     // failed; it stops after a few, and a later successful index clears it.
     recoveries: v.optional(v.number()),
+    /**
+     * Digest of what the last finished index wrote (chunk text, facts, audience,
+     * embedding version). A re-index that comes to the same one writes nothing.
+     */
+    indexDigest: v.optional(v.string()),
     centroid: v.optional(v.array(v.float64())),
     vOwnerKey: v.optional(v.string()),
     vWorkspaceKey: v.optional(v.string()),
@@ -5802,7 +5751,6 @@ export default defineSchema({
     .index("by_account_indexed", ["accountId", "indexedAt"])
     .index("by_account_stack", ["accountId", "stackId"])
     .index("by_bridge_folder", ["bridgeFolder.mountId", "bridgeFolder.path"])
-    .index("by_bridge_folder_fs", ["bridgeFolder.mountId", "bridgeFolder.fsId"])
     .index("by_account_parent_order", ["accountId", "parentId", "orderKey"])
     .index("by_account_parent_live_order", [
       "accountId",
@@ -5862,7 +5810,6 @@ export default defineSchema({
       "kind",
       "activityAt",
     ])
-    .index("by_account_deleted", ["accountId", "deletedAt"])
     .index("by_trashed_root", ["trashedRootId"])
     .index("by_account_trash_root", ["accountId", "isTrashRoot", "deletedAt"])
     /* The board's windows. `deletedAt` sits in each one so a trashed subtree is
@@ -5875,23 +5822,10 @@ export default defineSchema({
       "pinned",
       "name",
     ])
-    .index("by_account_live_type_activity", [
-      "accountId",
-      "deletedAt",
-      "typeKey",
-      "activityAt",
-    ])
     .index("by_account_live_workspace_activity", [
       "accountId",
       "deletedAt",
       "workspaceContextId",
-      "activityAt",
-    ])
-    .index("by_account_live_workspace_type_activity", [
-      "accountId",
-      "deletedAt",
-      "workspaceContextId",
-      "typeKey",
       "activityAt",
     ])
     .index("by_parent_live_activity", ["parentId", "deletedAt", "activityAt"])
@@ -6277,9 +6211,7 @@ export default defineSchema({
     updatedAt: v.number(),
     completedAt: v.optional(v.number()),
   })
-    .index("by_status_available", ["status", "availableAt"])
-    .index("by_run_execution", ["runId", "executionId"])
-    .index("by_worker_status", ["workerId", "status"]),
+    .index("by_run_execution", ["runId", "executionId"]),
 
   spectraRunAttachments: defineTable({
     runId: v.id("spectraAiRuns"),
@@ -6367,8 +6299,7 @@ export default defineSchema({
   })
     .index("by_run", ["runId"])
     .index("by_run_execution_status", ["runId", "executionId", "status"])
-    .index("by_plan_root_index", ["planRootOperationId", "planIndex"])
-    .index("by_type_status", ["type", "status"]),
+    .index("by_plan_root_index", ["planRootOperationId", "planIndex"]),
 
   spectraResultCards: defineTable({
     runId: v.id("spectraAiRuns"),
@@ -6529,6 +6460,16 @@ export default defineSchema({
   // during rollout, then stop probing canonical cards once the cursor-shaped
   // backfill has completed. New card writes are maintained by the same
   // transaction trigger after that fence is set.
+  // Live cards per (account, workspace, type), moved by the orgNodes trigger (convex/orgNodeTallies.ts).
+  orgNodeTallies: defineTable({
+    accountId: v.id("accounts"),
+    /** The node's workspaceContextId, or "root". */
+    workspaceKey: v.string(),
+    /** typeKey, else kind. */
+    typeKey: v.string(),
+    count: v.number(),
+  }).index("by_account_workspace_type", ["accountId", "workspaceKey", "typeKey"]),
+
   spectraReadModelMigrations: defineTable({
     key: v.string(),
     version: v.number(),
@@ -6569,8 +6510,7 @@ export default defineSchema({
     payload: v.any(),
     createdAt: v.number(),
   })
-    .index("by_run_sequence", ["runId", "sequence"])
-    .index("by_run_created", ["runId", "createdAt"]),
+    .index("by_run_sequence", ["runId", "sequence"]),
 
   /*
    * The AI harness checkpoint for one run: the loop state at the last tool
@@ -6731,8 +6671,7 @@ export default defineSchema({
     ])
     .index("by_account_artifact", ["ownerAccountId", "artifactId", "updatedAt"])
     .index("by_run", ["runId"])
-    .index("by_thread", ["threadId"])
-    .index("by_projection_version", ["projectionVersion", "updatedAt"]),
+    .index("by_thread", ["threadId"]),
 
   // Legacy read-only tombstone retained because dropping a live Convex table
   // is destructive. There are no product readers or writers; administration

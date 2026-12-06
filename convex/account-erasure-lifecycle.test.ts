@@ -2,7 +2,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -16,8 +15,6 @@ afterEach(() => vi.useRealTimers());
 
 function setup() {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-    aggregateTest.register(t, name);
   return t;
 }
 

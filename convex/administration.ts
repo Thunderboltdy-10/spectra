@@ -1442,6 +1442,12 @@ export const announcements = query({
   },
 });
 
+/** Whether processScheduledAnnouncements has work (heartbeat.ts); never narrower than what it reads. */
+export async function scheduledAnnouncementsDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  return Boolean(await ctx.db.query("schoolAnnouncements")
+    .withIndex("by_status_scheduled", (q) => q.eq("status", "scheduled").lte("scheduledAt", now)).first());
+}
+
 export const processScheduledAnnouncements = internalMutation({
   args: {},
   handler: async (ctx) => {
@@ -4657,6 +4663,13 @@ export const advanceSchoolPurge = internalMutation({
     return true;
   },
 });
+
+/** Whether processLifecycleJobs and processLifecycleExports have work (heartbeat.ts); never narrower than what it reads. */
+export async function lifecycleJobsDue(ctx: Pick<QueryCtx, "db">) {
+  for (const status of ["running", "queued"] as const)
+    if (await ctx.db.query("schoolLifecycleJobs").withIndex("by_status_created", (q) => q.eq("status", status)).first()) return true;
+  return false;
+}
 
 export const processLifecycleJobs = internalMutation({
   args: {},

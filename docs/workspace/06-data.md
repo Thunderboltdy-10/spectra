@@ -35,10 +35,11 @@ openrouter.ai/openai/gpt-6-luna). Recheck them before each phase that changes pl
 
 | Price | Figure |
 | --- | --- |
+| Convex Starter (production today, US) | 1 million calls, 1 GB of database I/O, 0.5 GB stored, 1 GB of files, 1 GB of egress, 20 GB-hours of actions and 0.5 GB of search storage a month included; then $2.20 per million calls, $0.22 per GB of I/O, $0.22 per GB stored, $0.033 per GB of files, $0.132 per GB of egress, $0.33 per GB-hour, $0.55 per GB of search storage. Every index is stored as another copy of its table, and reading a file counts as a call |
 | Convex Professional | $25 a month per developer: 25 million calls, 50 GB of database I/O, 50 GB stored included; then $2 per million calls, $0.20 per GB of I/O |
 | Workers Paid | $5 a month: 10 million requests and 30 million CPU-ms included; then $0.30 per million requests, $0.02 per million CPU-ms |
 | Durable Objects | 1 million requests included, then $0.15 per million; 400,000 GB-s of time awake included, then $12.50 per million GB-s |
-| R2 | $0.015 per GB a month; $4.50 per million writes, $0.36 per million reads; downloads free |
+| R2 | $0.015 per GB a month; $4.50 per million writes, $0.36 per million reads; downloads free. Free each month: 10 GB stored, 1 million writes, 10 million reads; deletes are free |
 | Analytics Engine | 10 million data points written and 1 million queries a month included on Workers Paid; kept 3 months |
 | D1 | 50 million rows written included, then $1 per million |
 | Fly | About $6.70 a month for a shared 1 GB machine |
@@ -70,6 +71,11 @@ Every table belongs to one data class (kept from FOUNDATION, now enforced):
 The windows the person sees (done tasks 30 days, sent emails 30 days, Trash 30 days, activity 30 days) are Truth or
 Cache rules written in this one place.
 
+School sync runs are traces too. A finished run goes after 14 days with its steps, the keys it saw and the records it
+quarantined; the latest run of each kind (the connection card dates the last sync from it) and any run an open
+conflict still resolves through stay (`convex/schoolSyncRuns.ts`). Before December 2026 every run was kept, about ten
+a day per student, and with its seven indexes each one cost about ten times its own size.
+
 ### Enforcement
 
 - A **retention registry** in code lists every table with its class, its rule, the index the sweeper uses (a "due at"
@@ -80,8 +86,12 @@ Cache rules written in this one place.
 - Not built yet and part of the sweeper's first version: run compaction (the largest single win), version thinning,
   the 30-day Trash purge, retiring legacy collaboration claims. Memory maintenance (`memory.maintain`) exists and is
   never scheduled; it becomes one of the sweeper's tasks.
-- Eight migration crons that finished long ago still run every day; they are removed. There are 32 crons today; after
-  this plan, each remaining one has a "due at" index and appears in the registry.
+- The migration crons that finished long ago are removed. Seventeen crons remain (December 2026): the replica truth
+  sweep every 15 minutes (it reads only expired rows), the rest hourly or slower, and the **heartbeat**
+  (`convex/heartbeat.ts`). Every five minutes it asks each of twelve frequent jobs (stale runs, announcements,
+  lifecycle jobs, morning briefs, overdue school syncs, stale Bridge work, the outbox and cloud sweeps, erasures,
+  semantic upkeep, calendar links) whether it has work, with one indexed read each, and starts only those that do,
+  each at its old pace. Each cron and job has a "due at" index and appears in the registry.
 
 ## Reads and writes: the rules
 
@@ -106,6 +116,22 @@ Added by this plan:
 11. **A poll that fails waits longer each time.** Every client poll and every retry doubles its wait after a failure,
     up to five minutes, and starts over after a success. A run the server couldn't read once drew a poll every four
     seconds from one client: 57 errors in a few minutes on `/api/spectra`.
+
+Added in December 2026, from production's numbers:
+
+12. **Background work starts only when there is work.** A frequent job goes through the heartbeat, whose probe is
+    one indexed read and never narrower than what the job reads. A cron that runs to find nothing is a call each time.
+13. **A pass that read the same as the last one writes nothing.** A scheduled ManageBac pass keeps a digest of what it
+    read (`passDigest`) and, when it matches the last completed pass, finishes without committing pages, seen keys or
+    a reconcile. The semantic index compares an item's `indexDigest` before embedding and only stamps it when equal.
+14. **Every index is another copy of its table**, stored and written with every row. An index is added for a query
+    that runs, and removed with it: 53 unused ones went in December 2026.
+15. **A sweep keeps its place.** A range bounded by `Date.now()` can't be paginated (the cursor goes stale), so a sweep
+    over a moving bound keeps a watermark in `sweepMarks` and starts from it the next time.
+16. **A read that found nothing writes nothing.** An empty ManageBac claim patched the school's integration row on
+    every try, and every page subscribed to that row ran again: about 700 extra runs a day of each.
+17. **Counts are rows.** A count a page shows is a counter row kept by the write that changes it (`orgNodeTallies`),
+    not an aggregate component: the three node-count components cost about 15% of all database I/O in one week.
 
 ## The hot spots to fix first
 
@@ -262,6 +288,45 @@ Until the measurements above run, these are the estimates (November 2026 prices)
 **AI is the real cost.** At GPT-6 Luna's prices, with most of each conversation's context cached, an active person
 costs about $0.05 to $0.50 a month; heavy use of stronger models costs more. Side jobs (sorting mail, splitting a
 pasted flashcard set, titles, summaries, the brief) use the cheapest capable model.
+
+## Measured on production, December 2026
+
+Read from Convex's usage API for the billing period from November 14 (Starter plan), before the December efficiency
+pass. The spikes (56 GB of egress on November 25, a ManageBac failure loop, a sweep that re-read its first page every
+hour) were bugs, fixed, and are left out of "a normal day".
+
+| | Calls a day | Database I/O a day | Stored |
+| --- | --- | --- | --- |
+| A normal day before Spectra 3.0 (December 4 to 5) | About 31,000 | About 980 MB | 1.43 GB of rows, 1.19 GB of it indexes, growing |
+| A normal day on Spectra 3.0 (December 6, adjusted for one-off moves) | About 11,800 | About 500 MB | The same |
+| After the December pass (projected from each function's share) | About 8,000 | About 120 MB | 53 fewer indexes; sync runs after 14 days |
+
+The cut is about 88% of I/O against the days before 3.0 and about 76% against 3.0 alone; a third of the calls. A
+normal day now costs about $1.40 a month of I/O and $0.26 of storage beyond the included amounts, and calls stay
+inside the included million.
+
+**Where it went, and what changed:**
+
+| Flow | Before | Now |
+| --- | --- | --- |
+| Freeing finished Bridge write bases | 36% of I/O: a paginated range bounded by `Date.now()` lost its cursor, so page one was read again every hour and nothing was freed | A watermark over finished requests (rule 15) |
+| Workspace counts | Three aggregate components written on every node change and read by Bridge detaches (17 MB a call) | Counter rows per workspace and type (rule 17); rebuilt by itself after a deploy |
+| ManageBac scheduled syncs | 16% of I/O in claims; a failure loop; the integration row patched on every empty claim | Current tasks every 2 hours in the background (30 minutes on open), classes daily, quiet hours 22:00 to 06:00 school time, the claim returns the connector context, unchanged passes write nothing (rules 13, 16) |
+| Replica truth sweep (every 15 minutes) | Read every pending write request | Reads only expired ones; open conflicts daily and payload release weekly, from watermarks |
+| Semantic index | Each reindex read every chunk; finishing a slot read the due range and conflicted | Digest first (rule 13); the next slot starts in its own call |
+| Twelve frequent crons | A call on every tick, almost always for nothing | The heartbeat (rule 12) |
+| Version thinning | Failed nightly past the 16 MB read limit | 16 versions a pass |
+| Storage | 740 indexes; school sync runs kept forever | 687 indexes; runs after 14 days |
+
+**What is left**, largest first: `calendar.overview` (about 21 MB a day, read on navigation, about 300 KB a call), the
+nightly sweeper (about 21 MB), Bridge folder reports (about 12 MB, bounded by the Bridge's 6-hour reconciliation),
+semantic finishes and the Library's changes-since query (5 to 7 MB each). These are the person's own reads; they grow
+with people, not with idle time. A generation check before `calendar.overview` is the next cut worth making.
+
+**Growth.** A workspace grows by its rows and versions; what bounds it is the retention above: traces after 7 days,
+sync runs after 14, versions thinned, caches leaving Convex when idle (02's 30 days), bytes in R2 at $0.015 per GB.
+R2's free tier (10 GB, a million writes, ten million reads a month) covers today's use; blob reads go through a
+Worker, so the Workers free plan's 100,000 requests a day is the first limit to watch.
 
 ## Limits
 

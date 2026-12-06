@@ -1,6 +1,5 @@
 /// <reference types="vite/client" />
 import { NextRequest } from "next/server";
-import aggregateTest from "@convex-dev/aggregate/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "../../../../../../convex/schema";
@@ -64,9 +63,6 @@ async function setup() {
   vi.spyOn(Date, "now").mockImplementation(() => clock);
   const advance = (ms: number) => { clock += ms; };
   const t = convexTest(schema, modules);
-  aggregateTest.register(t, "orgNodeCountByType");
-  aggregateTest.register(t, "orgNodeCountByWorkspace");
-  aggregateTest.register(t, "orgNodeCountByParent");
   const seeded = await t.run(async (ctx) => {
     const now = Date.now();
     const schoolId = await ctx.db.insert("schools", {

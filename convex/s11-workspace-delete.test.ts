@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import type { FunctionReturnType } from "convex/server";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { findPrimaryNode } from "./orgTreeShared";
@@ -16,7 +15,6 @@ describe("S11 workspace deletion continuation", () => {
   it("moves every child across the existing 20-child boundary and survives duplicate dispatch", async () => {
     vi.useFakeTimers();
     const t = convexTest(schema, modules);
-    for (const component of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, component);
     const accountId = await t.run(async ctx => {
       const now = Date.now();
       const schoolId = await ctx.db.insert("schools", {

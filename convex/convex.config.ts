@@ -1,10 +1,8 @@
 import { defineApp } from "convex/server";
-import aggregate from "@convex-dev/aggregate/convex.config.js";
 
+// The three orgNodeCount* aggregate components were replaced by plain counts
+// (convex/orgNodeTallies.ts). Deleting them on a deployment that still has
+// them: Dashboard → Data → the unmounted component → delete.
 const app = defineApp();
-
-app.use(aggregate, { name: "orgNodeCountByType" });
-app.use(aggregate, { name: "orgNodeCountByWorkspace" });
-app.use(aggregate, { name: "orgNodeCountByParent" });
 
 export default app;

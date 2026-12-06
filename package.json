@@ -83,7 +83,6 @@
     "@codemirror/lang-python": "^6.2.1",
     "@codemirror/lint": "^6.9.7",
     "@codemirror/search": "^6.7.1",
-    "@convex-dev/aggregate": "^0.2.2",
     "@hocuspocus/provider": "^4.4.0",
     "@hocuspocus/server": "^4.4.0",
     "@lobehub/icons": "^5.2.0",

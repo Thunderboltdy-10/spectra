@@ -7,7 +7,6 @@
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import { v } from "convex/values";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
@@ -41,9 +40,6 @@ function setup() {
       }),
     }),
   });
-  aggregateTest.register(t, "orgNodeCountByType");
-  aggregateTest.register(t, "orgNodeCountByWorkspace");
-  aggregateTest.register(t, "orgNodeCountByParent");
   return t;
 }
 type T = ReturnType<typeof setup>;
@@ -372,13 +368,16 @@ describe("School isolation", () => {
     const now = Date.now();
     await t.run(async (ctx) => {
       const base = { accountId: f.aliceId, schoolId: f.schoolA, integrationId: f.a.integrationId, state: "idle" as const, updatedAt: now };
-      // Classes run every 12 hours and last ran 13 hours ago; current tasks ran 10 minutes ago.
-      await ctx.db.insert("schoolSyncStates", { ...base, kind: "classes", lastSuccessAt: now - 13 * 60 * 60_000 });
+      // Classes run daily and last ran 25 hours ago; current tasks ran 10 minutes ago, and
+      // grades (every 6 hours in the background, no fresher open cadence) an hour ago.
+      await ctx.db.insert("schoolSyncStates", { ...base, kind: "classes", lastSuccessAt: now - 25 * 60 * 60_000 });
       await ctx.db.insert("schoolSyncStates", { ...base, kind: "current_tasks", lastSuccessAt: now - 10 * 60_000 });
+      await ctx.db.insert("schoolSyncStates", { ...base, kind: "grades", lastSuccessAt: now - 60 * 60_000 });
     });
     const opened = await t.withIdentity(alice).mutation(api.school.syncStaleOnOpen, {});
     expect(opened.queued).toContain("classes");
     expect(opened.queued).not.toContain("current_tasks");
+    expect(opened.queued).not.toContain("grades");
     // Already due: opening again queues nothing twice.
     expect((await t.withIdentity(alice).mutation(api.school.syncStaleOnOpen, {})).queued).toEqual([]);
     // Bob's own syncs are his: Alice opening Spectra queued none of them.
@@ -389,5 +388,21 @@ describe("School isolation", () => {
       await ctx.db.patch(row._id, { dueAt: now - 10 * 60_000 });
     });
     expect(await t.mutation(internal.managebac.wakeOverdueSyncs, {})).toEqual({ woken: 1 });
+  });
+  it("keeps current tasks fresher while the student is here than the background cadence", async () => {
+    const t = setup();
+    const f = await seed(t);
+    const now = Date.now();
+    await t.run(async (ctx) => {
+      // The background reads current tasks every two hours; opening Spectra catches up after half an hour.
+      await ctx.db.insert("schoolSyncStates", {
+        accountId: f.aliceId, schoolId: f.schoolA, integrationId: f.a.integrationId, state: "idle", updatedAt: now,
+        kind: "current_tasks", lastSuccessAt: now - 40 * 60_000, dueAt: now + 80 * 60_000, dueTrigger: "schedule",
+      });
+    });
+    const opened = await t.withIdentity(alice).mutation(api.school.syncStaleOnOpen, {});
+    expect(opened.queued).toContain("current_tasks");
+    const state = (await t.run((ctx) => ctx.db.query("schoolSyncStates").collect())).find((row) => row.kind === "current_tasks")!;
+    expect(state.dueAt).toBeLessThanOrEqual(Date.now());
   });
 });

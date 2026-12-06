@@ -35,11 +35,11 @@ day's few moves, each one press away. It is written once a day. It cannot be wri
   week and the brief's rows that day. Notes brought from another AI are read as background that may be dated.
 - **Wake-up time:** set in Settings → Your day (07:00 by default), where the brief can also be turned off. Home keeps
   it as a schedule (`briefSchedules`) in the student's time zone.
-- **When it is written:** a Convex cron (`dispatch-morning-briefs`, every ten minutes) hands each schedule that is due
-  to `/api/spectra/brief` half an hour before the student wakes, signed like the other scheduled callbacks. The route
-  writes as the student, so it reads only what they may read: threads, works, the calendar and school tasks. If the
-  scheduled write could not run (the student had no active session, or the scheduler is not set up), Home asks for
-  the brief the first time it opens after the wake-up time.
+- **When it is written:** a heartbeat job (`dispatch-morning-briefs`, every ten minutes, started only when one is
+  due) hands each schedule that is due to `/api/spectra/brief` half an hour before the student wakes, signed like
+  the other scheduled callbacks. The route writes as the student, so it reads only what they may read: threads,
+  works, the calendar and school tasks. If the scheduled write could not run (the student had no active session, or
+  the scheduler is not set up), Home asks for the brief the first time it opens after the wake-up time.
 - **Model:** the route asks the model once, at `medium` reasoning. It uses `SPECTRA_DAILY_MODEL_ID` when that is set,
   and the primary model otherwise. Moves that name an id not in the context, or a draft without a title, are dropped.
 - **Storage:** `dailyBriefs` holds one row per account, for the current day only. The next day's claim replaces it,

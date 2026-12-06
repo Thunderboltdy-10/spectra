@@ -282,6 +282,53 @@ describe("incremental indexing and degraded modes", () => {
     expect(second.results[0]).toMatchObject({ itemId: threadId, anchor: { kind: "thread", messageId: expect.any(String) } });
   });
 
+  it("re-indexes a save that changed nothing it holds without reading or writing chunks", async () => {
+    const world = await createSemanticWorld({ corpus: false });
+    const content = (text: string) => ({ blocks: [{ id: "b1", type: "paragraph", text }] });
+    const artifactId = await world.t.run(async (ctx) => {
+      const id = await insertArtifact(ctx, { ownerAccountId: world.anaId, schoolId: world.schoolA, blueprintKey: "document",
+        title: "Delta formation", content: content("Rivers drop sediment where they meet the sea, building distributaries.") });
+      await enqueueSemanticItem(ctx, "artifact", id, { immediate: true });
+      return id;
+    });
+    await drainIndexQueue(world);
+    const read = () => world.t.run(async (ctx) => ({
+      item: await ctx.db.query("semanticItems").withIndex("by_item", (q) => q.eq("itemKind", "artifact").eq("itemId", artifactId)).unique(),
+      chunks: await ctx.db.query("semanticChunks").withIndex("by_item", (q) => q.eq("itemKind", "artifact").eq("itemId", artifactId)).collect(),
+      queue: await ctx.db.query("semanticIndexQueue").collect(),
+    }));
+    const before = await read();
+    expect(before.item).toMatchObject({ embeddingState: "complete", indexDigest: expect.any(String) });
+
+    // Saved again with the same words (a move, a stamp): nothing to embed or write but the time.
+    fetcher.mockClear();
+    vi.advanceTimersByTime(60_000);
+    const savedAt = Date.now();
+    await world.t.run(async (ctx) => {
+      await ctx.db.patch(artifactId, { updatedAt: savedAt });
+      await enqueueSemanticItem(ctx, "artifact", artifactId, { immediate: true });
+    });
+    await drainIndexQueue(world);
+    const unchanged = await read();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(unchanged.item).toMatchObject({ indexedAt: before.item!.indexedAt, sourceUpdatedAt: savedAt, indexDigest: before.item!.indexDigest });
+    expect(unchanged.chunks).toEqual(before.chunks);
+    expect(unchanged.queue).toEqual([]);
+
+    // New words index again.
+    vi.advanceTimersByTime(60_000);
+    await world.t.run(async (ctx) => {
+      await ctx.db.patch(artifactId, { content: content("Tides and waves rework the delta front into barrier islands."), updatedAt: Date.now() });
+      await enqueueSemanticItem(ctx, "artifact", artifactId, { immediate: true });
+    });
+    await drainIndexQueue(world);
+    const changed = await read();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(changed.item!.indexedAt).toBeGreaterThan(before.item!.indexedAt);
+    expect(changed.item!.indexDigest).not.toBe(before.item!.indexDigest);
+    expect((await world.ana.action(api.semantic.search, { query: "barrier islands" })).results[0]?.itemId).toBe(artifactId);
+  });
+
   it("falls back to full-text when the provider is down and says so", async () => {
     const world = await createSemanticWorld();
     await indexEverything(world);

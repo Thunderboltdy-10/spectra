@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { handle, type Env } from "../workers/blobs/src/index";
@@ -52,7 +51,6 @@ afterEach(() => {
 
 async function fixture() {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
   const ids = await t.run(async (ctx) => {
     const now = Date.now();
     const schoolId = await ctx.db.insert("schools", { name: "Blobs", slug: crypto.randomUUID(), verifiedDomains: [], status: "active", timezone: "UTC", policyVersion: 1, createdAt: now, updatedAt: now });

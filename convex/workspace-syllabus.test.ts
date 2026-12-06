@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -37,9 +36,6 @@ const modules = import.meta.glob("./**/*.ts");
 
 function setupTest() {
   const t = convexTest(schema, modules);
-  aggregateTest.register(t, "orgNodeCountByType");
-  aggregateTest.register(t, "orgNodeCountByWorkspace");
-  aggregateTest.register(t, "orgNodeCountByParent");
   return t;
 }
 

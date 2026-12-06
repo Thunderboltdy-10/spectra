@@ -94,10 +94,14 @@ export const dispatch = internalMutation({
   },
 });
 
-/** A finished job hands its slot straight to the next due one. */
+/**
+ * A finished job hands its slot to the next due one through a dispatch of its
+ * own: leasing inside the finishing mutation read the whole due range, so jobs
+ * finishing together (and every save queueing an item) conflicted with it and
+ * re-ran it, chunks and all.
+ */
 async function continueQueue(ctx: MutationCtx) {
-  const now = Date.now();
-  await scheduleFollowUp(ctx, now, await startDue(ctx, now));
+  await ctx.scheduler.runAfter(0, internal.semanticIndex.dispatch, {});
 }
 
 
@@ -110,18 +114,21 @@ async function leasedRow(ctx: { db: MutationCtx["db"] } | { db: QueryCtx["db"] }
 // ---------------------------------------------------------------------------------------------
 // Source loading (through the registry in ./semanticSources)
 
-type ExistingChunk = { chunkKey: string; contentHash: string; embeddingVersion?: string; hasEmbedding: boolean };
-type SourcePayload =
-  | { exists: false }
-  | (LoadedSource & { exists: true; existing: ExistingChunk[] });
+type SourcePayload = { exists: false } | (LoadedSource & { exists: true });
 
-/** The leased job and its source in one read, or null once the lease is lost. */
+/**
+ * The leased job, its source and the digest of the item's last complete index,
+ * or null once the lease is lost. The stored chunks (with their vectors, most
+ * of an item's bytes) are read only when the new index differs: see storedChunks.
+ */
 export const leasedSource = internalQuery({
   args: { queueId: v.id("semanticIndexQueue"), leaseOwner: v.string() },
-  handler: async (ctx, args): Promise<{ kind: IndexedSemanticKind; itemId: string; source: SourcePayload } | null> => {
+  handler: async (ctx, args): Promise<{ kind: IndexedSemanticKind; itemId: string; source: SourcePayload; indexDigest?: string } | null> => {
     const row = await leasedRow(ctx, args.queueId, args.leaseOwner);
     if (!row) return null;
-    return { kind: row.itemKind, itemId: row.itemId, source: await loadSourcePayload(ctx, row.itemKind, row.itemId) };
+    const source = await loadSourcePayload(ctx, row.itemKind, row.itemId);
+    const item = source.exists ? await indexedItem(ctx, row.itemKind, row.itemId) : null;
+    return { kind: row.itemKind, itemId: row.itemId, source, ...(item?.indexDigest ? { indexDigest: item.indexDigest } : {}) };
   },
 });
 
@@ -129,18 +136,42 @@ async function loadSourcePayload(ctx: QueryCtx, kind: IndexedSemanticKind, itemI
   const source = sourceFor(kind);
   const doc = await loadSourceDoc(ctx, kind, itemId);
   if (!doc || !(await sourceIndexable(ctx, kind, doc))) return { exists: false };
-  const loaded = await source.load(ctx, doc);
-  const existing = (await ctx.db.query("semanticChunks")
-    .withIndex("by_item", (q) => q.eq("itemKind", kind).eq("itemId", itemId)).take(MAX_STORED_CHUNKS))
-    .map((chunk) => ({ chunkKey: chunk.chunkKey, contentHash: chunk.contentHash, embeddingVersion: chunk.embeddingVersion,
-      hasEmbedding: Boolean(chunk.embedding) }));
-  return { ...loaded, exists: true, existing };
+  return { ...await source.load(ctx, doc), exists: true };
 }
 
-export const loadSource = internalQuery({
+function indexedItem(ctx: { db: QueryCtx["db"] }, kind: IndexedSemanticKind, itemId: string) {
+  return ctx.db.query("semanticItems").withIndex("by_item", (q) => q.eq("itemKind", kind).eq("itemId", itemId)).unique();
+}
+
+type ExistingChunk = { chunkKey: string; contentHash: string; embeddingVersion?: string; hasEmbedding: boolean };
+
+/** What each stored chunk holds, for an index that changed: which chunks need a new vector. */
+export const storedChunks = internalQuery({
   args: { kind: vKind, itemId: v.string() },
-  handler: (ctx, { kind, itemId }): Promise<SourcePayload> => loadSourcePayload(ctx, kind, itemId),
+  handler: async (ctx, { kind, itemId }): Promise<ExistingChunk[]> =>
+    (await ctx.db.query("semanticChunks").withIndex("by_item", (q) => q.eq("itemKind", kind).eq("itemId", itemId)).take(MAX_STORED_CHUNKS))
+      .map((chunk) => ({ chunkKey: chunk.chunkKey, contentHash: chunk.contentHash, embeddingVersion: chunk.embeddingVersion,
+        hasEmbedding: Boolean(chunk.embedding) })),
 });
+
+/**
+ * Everything one complete index writes, as one digest: the chunks (but not
+ * their vectors, which follow from the text and the embedding version), the
+ * item's facts and audience. A re-index that comes to the same digest has
+ * nothing to write.
+ */
+export async function indexDigestOf(input: { embeddingVersion: string | undefined; title: string; subtype?: string;
+  scope: Infer<typeof vScope>; lineageIds: string[]; workspaceId?: string; timeAt?: number; mirrors?: string;
+  chunks: Array<Omit<Infer<typeof vChunk>, "embedding">> }) {
+  const scope = input.scope;
+  return (await sha256Hex(JSON.stringify([
+    input.embeddingVersion ?? null, input.title.slice(0, 300), input.subtype ?? null,
+    [scope.ownerAccountId ?? null, scope.schoolId ?? null, scope.workspaceKeys, scope.audienceKey ?? null, scope.grantable ?? null],
+    input.lineageIds, input.workspaceId ?? null, input.timeAt ?? null, input.mirrors ?? null,
+    input.chunks.map((chunk) => [chunk.chunkKey, chunk.ordinal, chunk.label ?? null, chunk.regionId ?? null, chunk.messageId ?? null,
+      chunk.ownerOnly ?? null, chunk.text, chunk.searchText, chunk.contentHash]),
+  ]))).slice(0, 32);
+}
 
 async function resolveDurable(ctx: ActionCtx, durable: DurableContent) {
   const blob = await storedBytes(ctx, durable);
@@ -181,7 +212,18 @@ export const reindexItem = internalAction({
       input = { ...input, content: await resolveDurable(ctx, source.durable).catch(() => undefined) };
     const chunks = await finalizeChunks(source.title, chunkDrafts(input));
     const config = embeddingConfig();
-    const existing = new Map(source.existing.map((chunk) => [chunk.chunkKey, chunk]));
+    const lineageIds = source.lineageIds.slice(0, 50);
+    const indexDigest = await indexDigestOf({ embeddingVersion: config?.version, title: source.title, subtype: source.subtype,
+      scope: source.scope, lineageIds, workspaceId: source.workspaceId, timeAt: source.timeAt, mirrors: source.mirrors, chunks });
+    // A save that changed nothing the index holds (a move, a stamp, the same text)
+    // writes no chunk and keeps the item's generation, so Related stays cached.
+    if (indexDigest === job.indexDigest) {
+      await ctx.runMutation(internal.semanticIndex.finishUnchanged, { ...args, kind: job.kind, itemId: job.itemId, indexDigest,
+        sourceUpdatedAt: source.sourceUpdatedAt });
+      return { status: "unchanged" };
+    }
+    const stored = await ctx.runQuery(internal.semanticIndex.storedChunks, { kind: job.kind, itemId: job.itemId });
+    const existing = new Map(stored.map((chunk) => [chunk.chunkKey, chunk]));
     const stale = chunks.filter((chunk) => {
       const stored = existing.get(chunk.chunkKey);
       return !config || !stored || stored.contentHash !== chunk.contentHash || stored.embeddingVersion !== config.version || !stored.hasEmbedding;
@@ -207,7 +249,7 @@ export const reindexItem = internalAction({
     }
     await ctx.runMutation(internal.semanticIndex.finalizeItem, { ...args, kind: job.kind, itemId: job.itemId,
       ...(inline ? { embeddingVersion: config?.version, chunks: rows } : {}),
-      title: source.title, subtype: source.subtype, scope: source.scope, lineageIds: source.lineageIds.slice(0, 50),
+      title: source.title, subtype: source.subtype, scope: source.scope, lineageIds, indexDigest,
       workspaceId: source.workspaceId, timeAt: source.timeAt, mirrors: source.mirrors,
       sourceUpdatedAt: source.sourceUpdatedAt, keepKeys: chunks.map((chunk) => chunk.chunkKey),
       // The body without the title, so a renamed copy ("Notes (copy)") is still recognised as a copy.
@@ -284,7 +326,7 @@ export const finalizeItem = internalMutation({
   args: { queueId: v.id("semanticIndexQueue"), leaseOwner: v.string(), kind: vKind, itemId: v.string(), title: v.string(),
     subtype: v.optional(v.string()), scope: vScope, lineageIds: v.array(v.string()), sourceUpdatedAt: v.number(),
     workspaceId: v.optional(v.id("spectraWorkspaces")), timeAt: v.optional(v.number()), mirrors: v.optional(v.string()),
-    keepKeys: v.array(v.string()), contentDigest: v.string(),
+    keepKeys: v.array(v.string()), contentDigest: v.string(), indexDigest: v.optional(v.string()),
     embeddingState: v.union(v.literal("complete"), v.literal("pending"), v.literal("disabled")),
     failure: v.optional(v.object({ code: v.string(), retryable: v.boolean() })),
     /** The chunks themselves when they fit one page; a larger item's arrive through applyChunks first. */
@@ -313,25 +355,56 @@ export const finalizeItem = internalMutation({
     const itemCentroid = version && vectors.length ? centroid(vectors) : undefined;
     // Owner-only passages (quiz answers) never describe the work to anyone.
     const about = aboutInWords(kept.filter((chunk) => !chunk.ownerOnly), itemCentroid, version);
+    const embeddingState = args.embeddingState === "disabled" ? "disabled" as const : complete ? "complete" as const : "pending" as const;
     const fields = { schoolId: args.scope.schoolId, ownerAccountId: args.scope.ownerAccountId, title: args.title.slice(0, 300),
       subtype: args.subtype, contentDigest: args.contentDigest, lineageIds: args.lineageIds, sourceUpdatedAt: args.sourceUpdatedAt,
       workspaceId: args.workspaceId, timeAt: args.timeAt, mirrors: args.mirrors,
       indexedAt: now, chunkCount: args.keepKeys.length, ...(about ? { about } : {}), embeddingVersion: itemCentroid ? version! : undefined,
-      embeddingState: args.embeddingState === "disabled" ? "disabled" as const : complete ? "complete" as const : "pending" as const,
-      centroid: itemCentroid, ...vectorKeysFor(itemCentroid ? version! : undefined, args.kind, args.itemId, args.scope) };
-    const item = await ctx.db.query("semanticItems").withIndex("by_item", (q) => q.eq("itemKind", args.kind).eq("itemId", args.itemId)).unique();
+      embeddingState, centroid: itemCentroid,
+      // Only a finished index is one a later re-index may match; a pending one still owes vectors.
+      indexDigest: embeddingState === "pending" ? undefined : args.indexDigest,
+      ...vectorKeysFor(itemCentroid ? version! : undefined, args.kind, args.itemId, args.scope) };
+    const item = await indexedItem(ctx, args.kind, args.itemId);
     // A new outcome starts the recovery count over.
     if (item) await ctx.db.patch(item._id, { ...fields, recoveries: fields.embeddingState === "pending" ? item.recoveries : undefined });
     else await ctx.db.insert("semanticItems", { itemKind: args.kind, itemId: args.itemId, ...fields });
-    if (row.rerun) {
-      await ctx.db.patch(row._id, { status: "waiting", rerun: false, leaseOwner: undefined, attempts: 0, dueAt: now + 2_000,
-        firstQueuedAt: now, lastTouchedAt: now });
-    } else if (args.failure?.retryable && row.attempts + 1 < MAX_ATTEMPTS) {
-      const backoff = Math.min(30 * 60_000, 30_000 * 2 ** row.attempts);
-      await ctx.db.patch(row._id, { status: "waiting", leaseOwner: undefined, attempts: row.attempts + 1, dueAt: now + backoff,
-        firstQueuedAt: now, lastTouchedAt: now });
-    } else await ctx.db.delete(row._id);
-    await continueQueue(ctx);
+    await settleJob(ctx, row, now, args.failure);
+  },
+});
+
+/** The leased row after its job: again if a save came in meanwhile, later after a retryable failure, else gone. */
+async function settleJob(ctx: MutationCtx, row: Doc<"semanticIndexQueue">, now: number, failure?: { retryable: boolean }) {
+  if (row.rerun) {
+    await ctx.db.patch(row._id, { status: "waiting", rerun: false, leaseOwner: undefined, attempts: 0, dueAt: now + 2_000,
+      firstQueuedAt: now, lastTouchedAt: now });
+  } else if (failure?.retryable && row.attempts + 1 < MAX_ATTEMPTS) {
+    const backoff = Math.min(30 * 60_000, 30_000 * 2 ** row.attempts);
+    await ctx.db.patch(row._id, { status: "waiting", leaseOwner: undefined, attempts: row.attempts + 1, dueAt: now + backoff,
+      firstQueuedAt: now, lastTouchedAt: now });
+  } else await ctx.db.delete(row._id);
+  await continueQueue(ctx);
+}
+
+/**
+ * A re-index that came to the stored digest: only the source's time moves
+ * (search orders recent work by it). The item keeps its generation, so its
+ * Related neighbours stay cached. If the item changed under the job, it runs again.
+ */
+export const finishUnchanged = internalMutation({
+  args: { queueId: v.id("semanticIndexQueue"), leaseOwner: v.string(), kind: vKind, itemId: v.string(), indexDigest: v.string(),
+    sourceUpdatedAt: v.number() },
+  handler: async (ctx, args): Promise<void> => {
+    const row = await leasedRow(ctx, args.queueId, args.leaseOwner);
+    if (!row) return;
+    const now = Date.now();
+    const item = await indexedItem(ctx, args.kind, args.itemId);
+    if (item?.indexDigest !== args.indexDigest) {
+      await ctx.db.patch(row._id, { status: "waiting", rerun: false, leaseOwner: undefined, dueAt: now, lastTouchedAt: now });
+      await continueQueue(ctx);
+      return;
+    }
+    if (item.sourceUpdatedAt !== args.sourceUpdatedAt) await ctx.db.patch(item._id, { sourceUpdatedAt: args.sourceUpdatedAt });
+    await settleJob(ctx, row, now);
   },
 });
 
@@ -460,6 +533,14 @@ export const backfillStep = internalMutation({
 
 // ---------------------------------------------------------------------------------------------
 // Maintenance cron: recover lost dispatches and expired leases, drop expired Related rows.
+
+/** Whether maintain has work (heartbeat.ts); never narrower than what it reads. */
+export async function semanticUpkeepDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  return Boolean(await ctx.db.query("semanticRelatedCache").withIndex("by_expires", (q) => q.lte("expiresAt", now)).first() ??
+    await ctx.db.query("semanticIndexQueue").withIndex("by_status_due", (q) => q.eq("status", "waiting").lte("dueAt", now)).first() ??
+    await ctx.db.query("semanticIndexQueue").withIndex("by_status_due", (q) => q.eq("status", "running").lte("dueAt", now)).first() ??
+    await ctx.db.query("semanticItems").withIndex("by_state", (q) => q.eq("embeddingState", "pending").lte("indexedAt", now - RECOVER_AFTER_MS)).first());
+}
 
 export const maintain = internalMutation({
   args: {},

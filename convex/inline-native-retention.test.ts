@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 
@@ -10,7 +9,6 @@ const modules = import.meta.glob("./**/*.ts");
 
 it.each(["current", "advanced", "legacy"] as const)("preserves a %s native base of an inline saved version until its final pin is removed", async state => {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
   const bytes = new Uint8Array([80, 75, 3, 4, 5]);
   const hash = createHash("sha256").update(bytes).digest("hex");
   const { artifactId, containerId, accountId, schoolId, storageId } = await t.run(async ctx => {

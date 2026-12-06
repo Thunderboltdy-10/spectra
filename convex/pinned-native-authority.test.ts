@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 
@@ -16,7 +15,6 @@ it.each([
   ["payloadRef", false, true],
 ] as const)("rejects authored %s (shared source: %s, historical owner: %s)", async (shape, sharedSource, historicalOwner) => {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
   const bytes = "private fixture native bytes";
   const hash = createHash("sha256").update(bytes).digest("hex");
   const { victimId, attackerId, schoolId, privateArtifactId, storageId } = await t.run(async ctx => {

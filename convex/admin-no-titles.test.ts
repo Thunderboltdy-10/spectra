@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api } from "./_generated/api";
 
@@ -22,7 +21,6 @@ afterEach(() => vi.unstubAllEnvs());
 
 async function school() {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
   const ids = await t.run(async (ctx) => {
     const now = Date.now();
     const schoolId = await ctx.db.insert("schools", {

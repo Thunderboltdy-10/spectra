@@ -28,7 +28,7 @@ async function seed(t: T) {
       relativePath: "Essay.docx", nativeFormat: "docx", revision: "r1", state: "pending", updatedAt: now });
     return { accountId, workId, replicaId, deviceId, mountId, now };
   });
-  const request = (state: "pending" | "verified") => ({
+  const request = (state: "pending" | "verified" | "failed") => ({
     accountId: ids.accountId, workId: ids.workId, replicaId: ids.replicaId, deviceId: ids.deviceId, mountId: ids.mountId,
     localResourceId: "lr_1", relativePath: "Essay.docx", payloadRef: "p",
     baseRevision: "r1", targetRevision: "r2", contentHash: "r2", idempotencyKey: crypto.randomUUID(), regionIds: [], partNames: [],
@@ -80,7 +80,61 @@ describe("a Bridge write's base document lives beside the request", () => {
 
       await t.run((ctx) => ctx.db.patch(ids.pending, { state: "verified" }));
       vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
-      expect(await t.mutation(internal.bridgeWriteBase.sweepFinishedBases, {})).toEqual({ freed: 1 });
+      await t.mutation(internal.bridgeWriteBase.sweepFinishedBases, {});
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(await t.run((ctx) => ctx.db.query("bridgeWriteBases").collect())).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the sweep reads finished requests once, keeps open bodies, carries on from its mark and frees orphans once", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = make();
+      const { request } = await seed(t);
+      const made = await t.run(async (ctx) => {
+        const finished = [];
+        for (let i = 0; i < 25; i += 1) finished.push(await insertWriteRequest(ctx.db, request("verified")));
+        const open = await insertWriteRequest(ctx.db, request("pending"));
+        // A body whose request is gone (an account erased before bodies went with it).
+        const gone = await insertWriteRequest(ctx.db, request("verified"));
+        await ctx.db.delete(gone);
+        return { finished, open };
+      });
+      vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+      await t.mutation(internal.bridgeWriteBase.sweepFinishedBases, {});
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const left = await t.run((ctx) => ctx.db.query("bridgeWriteBases").collect());
+      expect(left.map((row) => row.requestId)).toEqual([made.open]);
+      const mark = await t.run((ctx) => ctx.db.query("sweepMarks").withIndex("by_key", (q) => q.eq("key", "bridge-write-bases")).unique());
+      expect(mark?.cursor).toBeUndefined();
+      expect(mark?.through).toBeGreaterThan(0);
+
+      // The next pass reads only requests that finished since: the open one, once it lands.
+      await t.run((ctx) => ctx.db.patch(made.open, { state: "failed", updatedAt: Date.now() }));
+      vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+      expect(await t.mutation(internal.bridgeWriteBase.sweepFinishedBases, {})).toEqual({ freed: 1, done: true });
+      expect(await t.run((ctx) => ctx.db.query("bridgeWriteBases").collect())).toHaveLength(0);
+      // Nothing finished since: a pass reads nothing and stops.
+      vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+      expect(await t.mutation(internal.bridgeWriteBase.sweepFinishedBases, {})).toEqual({ freed: 0, done: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a backlog stops at the page budget and the next run carries on with the same bounds", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = make();
+      const { request } = await seed(t);
+      await t.run(async (ctx) => { for (let i = 0; i < 12; i += 1) await insertWriteRequest(ctx.db, request("failed")); });
+      vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+      // pages: 99 → each call is the last of its run's budget and schedules nothing.
+      expect(await t.mutation(internal.bridgeWriteBase.sweepFinishedBases, { pages: 99 })).toEqual({ freed: 10, done: false });
+      // Rows of one mutation share `updatedAt`: the next call carries on among the ties.
+      expect(await t.mutation(internal.bridgeWriteBase.sweepFinishedBases, { pages: 99 })).toEqual({ freed: 2, done: true });
       expect(await t.run((ctx) => ctx.db.query("bridgeWriteBases").collect())).toHaveLength(0);
     } finally {
       vi.useRealTimers();

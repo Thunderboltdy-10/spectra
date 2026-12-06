@@ -64,8 +64,10 @@ export type SchoolSyncKindInfo = {
   label: string;
   description: string;
   defaultMode: SchoolSyncMode;
-  /** How often Auto runs. */
+  /** How often Auto runs in the background. */
   autoEveryMinutes: number;
+  /** Fresher while the student is here: opening Spectra catches up a kind older than this (school.syncStaleOnOpen). */
+  openEveryMinutes?: number;
   /** Whether a class can override this kind's mode. */
   classScoped: boolean;
   availability: SchoolSyncAvailability;
@@ -79,12 +81,12 @@ export const SCHOOL_SYNC_KIND_INFO: Record<SchoolSyncKind, SchoolSyncKindInfo> =
   classes: {
     label: "Classes and timetable",
     description: "Your classes, which become workspaces, and their timetable.",
-    defaultMode: "auto", autoEveryMinutes: 12 * 60, classScoped: true, availability: "available",
+    defaultMode: "auto", autoEveryMinutes: 24 * 60, classScoped: true, availability: "available",
   },
   current_tasks: {
     label: "Current tasks and deadlines",
     description: "Tasks still in progress. They feed the Calendar and the planner.",
-    defaultMode: "auto", autoEveryMinutes: 60, classScoped: true, availability: "available",
+    defaultMode: "auto", autoEveryMinutes: 120, openEveryMinutes: 30, classScoped: true, availability: "available",
   },
   task_resources: {
     label: "Task resources",
@@ -120,6 +122,40 @@ export const SCHOOL_SYNC_KIND_INFO: Record<SchoolSyncKind, SchoolSyncKindInfo> =
     unavailableReason: "ManageBac's API has no school events to read, so Spectra can't sync them.",
   },
 };
+
+/**
+ * Auto runs of the frequent kinds wait out the night in the school's timezone:
+ * nothing a student needs at 3am changes between 10pm and 6am, and a student
+ * who opens Spectra then still gets a fresh read (managebac:refreshOnArrival).
+ */
+export const SCHOOL_SYNC_QUIET_HOURS = { from: 22, to: 6 } as const;
+/** Auto runs start on this grid, so students due about the same time share one wake-up of the worker. */
+export const SCHOOL_SYNC_GRID_MS = 10 * 60_000;
+
+function localHourMinute(at: number, timezone: string | undefined) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: timezone || "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(new Date(at));
+    const hour = Number(parts.find((part) => part.type === "hour")?.value);
+    const minute = Number(parts.find((part) => part.type === "minute")?.value);
+    if (Number.isFinite(hour) && Number.isFinite(minute)) return { hour, minute };
+  } catch {
+    // An unknown timezone counts as UTC.
+  }
+  const date = new Date(at);
+  return { hour: date.getUTCHours(), minute: date.getUTCMinutes() };
+}
+
+/** When an Auto run due at `at` actually runs: on the grid, and after the night for the frequent kinds. */
+export function shapeAutoRunAt(kind: SchoolSyncKind, at: number, timezone: string | undefined) {
+  let when = at;
+  if (SCHOOL_SYNC_KIND_INFO[kind].autoEveryMinutes < 12 * 60) {
+    const { hour, minute } = localHourMinute(when, timezone);
+    const { from, to } = SCHOOL_SYNC_QUIET_HOURS;
+    if (hour >= from || hour < to) when += (((to - hour + 24) % 24) * 60 - minute) * 60_000;
+  }
+  return Math.ceil(when / SCHOOL_SYNC_GRID_MS) * SCHOOL_SYNC_GRID_MS;
+}
 
 /**
  * Kinds that reach back through the student's history. A sync of the whole page (and the

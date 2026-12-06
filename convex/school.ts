@@ -23,6 +23,8 @@ import {
   isArchived,
   loadSyncPreferences,
   nextAutoRunAt,
+  autoDueAt,
+  schoolTimezone,
   queueSyncJob,
   writeSyncState,
   SCHOOL_REFUSAL_CODES,
@@ -335,7 +337,7 @@ async function reschedule(ctx: MutationCtx, scope: Awaited<ReturnType<typeof sta
   }
   const now = Date.now();
   if (prefs.hasAuto(scope.kind)) {
-    await queueSyncJob(ctx, scope, "schedule", nextAutoRunAt(prefs, scope.kind, state?.lastSuccessAt, now) ?? now);
+    await queueSyncJob(ctx, scope, "schedule", nextAutoRunAt(prefs, scope.kind, state?.lastSuccessAt, now, await schoolTimezone(ctx, scope.schoolId)) ?? now);
     return;
   }
   // Manual: a scheduled run no longer applies; a request already queued stays.
@@ -431,8 +433,10 @@ export const syncNow = mutation({
 });
 
 /**
- * Opening Spectra: every Auto kind whose last sync is older than its cadence runs now, in the
- * background. Nothing happens for a student ManageBac doesn't know yet, or a kind already due.
+ * Opening Spectra: every Auto kind whose last sync is older than its cadence (or its fresher
+ * open cadence: current tasks after half an hour) runs now, in the background. The schedule
+ * between visits is slower and sleeps at night; this is what keeps what a student sees fresh.
+ * Nothing happens for a student ManageBac doesn't know yet, or a kind already due.
  */
 export const syncStaleOnOpen = mutation({
   args: {},
@@ -454,7 +458,7 @@ export const syncStaleOnOpen = mutation({
         .withIndex("by_account_integration_kind", (q) => q.eq("accountId", actor.accountId).eq("integrationId", integration._id).eq("kind", kind))
         .first();
       if (state?.state === "running" || state?.state === "queued" || (state?.dueAt !== undefined && state.dueAt <= now)) continue;
-      const due = nextAutoRunAt(prefs, kind, state?.lastSuccessAt, now);
+      const due = autoDueAt(prefs, kind, state?.lastSuccessAt, now, true);
       if (due === undefined || due > now) continue;
       await queueSyncJob(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, integrationId: integration._id, kind }, "schedule", now);
       queued.push(kind);

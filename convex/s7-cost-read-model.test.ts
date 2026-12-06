@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 
@@ -24,9 +23,6 @@ const CARD_EVIDENCE_MARKER = "S7-CARD-EVIDENCE-PAYLOAD-";
 
 function setupTest() {
   const t = convexTest(schema, modules);
-  aggregateTest.register(t, "orgNodeCountByType");
-  aggregateTest.register(t, "orgNodeCountByWorkspace");
-  aggregateTest.register(t, "orgNodeCountByParent");
   return t;
 }
 

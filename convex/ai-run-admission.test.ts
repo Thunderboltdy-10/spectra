@@ -2,7 +2,6 @@
 import { expect, it } from "vitest";
 import { convexTest } from "convex-test";
 import { MAX_RUN_ATTACHMENTS } from "../shared/intake-limits";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api } from "./_generated/api";
 
@@ -11,8 +10,6 @@ const identity = { subject: "clerk_ai_run_admission", email: "admission@example.
 
 it("caps an account's live AI runs across fresh threads and per hour", async () => {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-    aggregateTest.register(t, name);
   const { accountId } = await t.run(async (ctx) => {
     const now = Date.now();
     const schoolId = await ctx.db.insert("schools", {
@@ -65,8 +62,6 @@ it("caps an account's live AI runs across fresh threads and per hour", async () 
 
 it("records only the names and kinds of a message's files, and only so many", async () => {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-    aggregateTest.register(t, name);
   await t.run(async (ctx) => {
     const now = Date.now();
     const schoolId = await ctx.db.insert("schools", {

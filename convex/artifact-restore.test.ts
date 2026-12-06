@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import { makeFunctionReference, type ApiFromModules, type FunctionReturnType } from "convex/server";
 import { describe, expect, it } from "vitest";
 import schema from "./schema";
@@ -23,7 +22,6 @@ const hash = (value: string | Uint8Array) => createHash("sha256").update(value).
 
 async function fixture() {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
   const document = new Y.Doc();
   initializeNativeArtifactDocument(document, { typeKey: "whiteboard", schemaVersion: 1,
     title: "Current", tags: [], content: { nodes: [], edges: [] } });

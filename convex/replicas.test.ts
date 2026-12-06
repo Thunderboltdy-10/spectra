@@ -2,7 +2,6 @@
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash, createHmac } from "node:crypto";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -58,9 +57,6 @@ const modules = import.meta.glob("./**/*.ts");
 // School-scoped work maintains org-node aggregates, as it does in production.
 function setupTest() {
   const t = convexTest(schema, modules);
-  aggregateTest.register(t, "orgNodeCountByType");
-  aggregateTest.register(t, "orgNodeCountByWorkspace");
-  aggregateTest.register(t, "orgNodeCountByParent");
   return t;
 }
 const identity = {
@@ -727,7 +723,13 @@ describe("replica truth machine", () => {
     const compact = await measure();
     expect(compact.result.releasedPayloads).toBe(0);
     expect(compact.bytes).toBeLessThan(10_000);
-    await t.run(ctx => ctx.db.delete(ownerId));
+    // A finished pass over the payloads rests for a week: the next run reads none of them.
+    const resting = await measure();
+    expect(resting.bytes).toBeLessThan(compact.bytes);
+    await t.run(async ctx => {
+      await ctx.db.delete(ownerId);
+      for (const mark of await ctx.db.query("sweepMarks").collect()) await ctx.db.delete(mark._id);
+    });
     const legacy = await measure();
     expect(legacy.result.releasedPayloads).toBe(0);
     expect(legacy.bytes - compact.bytes).toBeGreaterThan(100_000);

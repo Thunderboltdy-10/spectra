@@ -55,6 +55,9 @@ import { importManageBacResource } from "./resource-import";
  */
 export const maxDuration = 300;
 const SYNC_TIME_BUDGET_MS = 240_000;
+/** A pass compared before committing holds at most this many pages, and stops holding near its time limit. */
+const COMPARED_PASS_PAGES = 40;
+const COMPARED_PASS_TIME_LEFT_MS = 60_000;
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type JsonObject = { [key: string]: Json };
@@ -1059,6 +1062,7 @@ async function signedCommit(
       | "quarantine"
       | "sync-fail"
       | "sync-suspend"
+      | "sync-check"
       | "sync-complete";
     integrationId: string;
     syncRunId: string;
@@ -1270,6 +1274,20 @@ async function runSync(
       : [],
   );
   const position = pass.position ? object(pass.position) : undefined;
+  type PageCommit = Parameters<typeof signedCommit>[1];
+  // A scheduled student pass from its start is read in full before any page
+  // is committed: when it matches the last completed pass, nothing is written
+  // (managebac:checkUnchangedPass). Otherwise its pages commit as usual.
+  let heldPages: PageCommit[] | null =
+    scheduled && jobKind && pass.compare === true && !position && completedCapabilityIds.size === 0
+      ? []
+      : null;
+  let heldRecords = 0;
+  const flushHeldPages = async () => {
+    const pages = heldPages ?? [];
+    heldPages = null;
+    for (const page of pages) await signedCommit(actor, page);
+  };
   const leaseAndSelection = {
     ...(startedRecord.leaseToken
       ? { leaseToken: string(startedRecord.leaseToken, 300) }
@@ -1584,14 +1602,21 @@ async function runSync(
               },
               ...leaseAndSelection,
             };
-            await signedCommit(actor, {
+            const pageCommit: PageCommit = {
               operation: "sync-page",
               integrationId: context.integration._id,
               syncRunId: started.syncRunId,
               payload: commitPayload,
               mutation: "managebac:commitNormalizedPage",
               serviceSubject: scheduled?.serviceSubject,
-            });
+            };
+            if (heldPages && heldPages.length >= COMPARED_PASS_PAGES ||
+                heldPages && deadline - Date.now() < COMPARED_PASS_TIME_LEFT_MS)
+              await flushHeldPages();
+            if (heldPages) {
+              heldPages.push(pageCommit);
+              heldRecords += normalized.records.length;
+            } else await signedCommit(actor, pageCommit);
             recordCount += normalized.records.length;
             pageCount += 1;
             cursor = normalized.nextCursor || undefined;
@@ -1651,6 +1676,7 @@ async function runSync(
           sanitizedSample,
           ...leaseAndSelection,
         };
+        await flushHeldPages();
         await signedCommit(actor, {
           operation: "quarantine",
           integrationId: context.integration._id,
@@ -1667,6 +1693,37 @@ async function runSync(
           skipped: `${reasonCode}: route quarantined for administrator review.`,
         });
       }
+    }
+    if (heldPages) {
+      const held = heldPages;
+      const checked = await signedCommit(actor, {
+        operation: "sync-check",
+        integrationId: context.integration._id,
+        syncRunId: started.syncRunId,
+        payload: {
+          // What was read, not how it was asked for: the lease and the run change every pass.
+          passDigest: exactDigest(held.map(({ payload }) => ({
+            capabilityId: payload.capabilityId,
+            records: payload.records,
+            nextCursor: payload.nextCursor ?? null,
+            pageNumber: payload.pageNumber,
+            binding: object(payload.progress).binding,
+          }))),
+          pages: held.length,
+          records: heldRecords,
+          ...leaseAndSelection,
+        },
+        mutation: "managebac:checkUnchangedPass",
+        serviceSubject: scheduled?.serviceSubject,
+      });
+      if (object(checked).unchanged === true)
+        return {
+          syncRunId: started.syncRunId,
+          ...(jobKind ? { syncKind: jobKind } : {}),
+          summaries,
+          completion: checked,
+        };
+      await flushHeldPages();
     }
     const completion = await signedCommit(actor, {
       operation: "sync-complete",
@@ -1694,6 +1751,9 @@ async function runSync(
       errorCode === "INTEGRATION_SYNC_TIME_BUDGET" ||
       errorCode === "INTEGRATION_RATE_LIMITED"
     ) {
+      // Pages read but held are saved first, so the pass continues after them;
+      // any not saved are read again.
+      await flushHeldPages().catch(() => undefined);
       await signedCommit(actor, {
         operation: "sync-suspend",
         integrationId: context.integration._id,
@@ -2142,11 +2202,15 @@ const MAX_SCHEDULED_JOBS = 8;
 async function runScheduledSync(workerId: string) {
   const deadline = Date.now() + SYNC_TIME_BUDGET_MS;
   const jobs: Array<Record<string, unknown>> = [];
+  // One request's jobs for one school share its key: it is asked for once.
+  const secrets: SchoolSecrets = new Map();
   while (jobs.length < MAX_SCHEDULED_JOBS && Date.now() < deadline - 10_000) {
-    const job: Record<string, unknown> = await runOneScheduledSync(workerId, deadline);
+    const job: Record<string, unknown> = await runOneScheduledSync(workerId, deadline, secrets);
     if (!job.worked) break;
     jobs.push(job);
     if (job.suspended) break;
+    // The claim said nothing else was due: no empty claim to find that out.
+    if (job.more === false) break;
   }
   return {
     worked: jobs.length > 0,
@@ -2155,7 +2219,9 @@ async function runScheduledSync(workerId: string) {
   };
 }
 
-async function runOneScheduledSync(workerId: string, deadline: number) {
+type SchoolSecrets = Map<string, Promise<Awaited<ReturnType<typeof loadSchoolSecretForConnector>>>>;
+
+async function runOneScheduledSync(workerId: string, deadline: number, secrets: SchoolSecrets) {
   const payload = { workerId: workerId.slice(0, 200) };
   const payloadDigest = exactDigest(payload);
   const timestamp = Date.now();
@@ -2179,6 +2245,9 @@ async function runOneScheduledSync(workerId: string, deadline: number) {
       selectionRevision?: number;
       pass?: unknown;
       actor: ConnectorActor;
+      /** Claims from this version on carry the connector context and whether more is due. */
+      context?: ConnectorContext;
+      more?: boolean;
     } | null
   >("managebac:claimScheduledSync", {
     ...payload,
@@ -2189,16 +2258,23 @@ async function runOneScheduledSync(workerId: string, deadline: number) {
   });
   if (!claimed) return { worked: false };
   try {
-    const context = withTodaysReading(await connectorContext(
+    const context = withTodaysReading(claimed.context ?? await connectorContext(
       claimed.actor,
       claimed.integrationId,
       claimed.serviceSubject,
     ));
-    const secret = await loadSchoolSecretForConnector({
-      schoolId: claimed.schoolId,
-      purpose: "managebac-api-token",
-      serviceSubject: claimed.serviceSubject,
-    });
+    let secretLoad = secrets.get(claimed.schoolId);
+    if (!secretLoad) {
+      secretLoad = loadSchoolSecretForConnector({
+        schoolId: claimed.schoolId,
+        purpose: "managebac-api-token",
+        serviceSubject: claimed.serviceSubject,
+      });
+      secrets.set(claimed.schoolId, secretLoad);
+      // A failed read is not kept: the next job asks again.
+      secretLoad.catch(() => secrets.delete(claimed.schoolId));
+    }
+    const secret = await secretLoad;
     if (!secret)
       throw new Error(
         "INTEGRATION_TOKEN_REQUIRED: The school connector token is missing.",
@@ -2225,6 +2301,7 @@ async function runOneScheduledSync(workerId: string, deadline: number) {
     );
     return {
       worked: true,
+      ...(claimed.more === false ? { more: false } : {}),
       integrationId: claimed.integrationId,
       syncRunId: claimed.syncRunId,
       ...(result.syncKind ? { syncKind: result.syncKind } : {}),
@@ -2258,6 +2335,7 @@ async function runOneScheduledSync(workerId: string, deadline: number) {
     // the worker moves on to the next due job.
     return {
       worked: true,
+      ...(claimed.more === false ? { more: false } : {}),
       integrationId: claimed.integrationId,
       syncRunId: claimed.syncRunId,
       failed: true,

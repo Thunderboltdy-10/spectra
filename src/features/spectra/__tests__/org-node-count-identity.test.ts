@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { orgNodeCountIdentity } from "../../../../convex/orgNodeAggregates";
+import { orgNodeTallyIdentity } from "../../../../convex/orgNodeTallies";
 
 function node(patch: Record<string, unknown>) {
   return {
@@ -15,28 +15,18 @@ function node(patch: Record<string, unknown>) {
   } as never;
 }
 
-describe("orgNodeCountIdentity", () => {
-  it("ignores activity timestamps so a stamp does not rewrite type or parent counts", () => {
+describe("orgNodeTallyIdentity", () => {
+  it("ignores timestamps and parents so a stamp or a move inside a workspace touches no count", () => {
     const before = node({ updatedAt: 1, activityAt: 1 });
-    const after = node({ updatedAt: 2, activityAt: 2 });
-    expect(orgNodeCountIdentity("type", before)).toBe(
-      orgNodeCountIdentity("type", after),
-    );
-    expect(orgNodeCountIdentity("parent", before)).toBe(
-      orgNodeCountIdentity("parent", after),
-    );
-    expect(orgNodeCountIdentity("workspace", before)).toBe(
-      orgNodeCountIdentity("workspace", after),
-    );
+    expect(orgNodeTallyIdentity(before)).toBe(orgNodeTallyIdentity(node({ updatedAt: 2, activityAt: 2 })));
+    expect(orgNodeTallyIdentity(before)).toBe(orgNodeTallyIdentity(node({ parentId: "parent-2" })));
   });
 
-  it("changes when the live parent or workspace context changes", () => {
+  it("changes when the workspace, type or liveness changes", () => {
     const before = node({});
-    expect(orgNodeCountIdentity("parent", before)).not.toBe(
-      orgNodeCountIdentity("parent", node({ parentId: "parent-2" })),
-    );
-    expect(orgNodeCountIdentity("workspace", before)).not.toBe(
-      orgNodeCountIdentity("workspace", node({ workspaceContextId: "ws-2" })),
-    );
+    expect(orgNodeTallyIdentity(before)).not.toBe(orgNodeTallyIdentity(node({ workspaceContextId: "ws-2" })));
+    expect(orgNodeTallyIdentity(before)).not.toBe(orgNodeTallyIdentity(node({ typeKey: "slides" })));
+    expect(orgNodeTallyIdentity(node({ deletedAt: 5 }))).toBeNull();
+    expect(orgNodeTallyIdentity(node({ kind: "folder" }))).toBeNull();
   });
 });

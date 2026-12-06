@@ -1352,6 +1352,7 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "managebac:claimLoginSync": "Claims the one refresh associated with the user's sign-in; it is not a separate AI action.",
   "managebac:finishLoginSync": "Acknowledges completion of the refresh claimed during sign-in.",
   "managebac:connectorContext": "ManageBac sync protocol.",
+  "managebac:checkUnchangedPass": "ManageBac sync protocol.",
   "managebac:beginSync": "ManageBac sync protocol.",
   "managebac:commitIdentityResolution": "ManageBac sync protocol.",
   "managebac:commitNormalizedPage": "ManageBac sync protocol.",

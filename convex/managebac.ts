@@ -472,9 +472,14 @@ async function abandonPass(
   await closePass(ctx, run._id);
 }
 
-/** A closed pass never reconciles; its seen keys are deleted in batches. */
+/**
+ * A closed pass never reconciles; its seen keys are deleted in batches. Most
+ * passes leave none (an unchanged pass commits nothing), and then nothing runs.
+ */
 async function closePass(ctx: MutationCtx, syncRunId: Id<"externalSyncRuns">) {
-  await ctx.scheduler.runAfter(0, internal.managebac.purgeSyncSeenKeys, { syncRunId });
+  const seen = await ctx.db.query("externalSyncSeenKeys")
+    .withIndex("by_run_identity", (q) => q.eq("syncRunId", syncRunId)).first();
+  if (seen) await ctx.scheduler.runAfter(0, internal.managebac.purgeSyncSeenKeys, { syncRunId });
 }
 
 /** Sets a returning student's resting syncs going; the claim still checks each one is wanted. */
@@ -491,6 +496,11 @@ export const resumeRestedSyncs = internalMutation({
         await ctx.db.patch(state._id, { state: "queued", dueAt: now, dueTrigger: "schedule", updatedAt: now });
   },
 });
+
+/** Whether wakeOverdueSyncs has work (heartbeat.ts); never narrower than what it reads. */
+export async function overdueSyncsDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  return Boolean(await ctx.db.query("schoolSyncStates").withIndex("by_due", (q) => q.gte("dueAt", 0).lte("dueAt", now - 5 * 60_000)).first());
+}
 
 /**
  * A safety net for Auto syncs: each due job wakes the worker at its time, but a wake-up that
@@ -920,7 +930,7 @@ async function requireActorOrService(
 
 async function verifyScheduledClaim(
   ctx: MutationCtx,
-  actor: Actor,
+  actor: Pick<Actor, "accountId">,
   input: {
     timestamp: number;
     nonce: string;
@@ -1304,6 +1314,11 @@ export const disconnect = mutation({
           "The ManageBac connection was disconnected by a school administrator.",
         updatedAt: now,
       });
+    // What was stored is marked removed: the first pass after reconnecting reads everything again.
+    const states = await ctx.db.query("schoolSyncStates").withIndex("by_school", (q) => q.eq("schoolId", actor.schoolId)).take(5_000);
+    for (const state of states)
+      if (state.integrationId === integration._id && state.passDigest !== undefined)
+        await ctx.db.patch(state._id, { passDigest: undefined });
     await ctx.db.patch(integration._id, {
       status: "revoked",
       blockedReason: "Disconnected by a school administrator.",
@@ -1948,6 +1963,7 @@ async function startStudentJob(
       selectionRevision: suspended.run.selectionRevision ?? 0,
       syncKind,
       pass: passForRoute(resumed.pass),
+      loaded: { capabilities, selection },
     };
   }
   if (suspended && restartReason)
@@ -1994,7 +2010,53 @@ async function startStudentJob(
     leaseToken,
     selectionRevision: selection.revision,
     syncKind,
-    pass: passForRoute(pass),
+    pass: { ...passForRoute(pass), ...(trigger === "schedule" ? { compare: true } : {}) },
+    loaded: { capabilities, selection },
+  };
+}
+
+/** What the connector reads ManageBac with: the integration's verified routes, the student's mapping and classes. */
+function connectorContextWire(
+  integration: Doc<"schoolIntegrations">,
+  capabilities: Array<Doc<"integrationCapabilities">>,
+  mapping: Doc<"externalIdentityMappings"> | null,
+  selection: { revision: number; selectedClassIds: string[] },
+  actor: Pick<Actor, "accountId" | "email" | "schoolRole">,
+) {
+  return {
+    integration: {
+      _id: integration._id,
+      schoolId: integration.schoolId,
+      baseUrl: integration.baseUrl,
+      authHeaderName: integration.authHeaderName,
+      authScheme: integration.authScheme,
+      requestBudgetPerMinute: integration.requestBudgetPerMinute,
+      bootstrapVersion: integration.bootstrapVersion,
+      status: integration.status,
+    },
+    capabilities: capabilities
+      .filter((item) => item.permissionState === "read_only" && item.verificationStatus === "verified")
+      .map((item) => ({
+        _id: item._id,
+        category: item.category,
+        name: item.name,
+        recordType: item.recordType,
+        path: item.path,
+        purpose: item.purpose,
+        scope: item.scope,
+        minimumRole: item.minimumRole,
+        pagination: item.pagination,
+        changeStrategy: item.changeStrategy,
+        contractVersion: item.contractVersion,
+        responseSchemaHash: item.responseSchemaHash,
+        personalIdParameter: item.personalIdParameter,
+        normalization: item.normalization,
+      })),
+    mapping: mapping?.status === "verified"
+      ? { status: mapping.status, providerUserId: mapping.providerUserId }
+      : { status: mapping?.status ?? "pending" },
+    selection,
+    actor: { accountId: actor.accountId, email: actor.email, schoolRole: actor.schoolRole },
   };
 }
 
@@ -2015,19 +2077,24 @@ async function claimStudentJob(
   ctx: MutationCtx,
   workerId: string,
   now: number,
-  verify: (actor: Actor) => Promise<void>,
+  verify: (actor: Pick<Actor, "accountId">) => Promise<void>,
 ) {
   const due = await ctx.db
     .query("schoolSyncStates")
     .withIndex("by_due", (q) => q.gte("dueAt", 0).lte("dueAt", now))
     .take(20);
   const busy = new Map<string, number>();
-  for (const state of due) {
+  for (const [index, state] of due.entries()) {
     const actor = await getActorForAccountId(ctx, state.accountId);
-    if (!actor) continue;
     // Nothing is written before the worker's signature is checked.
-    await verify(actor);
+    await verify({ accountId: state.accountId });
     const scope = { accountId: state.accountId, schoolId: state.schoolId, integrationId: state.integrationId, kind: state.kind };
+    // An account that is gone or left its school: the job rests instead of staying due
+    // (and waking the worker every quarter hour); opening Spectra again queues it.
+    if (!actor) {
+      await writeSyncState(ctx, scope, { state: "idle", dueAt: undefined, dueTrigger: undefined });
+      continue;
+    }
     const integration = await ctx.db.get(state.integrationId);
     if (!integration || integration.schoolId !== state.schoolId || actor.schoolId !== state.schoolId ||
         !["connected", "degraded"].includes(integration.status)) {
@@ -2067,7 +2134,7 @@ async function claimStudentJob(
     if (running >= MAX_RUNNING_STUDENT_JOBS) continue;
     if (await activeRunForScope(ctx, integration._id, state.accountId, state.kind, now)) continue;
     try {
-      const started = await startStudentJob(ctx, {
+      const { loaded, ...started } = await startStudentJob(ctx, {
         integration, actor, mapping, syncKind: state.kind, trigger, leaseOwner: workerId, now,
         ...(state.dueWindow ? { window: state.dueWindow } : {}),
       });
@@ -2076,6 +2143,10 @@ async function claimStudentJob(
         schoolId: integration.schoolId,
         serviceSubject: actor.clerkId,
         actor: connectorActor(actor),
+        // The worker reads ManageBac with this at once, instead of asking for it again.
+        context: connectorContextWire(integration, loaded.capabilities, mapping, loaded.selection, actor),
+        // Whether the worker should ask again: other students' jobs were due with this one.
+        more: index < due.length - 1,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -2107,22 +2178,29 @@ export const claimScheduledSync = mutation({
         "INTEGRATION_PAYLOAD_INVALID: Scheduled claim payload changed.",
       );
     let verified = false;
-    const verify = async (actor: Actor) => {
+    const verify = async (actor: Pick<Actor, "accountId">) => {
       if (verified) return;
       await verifyScheduledClaim(ctx, actor, args);
       verified = true;
     };
     // Students' own jobs first: each kind of data on its own schedule.
     const studentJob = await claimStudentJob(ctx, workerId, now, verify);
-    if (studentJob) return studentJob;
+    if (studentJob) {
+      if (studentJob.more) return studentJob;
+      // The last student job due: the worker asks again only if a school-wide pass is due too.
+      const schoolDue = await Promise.all((["connected", "degraded"] as const).map((status) =>
+        ctx.db.query("schoolIntegrations").withIndex("by_status_next_sync", (q) => q.eq("status", status).gte("nextSyncAt", 0).lte("nextSyncAt", now)).first()));
+      return { ...studentJob, more: schoolDue.some(Boolean) };
+    }
     // Then the school-wide reconciliation of shared (non-personal) routes.
     const due = (
       await Promise.all(
         (["connected", "degraded"] as const).map((status) =>
           ctx.db
             .query("schoolIntegrations")
+            // From 0: an integration with no school-wide pass (no nextSyncAt) is never due.
             .withIndex("by_status_next_sync", (q) =>
-              q.eq("status", status).lte("nextSyncAt", now),
+              q.eq("status", status).gte("nextSyncAt", 0).lte("nextSyncAt", now),
             )
             .take(20),
         ),
@@ -2301,53 +2379,7 @@ export const connectorContext = mutation({
         .unique(),
       selectionSnapshot(ctx, integration._id, actor.accountId),
     ]);
-    return {
-      integration: {
-        _id: integration._id,
-        schoolId: integration.schoolId,
-        baseUrl: integration.baseUrl,
-        authHeaderName: integration.authHeaderName,
-        authScheme: integration.authScheme,
-        requestBudgetPerMinute: integration.requestBudgetPerMinute,
-        bootstrapVersion: integration.bootstrapVersion,
-        status: integration.status,
-      },
-      capabilities: capabilities
-        .filter(
-          (item) =>
-            item.permissionState === "read_only" &&
-            item.verificationStatus === "verified",
-        )
-        .map((item) => ({
-          _id: item._id,
-          category: item.category,
-          name: item.name,
-          recordType: item.recordType,
-          path: item.path,
-          purpose: item.purpose,
-          scope: item.scope,
-          minimumRole: item.minimumRole,
-          pagination: item.pagination,
-          changeStrategy: item.changeStrategy,
-          contractVersion: item.contractVersion,
-          responseSchemaHash: item.responseSchemaHash,
-          personalIdParameter: item.personalIdParameter,
-          normalization: item.normalization,
-        })),
-      mapping:
-        mapping?.status === "verified"
-          ? {
-              status: mapping.status,
-              providerUserId: mapping.providerUserId,
-            }
-          : { status: mapping?.status ?? "pending" },
-      selection,
-      actor: {
-        accountId: actor.accountId,
-        email: actor.email,
-        schoolRole: actor.schoolRole,
-      },
-    };
+    return connectorContextWire(integration, capabilities, mapping, selection, actor);
   },
 });
 
@@ -2591,9 +2623,10 @@ export const beginSync = mutation({
       throw new Error(
         "INTEGRATION_IDENTITY_REQUIRED: Resolve your school identity first.",
       );
-    return startStudentJob(ctx, {
+    const { loaded: _loaded, ...started } = await startStudentJob(ctx, {
       integration, actor, mapping, syncKind: args.syncKind, trigger: "user", leaseOwner: actor.clerkId, now,
     });
+    return started;
   },
 });
 
@@ -4260,6 +4293,11 @@ export async function purgeSyncKindPage(
   },
 ) {
   const preferences = await loadSyncPreferences(ctx, scope.accountId, scope.integrationId);
+  // Records removed here come back only through a pass that reads in full.
+  if (scope.cursor === null) {
+    const state = await syncStateFor(ctx, scope.accountId, scope.integrationId, scope.kind);
+    if (state?.passDigest !== undefined) await ctx.db.patch(state._id, { passDigest: undefined });
+  }
   const page = await recordsOfKind(ctx, scope).paginate({ cursor: scope.cursor, numItems: PURGE_BATCH });
   const now = Date.now();
   let purged = 0;
@@ -5199,6 +5237,112 @@ export const completeSync = mutation({
       updatedAt: now,
     });
     return reconcileSyncPass(ctx, syncRun._id, reconcileToken);
+  },
+});
+
+/**
+ * Most scheduled passes read exactly what the last one stored. The route reads a scheduled
+ * student pass in full before committing any page and asks here first: when what it read
+ * matches the last completed pass of the same job (same targets, connection, capabilities and
+ * day), the pass is finished as it stands, writing no record, seen key or reconciliation.
+ * Otherwise the route commits its pages as usual, and the pass's digest is kept for the next.
+ * Once a day each job still reads in full, which refreshes the stamps a full pass keeps.
+ */
+export const checkUnchangedPass = mutation({
+  args: {
+    integrationId: v.id("schoolIntegrations"),
+    syncRunId: v.id("externalSyncRuns"),
+    serviceSubject: v.optional(v.string()),
+    passDigest: v.string(),
+    pages: v.number(),
+    records: v.number(),
+    leaseToken: v.optional(v.string()),
+    selectionRevision: v.optional(v.number()),
+    payloadDigest: v.string(),
+    timestamp: v.number(),
+    nonce: v.string(),
+    signature: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireActorOrService(ctx, args.serviceSubject);
+    const integration = await requireIntegration(ctx, actor, args.integrationId);
+    const syncRun = await ctx.db.get(args.syncRunId);
+    if (!syncRun || syncRun.integrationId !== integration._id || !syncRun.accountId ||
+        (syncRun.accountId !== actor.accountId && actor.schoolRole !== "school_admin"))
+      throw new Error("INTEGRATION_SYNC_FORBIDDEN: Sync run mismatch.");
+    await assertCurrentSyncLease(ctx, syncRun, args.leaseToken);
+    if (args.selectionRevision !== undefined && args.selectionRevision !== (syncRun.selectionRevision ?? 0))
+      throw new Error("INTEGRATION_SELECTION_CHANGED: This pass belongs to an older class selection.");
+    const expectedDigest = await exactDigest({
+      passDigest: args.passDigest,
+      pages: args.pages,
+      records: args.records,
+      ...(args.leaseToken ? { leaseToken: args.leaseToken } : {}),
+      ...(args.selectionRevision !== undefined ? { selectionRevision: args.selectionRevision } : {}),
+    });
+    if (expectedDigest !== args.payloadDigest)
+      throw new Error("INTEGRATION_PAYLOAD_INVALID: Pass digest changed.");
+    await verifyBridge(ctx, actor, {
+      operation: "sync-check",
+      integrationId: integration._id,
+      syncRunId: syncRun._id,
+      timestamp: args.timestamp,
+      nonce: args.nonce,
+      payloadDigest: args.payloadDigest,
+      signature: args.signature,
+    });
+    const pass = syncPass(syncRun);
+    const scope = stateScope(syncRun);
+    if (!pass || !scope || triggerOfRun(syncRun) !== "schedule" || pass.position || pass.completedCapabilityIds.length)
+      return { unchanged: false as const };
+    const now = Date.now();
+    const passDigest = await exactDigest({
+      read: args.passDigest,
+      kind: scope.kind,
+      // A new day reads in full once: keep dates, week-old stamps and first-seen rules move with it.
+      day: Math.floor(now / 86_400_000),
+      selection: pass.selectionDigest,
+      connection: pass.connectionKey,
+      manifest: pass.manifestVersion,
+      capabilities: [...syncRun.capabilityIds].sort(),
+    });
+    const state = await syncStateFor(ctx, scope.accountId, scope.integrationId, scope.kind);
+    if (!state || state.passDigest !== passDigest || state.lastSyncRunId !== syncRun._id) {
+      // What this pass writes may differ from the stored pass until it completes.
+      if (state?.passDigest !== undefined) await ctx.db.patch(state._id, { passDigest: undefined });
+      await ctx.db.patch(syncRun._id, { passDigest, updatedAt: now });
+      return { unchanged: false as const };
+    }
+    const capabilityRuns = await ctx.db
+      .query("externalSyncCapabilityRuns")
+      .withIndex("by_sync_run", (q) => q.eq("syncRunId", syncRun._id))
+      .take(100);
+    for (const capabilityRun of capabilityRuns)
+      if (capabilityRun.status === "queued" || capabilityRun.status === "running")
+        await ctx.db.patch(capabilityRun._id, { status: "completed", completedAt: now, updatedAt: now });
+    const counts = {
+      ...syncRun.counts,
+      fetched: syncRun.counts.fetched + args.records,
+      unchanged: syncRun.counts.unchanged + args.records,
+    };
+    await ctx.db.patch(syncRun._id, {
+      status: "completed",
+      stage: "complete",
+      currentCapabilityId: undefined,
+      projectionIngestionComplete: true,
+      cursorState: undefined,
+      counts,
+      passDigest,
+      leaseExpiresAt: undefined,
+      completedAt: now,
+      updatedAt: now,
+    });
+    await settleStudentSyncState(ctx, (await ctx.db.get(syncRun._id))!, "completed", now);
+    await stampSchoolSync(ctx, integration, now, {
+      completed: true,
+      reconnect: integration.status === "degraded" && !integration.blockedReason && syncRun.counts.errors === 0,
+    });
+    return { unchanged: true as const, status: "completed" as const, counts };
   },
 });
 

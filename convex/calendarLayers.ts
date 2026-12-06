@@ -671,6 +671,11 @@ export const syncFailed = internalMutation({
   },
 });
 
+/** Whether refreshLinks has work (heartbeat.ts); never narrower than what it reads. */
+export async function calendarLinksDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  return Boolean(await ctx.db.query("calendarLayers").withIndex("by_source_checked", (q) => q.eq("source", "link").lt("checkedAt", now - LINK_EVERY_MS)).first());
+}
+
 /** Calendar links due for their 6-hourly fetch, for people active in the last 7 days. */
 export const refreshLinks = internalMutation({
   args: {},

@@ -202,3 +202,149 @@ it("works through due student jobs, each reading only its kind and its targeted 
   // Two jobs claimed, then nothing more was due.
   expect(commits.filter((commit) => commit.name === "managebac:claimScheduledSync")).toHaveLength(3);
 });
+
+it("takes the context from the claim, asks once for the school's key, and stops when the claim says nothing else is due", async () => {
+  vi.stubEnv("SPECTRA_CONNECTOR_BRIDGE_KEY", bridgeKey);
+  vi.stubEnv("SPECTRA_MANAGEBAC_TEST_FIXTURE_ORIGIN", "http://127.0.0.1:4010");
+  const student = {
+    clerkId: "student", accountId: "account-student", email: "student@school.test", name: "Student",
+    schoolId: "school-1", schoolRole: "student", membershipId: "membership-student",
+  };
+  const context = {
+    integration: {
+      _id: "integration-1", schoolId: "school-1", baseUrl: "http://127.0.0.1:4010",
+      authHeaderName: "auth-token", authScheme: "raw", requestBudgetPerMinute: 180,
+      bootstrapVersion: 1, status: "connected",
+    },
+    capabilities: [{
+      _id: "capability-tasks", category: "school", name: "Tasks", recordType: "assignment",
+      path: "/v2p2/classes/{class_id}/tasks", purpose: "Tasks", scope: "personal", minimumRole: "student",
+      pagination: "none", changeStrategy: "full_reconciliation", contractVersion: "v2p2",
+      normalization: {
+        syncKind: "current_tasks", fanOutParameter: "class_id", classIdFromRouteParameter: "class_id",
+        recordsPath: "items", idPath: "id", classification: "personal", audienceScope: "mapped_user", fields: { title: "title" },
+      },
+    }],
+    mapping: { status: "verified", providerUserId: "9001" },
+    selection: { revision: 1, selectedClassIds: ["101"] },
+    actor: { accountId: student.accountId, email: student.email, schoolRole: student.schoolRole },
+  };
+  const job = (syncRunId: string, more: boolean) => ({
+    integrationId: "integration-1", syncRunId, schoolId: "school-1",
+    serviceSubject: student.clerkId, leaseToken: `lease-${syncRunId}`, selectionRevision: 1, actor: student, context, more,
+    pass: { requests: 1, completedCapabilityIds: [], syncKind: "current_tasks", targeted: true, classIds: ["101"], yearGroupIds: [], tasks: [] },
+  });
+  const claims = [job("job-1", true), job("job-2", false), job("never-claimed", false)];
+  const commits: Array<{ name: string; args: Record<string, unknown> }> = [];
+  vi.doMock("@/lib/convex-server", () => ({
+    convexPublicMutation: vi.fn(async (name: string, args: Record<string, unknown>) => {
+      commits.push({ name, args });
+      if (name === "managebac:claimScheduledSync") return claims.shift() ?? null;
+      if (name === "managebac:connectorContext") throw new Error("The claim's context should be used");
+      return {};
+    }),
+    convexMutation: vi.fn(async (name: string) => { throw new Error(`Unexpected mutation ${name}`); }),
+    convexQuery: vi.fn(async (name: string) => { throw new Error(`Unexpected query ${name}`); }),
+  }));
+  const loadSchoolSecretForConnector = vi.fn(async () => ({ value: "school-token-1234567890" }));
+  vi.doMock("@/lib/server-secrets", () => ({ loadSchoolSecretForConnector, revokeSchoolSecret: vi.fn(), storeSchoolSecret: vi.fn() }));
+  vi.doMock("@/lib/auth-server", () => ({ requireActor: vi.fn() }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [{ id: 1, title: "Row" }] })));
+  const routeModule = await import("@/app/api/spectra/managebac/route");
+
+  const response = await routeModule.POST(workerRequest({ action: "internal_scheduled_work", workerId: "convex:integration-1:4" }));
+
+  expect(response.status).toBe(200);
+  expect((await response.json()).jobs.map((done: { syncRunId: string }) => done.syncRunId)).toEqual(["job-1", "job-2"]);
+  // Two claims, no third one that would find nothing, and no separate context reads.
+  expect(commits.filter((commit) => commit.name === "managebac:claimScheduledSync")).toHaveLength(2);
+  expect(commits.some((commit) => commit.name === "managebac:connectorContext")).toBe(false);
+  expect(loadSchoolSecretForConnector).toHaveBeenCalledTimes(1);
+  expect(commits.filter((commit) => commit.name === "managebac:completeSync")).toHaveLength(2);
+});
+
+it("reads a scheduled student pass in full before committing, and writes nothing when it matches the last", async () => {
+  vi.stubEnv("SPECTRA_CONNECTOR_BRIDGE_KEY", bridgeKey);
+  vi.stubEnv("SPECTRA_MANAGEBAC_TEST_FIXTURE_ORIGIN", "http://127.0.0.1:4010");
+  const student = {
+    clerkId: "student", accountId: "account-student", email: "student@school.test", name: "Student",
+    schoolId: "school-1", schoolRole: "student", membershipId: "membership-student",
+  };
+  const context = {
+    integration: {
+      _id: "integration-1", schoolId: "school-1", baseUrl: "http://127.0.0.1:4010",
+      authHeaderName: "auth-token", authScheme: "raw", requestBudgetPerMinute: 180,
+      bootstrapVersion: 1, status: "connected",
+    },
+    capabilities: [{
+      _id: "capability-tasks", category: "school", name: "Tasks", recordType: "assignment",
+      path: "/v2p2/classes/{class_id}/tasks", purpose: "Tasks", scope: "personal", minimumRole: "student",
+      pagination: "none", changeStrategy: "full_reconciliation", contractVersion: "v2p2",
+      normalization: {
+        syncKind: "current_tasks", fanOutParameter: "class_id", classIdFromRouteParameter: "class_id",
+        recordsPath: "items", idPath: "id", classification: "personal", audienceScope: "mapped_user", fields: { title: "title" },
+      },
+    }],
+    mapping: { status: "verified", providerUserId: "9001" },
+    selection: { revision: 1, selectedClassIds: ["101", "202"] },
+    actor: { accountId: student.accountId, email: student.email, schoolRole: student.schoolRole },
+  };
+  const job = (syncRunId: string) => ({
+    integrationId: "integration-1", syncRunId, schoolId: "school-1",
+    serviceSubject: student.clerkId, leaseToken: `lease-${syncRunId}`, selectionRevision: 1, actor: student,
+    pass: { requests: 1, completedCapabilityIds: [], syncKind: "current_tasks", targeted: true, classIds: ["101", "202"],
+      yearGroupIds: [], tasks: [], compare: true },
+  });
+  // Three passes: the first is new, the second reads the same, the third reads a changed task.
+  const claims = [job("pass-1"), job("pass-2"), job("pass-3")];
+  const commits: Array<{ name: string; args: Record<string, unknown> }> = [];
+  let stored: unknown;
+  vi.doMock("@/lib/convex-server", () => ({
+    convexPublicMutation: vi.fn(async (name: string, args: Record<string, unknown>) => {
+      commits.push({ name, args });
+      if (name === "managebac:claimScheduledSync") return claims.shift() ?? null;
+      if (name === "managebac:connectorContext") return context;
+      if (name === "managebac:checkUnchangedPass") {
+        const unchanged = stored === args.passDigest;
+        stored = args.passDigest;
+        return unchanged ? { unchanged: true, status: "completed" } : { unchanged: false };
+      }
+      return {};
+    }),
+    convexMutation: vi.fn(async (name: string) => { throw new Error(`Unexpected mutation ${name}`); }),
+    convexQuery: vi.fn(async (name: string) => { throw new Error(`Unexpected query ${name}`); }),
+  }));
+  vi.doMock("@/lib/server-secrets", () => ({
+    loadSchoolSecretForConnector: vi.fn(async () => ({ value: "school-token-1234567890" })),
+    revokeSchoolSecret: vi.fn(),
+    storeSchoolSecret: vi.fn(),
+  }));
+  vi.doMock("@/lib/auth-server", () => ({ requireActor: vi.fn() }));
+  let requests = 0;
+  vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+    requests += 1;
+    const classId = new URL(String(input)).pathname.split("/")[3];
+    // The last pass (requests 5 and 6) finds class 202's task renamed.
+    const title = requests === 6 ? "Renamed" : "Essay";
+    return Response.json({ items: [{ id: Number(classId), title }] });
+  }));
+  const routeModule = await import("@/app/api/spectra/managebac/route");
+
+  const response = await routeModule.POST(workerRequest({ action: "internal_scheduled_work", workerId: "convex:integration-1:3" }));
+  expect(response.status).toBe(200);
+
+  const byRun = (syncRunId: string) => commits.filter((commit) => commit.args.syncRunId === syncRunId).map((commit) => commit.name);
+  // The first pass compared, then committed both pages and reconciled.
+  expect(byRun("pass-1")).toEqual([
+    "managebac:checkUnchangedPass", "managebac:commitNormalizedPage", "managebac:commitNormalizedPage", "managebac:completeSync",
+  ]);
+  // The same reading under a new lease: one call, nothing written.
+  expect(byRun("pass-2")).toEqual(["managebac:checkUnchangedPass"]);
+  expect(byRun("pass-3")).toEqual([
+    "managebac:checkUnchangedPass", "managebac:commitNormalizedPage", "managebac:commitNormalizedPage", "managebac:completeSync",
+  ]);
+  const checks = commits.filter((commit) => commit.name === "managebac:checkUnchangedPass");
+  expect(checks.map((commit) => commit.args.pages)).toEqual([2, 2, 2]);
+  expect(checks[0]!.args.passDigest).toBe(checks[1]!.args.passDigest);
+  expect(checks[2]!.args.passDigest).not.toBe(checks[1]!.args.passDigest);
+});

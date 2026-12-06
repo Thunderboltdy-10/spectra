@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { makeFunctionReference } from "convex/server";
@@ -44,7 +43,6 @@ const body = (text: string) => ({ blocks: [{ id: "body", type: "paragraph", text
 async function fixture(kind: "update" | "create" = "update", options: { native?: boolean } = {}) {
   const native = options.native !== false;
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
   const seeded = await t.run(async ctx => {
     const now = Date.now();
     const schoolId = await ctx.db.insert("schools", { name: "Native AI", slug: crypto.randomUUID(), verifiedDomains: [],

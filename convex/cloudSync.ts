@@ -814,6 +814,12 @@ export async function ensureChannel(ctx: SyncCtx, connection: Doc<"cloudConnecti
 
 // ---------------------------------------------------------------- crons
 
+/** Whether sweep has work (heartbeat.ts); never narrower than what it reads. */
+export async function cloudSweepDue(ctx: Pick<QueryCtx, "db">, at: number) {
+  return Boolean(await ctx.db.query("cloudBindings").withIndex("by_state_due", (q) => q.eq("state", "waiting").lt("dueAt", at - 2 * 60_000)).first() ??
+    await ctx.db.query("cloudBindings").withIndex("by_state_due", (q) => q.eq("state", "sending").lt("dueAt", at - SEND_STALE_MS)).first());
+}
+
 /** Rows whose wake-up was lost (deploy, failed action) are picked up again. */
 export const sweep = internalMutation({
   args: {},

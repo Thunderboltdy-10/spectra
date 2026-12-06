@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { afterEach, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -31,8 +30,6 @@ it("names a school index for every purge table that has one", () => {
 /** A suspended school awaiting purge beside a larger tenant that must stay. */
 async function purgeFixture(options: { queued: boolean }) {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-    aggregateTest.register(t, name);
   const ids = await t.run(async ctx => {
     const now = Date.now();
     const accountId = await ctx.db.insert("accounts", {

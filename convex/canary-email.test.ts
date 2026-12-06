@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { internal } from "./_generated/api";
 import { canarySubject, renderCanaryEmail, type CanaryDigest } from "./canaryEmail";
@@ -10,8 +9,6 @@ const modules = import.meta.glob("./**/*.ts");
 
 function setup() {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-    aggregateTest.register(t, name);
   return t;
 }
 

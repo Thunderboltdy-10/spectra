@@ -46,7 +46,7 @@ import {
   type OrgNode,
 } from "./orgTreeShared";
 import { hydrateNodes, type OrgNodeView } from "./orgTreeViews";
-import { orgNodeCountByWorkspace } from "./orgNodeAggregates";
+import { workspaceTypeCounts } from "./orgNodeTallies";
 import { enqueueStructureRequest } from "./bridgeStructure";
 import { diskPlaceOf, folderCreated, folderMoved, folderRenamed, folderRestored, folderTrashed } from "./bridgeFolders";
 import { treePagination } from "./orgTreePagination";
@@ -1281,22 +1281,15 @@ export const workspaceTallies = query({
     const actor = await requireSpectraActor(ctx);
     const ids = [...new Set(args.workspaceIds)].slice(0, 60);
     if (!ids.length) return {};
-    const counts = await orgNodeCountByWorkspace.countBatch(
-      ctx,
-      ids.flatMap((id) => [
-        { namespace: actor.accountId, bounds: { prefix: ["live-card", id] as [string, string] } },
-        { namespace: actor.accountId, bounds: { prefix: ["live-card", id, "thread"] as [string, string, string] } },
-        { namespace: actor.accountId, bounds: { prefix: ["live-card", id, "link"] as [string, string, string] } },
-        { namespace: actor.accountId, bounds: { prefix: ["live-card", id, "planner_task"] as [string, string, string] } },
-      ]),
-    );
+    const tallies = await Promise.all(ids.map((id) => workspaceTypeCounts(ctx.db, actor.accountId, id)));
     return Object.fromEntries(
       ids.map((id, index) => {
-        const all = counts[index * 4] ?? 0;
-        const threads = counts[index * 4 + 1] ?? 0;
-        const links = counts[index * 4 + 2] ?? 0;
+        const counts = tallies[index]!;
+        const all = [...counts.values()].reduce((sum, count) => sum + count, 0);
+        const threads = counts.get("thread") ?? 0;
+        const links = counts.get("link") ?? 0;
         // Tasks are counted on their own: a class with forty deadlines is not forty artifacts.
-        const tasks = counts[index * 4 + 3] ?? 0;
+        const tasks = counts.get("planner_task") ?? 0;
         return [id, { artifacts: Math.max(0, all - threads - links - tasks), tasks, threads }];
       }),
     ) as Record<string, { artifacts: number; tasks: number; threads: number }>;

@@ -101,6 +101,7 @@ import type * as fileCatchUp from "../fileCatchUp.js";
 import type * as firstRun from "../firstRun.js";
 import type * as flashcardStudy from "../flashcardStudy.js";
 import type * as functions from "../functions.js";
+import type * as heartbeat from "../heartbeat.js";
 import type * as http from "../http.js";
 import type * as identity from "../identity.js";
 import type * as identityShared from "../identityShared.js";
@@ -135,8 +136,8 @@ import type * as notificationCenter from "../notificationCenter.js";
 import type * as operationalCounters from "../operationalCounters.js";
 import type * as operatorSessions from "../operatorSessions.js";
 import type * as ops from "../ops.js";
-import type * as orgNodeAggregates from "../orgNodeAggregates.js";
 import type * as orgNodeMutation from "../orgNodeMutation.js";
+import type * as orgNodeTallies from "../orgNodeTallies.js";
 import type * as orgTree from "../orgTree.js";
 import type * as orgTreeIntegrity from "../orgTreeIntegrity.js";
 import type * as orgTreePagination from "../orgTreePagination.js";
@@ -163,6 +164,7 @@ import type * as runAttachmentBytes from "../runAttachmentBytes.js";
 import type * as runAttachmentSweep from "../runAttachmentSweep.js";
 import type * as school from "../school.js";
 import type * as schoolRecordSummaries from "../schoolRecordSummaries.js";
+import type * as schoolSyncRuns from "../schoolSyncRuns.js";
 import type * as schoolSyncSchema from "../schoolSyncSchema.js";
 import type * as schoolSyncShared from "../schoolSyncShared.js";
 import type * as schools from "../schools.js";
@@ -204,6 +206,7 @@ import type * as spectraUiObservation from "../spectraUiObservation.js";
 import type * as spectraUiObservationSchema from "../spectraUiObservationSchema.js";
 import type * as spectraWorkspaces from "../spectraWorkspaces.js";
 import type * as stagedUploads from "../stagedUploads.js";
+import type * as sweepMarks from "../sweepMarks.js";
 import type * as sweeper from "../sweeper.js";
 import type * as syllabusContent from "../syllabusContent.js";
 import type * as syllabusGuides from "../syllabusGuides.js";
@@ -320,6 +323,7 @@ declare const fullApi: ApiFromModules<{
   firstRun: typeof firstRun;
   flashcardStudy: typeof flashcardStudy;
   functions: typeof functions;
+  heartbeat: typeof heartbeat;
   http: typeof http;
   identity: typeof identity;
   identityShared: typeof identityShared;
@@ -354,8 +358,8 @@ declare const fullApi: ApiFromModules<{
   operationalCounters: typeof operationalCounters;
   operatorSessions: typeof operatorSessions;
   ops: typeof ops;
-  orgNodeAggregates: typeof orgNodeAggregates;
   orgNodeMutation: typeof orgNodeMutation;
+  orgNodeTallies: typeof orgNodeTallies;
   orgTree: typeof orgTree;
   orgTreeIntegrity: typeof orgTreeIntegrity;
   orgTreePagination: typeof orgTreePagination;
@@ -382,6 +386,7 @@ declare const fullApi: ApiFromModules<{
   runAttachmentSweep: typeof runAttachmentSweep;
   school: typeof school;
   schoolRecordSummaries: typeof schoolRecordSummaries;
+  schoolSyncRuns: typeof schoolSyncRuns;
   schoolSyncSchema: typeof schoolSyncSchema;
   schoolSyncShared: typeof schoolSyncShared;
   schools: typeof schools;
@@ -423,6 +428,7 @@ declare const fullApi: ApiFromModules<{
   spectraUiObservationSchema: typeof spectraUiObservationSchema;
   spectraWorkspaces: typeof spectraWorkspaces;
   stagedUploads: typeof stagedUploads;
+  sweepMarks: typeof sweepMarks;
   sweeper: typeof sweeper;
   syllabusContent: typeof syllabusContent;
   syllabusGuides: typeof syllabusGuides;
@@ -466,8 +472,4 @@ export declare const internal: FilterApi<
   FunctionReference<any, "internal">
 >;
 
-export declare const components: {
-  orgNodeCountByType: import("@convex-dev/aggregate/_generated/component.js").ComponentApi<"orgNodeCountByType">;
-  orgNodeCountByWorkspace: import("@convex-dev/aggregate/_generated/component.js").ComponentApi<"orgNodeCountByWorkspace">;
-  orgNodeCountByParent: import("@convex-dev/aggregate/_generated/component.js").ComponentApi<"orgNodeCountByParent">;
-};
+export declare const components: {};

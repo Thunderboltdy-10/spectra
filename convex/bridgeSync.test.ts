@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -160,6 +159,32 @@ describe("individual file mounts", () => {
     await t.mutation(api.bridgeSync.detachGrant, { credential, grantId: "grant_c1" });
     expect((await t.run((ctx) => ctx.db.get(mountId)))?.state).toBe("detached");
     expect((await t.run((ctx) => ctx.db.get(root)))?.deletedAt).toBeUndefined();
+  });
+  it("takes up a mount from before root keys by its label, reading only such mounts", async () => {
+    const t = setupTest();
+    const fixture = await seedBridge(t);
+    const legacy = await t.run(async (ctx) => {
+      const now = Date.now();
+      // Another folder with the same label but a root key of its own is no twin.
+      await ctx.db.insert("bridgeMounts", {
+        accountId: fixture.accountId, deviceId: fixture.deviceId, rootLabel: "Biology", grantId: "grant_other", rootKey: "d".repeat(64),
+        state: "active", fileCount: 0, doubleSyncRisk: false, createdAt: now, updatedAt: now,
+      });
+      await ctx.db.insert("bridgeMounts", {
+        accountId: fixture.accountId, deviceId: fixture.deviceId, rootLabel: "Biology", grantId: "grant_revoked",
+        state: "revoked", fileCount: 0, doubleSyncRisk: false, createdAt: now, updatedAt: now,
+      });
+      return ctx.db.insert("bridgeMounts", {
+        accountId: fixture.accountId, deviceId: fixture.deviceId, rootLabel: "Biology", grantId: "grant_legacy",
+        state: "detached", fileCount: 3, doubleSyncRisk: false, createdAt: now, updatedAt: now,
+      });
+    });
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Biology", grantId: "grant_c1", rootKey: "c".repeat(64),
+      scanId: crypto.randomUUID(), fileCount: 3, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    expect(mountId).toBe(legacy);
+    expect(await t.run((ctx) => ctx.db.get(legacy))).toMatchObject({ rootKey: "c".repeat(64), grantId: "grant_c1", state: "active" });
   });
   it("rejects sibling discovery, invalid basenames and attempts to widen a persisted grant", async () => {
     const t = setupTest();
@@ -1292,9 +1317,6 @@ describe("folders inside a synced folder", () => {
 
 function setupTest() {
   const t = convexTest(schema, modules);
-  aggregateTest.register(t, "orgNodeCountByType");
-  aggregateTest.register(t, "orgNodeCountByWorkspace");
-  aggregateTest.register(t, "orgNodeCountByParent");
   return t;
 }
 

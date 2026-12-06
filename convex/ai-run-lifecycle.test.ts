@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import {
@@ -636,9 +635,6 @@ describe("AI run create and recovery lifecycle", () => {
 
   it("continues a typed clarification in the same thread and retains its attachments", async () => {
     const t = convexTest(schema, modules);
-    aggregateTest.register(t, "orgNodeCountByType");
-    aggregateTest.register(t, "orgNodeCountByWorkspace");
-    aggregateTest.register(t, "orgNodeCountByParent");
     const fixture = await seedRun(t, { status: "running" });
     const askingMessageId = await t.run(async (ctx) => {
       const now = Date.now();
@@ -829,9 +825,6 @@ describe("AI run create and recovery lifecycle", () => {
 
   it("consumes a selected clarification once and resolves it by message id past the history page", async () => {
     const t = convexTest(schema, modules);
-    aggregateTest.register(t, "orgNodeCountByType");
-    aggregateTest.register(t, "orgNodeCountByWorkspace");
-    aggregateTest.register(t, "orgNodeCountByParent");
     const fixture = await seedRun(t, { status: "running" });
     const targets = await t.run(async (ctx) => {
       const now = Date.now();
@@ -1139,9 +1132,6 @@ describe("AI run create and recovery lifecycle", () => {
   });
   it("stores what the user pointed at, returns its card, and forgets the agent on Auto", async () => {
     const t = convexTest(schema, modules);
-    aggregateTest.register(t, "orgNodeCountByType");
-    aggregateTest.register(t, "orgNodeCountByWorkspace");
-    aggregateTest.register(t, "orgNodeCountByParent");
     const actor = await seedActor(t);
     const { threadId } = await t.run(async (ctx) => {
       const now = Date.now();

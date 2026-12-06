@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { internal } from "./_generated/api";
 import { evaluateAccessForActor, evaluateAccessForActorWithLoadedResource, evaluateArtifactAccessForActor, requireActorArtifactCapability } from "./authorityShared";
@@ -13,8 +12,6 @@ const modules = import.meta.glob("./**/*.ts");
 describe("syllabus authority and bounded refresh", () => {
   it("denies authored writes to the owner through full and summary authority, with no body read on unchanged refresh", async () => {
     const t = convexTest(schema, modules);
-    for (const component of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-      aggregateTest.register(t, component);
     const { accountId, workspaceId } = await t.run(async (ctx) => {
       const now = Date.now();
       const schoolId = await ctx.db.insert("schools", { name: "IB", slug: "ib-syllabus-authority", verifiedDomains: [], status: "active", timezone: "Europe/Madrid", policyVersion: 1, createdAt: now, updatedAt: now });

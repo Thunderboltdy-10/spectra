@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import * as Y from "yjs";
 import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
@@ -22,7 +21,6 @@ const content = (native: string, human: string) => ({ blocks: [
 
 async function fixture() {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
   const ids = await t.run(async ctx => {
     const now = Date.now();
     const schoolId = await ctx.db.insert("schools", { name: "S11", slug: "s11-history",

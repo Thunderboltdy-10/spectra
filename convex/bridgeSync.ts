@@ -5,7 +5,7 @@ import { query } from "./functions";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getActorForAccountId, getAuthenticatedActor } from "./identityShared";
 import { activeDevice, digest, requireDevice } from "./bridgeAuth";
 import { moveSignal } from "./deviceMovesShared";
@@ -612,12 +612,12 @@ export const registerMount = mutation({
     // write (BE-1). The frequent case, a rescan of a known folder inside its
     // stamp window, has no legacy twin to look for and reads only its own row.
     const quietRescan = direct !== null && direct.rootLabel === input.rootLabel && direct.state === "active" && now - (direct.lastScanAt ?? 0) < MOUNT_SCAN_STAMP_MS;
+    // A legacy twin is a mount from before root keys: only those rows are read.
     const sameLabelLegacy = quietRescan
       ? []
-      : (await Promise.all([
-          ctx.db.query("bridgeMounts").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "active")).take(500),
-          ctx.db.query("bridgeMounts").withIndex("by_device_state", (q) => q.eq("deviceId", device._id).eq("state", "detached")).take(500),
-        ])).flat().filter((mount) => mount.rootLabel === input.rootLabel && !mount.rootKey && mount.selectedFile === input.selectedFile);
+      : (await ctx.db.query("bridgeMounts").withIndex("by_device_root_key", (q) => q.eq("deviceId", device._id).eq("rootKey", undefined)).take(500))
+          .filter((mount) => (mount.state === "active" || mount.state === "detached") &&
+            mount.rootLabel === input.rootLabel && mount.selectedFile === input.selectedFile);
     const existing = direct ?? (sameLabelLegacy.length === 1 ? sameLabelLegacy[0] : null);
     if (existing) {
       if (existing.selectedFile !== input.selectedFile || existing.provider !== args.provider) throw new Error("BRIDGE_SELECTION_SCOPE_CHANGED");
@@ -1049,6 +1049,12 @@ async function removeEmptyImportedFolders(ctx: MutationCtx, start: Id<"orgNodes"
     current = folder.parentId;
     await purgeNode(ctx, folder);
   }
+}
+
+/** Whether sweepStaleBridgeWork has work (heartbeat.ts); never narrower than what it reads. */
+export async function staleBridgeWorkDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  return Boolean(await ctx.db.query("bridgeFsRequests")
+    .withIndex("by_state_updated", (q) => q.eq("state", "claimed").lt("updatedAt", now - 2 * 60_000)).first());
 }
 
 /** Re-drive structure claims. Replica byte writes are compensated by

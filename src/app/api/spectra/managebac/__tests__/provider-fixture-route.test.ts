@@ -1,7 +1,6 @@
 /// <reference types="vite/client" />
 import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
-import aggregateTest from "@convex-dev/aggregate/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "../../../../../../convex/schema";
@@ -384,9 +383,6 @@ describe("ManageBac route provider fixture", () => {
     actor.schoolId = seeded.schoolId;
     actor.accountId = seeded.accountId;
     actor.membershipId = seeded.membershipId;
-    aggregateTest.register(t, "orgNodeCountByType");
-    aggregateTest.register(t, "orgNodeCountByWorkspace");
-    aggregateTest.register(t, "orgNodeCountByParent");
     const authenticated = t.withIdentity(identity) as unknown as {
       mutation(fn: unknown, args: unknown): Promise<unknown>;
       query(fn: unknown, args: unknown): Promise<unknown>;

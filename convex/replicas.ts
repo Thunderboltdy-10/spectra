@@ -47,6 +47,7 @@ import {
   commitCloudMaterializationInTransaction,
 } from "./replicaMaterialization";
 import { platformStopped } from "./platformControls";
+import { parsePosition, positionCursor, readSweepMark, takeAfter, writeSweepMark } from "./sweepMarks";
 import { deleteReplica, insertReplica, moveInlineBase, patchReplica, readProjectionBase } from "./replicaProjectionBase";
 import { storedFidelityMap } from "../shared/fidelity-map-storage";
 import { isOneNoteFormat, isSyncableNativeFormat, nativeSchemaVersionFor } from "../shared/native-formats";
@@ -1618,6 +1619,16 @@ async function failWriteRequest(
  * One invocation stays inside the scheduled 100-document / 128 KB gate; leftover
  * due rows wait for the next tick instead of scanning the whole table. */
 export const SWEEP_DOCUMENT_BUDGET = 100;
+/**
+ * Two safety nets of the sweep read rows that mostly stay as they are: open conflicts (each
+ * with its work) and active payloads (each with its references). Read every quarter hour,
+ * the same rows filled the sweep's budget all day. Conflicts are looked at once a day and
+ * payloads in one pass a week, each from where the last run stopped.
+ */
+export const OPEN_CONFLICT_CHECK_EVERY_MS = 24 * 60 * 60_000;
+export const PAYLOAD_PASS_REST_MS = 7 * 24 * 60 * 60_000;
+const OPEN_CONFLICT_MARK = "replica-open-conflicts";
+const PAYLOAD_RELEASE_MARK = "replica-payload-release";
 
 type SweepDocumentBudget = ReturnType<typeof createDocumentBudget>;
 
@@ -1755,10 +1766,13 @@ export const sweepReplicaTruth = internalMutation({
         redriven += 1;
       }
     }
+    // Only requests past their expiry are read: one still waiting for its computer stays out of
+    // the range until then. Claiming fails an expired one at once; this catches the ones whose
+    // computer never comes back. Rows from before expiresAt sort first and fall back to createdAt.
     const pendingLimit = budget.cap(100);
     const pending = pendingLimit
       ? await ctx.db.query("bridgeWriteRequests")
-          .withIndex("by_state_updated", (q) => q.eq("state", "pending").lt("updatedAt", now))
+          .withIndex("by_state_expires", (q) => q.eq("state", "pending").lte("expiresAt", now))
           .take(pendingLimit)
       : [];
     budget.note(pending.length);
@@ -1934,41 +1948,77 @@ export const sweepReplicaTruth = internalMutation({
         : { state: "abandoned", resolutionRequestId: undefined, errorCode: "work-no-longer-exists", resolvedAt: now, updatedAt: now });
       reopenedConflicts += 1;
     }
-    const openLimit = budget.cap(100);
-    const openConflicts = openLimit
-      ? await ctx.db.query("syncConflicts")
-          .withIndex("by_state_updated", (q) => q.eq("state", "open"))
-          .take(openLimit)
-      : [];
-    budget.note(openConflicts.length);
     let abandonedConflicts = 0;
-    for (const conflict of openConflicts) {
-      const work = await ctx.db.get(conflict.workId);
-      if (work) {
+    const conflictMark = await readSweepMark(ctx.db, OPEN_CONFLICT_MARK);
+    if (conflictMark.cursor || conflictMark.through <= now - OPEN_CONFLICT_CHECK_EVERY_MS) {
+      const cutoff = conflictMark.cutoff ?? now;
+      const openLimit = budget.cap(50);
+      const openConflicts = openLimit
+        ? await takeAfter(parsePosition(conflictMark.cursor), -1, openLimit,
+            (at, ct, n) => ctx.db.query("syncConflicts")
+              .withIndex("by_state_updated", (q) => q.eq("state", "open").eq("updatedAt", at).gt("_creationTime", ct)).take(n),
+            (at, n) => ctx.db.query("syncConflicts")
+              .withIndex("by_state_updated", (q) => {
+                // The first page also takes older conflicts that carry no time.
+                const open = q.eq("state", "open");
+                return at < 0 ? open.lte("updatedAt", cutoff) : open.gt("updatedAt", at).lte("updatedAt", cutoff);
+              }).take(n))
+        : [];
+      budget.note(openConflicts.length);
+      let last: Doc<"syncConflicts"> | undefined;
+      let finished = openConflicts.length < openLimit;
+      for (const conflict of openConflicts) {
+        if (budget.exhausted()) {
+          finished = false;
+          break;
+        }
+        const work = await ctx.db.get(conflict.workId);
         budget.note(1);
-        continue;
+        last = conflict;
+        if (work) continue;
+        await ctx.db.patch(conflict._id, { state: "abandoned", errorCode: "work-no-longer-exists", resolvedAt: now, updatedAt: now });
+        abandonedConflicts += 1;
       }
-      budget.note(1);
-      await ctx.db.patch(conflict._id, { state: "abandoned", errorCode: "work-no-longer-exists", resolvedAt: now, updatedAt: now });
-      abandonedConflicts += 1;
+      await writeSweepMark(ctx.db, OPEN_CONFLICT_MARK, finished
+        ? { through: now }
+        : { through: conflictMark.through, cutoff, cursor: last ? positionCursor(last, last.updatedAt ?? 0) : conflictMark.cursor });
     }
 
-    const payloadLimit = budget.cap(100);
-    const payloads = payloadLimit
-      ? await ctx.db.query("payloadObjects")
-          .withIndex("by_state_verified", (q) => q.eq("state", "active").lt("verifiedAt", now - PAYLOAD_RELEASE_GRACE_MS))
-          .take(payloadLimit)
-      : [];
-    budget.note(payloads.length);
     let releasedPayloads = 0;
-    for (const payload of payloads) {
-      if (budget.exhausted()) break;
-      const payloadRef = String(payload._id);
-      const referenced = await payloadHasRemainingRefs(ctx, payloadRef, budget);
-      if (referenced) continue;
-      await ctx.db.patch(payload._id, { refCount: 0, state: "released", releasedAt: now });
-      await forgetPayloadBytes(ctx, payload);
-      releasedPayloads += 1;
+    const payloadMark = await readSweepMark(ctx.db, PAYLOAD_RELEASE_MARK);
+    if (!budget.exhausted() && (payloadMark.cursor || payloadMark.through <= now - PAYLOAD_PASS_REST_MS)) {
+      const cutoff = payloadMark.cutoff ?? now - PAYLOAD_RELEASE_GRACE_MS;
+      const payloadLimit = budget.cap(50);
+      const payloads = payloadLimit
+        ? await takeAfter(parsePosition(payloadMark.cursor), -1, payloadLimit,
+            (at, ct, n) => ctx.db.query("payloadObjects")
+              .withIndex("by_state_verified", (q) => q.eq("state", "active").eq("verifiedAt", at).gt("_creationTime", ct)).take(n),
+            (at, n) => ctx.db.query("payloadObjects")
+              .withIndex("by_state_verified", (q) => q.eq("state", "active").gt("verifiedAt", at).lt("verifiedAt", cutoff)).take(n))
+        : [];
+      budget.note(payloads.length);
+      let last: Doc<"payloadObjects"> | undefined;
+      let finished = payloads.length < payloadLimit;
+      for (const payload of payloads) {
+        if (budget.exhausted()) {
+          finished = false;
+          break;
+        }
+        const referenced = await payloadHasRemainingRefs(ctx, String(payload._id), budget);
+        // A check cut short by the budget is not an answer: it is asked again next run.
+        if (referenced && budget.exhausted()) {
+          finished = false;
+          break;
+        }
+        last = payload;
+        if (referenced) continue;
+        await ctx.db.patch(payload._id, { refCount: 0, state: "released", releasedAt: now });
+        await forgetPayloadBytes(ctx, payload);
+        releasedPayloads += 1;
+      }
+      await writeSweepMark(ctx.db, PAYLOAD_RELEASE_MARK, finished
+        ? { through: now }
+        : { through: payloadMark.through, cutoff, cursor: last ? positionCursor(last, last.verifiedAt ?? 0) : payloadMark.cursor });
     }
     const repairs = { redriven, failedWrites, orphanedReplicas, orphanedOperations, expiredExternalOperations, failedTransitions, verifiedTransitions, reopenedConflicts, abandonedConflicts, releasedPayloads, documentsRead: SWEEP_DOCUMENT_BUDGET - budget.remaining() };
     if (Object.values(repairs).some((count) => count > 0))

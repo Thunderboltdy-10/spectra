@@ -1,6 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import { makeFunctionReference } from "convex/server";
 import { v } from "convex/values";
 import { api } from "../../convex/_generated/api";
@@ -40,8 +39,6 @@ export async function calendarFixture(modules: Record<string, () => Promise<unkn
       }) };
     },
   });
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"])
-    aggregateTest.register(t, name);
   const seed = await t.run(async ctx => {
     const now = Date.now();
     const schoolId = await ctx.db.insert("schools", {

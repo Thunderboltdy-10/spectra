@@ -9,7 +9,6 @@
 /// <reference types="vite/client" />
 import { vi } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "../../convex/schema";
 import { internal } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -146,7 +145,6 @@ export type SemanticWorld = Awaited<ReturnType<typeof createSemanticWorld>>;
 export async function createSemanticWorld(options: { corpus?: boolean } = {}) {
   vi.setSystemTime(new Date(EVAL_NOW));
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
   const seeded = await t.run(async (ctx) => {
     const schoolA = await seedSchool(ctx, "a");
     const schoolB = await seedSchool(ctx, "b");

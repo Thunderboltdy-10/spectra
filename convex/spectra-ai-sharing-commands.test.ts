@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
 import { api } from "./_generated/api";
@@ -140,7 +139,6 @@ describe("Spectra AI answering invitations", () => {
   it("accepts and declines an invitation sent to the user only with their approval", async () => {
     const { t, ids } = await seed();
     // Accepting files the shared work in the user's Library tree.
-    for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
     const friend = t.withIdentity({ subject: "ai-share-friend", email: "ai-share-friend@example.test", emailVerified: true });
     const { runId, accept, decline } = await t.run(async (ctx) => {
       const now = Date.now();

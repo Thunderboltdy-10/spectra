@@ -2266,6 +2266,14 @@ export const backfillResultCardReadModels = internalMutation({
   },
 });
 
+/** Whether reconcileStaleRuns has work (heartbeat.ts); never narrower than what it reads. */
+export async function staleRunsDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  for (const status of ["queued", "running"] as const)
+    if (await ctx.db.query("spectraAiRuns").withIndex("by_status_lease", (q) => q.eq("status", status).lt("leaseExpiresAt", now)).first())
+      return true;
+  return false;
+}
+
 export const reconcileStaleRuns = internalMutation({
   args: {},
   handler: async (ctx) => {

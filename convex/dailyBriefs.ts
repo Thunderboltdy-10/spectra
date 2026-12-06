@@ -186,7 +186,12 @@ export const setSchedule = mutation({
   },
 });
 
-/** The cron: hands each brief due now to the app and moves its schedule to the next morning. */
+/** Whether dispatchDue has work (heartbeat.ts); never narrower than what it reads. */
+export async function briefsDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  return Boolean(await ctx.db.query("briefSchedules").withIndex("by_next", (q) => q.lte("nextAt", now)).first());
+}
+
+/** The heartbeat job: hands each brief due now to the app and moves its schedule to the next morning. */
 export const dispatchDue = internalMutation({
   args: {},
   handler: async (ctx) => {

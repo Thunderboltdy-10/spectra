@@ -10,7 +10,8 @@ import type { SweeperTask } from "./sweeper";
  * that no entry names.
  *
  * `by` says what removes the rows:
- * - `cron:<name>`: a cron in crons.ts, reading due rows through `due`;
+ * - `cron:<name>`: a cron in crons.ts or a job of its heartbeat (heartbeat.ts),
+ *   reading due rows through `due`;
  * - `sweeper:<task>`: a task of the nightly sweeper (sweeper.ts), the same;
  * - `with:<table>`: they go when the row they belong to goes;
  * - `kept`: nothing removes them by age.
@@ -104,7 +105,7 @@ export const RETENTION = {
   externalRecordIdentityMigrations: { class: "cache", by: "with:externalRecords", owner: "managebac.ts", rule: "Old record ids mapped to new ones." },
   externalRecordOverlays: { class: "truth", by: "with:externalRecords", owner: "managebac.ts", rule: "A person's own marks on a school record." },
   schoolSyncBootstraps: { class: "ephemeral", by: "with:accounts", owner: "managebac.ts", rule: "A person's first school sync." },
-  externalSyncRuns: { class: "trace", by: "with:schoolIntegrations", owner: "managebac.ts", rule: "School sync runs." },
+  externalSyncRuns: { class: "trace", by: "sweeper:schoolRuns", due: "by_status_updated", owner: "schoolSyncRuns.ts", rule: "School sync runs: finished ones go after 14 days with their steps, seen keys and quarantined records; the latest of each kind, and one an open conflict needs, stay." },
   externalSyncCapabilityRuns: { class: "trace", by: "with:externalSyncRuns", owner: "managebac.ts", rule: "Steps of a school sync run." },
   externalSyncSeenKeys: { class: "ephemeral", by: "with:externalSyncRuns", owner: "managebac.ts", rule: "What a sync run has seen." },
   externalSyncConflicts: { class: "truth", by: "with:externalRecords", owner: "managebac.ts", rule: "School record conflicts waiting for the person." },
@@ -153,7 +154,7 @@ export const RETENTION = {
   syncOperations: { class: "trace", by: "cron:sweep-replica-truth", due: "by_state_updated", owner: "bridgeSync.ts", rule: "Sync steps of a work." },
   syncConflicts: { class: "truth", by: "cron:sweep-replica-truth", due: "by_state_updated", owner: "replicas.ts", rule: "Sync conflicts waiting for the person." },
   bridgeWriteRequests: { class: "ephemeral", by: "cron:sweep-replica-truth", due: "by_state_updated", owner: "bridgeWriteBase.ts", rule: "Writes waiting for a computer." },
-  bridgeWriteBases: { class: "ephemeral", by: "cron:free-finished-bridge-write-bases", due: "by_created", owner: "bridgeWriteBase.ts", rule: "The base of a write, until it lands." },
+  bridgeWriteBases: { class: "ephemeral", by: "cron:free-finished-bridge-write-bases", due: "by_request", owner: "bridgeWriteBase.ts", rule: "The base of a write, freed an hour after the write finishes (read through the finished requests)." },
   bridgeFolderOps: { class: "ephemeral", by: "sweeper:records", due: "by_state_updated", owner: "bridgeFolders.ts", rule: "Library folder changes waiting for a computer; settled ones go after 30 days, a failed one when the person has seen it there as long." },
   bridgeFsRequests: { class: "ephemeral", by: "cron:sweep-stale-bridge-work", due: "by_state_updated", owner: "bridgeStructure.ts", rule: "Folder changes waiting for a computer." },
   payloadObjects: { class: "cache", by: "cron:sweep-replica-truth", due: "by_state_verified", owner: "bridgeSync.ts", rule: "File contents held for sync." },
@@ -170,6 +171,8 @@ export const RETENTION = {
   nativeOutbox: { class: "ephemeral", by: "cron:sweep-native-outbox", due: "by_state_due", owner: "nativeOutbox.ts", rule: "Writes waiting for a native app." },
   replicaProjectionBases: { class: "cache", by: "with:workReplicas", owner: "replicaProjectionBase.ts", rule: "The base a replica was projected from." },
   replicaTruthMigrations: { class: "trace", by: "kept", owner: "replicas.ts", rule: "One row per finished migration." },
+  orgNodeTallies: { class: "cache", by: "with:accounts", owner: "orgNodeTallies.ts", rule: "Live cards per workspace and type; rebuilt from the Library when its shape changes." },
+  sweepMarks: { class: "trace", by: "kept", owner: "sweepMarks.ts", rule: "One row per watermark sweep: where it stopped." },
   spectraRuntimeBuilds: { class: "cache", by: "with:spectraArtifacts", owner: "spectraRuntimeBuilds.ts", rule: "Built apps of a work." },
   artifactUserStates: { class: "truth", by: "with:spectraArtifacts", owner: "artifactUserStates.ts", rule: "A person's place in a work." },
   spectraMemoryHeads: { class: "truth", by: "with:accounts", owner: "spectraMemory.ts", rule: "What Spectra remembers about a person." },

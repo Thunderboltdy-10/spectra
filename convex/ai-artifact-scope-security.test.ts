@@ -2,7 +2,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { convexTest } from "convex-test";
-import aggregateTest from "@convex-dev/aggregate/test";
 import { makeFunctionReference } from "convex/server";
 import schema from "./schema";
 import { api } from "./_generated/api";
@@ -22,7 +21,6 @@ const body = (text: string) => ({ blocks: [{ id: "body", type: "paragraph", text
 
 async function fixture(type: "artifact.archive" | "artifact.update" = "artifact.archive", content = body("Authored explanation")) {
   const t = convexTest(schema, modules);
-  for (const name of ["orgNodeCountByType", "orgNodeCountByWorkspace", "orgNodeCountByParent"]) aggregateTest.register(t, name);
   const ids = await t.run(async ctx => {
     const now = Date.now();
     const schoolId = await ctx.db.insert("schools", {

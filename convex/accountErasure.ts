@@ -1,8 +1,9 @@
 import { v } from "convex/values";
+import { dropWriteRequestBase } from "./bridgeWriteBase";
 import { dropAttachmentBytes } from "./runAttachmentBytes";
 import { internal } from "./_generated/api";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { writeAuditEvent } from "./auditShared";
 import { deleteStorageIfNoOtherBinding } from "./durableStorageBindings";
 import { internalMutation } from "./orgNodeMutation";
@@ -450,7 +451,10 @@ const ACCOUNT_TABLES: TableStep[] = [
   }),
   drain(
     (ctx, id, n) => ctx.db.query("bridgeWriteRequests").withIndex("by_account_key", (q) => q.eq("accountId", id)).take(n),
-    undefined,
+    async (ctx, row) => {
+      await dropWriteRequestBase(ctx.db, row);
+      return NONE;
+    },
     (ctx, row, job) => releaseRefs(ctx, [row.payloadRef], job.accountId, String(row._id)),
   ),
   drain((ctx, id, n) => ctx.db.query("bridgeFsRequests").withIndex("by_account_state", (q) => q.eq("accountId", id)).take(n)),
@@ -856,6 +860,14 @@ function emptyJob(accountId: Id<"accounts">, now: number) {
 }
 
 const ACTIVE_STAGES = ["works", "await_works", "account_rows", "placements", "workspaces", "finalize"] as const;
+
+/** Whether resumeStalled has work (heartbeat.ts); never narrower than what it reads. */
+export async function stalledErasuresDue(ctx: Pick<QueryCtx, "db">, now: number) {
+  for (const stage of ACTIVE_STAGES)
+    if (await ctx.db.query("accountErasureJobs").withIndex("by_stage_updated", (q) => q.eq("stage", stage).lt("updatedAt", now - STALLED_AFTER_MS)).first())
+      return true;
+  return false;
+}
 
 /**
  * Cron: restart any job whose chain stopped (a failed page, a lost schedule).

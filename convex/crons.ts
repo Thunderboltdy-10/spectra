@@ -3,43 +3,15 @@ import { internal } from "./_generated/api";
 
 const crons = cronJobs();
 
-crons.interval(
-  "reconcile-stale-spectra-runs",
-  { minutes: 5 },
-  internal.spectraRuns.reconcileStaleRuns,
-  {},
-);
-// Auto school syncs whose own wake-up failed run without waiting for a visit.
-crons.interval(
-  "wake-overdue-school-syncs",
-  { minutes: 15 },
-  internal.managebac.wakeOverdueSyncs,
-  {},
-);
-crons.interval(
-  "sweep-stale-bridge-work",
-  { minutes: 15 },
-  internal.bridgeSync.sweepStaleBridgeWork,
-  {},
-);
+// The frequent jobs (runs left stale, announcements, lifecycle jobs, briefs,
+// lost wake-ups, semantic upkeep, calendar links) start from one heartbeat,
+// on the clock, and only when they have work (heartbeat.ts).
+crons.cron("heartbeat", "*/5 * * * *", internal.heartbeat.beat, {});
+
 crons.interval(
   "sweep-replica-truth",
   { minutes: 15 },
   internal.replicas.sweepReplicaTruth,
-  {},
-);
-// Word, Excel and PowerPoint sends whose wake-up was lost run again.
-crons.interval(
-  "sweep-native-outbox",
-  { minutes: 15 },
-  internal.nativeOutbox.sweep,
-  {},
-);
-// Notion and Google links whose wake-up was lost run again.
-crons.interval(
-  "sweep-cloud-sync",
-  { minutes: 15 },
-  internal.cloudSync.sweep,
   {},
 );
 // Google push channels used this week are renewed; pages gone for a month are unlinked.
@@ -78,42 +50,6 @@ crons.daily(
   "maintain-artifact-snapshots",
   { hourUTC: 2, minuteUTC: 20 },
   internal.artifactSnapshots.maintain,
-  {},
-);
-crons.interval(
-  "deliver-school-announcements",
-  { minutes: 5 },
-  internal.administration.processScheduledAnnouncements,
-  {},
-);
-crons.interval(
-  "advance-school-lifecycle-jobs",
-  { minutes: 10 },
-  internal.administration.processLifecycleJobs,
-  {},
-);
-crons.interval(
-  "resume-account-erasures",
-  { minutes: 15 },
-  internal.accountErasure.resumeStalled,
-  {},
-);
-crons.interval(
-  "build-school-lifecycle-exports",
-  { minutes: 10 },
-  internal.administration.processLifecycleExports,
-  {},
-);
-crons.interval(
-  "maintain-semantic-index",
-  { minutes: 30 },
-  internal.semanticIndex.maintain,
-  {},
-);
-crons.interval(
-  "dispatch-morning-briefs",
-  { minutes: 10 },
-  internal.dailyBriefs.dispatchDue,
   {},
 );
 crons.daily(
@@ -174,13 +110,6 @@ crons.interval(
   "renew-provider-channels",
   { hours: 6 },
   internal.providerChannels.renew,
-  {},
-);
-// Calendar links (webcal and .ics) are fetched again every 6 hours for people still around (04, "Layers").
-crons.interval(
-  "refresh-calendar-links",
-  { minutes: 30 },
-  internal.calendarLayers.refreshLinks,
   {},
 );
 export default crons;

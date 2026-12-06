@@ -12,6 +12,7 @@ import {
   OLD_TASK_RESTORE_MAX_RANGE_MS,
   SCHOOL_SYNC_KIND_INFO,
   effectiveSchoolSyncMode,
+  shapeAutoRunAt,
   modeAdmitsTrigger,
   recordSyncKind,
   type SchoolSyncKind,
@@ -204,11 +205,13 @@ export async function settleStudentSyncState(
   if (current?.lastSyncRunId !== run._id) return;
   const preferences = await loadSyncPreferences(ctx, run.accountId, run.integrationId);
   const dueAt = status === "running" ? now + 5 * 60_000
-    : status === "completed" ? nextAutoRunAt(preferences, run.syncKind, now, now)
+    : status === "completed" ? nextAutoRunAt(preferences, run.syncKind, now, now, await schoolTimezone(ctx, run.schoolId))
     : status === "partial" && preferences.hasAuto(run.syncKind) ? now + 5 * 60_000 : undefined;
   await writeSyncState(ctx, scope, {
     state: status === "running" ? "running" : status === "completed" ? "idle" : "failed",
     ...(status === "completed" ? { lastSuccessAt: now, failureStreak: undefined } : {}),
+    // Only a completed pass describes what is stored; anything else leaves the next one to read in full.
+    passDigest: status === "completed" ? run.passDigest : undefined,
     dueAt,
     dueTrigger: dueAt === undefined ? undefined : "schedule",
     errorCode: status === "partial" ? "INTEGRATION_SYNC_PARTIAL" : undefined,
@@ -217,10 +220,26 @@ export async function settleStudentSyncState(
 }
 
 /** When Auto should next run this kind, or undefined when nothing of it is Auto. */
-export function nextAutoRunAt(preferences: SyncPreferences, kind: SchoolSyncKind, lastSuccessAt: number | undefined, now: number) {
+export function nextAutoRunAt(preferences: SyncPreferences, kind: SchoolSyncKind, lastSuccessAt: number | undefined, now: number,
+  timezone?: string) {
+  const due = autoDueAt(preferences, kind, lastSuccessAt, now);
+  return due === undefined ? undefined : shapeAutoRunAt(kind, due, timezone);
+}
+
+/**
+ * When Auto is due by its interval alone: a student looking now gets what is due now, night
+ * or not, and kinds kept fresher while they are here use that shorter interval.
+ */
+export function autoDueAt(preferences: SyncPreferences, kind: SchoolSyncKind, lastSuccessAt: number | undefined, now: number, open = false) {
   if (!preferences.hasAuto(kind)) return undefined;
-  const every = SCHOOL_SYNC_KIND_INFO[kind].autoEveryMinutes * 60_000;
+  const info = SCHOOL_SYNC_KIND_INFO[kind];
+  const every = (open ? info.openEveryMinutes ?? info.autoEveryMinutes : info.autoEveryMinutes) * 60_000;
   return Math.max(now, (lastSuccessAt ?? now) + every);
+}
+
+/** The school's timezone, for Auto's quiet hours. */
+export async function schoolTimezone(ctx: { db: MutationCtx["db"] | QueryCtx["db"] }, schoolId: Id<"schools">) {
+  return (await ctx.db.get(schoolId))?.timezone;
 }
 
 /**

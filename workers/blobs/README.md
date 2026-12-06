@@ -20,12 +20,17 @@ hands out one that still works.
 
 ## What moves
 
-- **New bytes** sent through `payloads:issueUpload` (imports, ManageBac
-  resources, native saves) go to R2 at once.
-- **Old bytes**, and bytes a Bridge still sends to Convex storage, are copied by
-  the mover (`convex/blobMover.ts`) every 15 minutes: at most 20 files and
-  64 MB a run, smallest first. A row takes its R2 key only when the receipt
-  matches its hash and size; then its Convex copy is deleted.
+- **New bytes** go to R2 at once: payloads (imports, ManageBac resources,
+  native saves), link snapshots, document images, large collaboration
+  snapshots, chat attachments and desktop backups.
+- **Old bytes**, and bytes an older Spectra for desktop still sends to Convex
+  storage, are copied by the movers (`convex/blobMover.ts` for payloads and
+  link snapshots, `convex/blobMoverTables.ts` for images, collaboration
+  snapshots, chat attachments and desktop backups). They are one-off jobs in
+  `docs/RUNBOOK.md`, not a schedule: at most 20 files and 64 MB a call. A row
+  takes its R2 key only when the receipt matches its hash and size. While
+  `BLOB_KEEP_CONVEX_COPIES=1` the Convex copy stays beside the key, until
+  `blobMover:checkMoved` is clean and `blobMover:dropConvexCopies` lets it go.
 - Without `BLOB_WORKER_URL` and `BLOB_SIGNING_KEY` in Convex, as on a local
   instance, nothing changes: bytes stay in Convex storage.
 

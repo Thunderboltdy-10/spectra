@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseEnv } from "./prod-env.mjs";
-import { planFor } from "./deploy-prod.mjs";
+import { planFor, workerDeploy } from "./deploy-prod.mjs";
 
 describe("production ops", () => {
   it("reads env files with quotes and comments", () => {
@@ -13,5 +13,17 @@ describe("production ops", () => {
     expect(planFor(["workers/blobs/src/index.ts", "docs/RUNBOOK.md"], gateway)).toMatchObject({ convex: false, web: false, workers: ["blobs"] });
     expect(planFor(["shared/edit-clashes.mjs"], gateway)).toMatchObject({ convex: true, gateway: true });
     expect(planFor(["convex/ops.test.ts", "bridge/bridge-app/src/main.rs"], gateway)).toMatchObject({ convex: false, web: false, bridge: true });
+  });
+
+  it("deploys each worker with production's values, and skips one whose Cloudflare side isn't made", () => {
+    const site = "https://example-123.convex.site";
+    expect(workerDeploy("blobs", {})).toEqual({ command: "npm", args: ["run", "deploy"] });
+    // wrangler.jsonc names a local instance: the events worker must be pointed at production.
+    expect(workerDeploy("events", { NEXT_PUBLIC_CONVEX_SITE_URL: site })).toEqual({
+      command: "npm", args: ["run", "deploy", "--", "--var", `CONVEX_SITE_URL:${site}`],
+    });
+    expect(workerDeploy("events", {})).toHaveProperty("error");
+    expect(workerDeploy("events", { NEXT_PUBLIC_CONVEX_SITE_URL: "http://127.0.0.1:3003" })).toHaveProperty("error");
+    expect(workerDeploy("telemetry", {})).toHaveProperty("skip");
   });
 });

@@ -1,17 +1,21 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { missing, prodEnv, ROOT, shellCommand } from "./prod-env.mjs";
 
 /*
  * Deploys main to production in the order that keeps every part working with
- * the others (docs/RUNBOOK.md, "Deploying"):
+ * the others (docs/RUNBOOK.md, "Deploying"). Each part only calls the ones
+ * before it:
  *   1. Convex, so the new functions exist before anything calls them
- *   2. push main, which Vercel builds; waits for it when VERCEL_TOKEN is set
- *   3. the Cloudflare workers whose folder changed
- *   4. the Fly editing gateway, only when a file its image copies changed
+ *   2. the Cloudflare workers whose folder changed (they call Convex)
+ *   3. the Fly editing gateway, only when a file its image copies changed
+ *      (it calls Convex and the blob worker)
+ *   4. push main, which Vercel builds; waits for it when VERCEL_TOKEN is set
  *   5. tags the commit prod-<date>-<time> and lists the one-off jobs still open
- * Only what changed since the last prod-* tag is deployed.
+ * Only what changed since the last prod-* tag is deployed. Workers and the
+ * gateway use CLOUDFLARE_API_TOKEN and FLY_API_TOKEN when set, otherwise the
+ * wrangler and fly logins of this computer; both are checked before anything runs.
  *
  *   node scripts/ops/deploy-prod.mjs          shows the plan
  *   node scripts/ops/deploy-prod.mjs --yes    runs it
@@ -61,6 +65,36 @@ export function planFor(files, inputs) {
   };
 }
 
+const TELEMETRY_PLACEHOLDER = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * How one worker deploys: its own `npm run deploy` (telemetry's applies its D1
+ * migrations first), with production's values where wrangler.jsonc holds the
+ * local instance's. A worker whose Cloudflare side isn't made yet is skipped.
+ */
+export function workerDeploy(worker, env, root = ROOT) {
+  if (worker === "telemetry") {
+    const config = readFileSync(resolve(root, "workers/telemetry/wrangler.jsonc"), "utf8");
+    if (config.includes(TELEMETRY_PLACEHOLDER)) return { skip: "its D1 database isn't made yet (workers/telemetry/README.md)" };
+  }
+  if (!existsSync(resolve(root, "workers", worker, "package.json"))) return { skip: "no package.json" };
+  const args = ["run", "deploy"];
+  if (worker === "events") {
+    const site = env.NEXT_PUBLIC_CONVEX_SITE_URL?.trim();
+    if (!site?.startsWith("https://")) return { error: "NEXT_PUBLIC_CONVEX_SITE_URL (production's https site address) is needed for the events worker" };
+    // wrangler.jsonc points at a local instance; production's pings go to production's Convex.
+    args.push("--", "--var", `CONVEX_SITE_URL:${site}`);
+  }
+  return { command: "npm", args };
+}
+
+/** Whether a CLI is signed in, for a part with no token in the env files. */
+function signedIn(command, commandArgs, cwd) {
+  const result = spawnSync(shellCommand(command, commandArgs), { cwd, env, encoding: "utf8", shell: true });
+  const text = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  return result.status === 0 && !/not (authenticated|logged in)|no access token/i.test(text);
+}
+
 async function waitForVercel(sha) {
   const token = env.VERCEL_TOKEN;
   if (!token) {
@@ -106,34 +140,37 @@ async function main() {
   const files = since ? git("diff", "--name-only", `${since}..HEAD`).split(/\r?\n/).filter(Boolean) : git("ls-files").split(/\r?\n/);
   const plan = planFor(files, gatewayInputs());
 
+  const workers = wanted("workers") ? plan.workers.map((worker) => ({ worker, ...workerDeploy(worker, env) })) : [];
+  const deployable = workers.filter((item) => item.command);
   say(`Deploying ${sha.slice(0, 8)}${since ? `, ${files.length} files changed since ${since}` : ", no prod-* tag yet so everything"}:`);
   say(`  Convex     ${plan.convex && wanted("convex") ? "deploy" : "unchanged"}`);
-  say(`  Vercel     ${wanted("web") ? (plan.web ? "push and wait" : "push (no app change)") : "skipped"}`);
-  say(`  Workers    ${plan.workers.length && wanted("workers") ? plan.workers.join(", ") : "unchanged"}`);
+  say(`  Workers    ${workers.length ? workers.map((item) => (item.command ? item.worker : `${item.worker} (${item.skip ? `skipped: ${item.skip}` : item.error})`)).join(", ") : "unchanged"}`);
   say(`  Gateway    ${plan.gateway && wanted("gateway") ? "deploy" : "unchanged"}`);
+  say(`  Vercel     ${wanted("web") ? (plan.web ? "push and wait" : "push (no app change)") : "skipped"}`);
   if (plan.bridge) say("  Bridge     changed: it ships by its own release tag, never from here.");
   if (!run) {
     say("\nNothing ran. Add --yes to deploy.");
     return;
   }
 
-  const needs = [
-    ...(plan.convex && wanted("convex") ? ["CONVEX_DEPLOY_KEY"] : []),
-    ...(plan.workers.length && wanted("workers") ? ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"] : []),
-    ...(plan.gateway && wanted("gateway") ? ["FLY_API_TOKEN"] : []),
-  ];
-  const absent = missing(env, needs);
-  if (absent.length) fail(`Missing in .env.deploy.production or .env.deploy.tools: ${absent.join(", ")}`);
+  const absent = missing(env, plan.convex && wanted("convex") ? ["CONVEX_DEPLOY_KEY"] : []);
+  if (absent.length) fail(`Missing in .env.deploy.production: ${absent.join(", ")}`);
+  const broken = workers.find((item) => item.error);
+  if (broken) fail(`Worker ${broken.worker}: ${broken.error}.`);
+  if (deployable.length && missing(env, ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]).length &&
+    !signedIn("npx", ["wrangler", "whoami"], resolve(ROOT, "workers", deployable[0].worker)))
+    fail("Cloudflare: set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in .env.deploy.tools, or run `npx wrangler login`.");
+  if (plan.gateway && wanted("gateway") && missing(env, ["FLY_API_TOKEN"]).length && !signedIn("fly", ["auth", "whoami"], ROOT))
+    fail("Fly: set FLY_API_TOKEN in .env.deploy.tools, or run `fly auth login`.");
 
   if (plan.convex && wanted("convex")) step("Convex", "npx", ["convex", "deploy", "--yes"]);
+  for (const item of deployable) step(`Worker ${item.worker}`, item.command, item.args, { cwd: resolve(ROOT, "workers", item.worker) });
+  if (plan.gateway && wanted("gateway"))
+    step("Gateway", "fly", ["deploy", ".", "-c", "deploy/collaboration-gateway/fly.toml", "--ha=false"]);
   if (wanted("web")) {
     step("Push main", "git", ["push", "origin", "main"]);
     if (plan.web) await waitForVercel(sha);
   }
-  if (wanted("workers"))
-    for (const worker of plan.workers) step(`Worker ${worker}`, "npx", ["wrangler", "deploy"], { cwd: resolve(ROOT, "workers", worker) });
-  if (plan.gateway && wanted("gateway"))
-    step("Gateway", "fly", ["deploy", ".", "-c", "deploy/collaboration-gateway/fly.toml", "--ha=false"]);
 
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, "").replace("T", "-");
   const tag = `prod-${stamp}`;

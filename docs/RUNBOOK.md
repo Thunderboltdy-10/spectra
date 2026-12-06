@@ -17,6 +17,9 @@ go in this file or in git.
 Worker URLs: `https://spectra-blobs.pablo-martinez-dovale.workers.dev` and
 `https://spectra-events.pablo-martinez-dovale.workers.dev`.
 
+How the Cloudflare parts work, where each of their settings lives, and the
+steps that move the remaining files to R2: `CLOUDFLARE.md`.
+
 ## Where the keys live
 
 All git-ignored, at the repository root, plain `KEY="value"` lines:
@@ -52,19 +55,29 @@ npm run deploy:prod            # shows what would deploy
 npm run deploy:prod -- --yes   # deploys it
 ```
 
-It deploys only what changed since the last `prod-*` tag, in this order:
+It deploys only what changed since the last `prod-*` tag (everything when
+there is none yet), in this order, so each part only calls parts already out:
 
 1. **Convex** when `convex/` or `shared/` changed. Functions go first so the new
    app never calls one that isn't there. Changes must work with the app and
    Bridges still running the old code.
-2. **Push `main`**; Vercel builds it. The script waits for the build when
-   `VERCEL_TOKEN` is set.
-3. **Workers** whose folder changed.
-4. **Gateway** when any file its Dockerfile copies changed (the script reads
+2. **Workers** whose folder changed, each with its own `npm run deploy`. The
+   events worker gets production's Convex site address
+   (`NEXT_PUBLIC_CONVEX_SITE_URL`) in place of the local one in its
+   `wrangler.jsonc`. The telemetry worker is skipped until its D1 database
+   exists (`workers/telemetry/README.md`).
+3. **Gateway** when any file its Dockerfile copies changed (the script reads
    the `COPY` lines), or the Dockerfile or `fly.toml` did. Always one machine:
    `--ha=false`.
+4. **Push `main`**; Vercel builds it. The script waits for the build when
+   `VERCEL_TOKEN` is set.
 5. Tags the commit `prod-<date>-<time>` and lists the one-off jobs below that
    are still open.
+
+Workers and the gateway use `CLOUDFLARE_API_TOKEN` and `FLY_API_TOKEN` from
+`.env.deploy.tools` when they are there, and otherwise this computer's
+`npx wrangler login` and `fly auth login`. The script checks both before
+anything runs.
 
 Spectra for desktop is never released from here: only Pablo pushes a
 `desktop-v*` tag.
@@ -88,8 +101,8 @@ Run with `node scripts/ops/with-prod.mjs npx convex run <function> '<args>'`.
 Tick an entry once it has run on production.
 
 - [ ] Move the older images, collaboration snapshots, chat attachments and
-  desktop backups to R2, after the release that sends their new bytes there
-  (deploy Convex, then the blob Worker, then the web app and gateway). With
+  desktop backups to R2 (`CLOUDFLARE.md`, step 2), after the release that
+  sends their new bytes there (`npm run deploy:prod` keeps the order). With
   `BLOB_KEEP_CONVEX_COPIES=1` still set, for each of `artifactAssets`,
   `collaborationDurablePayloads`, `spectraRunAttachments` and `deviceBackups`:
   `blobMoverTables:move '{"table":"<table>","cursor":null}'`, then again with
@@ -97,9 +110,9 @@ Tick an entry once it has run on production.
   and 64 MB; rows it lists under `skipped` stay in Convex and still work.
   Then `blobMover:move '{}'` until it moves 0, for payloads that Spectra for
   desktop versions before this release still send to Convex.
-- [ ] `blobMover:checkMoved` until its cursor is null, for `payloadObjects`,
-  `cloudBindings` and the four tables above, then unset
-  `BLOB_KEEP_CONVEX_COPIES` and run `blobMover:dropConvexCopies` for each of
+- [ ] `blobMover:checkMoved` until its cursor is null (`CLOUDFLARE.md`, steps
+  3 and 4), for `payloadObjects`, `cloudBindings` and the four tables above,
+  then unset `BLOB_KEEP_CONVEX_COPIES` and run `blobMover:dropConvexCopies` for each of
   them. Needs Pablo's go-ahead: the Convex copies can't come back.
 - [ ] After the release that replaces the workspace count components with
   counter rows: `orgNodeTallies:continueCountRebuild '{}'` once, right after

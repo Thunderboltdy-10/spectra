@@ -301,9 +301,10 @@ hour) were bugs, fixed, and are left out of "a normal day".
 | A normal day on Spectra 3.0 (December 6, adjusted for one-off moves) | About 11,800 | About 500 MB | The same |
 | After the December pass (projected from each function's share) | About 8,000 | About 120 MB | 53 fewer indexes; sync runs after 14 days |
 
-The cut is about 88% of I/O against the days before 3.0 and about 76% against 3.0 alone; a third of the calls. A
-normal day now costs about $1.40 a month of I/O and $0.26 of storage beyond the included amounts, and calls stay
-inside the included million.
+The cut is about 88% of I/O against the days before 3.0 and about 76% against 3.0 alone; a third of the calls. In
+dollars, I/O beyond the included gigabyte goes from about $6 a month (before 3.0) and $3 (3.0) to about $0.55;
+stored rows from 1.43 GB to about 1.25 GB once the old sync runs are gone, about $0.15 a month beyond the included
+half gigabyte. Calls stay inside the included million.
 
 **Where it went, and what changed:**
 

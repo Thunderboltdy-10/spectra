@@ -5,6 +5,7 @@ import type { MutationCtx } from "./_generated/server";
 import { resolveConflict, RESOLVE_INLINE_PROJECTIONS } from "./managebac";
 import { observeDatabase } from "../scripts/perf-read-ledger";
 import { bridgeKey, calendarFixture, identity } from "../scripts/test-fixtures/managebac-calendar";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 const classmates = 240;
@@ -103,7 +104,7 @@ describe("ManageBac conflict reads stay bounded for a large class", () => {
     expect(scanned(measured.reads, "externalProjections")).toBeLessThanOrEqual(RESOLVE_INLINE_PROJECTIONS + 1);
     expect(await f.t.run(ctx => ctx.db.get(f.schoolConflictId))).toMatchObject({ status: "open", projectionResolution: "detach" });
 
-    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    await f.t.finishAllScheduledFunctions(pumpTimers());
     const after = await f.t.run(async ctx => ({
       projections: await Promise.all([f.ownId, ...f.classmateIds].map(id => ctx.db.get(id))),
       conflict: await ctx.db.get(f.schoolConflictId),

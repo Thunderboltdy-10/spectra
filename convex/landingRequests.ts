@@ -115,6 +115,62 @@ export const recordSignIn = mutation({
   },
 });
 
+/**
+ * The school a person with no school says they are from, so the platform team
+ * can add them to it. Their address comes from the session; saying it again
+ * puts the request back among the open ones.
+ */
+export const setMySchool = mutation({
+  args: { school: v.string() },
+  handler: async (ctx, args) => {
+    const identity = await getAuthenticatedIdentity(ctx);
+    if (!identity.email || identity.emailVerified !== true)
+      throw new Error("AUTH_EMAIL_UNVERIFIED: Confirm your email first.");
+    const school = args.school.trim().replace(/\s+/g, " ").slice(0, 300);
+    if (!school) throw new Error("SCHOOL_NAME_REQUIRED: Write your school's name.");
+    if (await getAuthenticatedActor(ctx)) return { status: "skipped" as const };
+    const email = identity.email.trim().toLowerCase().slice(0, 320);
+    const now = Date.now();
+    const earlier = await ctx.db
+      .query("landingRequests")
+      .withIndex("by_email", (q) => q.eq("email", email))
+      .first();
+    if (earlier) {
+      await ctx.db.patch(earlier._id, { school, status: "new", updatedAt: now, signedInAt: now });
+      return { status: "saved" as const };
+    }
+    await ctx.db.insert("landingRequests", {
+      email,
+      name: (identity.name ?? identity.givenName ?? "").trim().replace(/\s+/g, " ").slice(0, 200),
+      school,
+      role: "",
+      message: "",
+      usesManageBac: false,
+      source: "sign_in",
+      signedInAt: now,
+      status: "new",
+      createdAt: now,
+      updatedAt: now,
+    });
+    return { status: "saved" as const };
+  },
+});
+
+/** The school this person last said they are from, for their own waiting page. */
+export const mySchool = query({
+  args: {},
+  handler: async (ctx) => {
+    const identity = await getAuthenticatedIdentity(ctx);
+    const email = identity.email?.trim().toLowerCase();
+    if (!email) return null;
+    const row = await ctx.db
+      .query("landingRequests")
+      .withIndex("by_email", (q) => q.eq("email", email))
+      .first();
+    return row?.school || null;
+  },
+});
+
 export const list = query({
   args: { open: v.boolean() },
   handler: async (ctx, args) => {

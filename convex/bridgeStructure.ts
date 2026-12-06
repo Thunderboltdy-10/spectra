@@ -378,7 +378,8 @@ export const complete = mutation({
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
     const request = await ctx.db.get(args.requestId);
-    if (!request || request.deviceId !== device._id || request.accountId !== device.accountId) throw new Error("STRUCTURE_REQUEST_NOT_OWNED");
+    // Answered, not thrown: a Bridge retries a thrown acknowledgement forever.
+    if (!request || request.deviceId !== device._id || request.accountId !== device.accountId) return { state: "failed" as const, ignored: true, reason: "request-gone" };
     // Replaying a lost response must not alter a later replica move.
     if (["verified", "failed", "conflicted", "ignored"].includes(request.state)) return { state: request.state };
     if (!matchesStructureClaim(request, args)) return { state: request.state, ignored: true, reason: "stale-claim" };

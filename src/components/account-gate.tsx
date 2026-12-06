@@ -4,7 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useAuth, useClerk, useUser } from "@clerk/nextjs";
 import { usePathname } from "next/navigation";
-import { useConvexAuth } from "convex/react";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { api } from "../../convex/_generated/api";
 import { useAccountSession } from "@/features/spectra/data/shared-queries";
 import { Button } from "@/components/ui/button";
 import { AuthShell } from "@/components/auth/auth-shell";
@@ -64,6 +65,100 @@ function Blocked({
   );
 }
 
+/**
+ * Asks which school the person is from, so the platform team can add them.
+ * Once said, it shows what they said and lets them change it.
+ */
+function SchoolAsk() {
+  const saved = useQuery(api.landingRequests.mySchool, {});
+  const save = useMutation(api.landingRequests.setMySchool);
+  const [school, setSchool] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [state, setState] = useState<"idle" | "saving" | "error">("idle");
+  if (saved === undefined) return null;
+  if (saved && !editing)
+    return (
+      <div className="flex flex-col gap-1.5 rounded-control border border-[var(--border-default)] bg-[var(--bg-elevated)] px-4 py-3">
+        <p className="text-ui text-[var(--text-primary)]">
+          We&apos;ll add you to <span className="font-medium">{saved}</span> and email you when it&apos;s ready.
+        </p>
+        <button
+          type="button"
+          className="self-start text-caption font-medium text-[var(--text-secondary)] underline underline-offset-2"
+          onClick={() => {
+            setSchool(saved);
+            setEditing(true);
+          }}
+        >
+          Change school
+        </button>
+      </div>
+    );
+  return (
+    <form
+      className="flex flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!school.trim()) return;
+        setState("saving");
+        void save({ school })
+          .then(() => {
+            setState("idle");
+            setEditing(false);
+          })
+          .catch(() => setState("error"));
+      }}
+    >
+      <label className="text-ui font-medium text-[var(--text-primary)]" htmlFor="account-gate-school">
+        Your school
+      </label>
+      <input
+        id="account-gate-school"
+        value={school}
+        onChange={(event) => setSchool(event.target.value)}
+        autoComplete="organization"
+        maxLength={300}
+        placeholder="School name and city"
+        className="h-11 rounded-control border border-[var(--border-default)] bg-[var(--bg-elevated)] px-3 text-body text-[var(--text-primary)]"
+      />
+      {state === "error" ? (
+        <p role="alert" className="text-caption text-[var(--danger)]">
+          That didn&apos;t send. Try again.
+        </p>
+      ) : null}
+      <Button variant="primary" size="lg" className="w-full" type="submit" disabled={state === "saving" || !school.trim()}>
+        Send
+      </Button>
+    </form>
+  );
+}
+
+/**
+ * A signed-in person with no school who has an invitation waiting: it is taken
+ * up at once, no link or button needed, and the app reloads into the school.
+ */
+function useWaitingInvitation(enabled: boolean) {
+  const accept = useMutation(api.memberships.acceptMyInvitation);
+  const [state, setState] = useState<"checking" | "none">("checking");
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    void accept({})
+      .then((result) => {
+        if (!live) return;
+        if (result.joined) window.location.reload();
+        else setState("none");
+      })
+      .catch(() => {
+        if (live) setState("none");
+      });
+    return () => {
+      live = false;
+    };
+  }, [accept, enabled]);
+  return enabled ? state : "none";
+}
+
 export function AccountGate({
   children,
   bare,
@@ -79,6 +174,12 @@ export function AccountGate({
   const session = useAccountSession();
   const [registration, setRegistration] = useState<Registration>("idle");
   const [attempt, setAttempt] = useState(0);
+  const schoolless = Boolean(
+    session &&
+      !session.catalog &&
+      !session.memberships.some((row) => row.status === "active" && row.school?.status !== "active"),
+  );
+  const waiting = useWaitingInvitation(schoolless);
 
   const missing = isLoaded && Boolean(userId) && isAuthenticated && session === null;
   useEffect(() => {
@@ -101,14 +202,10 @@ export function AccountGate({
     if (registration === "refused")
       return (
         <Blocked
-          title="No invitation for this email"
-          detail="Spectra is by invitation. Your school invites the exact email you sign up with, and no invitation was sent to this one. Sign out and use the invited email, or ask your school to invite this one."
+          title="Which school are you from?"
+          detail="Spectra opens through your school. Tell us which one and we'll add you, or sign in with the email your school invited."
           email={email}
-          action={
-            <Button asChild variant="primary" size="lg" className="w-full">
-              <Link href="/request-access">How to get an invitation</Link>
-            </Button>
-          }
+          action={<SchoolAsk />}
         />
       );
     if (registration === "in-use")
@@ -143,23 +240,24 @@ export function AccountGate({
   const operatorConsole = session.account.platformOperator && (pathname === "/superadmin" || pathname.startsWith("/superadmin/"));
   if (!session.catalog && operatorConsole) return <>{bare ?? children}</>;
   if (!session.catalog) {
-    const inactiveSchool = session.memberships.some((row) => row.status === "active" && row.school?.status !== "active");
+    if (schoolless && waiting === "checking")
+      return (
+        <div className="grid min-h-dvh place-items-center bg-[var(--bg-primary)] p-6" aria-busy="true">
+          <p className="text-sm text-[var(--text-secondary)]" role="status">Opening your school…</p>
+        </div>
+      );
     return (
       <Blocked
-        title={inactiveSchool ? "Your school is not active" : "Join your school first"}
+        title={schoolless ? "Which school are you from?" : "Your school is not active"}
         detail={
-          inactiveSchool
-            ? "Your school's Spectra is switched off for now. Ask your school administrator about it."
-            : "This account isn't part of a school yet. Open the invitation link your school emailed you to join, or ask them to send a new one."
+          schoolless
+            ? "Your account isn't part of a school yet. Tell us which one and we'll add you."
+            : "Your school's Spectra is switched off for now. Ask your school administrator about it."
         }
         email={email}
         action={
           <>
-            {inactiveSchool ? null : (
-              <Button asChild variant="primary" size="lg" className="w-full">
-                <Link href="/join">Open my invitation</Link>
-              </Button>
-            )}
+            {schoolless ? <SchoolAsk /> : null}
             {session.account.platformOperator ? (
               <Button asChild variant="secondary" size="lg" className="w-full">
                 <Link href="/superadmin">Open the platform console</Link>

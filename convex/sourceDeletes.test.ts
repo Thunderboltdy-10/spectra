@@ -8,6 +8,7 @@ import type { Id } from "./_generated/dataModel";
 import { loadSourceDeleteNotices, SOURCE_DELETE_NOTICES } from "./sourceDeletes";
 import { observeDatabase } from "../scripts/perf-read-ledger";
 import { MASS_HOLD_OVER } from "../shared/sync-protocol";
+import { pumpTimers } from "../src/test/convex-timers";
 
 /*
  * A delete at the source never takes the content (02-sync.md): what a
@@ -129,7 +130,7 @@ describe("a delete on the computer", () => {
 
     vi.useFakeTimers();
     await world.me.mutation(api.sourceDeletes.settleHeld, { needsYouId: entry!._id, choice: "keep-held" });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
     expect(await world.needsYou()).toEqual([]);
     expect((await world.rows()).every((row) => row.state === "kept")).toBe(true);
     expect(await world.live(world.works[0]!)).toBe(true);
@@ -143,7 +144,7 @@ describe("a delete on the computer", () => {
     const [entry] = await world.needsYou();
     vi.useFakeTimers();
     await world.me.mutation(api.sourceDeletes.settleHeld, { needsYouId: entry!._id, choice: "trash-held" });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
     expect(await world.live(world.works[0]!)).toBe(false);
     expect((await world.rows()).every((row) => row.state === "trashed")).toBe(true);
   });

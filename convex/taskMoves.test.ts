@@ -10,6 +10,7 @@ import { ensurePlannerProjection, ensureTimetableProjection } from "./managebac"
 import { contentWasUsed, handStep, settleTaskMoves, step, TASK_MOVE_PAGE, TASK_MOVE_UNDO_MS } from "./taskMoves";
 import { createTaskWork, syncTaskWorkProjection } from "./calendarTaskWork";
 import { observeDatabase } from "../scripts/perf-read-ledger";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 const identity = { subject: "task-moves", email: "tasks@example.test", emailVerified: true as const };
@@ -82,7 +83,7 @@ async function oldTask(f: Fixture, key: string, title: string) {
 
 async function runMove(f: Fixture) {
   await f.student.mutation(api.taskMoves.begin, {});
-  await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+  await f.t.finishAllScheduledFunctions(pumpTimers());
   return f.t.run(async (ctx) => ctx.db.query("taskMoves").withIndex("by_account", (q) => q.eq("accountId", f.accountId)).first());
 }
 
@@ -149,7 +150,7 @@ describe("School tasks moving out of the Library", () => {
     await runMove(f);
     await oldTask(f, "a5", "A plan made later");
     const again = await f.student.mutation(api.taskMoves.begin, {});
-    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    await f.t.finishAllScheduledFunctions(pumpTimers());
     expect(again).toMatchObject({ state: "done", removed: 1 });
     // One move for school tasks and one for hand-made ones, each made once.
     expect(await f.t.run((ctx) => ctx.db.query("taskMoves").collect())).toHaveLength(2);
@@ -166,7 +167,7 @@ describe("School tasks moving out of the Library", () => {
     await runMove(f);
     expect(await f.student.query(api.taskMoves.mine, {})).toMatchObject({ canUndo: true, removed: 1, plans: 1 });
     await f.student.mutation(api.taskMoves.undo, {});
-    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    await f.t.finishAllScheduledFunctions(pumpTimers());
     expect(await f.t.run((ctx) => ctx.db.get(untouched.artifactId))).toMatchObject({ status: "active", title: "Map work" });
     expect((await nodesOf(f, untouched.artifactId)).filter((node) => node.deletedAt === undefined)).toHaveLength(1);
     expect(await f.t.run((ctx) => ctx.db.get(used.artifactId))).toMatchObject({ title: "Research" });
@@ -264,7 +265,7 @@ describe("Hand-made tasks becoming rows", () => {
     await runMove(f);
     await f.student.mutation(api.calendar.editPersonalItem, { itemId: task.itemId, title: "Buy winter boots", notes: "Size 42" });
     await f.student.mutation(api.taskMoves.undo, { round: "hand" });
-    await f.t.finishAllScheduledFunctions(vi.runAllTimers);
+    await f.t.finishAllScheduledFunctions(pumpTimers());
     const work = await f.t.run((ctx) => ctx.db.get(task.artifactId));
     expect(work).toMatchObject({ status: "active", title: "Buy winter boots", content: { taskTitle: "Buy winter boots", description: "Size 42" } });
     expect((await nodesOf(f, task.artifactId)).filter((node) => node.deletedAt === undefined)).toHaveLength(1);

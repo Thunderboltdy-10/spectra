@@ -23,7 +23,7 @@ import { addConnectorSend, connectorSendsToday } from "./costCanary";
 import { dropConnectionLayers } from "./calendarLayers";
 import {
   BINDINGS_PER_WORK, DAY_MS, PERSON_SENDS_PER_DAY, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
-  REMOTE_GONE_KEEP_MS, RETRY_DELAYS_MS, SCAN_DELAY_MS, SEND_STALE_MS, budgetOpensAt, flagBinding, idleFor,
+  REMOTE_GONE_KEEP_MS, RETRY_DELAYS_MS, SCAN_DELAY_MS, SEND_STALE_MS, budgetOpensAt, flagBinding, idleFor, nextScanDelay,
   LAST_COPY, LOST_ACCESS_ERRORS, UNTRASH, providerLabel, FLAPPING, SYNC_BUDGET, connectionOpensAt, flapping, forgetBase, hasBase, removeBinding, spendConnection, turned, spend, type SyncCtx,
 } from "./cloudSyncShared";
 
@@ -351,7 +351,7 @@ export const finish = internalMutation({
       // The provider asked us to wait: its own window, not a try used up.
       const limited = /RATE_LIMITED(?::(\d+))?/.exec(error);
       if (limited) {
-        await wait(ctx, row, at + Math.max(30_000, Number(limited[1] ?? 0) * 1_000), { lastError: note });
+        await wait(ctx, row, at + rateLimitDelay(Number(limited[1] ?? 0) * 1_000, row.changedAt, at), { lastError: note });
         return { state: "retrying" as const };
       }
       const delay = RETRY_DELAYS_MS[row.attempts];
@@ -377,6 +377,15 @@ export const finish = internalMutation({
     return { state: "continuing" as const };
   },
 });
+
+/**
+ * How long to wait when the provider says "too many requests": its own window,
+ * at least 30 s, and longer the longer this change has been held back (up to
+ * 30 min), so a provider that keeps refusing isn't asked twice a minute forever.
+ */
+export function rateLimitDelay(providerWaitMs: number, changedAt: number, now: number) {
+  return Math.max(providerWaitMs, Math.min(30 * 60_000, Math.max(30_000, now - changedAt)));
+}
 
 function liveRootRoom(ctx: Pick<QueryCtx, "db">, workId: Id<"spectraArtifacts">) {
   return ctx.db.query("collaborationRooms")
@@ -720,8 +729,9 @@ export const googlePing = internalMutation({
     if (await platformStopped(ctx, "background")) return { status: "stopped" as const };
     const at = Date.now();
     if (connection.changesDueAt && connection.changesDueAt > at - SEND_STALE_MS) return { status: "queued" as const };
-    await ctx.db.patch(connection._id, { changesDueAt: at + SCAN_DELAY_MS, updatedAt: at });
-    await ctx.scheduler.runAfter(SCAN_DELAY_MS, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id, provider: connection.provider } });
+    const delay = nextScanDelay(connection.changesScannedAt, at, SCAN_DELAY_MS);
+    await ctx.db.patch(connection._id, { changesDueAt: at + delay, updatedAt: at });
+    await ctx.scheduler.runAfter(delay, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id, provider: connection.provider } });
     return { status: "scanning" as const };
   },
 });
@@ -744,7 +754,7 @@ export const flagChanges = internalMutation({
   handler: async (ctx, args) => {
     const connection = await ctx.db.get(args.connectionId);
     if (!connection) return { flagged: 0 };
-    await ctx.db.patch(connection._id, { changesPageToken: args.pageToken, changesDueAt: undefined, updatedAt: Date.now() });
+    await ctx.db.patch(connection._id, { changesPageToken: args.pageToken, changesDueAt: undefined, changesScannedAt: Date.now(), updatedAt: Date.now() });
     let flagged = 0;
     for (const item of args.changes.slice(0, 500)) {
       const binding = await ctx.db.query("cloudBindings")

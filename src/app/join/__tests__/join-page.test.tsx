@@ -36,6 +36,20 @@ afterEach(() => {
 });
 
 describe("join page", () => {
+  it("joins at once when the invitation checks out, with no role to pick", async () => {
+    navigation.search = "token=good-token";
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? routeResult({ ok: true, schoolName: "Riverside School" })
+        : routeResult({ outcome: "available", schoolName: "Riverside School", role: "student", emailMatches: true, alreadyMember: false }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    render(<JoinSchoolPage />);
+    await screen.findByRole("heading", { name: /Riverside School/ });
+    expect(screen.queryByRole("button", { name: /Join as/ })).toBeNull();
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => String(init?.body).includes("acceptInvitation"))).toBe(true));
+  });
+
   it("explains where the invitation comes from instead of a Join button that can never enable", () => {
     vi.stubGlobal("fetch", vi.fn());
     render(<JoinSchoolPage />);
@@ -132,10 +146,10 @@ describe("join page", () => {
       }),
     );
     render(<JoinSchoolPage />);
-    await screen.findByRole("heading", { name: "Join Riverside School" });
-    expect(
-      (screen.getByRole("button", { name: "Join as a student" }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+    await screen.findByRole("heading", { name: "Sign in with the invited email" });
+    expect(screen.getByText(/Riverside School invited a different email/)).toBeTruthy();
+    // Nothing joins on the wrong account, and there is no role to pick.
+    expect(screen.queryByRole("button", { name: /Join/ })).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Use a different account" }),
     );

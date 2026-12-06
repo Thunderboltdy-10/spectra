@@ -7,7 +7,7 @@ import {
   resolveActorContext,
 } from "./identityShared";
 import { writeAuditEvent } from "./auditShared";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
@@ -83,77 +83,114 @@ export const acceptInvitation = mutation({
       .unique();
     if (!invitation)
       throw new Error("INVITATION_INVALID: This invitation is unavailable.");
-    if (normalizeEmail(invitation.email) !== actor.account.email)
-      throw new Error(
-        "INVITATION_EMAIL_MISMATCH: Sign in with the invited verified email.",
-      );
-    const now = Date.now();
-    const existing = await getActiveMembership(ctx, actor.accountId);
-    if (invitation.status === "accepted") {
-      if (existing?.schoolId === invitation.schoolId)
-        return {
-          membershipId: existing._id,
-          schoolId: existing.schoolId,
-          alreadyMember: true,
-        };
-      throw new Error("INVITATION_INVALID: This invitation is unavailable.");
-    }
-    if (invitation.status !== "pending")
-      throw new Error("INVITATION_INVALID: This invitation is unavailable.");
-    if (invitation.expiresAt <= now) {
-      await ctx.db.patch(invitation._id, { status: "expired", updatedAt: now });
-      return { expired: true as const, schoolId: invitation.schoolId };
-    }
-    if (existing) {
-      if (existing.schoolId === invitation.schoolId) {
-        throw new Error(
-          "INVITATION_EXISTING_MEMBER_ROLE_CHANGE_REQUIRED: Ask a school administrator to change your role before accepting another invitation.",
-        );
-      }
-      throw new Error(
-        "MEMBERSHIP_SINGLE_SCHOOL: Leave your current school before joining another one.",
-      );
-    }
-    const school = await ctx.db.get(invitation.schoolId);
-    if (!school || school.status !== "active")
-      throw new Error(
-        "INVITATION_SCHOOL_UNAVAILABLE: The school is unavailable.",
-      );
-    const membershipId = await ctx.db.insert("schoolMemberships", {
-      accountId: actor.accountId,
-      schoolId: invitation.schoolId,
-      role: invitation.role,
-      status: "active",
-      joinedAt: now,
-      createdAt: now,
-      updatedAt: now,
-    });
-    await ctx.db.patch(invitation._id, {
-      status: "accepted",
-      acceptedAt: now,
-      updatedAt: now,
-    });
-    await completeOnboardingIfInitialAdmin(
-      ctx,
-      invitation,
-      actor.accountId,
-      now,
-    );
-    await writeAuditEvent(ctx, {
-      actorAccountId: actor.accountId,
-      schoolId: invitation.schoolId,
-      action: "membership.invitation.accepted",
-      targetType: "membership",
-      targetId: membershipId,
-      retentionClass: "security",
-    });
-    return {
-      membershipId,
-      schoolId: invitation.schoolId,
-      alreadyMember: false,
-    };
+    return acceptInvitationRow(ctx, actor, invitation);
   },
 });
+
+/**
+ * Someone with no school opened Spectra without the link: the newest pending
+ * invitation to their verified email is taken up, the same as the link would.
+ * Nothing to take up is an ordinary answer.
+ */
+export const acceptMyInvitation = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await resolveActorContext(ctx);
+    if (await getActiveMembership(ctx, actor.accountId)) return { joined: false as const };
+    const now = Date.now();
+    const pending = (
+      await ctx.db
+        .query("membershipInvitations")
+        .withIndex("by_email_status", (q) => q.eq("email", actor.account.email).eq("status", "pending"))
+        .take(20)
+    )
+      .filter((row) => row.expiresAt > now)
+      .sort((left, right) => right.createdAt - left.createdAt);
+    for (const invitation of pending) {
+      const school = await ctx.db.get(invitation.schoolId);
+      if (!school || school.status !== "active") continue;
+      const result = await acceptInvitationRow(ctx, actor, invitation);
+      return { joined: true as const, schoolId: result.schoolId };
+    }
+    return { joined: false as const };
+  },
+});
+
+async function acceptInvitationRow(
+  ctx: MutationCtx,
+  actor: Awaited<ReturnType<typeof resolveActorContext>>,
+  invitation: Doc<"membershipInvitations">,
+) {
+  if (normalizeEmail(invitation.email) !== actor.account.email)
+    throw new Error(
+      "INVITATION_EMAIL_MISMATCH: Sign in with the invited verified email.",
+    );
+  const now = Date.now();
+  const existing = await getActiveMembership(ctx, actor.accountId);
+  if (invitation.status === "accepted") {
+    if (existing?.schoolId === invitation.schoolId)
+      return {
+        membershipId: existing._id,
+        schoolId: existing.schoolId,
+        alreadyMember: true,
+      };
+    throw new Error("INVITATION_INVALID: This invitation is unavailable.");
+  }
+  if (invitation.status !== "pending")
+    throw new Error("INVITATION_INVALID: This invitation is unavailable.");
+  if (invitation.expiresAt <= now) {
+    await ctx.db.patch(invitation._id, { status: "expired", updatedAt: now });
+    return { expired: true as const, schoolId: invitation.schoolId };
+  }
+  if (existing) {
+    if (existing.schoolId === invitation.schoolId) {
+      throw new Error(
+        "INVITATION_EXISTING_MEMBER_ROLE_CHANGE_REQUIRED: Ask a school administrator to change your role before accepting another invitation.",
+      );
+    }
+    throw new Error(
+      "MEMBERSHIP_SINGLE_SCHOOL: Leave your current school before joining another one.",
+    );
+  }
+  const school = await ctx.db.get(invitation.schoolId);
+  if (!school || school.status !== "active")
+    throw new Error(
+      "INVITATION_SCHOOL_UNAVAILABLE: The school is unavailable.",
+    );
+  const membershipId = await ctx.db.insert("schoolMemberships", {
+    accountId: actor.accountId,
+    schoolId: invitation.schoolId,
+    role: invitation.role,
+    status: "active",
+    joinedAt: now,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await ctx.db.patch(invitation._id, {
+    status: "accepted",
+    acceptedAt: now,
+    updatedAt: now,
+  });
+  await completeOnboardingIfInitialAdmin(
+    ctx,
+    invitation,
+    actor.accountId,
+    now,
+  );
+  await writeAuditEvent(ctx, {
+    actorAccountId: actor.accountId,
+    schoolId: invitation.schoolId,
+    action: "membership.invitation.accepted",
+    targetType: "membership",
+    targetId: membershipId,
+    retentionClass: "security",
+  });
+  return {
+    membershipId,
+    schoolId: invitation.schoolId,
+    alreadyMember: false,
+  };
+}
 
 /**
  * Why an invitation link cannot be used. A preview of an unknown, revoked or

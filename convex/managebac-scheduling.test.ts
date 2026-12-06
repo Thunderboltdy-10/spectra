@@ -7,6 +7,7 @@ import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { failureRetryAt } from "./schoolSyncShared";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 afterEach(() => vi.useRealTimers());
@@ -58,7 +59,7 @@ describe("bounded ManageBac scheduling repair", () => {
     });
     const first = await t.mutation(internal.managebac.scheduleExisting, { limit: 10_000 });
     expect(first).toEqual({ scanned: 100, scheduled: 98, done: false });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
     // One worker wake-up claims any school's due work, so the repair shares wake-ups instead of
     // queuing one per connection, and never wakes for a blocked, unscheduled or revoked one.
     expect(dispatched.length).toBeGreaterThan(0);
@@ -72,7 +73,7 @@ describe("bounded ManageBac scheduling repair", () => {
     const t = convexTest(schema, modules);
     expect(await t.mutation(internal.managebac.scheduleExisting, {}))
       .toEqual({ scanned: 0, scheduled: 0, done: false });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
     expect(await t.mutation(internal.managebac.scheduleExisting, { stream: "students" }))
       .toEqual({ scanned: 0, scheduled: 0, done: true });
   });

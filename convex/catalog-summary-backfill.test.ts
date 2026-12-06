@@ -5,6 +5,7 @@ import schema from "./schema";
 import { internal } from "./_generated/api";
 import { CATALOG_MIGRATION_KEY } from "./catalogPages";
 import { ARTIFACT_SUMMARY_READ_MODEL_VERSION } from "./orgTreeShared";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 const setup = () => convexTest(schema, modules);
@@ -21,7 +22,7 @@ describe("catalog summary backfill runs by itself", () => {
     const t = setup();
     expect(await migration(t)).toBeNull();
     await t.mutation(internal.spectraArtifacts.continueSummaryBackfill, {});
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
     const done = await migration(t);
     expect(done?.state).toBe("complete");
     expect(done?.version).toBe(ARTIFACT_SUMMARY_READ_MODEL_VERSION);

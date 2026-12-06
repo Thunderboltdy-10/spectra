@@ -7,6 +7,7 @@ import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { handle, type Env } from "../workers/blobs/src/index";
 import { MOVER_FILES_PER_RUN } from "./blobMover";
+import { pumpTimers } from "../src/test/convex-timers";
 
 /*
  * File bytes go to R2 (docs/workspace/06-data.md, "Bytes go to R2"). These run
@@ -173,7 +174,7 @@ describe("payload bytes in R2", () => {
       const { removeBinding } = await import("./cloudSyncShared");
       await removeBinding(ctx, (await ctx.db.get(bindingId))!);
     });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
     vi.useRealTimers();
     expect(store.kept.has(row!.baseBlobKey!)).toBe(false);
   });

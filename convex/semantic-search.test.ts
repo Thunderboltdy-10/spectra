@@ -12,6 +12,7 @@ import { createSemanticWorld, drainIndexQueue, indexEverything, insertArtifact, 
   type SemanticWorld } from "../scripts/semantic-eval/world";
 import { enqueueSemanticItem } from "./semanticQueue";
 import type { SemanticSearchResponse } from "../shared/semantic-types";
+import { pumpTimers } from "../src/test/convex-timers";
 
 vi.mock("./env", async (importOriginal) => ({ ...await importOriginal<typeof import("./env")>(), getOpenRouterApiKey: () => "synthetic-test" }));
 
@@ -107,7 +108,7 @@ describe("semantic search over the fixture corpus", () => {
     expect(deck.location).toMatch(/^Slide \d/);
     expect(deck.snippet).toBeTruthy();
 
-    await world.t.finishAllScheduledFunctions(vi.runAllTimers);
+    await world.t.finishAllScheduledFunctions(pumpTimers());
     const cached = await world.ana.action(api.semantic.related, { itemId: world.ids["a-cell-notes"]! });
     expect(cached.cached).toBe(true);
     expect(cached.results.map((result) => result.itemId)).toEqual(relatedIds);

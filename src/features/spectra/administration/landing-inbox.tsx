@@ -17,7 +17,18 @@ import { AdminSectionHeader } from "./shared";
 import { getAdministration, mutateAdministration } from "./api";
 import { ROLE_OPTIONS, roleName, type SchoolRole } from "./people/people-model";
 
-type Invitee = { requestId: Id<"landingRequests">; email: string; name: string };
+type Invitee = { requestId: Id<"landingRequests">; email: string; name: string; school: string };
+
+/** The school a person named, matched loosely against the real ones. */
+export function matchSchool(said: string, schools: Array<{ schoolId: string; name: string }>) {
+  const key = (value: string) => value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  const wanted = key(said);
+  if (!wanted) return undefined;
+  return (
+    schools.find((school) => key(school.name) === wanted) ??
+    schools.find((school) => key(school.name).includes(wanted) || wanted.includes(key(school.name)))
+  );
+}
 
 /**
  * Walkthrough requests from the landing page, and people who signed in with
@@ -65,12 +76,12 @@ export function LandingInbox() {
               <div className="min-w-0">
                 <p className="text-micro text-[var(--text-tertiary)]">
                   {item.source === "sign_in"
-                    ? "Signed in, no school"
+                    ? "Signed in, no school yet"
                     : `${item.role || "Walkthrough"}${item.usesManageBac ? ", uses ManageBac" : ", no ManageBac"}${item.signedInAt ? ", has signed in" : ""}`}
                 </p>
                 <p className="mt-1 text-ui font-medium text-[var(--text-primary)]">
                   {item.name || item.email}
-                  {item.school ? `, ${item.school}` : ""}
+                  {item.school ? (item.source === "sign_in" ? `, from ${item.school}` : `, ${item.school}`) : ""}
                 </p>
                 {item.message ? <p className="mt-1 whitespace-pre-wrap text-ui text-[var(--text-secondary)]">{item.message}</p> : null}
                 <p className="mt-1.5 text-micro text-[var(--text-secondary)]">
@@ -83,7 +94,7 @@ export function LandingInbox() {
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {view === "open" ? (
                     <>
-                      <Button size="sm" variant="secondary" onClick={() => setInviting({ requestId: item.requestId, email: item.email, name: item.name })}>
+                      <Button size="sm" variant="secondary" onClick={() => setInviting({ requestId: item.requestId, email: item.email, name: item.name, school: item.school })}>
                         Invite to a school
                       </Button>
                       <Button size="sm" variant="ghost" onClick={() => move(item.requestId, "answered")}>
@@ -150,7 +161,8 @@ function InviteToSchool({
         if (!live) return;
         const active = result.schools.filter((school) => school.status === "active");
         setSchools(active);
-        setSchoolId((current) => (active.some((school) => school.schoolId === current) ? current : (active[0]?.schoolId ?? "")));
+        const named = matchSchool(invitee?.school ?? "", active);
+        setSchoolId((current) => named?.schoolId ?? (active.some((school) => school.schoolId === current) ? current : (active[0]?.schoolId ?? "")));
       })
       .catch((error) => {
         if (!live) return;
@@ -160,6 +172,8 @@ function InviteToSchool({
     return () => {
       live = false;
     };
+    // The invitee's stated school only matters when the dialog opens for them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   async function send() {

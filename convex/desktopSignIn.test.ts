@@ -4,6 +4,7 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api } from "./_generated/api";
 import { DESKTOP_SIGN_IN_TTL_MS } from "./desktopSignIn";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 const id = (fill: string) => fill.repeat(64);
@@ -54,7 +55,7 @@ describe("desktop sign-in handoff", () => {
     expect(await t.query(api.desktopSignIn.waiting, { handoffId: id("f") })).toBe(false);
     expect(await t.mutation(api.desktopSignIn.take, { handoffId: id("f") })).toBeNull();
     await me.mutation(api.desktopSignIn.hand, { handoffId: id("0"), sealed });
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
     expect(await t.run((ctx) => ctx.db.query("desktopSignIns").collect())).toHaveLength(0);
   });
 });

@@ -243,6 +243,13 @@ function platformNeeds(data: PlatformAdministrationOverview, onTab: (tab: Tab) =
       detail: "Requests schools sent to the platform team.",
       action: <InlineLink onClick={() => onTab("requests")}>Answer</InlineLink>,
     });
+  if (data.queues.openLanding)
+    needs.push({
+      id: "landing",
+      title: `${data.queues.openLanding} ${data.queues.openLanding === 1 ? "person is" : "people are"} waiting to join Spectra`,
+      detail: "Walkthrough requests, and people who signed in with no school, some saying which school they're from.",
+      action: <InlineLink onClick={() => onTab("requests")}>Answer</InlineLink>,
+    });
   if (data.queues.openFeedback)
     needs.push({
       id: "feedback",

@@ -675,9 +675,13 @@ export const syncFailed = internalMutation({
 export const refreshLinks = internalMutation({
   args: {},
   handler: async (ctx) => {
-    const due = await ctx.db.query("calendarLayers").withIndex("by_source_checked", (q) => q.eq("source", "link").lt("checkedAt", Date.now() - LINK_EVERY_MS)).take(40);
+    // Hidden layers and people away stay due without being fetched, so more
+    // are read than fetched: taking only 40 let 40 of those block everyone.
+    const due = await ctx.db.query("calendarLayers").withIndex("by_source_checked", (q) => q.eq("source", "link").lt("checkedAt", Date.now() - LINK_EVERY_MS)).take(200);
     let scheduled = 0;
-    for (const [index, layer] of due.entries()) {
+    for (const layer of due) {
+      if (scheduled >= 40) break;
+      const index = scheduled;
       if (!layer.shown) continue;
       if (layer.accountId) {
         const account = await ctx.db.get(layer.accountId);

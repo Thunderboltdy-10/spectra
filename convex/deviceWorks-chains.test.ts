@@ -5,6 +5,7 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 const owner = { subject: "device-chain-owner", email: "owner@device-chain.test", emailVerified: true };
@@ -178,7 +179,7 @@ describe("artifact kept on computers", () => {
     for (let index = 0; index < 120; index += 1) await backup(t, accountId, "store-A", index, false);
     const { deleted } = await t.withIdentity(owner).mutation(api.deviceWorks.deleteBackups, {});
     expect(deleted).toBe(100);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
     expect(await t.run((ctx) => ctx.db.query("deviceBackups").collect())).toHaveLength(0);
     vi.useRealTimers();
   });

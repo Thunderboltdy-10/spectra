@@ -31,6 +31,12 @@ const BACKFILL_STEP_MS = 2_000;
 const BACKFILL_FULL_QUEUE_MS = 30_000;
 const RECOVER_PAGE = 25;
 const RECOVER_AFTER_MS = 30 * 60_000;
+const RECOVER_SCAN = 200;
+export const MAX_RECOVERIES = 4;
+/** Recovery n waits RECOVER_AFTER_MS × 4ⁿ after the last try (30 min, 2 h, 8 h, 32 h), then stops. */
+export function recoveryDue(recoveries: number, indexedAt: number, now: number) {
+  return recoveries < MAX_RECOVERIES && now - indexedAt >= RECOVER_AFTER_MS * 4 ** recoveries;
+}
 
 const vKind = vSemanticKind;
 
@@ -313,7 +319,8 @@ export const finalizeItem = internalMutation({
       embeddingState: args.embeddingState === "disabled" ? "disabled" as const : complete ? "complete" as const : "pending" as const,
       centroid: itemCentroid, ...vectorKeysFor(itemCentroid ? version! : undefined, args.kind, args.itemId, args.scope) };
     const item = await ctx.db.query("semanticItems").withIndex("by_item", (q) => q.eq("itemKind", args.kind).eq("itemId", args.itemId)).unique();
-    if (item) await ctx.db.patch(item._id, fields);
+    // A new outcome starts the recovery count over.
+    if (item) await ctx.db.patch(item._id, { ...fields, recoveries: fields.embeddingState === "pending" ? item.recoveries : undefined });
     else await ctx.db.insert("semanticItems", { itemKind: args.kind, itemId: args.itemId, ...fields });
     if (row.rerun) {
       await ctx.db.patch(row._id, { status: "waiting", rerun: false, leaseOwner: undefined, attempts: 0, dueAt: now + 2_000,
@@ -464,13 +471,19 @@ export const maintain = internalMutation({
       await ctx.db.query("semanticIndexQueue").withIndex("by_status_due", (q) => q.eq("status", "running").lte("dueAt", now)).first();
     if (due) await ctx.scheduler.runAfter(0, internal.semanticIndex.dispatch, {});
     // Items whose vectors failed through every retry (a long outage) try again, a page at a time.
+    // Each item is recovered at most MAX_RECOVERIES times, further apart each
+    // time; one that can never be embedded would otherwise cost six embedding
+    // tries every half hour, forever. Editing the item indexes it afresh.
     const stalled = await ctx.db.query("semanticItems")
-      .withIndex("by_state", (q) => q.eq("embeddingState", "pending").lte("indexedAt", now - RECOVER_AFTER_MS)).take(RECOVER_PAGE);
+      .withIndex("by_state", (q) => q.eq("embeddingState", "pending").lte("indexedAt", now - RECOVER_AFTER_MS)).take(RECOVER_SCAN);
     let recovered = 0;
     for (const item of stalled) {
+      if (recovered >= RECOVER_PAGE) break;
+      if (!recoveryDue(item.recoveries ?? 0, item.indexedAt, now)) continue;
       const queued = await ctx.db.query("semanticIndexQueue")
         .withIndex("by_item", (q) => q.eq("itemKind", item.itemKind).eq("itemId", item.itemId)).unique();
       if (queued) continue;
+      await ctx.db.patch(item._id, { recoveries: (item.recoveries ?? 0) + 1 });
       await enqueueSemanticItem(ctx, item.itemKind, item.itemId, { schoolId: item.schoolId });
       recovered += 1;
     }

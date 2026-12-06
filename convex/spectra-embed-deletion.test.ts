@@ -4,6 +4,7 @@ import aggregateTest from "@convex-dev/aggregate/test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 const identity = {
@@ -88,7 +89,7 @@ describe("Spectra embed deletion lifecycle", () => {
       });
 
       const deletion = await t.withIdentity(identity).mutation(api.spectraArtifacts.permanentlyDelete, { artifactId });
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      await t.finishAllScheduledFunctions(pumpTimers());
 
       const result = await t.run(async (ctx) => ({
         artifact: await ctx.db.get(artifactId),

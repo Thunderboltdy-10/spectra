@@ -100,6 +100,11 @@ function rememberPublicShareToken(token: string) {
   }
 }
 
+/** 15 s after a change, doubling with each refresh that found none, up to 5 min. */
+export function publicRefreshDelay(quietLoads: number) {
+  return Math.min(5 * 60_000, 15_000 * 2 ** Math.min(quietLoads, 5));
+}
+
 function forgetPublicShareToken() {
   try {
     window.sessionStorage.removeItem(PUBLIC_SHARE_RETURN_KEY);
@@ -512,6 +517,9 @@ export function PublicShareShell() {
   const [openArtifactId, setOpenArtifactId] = useState<string | null>(null);
   const loadGenerationRef = useRef(0);
   const shownRef = useRef(false);
+  // What the last load showed, so a quiet refresh can tell nothing changed.
+  const shownSignatureRef = useRef("");
+  const quietLoadsRef = useRef(0);
 
   const load = useCallback(async (background = false) => {
     const generation = ++loadGenerationRef.current;
@@ -562,6 +570,9 @@ export function PublicShareShell() {
       }
       forgetPublicShareToken();
       shownRef.current = true;
+      const signature = JSON.stringify(payload.projection);
+      quietLoadsRef.current = signature === shownSignatureRef.current ? quietLoadsRef.current + 1 : 0;
+      shownSignatureRef.current = signature;
       setProjection(payload.projection);
       setState("ready");
     } catch (error) {
@@ -586,16 +597,29 @@ export function PublicShareShell() {
   useEffect(() => {
     void load();
     const refresh = () => void load(false);
-    const refreshInBackground = () => {
-      if (document.visibilityState === "visible") void load(true);
+    // Every load downloads the whole shared work again, so a view left open
+    // asks less often while nothing changes: 15 s, doubling to 5 min. Coming
+    // back to the tab looks at once and starts over.
+    let timer = 0;
+    const later = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === "visible") void load(true).finally(later);
+        else later();
+      }, publicRefreshDelay(quietLoadsRef.current));
     };
-    const interval = window.setInterval(refreshInBackground, 15_000);
+    const refreshInBackground = () => {
+      if (document.visibilityState !== "visible") return;
+      quietLoadsRef.current = 0;
+      void load(true).finally(later);
+    };
+    later();
     window.addEventListener("hashchange", refresh);
     window.addEventListener("focus", refreshInBackground);
     document.addEventListener("visibilitychange", refreshInBackground);
     return () => {
       loadGenerationRef.current += 1;
-      window.clearInterval(interval);
+      window.clearTimeout(timer);
       window.removeEventListener("hashchange", refresh);
       window.removeEventListener("focus", refreshInBackground);
       document.removeEventListener("visibilitychange", refreshInBackground);

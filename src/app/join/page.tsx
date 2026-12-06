@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useClerk, useUser } from "@clerk/nextjs";
 import { useSearchParams } from "next/navigation";
@@ -17,12 +17,6 @@ import {
   persistJoinTokenCookie,
   resolveJoinToken,
 } from "@/lib/invitation-session";
-
-function roleLabel(role: string) {
-  if (role === "school_admin") return "school administrator";
-  if (role === "teacher") return "teacher";
-  return "student";
-}
 
 /** The sentence after a machine code; the code itself never reaches the page. */
 function invitationSentence(raw: string) {
@@ -215,6 +209,17 @@ function JoinSchoolContent() {
     }
   }
 
+  // Nothing to choose: once the invitation checks out it is taken up at once,
+  // and the button below is only there if that fails.
+  const autoAccepted = useRef(false);
+  useEffect(() => {
+    if (autoAccepted.current || previewState !== "ready" || !preview || preview.emailMatches === false) return;
+    autoAccepted.current = true;
+    void accept();
+    // accept reads the token this page already holds.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview, previewState]);
+
   const schoolName = preview?.schoolName;
   const verifyEmail = user?.primaryEmailAddress?.emailAddress ?? "your email";
   if (unverified && token && !ended)
@@ -278,10 +283,12 @@ function JoinSchoolContent() {
         : "Welcome to your school"
       : ended
         ? "This invitation can’t be used"
-        : schoolName
-          ? `Join ${schoolName}`
+        : preview?.emailMatches === false
+          ? "Sign in with the invited email"
+          : schoolName
+          ? `Joining ${schoolName}`
           : token
-            ? "Accept your school invitation"
+            ? "Opening your invitation"
             : "Open your invitation link";
   // Without a token there is nothing to accept. Say where the link comes from
   // instead of showing a Join button that can never enable.
@@ -293,10 +300,10 @@ function JoinSchoolContent() {
         : !token
           ? "You join a school through the invitation link your school emailed you. Open that link on this device. No invitation yet? Ask your teacher or school administrator to invite the email you sign in with."
           : preview?.emailMatches === false
-            ? "Sign in with the invited email, then return to this page."
-            : schoolName
-              ? `This invitation is for a ${roleLabel(preview?.role ?? "student")} at ${schoolName}.`
-              : "Sign in with the invited email, then accept to join this school.";
+            ? `${schoolName ?? "Your school"} invited a different email from the one you're signed in with.`
+            : status === "error"
+              ? "Try again below."
+              : "Spectra is opening your school.";
   const buttonLabel =
     status === "accepted"
       ? "Accepted"
@@ -304,9 +311,9 @@ function JoinSchoolContent() {
         ? "Joining"
         : previewState === "loading"
           ? "Checking the invitation"
-          : schoolName
-            ? `Join as a ${roleLabel(preview?.role ?? "student")}`
-            : "Join school";
+          : status === "error"
+            ? "Try again"
+            : "Joining";
 
   return (
     <AuthShell home="joining">
@@ -334,6 +341,7 @@ function JoinSchoolContent() {
       ) : null}
       {token && !ended ? (
         <>
+          {preview?.emailMatches === false ? null : (
           <Button
             variant="primary"
             size="lg"
@@ -343,8 +351,7 @@ function JoinSchoolContent() {
               status === "accepting" ||
               status === "accepted" ||
               previewState === "loading" ||
-              previewState === "error" ||
-              preview?.emailMatches === false
+              previewState === "error"
             }
           >
             {status === "accepting" || previewState === "loading" ? (
@@ -354,6 +361,7 @@ function JoinSchoolContent() {
             ) : null}
             {buttonLabel}
           </Button>
+          )}
           {/* Anyone on this page is already signed in, so a "Sign in" link
                 came straight back here. Switching means signing out first;
                 the invitation link is kept for the sign-in that follows. */}

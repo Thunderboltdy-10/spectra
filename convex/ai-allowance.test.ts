@@ -9,6 +9,7 @@ import type { Id } from "./_generated/dataModel";
 import { effectiveLimit, personStorageRow } from "./limitsShared";
 import { observeDatabase } from "../scripts/perf-read-ledger";
 import { detectLimitations, verificationStrength, type EvaluationCaseResult } from "../src/features/spectra/agents/foundry/evaluation";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 afterEach(() => vi.useRealTimers());
@@ -247,7 +248,7 @@ it("an operator backfill rebuilds totals that predate the rollup, exactly and wi
   expect(await totals(ids.capped)).toEqual({ "day:2026-09-28": 15, "month:2026-09": 15, total: 15 });
 
   await t.mutation(internal.metering.backfillSchoolUsageTotals, {});
-  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  await t.finishAllScheduledFunctions(pumpTimers());
   const expected = {
     "day:2026-08-30": 1_000, "day:2026-09-27": 100, "day:2026-09-28": 15,
     "month:2026-08": 1_000, "month:2026-09": 115, total: 1_115,
@@ -258,7 +259,7 @@ it("an operator backfill rebuilds totals that predate the rollup, exactly and wi
   // Finished: a second call is a no-op, and a deliberate re-run changes nothing.
   expect(await t.mutation(internal.metering.backfillSchoolUsageTotals, {})).toMatchObject({ state: "complete" });
   await t.mutation(internal.metering.backfillSchoolUsageTotals, { restart: true });
-  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  await t.finishAllScheduledFunctions(pumpTimers());
   expect(await totals(ids.capped)).toEqual(expected);
   // New usage keeps adding on top of the rebuilt totals.
   await useTokens(ids.capped, ids.student, 1, 1);

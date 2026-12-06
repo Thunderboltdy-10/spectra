@@ -476,8 +476,13 @@ export default defineSchema({
   costCanaryReports: defineTable({
     day: v.string(),
     lines: v.array(v.object({
-      kind: v.union(v.literal("bridge_calls"), v.literal("model_tokens"), v.literal("connector_sends")),
-      accountId: v.id("accounts"),
+      kind: v.union(v.literal("bridge_calls"), v.literal("model_tokens"), v.literal("connector_sends"), v.literal("job_runs")),
+      /** Whose use it was; absent for a background job, which is nobody's. */
+      accountId: v.optional(v.id("accounts")),
+      /** job_runs: the background job, its failures and the last error. */
+      job: v.optional(v.string()),
+      failures: v.optional(v.number()),
+      lastError: v.optional(v.string()),
       deviceId: v.optional(v.id("bridgeDevices")),
       quantity: v.number(),
       /** What the work explains: calls for a computer, the allowance or daily budget otherwise. */
@@ -490,6 +495,8 @@ export default defineSchema({
     })),
     computers: v.number(),
     accounts: v.number(),
+    /** The day's busiest background jobs, for the morning email. */
+    jobs: v.optional(v.array(v.object({ name: v.string(), runs: v.number(), failures: v.number() }))),
     createdAt: v.number(),
   }).index("by_day", ["day"]),
 
@@ -3639,6 +3646,8 @@ export default defineSchema({
     changesPageToken: v.optional(v.string()),
     /** A ping arrived: the next scan lists what changed. */
     changesDueAt: v.optional(v.number()),
+    /** When the last scan finished; the next waits SCAN_MIN_GAP_MS after it. */
+    changesScannedAt: v.optional(v.number()),
     /** One sync at a time refreshes the token (Notion rotates it on every refresh). */
     refreshingUntil: v.optional(v.number()),
     lastUsedAt: v.number(),
@@ -5602,6 +5611,9 @@ export default defineSchema({
     about: v.optional(v.string()),
     embeddingVersion: v.optional(v.string()),
     embeddingState: v.union(v.literal("complete"), v.literal("pending"), v.literal("disabled")),
+    // Times the half-hourly recovery queued this item again after every try
+    // failed; it stops after a few, and a later successful index clears it.
+    recoveries: v.optional(v.number()),
     centroid: v.optional(v.array(v.float64())),
     vOwnerKey: v.optional(v.string()),
     vWorkspaceKey: v.optional(v.string()),

@@ -1,0 +1,100 @@
+# Production runbook
+
+How Spectra's production is checked, deployed and looked after. Secrets never
+go in this file or in git.
+
+## Where things run
+
+| Part | Where | Deployed by |
+|---|---|---|
+| App rows and functions | Convex `terrific-spider-963` | `npx convex deploy` |
+| Web app | Vercel, spectra.ink | a push to `main` |
+| Editing rooms | Fly app `spectra-collaboration-gateway`, one machine | `fly deploy` |
+| File bytes | R2 bucket `spectra-blobs` behind the `spectra-blobs` worker | `wrangler deploy` in `workers/blobs` |
+| Provider pings, Notion proxy | `spectra-events` worker | `wrangler deploy` in `workers/events` |
+| Spectra for desktop | GitHub release from a `desktop-v*` tag | `.github/workflows/bridge-release.yml` |
+
+Worker URLs: `https://spectra-blobs.pablo-martinez-dovale.workers.dev` and
+`https://spectra-events.pablo-martinez-dovale.workers.dev`.
+
+## Where the keys live
+
+All git-ignored, at the repository root, plain `KEY="value"` lines:
+
+- `.env.deploy.production`: the app's keys, including `CONVEX_DEPLOY_KEY`.
+- `.env.deploy.convex.production`: what the Convex deployment's environment holds.
+- `.env.deploy.tools`: the tokens the deploy script uses: `VERCEL_TOKEN`,
+  `FLY_API_TOKEN`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
+  (and `VERCEL_TEAM_ID` if the project sits in a team).
+
+`node scripts/ops/with-prod.mjs <command>` (or `npm run ops:prod -- <command>`)
+runs any command with these loaded, so nothing is pasted into a terminal.
+
+## Before every commit
+
+There is no web CI. These run locally, and a commit waits until they pass:
+
+```
+npx tsc --noEmit -p convex
+npx tsc --noEmit -p .
+npm run lint
+npx vitest run
+cd bridge && cargo test --workspace     # when bridge/ changed
+npm run prebuild                        # the check:* scripts the Vercel build runs
+```
+
+Commits have no `Co-Authored-By` line.
+
+## Deploying
+
+```
+npm run deploy:prod            # shows what would deploy
+npm run deploy:prod -- --yes   # deploys it
+```
+
+It deploys only what changed since the last `prod-*` tag, in this order:
+
+1. **Convex** when `convex/` or `shared/` changed. Functions go first so the new
+   app never calls one that isn't there. Changes must work with the app and
+   Bridges still running the old code.
+2. **Push `main`**; Vercel builds it. The script waits for the build when
+   `VERCEL_TOKEN` is set.
+3. **Workers** whose folder changed.
+4. **Gateway** when any file its Dockerfile copies changed (the script reads
+   the `COPY` lines), or the Dockerfile or `fly.toml` did. Always one machine:
+   `--ha=false`.
+5. Tags the commit `prod-<date>-<time>` and lists the one-off jobs below that
+   are still open.
+
+Spectra for desktop is never released from here: only Pablo pushes a
+`desktop-v*` tag.
+
+## Checking on production
+
+- `npm run ops:health`: a day of background jobs (any running like a loop, the
+  busiest, the ones failing), the busiest computers today and yesterday,
+  failing school syncs, queue sizes and files left to move to R2.
+- The cost canary emails every morning at 05:15 UTC: who used more than their
+  own work explains, background jobs that ran like a loop, two weeks of Bridge
+  calls. The same lines are in Superadmin, under Costs.
+- Logs: `node scripts/ops/with-prod.mjs npx convex logs` streams until stopped.
+
+A background job counts as a loop past 3,000 runs a day or 25 failures a day
+(`convex/ops.ts`).
+
+## One-off jobs
+
+Run with `node scripts/ops/with-prod.mjs npx convex run <function> '<args>'`.
+Tick an entry once it has run on production.
+
+- [ ] `blobMover:checkMoved` until its cursor is null, then unset
+  `BLOB_KEEP_CONVEX_COPIES` and run `blobMover:dropConvexCopies` for
+  `payloadObjects` and `cloudBindings`. Needs Pablo's go-ahead: the Convex
+  copies can't come back.
+- [x] Blob mover drain: every file under the size limit is in R2.
+- [x] Notion webhook verified.
+
+These predate production's database and are safe to repeat if unsure:
+`bridgeSync:purgeNonOfficeResources`, `lessons:retireAllLessonRows`,
+`syncPolicy:adoptEffectiveTiming`, and the model-token repair in
+`convex/metering.ts`.

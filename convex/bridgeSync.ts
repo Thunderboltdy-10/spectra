@@ -16,7 +16,7 @@ import {
   chooseReplicaContinuity,
 } from "./bridgeIdentity";
 import { artifactLifecycle, evaluateArtifactWriteAuthority, loadArtifactAuthority } from "./authorityShared";
-import { enqueueNativeOutbox } from "./nativeOutbox";
+import { enqueueNativeOutbox, nudgeNativeOutbox } from "./nativeOutbox";
 import { assertPayloadWriteAllowed, computeEffectivePolicy } from "./syncPolicy";
 import { decideMissingResourceAction, policyIncludesPath } from "../shared/sync-policy";
 import type { SyncPolicyValues } from "../shared/sync-policy";
@@ -2505,10 +2505,13 @@ export const completeWrite = mutation({
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
     const request = await ctx.db.get(args.requestId);
-    if (!request || request.deviceId !== device._id || request.accountId !== device.accountId)
-      throw new Error("WRITE_REQUEST_NOT_OWNED_BY_DEVICE");
-    const operation = await syncOperationForBridgeWrite(ctx, request);
     const completion = (state: WriteCompletionState, extra: Record<string, unknown> = {}) => ({ state, ...extra });
+    // A request this computer can never finish (cleaned up after its
+    // retention, or paired again since) is answered, not thrown: a Bridge
+    // retries a thrown acknowledgement every minute, forever.
+    if (!request || request.deviceId !== device._id || request.accountId !== device.accountId)
+      return completion("failed", { ignored: true, reason: "request-gone" });
+    const operation = await syncOperationForBridgeWrite(ctx, request);
     // Terminal requests are immutable facts. In particular, a late waiting or
     // failed acknowledgement must not move the replica back from a verified
     // write, and a duplicate verified acknowledgement must not touch a newer
@@ -2867,6 +2870,7 @@ export const completeWrite = mutation({
       // The base is now the replica's; the finished request no longer needs its copy.
       await dropWriteRequestBase(ctx.db, request);
       if (needsReadback) await enqueueNativeOutbox(ctx, request.workId, "reconcile");
+      else await nudgeNativeOutbox(ctx, request.workId);
       return completion("verified", changeSet ? { revision: result.revision } : {});
     }
     const conflicted = args.outcome === "conflicted";

@@ -147,12 +147,14 @@ describe("SheetsStudio commits", () => {
 
     render(<DenseHost />);
     const formulaBar = screen.getByLabelText("Formula for A1");
-    const started = performance.now();
     fireEvent.change(formulaBar, { target: { value: "RCV1-REACT-A1" } });
     fireEvent.keyDown(formulaBar, { key: "Enter" });
 
     await waitFor(() => expect(changes).toHaveLength(1));
-    expect(performance.now() - started).toBeLessThan(250);
+    // A loop shows as more commits after the first, not as time: wall-clock
+    // limits fail on a busy machine for reasons that have nothing to do with it.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(changes).toHaveLength(1);
     const committed = changes[0] as {
       sheets: Array<{ cells: Record<string, { value?: unknown }> }>;
     };

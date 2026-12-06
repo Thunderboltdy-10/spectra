@@ -43,6 +43,19 @@ const COALESCE_MS = 5_000;
 const SEND_STALE_MS = 10 * 60_000;
 /** Bridge write still in flight: look again shortly. */
 const PENDING_RETRY_MS = 30_000;
+/**
+ * A Bridge write that never lands (its computer off for days, a write that keeps
+ * failing) once had its file looked at every 30 seconds for as long as it took:
+ * thousands of reads a day for one file. Each look now waits as long as the
+ * change has already waited, up to this; a new change or a finished write
+ * brings the next look forward again (nudgeNativeOutbox).
+ */
+export const PENDING_RETRY_MAX_MS = 10 * 60_000;
+
+/** How long a row waiting on its computer's write waits before looking again. */
+export function pendingRetryDelay(changedAt: number, now: number) {
+  return Math.min(PENDING_RETRY_MAX_MS, Math.max(PENDING_RETRY_MS, now - changedAt));
+}
 const RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 60 * 60_000, 6 * 60 * 60_000];
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -128,15 +141,28 @@ export async function enqueueNativeOutbox(
     return;
   }
   if (existing[action] && existing.state === "waiting" && now - existing.changedAt < COALESCE_MS) return;
+  // A row resting through a long wait looks again soon after a fresh change.
+  const sooner = existing.state === "waiting" && existing.dueAt > now + OUTBOX_IDLE_MS;
   await ctx.db.patch(existing._id, {
     [action]: true,
     generation: existing.generation + 1,
     changedAt: now,
     // A fresh change after failures starts the retries over.
     attempts: existing.state === "sending" ? existing.attempts : 0,
+    ...(sooner ? { dueAt: now + OUTBOX_IDLE_MS } : {}),
     updatedAt: now,
   });
   if (existing.state === "parked" || existing.state === "settled") await unpark(ctx, existing, now + OUTBOX_IDLE_MS);
+  else if (sooner) await ctx.scheduler.runAt(now + OUTBOX_IDLE_MS, internal.nativeOutbox.claim, { workId });
+}
+
+/** A computer's write finished: a row waiting on it looks again now, not at the end of its wait. */
+export async function nudgeNativeOutbox(ctx: OutboxCtx, workId: Id<"spectraArtifacts">) {
+  const row = await ctx.db.query("nativeOutbox").withIndex("by_work", (q) => q.eq("workId", workId)).unique();
+  const now = Date.now();
+  if (!row || row.state !== "waiting" || row.dueAt <= now + OUTBOX_IDLE_MS) return;
+  await ctx.db.patch(row._id, { dueAt: now + OUTBOX_IDLE_MS, updatedAt: now });
+  await ctx.scheduler.runAt(now + OUTBOX_IDLE_MS, internal.nativeOutbox.claim, { workId });
 }
 
 /** Nothing is owed now. The row stays, with what was last sent and the send budget. */
@@ -321,7 +347,7 @@ export const claim = internalMutation({
     }
     // A Bridge write is still landing: its outcome decides what is next.
     if (local.state === "pending") {
-      await wait(ctx, row, now + PENDING_RETRY_MS, { reconcile, materialize });
+      await wait(ctx, row, now + pendingRetryDelay(row.changedAt, now), { reconcile, materialize });
       return { state: "pending" as const };
     }
     const account = await ctx.db.get(local.accountId);

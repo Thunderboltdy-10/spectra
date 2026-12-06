@@ -2205,6 +2205,13 @@ export const platformOverview = mutation({
     const integrations = integrationGroups.flat();
     const incidents = incidentGroups.flat();
     const requests = requestGroups.flat();
+    // People waiting on the platform team: walkthrough requests and sign-ins with no school.
+    const openLanding = (
+      await ctx.db
+        .query("landingRequests")
+        .withIndex("by_status_created", (q) => q.eq("status", "new"))
+        .take(100)
+    ).length;
     const counterTotal = (category: Doc<"operationalCounters">["category"]) =>
       selectedCounters
         .filter((counter) => counter.category === category)
@@ -2333,6 +2340,7 @@ export const platformOverview = mutation({
         openRequests: requests.filter((item) =>
           ["open", "acknowledged", "in_progress"].includes(item.status),
         ).length,
+        openLanding,
       },
       privacy:
         "Platform aggregates exclude private prompt text, thread content, memory claims, and artifact content. Uninstrumented historical counters are reported as unknown, never inferred by reading private records.",

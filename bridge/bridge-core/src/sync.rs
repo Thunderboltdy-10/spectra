@@ -1,7 +1,7 @@
 use crate::journal::{Journal, QueueItem, ResourceRecord};
 use crate::platform::Platform;
 use crate::protocol::PairingOffer;
-use crate::retry::retry_delay_ms;
+use crate::retry::bridge_queue_retry_delay_ms;
 use crate::watcher::office_lock_exists_with;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -206,7 +206,7 @@ impl Backoff {
     }
 
     pub fn delay_for_attempt(attempts: u32, key: &str) -> Duration {
-        Duration::from_millis(retry_delay_ms(attempts, key))
+        Duration::from_millis(bridge_queue_retry_delay_ms(attempts, key))
     }
 }
 

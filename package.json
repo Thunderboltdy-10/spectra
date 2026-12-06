@@ -61,7 +61,10 @@
     "lint:design": "node scripts/report-design-census.mjs",
     "start:collab:raw": "SPECTRA_COLLAB_ALLOW_RAW=1 node scripts/collaboration-gateway.mjs",
     "verify:collab-secrets": "node scripts/verify-collab-secrets.mjs",
-    "test:office": "node scripts/office-corpus.mjs --test"
+    "test:office": "node scripts/office-corpus.mjs --test",
+    "ops:health": "node scripts/ops/with-prod.mjs npx convex run ops:health",
+    "ops:prod": "node scripts/ops/with-prod.mjs",
+    "deploy:prod": "node scripts/ops/deploy-prod.mjs"
   },
   "dependencies": {
     "@ai-sdk/react": "^3.0.79",

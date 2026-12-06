@@ -33,6 +33,14 @@ export const SYNC_BUDGET = "SYNC_BUDGET";
 export const FLAPPING = "FLAPPING";
 /** Google pings for one person arrive in bursts; one scan covers them all. */
 export const SCAN_DELAY_MS = 10_000;
+/**
+ * A change scan starts at least this long after the last one finished. A file
+ * edited live pings every few seconds; without it each ping batch was a scan.
+ */
+export const SCAN_MIN_GAP_MS = 60_000;
+export function nextScanDelay(scannedAt: number | undefined, at: number, base: number) {
+  return Math.max(base, (scannedAt ?? 0) + SCAN_MIN_GAP_MS - at);
+}
 /** A page deleted in Notion can come back from its trash for 30 days. */
 export const REMOTE_GONE_KEEP_MS = 30 * DAY_MS;
 /** A channel is renewed a day and a half before it ends, only for connections used this week. */

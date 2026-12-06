@@ -8,6 +8,7 @@ import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { unsettleForProjection } from "./externalRecordHeads";
 import { lessonsBetween } from "./lessons";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 const bridgeKey = "managebac-isolation-test-key-012345678901234567890";
@@ -1955,7 +1956,7 @@ describe("school period timetable rebuilds", () => {
     const t = setupTest(); const f = await seedSlots(t);
     expect(await lessonsOf(t, f.schoolId, f.aliceId)).toHaveLength(0);
     await t.withIdentity(admin).mutation(api.managebac.upsertCalendarPeriodMap, period);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
     expect(await t.run(ctx => ctx.db.query("calendarItems").collect())).toHaveLength(0);
     const alice = await lessonsOf(t, f.schoolId, f.aliceId);
     const bob = await lessonsOf(t, f.schoolId, f.bobId);

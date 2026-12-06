@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Session = null | undefined | {
@@ -7,7 +7,13 @@ type Session = null | undefined | {
   memberships: Array<{ status: string; school: { status: string } | null }>;
   catalog: object | null;
 };
-const state = vi.hoisted(() => ({ session: undefined as unknown, signOut: vi.fn() }));
+const state = vi.hoisted(() => ({
+  session: undefined as unknown,
+  signOut: vi.fn(),
+  accept: vi.fn(async () => ({ joined: false })),
+  saveSchool: vi.fn(async () => ({ status: "saved" })),
+  mySchool: null as string | null,
+}));
 vi.mock("@clerk/nextjs", () => ({
   useAuth: () => ({ isLoaded: true, userId: "clerk-1" }),
   useClerk: () => ({ signOut: state.signOut }),
@@ -15,7 +21,16 @@ vi.mock("@clerk/nextjs", () => ({
 }));
 const nav = vi.hoisted(() => ({ pathname: "/home" }));
 vi.mock("next/navigation", () => ({ usePathname: () => nav.pathname }));
-vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }) }));
+vi.mock("convex/react", async () => {
+  const { getFunctionName } = await import("convex/server");
+  return {
+    useConvexAuth: () => ({ isAuthenticated: true }),
+    useQuery: () => state.mySchool,
+    // The gate asks for two mutations: taking up a waiting invitation, and saving a school.
+    useMutation: (reference: Parameters<typeof getFunctionName>[0]) =>
+      getFunctionName(reference) === "landingRequests:setMySchool" ? state.saveSchool : state.accept,
+  };
+});
 vi.mock("@/features/spectra/data/use-kept-query", () => ({ useQuery: () => state.session }));
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }));
 vi.mock("@/components/auth/auth-shell", () => ({ AuthShell: ({ children }: { children: React.ReactNode }) => <main>{children}</main> }));
@@ -29,6 +44,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   fetchMock.mockReset();
+  state.accept.mockClear();
+  state.saveSchool.mockClear();
+  state.mySchool = null;
   vi.unstubAllGlobals();
 });
 
@@ -45,10 +63,10 @@ describe("AccountGate", () => {
     expect(screen.getByText("The app")).toBeTruthy();
   });
 
-  it("tells an uninvited email it has no invitation, and keeps the app shut", async () => {
+  it("asks an uninvited email for its school, and keeps the app shut", async () => {
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ ok: false, error: { code: "IDENTITY_NOT_INVITED" } }), { status: 403 }));
     show(null);
-    await waitFor(() => expect(screen.getByRole("heading", { name: "No invitation for this email" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Which school are you from?" })).toBeTruthy());
     expect(screen.getByText("new@example.test")).toBeTruthy();
     expect(screen.queryByText("The app")).toBeNull();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
@@ -61,11 +79,22 @@ describe("AccountGate", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("stops an account with no school and points to the invitation", () => {
+  it("takes up a waiting invitation for an account with no school, without asking", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    state.accept.mockResolvedValueOnce({ joined: true });
     show({ ...member, memberships: [], catalog: null });
-    expect(screen.getByRole("heading", { name: "Join your school first" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open my invitation" }).getAttribute("href")).toBe("/join");
+    expect(screen.getByText("Opening your school…")).toBeTruthy();
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+  });
+
+  it("asks an account with no invitation which school it is from, for the platform team", async () => {
+    show({ ...member, memberships: [], catalog: null });
+    expect(await screen.findByRole("heading", { name: "Which school are you from?" })).toBeTruthy();
     expect(screen.queryByText("The app")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Your school"), { target: { value: "Colegio Base, Madrid" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(state.saveSchool).toHaveBeenCalledWith({ school: "Colegio Base, Madrid" }));
   });
 
   it("says when the school itself is switched off", () => {
@@ -73,10 +102,10 @@ describe("AccountGate", () => {
     expect(screen.getByRole("heading", { name: "Your school is not active" })).toBeTruthy();
   });
 
-  it("lets a platform operator with no school into the platform console only", () => {
+  it("lets a platform operator with no school into the platform console only", async () => {
     const operator = { ...member, account: { ...member.account, platformOperator: true }, memberships: [], catalog: null };
     show(operator);
-    expect(screen.getByRole("heading", { name: "Join your school first" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Which school are you from?" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open the platform console" }).getAttribute("href")).toBe("/superadmin");
     cleanup();
     nav.pathname = "/superadmin";

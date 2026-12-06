@@ -1,6 +1,8 @@
 import { v } from "convex/values";
+import { JOB_RUNS_PER_DAY, jobsSince, loopingJobs } from "./ops";
+import { canarySubject, renderCanaryEmail, type CanaryDigest } from "./canaryEmail";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery, query } from "./functions";
 import { resolveActorContext } from "./identityShared";
@@ -137,8 +139,11 @@ export async function addConnectorSend(ctx: MutationCtx, accountId: Id<"accounts
 }
 
 export type CanaryLine = {
-  kind: "bridge_calls" | "model_tokens" | "connector_sends";
-  accountId: Id<"accounts">;
+  kind: "bridge_calls" | "model_tokens" | "connector_sends" | "job_runs";
+  accountId?: Id<"accounts">;
+  job?: string;
+  failures?: number;
+  lastError?: string;
   deviceId?: Id<"bridgeDevices">;
   quantity: number;
   expected: number;
@@ -171,6 +176,7 @@ export const run = internalMutation({
       ctx.db.query("connectorDailySends").withIndex("by_day", (q) => q.eq("day", day)).take(5_000),
     ]);
     const computers = unexplainedComputers(calls);
+    const jobTallies = (await jobsSince(ctx, now - DAY_MS)).tallies;
     // Only the month's biggest spenders can have reached an allowance.
     const spenders = [...months].sort((left, right) => right.costMicros - left.costMicros).slice(0, 50);
     const model: CanaryLine[] = [];
@@ -195,9 +201,21 @@ export const run = internalMutation({
         .sort((left, right) => right.sends - left.sends)
         .slice(0, LISTED)
         .map((row) => ({ kind: "connector_sends" as const, accountId: row.accountId, quantity: row.sends, expected: PERSON_SYNCS_PER_DAY })),
+      // Background jobs that ran like a loop or kept failing over the last day.
+      ...loopingJobs(jobTallies)
+        .slice(0, LISTED)
+        .map((tally) => ({
+          kind: "job_runs" as const,
+          job: tally.name,
+          quantity: tally.runs,
+          expected: JOB_RUNS_PER_DAY,
+          failures: tally.failures,
+          ...(tally.lastError ? { lastError: tally.lastError } : {}),
+        })),
     ];
     const existing = await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.eq("day", day)).unique();
-    const report = { day, lines, computers: calls.length, accounts: months.length, createdAt: now };
+    const jobs = jobTallies.slice(0, 8).map(({ name, runs, failures }) => ({ name, runs, failures }));
+    const report = { day, lines, computers: calls.length, accounts: months.length, jobs, createdAt: now };
     if (existing) await ctx.db.replace(existing._id, report);
     else await ctx.db.insert("costCanaryReports", report);
 
@@ -210,7 +228,8 @@ export const run = internalMutation({
     for (const row of await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.lt("day", before)).take(50))
       await ctx.db.delete(row._id);
 
-    if (lines.length) await ctx.scheduler.runAfter(0, internal.costCanary.email, { day });
+    // Every morning, quiet or not: the charts are the point on a quiet day too.
+    await ctx.scheduler.runAfter(0, internal.costCanary.email, { day });
     return { day, lines: lines.length };
   },
 });
@@ -225,12 +244,12 @@ export const reportFor = query({
     const lines = await Promise.all(
       report.lines.map(async (line) => {
         const [account, device] = await Promise.all([
-          ctx.db.get(line.accountId),
+          line.accountId ? ctx.db.get(line.accountId) : null,
           line.deviceId ? ctx.db.get(line.deviceId) : null,
         ]);
         return {
           ...line,
-          account: account?.email ?? account?.name ?? "Unknown account",
+          account: line.job ? `Background job ${line.job}` : account?.email ?? account?.name ?? "Unknown account",
           device: device ? `${device.name} (${device.appVersion})` : null,
         };
       }),
@@ -239,23 +258,52 @@ export const reportFor = query({
   },
 });
 
-/** The lines of a day's report, named, for the email. */
-export const linesForEmail = internalQuery({
+/** Everything the morning email shows, from the day's report and counts. */
+export const digest = internalQuery({
   args: { day: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<CanaryDigest | null> => {
     const report = await ctx.db.query("costCanaryReports").withIndex("by_day", (q) => q.eq("day", args.day)).unique();
-    if (!report) return [];
-    return Promise.all(
+    if (!report) return null;
+    const lines = await Promise.all(
       report.lines.map(async (line) => {
-        const [account, device] = await Promise.all([ctx.db.get(line.accountId), line.deviceId ? ctx.db.get(line.deviceId) : null]);
-        const who = account?.email ?? account?.name ?? "Unknown account";
-        return { ...line, who: device ? `${who}, ${device.name} (${device.appVersion})` : who };
+        const [account, device] = await Promise.all([line.accountId ? ctx.db.get(line.accountId) : null, line.deviceId ? ctx.db.get(line.deviceId) : null]);
+        const who = line.job ? `Background job ${line.job}` : account?.email ?? account?.name ?? "Unknown account";
+        return { who: device ? `${who}, ${device.name} (${device.appVersion})` : who, text: describe(line), kind: line.kind };
       }),
     );
+    const end = Date.parse(`${args.day}T00:00:00Z`);
+    const days = [];
+    let reportRows: Doc<"bridgeDailyCalls">[] = [];
+    for (let back = 13; back >= 0; back -= 1) {
+      const day = utcDay(end - back * DAY_MS);
+      const rows = await ctx.db.query("bridgeDailyCalls").withIndex("by_day", (q) => q.eq("day", day)).take(5_000);
+      if (back === 0) reportRows = rows;
+      days.push({ day, calls: rows.reduce((sum, row) => sum + row.calls, 0), computers: rows.length });
+    }
+    const busiest = [...reportRows].sort((left, right) => right.calls - left.calls).slice(0, 6);
+    const computers = await Promise.all(
+      busiest.map(async (row) => {
+        const device = await ctx.db.get(row.deviceId);
+        return { name: device?.name ?? "A computer", calls: row.calls, expected: expectedCalls(row.work) };
+      }),
+    );
+    const months = await ctx.db.query("aiUsageMonth").withIndex("by_month", (q) => q.eq("month", args.day.slice(0, 7))).take(10_000);
+    const sends = await ctx.db.query("connectorDailySends").withIndex("by_day", (q) => q.eq("day", args.day)).take(5_000);
+    return {
+      day: args.day,
+      lines,
+      days,
+      computers,
+      jobs: report.jobs ?? [],
+      aiMonthMicros: months.reduce((sum, row) => sum + row.costMicros, 0),
+      connectorSends: sends.reduce((sum, row) => sum + row.sends, 0),
+      jobsFlagged: report.lines.filter((line) => line.kind === "job_runs").length,
+      adminUrl: `${(process.env.SPECTRA_APP_URL ?? "https://spectra.ink").replace(/\/$/, "")}/superadmin?tab=costs`,
+    };
   },
 });
 
-type Described = Pick<CanaryLine, "kind" | "quantity" | "work" | "callsByPath"> & { expected?: number; median?: number };
+type Described = Pick<CanaryLine, "kind" | "quantity" | "work" | "callsByPath" | "failures" | "lastError"> & { expected?: number; median?: number };
 
 export function describe(line: Described) {
   const n = (value: number) => Math.round(value).toLocaleString("en");
@@ -264,6 +312,10 @@ export function describe(line: Described) {
   const expected = line.expected ?? 0;
   if (line.kind === "model_tokens")
     return `used ${Math.round((line.quantity / Math.max(1, expected)) * 100)}% of this month's AI allowance`;
+  if (line.kind === "job_runs") {
+    const failures = line.failures ? `, ${n(line.failures)} failed${line.lastError ? ` (last: ${line.lastError})` : ""}` : "";
+    return `ran ${n(line.quantity)} times in a day${failures}`;
+  }
   if (line.kind === "connector_sends")
     return `${n(line.quantity)} Notion and Google syncs, the whole daily budget`;
   const top = line.callsByPath?.slice(0, 3).map((entry) => `${entry.path} ${n(entry.calls)}`).join(", ");
@@ -280,24 +332,14 @@ export const email = internalAction({
     const from = process.env.INVITE_FROM_EMAIL;
     const to = (process.env.SUPER_ADMIN_EMAILS ?? "").split(",").map((email) => email.trim()).find(Boolean);
     if (!apiKey || !from || !to) return null;
-    const lines = await ctx.runQuery(internal.costCanary.linesForEmail, { day: args.day });
-    if (!lines.length) return null;
-    const items = lines.map((line) => `<li>${escape(line.who)}: ${escape(describe(line))}</li>`).join("");
+    const digest = await ctx.runQuery(internal.costCanary.digest, { day: args.day });
+    if (!digest) return null;
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from,
-        to: [to],
-        subject: `Spectra cost canary: ${lines.length} to look at on ${args.day}`,
-        html: `<p>On ${args.day} these used more than their own work explains. Superadmin lists them too.</p><ul>${items}</ul>`,
-      }),
+      body: JSON.stringify({ from, to: [to], subject: canarySubject(digest), html: renderCanaryEmail(digest) }),
     });
     if (!response.ok) console.error("[cost canary] Resend error:", await response.text());
     return null;
   },
 });
-
-function escape(text: string) {
-  return text.replace(/[&<>"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[character]!);
-}

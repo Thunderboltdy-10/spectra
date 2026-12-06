@@ -9,6 +9,7 @@ import { applyNotionEvent } from "./cloudSync";
 import { platformStopped } from "./platformControls";
 import { bumpMailbox } from "./mail";
 import type { ProviderEvent } from "../shared/provider-events";
+import { nextScanDelay } from "./cloudSyncShared";
 
 /*
  * Push subscriptions and the batches the events Worker sends
@@ -53,8 +54,9 @@ async function countOn(ctx: MutationCtx, channelId: string | undefined, pings: n
 /** Asks for one scan of a connection's change list, unless one is already on its way. */
 async function scanSoon(ctx: MutationCtx, connection: Doc<"cloudConnections">, at: number) {
   if (connection.changesDueAt && connection.changesDueAt > at - SCAN_GAP_MS) return false;
-  await ctx.db.patch(connection._id, { changesDueAt: at, updatedAt: at });
-  await ctx.scheduler.runAfter(0, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id, provider: connection.provider } });
+  const delay = nextScanDelay(connection.changesScannedAt, at, 0);
+  await ctx.db.patch(connection._id, { changesDueAt: at + delay, updatedAt: at });
+  await ctx.scheduler.runAfter(delay, internal.cloudSync.send, { job: { kind: "changes", connectionId: connection._id, provider: connection.provider } });
   return true;
 }
 

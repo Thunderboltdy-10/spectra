@@ -5,6 +5,7 @@ import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { POLICY_PRESETS } from "../shared/sync-policy";
+import { pumpTimers } from "../src/test/convex-timers";
 
 function requireWriteRequestId(
   requestId: Id<"bridgeWriteRequests"> | "protected-original",
@@ -201,7 +202,7 @@ describe("Bridge revocation chaos", () => {
     await expect(t.mutation(api.bridgeSync.claimWrite, { credential }))
       .rejects.toThrow("BRIDGE_CREDENTIAL_INVALID");
 
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
 
     const truth = await t.run(async (ctx) => ({
       device: await ctx.db.get(fixture.deviceId),
@@ -372,7 +373,7 @@ describe("Bridge revocation chaos", () => {
     expect(immediatelyRevoked.replicas.filter((row) => row.deviceId === fixture.deviceId))
       .toHaveLength(2_001);
     expect(immediatelyRevoked.replicas.every((row) => row.state === "current")).toBe(true);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.finishAllScheduledFunctions(pumpTimers());
 
     const states = await t.run(async (ctx) => {
       const replicas = await ctx.db.query("workReplicas").collect();

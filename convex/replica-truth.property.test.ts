@@ -5,6 +5,7 @@ import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -420,7 +421,7 @@ describe("replica truth model properties", () => {
       }
 
       await expireActorsAndSweep(t, fixture);
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      await t.finishAllScheduledFunctions(pumpTimers());
       const stranded = await t.run(async (ctx) => ({
         requests: (await ctx.db.query("bridgeWriteRequests").withIndex("by_work_created", (q) => q.eq("workId", fixture.workId)).collect())
           .filter((row) => row.state === "pending" || row.state === "claimed").length,

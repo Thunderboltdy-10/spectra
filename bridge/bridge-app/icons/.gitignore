@@ -1,0 +1,11 @@
+# `cargo tauri icon icons/app-icon.png` writes these; the release workflow
+# makes them fresh. Only the source (app-icon.*), the tray set and icon.ico
+# (which plain `cargo build` needs on Windows, and which the command writes
+# byte for byte the same) are kept.
+*
+!.gitignore
+!app-icon.png
+!app-icon.svg
+!icon.ico
+!tray/
+!tray/**

@@ -82,6 +82,17 @@ const ArtifactStudio = dynamic(
 
 const CHAT_BAR_PLAN: readonly CollapseStep[] = [{ hideLabel: "runs" }, { toMenu: "delete" }, { toMenu: "rename" }, { toMenu: "pin" }, { toMenu: "runs" }];
 
+/**
+ * How long until the thread is asked for again while a run is open: 0.75 s for
+ * a run followed only by asking (5 s when this page streams it), doubling with
+ * each ask that found nothing new up to 10 s; 15 s up to 60 s while the run
+ * only waits on the person.
+ */
+export function chatPollDelay({ working, streamedHere, quiet }: { working: boolean; streamedHere: boolean; quiet: number }) {
+  const [base, max] = !working ? [15_000, 60_000] : streamedHere ? [5_000, 10_000] : [750, 10_000];
+  return Math.min(max, base * 2 ** Math.min(quiet, 8));
+}
+
 function chatLoadErrorMessage(threadId: string | null) {
   return threadId
     ? "This thread could not load. Try again."
@@ -115,6 +126,9 @@ export function ChatShell() {
   const threadsRef = useRef<ThreadsBrowserHandle>(null);
   const activeThreadRef = useRef<string | null>(requestedThreadId);
   const loadGenerationRef = useRef(0);
+  // The run this page is streaming itself, if any (kept in step below).
+  const streamedRunRef = useRef<string | null>(null);
+  const quietPollsRef = useRef(0);
   const runsOpenerRef = useRef<HTMLElement | null>(null);
   const syncedRequestedThreadRef = useRef<string | null | undefined>(undefined);
   const consumedPromptRef = useRef<string | null>(null);
@@ -264,32 +278,55 @@ export function ChatShell() {
     startRouteLoad(requestedThreadId, true);
   }, [requestedThreadId, setComposerThread, startRouteLoad]);
 
+  // A run this page didn't start (another tab, a reopened thread) is followed
+  // by asking for the thread again. Each ask downloads the whole thread, so it
+  // asks only while the page is looked at, less often while nothing changes,
+  // and rarely while the run waits on the person.
   useEffect(() => {
-    if (
-      !threadId ||
-      !detail?.traces.some(
-        (trace) =>
-          trace.run.status === "queued" ||
-          trace.run.status === "running" ||
-          trace.run.status === "awaiting_confirmation" ||
-          trace.run.status === "awaiting_resolution",
-      )
-    )
-      return;
+    const statuses = detail?.traces.map((trace) => trace.run.status) ?? [];
+    const working = statuses.some((status) => status === "queued" || status === "running");
+    const waiting = statuses.some((status) => status === "awaiting_confirmation" || status === "awaiting_resolution");
+    if (!threadId || (!working && !waiting)) return;
     const pollingThreadId = threadId;
     const pollingGeneration = loadGenerationRef.current;
-    const timer = window.setInterval(() => {
+    // Kept across asks: a new detail restarts this effect, an unchanged one doesn't.
+    const last = JSON.stringify(detail);
+    let timer = 0;
+    let cancelled = false;
+    const schedule = () => {
+      timer = window.setTimeout(poll, chatPollDelay({ working, streamedHere: Boolean(streamedRunRef.current), quiet: quietPollsRef.current }));
+    };
+    const poll = () => {
+      if (document.visibilityState !== "visible") return schedule();
       void getSpectraThread(pollingThreadId)
         .then((nextDetail) => {
           if (
-            activeThreadRef.current === pollingThreadId &&
-            loadGenerationRef.current === pollingGeneration
+            cancelled ||
+            activeThreadRef.current !== pollingThreadId ||
+            loadGenerationRef.current !== pollingGeneration
           )
-            setDetail(nextDetail);
+            return;
+          const seen = JSON.stringify(nextDetail);
+          if (seen === last) {
+            quietPollsRef.current += 1;
+            return schedule();
+          }
+          quietPollsRef.current = 0;
+          setDetail(nextDetail);
         })
-        .catch(() => undefined);
-    }, 750);
-    return () => window.clearInterval(timer);
+        .catch(() => {
+          if (!cancelled) {
+            quietPollsRef.current += 1;
+            schedule();
+          }
+        });
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- detail is read once per change of its traces
   }, [detail?.traces, threadId]);
 
   const retryRouteLoad = useCallback(() => {
@@ -597,6 +634,9 @@ export function ChatShell() {
       ),
     [activeWorkspace, setActiveWorkspaceContext],
   );
+  useEffect(() => {
+    streamedRunRef.current = runEngine.activeRunId ?? null;
+  }, [runEngine.activeRunId]);
   const activeCards = useMemo(() => runEngine.cards, [runEngine.cards]);
   // The island is this page's composer: it rests as the reply bar for the open thread.
   // While Setup is over Home, the island stays the everyday one: what is sent

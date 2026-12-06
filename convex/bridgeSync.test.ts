@@ -17,6 +17,7 @@ import { findPrimaryNode } from "./orgTreeShared";
 import { readProjectionBase } from "./replicaProjectionBase";
 import { recordAnswer } from "./syncDecisions";
 import { policyForChoice } from "../shared/sync-protocol";
+import { pumpTimers } from "../src/test/convex-timers";
 
 /** A physical artifact delete as production makes it: the trigger drops the authority row too. */
 async function deleteArtifactRow(ctx: MutationCtx, artifactId: Id<"spectraArtifacts">) {
@@ -1172,7 +1173,7 @@ describe("the same cloud-drive folder on two computers", () => {
       expect(second.workId).not.toBe(first.workId);
       await add(1, place);
       await add(2, place);
-      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      await t.finishAllScheduledFunctions(pumpTimers());
       const [one, two] = await t.run((ctx) => Promise.all([ctx.db.get(first.mountId), ctx.db.get(second.mountId)]));
       expect(two?.rootOrgNodeId).toBe(one?.rootOrgNodeId);
       const locals = await t.run((ctx) => ctx.db.query("workReplicas").withIndex("by_work_kind", (q) => q.eq("workId", first.workId).eq("kind", "local")).collect());

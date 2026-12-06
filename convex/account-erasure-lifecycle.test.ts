@@ -7,6 +7,7 @@ import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { recordMeterEvent } from "./metering";
+import { pumpTimers } from "../src/test/convex-timers";
 
 const modules = import.meta.glob("./**/*.ts");
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -27,7 +28,7 @@ type T = ReturnType<typeof setup>;
  * accepts an iteration limit its type declaration omits. */
 function finishErasure(t: T) {
   const finish = t.finishAllScheduledFunctions as (advanceTimers: () => void, maxIterations: number) => Promise<void>;
-  return finish(vi.runAllTimers, 1000);
+  return finish(pumpTimers(), 1000);
 }
 
 async function seed(t: T) {

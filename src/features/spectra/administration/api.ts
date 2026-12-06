@@ -180,6 +180,8 @@ export type PlatformAdministrationOverview = {
     integrationErrors: number;
     openFeedback: number;
     openRequests: number;
+    /** Walkthrough requests and sign-ins with no school, not answered yet. */
+    openLanding?: number;
   };
   privacy: string;
 };

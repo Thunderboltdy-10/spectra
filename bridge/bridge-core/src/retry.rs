@@ -34,6 +34,19 @@ pub fn bridge_mount_repair_delay_ms(attempt: u32, key: &str) -> u64 {
     )
 }
 
+/// A queued change or acknowledgement that keeps failing: the usual curve
+/// to a minute, then on to the repair ceiling (15 min), so one stuck item
+/// stops costing a cloud call every minute for as long as it is stuck.
+/// Waits are cut short when the connection comes back.
+pub fn bridge_queue_retry_delay_ms(attempt: u32, key: &str) -> u64 {
+    retry_delay_ms_with_bounds(
+        attempt,
+        key,
+        POLICY.initial_delay_ms,
+        POLICY.bridge_mount_repair_max_delay_ms,
+    )
+}
+
 fn retry_delay_ms_with_bounds(
     attempt: u32,
     key: &str,

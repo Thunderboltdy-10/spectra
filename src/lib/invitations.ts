@@ -1,4 +1,4 @@
-import { EMAIL_INK, EMAIL_SANS, emailAction, emailPage, emailParagraph, escapeHtml } from "./email-layout";
+import { EMAIL_INK, emailAction, emailPage, emailParagraph, escapeHtml } from "./email-layout";
 
 type InviteEmailParams = {
   to: string;
@@ -25,32 +25,11 @@ function inviteeOf(role: string): Invitee {
   return "student";
 }
 
-/** What each person will find when they join, in the words they would use. */
-const WAITING: Record<Invitee, { lead: (school: string) => string; lines: string[] }> = {
-  student: {
-    lead: (school) => `${school} has set up Spectra for you: one place for your classes, your deadlines and the artifact you make for them.`,
-    lines: [
-      "Your ManageBac tasks and classes, already on one calendar",
-      "A Library for your notes and files, filed by class",
-      "Spectra AI, to plan your week, revise, and turn notes into quizzes and flashcards",
-    ],
-  },
-  teacher: {
-    lead: (school) => `${school} has set up Spectra, where its students plan their artifact and make what they study with.`,
-    lines: [
-      "Your classes and their deadlines, from ManageBac",
-      "A Library for the resources you make and share",
-      "Spectra AI, to draft materials, quizzes and plans with you",
-    ],
-  },
-  admin: {
-    lead: (school) => `You are setting up Spectra for ${school}.`,
-    lines: [
-      "Connect ManageBac, so classes and tasks arrive by themselves",
-      "Invite your students and teachers",
-      "Choose what Spectra AI may do at your school",
-    ],
-  },
+/** One line on what is waiting, in the words the person would use. */
+const LEAD: Record<Invitee, (school: string) => string> = {
+  student: (school) => `${school} set up Spectra for your classes, deadlines and notes.`,
+  teacher: (school) => `${school} set up Spectra for its classes. Yours are waiting.`,
+  admin: (school) => `You're setting up Spectra for ${school}.`,
 };
 
 function daysLeft(expiresAt?: number) {
@@ -59,49 +38,37 @@ function daysLeft(expiresAt?: number) {
   return days >= 1 ? days : null;
 }
 
-/** The invitation, as students and the people around them will read it. */
+/** The invitation: who it's from, one line, one button. */
 export function invitationEmail(params: InviteEmailParams) {
   const school = params.orgName?.trim() || "Your school";
   const who = inviteeOf(params.role);
-  const waiting = WAITING[who];
+  const lead = LEAD[who](school);
   const days = daysLeft(params.expiresAt);
-  const lasts = days ? ` The invitation lasts ${days === 1 ? "one more day" : `${days} more days`}.` : "";
+  const lasts = days ? ` The link works for ${days === 1 ? "one more day" : `${days} more days`}.` : "";
   const title = who === "admin" ? `Set up Spectra for ${school}` : `Join ${school} on Spectra`;
   const subject = who === "admin" ? `Set up Spectra for ${school}` : `${school} invited you to Spectra`;
-  const action = who === "admin" ? "Set up your school" : "Join your school";
-  const list = waiting.lines
-    .map(
-      (line) =>
-        `<tr><td style="padding:0 0 10px 14px;border-left:2px solid ${EMAIL_INK.violet};font-family:${EMAIL_SANS};font-size:15px;line-height:1.5;color:${EMAIL_INK.ink};">${escapeHtml(line)}</td></tr><tr><td style="height:6px;line-height:6px;font-size:0;">&nbsp;</td></tr>`,
-    )
-    .join("");
+  const action = who === "admin" ? "Set up your school" : "Open Spectra";
+  const link = escapeHtml(params.joinUrl);
   const body = [
-    emailParagraph(escapeHtml(waiting.lead(school))),
-    `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;">${list}</table>`,
+    emailParagraph(escapeHtml(lead)),
     emailAction(action, params.joinUrl),
-    emailParagraph(`Sign in with this email address, ${escapeHtml(params.to)}, so Spectra knows it is you.${escapeHtml(lasts)}`, "quiet"),
-    emailParagraph(
-      `If the button does not open, paste this into your browser:<br><a href="${escapeHtml(params.joinUrl)}" style="color:${EMAIL_INK.violet};word-break:break-all;">${escapeHtml(params.joinUrl)}</a>`,
-      "quiet",
-    ),
+    emailParagraph(`Sign in with ${escapeHtml(params.to)}.${escapeHtml(lasts)}`, "quiet"),
   ].join("\n");
-  const footer = `${escapeHtml(school)} sent this invitation through Spectra. If you were not expecting it, you can ignore this email: nothing happens until you join.`;
+  const footer = `Button not working? <a href="${link}" style="color:${EMAIL_INK.violet};word-break:break-all;">${link}</a><br>Not expecting this? Ignore it: nothing happens until you sign in.`;
   const text = [
     title,
     "",
-    waiting.lead(school),
-    "",
-    ...waiting.lines.map((line) => `- ${line}`),
+    lead,
     "",
     `${action}: ${params.joinUrl}`,
     "",
-    `Sign in with this email address, ${params.to}, so Spectra knows it is you.${lasts}`,
+    `Sign in with ${params.to}.${lasts}`,
     "",
-    `${school} sent this invitation through Spectra. If you were not expecting it, you can ignore this email.`,
+    "Not expecting this? Ignore it: nothing happens until you sign in.",
   ].join("\n");
   return {
     subject,
-    html: emailPage({ preheader: waiting.lead(school), title, body, footer, origin: new URL(params.joinUrl).origin }),
+    html: emailPage({ preheader: lead, title, body, footer, origin: new URL(params.joinUrl).origin }),
     text,
   };
 }

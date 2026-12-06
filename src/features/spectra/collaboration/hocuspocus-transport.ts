@@ -322,6 +322,11 @@ async function session(
   );
 }
 
+/** Wait before the next access recheck: 10 s (2 s for a lost room), doubling to 60 s. */
+export function accessRecheckDelay(quiet: number, lost: boolean) {
+  return Math.min(60_000, (lost ? 2_000 : 10_000) * 2 ** Math.min(quiet, 6));
+}
+
 /** Hocuspocus's reason when it confirms a room the tab asked to close. */
 const PROVIDER_CLOSE_REASON = "provider_initiated";
 /** Step back on even if that confirmation never comes (the socket dropped). */
@@ -402,6 +407,10 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
   private intentionallyDisconnected = false;
   private authorizationTimer?: number;
   private authorizationRefreshRunning = false;
+  /** Rechecks in a row that found the same access; spaces the next one out. */
+  private accessRechecksQuiet = 0;
+  private nextAccessRecheckAt = 0;
+  private accessRecheckWasHidden = false;
   private connectionRetryTimer?: number;
   private connectionRetryAttempt = 0;
   private readonly onLocalDocumentUpdate = (
@@ -969,6 +978,23 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
         this.authorizationRefreshRunning
       )
         return;
+      // Each recheck is a session request (Vercel and Convex). A read-only
+      // viewer asked every 2 s, hidden or not, for as long as the work was
+      // open. Now only a visible page asks, from 10 s (2 s when the room was
+      // lost) doubling to a minute while nothing changes; coming back to the
+      // tab asks at once.
+      if (document.visibilityState !== "visible") {
+        this.accessRecheckWasHidden = true;
+        return;
+      }
+      const now = Date.now();
+      if (this.accessRecheckWasHidden) {
+        this.accessRecheckWasHidden = false;
+        this.accessRechecksQuiet = 0;
+      } else if (now < this.nextAccessRecheckAt) return;
+      this.nextAccessRecheckAt =
+        now + accessRecheckDelay(this.accessRechecksQuiet, this.state === "permission_lost");
+      this.accessRechecksQuiet += 1;
       this.authorizationRefreshRunning = true;
       void session(
         this.artifactId,
@@ -982,6 +1008,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
             (refreshed.level === this.level && this.state !== "permission_lost")
           )
             return;
+          this.accessRechecksQuiet = 0;
           this.update({
             state: "reconnecting",
             level: refreshed.level,

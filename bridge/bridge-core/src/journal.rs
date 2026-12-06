@@ -854,6 +854,21 @@ impl Journal {
         tx.commit()?;
         Ok(())
     }
+    /// Everything waiting out a retry is due now: the connection came back,
+    /// so a wait chosen while it was down is no longer worth sitting out.
+    pub fn retry_waiting_now(&self) -> anyhow::Result<()> {
+        let now = unix_ms();
+        let connection = self.connection.locked();
+        connection.execute(
+            "UPDATE queue SET available_at=? WHERE available_at>? AND attempts>0",
+            params![now, now],
+        )?;
+        connection.execute(
+            "UPDATE native_ack_queue SET available_at=? WHERE available_at>? AND attempts>0",
+            params![now, now],
+        )?;
+        Ok(())
+    }
     /// Holds a queued change back without counting an attempt: its folder is
     /// paused, so nothing failed.
     pub fn defer_queue(&self, id: i64, delay: Duration) -> anyhow::Result<()> {

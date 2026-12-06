@@ -952,6 +952,9 @@ fn forget_mount_config(journal: &Journal, grant_id: &str) -> Result<(), String> 
         "mount_paused:",
         "mount_synced_at:",
         "mount_left_out:",
+        "mount_waiting:",
+        "mount_repair_retry:",
+        "mount_quick_recheck:",
     ] {
         journal
             .delete_config(&format!("{prefix}{grant_id}"))
@@ -1811,6 +1814,9 @@ fn recheck_when_waiting_file_frees(journal: &Journal, grant_id: &str, relative: 
         return false;
     }
     remember_waiting_files(journal, grant_id, &waiting);
+    if !take_quick_recheck(journal, grant_id, current_time_ms()) {
+        return false;
+    }
     let retry_key = mount_repair_retry_key(grant_id);
     let attempts = journal
         .config(&retry_key)
@@ -1826,6 +1832,30 @@ fn recheck_when_waiting_file_frees(journal: &Journal, grant_id: &str, relative: 
     serde_json::to_string(&retry)
         .ok()
         .is_some_and(|value| journal.set_config(&retry_key, &value).is_ok())
+}
+
+/// Quick folder rechecks allowed per folder in each window. A file that keeps
+/// changing while a pass leaves it waiting (still uploading, or rewritten by
+/// another app) would otherwise recheck the whole folder every two seconds
+/// for as long as it changes; past this, the normal repair schedule takes over.
+const QUICK_RECHECKS_PER_WINDOW: u32 = 3;
+const QUICK_RECHECK_WINDOW_MS: u64 = 10 * 60 * 1_000;
+
+fn take_quick_recheck(journal: &Journal, grant_id: &str, now: u64) -> bool {
+    let key = format!("mount_quick_recheck:{grant_id}");
+    let (started, used) = journal
+        .config(&key)
+        .ok()
+        .flatten()
+        .and_then(|value| serde_json::from_str::<(u64, u32)>(&value).ok())
+        .filter(|(started, _)| *started <= now && now - *started < QUICK_RECHECK_WINDOW_MS)
+        .unwrap_or((now, 0));
+    if used >= QUICK_RECHECKS_PER_WINDOW {
+        return false;
+    }
+    serde_json::to_string(&(started, used + 1))
+        .ok()
+        .is_some_and(|value| journal.set_config(&key, &value).is_ok())
 }
 
 fn clear_mount_repair_retry(journal: &Journal, grant_id: &str) -> Result<(), String> {
@@ -6728,7 +6758,20 @@ async fn run_sync_iteration(
             failed = true;
             let message = error.to_string();
             let _ = journal.set_config("outbound_queue_error", &message);
-            if message.contains("MOUNT_NOT_ACTIVE") {
+            // Re-registering means a full pass over every folder, so it runs
+            // at most every few minutes: a folder Spectra keeps refusing
+            // would otherwise rescan them all on every retry of the queue.
+            let resync_due = journal
+                .config("mount_not_active_resync_at")
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse::<u64>().ok())
+                .is_none_or(|at| {
+                    let now = current_time_ms();
+                    at > now || now - at >= MOUNT_NOT_ACTIVE_RESYNC_GAP_MS
+                });
+            if message.contains("MOUNT_NOT_ACTIVE") && resync_due {
+                let _ = journal.set_config("mount_not_active_resync_at", &current_time_ms().to_string());
                 // Re-register cloud mounts for local grants so
                 // LibreOffice/Office disk edits can upload again.
                 restored_grants_reconciled.clear();
@@ -6949,6 +6992,9 @@ const CLAIM_RETRY_FLOOR: std::time::Duration = std::time::Duration::from_secs(10
 /// What waits here is looked at again no more often than this.
 const OUTBOUND_RETRY_FLOOR: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// Least time between full re-registrations after Spectra says a folder isn't active.
+const MOUNT_NOT_ACTIVE_RESYNC_GAP_MS: u64 = 10 * 60 * 1_000;
+
 const CLOUD_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Subscribes to this computer's work signal, which replaces asking Spectra for
@@ -6989,6 +7035,9 @@ async fn run_work_signal(
                     // Heard again after a gap: the worker may be in a long
                     // wait meant for a computer with no signal, so it looks now.
                     // A hold lifted sends what waited.
+                    if !was_live {
+                        let _ = journal.retry_waiting_now();
+                    }
                     if changed || !was_live || held_before != hold {
                         wake.wake();
                     }
@@ -8342,6 +8391,7 @@ mod tests {
             classify_discovery_skip, current_time_ms, hand_off_failed_upload, mount_pass_status,
             mount_repair_retry_due, mount_repair_retry_key, recheck_when_waiting_file_frees,
             record_mount_repair_retry, remember_waiting_files, scan_local_files,
+            take_quick_recheck, QUICK_RECHECKS_PER_WINDOW, QUICK_RECHECK_WINDOW_MS,
             set_mount_file_note, set_mount_status,
         };
         use spectra_bridge_core::fs::{Grant, GrantRegistry};
@@ -8656,6 +8706,22 @@ mod tests {
                 "g",
                 "biology/essay.docx"
             ));
+        }
+
+        #[test]
+        fn a_file_that_keeps_changing_stops_quick_rechecks() {
+            let journal = Journal::in_memory().unwrap();
+            let mut quick = 0;
+            for _ in 0..10 {
+                // Each pass leaves the same file waiting; each change frees it.
+                remember_waiting_files(&journal, "g", &["upload.mp4".into()]);
+                if recheck_when_waiting_file_frees(&journal, "g", "upload.mp4") {
+                    quick += 1;
+                }
+            }
+            assert_eq!(quick, QUICK_RECHECKS_PER_WINDOW);
+            let later = current_time_ms() + QUICK_RECHECK_WINDOW_MS + 1;
+            assert!(take_quick_recheck(&journal, "g", later));
         }
 
         #[test]

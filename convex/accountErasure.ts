@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { dropAttachmentBytes } from "./runAttachmentBytes";
 import { internal } from "./_generated/api";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
@@ -13,6 +14,7 @@ import { deleteReplica } from "./replicaProjectionBase";
 import { forgetBase, hasBase } from "./cloudSyncShared";
 import { releaseSnapshotObject } from "./artifactSnapshots";
 import { eraseCalendarLayers } from "./calendarLayers";
+import { forgetBackup } from "./deviceWorks";
 
 /**
  * Erasure of one account after its identity was deleted at the IdP.
@@ -271,13 +273,7 @@ async function drainChildren<R extends Row>(
 }
 
 async function deleteAttachmentBlob(ctx: MutationCtx, row: Doc<"spectraRunAttachments">) {
-  if (!row.storageId) return 0;
-  return (await deleteStorageIfNoOtherBinding(ctx, row.storageId, {
-    table: "spectraRunAttachments",
-    id: String(row._id),
-  }))
-    ? 1
-    : 0;
+  return dropAttachmentBytes(ctx, row);
 }
 
 async function releaseRefs(ctx: MutationCtx, refs: Array<string | undefined>, accountId: Id<"accounts">, sourceId: string) {
@@ -494,6 +490,15 @@ const ACCOUNT_TABLES: TableStep[] = [
   drain((ctx, id, n) => ctx.db.query("quizPracticeAttempts").withIndex("by_account_client", (q) => q.eq("accountId", id)).take(n)),
   // Preferences, social rows, grants and invitations.
   drain((ctx, id, n) => ctx.db.query("deviceWorkMoves").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  // Desktop backups and their bytes (R2 or Convex storage).
+  drain(
+    (ctx, id, n) => ctx.db.query("deviceBackups").withIndex("by_account", (q) => q.eq("accountId", id)).take(n),
+    undefined,
+    async (ctx, row) => {
+      await forgetBackup(ctx, row);
+      return row.storageId || row.blobKey ? 1 : 0;
+    },
+  ),
   drain((ctx, id, n) => ctx.db.query("deviceWorksAwaiting").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("accountActivity").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("needsYou").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),

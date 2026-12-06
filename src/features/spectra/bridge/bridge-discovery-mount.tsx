@@ -231,8 +231,8 @@ export function BridgeConnection() {
   useEffect(() => {
     if (!storeKnown || !workSettings || !storeId || !("handOvers" in workSettings)) return;
     const server: BackupServer = {
-      uploadUrl: () => backupUploadUrl({}),
-      record: (input) => recordBackup({ ...input, storageId: input.storageId as Id<"_storage"> }),
+      uploadUrl: () => backupUploadUrl({ blobs: true }),
+      record: (input) => recordBackup({ ...input, storageId: input.storageId as Id<"_storage"> | undefined }),
     };
     const check = async () => {
       await retryPendingRemovals().catch(() => undefined);

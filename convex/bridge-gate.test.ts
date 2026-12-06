@@ -132,7 +132,7 @@ describe("the daily cost canary", () => {
       // A busy computer whose files explain its calls is not listed.
       await ctx.db.insert("bridgeDailyCalls", { deviceId, accountId, day: yesterday, calls: 20_000, work: 800 });
     });
-    const result = await t.mutation(internal.costCanary.run, {});
+    const result = await t.action(internal.costCanary.run, {});
     expect(result).toEqual({ day: yesterday, lines: 1 });
     const report = await t.run((ctx) => ctx.db.query("costCanaryReports").unique());
     expect(report!.lines[0]).toMatchObject({ kind: "bridge_calls", quantity: 18_000, expected: 2_100, work: 20 });

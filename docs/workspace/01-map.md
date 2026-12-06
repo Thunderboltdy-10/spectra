@@ -177,7 +177,9 @@ These are built once in the component kit and used everywhere.
 Two buttons, wherever things can be made or brought in.
 
 - **New** makes: the artifact types (Document, Flashcards, Quiz, Plan, Presentation, Sheet, Code, Board, Agent), New
-  folder, New workspace. On Calendar it makes Event, Task and (for leaders) Assignment; on Mail, Email.
+  folder, New workspace. In the Library it opens the composer at once (name, kind, where it goes); Folder and
+  Workspace are kinds there too, named in the same field; no menu first. On Calendar it makes Event, Task and (for leaders)
+  Assignment; on Mail, Email.
 - **Add** brings in. It opens the **Add sheet**:
   - Left: sources. "From this device" (upload, also drag and drop anywhere), each computer, each account with files,
     "Flashcards from Quizlet or Anki", and "Connect another" at the bottom.

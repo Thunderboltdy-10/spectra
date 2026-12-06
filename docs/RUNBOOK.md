@@ -87,10 +87,20 @@ A background job counts as a loop past 3,000 runs a day or 25 failures a day
 Run with `node scripts/ops/with-prod.mjs npx convex run <function> '<args>'`.
 Tick an entry once it has run on production.
 
-- [ ] `blobMover:checkMoved` until its cursor is null, then unset
-  `BLOB_KEEP_CONVEX_COPIES` and run `blobMover:dropConvexCopies` for
-  `payloadObjects` and `cloudBindings`. Needs Pablo's go-ahead: the Convex
-  copies can't come back.
+- [ ] Move the older images, collaboration snapshots, chat attachments and
+  desktop backups to R2, after the release that sends their new bytes there
+  (deploy Convex, then the blob Worker, then the web app and gateway). With
+  `BLOB_KEEP_CONVEX_COPIES=1` still set, for each of `artifactAssets`,
+  `collaborationDurablePayloads`, `spectraRunAttachments` and `deviceBackups`:
+  `blobMoverTables:move '{"table":"<table>","cursor":null}'`, then again with
+  the cursor it returns until it answers `"done": true`. Each call moves at most 20 files
+  and 64 MB; rows it lists under `skipped` stay in Convex and still work.
+  Then `blobMover:move '{}'` until it moves 0, for payloads that Spectra for
+  desktop versions before this release still send to Convex.
+- [ ] `blobMover:checkMoved` until its cursor is null, for `payloadObjects`,
+  `cloudBindings` and the four tables above, then unset
+  `BLOB_KEEP_CONVEX_COPIES` and run `blobMover:dropConvexCopies` for each of
+  them. Needs Pablo's go-ahead: the Convex copies can't come back.
 - [x] Blob mover drain: every file under the size limit is in R2.
 - [x] Notion webhook verified.
 

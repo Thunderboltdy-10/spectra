@@ -2,6 +2,7 @@ import { unedited } from "../shared/work-edit";
 import { contentOf } from "./syllabusContent";
 import { liveVectorOf, deleteLiveState } from "./artifactLiveState";
 import { action, query } from "./functions";
+import { storedBytes } from "./blobStore";
 import { makeFunctionReference } from "convex/server";
 import { artifactScopeDigest } from "./spectraArtifactWriteScope";
 import { canonicalArtifactWriteContent } from "../src/features/spectra/operations/artifact-write-content";
@@ -3272,7 +3273,7 @@ export const attachResearchEvidenceForContent = internalMutation({
         artifactId: artifact._id, payloadRef: ref.payloadRef, digest: ref.digest,
         byteLength: ref.byteLength, kind: "projection",
       });
-      if (!args.resolved) return { artifactId: artifact._id, attached: false, hydrate: { contentRef: artifact.content, storageId: payload.storageId } };
+      if (!args.resolved) return { artifactId: artifact._id, attached: false, hydrate: { contentRef: artifact.content, stored: { storageId: payload.storageId, blobKey: payload.blobKey } } };
       if (JSON.stringify(args.resolved.contentRef) !== JSON.stringify(artifact.content))
         throw new Error("RESEARCH_CONTENT_CHANGED");
       citationContent = { sourceRefs: args.resolved.refs };
@@ -3299,9 +3300,9 @@ export const attachResearchEvidence = action({
     const attach = makeFunctionReference<"mutation">("spectraArtifacts:attachResearchEvidenceForContent");
     const result = await ctx.runMutation(attach, args);
     if (!result.hydrate) return result;
-    const { contentRef, storageId } = result.hydrate;
+    const { contentRef, stored } = result.hydrate;
     if (!isDurableContentRef(contentRef)) throw new Error("RESEARCH_CONTENT_INVALID");
-    const blob = await ctx.storage.get(storageId);
+    const blob = await storedBytes(ctx, stored);
     if (!blob) throw new Error("RESEARCH_CONTENT_UNAVAILABLE");
     const bytes = await blob.arrayBuffer();
     const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]

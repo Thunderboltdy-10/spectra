@@ -288,6 +288,25 @@ describe("keeping", () => {
   });
 });
 
+describe("sorting what was already there", () => {
+  it("sorts only the newest ten of the old inbox, then whatever arrives", async () => {
+    const t = setup();
+    const world = await seed(t);
+    await world.me.mutation(api.mail.checkOnOpen, {});
+    const box = (await world.me.query(api.mail.boxes, {})).find((row) => row.provider === "microsoft")!;
+    await world.me.mutation(api.mail.setSorting, { on: true });
+    const since = (await world.me.query(api.mail.boxes, {})).find((row) => row.id === box.id)!.sortingSince!;
+    const email = (n: number, receivedAt: number) => ({ messageId: `m${n}`, from: "School", subject: `Email ${n}`, snippet: "", lane: "other" as const, receivedAt });
+    const old = Array.from({ length: 14 }, (_, n) => email(n, since - (n + 1) * 60_000));
+    expect(await world.me.mutation(api.mail.keepDigest, { mailboxId: box.id, rows: old })).toEqual({ kept: 10 });
+    expect(await world.me.query(api.mail.sortingWindow, { mailboxId: box.id })).toEqual({ on: true, since, backlogLeft: 0 });
+    // Older pages loaded later are refused; new mail still goes in.
+    expect(await world.me.mutation(api.mail.keepDigest, { mailboxId: box.id, rows: [email(20, since - 3_600_000), email(21, since + 1)] })).toEqual({ kept: 1 });
+    await world.me.mutation(api.mail.setSorting, { on: false });
+    expect(await world.me.query(api.mail.sortingWindow, { mailboxId: box.id })).toMatchObject({ on: false, backlogLeft: 10 });
+  });
+});
+
 describe("read budget", () => {
   const returned = (snapshot: { reads: Array<{ documentsReturned: number }> }) => snapshot.reads.reduce((sum, row) => sum + row.documentsReturned, 0);
 

@@ -51,7 +51,12 @@ import {
 import { headForIdentity, settledAt, settleExternalRecord } from "./externalRecordHeads";
 
 /** A task due within the last day is still current enough to bring in. */
-const PAST_TASK_FIRST_SEEN_GRACE_MS = 24 * 60 * 60_000;
+/**
+ * A task first seen this long after its due date stays in ManageBac: a new
+ * connection brings in the last ten days and what is coming, never the whole
+ * history (that comes back only on request, a class and a range at a time).
+ */
+export const PAST_TASK_FIRST_SEEN_GRACE_MS = 10 * 24 * 60 * 60_000;
 const EMPTY_COUNTS = {
   fetched: 0,
   created: 0,

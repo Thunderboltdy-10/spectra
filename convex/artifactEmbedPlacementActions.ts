@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { v } from "convex/values";
+import { storedBytes } from "./blobStore";
 import { makeFunctionReference, type ApiFromModules, type FunctionReturnType } from "convex/server";
 import { type ActionCtx } from "./_generated/server";
 import { action } from "./functions";
@@ -37,7 +38,7 @@ async function payloadBytes(ctx: ActionCtx, artifactId: string, ref: string, dig
   const meta = await ctx.runQuery(payloadQuery, { payloadRef: ref, digest });
   if (!meta || meta.artifactId !== artifactId || meta.kind !== kind || meta.byteLength !== byteLength || meta.digest !== digest)
     throw new Error("PLACEMENT_PAYLOAD_INVALID");
-  const blob = await ctx.storage.get(meta.storageId);
+  const blob = await storedBytes(ctx, meta);
   if (!blob || blob.size !== byteLength) throw new Error("PLACEMENT_PAYLOAD_MISSING");
   const bytes = new Uint8Array(await blob.arrayBuffer());
   if (createHash("sha256").update(bytes).digest("hex") !== digest) throw new Error("PLACEMENT_PAYLOAD_CORRUPT");

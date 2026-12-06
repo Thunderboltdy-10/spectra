@@ -9,6 +9,7 @@ import { normalizeMediaType, normalizeSha256 } from "../shared/intake-integrity"
 import { MAX_ATTACHMENT_BYTES, MAX_RUN_ATTACHMENTS } from "../shared/intake-limits";
 import type { Doc, Id } from "./_generated/dataModel";
 import { getAuthenticatedActor } from "./identityShared";
+import { blobReceiptUnder, blobUploadAddress, bytesReadUrl, forgetBlob, keepsBytes } from "./blobStore";
 import { assertAiAllowance, recordRunCost } from "./aiCost";
 import { applicationApprovalScope } from "./spectraApplicationWriteScope";
 import { currentArtifactApprovalScope } from "./spectraArtifactWriteScope";
@@ -469,13 +470,11 @@ async function runHasAttachmentInput(
     (attachment) =>
       attachment.status !== "quarantined" &&
       attachment.status !== "uploading" &&
-      attachment.storageId !== undefined,
+      keepsBytes(attachment),
   );
   const hasRetainedBytes = (
     await Promise.all(
-      retainedCandidates.map((attachment) =>
-        ctx.storage.getUrl(attachment.storageId!),
-      ),
+      retainedCandidates.map((attachment) => bytesReadUrl(ctx, attachment)),
     )
   ).some(Boolean);
   return serializedInput && !hasRetainedBytes;
@@ -1140,16 +1139,18 @@ export const beginRun = mutation({
         if (
           attachment.ownerAccountId !== actor._id ||
           attachment.status !== "active" ||
-          !attachment.storageId
+          !keepsBytes(attachment)
         )
           continue;
-        const storageUrl = await ctx.storage.getUrl(attachment.storageId);
+        const storageUrl = await bytesReadUrl(ctx, attachment);
         if (!storageUrl) continue;
+        // The copy shares the same bytes; they go once no row holds them.
         await ctx.db.insert("spectraRunAttachments", {
           runId,
           executionId,
           ownerAccountId: actor._id,
           storageId: attachment.storageId,
+          ...(attachment.blobKey ? { blobKey: attachment.blobKey } : {}),
           originalFileId: attachment.originalFileId,
           sha256: attachment.sha256,
           status: "active",
@@ -3380,7 +3381,7 @@ export const resetForRetry = mutation({
           (attachment) =>
             attachment.status !== "quarantined" &&
             attachment.status !== "uploading" &&
-            attachment.storageId,
+            keepsBytes(attachment),
         )
         .map((attachment) =>
           ctx.db.patch(attachment._id, { executionId }),
@@ -3908,6 +3909,8 @@ export const beginRunAttachmentUpload = mutation({
     sha256: v.string(),
     sourceMap: v.optional(v.any()),
     provenance: v.optional(v.any()),
+    /** The server reads the blob Worker's receipt, so bytes may go to R2. */
+    blobs: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { actor, run } = await requireOwnedRun(ctx, args.runId);
@@ -3937,7 +3940,7 @@ export const beginRunAttachmentUpload = mutation({
         row.size === size &&
         row.mimeType === mimeType &&
         row.status === "active" &&
-        row.storageId,
+        keepsBytes(row),
     );
     if (match) return { runAttachmentId: match._id, reused: true as const };
     const now = Date.now();
@@ -3963,7 +3966,7 @@ export const beginRunAttachmentUpload = mutation({
       runAttachmentId,
       reused: false as const,
       uploadReceipt,
-      uploadUrl: await ctx.storage.generateUploadUrl(),
+      uploadUrl: (args.blobs ? await blobUploadAddress("r", runAttachmentId) : null) ?? await ctx.storage.generateUploadUrl(),
     };
   },
 });
@@ -4021,7 +4024,7 @@ export const listRunAttachments = query({
             row.ownerAccountId === actor._id &&
             row.status !== "quarantined" &&
             row.status !== "uploading" &&
-            row.storageId &&
+            keepsBytes(row) &&
             (args.runAttachmentIds
               ? args.runAttachmentIds.includes(row._id)
               : !(row.provenance && typeof row.provenance === "object" && (row.provenance as Record<string, unknown>).steer === true)),
@@ -4035,7 +4038,7 @@ export const listRunAttachments = query({
           handling: row.handling,
           sourceMap: row.sourceMap,
           provenance: row.provenance,
-          url: row.storageId ? await ctx.storage.getUrl(row.storageId) : null,
+          url: await bytesReadUrl(ctx, row),
         })),
     );
   },
@@ -4050,12 +4053,12 @@ export const messageFiles = query({
   handler: async (ctx, args) => {
     await requireOwnedRun(ctx, args.runId);
     const rows = await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", args.runId)).take(60);
-    const files = rows.filter((row) => !pageOf(row) && row.status !== "quarantined" && row.status !== "uploading" && row.storageId);
+    const files = rows.filter((row) => !pageOf(row) && row.status !== "quarantined" && row.status !== "uploading" && keepsBytes(row));
     return await Promise.all(
       [...new Map(files.map((row) => [`${row.name}:${row.sha256}`, row])).values()].slice(0, 24).map(async (row) => ({
         name: row.name,
         handling: row.handling,
-        url: await ctx.storage.getUrl(row.storageId!),
+        url: await bytesReadUrl(ctx, row),
       })),
     );
   },
@@ -4071,7 +4074,7 @@ export const threadAttachment = query({
     const { actor, run } = await requireOwnedRun(ctx, args.runId);
     if (args.threadId && run.threadId !== args.threadId) throw new Error("This file belongs to another conversation.");
     const readable = (row: Doc<"spectraRunAttachments"> | null) =>
-      Boolean(row && row.ownerAccountId === actor._id && row.status !== "quarantined" && row.status !== "uploading" && row.storageId);
+      Boolean(row && row.ownerAccountId === actor._id && row.status !== "quarantined" && row.status !== "uploading" && keepsBytes(row));
     const stored = async (row: Doc<"spectraRunAttachments">) => ({
       runAttachmentId: row._id,
       originalFileId: row.originalFileId,
@@ -4081,7 +4084,7 @@ export const threadAttachment = query({
       handling: row.handling,
       sourceMap: row.sourceMap,
       provenance: row.provenance,
-      url: row.storageId ? await ctx.storage.getUrl(row.storageId) : null,
+      url: await bytesReadUrl(ctx, row),
     });
     const answer = async (row: Doc<"spectraRunAttachments">) => {
       // A PDF is opened with the pictures of its pages.
@@ -4126,7 +4129,9 @@ export const threadAttachment = query({
 export const finalizeRunAttachmentUpload = internalMutation({
   args: {
     runAttachmentId: v.id("spectraRunAttachments"),
-    storageId: v.id("_storage"),
+    storageId: v.optional(v.id("_storage")),
+    /** Bytes in R2: the blob Worker's receipt, for a key under this row's prefix. */
+    receipt: v.optional(v.string()),
     uploadReceipt: v.string(),
   },
   handler: async (ctx, args) => {
@@ -4137,9 +4142,12 @@ export const finalizeRunAttachmentUpload = internalMutation({
       row.uploadReceipt !== args.uploadReceipt
     )
       throw new Error("ATTACHMENT_UPLOAD_RECEIPT_INVALID");
+    const blob = args.receipt ? await blobReceiptUnder(args.receipt, "r", String(row._id)) : null;
+    if (blob && (blob.bytes !== row.size || blob.sha256 !== row.sha256)) throw new Error("ATTACHMENT_UPLOAD_INTEGRITY_FAILED");
+    if (!blob && !args.storageId) throw new Error("ATTACHMENT_UPLOAD_STORAGE_MISSING");
     const now = Date.now();
     await ctx.db.patch(row._id, {
-      storageId: args.storageId,
+      ...(blob ? { blobKey: blob.key } : { storageId: args.storageId }),
       status: "active",
       updatedAt: now,
     });
@@ -4157,11 +4165,14 @@ export const quarantineRunAttachmentUpload = internalMutation({
     runAttachmentId: v.id("spectraRunAttachments"),
     uploadReceipt: v.string(),
     reason: v.string(),
+    /** Refused bytes in R2 go at once; nothing reads them. */
+    blobKey: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const row = await ctx.db.get(args.runAttachmentId);
     if (!row || row.status !== "uploading" || row.uploadReceipt !== args.uploadReceipt)
       return { quarantined: false };
+    if (args.blobKey?.startsWith(`r/${row._id}/`)) await forgetBlob(ctx, args.blobKey);
     await ctx.db.patch(row._id, {
       status: "quarantined",
       quarantineReason: args.reason.slice(0, 1_000),

@@ -24,11 +24,24 @@ export type BackupSettings = {
   handOvers?: string[];
 };
 
+/**
+ * What an upload address answered: the blob Worker's receipt (R2) or, from
+ * Convex storage, the file's id. Spectra records the backup by either.
+ */
+export type StoredBytes = { storageId: string; receipt?: undefined } | { receipt: string; storageId?: undefined };
+
+export async function storedBytes(upload: Response): Promise<StoredBytes> {
+  const answer = (await upload.json()) as { receipt?: unknown; storageId?: unknown };
+  if (typeof answer.receipt === "string") return { receipt: answer.receipt };
+  if (typeof answer.storageId === "string") return { storageId: answer.storageId };
+  throw new Error("The upload wasn't confirmed.");
+}
+
 export type BackupServer = {
+  /** An address for new bytes; Spectra offers the blob Worker to this page, which reads receipts. */
   uploadUrl: () => Promise<string>;
-  record: (input: {
+  record: (input: StoredBytes & {
     storeId: string;
-    storageId: string;
     bytes: number;
     works: number;
     full: boolean;
@@ -79,12 +92,12 @@ export async function backUpNow(
   });
   assertAccountStorageRevision(revision);
   if (!upload.ok) throw new Error(`The backup could not be uploaded (${upload.status}).`);
-  const { storageId } = (await upload.json()) as { storageId: string };
+  const stored = await storedBytes(upload);
   assertAccountStorageRevision(revision);
   const computerName = loadBridgeStatusCache()?.deviceName || undefined;
   const { at } = await server.record({
     storeId: summary.storeId,
-    storageId,
+    ...stored,
     bytes: bundle.bytes,
     works: bundle.works,
     full,

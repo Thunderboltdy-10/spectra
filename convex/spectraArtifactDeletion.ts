@@ -1,4 +1,5 @@
 import { query } from "./functions";
+import { dropAttachmentBytes } from "./runAttachmentBytes";
 import { internalMutation, mutation } from "./orgNodeMutation";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -360,7 +361,17 @@ async function processRunPage(ctx: MutationCtx, job: Job, state: State): Promise
           released += metadata.size;
           if (job.schoolId) await recordMeterEvent(ctx, { schoolId: job.schoolId, accountId: job.ownerAccountId, category: "storage_bytes", quantity: -metadata.size, sourceType: "run_attachment_release", sourceId: String(row._id), idempotencyKey: `run-attachment-release:${String(row._id)}`, dimensions: { handling: row.handling }, occurredAt: Date.now() });
         }
+      } else if (row.blobKey) {
+        // R2 bytes were proven by the Worker's receipt when they arrived.
+        await ctx.db.delete(row._id);
+        if (await dropAttachmentBytes(ctx, { _id: row._id, blobKey: row.blobKey })) {
+          released += row.size;
+          if (job.schoolId) await recordMeterEvent(ctx, { schoolId: job.schoolId, accountId: job.ownerAccountId, category: "storage_bytes", quantity: -row.size, sourceType: "run_attachment_release", sourceId: String(row._id), idempotencyKey: `run-attachment-release:${String(row._id)}`, dimensions: { handling: row.handling }, occurredAt: Date.now() });
+        }
+        changed++;
+        continue;
       }
+      if (row.blobKey) await dropAttachmentBytes(ctx, { _id: row._id, blobKey: row.blobKey });
       await ctx.db.delete(row._id);
       changed++;
     }

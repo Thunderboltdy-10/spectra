@@ -121,7 +121,9 @@ in one day works.
 - Spectra reads an email only when asked: Ask Spectra on it, or the mail tool in a conversation.
 - **Sort my inbox with AI** is off by default and appears in Mail settings. When on, new emails' headers and the first
   200 characters are sorted by the cheapest capable model, in batches, into a **Needs you** lane (asks for an answer or
-  an action) and everything else. Its cost counts toward the person's AI use (06).
+  an action) and everything else. Its cost counts toward the person's AI use (06). Switching it on sorts only the
+  newest 10 emails already in the inbox (`SORT_BACKLOG`); after that, only what arrives. Older pages are never sent,
+  and Convex refuses to keep more of the old inbox than that (`mailboxes.sortingSince`).
 - The morning brief can mention emails waiting for an answer when the person switches "Include email" on in Settings ›
   Your day.
 - Sorting and the brief keep a small digest per email (headers, the 200 characters, the lane) for 30 days. Without

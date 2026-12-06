@@ -80,6 +80,7 @@ async function storeFile(
       ...(preparedRow.pageOf ? { pageOf: preparedRow.pageOf } : {}),
       ...(options.steer ? { steer: true } : {}),
     },
+    blobs: true,
   });
   if (beginning.reused) return beginning.runAttachmentId;
   if (!beginning.uploadUrl || !beginning.uploadReceipt) throw new Error("ATTACHMENT_UPLOAD_INTENT_MISSING");
@@ -89,14 +90,15 @@ async function storeFile(
     body: bytes,
   });
   if (!uploaded.ok) throw new Error("ATTACHMENT_STORAGE_UPLOAD_FAILED");
-  const payload = (await uploaded.json()) as { storageId?: string };
-  if (!payload.storageId) throw new Error("ATTACHMENT_STORAGE_ID_MISSING");
+  // Convex storage answers with a storageId, the blob Worker with a receipt.
+  const payload = (await uploaded.json()) as { storageId?: string; receipt?: string };
+  if (!payload.storageId && !payload.receipt) throw new Error("ATTACHMENT_STORAGE_ID_MISSING");
   const stored = await act<
-    { runAttachmentId: string; storageId: string; uploadReceipt: string },
+    { runAttachmentId: string; storageId?: string; receipt?: string; uploadReceipt: string },
     { status?: string; errorCode?: string }
   >("artifactIntakeActions:verifyUploadedRunAttachment", {
     runAttachmentId: beginning.runAttachmentId,
-    storageId: payload.storageId,
+    ...(payload.receipt ? { receipt: payload.receipt } : { storageId: payload.storageId }),
     uploadReceipt: beginning.uploadReceipt,
   });
   if (stored.status !== "active") throw new Error(stored.errorCode ?? "ATTACHMENT_UPLOAD_INTEGRITY_FAILED");

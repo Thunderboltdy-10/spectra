@@ -75,7 +75,7 @@ describe("treeFailureMessage LIBRARY_* humanization", () => {
     );
   });
 
-  it("SurfaceNewMenu offers only what can be made where the reader stands", () => {
+  it("New offers only what can be made where the reader stands", () => {
     const organizer = readFileSync(
       resolve(__dirname, "../organization/library-organizer.tsx"),
       "utf8",
@@ -88,12 +88,10 @@ describe("treeFailureMessage LIBRARY_* humanization", () => {
     // Recent, Favorites and Shared are ways of looking: new work still starts at
     // the top, but folders, workspaces and imports appear only inside a place.
     expect(organizer).toContain("onNewFolder={inFolder ? createFolderHere : undefined}");
-    expect(organizer).toContain("onNewWork={createWorkHere}");
+    expect(organizer).toContain("onNew={() => createWorkHere(\"document\")}");
     // When New is unavailable the reason is visible, not hover-only.
     expect(chrome).toContain("disabledTitle");
-    expect(chrome).toContain("aria-description");
     expect(chrome).toContain('role="status"');
     expect(chrome).toContain("{disabledTitle}");
-    expect(chrome).toContain("withDisabledReason");
   });
 });

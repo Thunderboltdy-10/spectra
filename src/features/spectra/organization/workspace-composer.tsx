@@ -27,10 +27,13 @@ export type WorkspaceDraft = {
 export function WorkspaceComposer({
   open,
   place,
+  initialTitle,
   onClose,
   onCreate,
 }: {
   open: boolean;
+  /** The name typed in the Library's composer before it came here. */
+  initialTitle?: string;
   /** Where it will land, when that is somewhere other than the Library's top. */
   place?: string;
   onClose: () => void;
@@ -47,13 +50,13 @@ export function WorkspaceComposer({
 
   useEffect(() => {
     if (!open) return;
-    setTitle("");
+    setTitle(initialTitle ?? "");
     setDescription("");
     setIcon("Sparkles");
     setColor(WORKSPACE_INKS[0][0]);
     setSyllabusId("");
     setLevel("");
-  }, [open]);
+  }, [open, initialTitle]);
 
   const syllabus = useMemo(() => SYLLABUS_CATALOG.find((entry) => entry.id === syllabusId), [syllabusId]);
   const groups = useMemo(() => {

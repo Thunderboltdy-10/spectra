@@ -18,7 +18,9 @@ export async function validateDurablePayload(ctx: QueryCtx | MutationCtx, args: 
     (args.accountId !== undefined && row.accountId !== args.accountId) ||
     (args.policyVersion !== undefined && row.policyVersion !== args.policyVersion))
     throw new Error("COLLABORATION_DURABLE_PAYLOAD_INVALID");
-  const metadata = await ctx.db.system.get(row.storageId);
+  // R2 bytes were proven by the blob Worker's receipt when they were kept.
+  if (row.blobKey) return row;
+  const metadata = row.storageId ? await ctx.db.system.get(row.storageId) : null;
   if (!metadata || metadata.size !== row.byteLength || normalizeSha256(metadata.sha256) !== row.digest)
     throw new Error("COLLABORATION_DURABLE_PAYLOAD_INTEGRITY");
   return row;

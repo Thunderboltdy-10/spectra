@@ -42,7 +42,7 @@ const MAX_LEXICAL_CLASSES = 8;
 const MAX_GRANTED_ITEMS = 200;
 const MAX_LINKS = 24;
 
-export type DurableContent = { storageId: Id<"_storage">; digest: string; byteLength: number; path: "content" | "value" };
+export type DurableContent = { storageId?: Id<"_storage">; blobKey?: string; digest: string; byteLength: number; path: "content" | "value" };
 
 /** What the indexer needs about one item, read in a query and chunked in an action. */
 export type LoadedSource = {
@@ -176,7 +176,7 @@ const artifactSource = defineSource({
       const payload = payloadId ? await ctx.db.get(payloadId) : null;
       if (payload && payload.status === "active" && payload.artifactId === artifact._id && payload.digest === ref.digest &&
         payload.byteLength === ref.byteLength && payload.kind === "projection" && payload.byteLength <= MAX_DURABLE_BYTES)
-        durable = { storageId: payload.storageId, digest: payload.digest, byteLength: payload.byteLength, path: ref.path };
+        durable = { storageId: payload.storageId, blobKey: payload.blobKey, digest: payload.digest, byteLength: payload.byteLength, path: ref.path };
     } else content = artifact.content;
     const placements = await artifactPlacements(ctx, artifact);
     return {

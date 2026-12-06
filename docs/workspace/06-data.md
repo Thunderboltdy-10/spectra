@@ -122,19 +122,41 @@ Added by this plan:
 
 ## Bytes go to R2
 
-File bytes move from Convex's file storage to Cloudflare R2, behind the existing payload and storage-binding layer,
-which is already the one place that stores and releases bytes. Convex keeps metadata, hashes and references; uploads
-and downloads use short-lived signed R2 addresses, made by a Worker. New bytes go to R2 from the day it ships; a
-budgeted mover copies existing files across and deletes them from Convex.
+File bytes live in Cloudflare R2. Convex keeps metadata, hashes and references; uploads and downloads use
+short-lived signed R2 addresses, made by a Worker (`workers/blobs`). New bytes go straight to R2: nothing lands in
+Convex file storage first to be copied later.
 
-How it works (`convex/blobStore.ts`, `convex/blobMover.ts`, `workers/blobs`): a payload row holds an R2 key or, until
-the mover reaches it, a Convex storage id, and every read, check and release goes through one module that knows which.
-An upload address is signed for one key, one method and 15 minutes; the Worker measures what arrives and answers with
-a signed receipt of its size and hash, which is the only proof Convex accepts. Read addresses last at least an hour
-and end on ten-minute steps, so a cached query hands out one that works. Keys are written once. The mover runs every
-15 minutes, at most 20 files and 64 MB a run, smallest first, and a row takes its R2 key only when the receipt matches
-it. The Bridge still sends its uploads to Convex storage until its next release, and the mover takes them across within
-the quarter hour. Without the Worker's two settings (a local instance) bytes stay in Convex storage.
+What goes to R2, each under a key that names its owner, so a receipt is only good for the row it was issued for:
+
+| Bytes | Rows | Key |
+| --- | --- | --- |
+| Bridge and server payloads | `payloadObjects` | `p/<account>/…` |
+| Cloud-link snapshots | `cloudBindings.baseBlobKey` | `s/<binding>/…` |
+| Images placed in documents | `artifactAssets.blobKey` | `a/<asset>/…` |
+| Large collaboration snapshots and projections | `collaborationDurablePayloads.blobKey` | `c/<artifact>/…` |
+| Chat attachments | `spectraRunAttachments.blobKey` (a follow-up run's copy shares it) | `r/<attachment>/…` |
+| Desktop backups | `deviceBackups.blobKey` | `d/<account>/…` |
+
+How it works (`convex/blobStore.ts`): a row holds an R2 key, a Convex storage id from before, or both while the
+first move is checked, and every read, check and release goes through one module that knows which. Reads take the R2
+key first, then the Convex file. An upload address is signed for one key, one method and 15 minutes; the Worker
+measures what arrives and answers with a signed receipt of its size and hash, which is the only proof Convex accepts,
+and each receipt is taken once. Read addresses last at least an hour and end on ten-minute steps, so a cached query
+hands out one that works. Keys are written once. Deleting a row, retention and account erasure let its R2 object go
+(retried in the background, as R2 deletes are idempotent). Collaboration writes reach storage only when an update or
+snapshot is too large to keep in the row, so typing never makes an R2 write.
+
+Older clients keep working: every call that hands out an upload address returns an R2 one only when the caller says
+it can read the Worker's receipt (`blobs: true`); anyone else gets a Convex upload address as before. Spectra for
+desktop sends it from this release on and falls back when an older Convex refuses the field. So Convex file storage
+still receives uploads from desktop versions older than this release, until they update. Without the Worker's two
+settings (a local instance without the blob Worker) bytes stay in Convex storage.
+
+**Moving old bytes.** Two movers copy what is still in Convex: `blobMover.move` for payloads and link snapshots,
+`blobMoverTables.move` for the four tables above. Nothing runs them on a schedule; they are one-off jobs in the
+runbook, at most 20 files and 64 MB a call, and a row takes its R2 key only when the receipt matches its Convex file
+byte for byte. While `BLOB_KEEP_CONVEX_COPIES=1` the Convex file is kept beside the key; `blobMover.checkMoved` asks
+R2 for each moved key's size, and `blobMover.dropConvexCopies` lets the copies go once that is clean.
 
 **Snapshots** of synced files (02) live in R2: one compressed snapshot per synced artifact, replaced when a new
 version is agreed with the source. It is the merge base, the first thing an idle artifact opens from, what Trash

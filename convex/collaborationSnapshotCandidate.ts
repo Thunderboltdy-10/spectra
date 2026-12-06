@@ -9,6 +9,6 @@ export const candidate = internalQuery({
     if (!snapshot?.payloadRef) throw new Error("COLLABORATION_SNAPSHOT_PAYLOAD_MISSING");
     const payload = await validateDurablePayload(ctx, { artifactId: snapshot.artifactId,
       payloadRef: snapshot.payloadRef, digest: snapshot.payloadDigest ?? "", kind: "yjs-snapshot", byteLength: snapshot.byteLength });
-    return { snapshot, storageId: payload.storageId };
+    return { snapshot, stored: { storageId: payload.storageId, blobKey: payload.blobKey } };
   },
 });

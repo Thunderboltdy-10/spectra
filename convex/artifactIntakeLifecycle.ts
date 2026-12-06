@@ -1,7 +1,8 @@
 import { storageHasOtherBinding } from "./durableStorageBindings";
 import { decodeBase64Url, encodeBase64Url } from "./artifactDeletionScheduling";
 import { v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import { forgetBlob } from "./blobStore";
 import type { MutationCtx } from "./_generated/server";
 import { recordMeterEvent } from "./metering";
 import { loadVersionAfter } from "./artifactSnapshots";
@@ -56,6 +57,15 @@ async function releaseOnce(ctx: MutationCtx, input: { artifactId: Id<"spectraArt
   await ctx.db.insert("artifactIntakeReleaseReceipts", { artifactId: input.artifactId, ownerAccountId: input.ownerAccountId, storageId: input.storageId, bytes: input.expected.bytes, family: input.family, sourceId: input.sourceId, releasedAt: Date.now() });
   if (input.schoolId && input.expected.bytes > 0) await recordMeterEvent(ctx, { schoolId: input.schoolId, accountId: input.ownerAccountId, category: "storage_bytes", quantity: -input.expected.bytes, sourceType: "artifact_intake_release", sourceId: input.sourceId, idempotencyKey: `intake-release:${String(input.storageId)}`, dimensions: { family: input.family }, occurredAt: Date.now() });
   return input.expected.bytes;
+}
+
+/** An asset's R2 bytes go; counted once, unless its kept Convex copy was counted. */
+async function releaseAssetBlobs(ctx: MutationCtx, row: Doc<"artifactAssets">, schoolId: Id<"schools"> | undefined, ownerAccountId: Id<"accounts">) {
+  await forgetBlob(ctx, row.blobKey);
+  await forgetBlob(ctx, row.candidateBlobKey);
+  if (!row.blobKey || row.storageId) return 0;
+  if (schoolId && row.bytes > 0) await recordMeterEvent(ctx, { schoolId, accountId: ownerAccountId, category: "storage_bytes", quantity: -row.bytes, sourceType: "artifact_intake_release", sourceId: String(row._id), idempotencyKey: `intake-release:${row.blobKey}`, dimensions: { family: "asset" }, occurredAt: Date.now() });
+  return row.bytes;
 }
 
 type IntakeRow = { _id: string; storageId?: Id<"_storage">; candidateStorageId?: Id<"_storage">; originalStorageId?: Id<"_storage">; originalBytes?: number; originalSha256?: string; originalMimeType?: string; bytes?: number; sha256?: string; mediaType?: string };
@@ -161,16 +171,20 @@ export async function releaseArtifactIntakePage(ctx: MutationCtx, args: { artifa
       const candidateUnknown = Boolean(row.candidateStorageId && row.candidateStorageId !== row.storageId);
       const trustedState = row.storageId
         ? await storageState(ctx, row.storageId, { bytes: row.bytes, sha256: row.sha256, mediaType: row.mediaType })
-        : row.candidateStorageId
-          ? "unknown" as const
-          : "released" as const;
+        : row.blobKey
+          ? "safe" as const
+          : row.candidateStorageId
+            ? "unknown" as const
+            : "released" as const;
       if (trustedState === "unknown") {
         await ctx.db.patch(row._id, { retentionReason: "legacy-reconciliation-required", updatedAt: Date.now() });
         retainedRows += 1;
         continue;
       }
       if (row.storageId && trustedState === "safe") releasedBytes += await releaseOnce(ctx, { artifactId: args.artifactId, ownerAccountId: args.ownerAccountId, schoolId: artifact.schoolId, sourceId: String(row._id), family: "asset", storageId: row.storageId, expected: { bytes: row.bytes, sha256: row.sha256, mediaType: row.mediaType } });
-      if (row.status !== "revoked" || row.storageId || (!candidateUnknown && row.candidateStorageId)) await ctx.db.patch(row._id, { status: "revoked", storageId: undefined, ...(candidateUnknown ? {} : { candidateStorageId: undefined }), retentionReason: candidateUnknown ? "legacy-reconciliation-required" : undefined, updatedAt: Date.now() });
+      // R2 keys sit under this asset's own prefix, so nothing else can hold them.
+      if (row.blobKey || row.candidateBlobKey) releasedBytes += await releaseAssetBlobs(ctx, row, artifact.schoolId, args.ownerAccountId);
+      if (row.status !== "revoked" || row.storageId || row.blobKey || row.candidateBlobKey || (!candidateUnknown && row.candidateStorageId)) await ctx.db.patch(row._id, { status: "revoked", storageId: undefined, blobKey: undefined, candidateBlobKey: undefined, ...(candidateUnknown ? {} : { candidateStorageId: undefined }), retentionReason: candidateUnknown ? "legacy-reconciliation-required" : undefined, updatedAt: Date.now() });
       deletedRows += 1;
       if (candidateUnknown) retainedRows += 1;
     }

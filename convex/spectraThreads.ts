@@ -1419,7 +1419,7 @@ export const agentHistory = query({
         withFiles.map(async (message) => {
           const names = new Set((record(message.metadata).attachments as unknown[]).map((file) => String(record(file).name ?? "")));
           const rows = await ctx.db.query("spectraRunAttachments").withIndex("by_run_execution", (q) => q.eq("runId", message.runId!)).take(60);
-          const own = rows.filter((row) => row.ownerAccountId === thread.ownerAccountId && row.status !== "quarantined" && row.status !== "uploading" && row.storageId && names.has(row.name));
+          const own = rows.filter((row) => row.ownerAccountId === thread.ownerAccountId && row.status !== "quarantined" && row.status !== "uploading" && (row.storageId || row.blobKey) && names.has(row.name));
           return [message._id, [...new Map(own.map((row) => [row.sha256 ?? row.name, row])).values()].map((row) => ({ id: row._id, name: row.name, ...(row.handling === "image" ? { image: true, size: row.size } : {}) }))] as const;
         }),
       ),

@@ -101,9 +101,9 @@ function node(nodeId: string, name: string, extra: Partial<TreeNode> = {}): Tree
   };
 }
 
-function renderOrganizer() {
+function renderOrganizer(props: { onNewWorkspace?: (parentId: string | null) => void } = {}) {
   return render(
-    <LibraryOrganizer onOpenWork={vi.fn()} onOpenThread={vi.fn()} />,
+    <LibraryOrganizer onOpenWork={vi.fn()} onOpenThread={vi.fn()} {...props} />,
   );
 }
 
@@ -168,7 +168,34 @@ describe("LibraryOrganizer", () => {
     expect(tree.children).toHaveBeenLastCalledWith(null, expect.objectContaining({ enabled: true }));
   });
 
-  it("keeps focus in a newly created folder's name after the New menu closes", async () => {
+  it("opens the composer from New, where a workspace is picked and named like the rest", async () => {
+    const onNewWorkspace = vi.fn();
+    renderOrganizer({ onNewWorkspace });
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("radio", { name: "Document" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Workspace" }));
+    expect(within(dialog).getByText("New workspace")).toBeTruthy();
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Economics SL" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    expect(onNewWorkspace).toHaveBeenCalledWith(null, "Economics SL");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("makes a folder named in the composer", async () => {
+    tree.folder = [];
+    tree.actions.createFolder.mockImplementation(async () => ({ nodeId: "named-folder" }));
+    renderOrganizer();
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Folder" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Biology revision" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(tree.actions.createFolder).toHaveBeenCalledWith("Biology revision", null));
+    expect(tree.actions.rename).not.toHaveBeenCalled();
+  });
+
+  it("keeps focus in a new folder's name when the composer had none", async () => {
     window.localStorage.setItem("spectra.library.view", "shelf");
     tree.folder = [];
     tree.actions.createFolder.mockImplementation(async () => {
@@ -176,8 +203,11 @@ describe("LibraryOrganizer", () => {
       return { nodeId: "new-folder" };
     });
     renderOrganizer();
-    fireEvent.keyDown(screen.getByRole("button", { name: "New" }), { key: "ArrowDown" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
+    fireEvent.click(screen.getByRole("button", { name: "New" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Folder" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     const name = await screen.findByRole("textbox", { name: "Name" });
     await waitFor(() => expect(document.activeElement).toBe(name));
     fireEvent.change(name, { target: { value: "Named on creation" } });

@@ -2527,7 +2527,10 @@ export default defineSchema({
   deviceBackups: defineTable({
     accountId: v.id("accounts"),
     storeId: v.string(),
-    storageId: v.id("_storage"),
+    /** Convex storage: older computers, and backups made before the blob store. */
+    storageId: v.optional(v.id("_storage")),
+    /** The R2 key (`d/<accountId>/…`) the bytes are kept under. */
+    blobKey: v.optional(v.string()),
     bytes: v.number(),
     works: v.number(),
     /** Holds every work rather than what changed since the last one. */
@@ -2539,7 +2542,8 @@ export default defineSchema({
     handOverTo: v.optional(v.array(v.string())),
   })
     .index("by_account", ["accountId", "createdAt"])
-    .index("by_account_store", ["accountId", "storeId", "createdAt"]),
+    .index("by_account_store", ["accountId", "storeId", "createdAt"])
+    .index("by_blob_key", ["blobKey"]),
 
   /** Requests too large for the server's body limit, held in storage until it has read them. */
   stagedUploads: defineTable({
@@ -3718,6 +3722,8 @@ export default defineSchema({
     isDefault: v.optional(v.boolean()),
     /** "Sort my inbox with AI": headers and the first 200 characters go to the cheapest capable model. */
     sorting: v.optional(v.boolean()),
+    /** When sorting was switched on: older emails are sorted only up to SORT_BACKLOG (mail/sorting.ts). */
+    sortingSince: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -3787,6 +3793,7 @@ export default defineSchema({
     expiresAt: v.number(),
   })
     .index("by_mailbox_message", ["mailboxId", "messageId"])
+    .index("by_mailbox_received", ["mailboxId", "receivedAt"])
     .index("by_account_lane_received", ["accountId", "lane", "receivedAt"])
     .index("by_expires", ["expiresAt"]),
 
@@ -4952,7 +4959,10 @@ export default defineSchema({
       v.literal("projection"),
     ),
     digest: v.string(),
-    storageId: v.id("_storage"),
+    /** Convex storage: older writers, and payloads made before the blob store. */
+    storageId: v.optional(v.id("_storage")),
+    /** The R2 key (`c/<artifactId>/…`) the bytes are kept under; read before storageId. */
+    blobKey: v.optional(v.string()),
     byteLength: v.number(),
     mediaType: v.string(),
     manifestVersion: v.number(),
@@ -4964,6 +4974,7 @@ export default defineSchema({
   })
     .index("by_storage", ["storageId"])
     .index("by_storage_status", ["storageId", "status"])
+    .index("by_blob_key", ["blobKey"])
     .index("by_digest", ["digest"])
     .index("by_artifact_digest", ["artifactId", "digest"])
     .index("by_artifact_kind", ["artifactId", "kind"])
@@ -5510,6 +5521,10 @@ export default defineSchema({
     uploadedByAccountId: v.id("accounts"),
     storageId: v.optional(v.id("_storage")),
     candidateStorageId: v.optional(v.id("_storage")),
+    /** The R2 key (`a/<assetId>/…`) the bytes are kept under; read before storageId. */
+    blobKey: v.optional(v.string()),
+    /** Bytes in R2 that were set aside unaccepted (quarantined). */
+    candidateBlobKey: v.optional(v.string()),
     uploadReceipt: v.optional(v.string()),
     width: v.optional(v.number()),
     height: v.optional(v.number()),
@@ -6271,6 +6286,8 @@ export default defineSchema({
     executionId: v.string(),
     ownerAccountId: v.id("accounts"),
     storageId: v.optional(v.id("_storage")),
+    /** The R2 key (`r/<runAttachmentId>/…`) the bytes are kept under; copies share it. */
+    blobKey: v.optional(v.string()),
     originalFileId: v.optional(v.string()),
     sha256: v.optional(v.string()),
     status: v.optional(
@@ -6304,7 +6321,8 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_storage", ["storageId"])
-      .index("by_run_execution", ["runId", "executionId"])
+    .index("by_blob_key", ["blobKey"])
+    .index("by_run_execution", ["runId", "executionId"])
     .index("by_owner_created", ["ownerAccountId", "createdAt"])
     .index("by_status_created", ["status", "createdAt"]),
 

@@ -75,7 +75,7 @@ export function MailSettings({ open, boxes, onClose }: { open: boolean; boxes: r
                 <b>Sort my inbox with AI</b>
                 <span>
                   The sender, subject and first lines of new emails go to Spectra&apos;s AI, which picks out the ones that ask you for something. They show
-                  under Needs you.
+                  under Needs you. Of the emails already in your inbox, only the newest 10 are sorted.
                 </span>
               </span>
               <Switch

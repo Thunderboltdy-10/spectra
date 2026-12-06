@@ -299,6 +299,17 @@
   color: var(--text-secondary);
   font-size: var(--text-caption);
 }
+/* A folder or a workspace: tiles the size of the kinds, set apart from
+ * them because they hold things rather than being one. */
+.work-composer-others {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-subtle);
+}
+.work-composer-other {
+  --kind-ink: var(--text-secondary);
+  --kind-soft: var(--bg-hover);
+}
 @media (max-width: 480px) {
   .work-composer-kinds {
     grid-template-columns: repeat(2, minmax(0, 1fr));

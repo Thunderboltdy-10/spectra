@@ -37,8 +37,9 @@ function cors(request: Request, env: Env) {
   const headers = new Headers();
   if (origin && (allowed.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin))) {
     headers.set("Access-Control-Allow-Origin", origin);
-    headers.set("Access-Control-Allow-Methods", "GET, HEAD");
-    headers.set("Access-Control-Allow-Headers", "Range");
+    // Browsers read bytes, and upload desktop backups (a signed PUT/POST address).
+    headers.set("Access-Control-Allow-Methods", "GET, HEAD, PUT, POST");
+    headers.set("Access-Control-Allow-Headers", "Range, Content-Type");
     headers.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, ETag, X-Blob-Size");
     headers.set("Vary", "Origin");
   }
@@ -70,16 +71,16 @@ export async function handle(request: Request, env: Env, now = Date.now()): Prom
 
   if (method === "PUT") {
     const declared = Number(request.headers.get("Content-Length") ?? "0");
-    if (declared > BLOB_MAX_BYTES) return reply(413, { error: "too-large" });
+    if (declared > BLOB_MAX_BYTES) return reply(413, { error: "too-large" }, headers);
     // A key is written once. A second upload to it could change bytes Convex already trusts.
-    if (await env.BLOBS.head(key)) return reply(409, { error: "exists" });
+    if (await env.BLOBS.head(key)) return reply(409, { error: "exists" }, headers);
     const body = await request.arrayBuffer();
-    if (body.byteLength > BLOB_MAX_BYTES) return reply(413, { error: "too-large" });
+    if (body.byteLength > BLOB_MAX_BYTES) return reply(413, { error: "too-large" }, headers);
     const sha256 = await sha256Hex(body);
     const mediaType = (request.headers.get("Content-Type") ?? "application/octet-stream").slice(0, 120);
     await env.BLOBS.put(key, body, { httpMetadata: { contentType: mediaType }, sha256 });
     const receipt = await signBlobReceipt(env.BLOB_SIGNING_KEY, { key, bytes: body.byteLength, sha256, mediaType });
-    return reply(200, { receipt, bytes: body.byteLength, sha256 });
+    return reply(200, { receipt, bytes: body.byteLength, sha256 }, headers);
   }
 
   if (method === "DELETE") {

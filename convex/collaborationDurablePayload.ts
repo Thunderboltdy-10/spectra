@@ -13,8 +13,41 @@ import { isDurableContentRef } from "../shared/durable-content";
 import { contentDependencyValidator, resolveContentDependencies } from "./durableContentDependencies";
 import { validateDurablePayload } from "./durablePayloadIntegrity";
 import { reconcileDurablePayloadOwners } from "./durablePayloadOwnership";
+import { blobReceiptUnder, blobUploadAddress, forgetBlob } from "./blobStore";
 
 export { validateDurablePayload };
+
+/**
+ * Where a new payload's bytes are: the blob Worker's receipt (R2, a key under
+ * `c/<artifactId>/` taken by no other row) or an exclusive Convex file. Size
+ * and digest are checked against what the store itself counted.
+ */
+export async function durableBytes(ctx: MutationCtx, args: {
+  artifactId: Id<"spectraArtifacts">; accountId: Id<"accounts">;
+  storageId?: Id<"_storage">; receipt?: string; digest: string; byteLength: number;
+}, error: string): Promise<{ storageId: Id<"_storage"> } | { blobKey: string }> {
+  if (args.receipt) {
+    const receipt = await blobReceiptUnder(args.receipt, "c", args.artifactId);
+    if (await ctx.db.query("collaborationDurablePayloads").withIndex("by_blob_key", (q) => q.eq("blobKey", receipt.key)).first())
+      throw new Error("DURABLE_PAYLOAD_RECEIPT_USED");
+    if (receipt.bytes !== args.byteLength || receipt.sha256 !== args.digest) throw new Error(error);
+    return { blobKey: receipt.key };
+  }
+  if (!args.storageId) throw new Error(error);
+  await assertExclusiveDurableStorage(ctx, args.storageId, args.artifactId, args.accountId);
+  const metadata = await ctx.db.system.get(args.storageId);
+  if (!metadata || metadata.size !== args.byteLength || normalizeSha256(metadata.sha256) !== args.digest)
+    throw new Error(error);
+  return { storageId: args.storageId };
+}
+
+/** New bytes that matched a payload already kept: they go, the kept one stays. */
+export async function dropDuplicateBytes(ctx: MutationCtx, existing: { storageId?: Id<"_storage">; blobKey?: string }, args: { storageId?: Id<"_storage">; receipt?: string }, artifactId: Id<"spectraArtifacts">) {
+  if (args.receipt) {
+    const receipt = await blobReceiptUnder(args.receipt, "c", artifactId);
+    if (receipt.key !== existing.blobKey) await forgetBlob(ctx, receipt.key);
+  } else if (args.storageId && existing.storageId !== args.storageId) await deleteUnboundDurableStorage(ctx, args.storageId);
+}
 
 export async function validateContentAdoption(ctx: MutationCtx | QueryCtx, artifactId: Id<"spectraArtifacts">, accountId: Id<"accounts">, value: unknown) {
   if (!isDurableContentRef(value)) return;
@@ -62,7 +95,9 @@ export const put = internalMutation({
     accountId: v.id("accounts"),
     kind,
     digest: v.string(),
-    storageId: v.id("_storage"),
+    storageId: v.optional(v.id("_storage")),
+    /** Newer gateways: the blob Worker's receipt for bytes kept in R2. */
+    receipt: v.optional(v.string()),
     byteLength: v.number(),
     mediaType: v.string(),
     manifestVersion: v.number(),
@@ -75,7 +110,7 @@ export const put = internalMutation({
     await requireDurablePayloadAuthority(ctx, args, true);
     if (args.manifestVersion !== 1 || !Number.isSafeInteger(args.byteLength) || args.byteLength <= 0 || args.byteLength > MAX_DURABLE_PAYLOAD_BYTES)
       throw new Error("DURABLE_PAYLOAD_BYTES_INVALID");
-    await assertExclusiveDurableStorage(ctx, args.storageId, args.artifactId, args.accountId);
+    if (args.storageId) await assertExclusiveDurableStorage(ctx, args.storageId, args.artifactId, args.accountId);
     const existing = await ctx.db
       .query("collaborationDurablePayloads")
       .withIndex("by_artifact_digest", (q) => q.eq("artifactId", args.artifactId).eq("digest", args.digest))
@@ -83,20 +118,17 @@ export const put = internalMutation({
       .first();
     if (existing && existing.status === "active") {
       await validateDurablePayload(ctx, {...args, payloadRef: String(existing._id)});
-      if (existing.storageId !== args.storageId)
-        await deleteUnboundDurableStorage(ctx, args.storageId);
+      await dropDuplicateBytes(ctx, existing, args, args.artifactId);
       return { payloadRef: String(existing._id), dependencies: existing.dependencies, deduplicated: true };
     }
-    const metadata = await ctx.db.system.get(args.storageId);
-    if (!metadata || metadata.size !== args.byteLength || normalizeSha256(metadata.sha256) !== args.digest)
-      throw new Error("DURABLE_PAYLOAD_SIZE_MISMATCH");
+    const kept = await durableBytes(ctx, args, "DURABLE_PAYLOAD_SIZE_MISMATCH");
     const dependencies = args.kind === "projection" ? await resolveContentDependencies(ctx, args.artifactId, args.dependencies) : undefined;
     const id = await ctx.db.insert("collaborationDurablePayloads", {
       artifactId: args.artifactId,
       accountId: args.accountId,
       kind: args.kind,
       digest: args.digest,
-      storageId: args.storageId,
+      ...kept,
       byteLength: args.byteLength,
       mediaType: args.mediaType.slice(0, 120),
       manifestVersion: args.manifestVersion,
@@ -112,10 +144,14 @@ export const put = internalMutation({
 });
 
 export const issueUpload = internalMutation({
-  args: { accountId: v.id("accounts"), artifactId: v.id("spectraArtifacts"), partitionKey: v.string(), policyVersion: v.number() },
-  handler: async (ctx, args) => {
+  args: {
+    accountId: v.id("accounts"), artifactId: v.id("spectraArtifacts"), partitionKey: v.string(), policyVersion: v.number(),
+    /** The gateway reads the blob Worker's receipt, so bytes may go to R2. */
+    blobs: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { blobs, ...args }) => {
     await requireDurablePayloadAuthority(ctx, args, true);
-    return ctx.storage.generateUploadUrl();
+    return (blobs ? await blobUploadAddress("c", args.artifactId) : null) ?? ctx.storage.generateUploadUrl();
   },
 });
 
@@ -138,6 +174,7 @@ export const getMeta = internalQuery({
       mediaType: row.mediaType,
       kind: row.kind,
       storageId: row.storageId,
+      blobKey: row.blobKey,
     };
   },
 });

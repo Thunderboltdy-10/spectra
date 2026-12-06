@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { emailBodyHtml } from "@/features/spectra/ai/harness/tools/app";
 import { findWhen } from "@/features/spectra/mail/find-when";
 import { addRecipients, fromDomain, isAddress, readRecipients, replyRecipients, schoolDomain } from "@/features/spectra/mail/recipients";
-import { readLanes, sortPrompt } from "@/features/spectra/mail/sorting";
+import { readLanes, sortable, sortPrompt, SORT_BACKLOG } from "@/features/spectra/mail/sorting";
 import { mondayMorning, sendLabel, tomorrowMorning } from "@/features/spectra/mail/when-words";
 import { actionHref } from "@/features/spectra/sync/needs-you";
 import { base64Url, emailHtml, graphRecipients, mimeMessage, plainText, replySubject, withQuote } from "@/lib/connectors/mail-format";
@@ -97,6 +97,15 @@ describe("when words", () => {
 });
 
 describe("inbox sorting", () => {
+  it("takes what arrived since it was switched on and only the newest of the rest", () => {
+    const since = 1_000_000;
+    const old = Array.from({ length: 25 }, (_, n) => ({ id: `old${n}`, receivedAt: since - (n + 1) * 1000 }));
+    const fresh = [{ id: "new", receivedAt: since + 5 }];
+    const taken = sortable([...old].reverse().concat(fresh), since);
+    expect(taken.map((item) => item.id)).toEqual(["new", ...old.slice(0, SORT_BACKLOG).map((item) => item.id)]);
+    expect(sortable(old, since, 0)).toEqual([]);
+  });
+
   it("sends only the start of each email", () => {
     const [, user] = sortPrompt([{ id: "1", from: "a@b.co", subject: "Hi", snippet: "x".repeat(500), receivedAt: 0 }]);
     expect(user.content).toContain(`"start":"${"x".repeat(200)}"`);

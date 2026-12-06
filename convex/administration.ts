@@ -12,6 +12,7 @@ import { releaseClaimsForAccount } from "./regionClaims";
 import { releasePayloadIfUnreferenced } from "./payloadLifecycle";
 import { deleteStorageIfNoOtherBinding } from "./durableStorageBindings";
 import { dropLayer } from "./calendarLayers";
+import { forgetBlob } from "./blobStore";
 import { schoolStorageRow } from "./metering";
 import { platformAiMonth, schoolAiMonth, schoolAiShares } from "./aiCost";
 
@@ -4361,9 +4362,14 @@ async function purgeDependentPage(
       continue;
     const storedRow = row as unknown as {
       storageId?: Id<"_storage">;
+      blobKey?: string;
     };
     if (table === "spectraRunAttachments" && storedRow.storageId) {
-      await ctx.storage.delete(storedRow.storageId);
+      if (await ctx.db.system.get(storedRow.storageId)) await ctx.storage.delete(storedRow.storageId);
+      deletedStorageObjects += 1;
+    }
+    if (table === "spectraRunAttachments" && storedRow.blobKey) {
+      await forgetBlob(ctx, storedRow.blobKey);
       deletedStorageObjects += 1;
     }
     await ctx.db.delete(row._id);
@@ -4498,6 +4504,11 @@ async function purgeStoredSchoolObjects(
     for (const storageId of new Set([row.storageId, row.candidateStorageId])) {
       if (!storageId || !(await ctx.db.system.get(storageId))) continue;
       await ctx.storage.delete(storageId);
+      deletedStorageObjects += 1;
+    }
+    for (const blobKey of [row.blobKey, row.candidateBlobKey]) {
+      if (!blobKey) continue;
+      await forgetBlob(ctx, blobKey);
       deletedStorageObjects += 1;
     }
     await ctx.db.delete(row._id);

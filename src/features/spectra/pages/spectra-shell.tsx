@@ -929,6 +929,8 @@ export function SpectraShell({
   const [workspaceCreateOpen, setWorkspaceCreateOpen] = useState(false);
   const [workspaceCreateParentNodeId, setWorkspaceCreateParentNodeId] =
     useState<string | null>(null);
+  /** The name typed in the Library's composer before it went on to the workspace composer. */
+  const [workspaceCreateTitle, setWorkspaceCreateTitle] = useState("");
   const [workspaceEditOpen, setWorkspaceEditOpen] = useState(false);
   const [workspaceEditTitle, setWorkspaceEditTitle] = useState("");
   const [workspaceEditDescription, setWorkspaceEditDescription] = useState("");
@@ -1315,6 +1317,7 @@ export function SpectraShell({
 
   useEffect(() => {
     if (searchParams.get("create") !== "1") return;
+    setWorkspaceCreateTitle("");
     setWorkspaceCreateOpen(true);
     const next = new URLSearchParams(searchParams.toString());
     next.delete("create");
@@ -4264,6 +4267,7 @@ export function SpectraShell({
           />
           <WorkspaceComposer
             open={workspaceCreateOpen}
+            initialTitle={workspaceCreateTitle}
             onClose={() => {
               setWorkspaceCreateOpen(false);
               setWorkspaceCreateParentNodeId(null);
@@ -4431,8 +4435,9 @@ export function SpectraShell({
                             onImportFile={(file, parentNodeId, options) =>
                               importLibraryFile(file, parentNodeId, options)
                             }
-                            onNewWorkspace={(parentNodeId) => {
+                            onNewWorkspace={(parentNodeId, name) => {
                               setWorkspaceCreateParentNodeId(parentNodeId);
+                              setWorkspaceCreateTitle(name ?? "");
                               setWorkspaceCreateOpen(true);
                             }}
                             selecting={multiSelectMode}

@@ -10,6 +10,24 @@ export type Lane = "needs_you" | "other";
 
 export const SORT_BATCH = 30;
 export const SNIPPET_CHARS = 200;
+/**
+ * Switching sorting on sorts only the newest emails already in the inbox; the
+ * rest of it never goes to the model. After that, only what arrives.
+ */
+export const SORT_BACKLOG = 10;
+
+/**
+ * The emails sorting may take: every one that arrived since it was switched
+ * on, and the newest `backlogLeft` of those that were already there.
+ */
+export function sortable<T extends { receivedAt: number }>(items: readonly T[], since: number, backlogLeft = SORT_BACKLOG): T[] {
+  const arrived = items.filter((item) => item.receivedAt >= since);
+  const before = items
+    .filter((item) => item.receivedAt < since)
+    .sort((a, b) => b.receivedAt - a.receivedAt)
+    .slice(0, Math.max(0, backlogLeft));
+  return [...arrived, ...before];
+}
 
 export function sortPrompt(emails: readonly SortableEmail[]) {
   const lines = emails.slice(0, SORT_BATCH).map((email, index) =>

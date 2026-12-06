@@ -3,13 +3,14 @@ import { requireAccount } from "@/lib/auth-server";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 import { callSpectraModel } from "@/features/spectra/ai/harness/model";
-import { readLanes, sortPrompt, SNIPPET_CHARS, SORT_BATCH, type SortableEmail } from "@/features/spectra/mail/sorting";
+import { readLanes, sortable, sortPrompt, SNIPPET_CHARS, SORT_BATCH, type SortableEmail } from "@/features/spectra/mail/sorting";
 
 /*
  * "Sort my inbox with AI" (docs/workspace/05-mail.md, "AI and Mail"): the
  * page sends the headers and first 200 characters of new emails, only when
- * the person switched sorting on. Emails sorted before are skipped; the rest
- * go to the daily model in one call, and their lanes are kept for 30 days.
+ * the person switched sorting on. Emails sorted before are skipped, and so is
+ * the inbox from before sorting started past its newest few (SORT_BACKLOG);
+ * the rest go to the daily model in one call, and their lanes are kept for 30 days.
  */
 
 export const runtime = "nodejs";
@@ -29,7 +30,9 @@ export async function POST(request: NextRequest) {
     });
     if (!mailboxId || !emails.length) return NextResponse.json({ ok: true, sorted: 0 });
     const seen = new Set(await convexQuery<{ mailboxId: string; messageIds: string[] }, string[]>("mail:sortedAlready", { mailboxId, messageIds: emails.map((email) => email.id) }));
-    const fresh = emails.filter((email) => !seen.has(email.id));
+    const window = await convexQuery<{ mailboxId: string }, { on: boolean; since: number; backlogLeft: number }>("mail:sortingWindow", { mailboxId });
+    if (!window.on) return NextResponse.json({ ok: true, sorted: 0 });
+    const fresh = sortable(emails.filter((email) => !seen.has(email.id)), window.since, window.backlogLeft);
     if (!fresh.length) return NextResponse.json({ ok: true, sorted: 0 });
     const turn = await callSpectraModel({
       messages: sortPrompt(fresh),

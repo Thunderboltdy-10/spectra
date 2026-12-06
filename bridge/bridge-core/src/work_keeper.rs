@@ -459,11 +459,8 @@ impl Keeper {
         let full = plan.full;
         let (bundle, held, snapshot) = blocking(move || rooms.store().backup_bundle(full)).await?;
         let bytes = bundle.len();
-        let url: String = self.call("mutation", "deviceMoves:backupUpload", json!({}), CALL_TIMEOUT).await?;
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Uploaded { storage_id: String }
-        let uploaded: Uploaded = crate::sync::cloud_client()?
+        let url = self.backup_upload_address().await?;
+        let answer: Value = crate::sync::cloud_client()?
             .post(url)
             .header("content-type", "application/octet-stream")
             .timeout(FILE_TIMEOUT)
@@ -473,26 +470,32 @@ impl Keeper {
             .error_for_status()?
             .json()
             .await?;
+        let mut recording = json!({
+            "storeId": store_id,
+            "bytes": bytes,
+            "works": held,
+            "full": full,
+            "handOverTo": plan.hand_over_to,
+        });
+        crate::sync::StoredUpload::from_answer(&answer)?.put_into(&mut recording);
         #[derive(Deserialize)]
         struct Recorded { at: f64 }
-        let recorded: Recorded = self
-            .call(
-                "mutation",
-                "deviceMoves:recordBackup",
-                json!({
-                    "storeId": store_id,
-                    "storageId": uploaded.storage_id,
-                    "bytes": bytes,
-                    "works": held,
-                    "full": full,
-                    "handOverTo": plan.hand_over_to,
-                }),
-                CALL_TIMEOUT,
-            )
-            .await?;
+        let recorded: Recorded = self.call("mutation", "deviceMoves:recordBackup", recording, CALL_TIMEOUT).await?;
         let rooms = self.rooms.clone();
         blocking(move || rooms.store().mark_backed_up(recorded.at as i64, Some(snapshot))).await?;
         Ok(Some(held))
+    }
+
+    /// Where this backup goes: the blob Worker (R2) when Spectra offers it to
+    /// a computer that says it reads receipts (`blobs`), Convex storage from a
+    /// Spectra that predates that, which refuses the field.
+    async fn backup_upload_address(&self) -> anyhow::Result<String> {
+        match self.call("mutation", "deviceMoves:backupUpload", json!({ "blobs": true }), CALL_TIMEOUT).await {
+            Err(error) if crate::sync::refuses_field(&error) => {
+                self.call("mutation", "deviceMoves:backupUpload", json!({}), CALL_TIMEOUT).await
+            }
+            other => other,
+        }
     }
 
     async fn merge_hand_over(&self, id: &str, url: &str) -> anyhow::Result<()> {
@@ -752,11 +755,79 @@ mod tests {
         let recorded = calls(&asked, "deviceMoves:recordBackup").remove(0);
         assert_eq!(recorded["works"], 1);
         assert_eq!(recorded["storageId"], "kept");
+        assert!(recorded.get("receipt").is_none());
+        assert_eq!(calls(&asked, "deviceMoves:backupUpload")[0]["blobs"], true, "it says it reads receipts");
         assert_eq!(recorded["handOverTo"], json!(["store-B"]));
         assert_eq!(calls(&asked, "deviceMoves:backupPlan").pop().unwrap()["changed"], json!(["w1"]));
         assert!(keeper.rooms.store().changed_ids().unwrap().is_empty());
         // Nothing changed since: no second copy of the same.
         assert_eq!(keeper.back_up().await.unwrap(), None);
+    }
+
+    /// One backup against a cloud whose `backupUpload` answers `offer` and
+    /// whose upload address answers `stored`; returns what was asked.
+    async fn one_backup(offer: impl Fn(&Value) -> Value + Clone + Send + Sync + 'static, stored: Value) -> Asked {
+        let upload = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let given = format!("http://{}/up", upload.local_addr().unwrap());
+        let taking = axum::Router::new().fallback(move || {
+            let stored = stored.clone();
+            async move { axum::Json(stored) }
+        });
+        tokio::spawn(async move { axum::serve(upload, taking).await.unwrap() });
+        let (endpoint, asked) = cloud(move |path, args| match path {
+            "deviceMoves:backupPlan" => json!({ "due": true, "full": true, "handOverTo": [], "handOvers": [] }),
+            "deviceMoves:backupUpload" => match offer(args) {
+                Value::Null => json!(given),
+                refusal => refusal,
+            },
+            "deviceMoves:recordBackup" => json!({ "at": 1.0 }),
+            other => panic!("{other}"),
+        })
+        .await;
+        let folder = tempfile::tempdir().unwrap();
+        let keeper = keeper(&endpoint, folder.path()).await;
+        keeper.rooms.store().import("w1", &work("One"), &words("one")).unwrap();
+        assert_eq!(keeper.back_up().await.unwrap(), Some(1));
+        asked
+    }
+
+    #[tokio::test]
+    async fn a_backup_to_the_blob_store_is_recorded_by_its_receipt() {
+        let asked = one_backup(|_| Value::Null, json!({ "receipt": "signed", "bytes": 10, "sha256": "x" })).await;
+        let recorded = calls(&asked, "deviceMoves:recordBackup").remove(0);
+        assert_eq!(recorded["receipt"], "signed");
+        assert!(recorded.get("storageId").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_spectra_that_predates_the_blob_store_still_gets_its_backup() {
+        let asked = one_backup(
+            |args| match args.get("blobs") {
+                Some(_) => json!({ "refuse": "ArgumentValidationError: Object contains extra field `blobs` that is not in the validator." }),
+                None => Value::Null,
+            },
+            json!({ "storageId": "kept" }),
+        )
+        .await;
+        let offers = calls(&asked, "deviceMoves:backupUpload");
+        assert_eq!(offers.len(), 2);
+        assert!(offers[1].get("blobs").is_none(), "asked again the old way");
+        assert_eq!(calls(&asked, "deviceMoves:recordBackup").remove(0)["storageId"], "kept");
+    }
+
+    #[tokio::test]
+    async fn a_backup_refused_for_another_reason_is_not_asked_again_the_old_way() {
+        let (endpoint, asked) = cloud(|path, _| match path {
+            "deviceMoves:backupPlan" => json!({ "due": true, "full": true, "handOverTo": [], "handOvers": [] }),
+            "deviceMoves:backupUpload" => json!({ "refuse": "Server Error" }),
+            other => panic!("{other}"),
+        })
+        .await;
+        let folder = tempfile::tempdir().unwrap();
+        let keeper = keeper(&endpoint, folder.path()).await;
+        keeper.rooms.store().import("w1", &work("One"), &words("one")).unwrap();
+        assert!(keeper.back_up().await.is_err());
+        assert_eq!(calls(&asked, "deviceMoves:backupUpload").len(), 1);
     }
 
     #[tokio::test]

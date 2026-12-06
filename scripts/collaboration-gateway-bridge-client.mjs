@@ -87,13 +87,16 @@ export function createCollaborationGatewayBridgeClient({
     if (bytes.length === 0 || bytes.length > 256 * 1024 * 1024 ||
       createHash("sha256").update(bytes).digest("hex") !== payload.digest)
       throw new Error("COLLABORATION_DURABLE_PAYLOAD_INTEGRITY");
-    const uploadUrl = await exchange("issueDurableUpload", metadata, options);
+    // `blobs`: this gateway reads the blob Worker's receipt, so Spectra may
+    // send the bytes to R2; an older Spectra ignores it and gives Convex storage.
+    const uploadUrl = await exchange("issueDurableUpload", { ...metadata, blobs: true }, options);
     const response = await fetch(uploadUrl, {
       method: "POST", headers: { "Content-Type": payload.mediaType }, body: bytes,
     });
     if (!response.ok) throw new Error("COLLABORATION_DURABLE_UPLOAD_FAILED");
-    const { storageId } = await response.json();
-    return exchange("storeDurablePayload", { ...metadata, storageId, byteLength: bytes.length }, options);
+    const { storageId, receipt } = await response.json();
+    const stored = typeof receipt === "string" ? { receipt } : { storageId };
+    return exchange("storeDurablePayload", { ...metadata, ...stored, byteLength: bytes.length }, options);
   }
 
   async function read(descriptor) {

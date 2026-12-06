@@ -792,8 +792,9 @@ pub async fn report_missing_resources(
 /// The largest native package the cloud accepts (`bridgeSync.beginPayloadUpload`).
 pub const MAX_NATIVE_PAYLOAD_BYTES: u64 = 100 * 1024 * 1024;
 
-/// Bytes already in Spectra's storage, not yet bound to anything: either a
-/// fresh upload (`storage_id`) or a payload the account already keeps
+/// Bytes already in Spectra's storage, not yet bound to anything: a fresh
+/// upload (`storage_id` in Convex storage, or `receipt`, the blob Worker's
+/// signed word for bytes it put in R2) or a payload the account already keeps
 /// (`payload_ref`). A change-set write hands this to `completeWrite`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -804,7 +805,59 @@ pub struct StagedPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_ref: Option<String>,
+}
+
+/// Where an upload's bytes landed, from the storage's own answer: a Convex
+/// storage id, or a receipt from the blob Worker (R2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoredUpload {
+    Convex(String),
+    Blob(String),
+}
+
+impl StoredUpload {
+    /// Reads either answer; anything else is an upload that did not land.
+    pub fn from_answer(answer: &serde_json::Value) -> anyhow::Result<Self> {
+        if let Some(receipt) = answer.get("receipt").and_then(|value| value.as_str()) {
+            return Ok(Self::Blob(receipt.to_owned()));
+        }
+        answer
+            .get("storageId")
+            .and_then(|value| value.as_str())
+            .map(|id| Self::Convex(id.to_owned()))
+            .ok_or_else(|| anyhow::anyhow!("storage answered without a storage id or receipt"))
+    }
+
+    /// The field Spectra reads it from, for `record*`/`commit*` calls.
+    pub fn put_into(&self, args: &mut serde_json::Value) {
+        match self {
+            Self::Convex(id) => args["storageId"] = id.clone().into(),
+            Self::Blob(receipt) => args["receipt"] = receipt.clone().into(),
+        }
+    }
+}
+
+/// Asks for an upload address that may be the blob Worker's (`blobs: true`).
+/// A Spectra from before R2 uploads refuses the field; it is asked again
+/// without it and hands out a Convex storage address, as before.
+pub(crate) async fn mutation_with_blobs<T: for<'de> Deserialize<'de>>(
+    deployment_url: &str,
+    path: &str,
+    mut args: serde_json::Value,
+) -> anyhow::Result<T> {
+    args["blobs"] = true.into();
+    match mutation(deployment_url, path, args.clone()).await {
+        Err(error) if refuses_field(&error) => {
+            if let Some(fields) = args.as_object_mut() {
+                fields.remove("blobs");
+            }
+            mutation(deployment_url, path, args).await
+        }
+        other => other,
+    }
 }
 
 /// Puts the bytes in storage without telling the replica about them.
@@ -820,7 +873,7 @@ pub async fn stage_payload(
         bytes.len() as u64 <= MAX_NATIVE_PAYLOAD_BYTES,
         "payload exceeds the 100 MB safety ceiling"
     );
-    let intent: PayloadUploadIntent = mutation(
+    let intent: PayloadUploadIntent = mutation_with_blobs(
         deployment_url,
         "bridgeSync:beginPayloadUpload",
         serde_json::json!({
@@ -837,6 +890,7 @@ pub async fn stage_payload(
         bytes: bytes.len() as u64,
         media_type: media_type.to_owned(),
         storage_id: None,
+        receipt: None,
         payload_ref: None,
     };
     if intent.deduplicated {
@@ -868,13 +922,10 @@ pub async fn stage_payload(
     }
     let response = response.error_for_status()?;
     let stored: serde_json::Value = response.json().await?;
-    staged.storage_id = Some(
-        stored
-            .get("storageId")
-            .and_then(|value| value.as_str())
-            .ok_or_else(|| anyhow::anyhow!("payload storage response did not include storageId"))?
-            .to_owned(),
-    );
+    match StoredUpload::from_answer(&stored)? {
+        StoredUpload::Convex(id) => staged.storage_id = Some(id),
+        StoredUpload::Blob(receipt) => staged.receipt = Some(receipt),
+    }
     Ok(staged)
 }
 
@@ -920,6 +971,9 @@ pub async fn upload_resource_payload(
     });
     if let Some(storage_id) = staged.storage_id {
         args["storageId"] = storage_id.into();
+    }
+    if let Some(receipt) = staged.receipt {
+        args["receipt"] = receipt.into();
     }
     if let Some(payload_ref) = staged.payload_ref {
         args["payloadRef"] = payload_ref.into();
@@ -1338,7 +1392,7 @@ pub async fn owned_stored_works(
 
 /// Convex optional arguments are absent, never null.
 /// Convex refusing an argument it has no validator for.
-fn refuses_field(error: &anyhow::Error) -> bool {
+pub(crate) fn refuses_field(error: &anyhow::Error) -> bool {
     let message = error.to_string();
     message.contains("extra field") || message.contains("calls") || message.contains("ArgumentValidationError")
 }
@@ -1515,6 +1569,19 @@ pub async fn drain_cloud_queue_holding(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_upload_answer_is_read_as_a_receipt_or_a_convex_file() {
+        let blob = StoredUpload::from_answer(&serde_json::json!({ "receipt": "r.sig", "bytes": 3 })).unwrap();
+        let convex = StoredUpload::from_answer(&serde_json::json!({ "storageId": "kg2" })).unwrap();
+        let mut recording = serde_json::json!({ "works": 1 });
+        blob.put_into(&mut recording);
+        assert_eq!(recording, serde_json::json!({ "works": 1, "receipt": "r.sig" }));
+        let mut recording = serde_json::json!({ "works": 1 });
+        convex.put_into(&mut recording);
+        assert_eq!(recording, serde_json::json!({ "works": 1, "storageId": "kg2" }));
+        assert!(StoredUpload::from_answer(&serde_json::json!({ "error": "exists" })).is_err());
+    }
     #[test]
     fn office_bytes_that_are_not_a_zip_do_not_open() {
         let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";

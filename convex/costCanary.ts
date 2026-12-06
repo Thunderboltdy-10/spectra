@@ -165,10 +165,32 @@ export function unexplainedComputers<T extends { calls: number; work?: number }>
     .slice(0, LISTED);
 }
 
-export const run = internalMutation({
+const vJobTally = v.object({ name: v.string(), runs: v.number(), failures: v.number(), lastError: v.optional(v.string()) });
+
+/** A day of background jobs, counted. A query, so jobs scheduled while it reads can't conflict with it. */
+export const jobTallies = internalQuery({
+  args: { since: v.number() },
+  handler: async (ctx, args) => (await jobsSince(ctx, args.since)).tallies,
+});
+
+/**
+ * The morning run. The day's jobs are read in a query first: a mutation that
+ * read a whole day of the scheduler's table would conflict with every job
+ * scheduled meanwhile, and on a busy deployment it would keep retrying.
+ */
+export const run = internalAction({
   args: {},
-  handler: async (ctx) => {
+  handler: async (ctx): Promise<{ day: string; lines: number }> => {
     const now = Date.now();
+    const tallies = await ctx.runQuery(internal.costCanary.jobTallies, { since: now - DAY_MS });
+    return ctx.runMutation(internal.costCanary.record, { now, jobTallies: tallies });
+  },
+});
+
+export const record = internalMutation({
+  args: { now: v.number(), jobTallies: v.array(vJobTally) },
+  handler: async (ctx, args) => {
+    const now = args.now;
     const day = utcDay(now - DAY_MS);
     const [calls, months, sends] = await Promise.all([
       ctx.db.query("bridgeDailyCalls").withIndex("by_day", (q) => q.eq("day", day)).take(5_000),
@@ -176,7 +198,7 @@ export const run = internalMutation({
       ctx.db.query("connectorDailySends").withIndex("by_day", (q) => q.eq("day", day)).take(5_000),
     ]);
     const computers = unexplainedComputers(calls);
-    const jobTallies = (await jobsSince(ctx, now - DAY_MS)).tallies;
+    const jobTallies = args.jobTallies;
     // Only the month's biggest spenders can have reached an allowance.
     const spenders = [...months].sort((left, right) => right.costMicros - left.costMicros).slice(0, 50);
     const model: CanaryLine[] = [];

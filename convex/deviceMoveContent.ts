@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { v } from "convex/values";
+import { putBlob, storedBytes } from "./blobStore";
 import * as Y from "yjs";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -33,7 +34,7 @@ export const take = action({
     let content: unknown = source.content;
     if (source.payload) {
       if (source.payload.byteLength > MAX_TRAVEL_BYTES) return { result: "left" };
-      const blob = await ctx.storage.get(source.payload.storageId);
+      const blob = await storedBytes(ctx, source.payload);
       const bytes = blob ? Buffer.from(await blob.arrayBuffer()) : null;
       if (!bytes || createHash("sha256").update(bytes).digest("hex") !== source.payload.digest) return { result: "left" };
       const body = JSON.parse(bytes.toString("utf8"));
@@ -78,9 +79,14 @@ export const bringUp = action({
     const bytes = Buffer.from(JSON.stringify(content));
     const inline = bytes.length <= MAX_INLINE_CONTENT_BYTES && inlineContentFitsNesting(content);
     let storageId: Id<"_storage"> | null = null;
+    let blob: { token: string; receipt: { key: string } } | null = null;
     let result: { result: string } | null = null;
     try {
-      if (!inline) storageId = await ctx.storage.store(new Blob([bytes], { type: "application/vnd.spectra.content+json" }));
+      // Large content is kept in R2 when there is a blob Worker, Convex storage otherwise.
+      if (!inline) {
+        blob = await putBlob("c", args.artifactId, new Uint8Array(bytes), "application/vnd.spectra.content+json");
+        if (!blob) storageId = await ctx.storage.store(new Blob([bytes], { type: "application/vnd.spectra.content+json" }));
+      }
       result = await ctx.runMutation(internal.deviceMoves.broughtUp, {
         ...args,
         title: work.title.trim() || "Untitled",
@@ -88,10 +94,10 @@ export const bringUp = action({
         tags: work.tags,
         schemaVersion: work.schemaVersion,
         textIndex: work.text,
-        ...(storageId
+        ...(storageId || blob
           ? {
               payload: {
-                storageId,
+                ...(blob ? { receipt: blob.token } : { storageId: storageId! }),
                 digest: createHash("sha256").update(bytes).digest("hex"),
                 byteLength: bytes.length,
                 dependencies: contentDependencies(content),
@@ -102,6 +108,7 @@ export const bringUp = action({
       return result;
     } finally {
       if (storageId && result?.result !== "moved") await ctx.storage.delete(storageId).catch(() => undefined);
+      if (blob && result?.result !== "moved") await ctx.scheduler.runAfter(0, internal.blobStore.deleteBlob, { key: blob.receipt.key, attempt: 0 });
     }
   },
 });

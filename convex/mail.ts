@@ -8,6 +8,7 @@ import { getAuthenticatedAccount } from "./identityShared";
 import { abilityStates, CONNECTION_PALETTE } from "./connectionsShared";
 import { raiseNeedsYou, settleNeedsYou } from "./needsYou";
 import { storeChannelRow } from "./providerChannelsShared";
+import { SORT_BACKLOG } from "../src/features/spectra/mail/sorting";
 
 /*
  * Mail (docs/workspace/05-mail.md). Spectra is not a mail server: received
@@ -134,6 +135,9 @@ function canSend(connection: Doc<"cloudConnections"> | null): connection is Doc<
 
 /* ------------------------------------------------------------- Mailboxes */
 
+/** When sorting started for a box; one switched on before this was kept counts from the box's start. */
+const sortingSince = (box: Doc<"mailboxes">) => box.sortingSince ?? box.createdAt;
+
 function boxWire(box: Doc<"mailboxes">, connection: Doc<"cloudConnections"> | null) {
   return {
     id: box._id,
@@ -148,6 +152,7 @@ function boxWire(box: Doc<"mailboxes">, connection: Doc<"cloudConnections"> | nu
     signature: box.signature ?? "",
     isDefault: box.isDefault === true,
     sorting: box.sorting === true,
+    sortingSince: box.sorting === true ? sortingSince(box) : null,
   };
 }
 
@@ -259,7 +264,9 @@ export const setSorting = mutation({
   handler: async (ctx, { on }) => {
     const accountId = await me(ctx);
     const rows = await ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", accountId)).take(BOXES_PER_ACCOUNT);
-    for (const row of rows) if (Boolean(row.sorting) !== on) await ctx.db.patch(row._id, { sorting: on, updatedAt: Date.now() });
+    const at = Date.now();
+    // From now on only what arrives is sorted, with the newest few already there (SORT_BACKLOG).
+    for (const row of rows) if (Boolean(row.sorting) !== on) await ctx.db.patch(row._id, { sorting: on, sortingSince: on ? at : undefined, updatedAt: at });
     // Without sorting there is no digest.
     if (!on) for (const row of rows) await dropDigests(ctx, row._id);
   },
@@ -757,6 +764,24 @@ export const sortedAlready = query({
   },
 });
 
+/** How many of the emails already there when sorting started may still be sorted. */
+async function backlogLeft(ctx: Ctx, box: Doc<"mailboxes">) {
+  const since = sortingSince(box);
+  const taken = await ctx.db.query("mailDigest")
+    .withIndex("by_mailbox_received", (q) => q.eq("mailboxId", box._id).lt("receivedAt", since))
+    .take(SORT_BACKLOG);
+  return Math.max(0, SORT_BACKLOG - taken.length);
+}
+
+/** What sorting may still take for this box: what arrives from `since`, and `backlogLeft` older ones. */
+export const sortingWindow = query({
+  args: { mailboxId: v.id("mailboxes") },
+  handler: async (ctx, { mailboxId }) => {
+    const box = await ownBox(ctx, mailboxId);
+    return { on: box.sorting === true, since: sortingSince(box), backlogLeft: await backlogLeft(ctx, box) };
+  },
+});
+
 /** Keeps what sorting decided, for 30 days; only while sorting is on. */
 export const keepDigest = mutation({
   args: {
@@ -770,10 +795,17 @@ export const keepDigest = mutation({
     const box = await ownBox(ctx, mailboxId);
     if (!box.sorting) return { kept: 0 };
     const at = Date.now();
+    const since = sortingSince(box);
+    let older = await backlogLeft(ctx, box);
     let kept = 0;
     for (const entry of rows.slice(0, 60)) {
       const existing = await ctx.db.query("mailDigest").withIndex("by_mailbox_message", (q) => q.eq("mailboxId", box._id).eq("messageId", entry.messageId)).first();
       if (existing) continue;
+      // The inbox from before sorting started is not sorted past its newest few.
+      if (entry.receivedAt < since) {
+        if (older <= 0) continue;
+        older -= 1;
+      }
       await ctx.db.insert("mailDigest", {
         accountId: box.accountId, mailboxId: box._id, messageId: entry.messageId.slice(0, 400), from: entry.from.slice(0, 200),
         subject: entry.subject.slice(0, 300), snippet: entry.snippet.slice(0, 200), lane: entry.lane, receivedAt: entry.receivedAt,

@@ -167,13 +167,8 @@ crons.daily(
   internal.costCanary.run,
   {},
 );
-// File bytes still in Convex storage go to R2 a budgeted few at a time (blobMover.ts).
-crons.interval(
-  "move-bytes-to-r2",
-  { minutes: 15 },
-  internal.blobMover.move,
-  {},
-);
+// New bytes go straight to R2. What is still in Convex storage moves only when
+// Pablo runs the one-off move (docs/RUNBOOK.md, "One-off jobs"), never on a timer.
 // Push subscriptions that end within a day are renewed; lapsed ones come back with a catch-up (03, "Channels").
 crons.interval(
   "renew-provider-channels",

@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { internal } from "./_generated/api";
+import { PAST_TASK_FIRST_SEEN_GRACE_MS } from "./managebac";
 import type { Id } from "./_generated/dataModel";
 import { bridgeKey, calendarFixture } from "../scripts/test-fixtures/managebac-calendar";
 import {
@@ -71,6 +72,19 @@ describe("past task retention", () => {
 
     // A second run finds nothing left to do.
     expect(await f.t.mutation(internal.managebac.sweepExpiredTasks, {})).toMatchObject({ retired: 0, dated: 0, more: false });
+  });
+});
+
+describe("a task seen for the first time", () => {
+  it("comes in when due in the last ten days, and stays in ManageBac when older", async () => {
+    expect(PAST_TASK_FIRST_SEEN_GRACE_MS).toBe(10 * day);
+    const f = await calendarFixture(modules);
+    const task = (title: string, dueAt: number) => ({ title, description: "", dueAt: new Date(dueAt).toISOString(), timezone: "Europe/Madrid", classId: "class-1" });
+    await f.sync(task("Last week", Date.now() - 6 * day), "recent", "2026-27", 2);
+    await f.sync(task("Last month", Date.now() - 30 * day), "old", "2026-27", 3);
+    const kept = await f.t.run(async (ctx) => (await ctx.db.query("externalRecords").collect()).map((row) => row.providerRecordKey));
+    expect(kept).toContain("assignment:2");
+    expect(kept).not.toContain("assignment:3");
   });
 });
 

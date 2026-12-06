@@ -46,7 +46,6 @@ export const CRON_WORK: Record<string, { table: TableNames; due: string }> = {
   "refresh-model-prices": { table: "modelPrices", due: "by_day" },
   "refresh-calendar-links": { table: "calendarLayers", due: "by_source_checked" },
   "nightly-sweeper": { table: "sweeperNights", due: "by_night_task" },
-  "move-bytes-to-r2": { table: "payloadObjects", due: "by_state_blob_bytes" },
 };
 
 export const RETENTION = {

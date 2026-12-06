@@ -253,8 +253,8 @@ function BackupControls({ settings }: { settings: { backupEveryHours: number; la
       const result = await backUpNow(
         settings,
         {
-          uploadUrl: () => uploadUrl({}),
-          record: (input) => record({ ...input, storageId: input.storageId as Id<"_storage"> }),
+          uploadUrl: () => uploadUrl({ blobs: true }),
+          record: (input) => record({ ...input, storageId: input.storageId as Id<"_storage"> | undefined }),
         },
         { force: true },
       );

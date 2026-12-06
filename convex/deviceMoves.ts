@@ -21,7 +21,7 @@ import {
   stopAwaitingWork,
   whyStaysOnline,
 } from "./deviceMovesShared";
-import { backUpChoice, handOversFor, pruneBackupsSoon } from "./deviceWorks";
+import { backUpChoice, backupBytes, backupUploadAddress, backupUrl, handOversFor, pruneBackupsSoon } from "./deviceWorks";
 import { contentDependencyValidator } from "./durableContentDependencies";
 import { requireSpectraActor } from "./spectraShared";
 import { isDurableContentRef } from "../shared/durable-content";
@@ -233,14 +233,14 @@ export const takeSource = internalQuery({
     const { room, head } = await headOf(ctx, artifact);
     const live = room && room.status !== "closed" && room.nextSequence > 1;
     if (editsStillArriving(room) || (live && Date.now() - room.updatedAt < JUST_EDITED_MS)) return { result: "later" as const };
-    let payload: { storageId: Id<"_storage">; digest: string; byteLength: number; path: "content" | "value" } | null = null;
+    let payload: { storageId?: Id<"_storage">; blobKey?: string; digest: string; byteLength: number; path: "content" | "value" } | null = null;
     if (isDurableContentRef(artifact.content)) {
       const ref = artifact.content.spectraContentRef;
       const rowId = ctx.db.normalizeId("collaborationDurablePayloads", ref.payloadRef);
       const row = rowId ? await ctx.db.get(rowId) : null;
       if (!row || row.artifactId !== artifact._id || row.kind !== "projection" || row.status !== "active" || row.digest !== ref.digest)
         return { result: "left" as const };
-      payload = { storageId: row.storageId, digest: ref.digest, byteLength: ref.byteLength, path: ref.path };
+      payload = { storageId: row.storageId, blobKey: row.blobKey, digest: ref.digest, byteLength: ref.byteLength, path: ref.path };
     }
     return {
       result: "ok" as const,
@@ -319,7 +319,9 @@ export const broughtUp = internalMutation({
     content: v.optional(v.any()),
     payload: v.optional(
       v.object({
-        storageId: v.id("_storage"),
+        storageId: v.optional(v.id("_storage")),
+        /** Kept in R2: the blob Worker's receipt. */
+        receipt: v.optional(v.string()),
         digest: v.string(),
         byteLength: v.number(),
         dependencies: contentDependencyValidator,
@@ -382,7 +384,7 @@ export const backupPlan = query({
     const account = await ctx.db.get(device.accountId);
     const left = (await handOversFor(ctx, device.accountId, args.storeId)).reverse();
     const handOvers = await Promise.all(
-      left.map(async (row) => ({ id: String(row._id), url: await ctx.storage.getUrl(row.storageId) })),
+      left.map(async (row) => ({ id: String(row._id), url: await backupUrl(ctx, row) })),
     );
     if (!backUpChoice(account?.workStorage)) return { due: false, full: false, handOverTo: [], handOvers, peers: [] };
     const peers = args.peersSince === undefined ? [] : await peerBackups(ctx, device.accountId, args.storeId, args.peersSince);
@@ -418,7 +420,7 @@ export const backupPlan = query({
 async function peerBackups(ctx: QueryCtx, accountId: Id<"accounts">, storeId: string, since: number) {
   type Peer = { url: string | null; at: number };
   const ofRows = (rows: Doc<"deviceBackups">[]) =>
-    Promise.all(rows.map(async (row): Promise<Peer> => ({ url: await ctx.storage.getUrl(row.storageId), at: row.createdAt })));
+    Promise.all(rows.map(async (row): Promise<Peer> => ({ url: await backupUrl(ctx, row), at: row.createdAt })));
   if (since > 0) {
     const newer = await ctx.db
       .query("deviceBackups")
@@ -447,10 +449,14 @@ async function peerBackups(ctx: QueryCtx, accountId: Id<"accounts">, storeId: st
 }
 
 export const backupUpload = mutation({
-  args: { credential: v.string() },
+  args: {
+    credential: v.string(),
+    /** Newer computers read the blob Worker's receipt; older ones get Convex storage. */
+    blobs: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
-    await requireDevice(ctx, args.credential);
-    return ctx.storage.generateUploadUrl();
+    const { device } = await requireDevice(ctx, args.credential);
+    return backupUploadAddress(ctx, device.accountId, args.blobs);
   },
 });
 
@@ -458,7 +464,9 @@ export const recordBackup = mutation({
   args: {
     credential: v.string(),
     storeId: v.string(),
-    storageId: v.id("_storage"),
+    storageId: v.optional(v.id("_storage")),
+    /** Newer computers: the blob Worker's receipt for the bytes. */
+    receipt: v.optional(v.string()),
     bytes: v.number(),
     works: v.number(),
     full: v.boolean(),
@@ -472,8 +480,7 @@ export const recordBackup = mutation({
     await ctx.db.insert("deviceBackups", {
       accountId: device.accountId,
       storeId: args.storeId,
-      storageId: args.storageId,
-      bytes: args.bytes,
+      ...(await backupBytes(ctx, device.accountId, args)),
       works: args.works,
       full: args.full,
       createdAt: now,

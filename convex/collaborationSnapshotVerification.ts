@@ -3,13 +3,14 @@
 import { internalAction } from "./functions";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
+import { storedBytes } from "./blobStore";
 import * as Y from "yjs";
 
 export const verify = internalAction({
   args: { snapshotId: v.id("collaborationSnapshots") },
   handler: async (ctx, args): Promise<unknown> => {
-    const { snapshot, storageId } = await ctx.runQuery(internal.collaborationSnapshotCandidate.candidate, args);
-    const blob = await ctx.storage.get(storageId);
+    const { snapshot, stored } = await ctx.runQuery(internal.collaborationSnapshotCandidate.candidate, args);
+    const blob = await storedBytes(ctx, stored);
     if (!blob) throw new Error("COLLABORATION_SNAPSHOT_PAYLOAD_MISSING");
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const hashBytes = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));

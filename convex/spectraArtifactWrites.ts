@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { makeFunctionReference } from "convex/server";
 import { action, internalMutation, internalQuery, mutation } from "./functions";
+import { storedBytes, type Bytes } from "./blobStore";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { getAuthenticatedActor } from "./identityShared";
@@ -64,14 +65,15 @@ export const preparationContext = internalQuery({
       )) throw new Error("AI_ARTIFACT_CREATION_SOURCE_CHANGED");
       if (seen.has(artifactId)) continue;
       seen.add(artifactId);
-      let storageId: Id<"_storage"> | undefined;
+      let stored: Bytes | undefined;
       if (isDurableContentRef(artifact.content)) {
         const ref = artifact.content.spectraContentRef;
-        storageId = (await validateDurablePayload(ctx, {
+        const payload = await validateDurablePayload(ctx, {
           artifactId, payloadRef: ref.payloadRef, digest: ref.digest, byteLength: ref.byteLength, kind: "projection",
-        })).storageId;
+        });
+        stored = { storageId: payload.storageId, blobKey: payload.blobKey };
       }
-      targets.push({ artifact, sourceContentIdentity: await artifactSourceIdentity(ctx, artifact), storageId });
+      targets.push({ artifact, sourceContentIdentity: await artifactSourceIdentity(ctx, artifact), stored });
     }
     return { operations, operationTargets, targets, prompt: run.userPrompt };
   },
@@ -138,7 +140,7 @@ export const preparePlan = action({
     const context = await ctx.runQuery(makeFunctionReference<"query">("spectraArtifactWrites:preparationContext"), args) as {
       operations: Doc<"spectraOperations">[];
       operationTargets: Array<{ operationId: Id<"spectraOperations">; artifactId: Id<"spectraArtifacts"> }>;
-      targets: Array<{ artifact: Doc<"spectraArtifacts">; sourceContentIdentity: string; storageId?: Id<"_storage"> }>;
+      targets: Array<{ artifact: Doc<"spectraArtifacts">; sourceContentIdentity: string; stored?: Bytes }>;
       prompt: string;
     };
     const targets = new Map<string, { artifact: Doc<"spectraArtifacts">; sourceContentIdentity: string; content: unknown; authoredContent: unknown; previousOperationId?: string }>();
@@ -147,7 +149,7 @@ export const preparePlan = action({
       if (isDurableContentRef(content)) {
         const ref = content.spectraContentRef;
         if (ref.artifactId !== target.artifact._id) throw new Error("AI_ARTIFACT_CONTENT_INTEGRITY_FAILED");
-        const blob = target.storageId ? await ctx.storage.get(target.storageId) : null;
+        const blob = target.stored ? await storedBytes(ctx, target.stored) : null;
         if (!blob) throw new Error("AI_ARTIFACT_CONTENT_UNAVAILABLE");
         const bytes = await blob.arrayBuffer();
         const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), byte => byte.toString(16).padStart(2, "0")).join("");

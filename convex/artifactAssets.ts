@@ -1,4 +1,5 @@
 import { deleteStorageIfNoOtherBinding } from "./durableStorageBindings";
+import { blobReceiptUnder, blobUploadAddress, bytesReadUrl, forgetBlob, keepsBytes } from "./blobStore";
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./functions";
 import { writeAuditEvent } from "./auditShared";
@@ -10,8 +11,8 @@ import { canReadPinnedContent } from "./retainedContentAccess";
 import { isDurableContentRef } from "../shared/durable-content";
 import { validateIntakeAttestation, vIntakeAttestation } from "./intakeAttestation";
 import type { IntakeAttestation } from "../shared/intake-attestation";
-import type { Doc } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { MAX_ASSET_BYTES } from "../shared/intake-limits";
 import {
   normalizeMediaType,
@@ -85,6 +86,15 @@ function cleanBytes(value: number) {
   return value;
 }
 
+/**
+ * Where the server sends an image's bytes: the blob Worker (R2) for a caller
+ * that reads its receipt (`blobs`), Convex storage for an older one or when
+ * there is no Worker.
+ */
+async function assetUploadUrl(ctx: MutationCtx, assetId: Id<"artifactAssets">, blobs: boolean | undefined) {
+  return (blobs ? await blobUploadAddress("a", assetId) : null) ?? ctx.storage.generateUploadUrl();
+}
+
 export const beginUpload = mutation({
   args: {
     artifactId: v.id("spectraArtifacts"),
@@ -98,6 +108,8 @@ export const beginUpload = mutation({
     height: v.optional(v.number()),
     altText: v.optional(v.string()),
     sourceRef: v.optional(v.string()),
+    /** The caller reads the blob Worker's receipt, so bytes may go to R2. */
+    blobs: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { actor, artifact } = await requireArtifactCapability(
@@ -149,7 +161,7 @@ export const beginUpload = mutation({
         assetId: attempt._id,
         reused: false as const,
         uploadReceipt: attempt.uploadReceipt,
-        uploadUrl: await ctx.storage.generateUploadUrl(),
+        uploadUrl: await assetUploadUrl(ctx, attempt._id, args.blobs),
       };
     }
     const retained = await ctx.db
@@ -163,7 +175,7 @@ export const beginUpload = mutation({
         candidate.sha256 === sha256 &&
         candidate.bytes === bytes &&
         candidate.mediaType === mediaType &&
-        candidate.storageId,
+        keepsBytes(candidate),
     );
     if (duplicate) return { assetId: duplicate._id, reused: true as const };
     const pending = await ctx.db
@@ -172,7 +184,7 @@ export const beginUpload = mutation({
       .filter((q) => q.and(q.eq(q.field("status"), "uploading"), q.eq(q.field("uploadedByAccountId"), actor.accountId)))
       .first();
     if (pending && pending.bytes === bytes && pending.mediaType === mediaType && pending.path === path && pending.name === normalizedName && pending.uploadReceipt) {
-      return { assetId: pending._id, reused: false as const, uploadReceipt: pending.uploadReceipt, uploadUrl: await ctx.storage.generateUploadUrl() };
+      return { assetId: pending._id, reused: false as const, uploadReceipt: pending.uploadReceipt, uploadUrl: await assetUploadUrl(ctx, pending._id, args.blobs) };
     }
     const retainedBytes = retained.reduce(
       (total, candidate) => total + candidate.bytes,
@@ -205,7 +217,7 @@ export const beginUpload = mutation({
       assetId,
       reused: false as const,
       uploadReceipt,
-      uploadUrl: await ctx.storage.generateUploadUrl(),
+      uploadUrl: await assetUploadUrl(ctx, assetId, args.blobs),
     };
   },
 });
@@ -221,55 +233,77 @@ export const getUploadIntent = query({
     if (asset.uploadedByAccountId !== actor.accountId) throw new Error("ASSET_UPLOAD_UPLOADER_INVALID");
     if (asset.status === "uploading" && !asset.uploadReceipt) throw new Error("ASSET_UPLOAD_RECEIPT_INVALID");
     if (args.expectedStorageId && asset.status !== "uploading" && asset.storageId !== args.expectedStorageId && asset.candidateStorageId !== args.expectedStorageId)
-      return { assetId: asset._id, bytes: asset.bytes, sha256: asset.sha256, mediaType: asset.mediaType, path: asset.path, name: asset.name, status: asset.status, storageId: asset.storageId ?? null, candidateStorageId: asset.candidateStorageId ?? null, uploadedByAccountId: asset.uploadedByAccountId };
-    return { assetId: asset._id, bytes: asset.bytes, sha256: asset.sha256, mediaType: asset.mediaType, path: asset.path, name: asset.name, status: asset.status, storageId: asset.storageId ?? null, candidateStorageId: asset.candidateStorageId ?? null, uploadedByAccountId: asset.uploadedByAccountId };
+      return { assetId: asset._id, bytes: asset.bytes, sha256: asset.sha256, mediaType: asset.mediaType, path: asset.path, name: asset.name, status: asset.status, storageId: asset.storageId ?? null, candidateStorageId: asset.candidateStorageId ?? null, blobKey: asset.blobKey ?? null, candidateBlobKey: asset.candidateBlobKey ?? null, uploadedByAccountId: asset.uploadedByAccountId };
+    return { assetId: asset._id, bytes: asset.bytes, sha256: asset.sha256, mediaType: asset.mediaType, path: asset.path, name: asset.name, status: asset.status, storageId: asset.storageId ?? null, candidateStorageId: asset.candidateStorageId ?? null, blobKey: asset.blobKey ?? null, candidateBlobKey: asset.candidateBlobKey ?? null, uploadedByAccountId: asset.uploadedByAccountId };
   },
 });
 
 export const quarantineUntrustedUpload = internalMutation({
-  args: { assetId: v.id("artifactAssets"), storageId: v.optional(v.id("_storage")), uploadReceipt: v.string(), reason: v.string() },
+  args: { assetId: v.id("artifactAssets"), storageId: v.optional(v.id("_storage")), blobKey: v.optional(v.string()), uploadReceipt: v.string(), reason: v.string() },
   handler: async (ctx, args) => {
     const asset = await ctx.db.get(args.assetId);
     if (!asset || asset.status !== "uploading" || asset.uploadReceipt !== args.uploadReceipt) return { quarantined: false };
-    await ctx.db.patch(asset._id, { status: "quarantined", ...(args.storageId ? { candidateStorageId: args.storageId } : {}), quarantineReason: args.reason.slice(0, 1_000), updatedAt: Date.now() });
+    // Only a key under this asset's own prefix is set aside with it.
+    const blobKey = args.blobKey?.startsWith(`a/${asset._id}/`) ? args.blobKey : undefined;
+    await ctx.db.patch(asset._id, { status: "quarantined", ...(args.storageId ? { candidateStorageId: args.storageId } : {}), ...(blobKey ? { candidateBlobKey: blobKey } : {}), quarantineReason: args.reason.slice(0, 1_000), updatedAt: Date.now() });
     return { quarantined: true };
   },
 });
 
+/**
+ * Accepts verified bytes for an asset. They are either a Convex file
+ * (`storageId`) or, from a caller that sent them to the blob Worker, the
+ * Worker's receipt: then the attestation's `storageId` is that receipt, and the
+ * receipt's key must be under this asset's own prefix.
+ */
 export const commitVerifiedUpload = internalMutation({
-  args: { assetId: v.id("artifactAssets"), storageId: v.id("_storage"), uploadReceipt: v.string(), attestation: vIntakeAttestation },
+  args: { assetId: v.id("artifactAssets"), storageId: v.optional(v.id("_storage")), receipt: v.optional(v.string()), uploadReceipt: v.string(), attestation: vIntakeAttestation },
   handler: async (ctx, args) => {
     const asset = await ctx.db.get(args.assetId);
     if (!asset || asset.uploadReceipt !== args.uploadReceipt) throw new Error("ASSET_UPLOAD_RECEIPT_INVALID");
     const attestation = args.attestation as IntakeAttestation;
     validateIntakeAttestation(attestation, { kind: "asset", targetId: String(asset._id), attemptId: args.uploadReceipt }, { allowExpired: true });
-    if (attestation.storageId !== String(args.storageId) || attestation.bytes !== asset.bytes || attestation.sha256 !== asset.sha256 || attestation.mediaType !== asset.mediaType)
+    const blob = args.receipt ? await blobReceiptUnder(args.receipt, "a", String(asset._id)) : null;
+    if (!blob && !args.storageId) throw new Error("ASSET_UPLOAD_STORAGE_MISSING");
+    const stored = blob ? args.receipt! : String(args.storageId);
+    if (attestation.storageId !== stored || attestation.bytes !== asset.bytes || attestation.sha256 !== asset.sha256 || attestation.mediaType !== asset.mediaType)
       throw new Error("INTAKE_ATTESTATION_TARGET_CHANGED");
     const actor = await getAuthenticatedActor(ctx);
     if (!actor || actor.accountId !== asset.uploadedByAccountId) throw new Error("ASSET_UPLOAD_UPLOADER_INVALID");
     const { artifact } = await requireArtifactCapability(ctx, asset.artifactId, "modify");
     if (artifact.status !== "active") throw new Error("ASSET_ARTIFACT_INVALID");
     const replay = await ctx.db.query("secretBridgeNonces").withIndex("by_nonce", (q) => q.eq("nonce", attestation.nonce)).unique();
-    if (asset.status === "active" && asset.storageId === args.storageId)
-      return { assetId: asset._id, status: "active" as const, committed: true as const, storageId: args.storageId };
-    if (asset.status === "active" && asset.storageId !== args.storageId) {
+    const same = blob ? asset.blobKey === blob.key : asset.storageId === args.storageId;
+    if (asset.status === "active" && same)
+      return { assetId: asset._id, status: "active" as const, committed: true as const, storageId: asset.storageId };
+    if (asset.status === "active") {
       if (!replay) throw new Error("ASSET_UPLOAD_REPLAY_UNPROVEN");
-      await ctx.storage.delete(args.storageId);
+      if (blob) await forgetBlob(ctx, blob.key);
+      else await ctx.storage.delete(args.storageId!);
       return { assetId: asset._id, status: "active" as const, committed: true as const, reused: true as const, storageId: asset.storageId };
     }
     if (asset.status !== "uploading") throw new Error("ASSET_UPLOAD_NOT_ACTIVE");
     if (replay) throw new Error("ASSET_UPLOAD_REPLAYED");
-    const metadata = await ctx.db.system.get("_storage", args.storageId);
-    if (!metadata || metadata.size !== asset.bytes || normalizeSha256(metadata.sha256) !== asset.sha256 || (metadata.contentType && normalizeMediaType(metadata.contentType) !== asset.mediaType))
-      throw new Error("ASSET_UPLOAD_INTEGRITY_FAILED");
+    if (blob) {
+      // The Worker counted and hashed these bytes itself.
+      if (blob.bytes !== asset.bytes || blob.sha256 !== asset.sha256 || normalizeMediaType(blob.mediaType) !== asset.mediaType)
+        throw new Error("ASSET_UPLOAD_INTEGRITY_FAILED");
+    } else {
+      const metadata = await ctx.db.system.get("_storage", args.storageId!);
+      if (!metadata || metadata.size !== asset.bytes || normalizeSha256(metadata.sha256) !== asset.sha256 || (metadata.contentType && normalizeMediaType(metadata.contentType) !== asset.mediaType))
+        throw new Error("ASSET_UPLOAD_INTEGRITY_FAILED");
+    }
     await ctx.db.insert("secretBridgeNonces", { nonce: attestation.nonce, operation: "spectra-intake-asset", accountId: actor.accountId, expiresAt: attestation.expiresAt, createdAt: Date.now() });
     const now = Date.now();
-    await ctx.db.patch(asset._id, { storageId: args.storageId, status: "active", activatedAt: now, updatedAt: now });
+    await ctx.db.patch(asset._id, { ...(blob ? { blobKey: blob.key } : { storageId: args.storageId }), status: "active", activatedAt: now, updatedAt: now });
     await recordMeterEvent(ctx, { schoolId: artifact.schoolId, accountId: asset.uploadedByAccountId, category: "storage_bytes", quantity: asset.bytes, sourceType: "artifact_asset", sourceId: String(asset._id), idempotencyKey: `artifact-asset:${asset._id}:storage:active`, dimensions: { mediaType: asset.mediaType }, occurredAt: now });
     await writeAuditEvent(ctx, { actorAccountId: asset.uploadedByAccountId, schoolId: artifact.schoolId, action: "artifact.asset.uploaded", targetType: "artifact_asset", targetId: String(asset._id), metadata: { artifactId: String(artifact._id), path: asset.path, mediaType: asset.mediaType, bytes: asset.bytes }, retentionClass: "operational" });
     return { assetId: asset._id, status: "active" as const, committed: true as const, storageId: args.storageId };
   },
 });
+
+/** An asset's bytes, R2 first, then the Convex file. */
+const assetUrl = (ctx: QueryCtx, asset: Doc<"artifactAssets">) => bytesReadUrl(ctx, asset);
 
 export const listForArtifact = query({
   args: { artifactId: v.id("spectraArtifacts") },
@@ -293,8 +327,8 @@ export const listForArtifact = query({
           status: asset.status,
           quarantineReason: asset.quarantineReason,
           downloadUrl:
-            asset.status === "active" && asset.storageId
-              ? await ctx.storage.getUrl(asset.storageId)
+            asset.status === "active" && keepsBytes(asset)
+              ? await assetUrl(ctx, asset)
               : null,
           createdAt: asset.createdAt,
           revokedAt: asset.revokedAt,
@@ -325,8 +359,8 @@ export const getReferenced = query({
           sha256: asset.sha256,
           status: asset.status,
           downloadUrl:
-            asset.status === "active" && asset.storageId
-              ? await ctx.storage.getUrl(asset.storageId)
+            asset.status === "active" && keepsBytes(asset)
+              ? await assetUrl(ctx, asset)
               : null,
         };
       }),
@@ -346,8 +380,8 @@ export const getContent = query({
       if (!actor || !(await canReadRetainedPinnedAsset(ctx, actor, asset)))
         throw error;
     }
-    if (asset.status !== "active" || !asset.storageId) throw new Error("ASSET_NOT_AVAILABLE");
-    return { url: await ctx.storage.getUrl(asset.storageId), mediaType: asset.mediaType, name: asset.name, bytes: asset.bytes, sha256: asset.sha256, assetId: asset._id };
+    if (asset.status !== "active" || !keepsBytes(asset)) throw new Error("ASSET_NOT_AVAILABLE");
+    return { url: await assetUrl(ctx, asset), mediaType: asset.mediaType, name: asset.name, bytes: asset.bytes, sha256: asset.sha256, assetId: asset._id };
   },
 });
 
@@ -357,8 +391,8 @@ export const contentForLink = internalQuery({
   handler: async (ctx, args) => {
     const [binding, asset] = await Promise.all([ctx.db.get(args.bindingId), ctx.db.get(args.assetId)]);
     if (!binding || !asset || asset.artifactId !== binding.workId) throw new Error("ASSET_NOT_FOUND");
-    if (asset.status !== "active" || !asset.storageId) throw new Error("ASSET_NOT_AVAILABLE");
-    return { url: await ctx.storage.getUrl(asset.storageId), mediaType: asset.mediaType, name: asset.name, bytes: asset.bytes, sha256: asset.sha256, assetId: asset._id };
+    if (asset.status !== "active" || !keepsBytes(asset)) throw new Error("ASSET_NOT_AVAILABLE");
+    return { url: await assetUrl(ctx, asset), mediaType: asset.mediaType, name: asset.name, bytes: asset.bytes, sha256: asset.sha256, assetId: asset._id };
   },
 });
 
@@ -375,9 +409,11 @@ export const revoke = mutation({
     if (asset.status !== "active") return { revoked: false };
     const now = Date.now();
     if (asset.storageId) await deleteStorageIfNoOtherBinding(ctx, asset.storageId, {table: "artifactAssets", id: String(asset._id)});
+    await forgetBlob(ctx, asset.blobKey);
     await ctx.db.patch(asset._id, {
       status: "revoked",
       storageId: undefined,
+      blobKey: undefined,
       revokedAt: now,
       revokedByAccountId: actor.accountId,
       updatedAt: now,

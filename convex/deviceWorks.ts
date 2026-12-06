@@ -1,7 +1,8 @@
 import { unedited } from "../shared/work-edit";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
+import { blobReceiptUnder, blobUploadAddress, bytesReadUrl, dropConvexCopy, forgetBlob } from "./blobStore";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { internalMutation, mutation } from "./orgNodeMutation";
@@ -269,7 +270,7 @@ export const handOverBackups = query({
     const actor = await requireSpectraActor(ctx);
     const rows = await handOversFor(ctx, actor._id, args.storeId);
     return Promise.all(
-      rows.reverse().map(async (row) => ({ id: String(row._id), at: row.createdAt, url: await ctx.storage.getUrl(row.storageId) })),
+      rows.reverse().map(async (row) => ({ id: String(row._id), at: row.createdAt, url: await backupUrl(ctx, row) })),
     );
   },
 });
@@ -307,7 +308,7 @@ export const awayCopy = query({
       epoch: artifact.storageEpoch ?? 0,
       computerName: chain.find((row) => row.computerName)?.computerName ?? null,
       at: newest?.createdAt ?? null,
-      backups: await Promise.all(rows.map(async (row) => ({ id: String(row._id), url: await ctx.storage.getUrl(row.storageId) }))),
+      backups: await Promise.all(rows.map(async (row) => ({ id: String(row._id), url: await backupUrl(ctx, row) }))),
     };
   },
 });
@@ -418,18 +419,57 @@ export const movedToCloud = mutation({
   },
 });
 
+/**
+ * Where a backup's bytes go. A client that reads receipts (`blobs`) is sent
+ * to the blob Worker (R2) when there is one; older clients keep Convex storage.
+ */
+export async function backupUploadAddress(ctx: MutationCtx, accountId: Id<"accounts">, blobs: boolean | undefined) {
+  return (blobs ? await blobUploadAddress("d", accountId) : null) ?? ctx.storage.generateUploadUrl();
+}
+
+/**
+ * Where a recorded backup's bytes are: the Worker's receipt names the R2 key
+ * (and its size is the one the Worker counted), an older client's storage id
+ * the Convex file. A receipt is taken once.
+ */
+export async function backupBytes(
+  ctx: QueryCtx,
+  accountId: Id<"accounts">,
+  args: { storageId?: Id<"_storage">; receipt?: string; bytes: number },
+): Promise<{ storageId?: Id<"_storage">; blobKey?: string; bytes: number }> {
+  if (args.receipt) {
+    const receipt = await blobReceiptUnder(args.receipt, "d", accountId);
+    if (await ctx.db.query("deviceBackups").withIndex("by_blob_key", (q) => q.eq("blobKey", receipt.key)).first())
+      throw new Error("BACKUP_RECEIPT_USED");
+    return { blobKey: receipt.key, bytes: receipt.bytes };
+  }
+  if (!args.storageId) throw new Error("BACKUP_BYTES_MISSING");
+  return { storageId: args.storageId, bytes: args.bytes };
+}
+
+/** A backup's bytes, R2 first, then the Convex file. */
+export const backupUrl = (ctx: QueryCtx, row: Doc<"deviceBackups">) => bytesReadUrl(ctx, row);
+
+/** Lets a backup's bytes go, wherever they are. */
+export async function forgetBackup(ctx: MutationCtx, row: Doc<"deviceBackups">) {
+  if (row.storageId) await dropConvexCopy(ctx, row.storageId);
+  await forgetBlob(ctx, row.blobKey);
+}
+
 export const backupUploadUrl = mutation({
-  args: {},
-  handler: async (ctx) => {
-    await requireSpectraActor(ctx);
-    return ctx.storage.generateUploadUrl();
+  args: { blobs: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    return backupUploadAddress(ctx, actor._id, args.blobs);
   },
 });
 
 export const recordBackup = mutation({
   args: {
     storeId: v.string(),
-    storageId: v.id("_storage"),
+    storageId: v.optional(v.id("_storage")),
+    /** Newer clients: the blob Worker's receipt for the bytes. */
+    receipt: v.optional(v.string()),
     bytes: v.number(),
     works: v.number(),
     full: v.boolean(),
@@ -444,8 +484,7 @@ export const recordBackup = mutation({
     await ctx.db.insert("deviceBackups", {
       accountId: actor._id,
       storeId: args.storeId,
-      storageId: args.storageId,
-      bytes: args.bytes,
+      ...(await backupBytes(ctx, actor._id, args)),
       works: args.works,
       full: args.full,
       createdAt: now,
@@ -475,7 +514,7 @@ export const pruneBackups = internalMutation({
     // A browser's edits to one work, each holding all of them: the newest two are plenty.
     if (storeId.startsWith("web:")) {
       for (const row of rows.slice(2)) {
-        await ctx.storage.delete(row.storageId as Id<"_storage">);
+        await forgetBackup(ctx, row);
         await ctx.db.delete(row._id);
       }
       return;
@@ -487,7 +526,7 @@ export const pruneBackups = internalMutation({
     for (const row of rows.slice(keep)) {
       // A hand-over another computer hasn't read yet stays its while.
       if (row.handOverTo?.length && row.createdAt >= handOverSince) continue;
-      await ctx.storage.delete(row.storageId as Id<"_storage">);
+      await forgetBackup(ctx, row);
       await ctx.db.delete(row._id);
     }
   },
@@ -523,7 +562,7 @@ export const backupsToRestore = query({
           [...chain].reverse().map(async (row) => ({
             at: row.createdAt,
             works: row.works,
-            url: await ctx.storage.getUrl(row.storageId),
+            url: await backupUrl(ctx, row),
           })),
         ),
       })),
@@ -537,7 +576,7 @@ async function deleteBackupPage(ctx: MutationCtx, accountId: Id<"accounts">) {
     .withIndex("by_account", (q) => q.eq("accountId", accountId))
     .take(DELETE_PAGE);
   for (const row of rows) {
-    await ctx.storage.delete(row.storageId as Id<"_storage">);
+    await forgetBackup(ctx, row);
     await ctx.db.delete(row._id);
   }
   if (rows.length === DELETE_PAGE)

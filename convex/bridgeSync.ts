@@ -50,7 +50,7 @@ import {
 import { nativeSaveReceiptValidator } from "./nativeOfficeValidators";
 import { validateNativeSaveReceipt, type NativeSaveReceipt } from "../shared/native-office-contract";
 import { storageHasOtherBinding } from "./durableStorageBindings";
-import { payloadReadUrl, storedPayloadFacts } from "./blobStore";
+import { blobUploadAddress, forgetBlob, payloadReceipt, payloadReadUrl, storedPayloadFacts } from "./blobStore";
 import { recordMeterEvent } from "./metering";
 import { assertStorageRoom } from "./limitsShared";
 import { addUploadBytes, uploadsHeld } from "./costCanary";
@@ -1809,6 +1809,8 @@ export const beginPayloadUpload = mutation({
     hash: v.string(),
     bytes: v.number(),
     mediaType: v.string(),
+    /** Newer Bridges: the upload may go to the blob Worker, which answers with a receipt. */
+    blobs: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
@@ -1817,7 +1819,7 @@ export const beginPayloadUpload = mutation({
       hash: z.string().regex(/^[a-f0-9]{64}$/),
       bytes: z.number().int().min(0).max(100 * 1024 * 1024),
       mediaType: z.string().min(1).max(120),
-    }).parse(args);
+    }).parse({ hash: args.hash, bytes: args.bytes, mediaType: args.mediaType });
     const replica = await ctx.db.get(args.replicaId);
     if (!replica || replica.accountId !== device.accountId || replica.deviceId !== device._id)
       throw new Error("REPLICA_NOT_OWNED_BY_DEVICE");
@@ -1841,7 +1843,10 @@ export const beginPayloadUpload = mutation({
     if (await uploadsHeld(ctx, device._id, now))
       throw new Error("UPLOAD_BUDGET: This computer sent 2 GB today. The rest goes tomorrow, or now with Sync now in Spectra.");
     await addUploadBytes(ctx, device, input.bytes, now);
-    return { deduplicated: false as const, uploadUrl: await ctx.storage.generateUploadUrl() };
+    // Bytes go straight to R2 for a Bridge that reads receipts; an older one
+    // keeps Convex storage, and the one-off mover takes those across later.
+    const address = args.blobs ? await blobUploadAddress("p", device.accountId) : null;
+    return { deduplicated: false as const, uploadUrl: address ?? await ctx.storage.generateUploadUrl() };
   },
 });
 
@@ -1852,7 +1857,7 @@ export const beginPayloadUpload = mutation({
 async function adoptPayloadObject(
   ctx: MutationCtx,
   accountId: Id<"accounts">,
-  input: { hash: string; bytes: number; mediaType: string; storageId?: Id<"_storage">; payloadRef?: string },
+  input: { hash: string; bytes: number; mediaType: string; storageId?: Id<"_storage">; receipt?: string; payloadRef?: string },
   schoolId: Id<"schools"> | undefined,
 ) {
   const uploadedMetadata = input.storageId ? await ctx.db.system.get(input.storageId) : null;
@@ -1860,23 +1865,32 @@ async function adoptPayloadObject(
     if (!uploadedMetadata || uploadedMetadata.size !== input.bytes) throw new Error("PAYLOAD_SIZE_MISMATCH");
     if (normalizeSha256(uploadedMetadata.sha256) !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
   }
+  // Bytes a newer Bridge sent to R2: the Worker's receipt is the proof of what arrived.
+  const receipt = input.receipt ? await payloadReceipt(input.receipt, accountId) : null;
+  if (receipt && (receipt.bytes !== input.bytes || receipt.sha256 !== input.hash)) {
+    await forgetBlob(ctx, receipt.key);
+    throw new Error(receipt.bytes !== input.bytes ? "PAYLOAD_SIZE_MISMATCH" : "PAYLOAD_HASH_MISMATCH");
+  }
   let payload = await ctx.db.query("payloadObjects")
     .withIndex("by_account_hash", (q) => q.eq("accountId", accountId).eq("hash", input.hash))
     .unique();
   if (payload?.state === "quarantined") throw new Error("PAYLOAD_HASH_QUARANTINED");
   if (!payload || payload.state === "released") {
-    if (!input.storageId) throw new Error("PAYLOAD_STORAGE_REQUIRED");
-    if (await storageHasOtherBinding(ctx, input.storageId,
+    if (!input.storageId && !receipt) throw new Error("PAYLOAD_STORAGE_REQUIRED");
+    if (input.storageId && await storageHasOtherBinding(ctx, input.storageId,
       { table: "payloadObjects", id: payload ? String(payload._id) : "" }))
       throw new Error("PAYLOAD_STORAGE_OWNERSHIP");
+    if (receipt && await ctx.db.query("payloadObjects").withIndex("by_blob_key", (q) => q.eq("blobKey", receipt.key)).first())
+      throw new Error("PAYLOAD_STORAGE_OWNERSHIP");
+    const where = receipt ? { storageId: undefined, blobKey: receipt.key } : { storageId: input.storageId, blobKey: undefined };
     if (payload) {
-      await ctx.db.patch(payload._id, { storageId: input.storageId, blobKey: undefined, bytes: input.bytes, mediaType: input.mediaType, refCount: 0, state: "active", releasedAt: undefined, verifiedAt: Date.now() });
+      await ctx.db.patch(payload._id, { ...where, bytes: input.bytes, mediaType: input.mediaType, refCount: 0, state: "active", releasedAt: undefined, verifiedAt: Date.now() });
       payload = (await ctx.db.get(payload._id))!;
     } else {
       const payloadId = await ctx.db.insert("payloadObjects", {
         accountId,
         hash: input.hash,
-        storageId: input.storageId,
+        ...where,
         bytes: input.bytes,
         mediaType: input.mediaType,
         refCount: 0,
@@ -1908,6 +1922,9 @@ async function adoptPayloadObject(
     if (!stored || stored.size !== payload.bytes || payload.bytes !== input.bytes)
       throw new Error("PAYLOAD_SIZE_MISMATCH");
     if (stored.sha256 !== input.hash) throw new Error("PAYLOAD_HASH_MISMATCH");
+    // The same bytes were already kept: a second R2 copy isn't needed (a
+    // retry with the receipt the row took is the row itself).
+    if (receipt && payload.blobKey !== receipt.key) await forgetBlob(ctx, receipt.key);
   }
   if (input.payloadRef && input.payloadRef !== String(payload._id))
     throw new Error("PAYLOAD_REFERENCE_MISMATCH");
@@ -1922,6 +1939,8 @@ export const commitPayloadUpload = mutation({
     bytes: v.number(),
     mediaType: v.string(),
     storageId: v.optional(v.id("_storage")),
+    /** The blob Worker's receipt, for bytes a newer Bridge sent to R2. */
+    receipt: v.optional(v.string()),
     payloadRef: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -1938,7 +1957,7 @@ export const commitPayloadUpload = mutation({
       throw new Error("REPLICA_NOT_OWNED_BY_DEVICE");
     await requireArtifactModify(ctx, actor, replica.workId);
     await assertPayloadWriteAllowed(ctx, device.accountId, replica.workId, replica.mountId);
-    const payload = await adoptPayloadObject(ctx, device.accountId, { ...input, storageId: args.storageId }, actor.schoolId);
+    const payload = await adoptPayloadObject(ctx, device.accountId, { ...input, storageId: args.storageId, receipt: args.receipt }, actor.schoolId);
     const now = Date.now();
     const cloud = await ctx.db.query("workReplicas")
       .withIndex("by_work_kind", (q) => q.eq("workId", replica.workId).eq("kind", "cloud"))
@@ -2495,6 +2514,7 @@ export const completeWrite = mutation({
       bytes: v.number(),
       mediaType: v.string(),
       storageId: v.optional(v.id("_storage")),
+      receipt: v.optional(v.string()),
       payloadRef: v.optional(v.string()),
     })),
     claimGeneration: v.optional(v.number()),

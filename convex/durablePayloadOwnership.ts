@@ -1,4 +1,5 @@
 import { deleteUnboundDurableStorage } from "./durableStorageBindings";
+import { forgetBlob } from "./blobStore";
 import { internalMutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
@@ -103,7 +104,8 @@ export const release = internalMutation({
       return false;
     }
     await ctx.db.patch(payload._id, { status: "released", releasedAt: Date.now() });
-    await deleteUnboundDurableStorage(ctx, payload.storageId);
+    if (payload.storageId) await deleteUnboundDurableStorage(ctx, payload.storageId);
+    await forgetBlob(ctx, payload.blobKey);
     await reconcileDurablePayloadOwners(ctx, "collaborationDurablePayloads", String(payload._id), null);
     return true;
   },

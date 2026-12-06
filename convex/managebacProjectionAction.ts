@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { v } from "convex/values";
+import { storedBytes } from "./blobStore";
 import { makeFunctionReference, type ApiFromModules, type FunctionReturnType } from "convex/server";
 import { type ActionCtx } from "./_generated/server";
 import { internalAction } from "./functions";
@@ -52,7 +53,7 @@ async function payloadBytes(ctx: ActionCtx, artifactId: string, entry: StoredUpd
   const meta = await ctx.runQuery(payloadQuery, { payloadRef: entry.payloadRef, digest: entry.payloadDigest });
   if (!meta || meta.artifactId !== artifactId || meta.kind !== kind || meta.byteLength !== entry.byteLength)
     throw new Error("MANAGEBAC_PROJECTION_ROOM_INVALID");
-  const blob = await ctx.storage.get(meta.storageId);
+  const blob = await storedBytes(ctx, meta);
   if (!blob || blob.size !== entry.byteLength) throw new Error("MANAGEBAC_PROJECTION_ROOM_UNAVAILABLE");
   const bytes = new Uint8Array(await blob.arrayBuffer());
   if (createHash("sha256").update(bytes).digest("hex") !== entry.payloadDigest) throw new Error("MANAGEBAC_PROJECTION_ROOM_INVALID");

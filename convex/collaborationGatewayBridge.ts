@@ -1,6 +1,7 @@
 "use node";
 
 import { action } from "./functions";
+import { bytesReadUrl } from "./blobStore";
 import { internal } from "./_generated/api";
 import { collaborationGatewayOrigin } from "./collaborationPolicyPush";
 import { v } from "convex/values";
@@ -265,7 +266,7 @@ export const exchange = action({
               { payloadRef: snapRef, digest: snapDigest },
             );
             if (!meta || meta.artifactId !== artifactId) throw new Error("COLLABORATION_BRIDGE_PAYLOAD_MISSING");
-            const url = await ctx.storage.getUrl(meta.storageId);
+            const url = await bytesReadUrl(ctx, meta);
             if (!url) throw new Error("COLLABORATION_BRIDGE_PAYLOAD_MISSING");
             descriptor = { url, digest: meta.digest, byteLength: meta.byteLength };
           }
@@ -294,7 +295,7 @@ export const exchange = action({
               { payloadRef, digest: payloadDigest },
             );
             if (!meta || meta.artifactId !== artifactId) throw new Error("COLLABORATION_BRIDGE_PAYLOAD_MISSING");
-            const url = await ctx.storage.getUrl(meta.storageId);
+            const url = await bytesReadUrl(ctx, meta);
             if (!url) throw new Error("COLLABORATION_BRIDGE_PAYLOAD_MISSING");
             descriptor = { url, digest: meta.digest, byteLength: meta.byteLength };
           }
@@ -313,7 +314,7 @@ export const exchange = action({
         const ref = initialProjection.content.spectraContentRef;
         const meta = await ctx.runQuery(internal.collaborationDurablePayload.getMeta, { payloadRef: ref.payloadRef, digest: ref.digest });
         if (!meta || meta.artifactId !== artifactId) throw new Error("COLLABORATION_BRIDGE_PAYLOAD_MISSING");
-        const url = await ctx.storage.getUrl(meta.storageId);
+        const url = await bytesReadUrl(ctx, meta);
         if (!url) throw new Error("COLLABORATION_BRIDGE_PAYLOAD_MISSING");
         initialProjection = { ...initialProjection, contentPayload: { url, digest: meta.digest, byteLength: meta.byteLength, path: ref.path } };
       }
@@ -627,6 +628,8 @@ export const exchange = action({
         artifactId, partitionKey,
         accountId: text(payload.accountId, "account_id") as Id<"accounts">,
         policyVersion: integer(payload.policyVersion, "policy_version"),
+        // A gateway that reads the blob Worker's receipt says so.
+        ...(payload.blobs === true ? { blobs: true } : {}),
       });
     }
     if (args.operation === "storeDurablePayload") {
@@ -638,13 +641,16 @@ export const exchange = action({
       )
         throw new Error("COLLABORATION_BRIDGE_KIND_INVALID");
       const digest = text(payload.digest, "digest", 80);
-      const storageId = text(payload.storageId, "storage_id") as Id<"_storage">;
+      // R2 bytes come with the blob Worker's receipt, Convex bytes with a file id.
+      const stored = payload.receipt !== undefined && payload.receipt !== null
+        ? { receipt: text(payload.receipt, "receipt", 2_000) }
+        : { storageId: text(payload.storageId, "storage_id") as Id<"_storage"> };
       return ctx.runMutation(internal.collaborationDurablePayload.put, {
         artifactId,
         accountId: text(payload.accountId, "account_id") as Id<"accounts">,
         kind: kindValue,
         digest,
-        storageId,
+        ...stored,
         byteLength: integer(payload.byteLength, "byte_length"),
         mediaType: text(payload.mediaType, "media_type", 120),
           manifestVersion: DURABLE_PAYLOAD_MANIFEST_VERSION,

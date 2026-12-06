@@ -67,4 +67,25 @@ describe("the blob Worker", () => {
     expect((await handle(new Request(forged), env, now)).status).toBe(403);
     expect((await handle(new Request(`${ORIGIN}/b/..%2Fescape?e=1&s=x`), env, now)).status).toBe(404);
   });
+
+  it("lets a Spectra page upload from the browser and read the receipt", async () => {
+    const { env } = bucket();
+    const page = { ...env, ALLOWED_ORIGINS: "https://spectra.ink" };
+    const preflight = await handle(new Request(await address("PUT"), {
+      method: "OPTIONS",
+      headers: { Origin: "https://spectra.ink", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" },
+    }), page, now);
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("https://spectra.ink");
+    expect(preflight.headers.get("Access-Control-Allow-Methods")).toContain("POST");
+    expect(preflight.headers.get("Access-Control-Allow-Headers")).toContain("Content-Type");
+    const put = await handle(new Request(await address("PUT"), {
+      method: "POST", body: "backup", headers: { Origin: "https://spectra.ink", "Content-Type": "application/json" },
+    }), page, now);
+    expect(put.status).toBe(200);
+    expect(put.headers.get("Access-Control-Allow-Origin")).toBe("https://spectra.ink");
+    // Another site gets no CORS grant, so its page can't read the answer.
+    const foreign = await handle(new Request(await address("GET"), { headers: { Origin: "https://elsewhere.test" } }), page, now);
+    expect(foreign.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  });
 });

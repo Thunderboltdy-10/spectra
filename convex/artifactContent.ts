@@ -1,5 +1,6 @@
-import { assertExclusiveDurableStorage, deleteUnboundDurableStorage } from "./durableStorageBindings";
-import { validateContentAdoption, validateDurablePayload } from "./collaborationDurablePayload";
+import { assertExclusiveDurableStorage } from "./durableStorageBindings";
+import { dropDuplicateBytes, durableBytes, validateContentAdoption, validateDurablePayload } from "./collaborationDurablePayload";
+import { blobUploadAddress, bytesReadUrl } from "./blobStore";
 import { v, type ObjectType } from "convex/values";
 import { internalMutation, mutation, query } from "./functions";
 import { getAuthenticatedActor } from "./identityShared";
@@ -8,7 +9,6 @@ import { canReadPinnedContent } from "./retainedContentAccess";
 import { isDurableContentRef } from "../shared/durable-content";
 import { contentDependencyValidator, resolveContentDependencies } from "./durableContentDependencies";
 import { reconcileDurablePayloadOwners } from "./durablePayloadOwnership";
-import { normalizeSha256 } from "../shared/intake-integrity";
 import { MAX_DURABLE_PAYLOAD_BYTES } from "../shared/durable-content";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -25,10 +25,15 @@ async function authority(ctx: QueryCtx | MutationCtx, artifactId: Id<"spectraArt
 }
 
 export const issueUpload = mutation({
-  args: { artifactId: v.id("spectraArtifacts") },
+  args: {
+    artifactId: v.id("spectraArtifacts"),
+    /** The server reads the blob Worker's receipt, so bytes may go to R2. */
+    blobs: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     const { actor, policyVersion } = await authority(ctx, args.artifactId, true);
-    return { url: await ctx.storage.generateUploadUrl(), policyVersion, accountId: actor.accountId, clerkId: actor.clerkId };
+    const url = (args.blobs ? await blobUploadAddress("c", args.artifactId) : null) ?? await ctx.storage.generateUploadUrl();
+    return { url, policyVersion, accountId: actor.accountId, clerkId: actor.clerkId };
   },
 });
 
@@ -42,28 +47,34 @@ export const checkpointHead = query({
   },
 });
 
-const adoptArgs = { artifactId: v.id("spectraArtifacts"), storageId: v.id("_storage"), digest: v.string(), byteLength: v.number(), policyVersion: v.number(), dependencies: v.optional(contentDependencyValidator) };
+const adoptArgs = {
+  artifactId: v.id("spectraArtifacts"),
+  storageId: v.optional(v.id("_storage")),
+  /** Bytes kept in R2: the blob Worker's receipt for them. */
+  receipt: v.optional(v.string()),
+  digest: v.string(), byteLength: v.number(), policyVersion: v.number(), dependencies: v.optional(contentDependencyValidator),
+};
 
 /** Takes uploaded content into an artifact, for someone already known to be allowed to change it. */
 export async function adoptContent(ctx: MutationCtx, actor: { accountId: Id<"accounts"> }, args: ObjectType<typeof adoptArgs>) {
     const { policyVersion } = args;
-    await assertExclusiveDurableStorage(ctx, args.storageId, args.artifactId, actor.accountId);
+    if (args.storageId) await assertExclusiveDurableStorage(ctx, args.storageId, args.artifactId, actor.accountId);
     const existing = await ctx.db.query("collaborationDurablePayloads").withIndex("by_artifact_digest", q =>
       q.eq("artifactId", args.artifactId).eq("digest", args.digest)).filter(q => q.and(
         q.eq(q.field("status"), "active"), q.eq(q.field("kind"), "projection"),
         q.eq(q.field("accountId"), actor.accountId), q.eq(q.field("policyVersion"), policyVersion))).first();
     if (existing) {
       await validateDurablePayload(ctx, {artifactId: args.artifactId, payloadRef: String(existing._id), digest: args.digest, byteLength: args.byteLength, kind: "projection"});
-      if (existing.storageId !== args.storageId) await deleteUnboundDurableStorage(ctx, args.storageId);
+      await dropDuplicateBytes(ctx, existing, args, args.artifactId);
       return { payloadRef: String(existing._id), dependencies: existing.dependencies };
     }
-    const meta = await ctx.db.system.get(args.storageId);
-    if (!/^[a-f0-9]{64}$/.test(args.digest) || !meta || meta.size !== args.byteLength ||
-      normalizeSha256(meta.sha256) !== args.digest || args.byteLength <= 0 || args.byteLength > MAX_DURABLE_PAYLOAD_BYTES)
+    if (!/^[a-f0-9]{64}$/.test(args.digest) || args.byteLength <= 0 || args.byteLength > MAX_DURABLE_PAYLOAD_BYTES)
       throw new Error("COLLABORATION_DURABLE_PAYLOAD_INTEGRITY");
+    const kept = await durableBytes(ctx, { ...args, accountId: actor.accountId }, "COLLABORATION_DURABLE_PAYLOAD_INTEGRITY");
     const dependencies = await resolveContentDependencies(ctx, args.artifactId, args.dependencies);
+    const { storageId: _storageId, receipt: _receipt, ...rest } = args;
     const id = await ctx.db.insert("collaborationDurablePayloads", {
-      ...args, accountId: actor.accountId, kind: "projection", manifestVersion: 1,
+      ...rest, ...kept, accountId: actor.accountId, kind: "projection", manifestVersion: 1,
       dependencies,
       mediaType: "application/vnd.spectra.content+json", status: "active", createdAt: Date.now(),
     });
@@ -98,7 +109,7 @@ export const read = query({
     const row = await ctx.db.get(args.payloadRef);
     if (!row || row.artifactId !== args.artifactId || row.kind !== "projection" || row.status !== "active" || row.digest !== args.digest)
       throw new Error("COLLABORATION_DURABLE_PAYLOAD_INVALID");
-    return { url: await ctx.storage.getUrl(row.storageId), digest: row.digest, byteLength: row.byteLength };
+    return { url: await bytesReadUrl(ctx, row), digest: row.digest, byteLength: row.byteLength };
   },
 });
 

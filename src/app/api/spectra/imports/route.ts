@@ -61,8 +61,9 @@ async function materializeImportedMedia(value: unknown, artifactId: string, acto
       const digest = createHash("sha256").update(bytes).digest("hex");
       const dimensions = imageDimensions(match[1]!.toLowerCase(), bytes);
       const altText = typeof source.alt === "string" ? source.alt : typeof source.altText === "string" ? source.altText : undefined;
-      const beginning = await convexMutation<{ artifactId: string; path: string; name: string; mediaType: string; bytes: number; sha256: string; width?: number; height?: number; altText?: string; sourceRef?: string }, { assetId: string; reused: boolean; uploadReceipt?: string; uploadUrl?: string }>("artifactAssets:beginUpload", {
+      const beginning = await convexMutation<{ artifactId: string; path: string; name: string; mediaType: string; bytes: number; sha256: string; width?: number; height?: number; altText?: string; sourceRef?: string; blobs: true }, { assetId: string; reused: boolean; uploadReceipt?: string; uploadUrl?: string }>("artifactAssets:beginUpload", {
         artifactId,
+        blobs: true,
         path: `imports/${digest}.${match[1]!.split("/")[1]}`,
         name: `import-${digest.slice(0, 12)}`,
         mediaType: match[1]!,
@@ -78,20 +79,22 @@ async function materializeImportedMedia(value: unknown, artifactId: string, acto
         if (!beginning.uploadUrl || !beginning.uploadReceipt) throw new Error("IMPORT_MEDIA_INTENT_MISSING");
         const uploaded = await fetch(beginning.uploadUrl, { method: "POST", headers: { "Content-Type": match[1]!, "Content-Length": String(bytes.byteLength) }, body: bytes });
         if (!uploaded.ok) throw new Error("IMPORT_MEDIA_UPLOAD_FAILED");
-        const payload = (await uploaded.json()) as { storageId?: string };
-        if (!payload.storageId) throw new Error("IMPORT_MEDIA_STORAGE_ID_MISSING");
+        // The blob Worker (R2) answers with its receipt, Convex storage with a file id.
+        const payload = (await uploaded.json()) as { storageId?: string; receipt?: string };
+        const storedAs = payload.receipt ?? payload.storageId;
+        if (!storedAs) throw new Error("IMPORT_MEDIA_STORAGE_ID_MISSING");
         const attestation = signTrustedIntakeAttestation({
           kind: "asset",
           actorClerkId: actor.clerkId,
           actorAccountId: actor.accountId,
           targetId: beginning.assetId,
           attemptId: beginning.uploadReceipt!,
-          storageId: payload.storageId,
+          storageId: storedAs,
           bytes: bytes.byteLength,
           sha256: digest,
           mediaType: normalizeMediaType(match[1]!),
         });
-        await convexAction<{ assetId: string; storageId: string; uploadReceipt: string; attestation: typeof attestation }, { assetId: string; status?: string }>("artifactIntakeActions:verifyUploadedStorage", { assetId: beginning.assetId, storageId: payload.storageId, uploadReceipt: beginning.uploadReceipt!, attestation });
+        await convexAction<{ assetId: string; storageId?: string; receipt?: string; uploadReceipt: string; attestation: typeof attestation }, { assetId: string; status?: string }>("artifactIntakeActions:verifyUploadedStorage", { assetId: beginning.assetId, ...(payload.receipt ? { receipt: payload.receipt } : { storageId: payload.storageId }), uploadReceipt: beginning.uploadReceipt!, attestation });
       }
       output[key] = `/api/spectra/assets/content?assetId=${encodeURIComponent(assetId)}`;
       output.assetId = assetId;

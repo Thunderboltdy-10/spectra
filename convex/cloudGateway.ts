@@ -34,8 +34,9 @@ const MAX_PAYLOAD_CHARS = 12_000_000;
 const SKEW_MS = 30_000;
 
 /**
- * Keeps a link's new snapshot: in R2 when the blob Worker is configured, in
- * Convex storage otherwise (docs/workspace/02-sync.md, "Snapshots"). An R2
+ * Keeps a link's new snapshot: in R2 when the blob Worker is configured (and
+ * nowhere else: a refused upload fails the sync, which tries again), in
+ * Convex storage only where there is no Worker (docs/workspace/02-sync.md, "Snapshots"). An R2
  * snapshot counts only on the Worker's receipt for the exact key asked for.
  */
 async function keepBase(ctx: ActionCtx, bindingId: Id<"cloudBindings">, base: string) {
@@ -47,7 +48,9 @@ async function keepBase(ctx: ActionCtx, bindingId: Id<"cloudBindings">, base: st
     const sent = response?.ok ? ((await response.json().catch(() => null)) as { receipt?: string } | null) : null;
     const receipt = sent?.receipt ? await readBlobReceipt(config.secret, sent.receipt) : null;
     if (receipt?.key === key) return { blobKey: key };
-    // R2 didn't take it: Convex storage keeps it, and the mover takes it across later.
+    // R2 didn't take it: the sync fails and tries again later, so no new
+    // snapshot lands in Convex storage while R2 is set up.
+    throw new Error(`CONNECTOR_BASE_NOT_KEPT: the blob store answered ${response?.status ?? "nothing"}`);
   }
   return { storageId: await ctx.storage.store(new Blob([base], { type: "application/json" })) };
 }

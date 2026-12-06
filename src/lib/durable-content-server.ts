@@ -43,15 +43,19 @@ export async function persistDurableContent(value: unknown, artifactId: string, 
   if (bytes.length <= MAX_INLINE_CONTENT_BYTES && inlineContentFitsNesting(value)) return value;
   if (bytes.length > MAX_DURABLE_PAYLOAD_BYTES) throw new Error("COLLABORATION_DURABLE_PAYLOAD_SIZE");
   const digest = createHash("sha256").update(bytes).digest("hex");
-  const upload = await client.mutation(makeFunctionReference<"mutation">("artifactContent:issueUpload"), { artifactId });
+  const upload = await client.mutation(makeFunctionReference<"mutation">("artifactContent:issueUpload"), { artifactId, blobs: true });
   const response = await fetch(upload.url, { method: "POST", headers: { "Content-Type": "application/vnd.spectra.content+json" }, body: bytes });
   if (!response.ok) throw new Error("COLLABORATION_DURABLE_UPLOAD_FAILED");
-  const { storageId } = await response.json();
+  // The blob Worker (R2) answers with its receipt, Convex storage with a file id.
+  const answer = await response.json() as { storageId?: string; receipt?: string };
+  const storedAs = answer.receipt ?? answer.storageId;
+  if (!storedAs) throw new Error("COLLABORATION_DURABLE_UPLOAD_FAILED");
   const dependencies = contentDependencies(value);
   const stored = await client.action(makeFunctionReference<"action">("artifactIntakeActions:adoptDurableContent"), {
     artifactId, policyVersion: upload.policyVersion,
-    attestation: signTrustedIntakeAttestation({kind: "content", actorClerkId: upload.clerkId, actorAccountId: upload.accountId, targetId: artifactId, attemptId: JSON.stringify([upload.policyVersion, dependencies]), storageId, sha256: digest, bytes: bytes.length, mediaType: "application/vnd.spectra.content+json"}),
+    attestation: signTrustedIntakeAttestation({kind: "content", actorClerkId: upload.clerkId, actorAccountId: upload.accountId, targetId: artifactId, attemptId: JSON.stringify([upload.policyVersion, dependencies]), storageId: storedAs, sha256: digest, bytes: bytes.length, mediaType: "application/vnd.spectra.content+json"}),
     dependencies,
+    ...(answer.receipt ? { receipt: true } : {}),
   });
   return { spectraContentRef: { version: 1, artifactId, payloadRef: stored.payloadRef,
     digest, byteLength: bytes.length, path: "value", dependencies: stored.dependencies } } satisfies DurableContentRef;

@@ -97,9 +97,9 @@ async function handlePut(request: NextRequest) {
       throw new Error("ASSET_SIZE_INVALID");
     const retryReceipt = request.nextUrl.searchParams.get("uploadReceipt") ?? request.headers.get("x-spectra-upload-receipt") ?? undefined;
     const beginning = await convexMutation<
-      { artifactId: string; path: string; name: string; mediaType: string; bytes: number; sha256: string; uploadReceipt?: string },
+      { artifactId: string; path: string; name: string; mediaType: string; bytes: number; sha256: string; uploadReceipt?: string; blobs: true },
       { assetId: string; reused: boolean; status?: string; storageId?: string; uploadReceipt?: string; uploadUrl?: string }
-    >("artifactAssets:beginUpload", { artifactId, path, name, mediaType, bytes: declaredBytes, sha256: expectedDigest, ...(retryReceipt ? { uploadReceipt: retryReceipt } : {}) });
+    >("artifactAssets:beginUpload", { artifactId, path, name, mediaType, bytes: declaredBytes, sha256: expectedDigest, blobs: true, ...(retryReceipt ? { uploadReceipt: retryReceipt } : {}) });
     if (beginning.reused && beginning.status !== "uploading") return NextResponse.json({ ok: true, assetId: beginning.assetId, reused: true, status: beginning.status, storageId: beginning.storageId });
     if (!beginning.uploadUrl || !beginning.uploadReceipt) throw new Error("ASSET_UPLOAD_INTENT_MISSING");
     if (!request.body) throw new Error("ASSET_BODY_REQUIRED");
@@ -111,8 +111,10 @@ async function handlePut(request: NextRequest) {
       duplex: "half",
     } as RequestInit & { duplex: "half" });
     if (!uploaded.ok) throw new Error("ASSET_STORAGE_UPLOAD_FAILED");
-    const payload = (await uploaded.json()) as { storageId?: string };
-    if (!payload.storageId) throw new Error("ASSET_STORAGE_ID_MISSING");
+    // The blob Worker (R2) answers with its receipt, Convex storage with a file id.
+    const payload = (await uploaded.json()) as { storageId?: string; receipt?: string };
+    const storedAs = payload.receipt ?? payload.storageId;
+    if (!storedAs) throw new Error("ASSET_STORAGE_ID_MISSING");
     const stats = requestBody.stats();
     const attestation = signTrustedIntakeAttestation({
       kind: "asset",
@@ -120,15 +122,15 @@ async function handlePut(request: NextRequest) {
       actorAccountId: actor.accountId,
       targetId: beginning.assetId,
       attemptId: beginning.uploadReceipt!,
-      storageId: payload.storageId,
+      storageId: storedAs,
       bytes: stats.bytes,
       sha256: stats.sha256,
       mediaType: normalizeMediaType(mediaType),
     });
     const stored = await convexAction<
-      { assetId: string; storageId: string; uploadReceipt: string; attestation: typeof attestation },
+      { assetId: string; storageId?: string; receipt?: string; uploadReceipt: string; attestation: typeof attestation },
       { assetId: string; status?: string; reused?: boolean; errorCode?: string; storageId?: string }
-    >("artifactIntakeActions:verifyUploadedStorage", { assetId: beginning.assetId, storageId: payload.storageId, uploadReceipt: beginning.uploadReceipt!, attestation });
+    >("artifactIntakeActions:verifyUploadedStorage", { assetId: beginning.assetId, ...(payload.receipt ? { receipt: payload.receipt } : { storageId: payload.storageId }), uploadReceipt: beginning.uploadReceipt!, attestation });
     if (stored.status && stored.status !== "active") throw new Error(stored.errorCode || "ASSET_UPLOAD_INTEGRITY_FAILED");
     return NextResponse.json({ ok: true, assetId: stored.assetId, reused: Boolean(stored.reused), uploadReceipt: beginning.uploadReceipt, status: stored.status });
   }, request);

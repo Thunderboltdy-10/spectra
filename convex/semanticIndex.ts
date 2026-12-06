@@ -9,6 +9,7 @@ import { v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { storedBytes } from "./blobStore";
 import { internalAction, internalMutation, internalQuery } from "./functions";
 import { embeddingConfig, embeddingVersion, requestEmbeddings, validEmbeddingVector } from "./embeddingProvider";
 import { enqueueClaimEmbedding } from "./memory";
@@ -142,7 +143,7 @@ export const loadSource = internalQuery({
 });
 
 async function resolveDurable(ctx: ActionCtx, durable: DurableContent) {
-  const blob = await ctx.storage.get(durable.storageId);
+  const blob = await storedBytes(ctx, durable);
   if (!blob || blob.size !== durable.byteLength) return undefined;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");

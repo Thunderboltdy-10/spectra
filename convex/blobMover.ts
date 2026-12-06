@@ -4,7 +4,16 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery } from "./functions";
 import { platformStopped } from "./platformControls";
 import { deleteUnboundDurableStorage } from "./durableStorageBindings";
-import { blobStoreConfig, dropConvexCopy, forgetPayloadBytes, keepConvexCopies, newPayloadBlobKey } from "./blobStore";
+import {
+  MOVER_BYTES_PER_RUN,
+  MOVER_FILES_PER_RUN,
+  blobStoreConfig,
+  dropConvexCopy,
+  forgetPayloadBytes,
+  keepConvexCopies,
+  newPayloadBlobKey,
+} from "./blobStore";
+import { dropKeptFiles, keptRows, vMovedTable } from "./blobMoverTables";
 import { BLOB_MAX_BYTES, BLOB_UPLOAD_TTL_MS, blobAddress, readBlobReceipt } from "../shared/blob-signing";
 
 /*
@@ -17,10 +26,7 @@ import { BLOB_MAX_BYTES, BLOB_UPLOAD_TTL_MS, blobAddress, readBlobReceipt } from
  * dropConvexCopies; checkMoved compares what R2 holds with each row.
  */
 
-/** One run copies at most this many files... */
-export const MOVER_FILES_PER_RUN = 20;
-/** ...and at most this many bytes. */
-export const MOVER_BYTES_PER_RUN = 64 * 1024 * 1024;
+export { MOVER_BYTES_PER_RUN, MOVER_FILES_PER_RUN };
 
 export const due = internalQuery({
   args: { limit: v.number() },
@@ -146,10 +152,14 @@ export const move = internalAction({
 
 const CHECK_PAGE = 50;
 
+/** Every table whose rows the movers give an R2 key. */
+const vCheckedTable = v.union(v.literal("payloadObjects"), v.literal("cloudBindings"), vMovedTable);
+
 /** One page of moved rows whose Convex copy is still kept. */
 export const keptPage = internalQuery({
-  args: { table: v.union(v.literal("payloadObjects"), v.literal("cloudBindings")), cursor: v.union(v.string(), v.null()) },
+  args: { table: vCheckedTable, cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { table, cursor }) => {
+    if (table !== "payloadObjects" && table !== "cloudBindings") return keptRows(ctx, table, cursor);
     if (table === "payloadObjects") {
       const page = await ctx.db.query("payloadObjects").paginate({ cursor, numItems: CHECK_PAGE });
       return {
@@ -177,7 +187,7 @@ export const keptPage = internalQuery({
  * until it is null. Changes nothing.
  */
 export const checkMoved = internalAction({
-  args: { table: v.union(v.literal("payloadObjects"), v.literal("cloudBindings")), cursor: v.union(v.string(), v.null()) },
+  args: { table: vCheckedTable, cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { table, cursor }) => {
     const config = blobStoreConfig();
     if (!config) throw new Error("BLOB_STORE_NOT_CONFIGURED");
@@ -205,8 +215,9 @@ export const checkMoved = internalAction({
  * null. Unset BLOB_KEEP_CONVEX_COPIES first, so new moves stop keeping them.
  */
 export const dropConvexCopies = internalMutation({
-  args: { table: v.union(v.literal("payloadObjects"), v.literal("cloudBindings")), cursor: v.union(v.string(), v.null()) },
+  args: { table: vCheckedTable, cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { table, cursor }) => {
+    if (table !== "payloadObjects" && table !== "cloudBindings") return dropKeptFiles(ctx, table, cursor);
     let dropped = 0;
     if (table === "payloadObjects") {
       const page = await ctx.db.query("payloadObjects").paginate({ cursor, numItems: 100 });

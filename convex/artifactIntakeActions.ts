@@ -7,6 +7,8 @@ import { api, internal } from "./_generated/api";
 import { normalizeMediaType, normalizeSha256, verifyContentSignature } from "../shared/intake-integrity";
 import { canonicalIntakeAttestation, INTAKE_ATTESTATION_PURPOSE, type IntakeAttestation } from "../shared/intake-attestation";
 import { validateIntakeAttestation, vIntakeAttestation } from "./intakeAttestation";
+import { blobAddress, readBlobReceipt, type BlobReceipt } from "../shared/blob-signing";
+import type { Id } from "./_generated/dataModel";
 
 type UploadResult = {
   assetId?: string;
@@ -113,6 +115,68 @@ async function observedBytes(blob: Blob, attestation: IntakeAttestation) {
   verifyContentSignature(attestation.mediaType, bytes);
 }
 
+function blobConfig() {
+  const origin = process.env.BLOB_WORKER_URL?.trim();
+  const secret = process.env.BLOB_SIGNING_KEY?.trim();
+  return origin && secret ? { origin, secret } : null;
+}
+
+/** The blob Worker's receipt, if it is its own and for a key under `prefix`. */
+async function blobReceiptAt(token: string, prefix: string): Promise<BlobReceipt> {
+  const config = blobConfig();
+  const receipt = config ? await readBlobReceipt(config.secret, token) : null;
+  if (!receipt || !receipt.key.startsWith(prefix)) throw new Error("BLOB_RECEIPT_INVALID");
+  return receipt;
+}
+
+/** The bytes the Worker kept under a key, typed as it recorded them; null when gone. */
+async function blobBytes(receipt: BlobReceipt): Promise<Blob | null> {
+  const config = blobConfig();
+  if (!config) return null;
+  const address = await blobAddress(config.origin, config.secret, "GET", receipt.key, Date.now() + 5 * 60_000);
+  const response = await fetch(address).catch(() => null);
+  if (!response?.ok) return null;
+  return new Blob([await response.arrayBuffer()], { type: receipt.mediaType });
+}
+
+/**
+ * Where verified upload bytes are: a Convex file, or an R2 object the blob
+ * Worker gave a receipt for. The attestation's `storageId` names either one.
+ */
+type Uploaded = {
+  named: string;
+  get(): Promise<Blob | null>;
+  drop(): Promise<void>;
+  held(intent: { storageId: string | null; candidateStorageId: string | null; blobKey?: string | null; candidateBlobKey?: string | null }): boolean;
+  where: { storageId: Id<"_storage"> } | { blobKey: string };
+};
+
+async function uploadedBytes(
+  ctx: Pick<ActionCtx, "storage" | "scheduler">,
+  args: { storageId?: Id<"_storage">; receipt?: string },
+  prefix: string,
+): Promise<Uploaded> {
+  if (args.receipt) {
+    const receipt = await blobReceiptAt(args.receipt, prefix);
+    return {
+      named: args.receipt,
+      get: () => blobBytes(receipt),
+      drop: async () => void (await ctx.scheduler.runAfter(0, internal.blobStore.deleteBlob, { key: receipt.key, attempt: 0 })),
+      held: (intent) => intent.blobKey === receipt.key || intent.candidateBlobKey === receipt.key,
+      where: { blobKey: receipt.key },
+    };
+  }
+  const storageId = args.storageId;
+  if (!storageId) throw new Error("INTAKE_UPLOAD_STORAGE_MISSING");
+  return {
+    named: String(storageId),
+    get: () => ctx.storage.get(storageId),
+    drop: () => ctx.storage.delete(storageId),
+    held: (intent) => intent.storageId === String(storageId) || intent.candidateStorageId === String(storageId),
+    where: { storageId },
+  };
+}
+
 async function verifyEnvelopeAndActor(
   ctx: Pick<ActionCtx, "auth" | "runQuery">,
   attestation: IntakeAttestation,
@@ -125,7 +189,10 @@ async function verifyEnvelopeAndActor(
 export const verifyUploadedStorage = action({
   args: {
     assetId: v.id("artifactAssets"),
-    storageId: v.id("_storage"),
+    /** Bytes in Convex storage (older servers, or no blob Worker). */
+    storageId: v.optional(v.id("_storage")),
+    /** Bytes in R2: the blob Worker's receipt, which the attestation names. */
+    receipt: v.optional(v.string()),
     uploadReceipt: v.string(),
     attestation: vIntakeAttestation,
   },
@@ -136,11 +203,12 @@ export const verifyUploadedStorage = action({
       targetId: String(args.assetId),
       attemptId: args.uploadReceipt,
     });
-    if (attestation.storageId !== String(args.storageId)) throw new Error("INTAKE_ATTESTATION_STORAGE_INVALID");
+    const uploaded = await uploadedBytes(ctx, args, `a/${args.assetId}/`);
+    if (attestation.storageId !== uploaded.named) throw new Error("INTAKE_ATTESTATION_STORAGE_INVALID");
     const intent = await ctx.runQuery(api.artifactAssets.getUploadIntent, {
       assetId: args.assetId,
       uploadReceipt: args.uploadReceipt,
-      expectedStorageId: args.storageId,
+      ...(args.storageId ? { expectedStorageId: args.storageId } : {}),
     });
     try {
       assertIntentMatches(attestation, intent);
@@ -148,7 +216,7 @@ export const verifyUploadedStorage = action({
       if (intent.status === "uploading") {
         await ctx.runMutation(internal.artifactAssets.quarantineUntrustedUpload, {
           assetId: args.assetId,
-          storageId: args.storageId,
+          ...uploaded.where,
           uploadReceipt: args.uploadReceipt,
           reason: error instanceof Error ? error.message : "INTAKE_ATTESTATION_TARGET_CHANGED",
         });
@@ -156,30 +224,30 @@ export const verifyUploadedStorage = action({
       throw error;
     }
     if (intent.status !== "uploading") {
-      if (intent.storageId === String(args.storageId) || intent.candidateStorageId === String(args.storageId)) {
+      if (uploaded.held(intent)) {
         return { assetId: String(args.assetId), status: intent.status, committed: true, storageId: intent.storageId ?? undefined };
       }
       if (Date.now() > attestation.expiresAt) throw new Error("INTAKE_ATTESTATION_EXPIRED");
-      const extra = await ctx.storage.get(args.storageId);
+      const extra = await uploaded.get();
       if (!extra) throw new Error("ASSET_UPLOAD_STORAGE_MISSING");
       try {
         await observedBytes(extra, attestation);
       } catch {
         throw new Error("ASSET_UPLOAD_REPLAY_MISMATCH");
       }
-      await ctx.storage.delete(args.storageId);
+      await uploaded.drop();
       return { assetId: String(args.assetId), status: intent.status, committed: true, reused: true, storageId: intent.storageId ?? undefined };
     }
     if (Date.now() > attestation.expiresAt) throw new Error("INTAKE_ATTESTATION_EXPIRED");
     if (actor.accountId !== intent.uploadedByAccountId) throw new Error("ASSET_UPLOAD_UPLOADER_INVALID");
-    const blob = await ctx.storage.get(args.storageId);
+    const blob = await uploaded.get();
     if (!blob) throw new Error("ASSET_UPLOAD_STORAGE_MISSING");
     try {
       await observedBytes(blob, attestation);
     } catch (error) {
       await ctx.runMutation(internal.artifactAssets.quarantineUntrustedUpload, {
         assetId: args.assetId,
-        storageId: args.storageId,
+        ...uploaded.where,
         uploadReceipt: args.uploadReceipt,
         reason: error instanceof Error ? error.message : "ASSET_UPLOAD_INTEGRITY_FAILED",
       });
@@ -187,7 +255,7 @@ export const verifyUploadedStorage = action({
     }
     return ctx.runMutation(internal.artifactAssets.commitVerifiedUpload, {
       assetId: args.assetId,
-      storageId: args.storageId,
+      ...(args.receipt ? { receipt: args.receipt } : { storageId: args.storageId }),
       uploadReceipt: args.uploadReceipt,
       attestation: args.attestation,
     });
@@ -269,7 +337,10 @@ export const verifyUploadedOriginal = action({
 export const verifyUploadedRunAttachment = action({
   args: {
     runAttachmentId: v.id("spectraRunAttachments"),
-    storageId: v.id("_storage"),
+    /** Bytes in Convex storage (older servers, or no blob Worker). */
+    storageId: v.optional(v.id("_storage")),
+    /** Bytes in R2: the blob Worker's receipt, under this attachment's prefix. */
+    receipt: v.optional(v.string()),
     uploadReceipt: v.string(),
   },
   handler: async (ctx, args): Promise<UploadResult> => {
@@ -280,7 +351,8 @@ export const verifyUploadedRunAttachment = action({
         uploadReceipt: args.uploadReceipt,
       },
     );
-    const blob = await ctx.storage.get(args.storageId);
+    const uploaded = await uploadedBytes(ctx, args, `r/${args.runAttachmentId}/`);
+    const blob = await uploaded.get();
     if (!blob) throw new Error("ATTACHMENT_UPLOAD_STORAGE_MISSING");
     const bytes = new Uint8Array(await blob.arrayBuffer());
     try {
@@ -293,12 +365,13 @@ export const verifyUploadedRunAttachment = action({
         runAttachmentId: args.runAttachmentId,
         uploadReceipt: args.uploadReceipt,
         reason: error instanceof Error ? error.message : "ATTACHMENT_UPLOAD_INTEGRITY_FAILED",
+        ...("blobKey" in uploaded.where ? { blobKey: uploaded.where.blobKey } : {}),
       });
       throw error;
     }
     return ctx.runMutation(internal.spectraRuns.finalizeRunAttachmentUpload, {
       runAttachmentId: args.runAttachmentId,
-      storageId: args.storageId,
+      ...(args.receipt ? { receipt: args.receipt } : { storageId: args.storageId }),
       uploadReceipt: args.uploadReceipt,
     });
   },
@@ -310,6 +383,8 @@ export const adoptDurableContent = action({
   args: { artifactId: v.id("spectraArtifacts"), policyVersion: v.number(),
     attestation: vIntakeAttestation,
     dependencies: v.optional(v.object({assetIds: v.array(v.string()), nativePayloadHashes: v.array(v.string())})),
+    /** The attestation's `storageId` is the blob Worker's receipt (bytes in R2). */
+    receipt: v.optional(v.boolean()),
   },
   handler: async (ctx, args): Promise<{payloadRef: string; dependencies?: {assetIds: string[]; nativePayloadHashes: string[]; nativePayloadRefs: string[]}}> => {
     const attestation = args.attestation;
@@ -318,7 +393,7 @@ export const adoptDurableContent = action({
     });
     return ctx.runMutation(internal.artifactContent.adopt, {
       artifactId: args.artifactId, policyVersion: args.policyVersion,
-      storageId: attestation.storageId as import("./_generated/dataModel").Id<"_storage">,
+      ...(args.receipt ? { receipt: attestation.storageId } : { storageId: attestation.storageId as Id<"_storage"> }),
       digest: attestation.sha256, byteLength: attestation.bytes, dependencies: args.dependencies,
     });
   },

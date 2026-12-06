@@ -12,6 +12,7 @@ import { deviceProjectionOf } from "../collaboration/device-work";
 import { isArtifactTypeKey, requireArtifactTypeManifest } from "../artifacts/registry";
 import { timeAgo } from "../devices/devices-model";
 import { readBundleEntry, writeBundle, type BundleEntry } from "./away-copy-bundle";
+import { storedBytes } from "./device-backup";
 
 /*
  * Editing a work whose computer is away (off, asleep, Bridge not running): the
@@ -122,13 +123,14 @@ export function useAwayCopy(artifact: Placed, away: string | null): AwayCopy {
         const projection = deviceProjectionOf(document, schemaVersion);
         if (!projection) throw new Error("The copy isn't readable yet.");
         const bundle = await writeBundle({ artifactId: artifact._id, ...projection, updatedAt: Date.now() }, Y.encodeStateAsUpdate(document));
-        const url = await uploadUrl({});
+        const url = await uploadUrl({ blobs: true });
         const upload = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bundle as BodyInit });
         if (!upload.ok) throw new Error(`The changes could not be uploaded (${upload.status}).`);
-        const { storageId } = (await upload.json()) as { storageId: string };
+        const stored = await storedBytes(upload);
         await record({
           storeId: `web:${browserStoreId()}:${artifact._id}`,
-          storageId: storageId as Id<"_storage">,
+          ...stored,
+          storageId: stored.storageId as Id<"_storage"> | undefined,
           bytes: bundle.byteLength,
           works: 1,
           full: false,

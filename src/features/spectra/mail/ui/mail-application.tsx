@@ -37,7 +37,7 @@ import {
   type WellKnown,
 } from "../reading";
 import { addRecipients, fromDomain, recipientLabel, replyRecipients, schoolDomain, type Recipient } from "../recipients";
-import { SNIPPET_CHARS, SORT_BATCH } from "../sorting";
+import { SNIPPET_CHARS, SORT_BACKLOG, SORT_BATCH, sortable } from "../sorting";
 import { sendLabel } from "../when-words";
 import { MailCompose, plainWords } from "./mail-compose";
 import { BulkBar, Empty, EnvelopeRows, ListSection, MailGhost, MailRows, NewDraftButton, type QuickAction } from "./mail-list";
@@ -208,9 +208,11 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     }
   }, [readableAll, folders, noteUnread]);
 
-  const sortNew = useCallback((box: MailboxWire, items: MailSummary[]) => {
+  // Only what arrived since sorting was switched on, and the newest few already there: older pages are never sent.
+  const sortNew = useCallback((box: MailboxWire, items: MailSummary[], older: boolean) => {
     if (!box.sorting) return;
-    const fresh = items.filter((item) => !sorted.current.has(item.id)).slice(0, SORT_BATCH);
+    const unsorted = items.filter((item) => !sorted.current.has(item.id));
+    const fresh = sortable(unsorted, box.sortingSince ?? 0, older ? 0 : SORT_BACKLOG).slice(0, SORT_BATCH);
     if (!fresh.length) return;
     for (const item of fresh) sorted.current.add(item.id);
     void requestSpectra("/api/spectra/mail/sort", {
@@ -263,7 +265,7 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
         return { items: merged, next, loading: false, error: failure && !pages.length ? words(failure.reason) : null };
       });
       if (failure && pages.length) toast.error(`One account didn't answer: ${words(failure.reason)}`);
-      if (standard === "inbox") for (const page of pages) sortNew(page.box, page.items);
+      if (standard === "inbox") for (const page of pages) sortNew(page.box, page.items, more);
     },
     [targets, serverFilter, listing.next, sortNew, standard],
   );

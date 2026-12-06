@@ -106,7 +106,7 @@ import {
   SurfaceHiddenTypes,
   SurfaceMoreMenu,
   SurfaceAddButton,
-  SurfaceNewMenu,
+  SurfaceNewButton,
   SurfaceSearch,
   SurfaceSelectToggle,
   SurfaceShowMenu,
@@ -165,7 +165,8 @@ export type LibraryOrganizerProps = {
   /** One file in as a copy; `quiet` leaves the saying to the Add sheet. Resolves with the new work, or null. */
   onImportFile?: (file: File, parentNodeId?: string | null, options?: { quiet?: boolean }) => Promise<string | null>;
   /** Create a workspace exactly where this surface is currently standing. */
-  onNewWorkspace?: (parentNodeId: string | null) => void;
+  /** Starts a workspace there, with the name typed in the composer if any. */
+  onNewWorkspace?: (parentNodeId: string | null, name?: string) => void;
   importing?: boolean;
   /** Where to open. Used by a workspace route to scope the surface (D32). */
   initialNodeId?: string | null;
@@ -973,15 +974,17 @@ function LibraryOrganizerBody({
     });
   }, [actions, purgeConfirm, run]);
 
-  const createFolderHere = useCallback(() => {
+  /* Named in the composer, or named where it lands when it came without one. */
+  const createFolderHere = useCallback((typed?: string) => {
+    const name = typed?.trim() || undefined;
     void run("The folder was not created.", async () => {
       const creation = beginCreation({ into: "item" });
-      const created = await actions.createFolder("New folder", currentParentId).catch((error: unknown) => {
+      const created = await actions.createFolder(name || "New folder", currentParentId).catch((error: unknown) => {
         creation.cancel();
         throw error;
       });
       creation.land(`node:${created.nodeId}`);
-      setRenamingId(created.nodeId);
+      if (!name) setRenamingId(created.nodeId);
       setSelection({
         ids: new Set([created.nodeId]),
         anchorId: created.nodeId,
@@ -1424,6 +1427,10 @@ function LibraryOrganizerBody({
           setComposing(null);
           await createWorkAt(kind, parentId, title || undefined);
         }}
+        /* Recent, Favorites and Shared are ways of looking, not places:
+           new work there starts at the top, and folders are made where they will stand. */
+        onNewFolder={inFolder ? createFolderHere : undefined}
+        onNewWorkspace={onNewWorkspace && inFolder ? (name) => onNewWorkspace(currentParentId, name) : undefined}
       />
 
       <header className="surface-bar shrink-0 border-b border-[var(--border-subtle)] px-4 py-2.5">
@@ -1491,16 +1498,7 @@ function LibraryOrganizerBody({
           />
 
           {location.kind === "trash" ? null : (
-          <SurfaceNewMenu
-            disabled={busy || hostBusy}
-            /* Recent, Favorites and Shared are ways of looking, not places:
-               new work there starts at the top, and folders are made where they will stand. */
-            onNewFolder={inFolder ? createFolderHere : undefined}
-            onNewWorkspace={
-              onNewWorkspace && inFolder ? () => onNewWorkspace(currentParentId) : undefined
-            }
-            onNewWork={createWorkHere}
-          />
+          <SurfaceNewButton disabled={busy || hostBusy} onNew={() => createWorkHere("document")} />
           )}
           {location.kind === "trash" || !onImportFile ? null : (
             <SurfaceAddButton disabled={busy || hostBusy} importing={importing} onAdd={() => setAdding({ place: herePlace() })} />
@@ -1791,7 +1789,7 @@ function LibraryOrganizerBody({
                     location.nodeId === floorId
                   }
                   filtered={hidden.length > 0 && location.kind !== "trash"}
-                  onNewFolder={createFolderHere}
+                  onNewFolder={() => createFolderHere()}
                   onClearFilter={() => setHidden([])}
                 />
               ) : (
@@ -1926,7 +1924,7 @@ function LibraryOrganizerBody({
           onShowIn={(nodes, to) => void transfer.showIn(nodes, to)}
           onDuplicateTo={(nodes, to) => void transfer.duplicateTo(nodes, to)}
           onColour={(nodes) => setColouring({ x: menu.x, y: menu.y, nodes })}
-          onNewFolder={createFolderHere}
+          onNewFolder={() => createFolderHere()}
           onNewWork={createWorkHere}
           onAddHere={onImportFile ? (node) => setAdding({ place: { nodeId: node.nodeId, name: node.name }, fixedPlace: true }) : undefined}
           onSyncSettings={(node) => setSyncSettingsFor(node.nodeId)}
@@ -2270,7 +2268,7 @@ function NodeMenu({
         side="bottom"
         sideOffset={2}
         className="w-[224px]"
-        /* Same dock collision as SurfaceNewMenu: bottom rows / Whiteboard
+        /* Same dock collision as the New composer: bottom rows / Whiteboard
            must paint above the live composer. */
         layer="composer-dock"
         collisionPadding={{ bottom: 16 }}

@@ -2,15 +2,13 @@
 
 import { commandTarget } from "@/components/ui/spectra-targets";
 import { SearchField } from "@/components/ui/search-field";
-import { useRef, type ReactNode } from "react";
-import { Loader2, FolderPlus, Plus, SlidersHorizontal, X, ArrowDownUp, Columns3, Upload, MoreHorizontal, CheckSquare, CalendarCheck2, EyeOff } from "@/components/icons/glyph-icons";
+import { Loader2, Plus, SlidersHorizontal, X, ArrowDownUp, Upload, MoreHorizontal, CheckSquare, CalendarCheck2, EyeOff } from "@/components/icons/glyph-icons";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuCheckboxItem,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -19,10 +17,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  blueprintChoices,
-  createDefaultArtifactPayload,
-} from "../components/artifact-blueprint-sheet";
+import { createDefaultArtifactPayload } from "../components/artifact-blueprint-sheet";
 import { workTypeFilters } from "./node-identity";
 import { hiddenAsDefault, hiddenTypesLabel, TASK_TYPE } from "./hidden-types";
 import type { SortDirection, SortKey } from "./tree-model";
@@ -306,119 +301,45 @@ export function SurfaceAddButton({ disabled, importing, onAdd }: { disabled?: bo
 }
 
 /**
- * Make something. One menu, wherever creation happens. The place is decided by
- * where the button lives, never by a second dialog (CANON D43).
+ * Make something. New opens the composer straight away, wherever creation
+ * happens; folders and workspaces are made from there too. The place is
+ * decided by where the button lives, never by a second dialog (CANON D43).
  */
-export function SurfaceNewMenu({
+export function SurfaceNewButton({
   disabled,
   disabledTitle,
-  onNewFolder,
-  onNewWorkspace,
-  onNewWork,
+  onNew,
   label = "New",
-  align = "end",
 }: {
   disabled?: boolean;
   /** Why the control is inactive — visible status text plus title / aria. */
   disabledTitle?: string;
-  onNewFolder?: () => void;
-  onNewWorkspace?: () => void;
-  onNewWork: (key: BlueprintChoiceKey) => void;
+  onNew: () => void;
   label?: string;
-  align?: "start" | "end";
 }) {
-  const folderTakesFocus = useRef(false);
-
   /* Hover-only title failed live honesty on Recent/quick; keep title/aria and
      also show the reason as visible muted status text beside the control. */
-  const disabledReason =
-    disabled && disabledTitle ? (
-      <span
-        role="status"
-        className="max-w-[14rem] text-micro leading-4 text-[var(--text-tertiary)]"
-      >
-        {disabledTitle}
-      </span>
-    ) : null;
-  const withDisabledReason = (control: ReactNode) =>
-    disabledReason ? (
-      <span className="inline-flex max-w-full flex-wrap items-center gap-2">
-        {control}
-        {disabledReason}
-      </span>
-    ) : (
-      control
-    );
-
-  /* Disabled controls often skip native title; wrap so hover/focus still
-     explain why New is inactive (e.g. quick views / Trash). */
-  const triggerNode = (
-    <span
-      className={cn(controlClass, "cursor-pointer font-semibold text-[var(--text-primary)]")}
+  const button = (
+    <button
+      type="button"
+      className={cn(controlClass, "font-semibold text-[var(--text-primary)]")}
+      disabled={disabled}
       title={disabled ? disabledTitle : undefined}
-      aria-description={disabled ? disabledTitle : undefined}
+      onClick={onNew}
+      {...commandTarget("work.create")}
     >
       <Plus className="size-3.5" />
       {label}
-    </span>
+    </button>
   );
-
-  return withDisabledReason(
-    <DropdownMenu>
-      <span
-        className="inline-flex"
-        title={disabled ? disabledTitle : undefined}
-      >
-        <DropdownMenuTrigger disabled={disabled} {...commandTarget("work.create")}>
-          {triggerNode}
-        </DropdownMenuTrigger>
+  if (!(disabled && disabledTitle)) return button;
+  return (
+    <span className="inline-flex max-w-full flex-wrap items-center gap-2">
+      {button}
+      <span role="status" className="max-w-[14rem] text-micro leading-4 text-[var(--text-tertiary)]">
+        {disabledTitle}
       </span>
-      <DropdownMenuContent
-        align={align}
-        onCloseAutoFocus={(event) => {
-          // The new folder's name field owns focus, even if creation finishes
-          // before the menu's closing animation does.
-          if (folderTakesFocus.current) event.preventDefault();
-          folderTakesFocus.current = false;
-        }}
-        className="w-[240px]"
-        /* New lists every work type; the last rows sit over the live dock.
-           dropdown (60) loses to composer-dock (120), so Whiteboard was a
-           visible no-op click. Open this menu on the dock layer instead. */
-        layer="composer-dock"
-        collisionPadding={{ bottom: 16 }}
-      >
-        {onNewFolder ? (
-          <DropdownMenuItem onSelect={() => {
-            folderTakesFocus.current = true;
-            onNewFolder();
-          }}>
-            <FolderPlus className="size-3.5 text-[var(--text-tertiary)]" />
-            New folder
-          </DropdownMenuItem>
-        ) : null}
-        {onNewWorkspace ? (
-          <DropdownMenuItem onSelect={onNewWorkspace}>
-            <Columns3 className="size-3.5 text-[var(--text-tertiary)]" />
-            <span className="flex min-w-0 flex-col">
-              New workspace
-              <span className="text-caption text-[var(--text-tertiary)]">A folder with people, a course and plans</span>
-            </span>
-          </DropdownMenuItem>
-        ) : null}
-        {onNewFolder || onNewWorkspace ? <DropdownMenuSeparator /> : null}
-        {onNewFolder || onNewWorkspace ? <DropdownMenuLabel>Create here</DropdownMenuLabel> : null}
-        {blueprintChoices.map((choice) => (
-          <DropdownMenuItem
-            key={choice.key}
-            onSelect={() => onNewWork(choice.key)}
-          >
-            <choice.icon className="size-3.5 text-[var(--text-tertiary)]" />
-            {choice.label}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>,
+    </span>
   );
 }
 

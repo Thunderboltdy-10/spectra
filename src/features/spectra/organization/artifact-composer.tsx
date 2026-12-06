@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "@/components/icons";
-import { LoaderCircle, Plus } from "@/components/icons/glyph-icons";
+import { Columns3, FolderPlus, LoaderCircle, Plus } from "@/components/icons/glyph-icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { blueprintChoices } from "../components/artifact-blueprint-sheet";
@@ -13,7 +13,8 @@ import type { ArtifactTypeKey } from "../artifacts/types";
  * Making an artifact (LIBRARY.md, "New"), in the same voice as adding to the
  * Calendar: name it, pick what kind of artifact it is, and see where it lands.
  * The place is the one the reader is standing in (CANON D43); it is said, not
- * asked. An empty name keeps the type's own ("New Quiz").
+ * asked. An empty name keeps the type's own ("New Quiz"). Library's New opens
+ * it straight away, so a folder or a workspace is picked and named here too.
  */
 
 const PLACEHOLDER: Partial<Record<ArtifactTypeKey, string>> = {
@@ -28,12 +29,24 @@ const PLACEHOLDER: Partial<Record<ArtifactTypeKey, string>> = {
   whiteboard: "Cell cycle map",
 };
 
+/** A folder or a workspace: made from the same composer, named in the same field. */
+type PlaceChoice = "folder" | "workspace";
+type Choice = ArtifactTypeKey | PlaceChoice;
+
+const PLACE_CHOICES: Record<PlaceChoice, { label: string; placeholder: string; hint: string; icon: typeof FolderPlus }> = {
+  folder: { label: "Folder", placeholder: "Biology revision, Year 11 essays", hint: "A place to keep things together.", icon: FolderPlus },
+  workspace: { label: "Workspace", placeholder: "Economics SL", hint: "A folder with people, a course and plans. You pick those next.", icon: Columns3 },
+};
+const isPlace = (choice: Choice): choice is PlaceChoice => choice === "folder" || choice === "workspace";
+
 export function ArtifactComposer({
   open,
   kind,
   place,
   onClose,
   onCreate,
+  onNewFolder,
+  onNewWorkspace,
 }: {
   open: boolean;
   /** The kind the reader chose to start from; they can change it here. */
@@ -43,8 +56,14 @@ export function ArtifactComposer({
   onClose: () => void;
   /** Makes it; a rejection keeps the composer open. */
   onCreate: (kind: ArtifactTypeKey, title: string) => Promise<void>;
+  /** Makes a folder here; with no name, the folder's own name field takes focus. */
+  onNewFolder?: (name: string) => void;
+  /** Goes on to the workspace composer, with the name typed here. */
+  onNewWorkspace?: (name: string) => void;
 }) {
-  const [chosen, setChosen] = useState<ArtifactTypeKey>(kind);
+  const [chosen, setChosen] = useState<Choice>(kind);
+  // What the composer handed over to owns focus once it closes.
+  const handedOff = useRef(false);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -54,14 +73,44 @@ export function ArtifactComposer({
     setTitle("");
   }, [open, kind]);
 
-  const meta = workTypeMeta[chosen];
+  const placeChoices = (["folder", "workspace"] as const).filter((choice) => (choice === "folder" ? onNewFolder : onNewWorkspace));
+  const look = isPlace(chosen) ? PLACE_CHOICES[chosen] : null;
+  const label = isPlace(chosen) ? PLACE_CHOICES[chosen].label : workTypeMeta[chosen].label;
   const submit = () => {
     if (busy) return;
+    const name = title.trim();
+    if (isPlace(chosen)) {
+      const next = chosen === "folder" ? onNewFolder : onNewWorkspace;
+      if (!next) return;
+      // A folder without a name is named where it lands; the workspace composer takes focus.
+      handedOff.current = chosen === "workspace" || !name;
+      onClose();
+      next(name);
+      return;
+    }
     setBusy(true);
-    void onCreate(chosen, title.trim())
+    void onCreate(chosen, name)
       .catch(() => undefined)
       .finally(() => setBusy(false));
   };
+
+  const tile = (key: Choice, name: string, mark: ReactNode, style?: CSSProperties, extra?: string) => (
+    <button
+      key={key}
+      type="button"
+      role="radio"
+      aria-checked={chosen === key}
+      data-active={chosen === key || undefined}
+      onClick={() => setChosen(key)}
+      className={extra ? `work-composer-kind ${extra}` : "work-composer-kind"}
+      style={style}
+    >
+      <span aria-hidden className="work-composer-kind-mark">
+        {mark}
+      </span>
+      <span className="work-composer-kind-name">{name}</span>
+    </button>
+  );
 
   return (
     <Dialog
@@ -70,7 +119,13 @@ export function ArtifactComposer({
         if (!next && !busy) onClose();
       }}
     >
-      <DialogContent className="work-composer max-w-[520px] gap-0 p-5">
+      <DialogContent
+        className="work-composer max-w-[520px] gap-0 p-5"
+        onCloseAutoFocus={(event) => {
+          if (handedOff.current) event.preventDefault();
+          handedOff.current = false;
+        }}
+      >
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -78,41 +133,38 @@ export function ArtifactComposer({
           }}
         >
           <div className="calendar-composer-head">
-            <DialogTitle>New {meta.label.toLowerCase()}</DialogTitle>
+            <DialogTitle>New {label.toLowerCase()}</DialogTitle>
           </div>
           <input
             autoFocus
             aria-label="Name"
-            placeholder={PLACEHOLDER[chosen] ?? `New ${meta.label}`}
+            placeholder={look ? look.placeholder : (PLACEHOLDER[chosen as ArtifactTypeKey] ?? `New ${label}`)}
             value={title}
             maxLength={160}
             onChange={(event) => setTitle(event.target.value)}
             className="calendar-composer-title"
           />
-          <div role="radiogroup" aria-label="Kind" className="work-composer-kinds">
-            {blueprintChoices.map((choice) => {
-              const look = workTypeMeta[choice.key];
-              return (
-                <button
-                  key={choice.key}
-                  type="button"
-                  role="radio"
-                  aria-checked={chosen === choice.key}
-                  data-active={chosen === choice.key || undefined}
-                  onClick={() => setChosen(choice.key)}
-                  className="work-composer-kind"
-                  style={{ "--kind-ink": look.color, "--kind-soft": look.soft } as CSSProperties}
-                >
-                  <span aria-hidden className="work-composer-kind-mark">
-                    <Icon name={look.glyph} size={15} />
-                  </span>
-                  <span className="work-composer-kind-name">{look.label}</span>
-                </button>
-              );
-            })}
+          <div role="radiogroup" aria-label="Kind">
+            <div className="work-composer-kinds">
+              {blueprintChoices.map((choice) => {
+                const meta = workTypeMeta[choice.key];
+                return tile(choice.key, meta.label, <Icon name={meta.glyph} size={15} />, {
+                  "--kind-ink": meta.color,
+                  "--kind-soft": meta.soft,
+                } as CSSProperties);
+              })}
+            </div>
+            {placeChoices.length ? (
+              <div className="work-composer-kinds work-composer-others">
+                {placeChoices.map((choice) => {
+                  const entry = PLACE_CHOICES[choice];
+                  return tile(choice, entry.label, <entry.icon className="size-[15px]" />, undefined, "work-composer-other");
+                })}
+              </div>
+            ) : null}
           </div>
           <p className="calendar-composer-hint">
-            {blueprintChoices.find((choice) => choice.key === chosen)?.description}
+            {look ? look.hint : blueprintChoices.find((choice) => choice.key === chosen)?.description}
           </p>
           <p className="work-composer-place">
             <Icon name="folder" size={13} />
@@ -123,8 +175,8 @@ export function ArtifactComposer({
               Cancel
             </Button>
             <Button type="submit" variant="primary" size="sm" disabled={busy}>
-              {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-              Create
+              {busy ? <LoaderCircle className="size-3.5 animate-spin" /> : chosen === "workspace" ? null : <Plus className="size-3.5" />}
+              {chosen === "workspace" ? "Continue" : "Create"}
             </Button>
           </DialogFooter>
         </form>

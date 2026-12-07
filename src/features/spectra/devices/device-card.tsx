@@ -19,6 +19,8 @@ import { bridgeVersionOlder } from "../bridge/client";
 import { FOLDER_INKS, type HubPlace } from "./hub-model";
 import { SyncStateMark } from "../sync/sync-state-mark";
 import { SYNC_STATES, cueFromDeviceWord, type SyncState } from "../sync/states";
+import { syncNowFailure } from "../sync/manual-sync";
+import { toast } from "@/components/ui/toast";
 
 /** A device's or folder's tone in the six states (sync/states.ts); Synced draws nothing. */
 export const TONE_STATE: Record<DeviceTone, SyncState> = {
@@ -360,7 +362,13 @@ function SendRestToday() {
       disabled={state !== "idle"}
       onClick={() => {
         setState("sending");
-        void syncNow({}).then(() => setState("sent"), () => setState("idle"));
+        void syncNow({}).then(
+          () => setState("sent"),
+          (error) => {
+            setState("idle");
+            toast.error(syncNowFailure(error, "Sending didn't start. Try again."));
+          },
+        );
       }}
     >
       <Icon name={state === "sent" ? "check" : "arrowUp"} className="h-3.5 w-3.5" />

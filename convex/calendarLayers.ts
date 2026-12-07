@@ -8,6 +8,7 @@ import { getAuthenticatedAccount, getActiveMembership } from "./identityShared";
 import { CONNECTION_PALETTE } from "./connectionsShared";
 import { parseIcs, type OutsideEvent } from "../shared/outside-calendar";
 import { refreshCalendarDaysOff } from "./lessons";
+import { spendManualSync } from "./manualSyncs";
 
 /*
  * Calendar layers (docs/workspace/04-calendar-tasks.md): every calendar and
@@ -387,6 +388,7 @@ export const syncNow = mutation({
   handler: async (ctx, { layerId }) => {
     const who = await meOrThrow(ctx);
     const layers = layerId ? [(await ownLayerOrSchool(ctx, who, layerId))] : (await layersOf(ctx, who)).filter((layer) => layer.shown);
+    if (layers.length) await spendManualSync(ctx, who.accountId, "calendar");
     for (const layer of layers) await scheduleSync(ctx, layer, true);
     return { syncing: layers.length };
   },

@@ -5,6 +5,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation } from "./functions";
 import { derivedKey, postSigned } from "./executionScheduler";
 import { isSyncableNativeFormat, nativeFormatFamily } from "../shared/native-formats";
+import { retryAfterFailure } from "./manualSyncs";
 
 /*
  * The server outbox keeps a Word, Excel or PowerPoint file, or a OneNote page, and its Spectra
@@ -224,6 +225,7 @@ export async function retryParked(ctx: OutboxCtx, device: Pick<Doc<"bridgeDevice
 
 /** Someone asked: both sides are brought together now, whatever was waiting or given up. */
 export async function sendNow(ctx: OutboxCtx, workId: Id<"spectraArtifacts">) {
+  const before = await ctx.db.query("nativeOutbox").withIndex("by_work", (q) => q.eq("workId", workId)).unique();
   await enqueueNativeOutbox(ctx, workId, "materialize");
   const row = await ctx.db.query("nativeOutbox").withIndex("by_work", (q) => q.eq("workId", workId)).unique();
   if (!row || row.state === "sending") return;
@@ -231,7 +233,9 @@ export async function sendNow(ctx: OutboxCtx, workId: Id<"spectraArtifacts">) {
   // Asked for: both sides are looked at again even if nothing seems to have changed.
   const dueAt = budgetOpensAt(row, now);
   await ctx.db.patch(row._id, {
-    state: "waiting", changedAt: now - OUTBOX_IDLE_MS, dueAt, attempts: 0, lastError: undefined,
+    // Not a change, and not one of the automatic tries: the count stays where it was.
+    attempts: before?.attempts ?? 0,
+    state: "waiting", changedAt: now - OUTBOX_IDLE_MS, dueAt, manual: true, lastError: undefined,
     reconciledKey: undefined, materializedKey: undefined, updatedAt: now,
   });
   await ctx.scheduler.runAt(dueAt, internal.nativeOutbox.claim, { workId });
@@ -439,18 +443,21 @@ export const finish = internalMutation({
     if (!row || row.state !== "sending" || row.sentGeneration !== args.generation || row.sentAction !== args.action)
       return { state: "stale" as const };
     const now = Date.now();
+    // Whatever came of it, the person's Sync now is answered; what follows is automatic.
+    if (row.manual) await ctx.db.patch(row._id, { manual: undefined });
     if (!args.ok) {
       const error = args.error ?? "OUTBOX_SEND_FAILED";
-      const delay = RETRY_DELAYS_MS[row.attempts];
+      // A Sync now that failed is not one of the automatic tries: the count and backoff stay.
+      const next = retryAfterFailure(RETRY_DELAYS_MS, row.attempts, row.manual === true);
       if (DROPPED_ERRORS.some((code) => error.includes(code))) {
         await ctx.db.delete(row._id);
         return { state: "given-up" as const };
       }
-      if (PARKED_ERRORS.some((code) => error.includes(code)) || delay === undefined) {
+      if (PARKED_ERRORS.some((code) => error.includes(code)) || !next) {
         await park(ctx, row, error);
         return { state: "parked" as const };
       }
-      await wait(ctx, row, now + delay, { attempts: row.attempts + 1, lastError: error });
+      await wait(ctx, row, now + next.delay, { attempts: next.attempts, lastError: error });
       return { state: "retrying" as const };
     }
     const changedSince = row.generation !== args.generation;

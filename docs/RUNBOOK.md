@@ -110,11 +110,12 @@ Tick an entry once it has run on production.
   and 64 MB; rows it lists under `skipped` stay in Convex and still work.
   Then `blobMover:move '{}'` until it moves 0, for payloads that Spectra for
   desktop versions before this release still send to Convex.
-- [ ] Only when Pablo says (he first checks that people's files open from R2):
-  unset `BLOB_KEEP_CONVEX_COPIES`, run `blobMover:dropConvexCopies` for
-  `payloadObjects`, `cloudBindings` and the four tables above, and delete the
-  73 never-committed uploads (`CLOUDFLARE.md`, steps 4 and 5). Run
-  `blobMover:checkMoved` again first. The Convex copies can't come back.
+- [x] Unset `BLOB_KEEP_CONVEX_COPIES` and `blobMover:dropConvexCopies` for
+  `payloadObjects`, `cloudBindings` and the four tables above, after
+  `blobMover:checkMoved` found no problems (December 6, 2026).
+- [ ] After the release that adds `blobMover:dropUnfinishedUploads`: run it
+  with the 73 ids in `.spectra-local/unfinished-uploads-2026-12-06.json`, at
+  most 100 per call (`CLOUDFLARE.md`, step 5). It answers how many it dropped.
 - [x] After the release that replaces the workspace count components with
   counter rows: `orgNodeTallies:continueCountRebuild '{}'` once, right after
   the Convex deploy. It continues by itself and stops when every account is

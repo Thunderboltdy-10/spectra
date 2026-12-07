@@ -19,6 +19,7 @@ import { normalizeWorkspaceView } from "../shared/workspace-view";
 import { workspacePage } from "./catalogPages";
 import {
   createFolderNode,
+  sourceFolderName,
   createLinkNode,
   DISSOLVE_CHILD_BATCH,
   dissolveWorkspaceNode,
@@ -1151,7 +1152,7 @@ export const importPortableManifest = mutation({
         }
         const siblings = await listChildNodes(ctx, actor._id, parentId);
         const existing = siblings.find(
-          (row) => row.kind === "folder" && row.name === segment,
+          (row) => row.kind === "folder" && row.name === sourceFolderName(segment),
         );
         let next: Id<"orgNodes"> | null;
         try {
@@ -1163,6 +1164,7 @@ export const importPortableManifest = mutation({
                   schoolId: actor.schoolId,
                   name: segment,
                   parentId,
+                  fromSource: true,
                 })
               )._id;
         } catch {

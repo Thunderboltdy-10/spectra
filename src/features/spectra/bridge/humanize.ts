@@ -203,6 +203,16 @@ const CODE_MESSAGES: Array<{ test: RegExp; message: (app: string) => string }> =
       `Spectra could not attach Keep Spectra to a ${app} file update. Nothing was overwritten. Try again.`,
   },
   {
+    test: /NATIVE_RECONCILIATION_BUSY|NATIVE_RECONCILIATION_STALE/i,
+    message: (app) =>
+      `Spectra is still taking in the last ${app} save. Nothing was lost; choose again in a moment.`,
+  },
+  {
+    test: /EXTERNAL_NATIVE_BASE_CHANGED/i,
+    message: (app) =>
+      `The ${app} file changed again while you chose. Nothing was overwritten; look over the changes once more.`,
+  },
+  {
     test: /MATERIALIZATION_BASE_STALE/i,
     message: (app) =>
       `The ${app} file changed again while Spectra was saving. Nothing was overwritten.`,

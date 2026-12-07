@@ -26,7 +26,8 @@ import { useWorkAvailability } from "./use-work-availability";
 import { Tooltip } from "@/components/ui/tooltip";
 import { commandTarget } from "@/components/ui/spectra-targets";
 import { distinctWords, SuggestionsProvider } from "@/components/ui/suggest-input";
-import { StudioNote, StudioNoteSlot, StudioNoteTray, VersionPreviews } from "./studio-note";
+import { StudioNote, StudioNoteSlot, StudioNoteTray } from "./studio-note";
+import { ConflictStage } from "./conflict-stage";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { useCalmQuery } from "../data/use-calm-query";
 import { toast } from "@/components/ui/toast";
@@ -2923,6 +2924,9 @@ function ArtifactStudioEditor({
               ? [{
                   regionId: preview.regionId,
                   external: { text: preview.externalBlock.text ?? preview.external, runs: preview.externalBlock.inlineContent },
+                  ...(preview.spectraBlock
+                    ? { spectra: { text: preview.spectraBlock.text ?? preview.spectra, runs: preview.spectraBlock.inlineContent } }
+                    : {}),
                   ...(chosenRegions[preview.regionId] ? { chosen: chosenRegions[preview.regionId] } : {}),
                 }]
               : [],
@@ -2944,9 +2948,12 @@ function ArtifactStudioEditor({
   const conflictFailed = useCallback(
     (error: unknown) => {
       setConflictChoices({ identity: "", regions: {} });
-      toast.error(humanizeNativeError(error, nativeOfficeApplication));
+      const message = humanizeNativeError(error, nativeOfficeApplication);
+      toast.error(message);
+      // The file moved on while the choice was made: read the clash again, once.
+      if (/changed again|New edits arrived/i.test(message)) void reconcileNativeRevision().catch(() => undefined);
     },
-    [nativeOfficeApplication],
+    [nativeOfficeApplication, reconcileNativeRevision],
   );
   /** Whole-document choice; paragraphs already chosen in place keep their choice. */
   const resolveConflicts = useCallback(
@@ -4562,12 +4569,18 @@ function ArtifactStudioEditor({
   useEffect(() => () => onPaneRoomChangeRef.current?.(0), []);
   /* A version on show sits over the page and leaves the work's own heading,
      and the buttons in it, where they are. */
+  // Clashes with the file are compared over the page, the way a version is.
+  const [conflictStageOpen, setConflictStageOpen] = useState(false);
+  const [conflictBusy, setConflictBusy] = useState<"spectra" | "word" | null>(null);
+  const showConflicts = nativeConflict?.previews?.length ? conflictStageOpen : false;
   const [stageTop, setStageTop] = useState(0);
   useLayoutEffect(() => {
-    if (!historyOpen) return;
+    if (!historyOpen && !showConflicts) return;
     const main = presenceSurfaceRef.current;
     if (main) setStageTop(main.offsetTop);
-  }, [historyOpen, previewVersion?._id]);
+  }, [historyOpen, previewVersion?._id, showConflicts]);
+  /** The page whose paragraphs give the conflict comparison its type. */
+  const conflictTypeSource = useCallback(() => presenceSurfaceRef.current, []);
   const pathname = usePathname();
   /* On its own page away from the Library, or brought there from elsewhere,
      a work offers the way back to where it was opened from. */
@@ -5528,7 +5541,17 @@ function ArtifactStudioEditor({
   const statusNow = useNow(30_000);
   const [statusActionBusy, setStatusActionBusy] = useState(false);
   const putBackFile = useMutation(api.bridgeSync.putBackFile);
-  const [statusCompareOpen, setStatusCompareOpen] = useState(false);
+  /** One version for every part still open; the stage closes once the server has it. */
+  const keepForAllConflicts = (side: "spectra" | "word", settled?: () => void) => {
+    setConflictBusy(side);
+    void resolveConflicts(side)
+      .then(() => setConflictStageOpen(false))
+      .catch(conflictFailed)
+      .finally(() => {
+        setConflictBusy(null);
+        settled?.();
+      });
+  };
   // This computer's copy names the folder; another computer's copy of the
   // same synced folder (OneDrive) comes second.
   const statusLocalReplica =
@@ -5718,7 +5741,7 @@ function ArtifactStudioEditor({
     }
     if (kind === "compare") {
       if (nativeConflict?.previews?.length) {
-        setStatusCompareOpen((open) => !open);
+        setConflictStageOpen((open) => !open);
       } else {
         setPaneKind("history");
       }
@@ -5726,19 +5749,10 @@ function ArtifactStudioEditor({
     }
     if (kind === "keep-spectra" || kind === "keep-office") {
       setStatusActionBusy(true);
-      void resolveConflicts(kind === "keep-spectra" ? "spectra" : "word")
-        .catch(conflictFailed)
-        .finally(() => setStatusActionBusy(false));
+      keepForAllConflicts(kind === "keep-spectra" ? "spectra" : "word", () => setStatusActionBusy(false));
     }
   };
-  const statusDetails =
-    statusCompareOpen && nativeConflict?.previews?.length ? (
-      <VersionPreviews
-        previews={nativeConflict.previews}
-        application={nativeOfficeApplication}
-        {...(conflictsByPart && !readOnly ? { chosen: chosenRegions, onChoose: chooseConflict } : {})}
-      />
-    ) : null;
+  const statusDetails = null;
   const togglePane = (kind: StudioPaneKind) => setPaneKind((shown) => (shown === kind ? null : kind));
   const paneKinds: StudioPaneKind[] = [
     ...(detailsEligible ? (["about"] as const) : []),
@@ -6213,6 +6227,7 @@ function ArtifactStudioEditor({
           artifactId={artifact._id}
           identity={`in-place:${conflictIdentity}`}
           tone="warning"
+          quiet
           actions={
             <button
               type="button"
@@ -6244,41 +6259,31 @@ function ArtifactStudioEditor({
           ) : null}
         </StudioNote>
       ) : nativeConflict ? (
+        // Rests in the mark beside the title; the comparison opens over the page.
         <StudioNote
           artifactId={artifact._id}
-          identity={JSON.stringify(nativeConflict)}
+          identity={`conflict:${conflictIdentity}`}
           role="alert"
           tone="warning"
-          wide={Boolean(nativeConflict.previews?.length)}
+          quiet
           actions={
-            <>
-              <button
-                type="button"
-                onClick={() =>
-                  void resolveConflicts("spectra").catch(conflictFailed)
-                }
-              >
-                {conflictsByPart && nativeConflict.regionIds.length > 1 ? "Use Spectra's for all" : "Keep Spectra's version"}
+            nativeConflict.previews?.length ? (
+              <button type="button" onClick={() => setConflictStageOpen(true)}>
+                Compare
               </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void resolveConflicts("word").catch(conflictFailed)
-                }
-              >
-                {conflictsByPart && nativeConflict.regionIds.length > 1 ? `Use ${nativeOfficeApplication}'s for all` : `Keep ${nativeOfficeApplication}'s version`}
-              </button>
-            </>
+            ) : (
+              <>
+                <button type="button" disabled={conflictBusy !== null} onClick={() => keepForAllConflicts("spectra")}>
+                  Keep Spectra&apos;s version
+                </button>
+                <button type="button" disabled={conflictBusy !== null} onClick={() => keepForAllConflicts("word")}>
+                  Keep {nativeOfficeApplication}&apos;s version
+                </button>
+              </>
+            )
           }
         >
-          <p>{nativeConflict.message}</p>
-          {nativeConflict.previews?.length ? (
-            <VersionPreviews
-              previews={nativeConflict.previews}
-              application={nativeOfficeApplication}
-              {...(conflictsByPart && !readOnly ? { chosen: chosenRegions, onChoose: chooseConflict } : {})}
-            />
-          ) : null}
+          {nativeConflict.message}
         </StudioNote>
       ) : null}
       {isCollaborativeArtifact &&
@@ -6617,7 +6622,20 @@ function ArtifactStudioEditor({
           ) : null}
         </DialogContent>
       </Dialog>
-      {historyOpen && previewVersion?.artifactId === artifact._id ? (
+      {showConflicts && nativeConflict?.previews ? (
+        <ConflictStage
+          previews={nativeConflict.previews}
+          application={nativeOfficeApplication}
+          chosen={chosenRegions}
+          {...(conflictsByPart && !readOnly ? { onChoose: chooseConflict } : {})}
+          {...(readOnly ? {} : { onUseAll: (side: "spectra" | "word") => keepForAllConflicts(side) })}
+          busy={conflictBusy}
+          fills={pane.stageFills}
+          style={pane.stageFills ? undefined : { top: stageTop, right: pane.width }}
+          typeFrom={conflictTypeSource}
+          onClose={() => setConflictStageOpen(false)}
+        />
+      ) : historyOpen && previewVersion?.artifactId === artifact._id ? (
         <VersionStage
           key={previewVersion._id}
           blueprintKey={artifact.blueprintKey}

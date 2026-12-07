@@ -434,15 +434,31 @@ function wholeDocxVersion(base: DocxProjection, current: DocxProjection, externa
 function conflictPreview(conflict: MergeConflict<DocxProjection["blocks"][number]>) {
   const preview = (block: DocxProjection["blocks"][number] | undefined) =>
     block ? block.text.slice(0, 160) || "Empty region" : "Deleted";
-  // A paragraph both sides kept carries Word's whole version, so the document
-  // can show it in place above Spectra's; larger regions keep the summary.
-  const inPlace = conflict.ours && conflict.theirs && ["paragraph", "heading"].includes(conflict.theirs.type) &&
-    ["paragraph", "heading"].includes(conflict.ours.type) && JSON.stringify(conflict.theirs).length <= IN_PLACE_PREVIEW_LIMIT;
+  // A paragraph both sides kept carries both whole versions as runs, so the
+  // document can show Word's in place above Spectra's and a comparison can
+  // draw equations and formatting as the editor does; larger regions keep the summary.
+  const ours = conflict.ours ? readableBlock(conflict.ours) : undefined;
+  const theirs = conflict.theirs ? readableBlock(conflict.theirs) : undefined;
+  const fits = (block: ReturnType<typeof readableBlock> | undefined) =>
+    block && ["paragraph", "heading"].includes(block.type) && JSON.stringify(block).length <= IN_PLACE_PREVIEW_LIMIT;
+  const inPlace = fits(ours) && fits(theirs);
   return {
     regionId: conflict.id,
     spectra: preview(conflict.ours),
     external: preview(conflict.theirs),
-    ...(inPlace ? { externalBlock: conflict.theirs } : {}),
+    ...(inPlace ? { externalBlock: theirs, spectraBlock: ours } : {}),
+  };
+}
+
+/** A block as a reader sees it: its runs, without the Word XML kept for writing back. */
+function readableBlock(block: DocxProjection["blocks"][number]) {
+  const runs = (block as { inlineContent?: Array<Record<string, unknown>> }).inlineContent;
+  return {
+    type: block.type,
+    text: block.text,
+    ...(runs ? { inlineContent: runs.map((run) => run.kind === "equation"
+      ? { kind: "equation", latex: run.latex, display: run.display }
+      : run.kind === "field" ? { kind: "text", text: run.text } : run) } : {}),
   };
 }
 
@@ -462,7 +478,7 @@ function conflictDetails(conflicts: readonly MergeConflict<DocxProjection["block
   return conflicts.map((conflict, index) => {
     const preview = conflictPreview(conflict);
     if (index < IN_PLACE_PREVIEW_COUNT) return preview;
-    const { externalBlock: _block, ...summary } = preview;
+    const { externalBlock: _block, spectraBlock: _ours, ...summary } = preview;
     return summary;
   });
 }
@@ -497,6 +513,8 @@ async function commitDocxNative(
 }
 
 function errorResponse(error: unknown) {
+  // The person reads a sentence; the reason stays in the server log.
+  if (!(error instanceof DocxLensError)) console.error("[docx lens]", error);
   const status = /NATIVE_RECONCILIATION_BUSY|EXTERNAL_RESOLUTION_STALE|EXTERNAL_NATIVE_BASE_CHANGED/.test(String(error))
     ? 409 : error instanceof DocxLensError &&
     ["DOCX_PASSWORD_PROTECTED", "DOCX_CORRUPT"].includes(error.code)
@@ -550,7 +568,7 @@ async function handlePost(request: Request) {
           { artifactId: Id<"spectraArtifacts"> },
           ArtifactTruth & { currentVersionId?: string }
         >("spectraArtifacts:get", { artifactId: workId });
-        input.content = artifact.content;
+        input.content = await hydrateContentForWrite(input.artifactId, artifact.content);
       } else {
         input.content = await hydrateContentForWrite(input.artifactId, input.content);
       }
@@ -663,7 +681,12 @@ async function handlePost(request: Request) {
     ]);
     const diff = await docxLens.diffExternal(baseOpened.preservedCarry.payload, local.payload);
     if (input.resolution === "spectra" || typeof input.resolution === "object") {
-      const current = contentProjection(artifact.content, baseOpened.projection);
+      // Spectra's side is what the open document holds now: the collaboration
+      // log checkpointed, and a large body read whole rather than as its address.
+      await checkpointArtifactDurableContent(input.artifactId);
+      const saved = await convexQuery<{ artifactId: Id<"spectraArtifacts"> }, ArtifactTruth>(
+        "spectraArtifacts:get", { artifactId: workId });
+      const current = contentProjection(await hydrateContentForWrite(input.artifactId, saved.content), baseOpened.projection);
       const mergedResult = mergeDocxProjections(baseOpened.projection, current, externalOpened.projection,
         typeof input.resolution === "string" ? input.resolution : undefined, true);
       const spectraChanged = new Set(mergedResult.spectraChanged);

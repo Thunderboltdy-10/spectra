@@ -1171,6 +1171,53 @@ a.device-browser-name:hover {
   transition: transform var(--motion-base) ease-out;
 }
 
+/* A move that follows a switch: the words, then the whole width as its track. */
+.work-home-move .work-home-progress {
+  width: 100%;
+  height: 3px;
+}
+
+.work-home-move[data-done] .work-home-progress > span {
+  background: var(--success, var(--brand-primary));
+}
+
+/* Before the first count: the track shows something is starting, not how far. */
+.work-home-progress[data-waiting] > span {
+  width: 28%;
+  transform: none;
+  animation: work-home-waiting 1.6s ease-in-out infinite;
+}
+
+@keyframes work-home-waiting {
+  from {
+    margin-left: -28%;
+  }
+  to {
+    margin-left: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .work-home-progress[data-waiting] > span {
+    width: 100%;
+    opacity: 0.35;
+    animation: none;
+  }
+}
+
+.work-home-about {
+  display: flex;
+  max-width: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.work-home-lock {
+  margin-top: 12px;
+  color: var(--text-secondary);
+}
+
 /* After the download: three things in order, numbered because they are a sequence. */
 .bridge-install-steps {
   display: grid;
@@ -2197,7 +2244,7 @@ a.device-browser-name:hover {
 
 .hub-settings {
   display: flex;
-  max-width: 1020px;
+  max-width: 1240px;
   flex-direction: column;
   gap: 40px;
 }

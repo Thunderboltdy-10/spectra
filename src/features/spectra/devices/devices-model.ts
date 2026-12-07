@@ -15,6 +15,7 @@ import {
   type BridgeSyncLogEntry,
 } from "../bridge/client";
 import { humanizePublicFailure } from "../bridge/humanize";
+import type { SyncBacklog } from "./sync-backlog";
 import type { ContentDirection } from "../../../../shared/sync-policy";
 import { areaChoice, type StoredPermissionPreferences } from "../settings/schema/ai-permissions";
 
@@ -55,6 +56,8 @@ export type CloudMount = {
   rootOrgNodeId?: string;
   state: string;
   fileCount: number;
+  /** A OneNote notebook rather than a folder of files. */
+  provider?: "onenote";
 };
 
 export type CloudOverview = { devices: CloudDevice[]; mounts: CloudMount[] };
@@ -161,6 +164,8 @@ export function problemSentence(code: string | undefined, folder?: string): stri
       : "Couldn't reach a folder. Check it still exists.";
   if (code === "folder-error")
     return name ? `${name} stopped syncing. Try again.` : "A folder stopped syncing. Try again.";
+  if (code === "folder-waiting")
+    return name ? `${name} waits for its next try.` : "A folder waits for its next try.";
   return "Something on this computer needs a look. Activity shows what happened.";
 }
 
@@ -216,13 +221,16 @@ function mountKeys(mount: CloudMount | undefined) {
 }
 
 function remoteFolder(mount: CloudMount, actionable: boolean, offlineLabel: string): FolderView {
-  const files = mount.fileCount > 0 ? `${mount.fileCount.toLocaleString()} file${mount.fileCount === 1 ? "" : "s"}` : undefined;
+  const notebook = mount.provider === "onenote";
+  const noun = notebook ? "page" : "file";
+  const files = mount.fileCount > 0 ? `${mount.fileCount.toLocaleString()} ${noun}${mount.fileCount === 1 ? "" : "s"}` : undefined;
   return {
     ...mountKeys(mount),
     id: mount.grantId,
-    kind: mount.selectedFile ? "file" : "folder",
+    // A notebook on another computer is still a notebook: OneNote's mark, not a folder's.
+    kind: notebook ? "onenote" : mount.selectedFile ? "file" : "folder",
     name: mount.rootLabel,
-    path: mount.rootLabel,
+    path: notebook ? "From OneNote" : mount.rootLabel,
     tone: mount.state === "active" ? "offline" : "attention",
     label: mount.state === "active" ? offlineLabel : "Disconnected",
     detail: files,
@@ -311,7 +319,18 @@ function thisComputerView(local: LocalBridge, cloud: CloudDevice | undefined, mo
   };
 }
 
-function otherDeviceView(device: CloudDevice, mounts: CloudMount[], now: number): DeviceView {
+/** Files still on their way to or from a computer, as Spectra knows them: its own changes owed there, and the computer's not yet in. */
+function filesOnTheWay(mounts: CloudMount[], backlog: SyncBacklog | undefined) {
+  if (!backlog) return 0;
+  let count = 0;
+  for (const mount of mounts) {
+    const files = backlog.byFolder.get(mount.grantId);
+    if (files) count += files.toComputer.length + files.toSpectra.length;
+  }
+  return count;
+}
+
+function otherDeviceView(device: CloudDevice, mounts: CloudMount[], now: number, backlog?: SyncBacklog): DeviceView {
   const online = now - device.lastSeenAt < DEVICE_ONLINE_MS;
   const health = device.health;
   const seen = `Last seen ${timeAgo(device.lastSeenAt, now)}.`;
@@ -338,7 +357,12 @@ function otherDeviceView(device: CloudDevice, mounts: CloudMount[], now: number)
   if (health?.paused) return { ...base, tone: "paused", label: "Paused", detail: "Syncing is paused on that computer." };
   if (device.hold === "stopped") return { ...base, tone: "paused", label: "Waiting", detail: HELD_DETAIL };
   if (device.hold === "uploads") return { ...base, tone: "paused", label: "Waiting", detail: UPLOADS_DETAIL, uploadsHeld: true };
+  // Waiting for a folder's next try is on its way, not a fault.
+  if (health?.problem === "folder-waiting") return { ...base, tone: "busy", label: "Waiting to retry", detail: problem ?? seen };
   if (problem) return { ...base, tone: "attention", label: "Needs attention", detail: problem, problem };
+  // Its own report can be minutes old: what Spectra still owes it, or awaits from it, says it isn't in step yet.
+  const onTheWay = filesOnTheWay(mounts, backlog);
+  if (onTheWay) return { ...base, tone: "busy", label: "Syncing", detail: `${onTheWay.toLocaleString()} file${onTheWay === 1 ? "" : "s"} on ${onTheWay === 1 ? "its" : "their"} way.` };
   return { ...base, tone: "ok", label: "Connected", detail: seen };
 }
 
@@ -367,6 +391,8 @@ export function devicesModel(input: {
   now: number;
   /** This computer, where the browser can't reach its Bridge to ask (this-mac.ts). */
   sealedId?: string | null;
+  /** What Spectra knows is still moving, so another computer isn't read as in step too soon. */
+  backlog?: SyncBacklog;
 }): DevicesModel {
   const { local, cloud, now } = input;
   const devices = (cloud?.devices ?? []).filter((device) => device.state === "active");
@@ -382,12 +408,12 @@ export function devicesModel(input: {
   const thisComputer = known
     ? thisComputerView(local, cloudThis, localId ? ofDevice(localId) : [], now)
     : sealed
-      ? sealedView(otherDeviceView(sealed, ofDevice(sealed._id), now))
+      ? sealedView(otherDeviceView(sealed, ofDevice(sealed._id), now, input.backlog))
       : null;
   const others = devices
     .filter((device) => device._id !== localId && device !== sealed)
     .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
-    .map((device) => otherDeviceView(device, ofDevice(device._id), now));
+    .map((device) => otherDeviceView(device, ofDevice(device._id), now, input.backlog));
   markTwins([...(thisComputer ? [thisComputer] : []), ...others]);
   return { thisComputer, others };
 }

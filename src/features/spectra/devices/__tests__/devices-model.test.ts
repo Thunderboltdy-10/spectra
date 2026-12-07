@@ -73,6 +73,32 @@ const cloud: CloudOverview = {
 const connected = (s: BridgeStatus): LocalBridge => ({ reachability: "connected", status: s });
 
 describe("devices model", () => {
+  it("another computer reads as in step only when nothing is waiting for it, and its notebooks wear OneNote's mark", () => {
+    const desk = { ...cloud.devices[1]!, health: { paused: false, folders: 2, reportedAt: NOW - 60_000 } };
+    const overview: CloudOverview = {
+      devices: [desk],
+      mounts: [
+        { grantId: "grant_p", deviceId: "device-desk", rootLabel: "Physics", state: "active", fileCount: 9 },
+        { grantId: "grant_n", deviceId: "device-desk", rootLabel: "Chemistry notebook", state: "active", fileCount: 40, provider: "onenote" },
+      ],
+    };
+    const local: LocalBridge = { reachability: "not-set-up", status: null };
+    const calm = devicesModel({ local, cloud: overview, now: NOW }).others[0]!;
+    expect(calm).toMatchObject({ tone: "ok", label: "Connected" });
+    expect(calm.folders[1]).toMatchObject({ kind: "onenote", path: "From OneNote", detail: "40 pages" });
+
+    const file = { workId: "w1", path: "Physics/Lab.docx", direction: "toComputer" as const };
+    const backlog = {
+      byFolder: new Map([["grant_p", { toComputer: [file], toSpectra: [], conflict: [], problem: [] }]]),
+      byWork: new Map([["w1", "toComputer" as const]]),
+    };
+    expect(devicesModel({ local, cloud: overview, now: NOW, backlog }).others[0]).toMatchObject({ tone: "busy", label: "Syncing", detail: "1 file on its way." });
+
+    const retrying = { ...desk, health: { ...desk.health, problem: "folder-waiting", problemFolder: "Physics" } };
+    expect(devicesModel({ local, cloud: { ...overview, devices: [retrying] }, now: NOW }).others[0])
+      .toMatchObject({ tone: "busy", label: "Waiting to retry", detail: "Physics waits for its next try." });
+  });
+
   it("does not present deliberately detached files or folders as connection failures", () => {
     const detached: CloudOverview = { ...cloud, mounts: [...cloud.mounts, { grantId: "removed", deviceId: "device-here", rootLabel: "Removed.docx", selectedFile: "Removed.docx", state: "detached", fileCount: 1 }] };
     const view = devicesModel({ local: connected(status()), cloud: detached, now: NOW }).thisComputer;

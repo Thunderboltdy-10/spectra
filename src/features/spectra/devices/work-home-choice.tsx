@@ -16,6 +16,8 @@ import { DEVICES_HREF } from "../bridge/client";
 import { backUpNow, restoreBackups } from "../bridge/device-backup";
 import { deviceStoreSummary, useDeviceState, type WorkStorage } from "../bridge/device-works";
 import { accountStorageMatches, accountStorageRevision } from "@/lib/account-storage-scope";
+import { humanizePublicFailure } from "../bridge/humanize";
+import { WORK_STORAGE_LOCK_DAYS, workStorageLockedUntil } from "../../../../shared/work-storage-lock";
 
 /*
  * Where someone's work lives, told as what it means for them: what happens
@@ -25,16 +27,16 @@ import { accountStorageMatches, accountStorageRevision } from "@/lib/account-sto
 
 type Impact = { good: boolean; text: string };
 
-/** How many computers someone uses decides what is recommended; online never is. */
+/** How many computers someone uses decides what is recommended: a backup for one, online for several. */
 export type Computers = "one" | "several";
 
-const RECOMMENDED: Record<Computers, WorkStorage> = { one: "device_only", several: "device_backup" };
+export const RECOMMENDED: Record<Computers, WorkStorage> = { one: "device_backup", several: "cloud" };
 
 const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; note: string; impacts: Impact[] }> = [
   {
     value: "device_only",
     label: "Only this computer",
-    note: "Best with one computer",
+    note: "Nothing is kept online",
     impacts: [
       { good: true, text: "Your writing never leaves this computer on its own" },
       { good: true, text: "Opens and saves instantly, even offline" },
@@ -44,7 +46,7 @@ const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; note: string; 
   {
     value: "device_backup",
     label: "This computer, with a backup",
-    note: "Best with several computers, or if this one could be lost",
+    note: "Best if this computer could be lost",
     impacts: [
       { good: true, text: "Opens and saves instantly, even offline" },
       { good: true, text: "A copy is saved online once a day, so losing this computer costs a day at most" },
@@ -55,13 +57,19 @@ const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; note: string; 
   {
     value: "cloud",
     label: "Online, for every computer",
-    note: "Needs a connection to open and save",
+    note: "Best with several computers",
     impacts: [
       { good: true, text: "Opens on any computer you sign in on" },
+      { good: true, text: "Every computer sees each edit as it's made" },
       { good: true, text: "Nothing to keep running" },
       { good: false, text: "Slower, and needs a connection to save" },
     ],
   },
+];
+
+const COMPUTER_ANSWERS = [
+  { value: "one", label: "one computer" },
+  { value: "several", label: "several computers" },
 ];
 
 const BACKUP_TIMES = [
@@ -167,9 +175,55 @@ function ChoiceCard({
   );
 }
 
+function longDay(at: number) {
+  return new Date(at).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+}
+
 function works(count: number) {
   return count === 1 ? "One artifact" : `${count} artifacts`;
 }
+
+/** A move as words and a share done, for the choice's footer and for Activity. */
+export function moveProgress(move: {
+  to: "device" | "cloud";
+  state: string;
+  total: number | null;
+  moved: number;
+  stayed: number;
+  left: number;
+  later: number;
+}) {
+  const toCloud = move.to === "cloud";
+  const done = move.moved + move.stayed + move.left;
+  const total = move.total ?? 0;
+  if (move.state === "done")
+    return {
+      words: move.moved
+        ? `${works(move.moved)} moved ${toCloud ? "online" : "to this computer"}.`
+        : toCloud
+          ? "Everything is online."
+          : "Everything is on this computer.",
+      share: 1,
+      done: true,
+    };
+  if (move.state !== "moving" || !total)
+    return {
+      words: toCloud ? "Getting ready to move your artifacts online." : "Getting ready to move your artifacts to this computer.",
+      share: null,
+      done: false,
+    };
+  const waiting = move.later > 0 && done + move.later >= total;
+  return {
+    words: waiting
+      ? `${works(move.later)} open or just edited ${move.later === 1 ? "moves" : "move"} once closed.`
+      : `Moving ${Math.min(done + 1, total)} of ${total} ${toCloud ? "online" : "to this computer"}. Spectra can be closed meanwhile.`,
+    share: Math.min(1, done / total),
+    done: false,
+  };
+}
+
+/** How long a finished move is still told about. */
+const MOVED_SHOWN_MS = 30 * 60_000;
 
 /** Where the move that follows a choice has got to, and the way to ask for one. */
 function MoveWorks({ storage }: { storage: WorkStorage }) {
@@ -184,26 +238,20 @@ function MoveWorks({ storage }: { storage: WorkStorage }) {
   const counts = useQuery(api.deviceWorks.counts, storeId && row !== undefined && !underWay ? { storeId } : "skip");
   const start = useMutation(api.deviceMoves.start);
   const [asking, setAsking] = useState(false);
+  const [now] = useState(() => Date.now());
   if (!storeId || row === undefined) return null;
-  if (move && underWay) {
-    const done = move.moved + move.stayed + move.left;
-    const waiting = move.later > 0 && done + move.later >= (move.total ?? 0);
+  const progress = move ? moveProgress(move) : null;
+  if (move && progress && (underWay || (move.moved > 0 && now - move.updatedAt < MOVED_SHOWN_MS))) {
     return (
-      <div className="work-home-footer" role="status">
-        <span className="min-w-0 text-caption text-[var(--text-secondary)]">
-          {move.state !== "moving" || !move.total
-            ? toCloud
-              ? "What is on this computer goes online in a moment."
-              : "What is online comes to this computer in a moment."
-            : waiting
-              ? `${works(move.later)} open or just edited ${move.later === 1 ? "moves" : "move"} once closed.`
-              : `Moving ${Math.min(done + 1, move.total)} of ${move.total}${toCloud ? " online" : " here"}. Spectra can be closed meanwhile.`}
+      <div className="work-home-footer work-home-move" role="status" data-done={progress.done || undefined}>
+        <span className="min-w-0 text-caption text-[var(--text-secondary)]">{progress.words}</span>
+        <span
+          aria-hidden
+          className="work-home-progress"
+          data-waiting={progress.share === null || undefined}
+        >
+          <span style={progress.share === null ? undefined : { transform: `scaleX(${progress.share})` }} />
         </span>
-        {move.state === "moving" && move.total ? (
-          <span aria-hidden className="work-home-progress">
-            <span style={{ transform: `scaleX(${Math.min(1, done / move.total)})` }} />
-          </span>
-        ) : null}
       </div>
     );
   }
@@ -399,18 +447,41 @@ export function WorkHomeChoice({
   const availability = useBridgeAvailability();
   const choose = useMutation(api.deviceWorks.choose);
   const deleteBackups = useMutation(api.deviceWorks.deleteBackups);
-  const [confirmOnly, setConfirmOnly] = useState(false);
+  const sayComputers = useMutation(api.deviceWorks.sayComputers);
+  // The choice being confirmed: a switch holds for a week, so it is never made by one click.
+  const [asked, setAsked] = useState<WorkStorage | null>(null);
+  const [switching, setSwitching] = useState(false);
   const onDevices = usePathname()?.startsWith(DEVICES_HREF) ?? false;
   const unavailable = onDevices ? bridgeUnavailableHere(availability) : bridgeUnavailableReason(availability);
   // A closed or broken app never changes what was chosen, or stands in for a choice.
   const value: WorkStorage = held ?? (settings?.storage as WorkStorage | null) ?? "device_only";
-  const recommended = RECOMMENDED[computers ?? (settings?.severalDevices ? "several" : "one")];
+  // What they said after setup holds until they say otherwise; before that, how many computers are connected.
+  const computersSaid: Computers = computers ?? settings?.computers ?? (settings?.severalDevices ? "several" : "one");
+  const recommended = RECOMMENDED[computersSaid];
+  const lockedUntil = onValue ? null : workStorageLockedUntil(settings?.storageChangedAt);
+  const lockWords = lockedUntil ? `You can change this again on ${longDay(lockedUntil)}.` : null;
+  const save = async (next: WorkStorage) => {
+    setSwitching(true);
+    try {
+      await choose({ storage: next, ...(storeId ? { storeId } : {}) });
+      if (next === "device_only" && settings?.lastBackupAt) await deleteBackups({});
+    } catch (error) {
+      toast.error(humanizePublicFailure(error));
+    } finally {
+      setSwitching(false);
+      setAsked(null);
+    }
+  };
   const pick = (next: WorkStorage) => {
     if (onValue) return onValue(next);
     if (next === value && settings?.storage) return;
-    if (next === "device_only" && settings?.lastBackupAt) return setConfirmOnly(true);
-    void choose({ storage: next, ...(storeId ? { storeId } : {}) });
+    // The first choice ever made is free to change; every switch after it is confirmed and holds a week.
+    if (!settings?.storage) return void save(next);
+    if (lockedUntil) return;
+    setAsked(next);
   };
+  const askedLabel = asked ? CHOICES.find((choice) => choice.value === asked)!.label : "";
+  const dropsBackups = asked === "device_only" && Boolean(settings?.lastBackupAt);
   return (
     <section aria-labelledby="work-home" className={compact ? undefined : "device-slip"} data-work-home>
       {compact ? null : (
@@ -418,7 +489,18 @@ export function WorkHomeChoice({
           <h2 id="work-home" className="device-slip-heading">
             Where your artifacts are kept
           </h2>
-          <p className="device-slip-about">It looks and works the same either way. You can change this whenever you like.</p>
+          <div className="device-slip-about work-home-about">
+            <span>It looks and works the same either way. Recommended for someone using</span>
+            <SelectField
+              size="sm"
+              ariaLabel="How many computers you use Spectra on"
+              value={computersSaid}
+              options={COMPUTER_ANSWERS}
+              onChange={(answer: string) =>
+                void sayComputers({ computers: answer as Computers }).catch((error) => toast.error(humanizePublicFailure(error)))
+              }
+            />
+          </div>
         </>
       )}
       <div role="radiogroup" aria-label="Where your artifacts are kept" className={compact ? "space-y-2" : "work-home-grid mt-4"}>
@@ -428,11 +510,22 @@ export function WorkHomeChoice({
             choice={choice}
             selected={value === choice.value}
             recommended={recommended === choice.value}
-            unavailable={choice.value === "cloud" || availability !== "not-installed" ? null : unavailable}
+            unavailable={
+              lockedUntil && value !== choice.value
+                ? lockWords
+                : choice.value === "cloud" || availability !== "not-installed"
+                  ? null
+                  : unavailable
+            }
             onChoose={() => pick(choice.value)}
           />
         ))}
       </div>
+      {lockWords && !compact ? (
+        <p className="work-home-lock text-caption leading-5" role="note">
+          {lockWords} A switch holds for {WORK_STORAGE_LOCK_DAYS} days so your library isn&apos;t moved back and forth.
+        </p>
+      ) : null}
       {unavailable && !compact ? (
         <p className="mt-3 text-caption leading-5 text-[var(--text-secondary)]">
           {unavailable}
@@ -464,16 +557,31 @@ export function WorkHomeChoice({
         </>
       )}
       <ConfirmDialog
-        open={confirmOnly}
-        pending={false}
-        destructive
-        title="Delete your online backups?"
-        detail="Keeping artifacts only on this computer removes the backups already saved online. If this computer is lost after that, those artifacts are gone."
-        confirmLabel="Delete backups"
-        onCancel={() => setConfirmOnly(false)}
+        open={Boolean(asked)}
+        pending={switching}
+        destructive={dropsBackups}
+        title={`Switch to “${askedLabel}”?`}
+        detail={
+          asked
+            ? [
+                asked === "cloud"
+                  ? "Your artifacts on this computer start moving online once you confirm."
+                  : value === "cloud"
+                    ? "Your artifacts online start moving to this computer once you confirm."
+                    : asked === "device_backup"
+                      ? "Nothing moves: a copy of this computer's artifacts is saved online from now on."
+                      : "Nothing moves: your artifacts stay on this computer.",
+                dropsBackups ? "The backups already saved online are deleted, so if this computer is lost, so are they." : "",
+                `You can't change this again for ${WORK_STORAGE_LOCK_DAYS} days, until ${longDay(Date.now() + WORK_STORAGE_LOCK_DAYS * 86_400_000)}.`,
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : ""
+        }
+        confirmLabel={dropsBackups ? "Switch and delete backups" : "Switch"}
+        onCancel={() => setAsked(null)}
         onConfirm={() => {
-          setConfirmOnly(false);
-          void choose({ storage: "device_only", ...(storeId ? { storeId } : {}) }).then(() => deleteBackups({}));
+          if (asked) void save(asked);
         }}
       />
     </section>

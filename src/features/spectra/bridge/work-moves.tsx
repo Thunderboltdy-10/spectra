@@ -7,8 +7,19 @@ import { api } from "../../../../convex/_generated/api";
 import { moveEveryWork, type MoveTally } from "./move-works";
 
 const OPEN_RETRY_MS = 2 * 60_000;
+const OPEN_RETRY_MAX_MS = 30 * 60_000;
+/** Tries after the first before the page leaves the rest to the next visit or the Bridge. */
+const OPEN_RETRIES = 6;
+
+/** When to look again at works that were open: later each time, and not at all after a few. */
+export function openRetryDelay(attempt: number) {
+  if (attempt >= OPEN_RETRIES) return null;
+  return Math.min(OPEN_RETRY_MAX_MS, OPEN_RETRY_MS * 2 ** attempt);
+}
 /** Moves whose oversized works this page has already tried. */
 const tried = new Set<string>();
+/** How often this page has looked again at each move's open works. */
+const attempts = new Map<string, number>();
 
 /** One page at a time, whichever tab asks first. */
 async function alone(work: () => Promise<void>) {
@@ -37,6 +48,13 @@ export function WorkMoves({ storeId, bridgeMoves }: { storeId: string; bridgeMov
   useEffect(() => {
     if (!ours || !key) return;
     let retry = 0;
+    const later = () => {
+      // Counted per move, so a new choice starts with a short wait again.
+      const attempt = attempts.get(key) ?? 0;
+      attempts.set(key, attempt + 1);
+      const wait = openRetryDelay(attempt);
+      if (wait !== null) retry = window.setTimeout(() => setAgain((count) => count + 1), wait);
+    };
     // Each report says whether this is still the choice, so a run stops itself.
     const run = async () => {
       if (bridgeMoves) tried.add(key);
@@ -50,13 +68,11 @@ export function WorkMoves({ storeId, bridgeMoves }: { storeId: string; bridgeMov
       const tally = await moveEveryWork(convex, storeId, toCloud, (so) => tell(so, bridgeMoves));
       if (!tally) return;
       await tell(tally, bridgeMoves || tally.open === 0);
-      if (!bridgeMoves && tally.open) retry = window.setTimeout(() => setAgain((count) => count + 1), OPEN_RETRY_MS);
+      if (!bridgeMoves && tally.open) later();
     };
     const timer = window.setTimeout(() => {
       if (bridgeMoves && tried.has(key)) return;
-      void alone(run).catch(() => {
-        retry = window.setTimeout(() => setAgain((count) => count + 1), OPEN_RETRY_MS);
-      });
+      void alone(run).catch(later);
     }, Math.max(0, startsAt - Date.now()) + 500);
     return () => {
       window.clearTimeout(timer);

@@ -13,6 +13,7 @@ import { trashNode } from "./orgTreeShared";
 import { PROVIDER_NAME, ability as abilityValue, abilityStates, connectorProvider, defaultNickname, isConnectionColour, nextColour, offeredAbilities } from "./connectionsShared";
 import { dropConnectionLayers } from "./calendarLayers";
 import { dropMailboxesOf } from "./mail";
+import { spendManualSync } from "./manualSyncs";
 
 /*
  * What a student sees and does with their cloud connections: Notion
@@ -375,12 +376,14 @@ export const syncNow = mutation({
     await ownWork(ctx, workId, actor.accountId);
     const bindings = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", workId)).take(BINDINGS_PER_WORK);
     const at = Date.now();
+    // Each provider's tries by hand are counted, once per press.
+    for (const provider of new Set(bindings.map((binding) => binding.provider))) await spendManualSync(ctx, actor.accountId, provider, at);
     for (const binding of bindings) {
       const sending = binding.state === "sending";
       await ctx.db.patch(binding._id, {
         pull: true, push: true, generation: binding.generation + 1, changedAt: at - PUSH_IDLE_MS, updatedAt: at,
-        // Sync now is also Resume for a link the flap breaker paused.
-        ...(sending ? {} : { state: "waiting", dueAt: at, attempts: 0, lastError: undefined, flaps: 0, flapAt: undefined }),
+        // Sync now is also Resume for a link the flap breaker paused. Its automatic tries stay counted.
+        ...(sending ? {} : { state: "waiting", dueAt: at, manual: true, lastError: undefined, flaps: 0, flapAt: undefined }),
       });
       if (!sending) await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
     }
@@ -396,12 +399,13 @@ export const syncConnection = mutation({
     if (connection.state !== "active") throw new Error("CONNECTION_REVOKED: Reconnect this account first.");
     const bindings = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).take(ACCOUNT_SYNC_PAGE);
     const at = Date.now();
+    await spendManualSync(ctx, connection.accountId, connection.provider, at);
     let sent = 0;
     for (const binding of bindings) {
       if (binding.state === "sending") continue;
       await ctx.db.patch(binding._id, {
         pull: true, push: true, generation: binding.generation + 1, changedAt: at - PUSH_IDLE_MS, updatedAt: at,
-        state: "waiting", dueAt: at, attempts: 0, lastError: undefined, flaps: 0, flapAt: undefined,
+        state: "waiting", dueAt: at, manual: true, lastError: undefined, flaps: 0, flapAt: undefined,
       });
       await ctx.scheduler.runAfter(0, internal.cloudSync.claim, { bindingId: binding._id, manual: true });
       sent += 1;

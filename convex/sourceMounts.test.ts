@@ -145,7 +145,7 @@ describe("a Notion page with subpages", () => {
     const folders = await world.me.query(api.connections.syncedFolders, {});
     expect(folders).toEqual([expect.objectContaining({ id: String(sourceMountId), kind: "notion", files: 1, folders: 1 })]);
     const source = await world.me.query(api.connections.source, { key: `cloud:${world.connectionId}` });
-    expect(source?.folders).toEqual([expect.objectContaining({ nodeId: String(rootNodeId), name: "Biology", place: "General" })]);
+    expect(source?.folders).toEqual([expect.objectContaining({ nodeId: String(rootNodeId), name: "Biology", place: "Library" })]);
 
     await world.me.mutation(api.cloudConnections.disconnect, { connectionId: world.connectionId });
     // The connection goes once its links have had their last read.

@@ -643,7 +643,7 @@ async function handlePost(request: Request) {
           { artifactId: Id<"spectraArtifacts"> },
           ArtifactTruth
         >("spectraArtifacts:get", { artifactId: workId });
-        input.content = artifact.content;
+        input.content = await hydrateContentForWrite(input.artifactId, artifact.content);
       } else {
         input.content = await hydrateContentForWrite(input.artifactId, input.content);
       }
@@ -756,13 +756,7 @@ async function handlePost(request: Request) {
       );
     }
 
-    const [local, artifact] = await Promise.all([
-      fetchVerifiedNativePayload(workId, "local-latest"),
-      convexQuery<{ artifactId: Id<"spectraArtifacts"> }, ArtifactTruth>(
-        "spectraArtifacts:get",
-        { artifactId: workId },
-      ),
-    ]);
+    const local = await fetchVerifiedNativePayload(workId, "local-latest");
     if (cloud.truth.hash === local.truth.hash && !input.resolution) return NextResponse.json({ state: "current" });
     const basePayload = await fetchStoredNativeBase(workId, local.truth, cloud.payload);
     const [ancestorOpened, externalOpened, diff] = await Promise.all([
@@ -775,7 +769,11 @@ async function handlePost(request: Request) {
     baseProjection = ancestorOpened.projection as OfficeProjection;
     const externalProjection = externalOpened.projection as OfficeProjection;
     if (input.resolution === "spectra") {
-      const currentProjection = projectionFor(artifact.content, baseProjection, isSheet);
+      // What the open work holds now, read whole (a large body is kept by address).
+      await checkpointArtifactDurableContent(input.artifactId);
+      const saved = await convexQuery<{ artifactId: Id<"spectraArtifacts"> }, ArtifactTruth>(
+        "spectraArtifacts:get", { artifactId: workId });
+      const currentProjection = projectionFor(await hydrateContentForWrite(input.artifactId, saved.content), baseProjection, isSheet);
       const mergedResult = mergeOfficeProjection(baseProjection, currentProjection, externalProjection, isSheet);
       const conflictRegionIds = mergedResult.conflicts.map((conflict) =>
         String((conflict as { id?: unknown }).id ?? "office:region"),

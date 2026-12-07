@@ -1,3 +1,4 @@
+import { spendManualSync } from "./manualSyncs";
 /**
  * The School API: what one student's ManageBac data looks like in Spectra, and the controls
  * over it. Every read goes through the shared ManageBac visibility check, so a student only
@@ -426,9 +427,23 @@ export const syncNow = mutation({
       ? [args.kind]
       : SCHOOL_SYNC_KINDS.filter((kind) => prefs.hasAny(kind) && joinsPageSync(kind, prefs.hasAuto(kind)));
     const now = Date.now();
+    // One kind queued by the ManageBac route is part of the press it counted (countSyncNow) moments ago.
+    if (kinds.length) await spendManualSync(ctx, actor.accountId, "managebac", now, args.kind ? SYNC_PRESS_MS : undefined);
     for (const kind of kinds)
       await queueSyncJob(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, integrationId: integration._id, kind }, "user", now);
     return { queued: kinds };
+  },
+});
+
+/** How long the steps of one ManageBac Sync now take, at most (the route's time budget, with room). */
+const SYNC_PRESS_MS = 5 * 60_000;
+
+/** The ManageBac route's Sync now, counted once before it runs its jobs. */
+export const countSyncNow = mutation({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await requireStudent(ctx);
+    return { left: await spendManualSync(ctx, actor.accountId, "managebac") };
   },
 });
 

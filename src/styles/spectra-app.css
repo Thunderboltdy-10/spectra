@@ -14351,6 +14351,144 @@ button.work-origin:hover {
   color: var(--text-primary);
 }
 
+/*
+ * Word and Spectra changed the same parts: each part reads in the document's
+ * own type, Spectra's version above the other app's, joined by one rule on the
+ * left like a margin note. The part that will go steps back once chosen.
+ */
+.conflict-stage {
+  --conflict-font: var(--font-serif);
+  --conflict-size: var(--text-editor);
+  --conflict-leading: 1.6;
+}
+.conflict-stage-head {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.conflict-stage-head h2 {
+  margin: 0;
+}
+.conflict-stage-pips {
+  padding: 10px 16px 0;
+}
+.conflict-page {
+  display: grid;
+  gap: 28px;
+  margin-inline: auto;
+  max-width: 46rem;
+  padding: 0;
+  list-style: none;
+}
+.conflict-part {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.conflict-part-label {
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+.conflict-version {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--conflict-side);
+  transition: opacity var(--motion-base) var(--ease-standard);
+}
+.conflict-version[data-side="spectra"] {
+  --conflict-side: color-mix(in oklab, var(--brand-primary) 60%, transparent);
+  --conflict-tint: color-mix(in oklab, var(--brand-primary) 18%, transparent);
+}
+.conflict-version[data-side="word"] {
+  --conflict-side: color-mix(in oklab, var(--warning) 70%, transparent);
+  --conflict-tint: color-mix(in oklab, var(--warning) 26%, transparent);
+}
+.conflict-version-name {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.conflict-text {
+  margin: 0;
+  font-family: var(--conflict-font);
+  font-size: var(--conflict-size);
+  line-height: var(--conflict-leading);
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.conflict-text em {
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
+}
+.conflict-mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: var(--conflict-tint);
+  color: inherit;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.conflict-equation[data-display] {
+  display: block;
+  margin-block: 4px;
+  overflow-x: auto;
+}
+.conflict-image {
+  font-family: var(--font-sans);
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
+}
+.conflict-part[data-chosen="spectra"] .conflict-version[data-side="word"],
+.conflict-part[data-chosen="word"] .conflict-version[data-side="spectra"] {
+  opacity: 0.42;
+}
+.conflict-part[data-chosen="spectra"] .conflict-version[data-side="word"] .conflict-text,
+.conflict-part[data-chosen="word"] .conflict-version[data-side="spectra"] .conflict-text {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in oklab, var(--text-tertiary) 70%, transparent);
+}
+.conflict-part:has([data-part="spectra"]:hover) .conflict-version[data-side="word"],
+.conflict-part:has([data-part="word"]:hover) .conflict-version[data-side="spectra"] {
+  opacity: 0.55;
+}
+.conflict-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 14px;
+}
+.conflict-choices button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 7px;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.conflict-choices button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.conflict-choices button[aria-checked="true"] {
+  border-color: var(--text-primary);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.conflict-choices button:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .conflict-version,
+  .conflict-choices button {
+    transition: none;
+  }
+}
+
 .work-tag {
   display: inline-flex;
   align-items: center;

@@ -1029,13 +1029,20 @@ const HEALTH_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_se
 /// other device can show it. The problem is a stable code; Spectra words it.
 fn health_report(grants: &GrantRegistry, journal: &Journal, paused: bool) -> DeviceHealthReport {
     let mounts = mount_views(grants, journal);
-    let problem = mounts
-        .iter()
-        .filter(|mount| !mount.paused)
+    let active = || mounts.iter().filter(|mount| !mount.paused);
+    // A folder that can't be reached comes first; then one waiting for its
+    // next try, so another device doesn't read this computer as all done.
+    // A notebook waiting only for OneNote to open has nothing to retry.
+    let problem = active()
         .find_map(|mount| match mount.state.as_str() {
             "unavailable" => Some(("folder-unavailable", mount)),
             "error" => Some(("folder-error", mount)),
             _ => None,
+        })
+        .or_else(|| {
+            active()
+                .find(|mount| mount.state == "waiting" && !mount.detail.to_ascii_lowercase().contains("onenote is closed"))
+                .map(|mount| ("folder-waiting", mount))
         });
     DeviceHealthReport {
         paused,
@@ -8171,6 +8178,27 @@ mod devices_tests {
         assert_eq!(report.folders, 2);
         assert_eq!(report.problem.as_deref(), Some("folder-unavailable"));
         assert_eq!(report.problem_folder.as_deref(), Some("Biology"));
+    }
+
+    #[test]
+    fn health_says_a_folder_waits_to_retry_but_not_a_closed_onenote() {
+        let journal = Journal::in_memory().unwrap();
+        let grants = GrantRegistry::default();
+        let notebook = grants
+            .add_native_selection("Notebook".into(), &temp_folder("Notebook"))
+            .unwrap();
+        set_mount_status(&journal, &notebook.id, "waiting", "OneNote is closed", 0, 0).unwrap();
+        assert_eq!(health_report(&grants, &journal, false).problem, None);
+        let retrying = grants
+            .add_native_selection("History".into(), &temp_folder("History"))
+            .unwrap();
+        set_mount_status(&journal, &retrying.id, "waiting", "Couldn't reach Spectra", 0, 0).unwrap();
+        let report = health_report(&grants, &journal, false);
+        assert_eq!(report.problem.as_deref(), Some("folder-waiting"));
+        assert_eq!(report.problem_folder.as_deref(), Some("History"));
+        // Something that can't be reached at all is said first.
+        set_mount_status(&journal, &notebook.id, "error", "", 0, 0).unwrap();
+        assert_eq!(health_report(&grants, &journal, false).problem.as_deref(), Some("folder-error"));
     }
 }
 

@@ -5,7 +5,7 @@ import type { QueryCtx } from "./_generated/server";
 import { query } from "./functions";
 import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
-import { createFolderNode, ensureGeneralNode } from "./orgTreeShared";
+import { createFolderNode } from "./orgTreeShared";
 import { removeBinding } from "./cloudSyncShared";
 import { MOUNT_READ } from "./sourceMountsShared";
 
@@ -87,10 +87,9 @@ export const begin = mutation({
       if (existing) await ctx.db.patch(existing._id, { state: "stopped", newSeenAt: undefined, updatedAt: at });
       return null;
     }
-    // A synced folder always has a place: the one chosen, else General.
-    const parentId = (args.parentNodeId && args.parentNodeId !== "root" ? ctx.db.normalizeId("orgNodes", args.parentNodeId) : null) ??
-      (await ensureGeneralNode(ctx, actor.accountId, actor.schoolId ?? undefined)).node._id;
-    const folder = await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: title, parentId });
+    // A synced folder lands where it was put, else at the top of the Library with the person's own folders.
+    const parentId = args.parentNodeId && args.parentNodeId !== "root" ? ctx.db.normalizeId("orgNodes", args.parentNodeId) : null;
+    const folder = await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: title, parentId, fromSource: true });
     if (existing) {
       await ctx.db.patch(existing._id, { rootNodeId: folder._id, rootTitle: title, state: "active", updatedAt: at });
       return { sourceMountId: existing._id, rootNodeId: folder._id, reused: false };

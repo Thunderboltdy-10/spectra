@@ -55,6 +55,13 @@ describe("Connections in one shape", () => {
     expect(result.syncedRoots).toEqual([expect.objectContaining({ nodeId: String(folderId), state: "synced" })]);
   });
 
+  it("a computer with a folder waiting for its next try is waiting, not in step", async () => {
+    const { t, deviceId } = await setup();
+    await t.run((ctx) => ctx.db.patch(deviceId, { health: { paused: false, folders: 1, problem: "folder-waiting", problemFolder: "Folder 0", reportedAt: Date.now() } }));
+    const result = await t.withIdentity(identity).query(api.connections.list, {});
+    expect(result.sources[0]).toMatchObject({ state: "waiting", why: "Folder 0 waits for its next try on Ana's laptop." });
+  });
+
   it("says a computer that's off is waiting, with why", async () => {
     const { t } = await setup({ offline: true });
     const result = await t.withIdentity(identity).query(api.connections.list, {});

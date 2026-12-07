@@ -17,6 +17,7 @@ import { parkedOutbox, retryParked, sendNow } from "./nativeOutbox";
 import { loadArtifactAuthority } from "./authorityShared";
 import { isOneNoteFormat } from "../shared/native-formats";
 import { BRIDGE_WRITE_EXPIRES_MS } from "../shared/replica-truth";
+import { spendManualSync } from "./manualSyncs";
 
 const REVOCATION_BATCH_DELAY_MS = 100;
 const REVOCATION_STEPS = [
@@ -399,6 +400,7 @@ export const syncNow = mutation({
         .take(10);
       // Asked again within moments: the last pass is still on its way.
       if (devices.some((device) => now - (device.syncNowAt ?? 0) < SYNC_NOW_GAP_MS)) return { sent: 0, throttled: true };
+      if (devices.length) await spendManualSync(ctx, actor.accountId, "computer_all", now);
       let sent = 0;
       for (const device of devices) {
         await ctx.db.patch(device._id, { syncNowAt: now });
@@ -414,6 +416,10 @@ export const syncNow = mutation({
     const locals = await ctx.db.query("workReplicas")
       .withIndex("by_work_kind_account", (q) => q.eq("workId", workId).eq("kind", "local").eq("accountId", actor.accountId))
       .take(10);
+    // OneNote pages are read again from OneNote, which counts on its own.
+    const reachable = locals.filter((local) => local.state !== "unavailable");
+    if (reachable.length)
+      await spendManualSync(ctx, actor.accountId, reachable.some((local) => isOneNoteFormat(local.nativeFormat)) ? "onenote" : "computer", now);
     for (const local of locals) {
       if (local.state === "unavailable") continue;
       const waiting = await ctx.db.query("bridgeWriteRequests")
@@ -624,7 +630,7 @@ export const registerMount = mutation({
     const legacy = byRootKey ? [] : (await ctx.db.query("bridgeMounts").withIndex("by_device_state", (q) => q.eq("deviceId", args.deviceId).eq("state", "active")).take(500)).filter((mount) => mount.rootLabel === values.rootLabel && !mount.rootKey);
     const existing = byRootKey ?? (legacy.length === 1 ? legacy[0] : null) ?? await ctx.db.query("bridgeMounts").withIndex("by_device_grant", (q) => q.eq("deviceId", args.deviceId).eq("grantId", values.grantId)).unique(); const now = Date.now();
     if (existing) { await ctx.db.patch(existing._id, { rootLabel: values.rootLabel, grantId: values.grantId, rootKey: values.rootKey, fileCount: values.fileCount, doubleSyncRisk: args.doubleSyncRisk, state: "active", lastScanAt: now, updatedAt: now }); return existing._id; }
-    const rootNode = await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: values.rootLabel });
+    const rootNode = await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: values.rootLabel, fromSource: true });
     return ctx.db.insert("bridgeMounts", { accountId: actor.accountId, deviceId: args.deviceId, rootLabel: values.rootLabel, grantId: values.grantId, rootKey: values.rootKey, rootOrgNodeId: rootNode._id, state: "active", fileCount: values.fileCount, doubleSyncRisk: args.doubleSyncRisk, lastScanAt: now, createdAt: now, updatedAt: now });
   },
 });

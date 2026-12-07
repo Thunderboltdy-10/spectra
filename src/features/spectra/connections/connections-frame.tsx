@@ -22,6 +22,7 @@ const LOOK: Record<string, { icon: IconName }> = {
   "connections.accounts": { icon: "people" },
   "connections.school": { icon: "school" },
   "connections.activity": { icon: "activity" },
+  "connections.settings": { icon: "settings" },
 };
 
 export const CONNECTIONS_PAGES = subPagesOf("connections").map((page) => ({ ...page, ...(LOOK[page.id] ?? LOOK.connections) }));

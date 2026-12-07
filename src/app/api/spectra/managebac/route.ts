@@ -2702,6 +2702,8 @@ export async function POST(request: NextRequest) {
           throw new Error("INTEGRATION_IDENTITY_REQUIRED: No unique ManageBac student matches your verified email. Ask your school to check the email on your ManageBac account.");
         context = withTodaysReading(await connectorContext(actor, integrationId));
       }
+      // A person's Sync now counts against ManageBac's own cap (manualSyncs.ts); setup's first sync doesn't.
+      if (action === "sync") await convexMutation("school:countSyncNow", {});
       const result = await runStudentSync(
         actor, context, secret.value, loginAttempt?.classesOnly ? "classes" : isSchoolSyncKind(body.kind) ? body.kind : undefined,
       );

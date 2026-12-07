@@ -405,7 +405,7 @@ async function mountRootFor(
     const { node } = await ensureGeneralNode(ctx, actor.accountId, actor.schoolId);
     return { rootNodeId: node._id };
   }
-  const rootNode = await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: rootLabel, parentId: await mountPlaceFor(ctx, actor, rootLabel) });
+  const rootNode = await createFolderNode(ctx, { accountId: actor.accountId, schoolId: actor.schoolId, name: rootLabel, parentId: await mountPlaceFor(ctx, actor, rootLabel), fromSource: true });
   return { rootNodeId: rootNode._id };
 }
 
@@ -419,17 +419,16 @@ async function isGeneralPlace(ctx: MutationCtx, nodeId: Id<"orgNodes">) {
 }
 
 /**
- * The place a synced folder lands in: the class it is named for, else
- * General. A folder never lands loose at the top of the Library.
+ * The place a synced folder lands in: the class it is named for, else the
+ * top of the Library, beside the person's own folders.
  */
 async function mountPlaceFor(
   ctx: MutationCtx,
   actor: { accountId: Id<"accounts">; schoolId: Id<"schools"> },
   rootLabel: string,
-): Promise<Id<"orgNodes">> {
+): Promise<Id<"orgNodes"> | null> {
   const classNode = matchClass(rootLabel, await classWorkspaceNodes(ctx, actor.accountId));
-  if (classNode) return classNode._id;
-  return (await ensureGeneralNode(ctx, actor.accountId, actor.schoolId)).node._id;
+  return classNode?._id ?? null;
 }
 
 async function failStorageTransitionForRequest(
@@ -634,11 +633,7 @@ export const registerMount = mutation({
         const { rootNodeId } = await mountRootFor(ctx, actor, input);
         await ctx.db.patch(existing._id, { rootOrgNodeId: rootNodeId, updatedAt: now });
       }
-      if (!input.selectedFile && existingRoot && existingRoot.kind === "folder" && existingRoot.parentId === null) {
-        // A folder left loose at the top of the Library settles into its
-        // class, or General: a synced folder always has a place.
-        await moveNode(ctx, (await ctx.db.get(existingRoot._id))!, { parentId: await mountPlaceFor(ctx, actor, input.rootLabel) });
-      }
+      // A folder at the top of the Library stays there: that is where synced folders land.
       // A rescan that finds the folder as it was only moves its scan time, and
       // only now and then: every write here wakes each page watching the folder.
       const same = existing.rootLabel === input.rootLabel && existing.grantId === input.grantId &&

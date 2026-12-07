@@ -12,6 +12,7 @@ import { connectHref, hereForReturn, type CloudProvider } from "../../connectors
 import { CALENDAR_LAYERS, type CalendarLayerKey } from "../domain/model";
 import { addLocalDays, startOfLocalDay, startOfLocalWeek } from "../domain/local-days";
 import { layerInk, type CalendarLayer, type LayersState, type useCalendarLayers } from "../data/use-calendar-layers";
+import { syncNowFailure } from "../../sync/manual-sync";
 
 /*
  * Calendar's left column (04, "Layers sidebar"): a small month to jump with,
@@ -302,7 +303,7 @@ function OutsideLayerRow({
 }) {
   const provider = layer.connection?.provider;
   const openIn = provider === "google" ? "Open Google Calendar" : provider === "microsoft" ? "Open Outlook" : undefined;
-  const run = (work: Promise<unknown>, failed = "That didn't change. Try again.") => void work.catch(() => toast.error(failed));
+  const run = (work: Promise<unknown>, failed = "That didn't change. Try again.") => void work.catch((error) => toast.error(syncNowFailure(error, failed)));
   const items: OverflowItem<string>[] = [
     ...(!layer.school
       ? [{ key: "colour", label: "Colour", icon: "theme" as IconName, items: PALETTE.map((colour) => ({ key: `colour:${colour}`, label: COLOUR_NAME[colour], checked: layer.colour === colour })) }]

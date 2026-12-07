@@ -24,7 +24,9 @@ import { NETWORK_PERMISSION_FIX, useNetworkPermission } from "../bridge/network-
 import { PairingPanel } from "../devices/pairing-panel";
 import { devicePairing } from "../devices/pairing";
 import { BridgeInstallSteps } from "../devices/bridge-install-steps";
-import { WorkHomeChoice } from "../devices/work-home-choice";
+import { RECOMMENDED, WorkHomeChoice, type Computers } from "../devices/work-home-choice";
+import { humanizePublicFailure } from "../bridge/humanize";
+import { toast } from "@/components/ui/toast";
 import { useDeviceState, type WorkStorage } from "../bridge/device-works";
 import { SubscriptionSetup } from "../ai/provider-setup";
 import { useAgentRuntime } from "../ai/use-agent-runtime";
@@ -552,12 +554,18 @@ function DesktopStep({ platform, ready, onDone, onBack }: { platform: BridgePlat
 /** Paired: the computer's card, where new artifacts are kept, and the AI subscription offer when one is found. */
 function DesktopPaired({ computer, onDone, onBack }: { computer: string; onDone: () => void; onBack?: () => void }) {
   const choose = useMutation(api.deviceWorks.choose);
+  const sayComputers = useMutation(api.deviceWorks.sayComputers);
   const { storeId } = useDeviceState();
-  const settings = useQuery(api.deviceWorks.settings, storeId ? { storeId } : {}) as { storage?: WorkStorage | null } | null | undefined;
+  const settings = useQuery(api.deviceWorks.settings, storeId ? { storeId } : {}) as
+    | { storage?: WorkStorage | null; computers?: Computers | null }
+    | null
+    | undefined;
   const stored = settings?.storage ?? null;
-  // WORKSPACE decision 33: on this computer, with a copy in Spectra.
+  // How many computers decides what is recommended: a backup for one, online for several.
+  const [computers, setComputers] = useState<Computers | null>(null);
+  const said = computers ?? settings?.computers ?? null;
   const [pick, setPick] = useState<WorkStorage | null>(null);
-  const shown: WorkStorage = pick ?? stored ?? "device_backup";
+  const shown: WorkStorage = pick ?? stored ?? RECOMMENDED[said ?? "one"];
   const [saving, setSaving] = useState(false);
   // Offered whether or not Codex or Claude Code is on this computer yet: the rows install what's missing.
   const { status } = useAgentRuntime();
@@ -565,10 +573,12 @@ function DesktopPaired({ computer, onDone, onBack }: { computer: string; onDone:
   const [offer, setOffer] = useState<"asked" | "using" | "declined">("asked");
 
   const save = () => {
-    if (shown === stored) return onDone();
+    const answer = computers && computers !== settings?.computers ? sayComputers({ computers }) : null;
+    if (shown === stored) return void Promise.resolve(answer).finally(onDone);
     setSaving(true);
-    void choose({ storage: shown, ...(storeId ? { storeId } : {}) })
+    void Promise.all([answer, choose({ storage: shown, ...(storeId ? { storeId } : {}) })])
       .then(onDone)
+      .catch((error) => toast.error(humanizePublicFailure(error)))
       .finally(() => setSaving(false));
   };
 
@@ -578,7 +588,7 @@ function DesktopPaired({ computer, onDone, onBack }: { computer: string; onDone:
       about="Folders you pick here stay in sync with your Library, and Spectra can open files on this computer."
       actions={
         <Actions onBack={onBack}>
-          <Button variant="primary" disabled={saving || settings === undefined} onClick={save}>
+          <Button variant="primary" disabled={saving || settings === undefined || !said} onClick={save}>
             {saving ? "Saving…" : "Continue"}
           </Button>
         </Actions>
@@ -592,9 +602,34 @@ function DesktopPaired({ computer, onDone, onBack }: { computer: string; onDone:
         <span aria-hidden className="spectra-setup-check" />
       </p>
       <div className="setup-sub">
-        <p className="setup-sub-title">Where new artifacts are kept</p>
-        <WorkHomeChoice compact value={shown} onValue={setPick} computers="several" />
+        <p className="setup-sub-title" id="setup-computers">
+          How many computers do you use Spectra on?
+        </p>
+        <span className="flex gap-2" role="radiogroup" aria-labelledby="setup-computers">
+          {(["one", "several"] as const).map((answer) => (
+            <Button
+              key={answer}
+              size="sm"
+              variant={said === answer ? "primary" : "secondary"}
+              role="radio"
+              aria-checked={said === answer}
+              onClick={() => {
+                setComputers(answer);
+                // A new answer brings its own recommendation, unless a choice is already kept.
+                setPick(null);
+              }}
+            >
+              {answer === "one" ? `Just this ${computer}` : "Several"}
+            </Button>
+          ))}
+        </span>
       </div>
+      {said ? (
+        <div className="setup-sub">
+          <p className="setup-sub-title">Where new artifacts are kept</p>
+          <WorkHomeChoice compact value={shown} onValue={setPick} computers={said} />
+        </div>
+      ) : null}
       {offer !== "declined" ? (
         <div className="setup-sub setup-offer">
           <p className="setup-sub-title">Use your own AI subscription</p>

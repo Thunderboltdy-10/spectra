@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useMemo, useState, type CSSProperties } from "react";
-import { useQuery } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
+import type { Id } from "../../../../convex/_generated/dataModel";
+import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import { api } from "../../../../convex/_generated/api";
 import { Icon } from "@/components/icons";
 import type { IconName } from "@/components/icons/glyphs";
@@ -14,6 +17,8 @@ import { QueueButtons, QueueGlyph, shortWhen } from "../devices/sections/queue-u
 import { SyncStateMark } from "../sync/sync-state-mark";
 import { cueFromBinding } from "../sync/states";
 import { plural, type AccountOverview } from "./model";
+import { syncNowFailure } from "../sync/manual-sync";
+import { moveProgress } from "../devices/work-home-choice";
 
 /*
  * Connections › Activity (03): not a log of everything, but what is still on
@@ -57,6 +62,7 @@ export function SyncBoard() {
   const sources = useConnectedSources();
   const feed = useQuery(api.cloudConnections.activity, {}) as { rows: CloudRow[]; more: boolean } | undefined;
   const overview = useQuery(api.cloudConnections.overview, {}) as { connections: AccountOverview[] } | undefined;
+  const move = useQuery(api.deviceMoves.current, {});
   const [only, setOnly] = useState<string | null>(null);
 
   const known = useMemo(() => {
@@ -93,14 +99,37 @@ export function SyncBoard() {
     cloud: { row, account: accounts.get(row.connectionId) },
   });
 
+  // A switch of where artifacts are kept moves the whole library: it shows here while it goes, and once it's done.
+  const moveLine: Line | null = (() => {
+    if (!move || (move.state === "done" && !move.moved)) return null;
+    const told = moveProgress(move);
+    const toCloud = move.to === "cloud";
+    return {
+      id: `move:${move.key}`,
+      title: told.done
+        ? toCloud
+          ? "Your artifacts moved online"
+          : "Your artifacts moved to this computer"
+        : toCloud
+          ? "Moving your artifacts online"
+          : "Moving your artifacts to this computer",
+      reason: told.words,
+      sourceKey: hub.here?.id ? `computer:${hub.here.id}` : "computer:this",
+      at: move.updatedAt,
+      href: "/connections/settings",
+      ...(told.done || told.share === null ? {} : { progress: { synced: move.moved + move.stayed + move.left, total: move.total ?? 0 } }),
+    };
+  })();
   const cloudRows = feed?.rows ?? [];
   const waiting = hub.queue.needs.map(fromQueue);
   const onTheWay = [
+    ...(moveLine && move?.state !== "done" ? [moveLine] : []),
     ...hub.queue.now.map(fromQueue),
     ...hub.queue.next.map(fromQueue),
     ...cloudRows.filter((row) => row.state !== "settled").map(fromCloud),
   ];
   const recent = [
+    ...(moveLine && move?.state === "done" ? [moveLine] : []),
     ...visibleDone(hub.queue, hub.here?.syncLog ?? [], false).map(fromQueue),
     ...cloudRows.filter((row) => row.state === "settled").map(fromCloud),
   ].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
@@ -258,7 +287,10 @@ function BoardRow({ line, source, now, withActions }: { line: Line; source?: Con
     </>
   );
   return (
-    <li className="cx-board-row" data-moving={line.queue?.column === "now" || line.cloud?.row.state === "sending" || undefined}>
+    <li
+      className="cx-board-row"
+      data-moving={line.queue?.column === "now" || line.cloud?.row.state === "sending" || Boolean(line.progress) || undefined}
+    >
       {line.href ? (
         <Link href={line.href} className="cx-board-main">
           {body}
@@ -267,7 +299,49 @@ function BoardRow({ line, source, now, withActions }: { line: Line; source?: Con
         <span className="cx-board-main">{body}</span>
       )}
       {withActions && line.queue ? <QueueButtons item={line.queue} size="xs" /> : null}
+      {!withActions && line.queue && tryNow(line.queue) ? <QueueButtons item={tryNow(line.queue)!} size="xs" /> : null}
+      {line.cloud && cloudRetrying(line.cloud) ? <CloudTryNow workId={line.cloud.row.workId} /> : null}
     </li>
+  );
+}
+
+/** A row waiting for its next try keeps only its Try now here: the rest of its buttons live on the Devices page. */
+function tryNow(item: QueueItem): QueueItem | null {
+  const actions = item.actions.filter((action) => action.label === "Try now");
+  return actions.length ? { ...item, actions } : null;
+}
+
+/** A link waiting after a failed send, or given up, while its account still works. */
+function cloudRetrying(cloud: NonNullable<Line["cloud"]>) {
+  const { row, account } = cloud;
+  if ((account?.state ?? "active") !== "active") return false;
+  if (row.state === "parked") return !row.lastError?.startsWith("REMOTE_TRASHED") && row.lastError !== "CONNECTION_REVOKED";
+  return row.state === "waiting" && Boolean(row.lastError) && row.lastError !== "SYNC_BUDGET";
+}
+
+/** Sync now for one link: goes at once, counted on its own and never as one of the automatic tries. */
+function CloudTryNow({ workId }: { workId: string }) {
+  const syncNow = useMutation(api.cloudConnections.syncNow);
+  const [busy, setBusy] = useState(false);
+  return (
+    <span className="hub-actions">
+      <Button
+        variant="primary"
+        size="sm"
+        className="hub-action-xs"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void syncNow({ workId: workId as Id<"spectraArtifacts"> })
+            .then(() => toast.success("Syncing it now."))
+            .catch((error) => toast.error(syncNowFailure(error, "Syncing didn't start. Try again.")))
+            .finally(() => setBusy(false));
+        }}
+      >
+        {busy ? <Icon name="syncing" size={14} animate /> : null}
+        Try now
+      </Button>
+    </span>
   );
 }
 

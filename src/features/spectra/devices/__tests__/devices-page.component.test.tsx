@@ -169,6 +169,7 @@ afterEach(() => {
 });
 
 const SHEET = { mode: "computers" } as const;
+const SETTINGS = { mode: "settings" } as const;
 
 describe("Devices page", () => {
   it("continues a Library file-selection request once after this computer connects", async () => {
@@ -377,7 +378,7 @@ describe("Devices page", () => {
     let finish!: () => void;
     h.overrideAccount.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
     window.history.replaceState(null, "", "/devices?tab=settings");
-    const view = render(<DevicesPage embed={SHEET} />);
+    const view = render(<DevicesPage embed={SETTINGS} />);
     fireEvent.click(screen.getByRole("radio", { name: /^Always/ }));
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Allow writes" }));
@@ -390,7 +391,7 @@ describe("Devices page", () => {
 
   it("shows native writes for the account, Never by default", () => {
     window.history.replaceState(null, "", "/devices?tab=settings");
-    render(<DevicesPage embed={SHEET} />);
+    render(<DevicesPage embed={SETTINGS} />);
     expect(screen.getByText("Applies to every device.", { exact: false })).toBeTruthy();
     expect(screen.getByText("Desktop files stay as they are. Changes stay in Spectra.")).toBeTruthy();
   });

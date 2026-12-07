@@ -86,18 +86,16 @@ A secret is set with `npx wrangler secret put <NAME>` in the Worker's folder, an
 
 ## Where things stand
 
-Updated on December 6, 2026, after steps 1 to 3.
+Updated on December 6, 2026, after steps 1 to 4.
 
 - **Production runs** the R2 release (`prod-20261206-1710`); Spectra for desktop 0.3.1 sends its payloads to R2.
 - **R2 holds every file**, about 1.96 GB: 1,603 payloads, 297 collaboration snapshots, 167 chat attachments and
   21 desktop backups, each checked against its row by `blobMover:checkMoved` (no problems).
-- **Convex still holds a copy of each** while `BLOB_KEEP_CONVEX_COPIES=1`. Nothing reads them; they go in step 4,
-  only when Pablo says.
+- **The Convex copies are gone** (step 4, December 6): `BLOB_KEEP_CONVEX_COPIES` is unset and all 2,088 were dropped.
 
 | Still in Convex | Files | Size | Goes |
 | --- | --- | --- | --- |
-| Copies of files now in R2 | 2,088 | About 1.96 GB | Step 4, when Pablo says |
-| Uploads nothing points to | 73 | 15 MB | Bridge uploads from November 17 to December 4 that were never committed; step 4 |
+| Uploads nothing points to | 73 | 15 MB | Bridge uploads from November 17 to December 4 that were never committed; step 5 |
 | Feedback screenshots | 8 | 0.9 MB | No R2 path; stays |
 
 In dollars this is small (Convex includes 1 GB of files, then $0.033 per GB a month). Every new file goes to R2,
@@ -143,8 +141,8 @@ prod = node scripts/ops/with-prod.mjs
 - It must report no `problems`. A problem means stop: that row's R2 object is missing or a different size, and its
   Convex copy is the only good one.
 
-**4. Let the Convex copies go.** Can't be undone: only when Pablo says, after he has checked that people's files
-still open from R2. The 73 never-committed uploads (step 5) go in the same go, not before.
+**4. Let the Convex copies go.** Done December 6, 2026, after Pablo checked that people's files open from R2: 2,088
+copies dropped. Can't be undone.
 
 - `prod npx convex env remove BLOB_KEEP_CONVEX_COPIES`.
 - For each of the six tables: `prod npx convex run blobMover:dropConvexCopies '{"table":"<table>","cursor":null}'`,
@@ -159,7 +157,9 @@ still open from R2. The 73 never-committed uploads (step 5) go in the same go, n
   - The nightly sweeper deletes the object of any key that no row took.
   - Account erasure deletes everything under the account's `p/<account>/` prefix through a new Worker route, not
     only the keys rows point to.
-  - A one-off removes the 73 old Convex files.
+  - A one-off removes the 73 old Convex files: `blobMover:dropUnfinishedUploads '{"storageIds":[...]}'` with the ids
+    in `.spectra-local/unfinished-uploads-2026-12-06.json` (found by checking `_storage` against all 14 tables that
+    name a file). It checks each again and skips anything under a day old.
 - **Bytes from older desktop versions.** They keep arriving in Convex storage until everyone updates. The heartbeat
   starts `blobMover:move` when such a payload exists, instead of waiting for someone to run it.
 - **Feedback screenshots** (under 1 MB) can stay in Convex.

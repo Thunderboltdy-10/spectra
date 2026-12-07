@@ -239,3 +239,26 @@ export const dropConvexCopies = internalMutation({
     return { dropped, cursor: page.isDone ? null : page.continueCursor };
   },
 });
+
+/** An upload this old was never going to be committed: nothing is still sending it. */
+const UNFINISHED_UPLOAD_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Convex files an upload left behind without ever committing a row to them
+ * (found by comparing _storage with every table that names a file). Each is
+ * checked again here against the rows that can hold one, and only a day-old
+ * file goes.
+ */
+export const dropUnfinishedUploads = internalMutation({
+  args: { storageIds: v.array(v.id("_storage")) },
+  handler: async (ctx, { storageIds }) => {
+    if (storageIds.length > 100) throw new Error("At most 100 files at a time.");
+    let dropped = 0;
+    for (const storageId of storageIds) {
+      const file = await ctx.db.system.get(storageId);
+      if (!file || Date.now() - file._creationTime < UNFINISHED_UPLOAD_AGE_MS) continue;
+      if (await deleteUnboundDurableStorage(ctx, storageId)) dropped += 1;
+    }
+    return { dropped };
+  },
+});

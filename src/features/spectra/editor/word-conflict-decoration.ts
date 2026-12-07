@@ -3,6 +3,8 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { changedRanges, wordDiff } from "../collaboration/word-diff";
+import { compareConflictRuns, equationHtml, splitByChanges, type ConflictPiece } from "../components/conflict-runs";
+import type { TextSpan } from "../collaboration/word-diff";
 
 /*
  * A paragraph Word and Spectra both changed, shown where it is.
@@ -21,6 +23,8 @@ export type InPlaceConflict = {
   regionId: string;
   /** Word's paragraph as runs; plain text when it has no rich runs. */
   external: { text: string; runs?: ReadonlyArray<Record<string, unknown>> };
+  /** Spectra's paragraph as runs, so equations compare as equations. */
+  spectra?: { text: string; runs?: ReadonlyArray<Record<string, unknown>> };
   /** A choice already made and on its way. */
   chosen?: WordConflictChoice;
 };
@@ -54,9 +58,10 @@ function findBlock(doc: ProseMirrorNode, blockId: string) {
 function runElement(run: Record<string, unknown>): Node {
   const kind = run.kind;
   if (kind === "equation") {
+    // Drawn as the editor draws it, not as its LaTeX source.
     const span = document.createElement("span");
-    span.className = "spectra-word-conflict-atom";
-    span.textContent = String(run.latex ?? "");
+    span.className = "spectra-word-conflict-equation";
+    span.innerHTML = equationHtml(String(run.latex ?? ""), run.display === "block");
     return span;
   }
   if (kind === "image") {
@@ -119,6 +124,46 @@ function markedRuns(runs: ReadonlyArray<Record<string, unknown>>, spans: Readonl
   });
 }
 
+/** Word's runs drawn as the editor draws them, the parts Spectra's version lacks tinted. */
+function pieceNodes(pieces: readonly ConflictPiece[], changed: readonly TextSpan[]): Node[] {
+  return pieces.map((piece) => {
+    const isChanged = (from: number, to: number) => changed.some((span) => span.start < to && span.end > from);
+    if (piece.kind === "equation" || piece.kind === "image") {
+      const atom = runElement(piece.kind === "equation"
+        ? { kind: "equation", latex: piece.latex, display: piece.display ? "block" : "inline" }
+        : { kind: "image", altText: piece.alt });
+      if (!isChanged(piece.start, piece.end)) return atom;
+      const mark = document.createElement("mark");
+      mark.className = "spectra-word-conflict-changed";
+      mark.append(atom);
+      return mark;
+    }
+    const span = document.createElement("span");
+    if (piece.bold) span.style.fontWeight = "700";
+    if (piece.italic) span.style.fontStyle = "italic";
+    const lines = [piece.underline || piece.href ? "underline" : "", piece.strike ? "line-through" : ""].filter(Boolean);
+    if (lines.length) span.style.textDecoration = lines.join(" ");
+    for (const part of splitByChanges(piece, changed)) {
+      const text = piece.text.slice(part.from, part.to);
+      if (!part.changed) {
+        span.append(document.createTextNode(text));
+        continue;
+      }
+      const mark = document.createElement("mark");
+      mark.className = "spectra-word-conflict-changed";
+      mark.textContent = text;
+      span.append(mark);
+    }
+    return span;
+  });
+}
+
+/** A run's words only: what the paragraph's own text holds beside its equations and pictures. */
+function wordsOf(runs: ReadonlyArray<Record<string, unknown>> | undefined, fallback: string) {
+  if (!runs?.length) return fallback;
+  return runs.map((run) => (run.kind === "text" || run.kind === undefined) && typeof run.text === "string" ? run.text : "").join("");
+}
+
 /** Where each character of a block's text sits in the document. */
 function textPosition(block: { node: ProseMirrorNode; pos: number }, offset: number) {
   let seen = 0;
@@ -153,10 +198,13 @@ function slip(conflict: InPlaceConflict, application: string, choose: ChooseRef,
 
     const body = document.createElement("p");
     body.className = "spectra-word-conflict-text";
-    // Word's runs keep their formatting; the words Spectra's version lacks are tinted inside them.
+    // Word's runs keep their formatting and equations; what Spectra's version lacks is tinted inside them.
     const runs = conflict.external.runs ?? [];
-    const runsText = runs.map((run) => (run.kind === "text" || run.kind === undefined) && typeof run.text === "string" ? run.text : "").join("");
-    if (theirsSpans?.length && runs.length && runsText === conflict.external.text) body.append(...markedRuns(runs, theirsSpans));
+    if (runs.length && conflict.spectra?.runs) {
+      const compared = compareConflictRuns(conflict.spectra, conflict.external);
+      if (compared.external.empty) body.textContent = "Empty paragraph";
+      else body.append(...pieceNodes(compared.external.pieces, conflict.chosen ? [] : compared.external.changed));
+    } else if (theirsSpans?.length && runs.length) body.append(...markedRuns(runs, theirsSpans));
     else if (theirsSpans?.length && conflict.external.text) body.append(...diffElements(conflict.external.text, theirsSpans));
     else if (runs.length) body.append(...runs.map(runElement));
     else body.textContent = conflict.external.text || "Empty paragraph";
@@ -206,7 +254,8 @@ function decorationsFor(doc: ProseMirrorNode, state: WordConflictState, choose: 
     const block = findBlock(doc, conflict.regionId);
     if (!block) continue;
     const key = `spectra-word-conflict:${conflict.regionId}:${conflict.chosen ?? "open"}:${conflict.external.text.length}:${block.node.textContent.length}`;
-    const diff = conflict.chosen ? null : changedRanges(wordDiff(conflict.external.text, block.node.textContent));
+    // Words against words: an equation's source is not part of either paragraph's text here.
+    const diff = conflict.chosen ? null : changedRanges(wordDiff(wordsOf(conflict.external.runs, conflict.external.text), block.node.textContent));
     if (diff) {
       for (const span of diff.after) {
         const from = textPosition(block, span.start);

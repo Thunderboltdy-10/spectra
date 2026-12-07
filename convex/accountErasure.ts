@@ -606,6 +606,7 @@ const ACCOUNT_TABLES: TableStep[] = [
     return NONE;
   }),
   drain((ctx, id, n) => ctx.db.query("nativeOutbox").withIndex("by_account_state", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("manualSyncs").withIndex("by_account_kind", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("bridgeDailyCalls").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("personStorage").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("limitOverrides").withIndex("by_person", (q) => q.eq("accountId", id)).take(n)),

@@ -6,7 +6,7 @@
  */
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { createFolderNode } from "./orgTreeShared";
+import { createFolderNode, sourceFolderName } from "./orgTreeShared";
 
 /** Words that name a level, year or programme rather than the subject. */
 const NOISE = new Set([
@@ -148,7 +148,7 @@ export async function mountFolderChain(
   let parentId = known?.nodeId ?? (await mountPathBase(ctx, accountId, mount.rootOrgNodeId, segments));
   const nodeIds = [...new Set([mount.rootOrgNodeId, parentId])];
   for (const name of segments.slice(known?.depth ?? 0)) {
-    const folder = await childFolder(ctx, accountId, parentId, name);
+    const folder = await childFolder(ctx, accountId, parentId, sourceFolderName(name));
     if (!folder) return { nodeIds, whole: false };
     parentId = folder._id;
     nodeIds.push(parentId);
@@ -173,10 +173,10 @@ export async function ensureMountFolder(
   const known = await knownFolder(ctx, accountId, [mount._id, ...twins], segments);
   let parentId = known?.nodeId ?? (await mountPathBase(ctx, accountId, mount.rootOrgNodeId, segments));
   for (let depth = known?.depth ?? 0; depth < segments.length; depth++) {
-    const name = segments[depth]!;
+    const name = sourceFolderName(segments[depth]!);
     const bridgeFolder = { mountId: mount._id, path: segments.slice(0, depth + 1).join("/") };
     const existing = await childFolder(ctx, accountId, parentId, name);
-    const folder: Doc<"orgNodes"> = existing ?? (await createFolderNode(ctx, { accountId, schoolId, name, parentId }));
+    const folder: Doc<"orgNodes"> = existing ?? (await createFolderNode(ctx, { accountId, schoolId, name, parentId, fromSource: true }));
     // One left by a folder that no longer syncs stands for this one now.
     const standsFor = folder.bridgeFolder ? await ctx.db.get(folder.bridgeFolder.mountId) : null;
     if (standsFor?.state !== "active") await ctx.db.patch(folder._id, { bridgeFolder });

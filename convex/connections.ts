@@ -32,7 +32,7 @@ type SourceKind = "computer" | "notion" | "google" | "microsoft";
 type State = "synced" | "syncing" | "waiting" | "needs-you" | "paused" | "no-access";
 type Cue = { state: State; why?: string };
 
-function deviceCue(device: Doc<"bridgeDevices">, now: number): Cue {
+function deviceCue(device: Doc<"bridgeDevices">, now: number, owed = false): Cue {
   if (now - device.lastSeenAt >= DEVICE_ONLINE_MS) {
     // How long it has been quiet, so an old silence doesn't read like a short wait.
     const days = Math.floor((now - device.lastSeenAt) / 86_400_000);
@@ -40,8 +40,18 @@ function deviceCue(device: Doc<"bridgeDevices">, now: number): Cue {
     return { state: "waiting", why: `${device.name} has been off${since}, or Spectra for desktop is closed there. Its folders catch up when it's back.` };
   }
   if (device.health?.paused) return { state: "paused" };
+  // A folder there waiting for its next try is on its way, not broken (newer Spectra for desktop says so).
+  if (device.health?.problem === "folder-waiting")
+    return { state: "waiting", why: `${device.health.problemFolder ?? "A folder"} waits for its next try on ${device.name}.` };
   if (device.health?.problem) return { state: "needs-you", why: "Something on this computer needs a look." };
+  // Spectra still owes it changes: it isn't in step until they land.
+  if (owed) return { state: "waiting", why: `Changes are waiting to reach ${device.name}.` };
   return { state: "synced" };
+}
+
+/** Whether changes made in Spectra still wait to be written on this computer. One indexed read. */
+async function owesDevice(ctx: QueryCtx, deviceId: Id<"bridgeDevices">) {
+  return Boolean(await ctx.db.query("bridgeWriteRequests").withIndex("by_device_state_retry", (q) => q.eq("deviceId", deviceId).eq("state", "pending")).first());
 }
 
 function accountCue(connection: Doc<"cloudConnections">): Cue {
@@ -127,15 +137,16 @@ export const list = query({
     const loaded = await loadSources(ctx, actor.accountId);
     const { devices, mounts, accounts } = loaded;
     const synced = syncedFoldersOf(loaded, now);
+    const owed = await Promise.all(devices.map((device) => owesDevice(ctx, device._id)));
     const sources = [
-      ...devices.map((device) => {
+      ...devices.map((device, index) => {
         const own = mounts.filter((mount) => mount.deviceId === device._id);
         return {
           key: `computer:${device._id}`,
           kind: "computer" as SourceKind,
           glyph: "computer" as const,
           name: device.name,
-          ...deviceCue(device, now),
+          ...deviceCue(device, now, owed[index]),
           folders: own.filter((mount) => !mount.selectedFile).length,
           files: own.reduce((sum, mount) => sum + mount.fileCount, 0),
         };
@@ -221,7 +232,7 @@ export const source = query({
         kind: "computer" as SourceKind,
         glyph: "computer" as const,
         name: device.name,
-        ...deviceCue(device, now),
+        ...deviceCue(device, now, await owesDevice(ctx, device._id)),
         manage: "/connections/computers",
         folders,
         library: await groupByPlace(ctx, actor.accountId, [...new Set(replicas.filter((replica) => replica.kind === "local").map((replica) => String(replica.workId)))]),

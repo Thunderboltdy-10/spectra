@@ -66,6 +66,10 @@ export default defineSchema({
     /** Where new work is kept. Unset until they've been asked. */
     workStorage: v.optional(v.union(v.literal("device_backup"), v.literal("device_only"), v.literal("cloud"))),
     workBackupEveryHours: v.optional(v.number()),
+    /** When workStorage last went from one choice to another; the next switch waits a week from it. */
+    workStorageChangedAt: v.optional(v.number()),
+    /** What they said after setting up Spectra for desktop: one computer or several. It decides what is recommended. */
+    workComputers: v.optional(v.union(v.literal("one"), v.literal("several"))),
     clerkId: v.string(),
     email: v.string(),
     emailVerified: v.boolean(),
@@ -3335,6 +3339,8 @@ export default defineSchema({
           external: v.string(),
           /** Word's whole paragraph, for showing it in place (docx paragraphs only). */
           externalBlock: v.optional(v.any()),
+          /** Spectra's whole paragraph, so both sides draw the way the editor does. */
+          spectraBlock: v.optional(v.any()),
         }),
       ),
     ),
@@ -3957,6 +3963,8 @@ export default defineSchema({
     changedAt: v.number(),
     dueAt: v.number(),
     attempts: v.number(),
+    /** The next send is a person's Sync now: if it fails, it is not one of the automatic tries. */
+    manual: v.optional(v.boolean()),
     lastError: v.optional(v.string()),
     hourAt: v.optional(v.number()),
     hourSends: v.optional(v.number()),
@@ -3985,6 +3993,15 @@ export default defineSchema({
   // computer is behind Spectra (or ahead of it). Overwritten, never appended:
   // the server brings the two sides together when nobody's editor is open to
   // do it. A parked row ran out of tries and waits for something to change.
+  /** Tries by hand (Sync now, Try now) in the current hour, per kind of sync: manualSyncs.ts. */
+  manualSyncs: defineTable({
+    accountId: v.id("accounts"),
+    kind: v.string(),
+    windowAt: v.number(),
+    count: v.number(),
+    /** The last try counted. */
+    lastAt: v.optional(v.number()),
+  }).index("by_account_kind", ["accountId", "kind"]),
   nativeOutbox: defineTable({
     workId: v.id("spectraArtifacts"),
     accountId: v.id("accounts"),
@@ -4001,6 +4018,8 @@ export default defineSchema({
     changedAt: v.number(),
     dueAt: v.number(),
     attempts: v.number(),
+    /** The next send is a person's Sync now: if it fails, it is not one of the automatic tries. */
+    manual: v.optional(v.boolean()),
     lastError: v.optional(v.string()),
     // What each side looked like when a send of that action last came back
     // fine: the same inputs are never sent again, whatever the flags say.

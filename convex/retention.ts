@@ -169,6 +169,7 @@ export const RETENTION = {
   handIns: { class: "truth", by: "with:accounts", owner: "assignments.ts", rule: "A member's copy and hand-in; it goes with the member." },
   cloudBindings: { class: "cache", by: "cron:sweep-cloud-sync", due: "by_state_due", owner: "cloudConnections.ts", rule: "Cloud files bound to works." },
   nativeOutbox: { class: "ephemeral", by: "cron:sweep-native-outbox", due: "by_state_due", owner: "nativeOutbox.ts", rule: "Writes waiting for a native app." },
+  manualSyncs: { class: "cache", by: "with:accounts", owner: "manualSyncs.ts", rule: "One counter per kind of sync, rewritten each hour it is used." },
   replicaProjectionBases: { class: "cache", by: "with:workReplicas", owner: "replicaProjectionBase.ts", rule: "The base a replica was projected from." },
   replicaTruthMigrations: { class: "trace", by: "kept", owner: "replicas.ts", rule: "One row per finished migration." },
   orgNodeTallies: { class: "cache", by: "with:accounts", owner: "orgNodeTallies.ts", rule: "Live cards per workspace and type; rebuilt from the Library when its shape changes." },

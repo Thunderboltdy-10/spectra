@@ -149,6 +149,7 @@ export function placeScore(place: FindPlace, query: string): number {
   const words = Math.max(0, ...place.words.map((word) => nameScore(word, query) * 0.86));
   const within = place.within ? nameScore(`${place.within} ${place.title}`, query) * 0.7 : 0;
   // Pages are where people go most; a setting needs a closer match to outrank one.
-  const weight = place.kind === "page" ? 1.06 : place.kind === "section" ? 1 : 0.92;
+  // A page inside another sharing a top page's name ("Settings" in Connections) gives way to it.
+  const weight = place.kind === "page" ? (place.within ? 1.05 : 1.06) : place.kind === "section" ? 1 : 0.92;
   return Math.max(own, words, within) * weight;
 }

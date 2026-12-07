@@ -35,8 +35,8 @@ export type QueueRun =
   | { kind: "discovery"; requestIds: string[]; approve: boolean }
   | { kind: "move"; requestId: string; approve: boolean }
   | { kind: "link"; mountId: string; twinMountId: string }
-  /** One file brought in step now; its folder on this computer is looked through again as well. */
-  | { kind: "sync"; workId: string; grantId?: string }
+  /** One file brought in step now (or, with no file, everything waiting); its folder on this computer is looked through again as well. */
+  | { kind: "sync"; workId?: string; grantId?: string }
   | { kind: "reconnect" };
 
 export type QueueAction = { label: string; primary?: boolean; run: QueueRun };
@@ -381,9 +381,16 @@ export function buildQueue(input: QueueInput): HubQueue {
       return stands(file, "up", "Sending to Spectra");
     };
     // Anything waiting on its own can be asked to go now, from any device.
+    // A tried-by-hand counts on its own (manualSyncs.ts), never as one of the automatic tries.
     const retry = (reason: { column: QueueColumn; way: QueueWay }, file: BacklogFile): QueueAction[] =>
       reason.column === "next" && reason.way === "wait" && online && (!device || device.online) && file.why !== "writes-off"
         ? [{ label: "Try now", primary: true, run: { kind: "sync", workId: file.workId, ...(device?.isThisComputer && live ? { grantId } : {}) } }]
+        : [];
+    // Many files waiting for their next try go together: everything waiting, and this folder looked through again.
+    const retryAll = (reason: { column: QueueColumn; way: QueueWay; reason: string }, group: BacklogFile[]): QueueAction[] =>
+      reason.column === "next" && reason.way === "wait" && reason.reason.startsWith("Trying again") && online && (!device || device.online) &&
+      group.every((file) => file.why !== "writes-off")
+        ? [{ label: "Try now", primary: true, run: { kind: "sync", ...(device?.isThisComputer && live ? { grantId } : {}) } }]
         : [];
     const lane = (list: BacklogFile[], read: (file: BacklogFile) => { column: QueueColumn; reason: string; way: QueueWay }, way: "up" | "down") => {
       // Files waiting for the same reason travel as one row once there are many.
@@ -412,7 +419,7 @@ export function buildQueue(input: QueueInput): HubQueue {
             id: `${way}:${grantId}:${reason.reason}`, toward: way, track: `${way}:${grantId}`, column: reason.column, way: reason.way === "wait" || reason.way === "pause" ? reason.way : way,
             grantId, ink, title: `${plural(group.length, "file")} in ${name}`, reason: reason.reason, computer: device?.name, count: group.length,
             detail: group.slice(0, 8).map((file) => baseName(file.path)).join(", ") + (group.length > 8 ? ", and more." : "."),
-            actions: resume,
+            actions: [...resume, ...retryAll(reason, group)],
           });
       }
     };

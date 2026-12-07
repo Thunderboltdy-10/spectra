@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ query: vi.fn(), restore: vi.fn(async () => ["w1"]), summary: vi.fn(async () => ({})), adopt: vi.fn(async () => ({ adopted: 1 })), success: vi.fn(), error: vi.fn() }));
 vi.mock("../../../../../convex/_generated/api", () => ({ api: {
   bridge: { overview: { _name: "overview" } },
-  deviceWorks: Object.fromEntries(["settings", "counts", "choose", "deleteBackups", "onThisComputer", "movable", "backupUploadUrl", "recordBackup", "adoptRestored", "backupsToRestore"].map(_name => [_name, { _name }])),
+  deviceWorks: Object.fromEntries(["settings", "counts", "choose", "deleteBackups", "onThisComputer", "movable", "backupUploadUrl", "recordBackup", "adoptRestored", "backupsToRestore", "sayComputers"].map(_name => [_name, { _name }])),
   deviceMoves: Object.fromEntries(["current", "start", "report"].map(name => [name, { _name: `moves:${name}` }])),
 } }));
 vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: true }), useConvex: () => ({ query: h.query }), useMutation: (ref: { _name: string }) => ref._name === "adoptRestored" ? h.adopt : vi.fn() }));

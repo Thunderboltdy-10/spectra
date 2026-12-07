@@ -45,6 +45,8 @@ type NativeMaterializationRetry = {
 const SLOW_RETRIES_MS = [20_000, 90_000, 5 * 60_000];
 const QUICK_RETRIES = 8;
 const RECONCILE_RETRIES = 5;
+/** Waits before asking a busy choice again; three tries, then the reason shows. */
+export const RESOLUTION_BUSY_WAITS = [600, 1500, 3500] as const;
 
 export type NativeConflict = {
   regionIds: string[];
@@ -55,8 +57,24 @@ export type NativeConflict = {
     external: string;
     /** Word's whole paragraph, when it can be shown in place. */
     externalBlock?: { text?: string; inlineContent?: Array<Record<string, unknown>> };
+    /** Spectra's whole paragraph, so both sides draw as the editor does. */
+    spectraBlock?: { text?: string; inlineContent?: Array<Record<string, unknown>> };
   }>;
 };
+
+function sameStrings(left: readonly string[], right: readonly string[]) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+/** Previews are compared by what they show, not by the object a query handed back. */
+function samePreviews(left: NativeConflict["previews"], right: NativeConflict["previews"]) {
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((preview, index) => {
+    const other = right[index]!;
+    return preview.regionId === other.regionId && preview.spectra === other.spectra && preview.external === other.external &&
+      Boolean(preview.externalBlock) === Boolean(other.externalBlock) && Boolean(preview.spectraBlock) === Boolean(other.spectraBlock);
+  });
+}
 
 /** One side for the whole document, or a choice per clashing paragraph. */
 export type NativeResolution = "word" | "spectra" | { regions: Record<string, "word" | "spectra" | "both"> };
@@ -622,7 +640,7 @@ export function useArtifactNativeSync({
 
   const reconcileNativeRevision = useCallback(
     async (resolution?: NativeResolution) => {
-      const response = await fetch(
+      const send = () => fetch(
         nativeLensRoute(nativeWordDocument, nativeFormat),
         {
           method: "POST",
@@ -641,6 +659,17 @@ export function useArtifactNativeSync({
           }),
         },
       );
+      // The file reported again while the choice was on its way: the same
+      // choice is asked again a few times, each after a longer wait, then the
+      // reason is shown.
+      let response = await send();
+      for (const wait of RESOLUTION_BUSY_WAITS) {
+        if (response.status !== 409) break;
+        const body = (await response.clone().json().catch(() => null)) as { message?: string; error?: string } | null;
+        if (!resolution || /RESOLUTION_STALE|New edits arrived/i.test(`${body?.error ?? ""} ${body?.message ?? ""}`)) break;
+        await new Promise((resolve) => window.setTimeout(resolve, wait));
+        response = await send();
+      }
       const result = (await response.json().catch(() => null)) as {
         state?: string;
         durableNative?: boolean;
@@ -913,11 +942,16 @@ export function useArtifactNativeSync({
     const preservedPartCount = persistedNativeConflict.partNames.length;
     setNativeConflict((current) =>
       current
-        ? {
-            ...current,
-            regionIds: persistedNativeConflict.regionIds,
-            previews: persistedNativeConflict.previews ?? current.previews,
-          }
+        ? // The same clash read again keeps its object, so nothing redraws for it.
+          sameStrings(current.regionIds, persistedNativeConflict.regionIds) &&
+          (!persistedNativeConflict.previews || current.previews === persistedNativeConflict.previews ||
+            samePreviews(current.previews, persistedNativeConflict.previews))
+          ? current
+          : {
+              ...current,
+              regionIds: persistedNativeConflict.regionIds,
+              previews: persistedNativeConflict.previews ?? current.previews,
+            }
         : {
             regionIds: persistedNativeConflict.regionIds,
             previews: persistedNativeConflict.previews,

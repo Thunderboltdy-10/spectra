@@ -79,10 +79,10 @@ type Confirm =
  */
 /**
  * Where the hub shows inside Connections (03): the Computers page (every
- * computer, `device` scrolled to), or Activity's board of what synced and
- * what is still on its way.
+ * computer, `device` scrolled to), Activity's board of what synced and what is
+ * still on its way, or Settings, how every computer syncs.
  */
-export type DevicesEmbed = { mode: "computers"; device?: string } | { mode: "activity" };
+export type DevicesEmbed = { mode: "computers"; device?: string } | { mode: "activity" } | { mode: "settings" };
 
 export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
   const local = useBridgeHealth();
@@ -131,8 +131,8 @@ export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
 
   const thisMac = useThisMac(cloud?.devices, local.reachability === "connected" || local.reachability === "running");
   const model = useMemo(
-    () => devicesModel({ local: { reachability: local.reachability, status: local.status }, cloud, now, sealedId: thisMac.id }),
-    [cloud, local.reachability, local.status, now, thisMac.id],
+    () => devicesModel({ local: { reachability: local.reachability, status: local.status }, cloud, now, sealedId: thisMac.id, backlog }),
+    [backlog, cloud, local.reachability, local.status, now, thisMac.id],
   );
   const here = model.thisComputer;
   // Read after mount: the server cannot tell which computer this is.
@@ -156,10 +156,11 @@ export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
   const go = useCallback((next: HubTab, nextFocus: HubFocus = {}) => {
     setFocus(nextFocus);
     if (next === "activity" && embed.mode !== "activity") router.push("/connections/activity");
+    else if (next === "settings" && embed.mode !== "settings") router.push("/connections/settings");
     else if (next === "files") {
       const place = nextFocus.folder ? places.get(nextFocus.folder) : undefined;
       router.push(place ? `/library?nodeId=${encodeURIComponent(place.nodeId)}` : "/library");
-    } else if (next === "overview" || next === "office" || next === "settings") {
+    } else if (next === "overview" || next === "office") {
       document.querySelector<HTMLElement>(`[data-computer-section="${next}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   }, [embed.mode, places, router]);
@@ -272,11 +273,17 @@ export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
     const folders = here.folders.filter((folder) => folder.actionable && !folder.paused);
     if (!folders.length) return;
     setBusy("sync_now");
-    void syncWorks({}).catch(() => undefined);
+    // What waits in Spectra goes too; past the hour's cap, the folders are still looked through here.
+    const sent = syncWorks({}).then(() => null, (error: unknown) => failureSentence(error));
     const outcomes = await Promise.all(folders.map((folder) => runLocalDeviceAction({ action: "retry_folder", grantId: folder.id })));
+    const refused = await sent;
     setBusy(null);
     const failed = outcomes.find((outcome) => outcome.status === "failed");
-    setNotice(failed ? failed.message : folders.length === 1 ? `Looking through ${folders[0]!.name} again.` : `Looking through ${folders.length} folders again.`);
+    setNotice(
+      failed
+        ? failed.message
+        : refused ?? (folders.length === 1 ? `Looking through ${folders[0]!.name} again.` : `Looking through ${folders.length} folders again.`),
+    );
     void refresh();
   }
 
@@ -295,9 +302,9 @@ export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
         return true;
       }
       if (action.kind === "sync") {
-        await syncWorks({ workId: action.workId as Id<"spectraArtifacts"> });
+        const result = await syncWorks(action.workId ? { workId: action.workId as Id<"spectraArtifacts"> } : {});
         if (action.grantId) void runLocalDeviceAction({ action: "retry_folder", grantId: action.grantId });
-        setNotice("Syncing it now.");
+        setNotice("throttled" in result && result.throttled ? "Already on its way." : action.workId ? "Syncing it now." : "Syncing them now.");
         return true;
       }
       if (action.kind === "discovery") {
@@ -482,15 +489,14 @@ export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
             </>
           ) : null
         }
-        settings={
-          <SettingsSection
-            nativeWrites={nativeWrites}
-            policyReady={Boolean(policy)}
-            onNativeWrites={chooseNativeWrites}
-            newFilesOn={newFilesOn}
-            onNewFiles={(on) => void chooseNewFiles(on)}
-          />
-        }
+      />
+    ) : embed.mode === "settings" ? (
+      <SettingsSection
+        nativeWrites={nativeWrites}
+        policyReady={Boolean(policy)}
+        onNativeWrites={chooseNativeWrites}
+        newFilesOn={newFilesOn}
+        onNewFiles={(on) => void chooseNewFiles(on)}
       />
     ) : (
       <SyncBoard />

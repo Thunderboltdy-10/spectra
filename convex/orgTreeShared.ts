@@ -372,6 +372,7 @@ export const GENERAL_WORKSPACE_DESCRIPTION =
 
 /** Characters a later local mirror could not put in a filename (N3). */
 const RESERVED_NAME_CHARACTERS = /[/\\:*?"<>|]/;
+const RESERVED_NAME_CHARACTERS_ALL = /[/\\:*?"<>|]/g;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/g;
 
 /**
@@ -439,6 +440,20 @@ export function sanitizeNodeName(raw: unknown, fallback = "Untitled") {
     .replace(/\s+/g, " ")
     .trim();
   return (text || fallback).slice(0, MAX_NODE_NAME_LENGTH);
+}
+
+/*
+ * A folder named after something outside Spectra (a OneNote section, a folder
+ * on disk, a course): characters a file name can't hold become look-alikes
+ * that it can, so "Unit 1: Forces" still reads the same and is never refused.
+ */
+const LOOK_ALIKES: Record<string, string> = {
+  "/": "∕", "\\": "⧵", ":": "꞉", "*": "∗", "?": "？",
+  '"': "”", "<": "‹", ">": "›", "|": "ǀ",
+};
+export function sourceFolderName(raw: unknown, fallback = "Untitled") {
+  const name = sanitizeNodeName(raw, fallback).replace(RESERVED_NAME_CHARACTERS_ALL, (character) => LOOK_ALIKES[character] ?? "-");
+  return name === "." || name === ".." ? fallback : name;
 }
 
 /** Names the user types into the tree: validated, with a reason on failure. */
@@ -1222,9 +1237,11 @@ export async function createFolderNode(
     schoolId?: Id<"schools">;
     name: unknown;
     parentId?: Id<"orgNodes"> | null;
+    /** Named after something outside Spectra: repaired, never refused. */
+    fromSource?: boolean;
   },
 ) {
-  const name = assertUserNodeName(params.name);
+  const name = params.fromSource ? sourceFolderName(params.name) : assertUserNodeName(params.name);
   const parent =
     params.parentId != null
       ? await requireOwnNode(ctx, params.parentId, params.accountId)

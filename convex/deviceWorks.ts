@@ -1,4 +1,5 @@
 import { unedited } from "../shared/work-edit";
+import { workStorageLockedUntil } from "../shared/work-storage-lock";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -105,6 +106,10 @@ export const settings = query({
       awaiting: waiting
         .filter((row) => (row.storeId ? row.storeId === storeId : devices.length === 1))
         .map((row) => String(row.artifactId)),
+      /** When the choice last switched; the page counts the week from it. */
+      storageChangedAt: account?.workStorageChangedAt ?? null,
+      /** What they said: one computer or several. Null until asked. */
+      computers: account?.workComputers ?? null,
       backupEveryHours: account?.workBackupEveryHours ?? 24,
       lastBackupAt: recent[0]?.createdAt ?? null,
       lastFullBackupAt: recent.find((row) => row.full)?.createdAt ?? null,
@@ -123,14 +128,32 @@ export const choose = mutation({
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
     const side = (storage: string | null | undefined) => (!storage ? null : storage === "cloud" ? "cloud" as const : "device" as const);
-    const before = side((await ctx.db.get(actor._id))?.workStorage);
+    const account = await ctx.db.get(actor._id);
+    const switching = Boolean(account?.workStorage) && account?.workStorage !== args.storage;
+    const lockedUntil = switching ? workStorageLockedUntil(account?.workStorageChangedAt) : null;
+    if (lockedUntil)
+      throw new Error(
+        `WORK_STORAGE_LOCKED: Where your artifacts are kept changed less than a week ago. It can change again on ${new Date(lockedUntil).toUTCString().slice(0, 16)}.`,
+      );
+    const before = side(account?.workStorage);
     await planMove(ctx, actor._id, side(args.storage)!, { from: before, storeId: args.storeId?.slice(0, 120) });
     const hours = args.backupEveryHours === undefined ? undefined : Math.min(24 * 7, Math.max(1, args.backupEveryHours));
     await ctx.db.patch(actor._id, {
       workStorage: args.storage,
+      ...(switching ? { workStorageChangedAt: Date.now() } : {}),
       ...(hours === undefined ? {} : { workBackupEveryHours: hours }),
     });
     return { storage: args.storage };
+  },
+});
+
+/** One computer or several, asked after Spectra for desktop is set up; it only decides what is recommended. */
+export const sayComputers = mutation({
+  args: { computers: v.union(v.literal("one"), v.literal("several")) },
+  handler: async (ctx, args) => {
+    const actor = await requireSpectraActor(ctx);
+    await ctx.db.patch(actor._id, { workComputers: args.computers });
+    return null;
   },
 });
 

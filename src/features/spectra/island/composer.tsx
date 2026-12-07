@@ -641,14 +641,23 @@ function AgentSwitch({
           {shownAgents.map((item) => (
             <AgentOption key={item.agentId} item={item} />
           ))}
-          {foldedAgents.length ? (
-            <DropdownMenuDisclosure label={shownAgents.length ? "Other agents" : "Agents"} hint={foldedAgents.length}>
-              {foldedAgents.map((item) => (
-                <AgentOption key={item.agentId} item={item} />
-              ))}
-            </DropdownMenuDisclosure>
-          ) : null}
         </DropdownMenuRadioGroup>
+        {foldedAgents.length ? (
+          // Every other agent opens to the side, the way Model does, so the menu keeps its height.
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <span className="flex-1">{shownAgents.length ? "Other agents" : "Agents"}</span>
+              <span className="text-micro text-[var(--text-tertiary)]">{foldedAgents.length}</span>
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent layer="toast" className="max-h-[min(24rem,calc(100vh-24px))] min-w-[15rem] max-w-[min(22rem,calc(100vw-24px))] overflow-y-auto">
+              <DropdownMenuRadioGroup value={value} onValueChange={(next) => onChoose(next === "auto" ? null : next)}>
+                {foldedAgents.map((item) => (
+                  <AgentOption key={item.agentId} item={item} />
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ) : null}
         <DropdownMenuSeparator />
         <RuntimeControls threadId={threadId} />
       </DropdownMenuContent>

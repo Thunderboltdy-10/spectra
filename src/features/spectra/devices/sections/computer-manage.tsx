@@ -22,7 +22,6 @@ export function ComputerManage({
   bridgeMissing,
   notice,
   actions,
-  settings,
 }: {
   /** A computer's cloud id to bring into view. */
   device?: string;
@@ -30,7 +29,6 @@ export function ComputerManage({
   bridgeMissing: boolean;
   notice?: string;
   actions: ReactNode;
-  settings: ReactNode;
 }) {
   const hub = useHub();
   const { here, model, now } = hub;
@@ -113,13 +111,6 @@ export function ComputerManage({
           <OfficeSection />
         </section>
       ) : null}
-
-      <section className="cx-computer-section" data-computer-section="settings" aria-labelledby="cx-computer-settings">
-        <h2 id="cx-computer-settings" className="sr-only">
-          How every computer syncs
-        </h2>
-        {settings}
-      </section>
 
     </div>
   );

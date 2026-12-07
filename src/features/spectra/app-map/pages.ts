@@ -262,7 +262,7 @@ const PAGES: readonly PageManifest[] = [
     follow: { key: "connections", keywords: ["accounts", "google", "microsoft", "onedrive", "notion", "outlook", "integrations"] },
     openCommand: "app.devices.open",
     aliases: ["/connections/accounts", "/profile/connections"],
-    subPages: ["connections", "devices", "connections.activity"],
+    subPages: ["connections", "devices", "connections.activity", "connections.settings"],
     sections: [
       { id: "map", title: "Map", purpose: "Spectra in the middle, computers on the left, accounts on the right, each line showing its state." },
       { id: "needs-you", title: "Needs you", purpose: "What a connection needs from the person, with the button that fixes it." },
@@ -283,8 +283,8 @@ const PAGES: readonly PageManifest[] = [
     aliases: ["/devices"],
     parent: "connections",
     title: "Computers",
-    purpose: "Every computer on one page: its folders and controls, Office on this computer, and how every computer syncs.",
-    aiPurpose: "The person's computers (Spectra for desktop): each one's card with folders, pause and sync, Office on this computer, and the sync choices every computer shares.",
+    purpose: "Every computer on one page: its folders and controls, and Office on this computer.",
+    aiPurpose: "The person's computers (Spectra for desktop): each one's card with folders, pause and sync, and Office on this computer. How they sync is Connections › Settings.",
     audience: MEMBERS,
     follow: { key: "devices", target: { flag: "connect" }, keywords: ["computers", "desktop", "folders"] },
     objects: ["connection"],
@@ -293,7 +293,6 @@ const PAGES: readonly PageManifest[] = [
     sections: [
       { id: "overview", title: "Your computers", purpose: "Each computer's card: its folders, what syncs, pause and remove." },
       { id: "office", title: "Office on this computer", purpose: "Word, Excel and PowerPoint files opened from Spectra." },
-      { id: "settings", title: "How every computer syncs", purpose: "Where artifacts are kept, new files, saving back to desktop files, structure and what to skip." },
     ],
     actions: [
       { command: "devices.pair", placement: "section", section: "overview", words: ["connect computer", "install", "link"] },
@@ -312,6 +311,23 @@ const PAGES: readonly PageManifest[] = [
     sections: [{ id: "activity", title: "Activity", purpose: "Waiting for you, On its way and Synced lately, side by side." }],
     since: { release: "2026.12", note: "One feed of syncing across computers and accounts." },
     changed: { release: "2026.12", note: "Activity shows what is on its way and what synced lately, not a full log." },
+  },
+  {
+    id: "connections.settings",
+    route: "/connections/settings",
+    parent: "connections",
+    title: "Settings",
+    purpose: "How every computer syncs: where artifacts are kept, new files, saving back to desktop files, structure and what to skip.",
+    aiPurpose: "The sync choices every computer shares: where artifacts are kept (on this computer, with a backup, or online) and its move's progress, new files, writing back to desktop files, folder structure and what to skip.",
+    audience: MEMBERS,
+    follow: { key: "connections-settings", keywords: ["sync settings", "where artifacts are kept", "backup", "online", "storage"] },
+    objects: ["connection"],
+    aiNotes: ["Spectra for desktop is the app's name on screen; never say Bridge.", "Each switch of where artifacts are kept is confirmed by the person and then locked for 7 days (the first choice is not). The recommendation follows how many computers they said they use: a backup for one, online for several."],
+    sections: [
+      { id: "storage", title: "Where your artifacts are kept", purpose: "On this computer, with a backup, or online, and the progress of a move between them." },
+      { id: "syncing", title: "Syncing", purpose: "New files, saving back to desktop files, structure and what to skip." },
+    ],
+    since: { release: "2026.12", note: "Sync settings have their own page under Connections." },
   },
   {
     id: "profile",

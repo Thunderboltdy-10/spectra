@@ -109,6 +109,7 @@ export function StudioNote({
   keep,
   wide = false,
   role = "status",
+  quiet = false,
 }: {
   artifactId: string;
   /** What it says now: a new identity is a new note, even after the last was closed. */
@@ -121,6 +122,8 @@ export function StudioNote({
   keep?: NoticeKeep;
   wide?: boolean;
   role?: "alert" | "status" | "note";
+  /** Goes straight to the mark beside the title instead of floating over the work first. */
+  quiet?: boolean;
 }) {
   const slot = useContext(SlotContext);
   const tray = useContext(TrayContext);
@@ -138,7 +141,7 @@ export function StudioNote({
     settled.add(id);
     setSettledHere(true);
   };
-  const resting = Boolean(tray) && (settledHere || settled.has(id) || slot === null);
+  const resting = Boolean(tray) && (quiet || settledHere || settled.has(id) || slot === null);
 
   // A new note floats for a moment, longer while the pointer is on it.
   useEffect(() => {

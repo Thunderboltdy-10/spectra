@@ -20,6 +20,7 @@ import { raiseNeedsYou } from "./needsYou";
 import { blobStoreConfig } from "./blobStore";
 import { blobAddress, blobReadExpiry } from "../shared/blob-signing";
 import { addConnectorSend, connectorSendsToday } from "./costCanary";
+import { retryAfterFailure } from "./manualSyncs";
 import { dropConnectionLayers } from "./calendarLayers";
 import {
   BINDINGS_PER_WORK, DAY_MS, PERSON_SENDS_PER_DAY, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
@@ -319,6 +320,8 @@ export const finish = internalMutation({
     const row = await ctx.db.get(args.bindingId);
     if (!row || row.state !== "sending" || row.sentGeneration !== args.generation) return { state: "stale" as const };
     const at = Date.now();
+    // Whatever came of it, the person's Sync now is answered; what follows is automatic.
+    if (row.manual) await ctx.db.patch(row._id, { manual: undefined });
     if (row.lastError === LAST_COPY) {
       // The last read before the person cut the link: the copy is as new as it gets.
       await cutAfterLastCopy(ctx, row);
@@ -354,12 +357,13 @@ export const finish = internalMutation({
         await wait(ctx, row, at + rateLimitDelay(Number(limited[1] ?? 0) * 1_000, row.changedAt, at), { lastError: note });
         return { state: "retrying" as const };
       }
-      const delay = RETRY_DELAYS_MS[row.attempts];
-      if (PARKED_ERRORS.some((code) => error.includes(code)) || delay === undefined) {
+      // A Sync now that failed is not one of the automatic tries: the count and backoff stay.
+      const next = retryAfterFailure(RETRY_DELAYS_MS, row.attempts, row.manual === true);
+      if (PARKED_ERRORS.some((code) => error.includes(code)) || !next) {
         await park(ctx, row, error);
         return { state: "parked" as const };
       }
-      await wait(ctx, row, at + delay, { attempts: row.attempts + 1, lastError: note });
+      await wait(ctx, row, at + next.delay, { attempts: next.attempts, lastError: note });
       return { state: "retrying" as const };
     }
     if (flapping(row, at)) {

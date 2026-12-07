@@ -1056,7 +1056,7 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     area: "managebac",
     title: "Sync school records now",
     description: "Sync chosen kinds of school records from ManageBac now.",
-    server: ["school:syncNow"],
+    server: ["school:syncNow", "school:countSyncNow"],
     reach: user("The School page's Sync now button. Spectra refreshes the same records through Sync ManageBac."),
   },
   {
@@ -1273,6 +1273,7 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "spectraArtifactLinks:establish":
     "Keeps the links an artifact's own references imply; Spectra links work through spectraArtifactLinks:create.",
   "deviceWorks:choose": DEVICE_WORK_PLUMBING,
+  "deviceWorks:sayComputers": DEVICE_WORK_PLUMBING,
   "deviceWorks:awaitDevice": DEVICE_WORK_PLUMBING,
   "deviceWorks:stopAwaiting": DEVICE_WORK_PLUMBING,
   "deviceWorks:adoptRestored": DEVICE_WORK_PLUMBING,

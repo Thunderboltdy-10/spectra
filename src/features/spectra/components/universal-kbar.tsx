@@ -62,6 +62,7 @@ import {
   type Glyph,
 } from "../find/find-rows";
 import { useOutsideFinds } from "../find/use-outside-finds";
+import { syncNowFailure } from "../sync/manual-sync";
 
 /*
  * Ctrl+K (docs/workspace/01-map.md, "Ctrl+K: find, open and do"). One box,
@@ -554,7 +555,7 @@ export function UniversalKBar() {
         } else if (row.action.id === "sync-now") {
           void syncNow({})
             .then((answer) => toast.success((answer as { throttled?: boolean }).throttled ? "Already syncing. It'll be done in a moment." : "Syncing your computers now."))
-            .catch(() => toast.error("Syncing didn't start. Try again."));
+            .catch((error) => toast.error(syncNowFailure(error, "Syncing didn't start. Try again.")));
         }
         return;
       case "destination": {

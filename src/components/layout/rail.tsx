@@ -410,10 +410,10 @@ export function Rail() {
             const destination = destinations.find((item) => item.key === key);
             if (!destination) return null;
             const previous = destinations.find((item) => item.key === destinationOrder.order[index - 1]);
-            // The everyday pages, then the tools under a hairline, then the admin pages under their label.
-            const opensGroup = previous && previous.group !== destination.group;
+            // The everyday pages and the tools run together; the admin pages sit under their label.
+            const opensGroup = previous && previous.group !== destination.group && destination.group === "admin";
             const groupStart = opensGroup ? (
-              destination.group === "admin" && !collapsed ? (
+              !collapsed ? (
                 <span key={`${key}-group`} data-sidebar-expanded="" className="spectra-rail-group-label">Admin</span>
               ) : (
                 <span key={`${key}-group`} aria-hidden="true" className="spectra-rail-group-rule" />
@@ -508,18 +508,17 @@ export function Rail() {
 
         {collapsed ? null : (
           <div className="shrink-0 px-2 pb-1">
-            <Link
-              href="/settings"
-              data-rail-item="settings"
-              aria-current={pathname?.startsWith("/settings") ? "page" : undefined}
-              className={cn(
-                "flex h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-ui font-medium outline-none transition-colors duration-[var(--motion-fast)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]",
-                pathname?.startsWith("/settings") ? "spectra-rail-current text-[var(--text-primary)]" : "text-[var(--text-secondary)] hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)]",
-              )}
+            <button
+              type="button"
+              aria-keyshortcuts="Control+K"
+              onClick={() => spectraBus.emit("shell.openCommandBar", {})}
+              {...commandTarget("work.search")}
+              className="flex h-9 w-full items-center gap-2.5 rounded-control px-2.5 text-ui font-medium text-[var(--text-secondary)] outline-none transition-colors duration-[var(--motion-fast)] hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
             >
-              <Icon name="settings" size={18} aria-hidden="true" />
-              <span data-sidebar-expanded="">Settings</span>
-            </Link>
+              <Icon name="search" size={18} aria-hidden="true" />
+              <span data-sidebar-expanded="" className="flex-1 text-left">Search</span>
+              <kbd className="text-micro font-normal text-[var(--text-tertiary)]">Ctrl K</kbd>
+            </button>
           </div>
         )}
 
@@ -527,18 +526,26 @@ export function Rail() {
           <div className={collapsed ? undefined : "min-w-0 flex-1"}>
             <AccountMenu identity={identity} collapsed={collapsed} />
           </div>
-          <Tooltip label="Search" shortcut="Ctrl K" side={collapsed ? "right" : "top"}>
-            <button
-              type="button"
-              aria-label="Search"
-              aria-keyshortcuts="Control+K"
-              className="feedback-trigger"
-              onClick={() => spectraBus.emit("shell.openCommandBar", {})}
-              {...commandTarget("work.search")}
-            >
-              <Icon name="search" size={16} aria-hidden="true" />
-            </button>
-          </Tooltip>
+          {collapsed ? (
+            <Tooltip label="Search" shortcut="Ctrl K" side="right">
+              <button
+                type="button"
+                aria-label="Search"
+                aria-keyshortcuts="Control+K"
+                className="feedback-trigger"
+                onClick={() => spectraBus.emit("shell.openCommandBar", {})}
+                {...commandTarget("work.search")}
+              >
+                <Icon name="search" size={16} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          ) : (
+            <Tooltip label="Settings" side="top">
+              <Link href="/settings" data-rail-item="settings" aria-label="Settings" className="feedback-trigger" aria-current={pathname?.startsWith("/settings") ? "page" : undefined}>
+                <Icon name="settings" size={16} aria-hidden="true" />
+              </Link>
+            </Tooltip>
+          )}
           <Tooltip label="Notifications" side={collapsed ? "right" : "top"}>
             <button
               type="button"
@@ -548,8 +555,11 @@ export function Rail() {
                 notifications.unreadCount ? `${notifications.unreadCount} unread` : null,
               ].filter(Boolean).join(", ")}
               aria-expanded={notificationsOpen}
+              data-notifications-bell=""
               className="feedback-trigger relative"
               onClick={() => {
+                // Pressed again while open, it puts the panel away.
+                if (notificationsOpen) return setNotificationsOpen(false);
                 setNotificationsOpen(true);
                 void notifications.refresh();
               }}
@@ -888,7 +898,7 @@ function NotificationsPanel({
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (target && !panelRef.current?.contains(target) && !target.closest("[data-account-row], [role='menu']")) onClose();
+      if (target && !panelRef.current?.contains(target) && !target.closest("[data-account-row], [role='menu'], [data-notifications-bell]")) onClose();
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onPointer);

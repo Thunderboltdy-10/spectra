@@ -11,6 +11,7 @@ import { useAuthedArgs } from "../data/use-authed-args";
 import { cueFromBinding } from "../sync/states";
 import { CloudLinkDialog, type CloudLinkIntent } from "./cloud-link-dialog";
 import { KINDS_FOR_TYPE, KIND_NAME, bindingStatus, type CloudBinding, type CloudKind } from "./cloud-links";
+import { syncNowFailure } from "../sync/manual-sync";
 
 /*
  * A work's links to Notion and Google, in its More menu: where each one is,
@@ -70,7 +71,7 @@ export function useCloudLinks(work: Work, owner: boolean) {
           onSelect={() =>
             void syncNow({ workId: work._id as never })
               .then(() => toast.success("Syncing now."))
-              .catch(() => toast.error("Sync couldn't start. Try again."))
+              .catch((error) => toast.error(syncNowFailure(error, "Sync couldn't start. Try again.")))
           }
         >
           <RefreshCw className="h-4 w-4" /> Sync now

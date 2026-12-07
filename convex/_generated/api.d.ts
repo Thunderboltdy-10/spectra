@@ -120,6 +120,7 @@ import type * as managebacProjectionAction from "../managebacProjectionAction.js
 import type * as managebacProjectionContract from "../managebacProjectionContract.js";
 import type * as managebacProjectionJobs from "../managebacProjectionJobs.js";
 import type * as managebacVisibility from "../managebacVisibility.js";
+import type * as manualSyncs from "../manualSyncs.js";
 import type * as memberships from "../memberships.js";
 import type * as memory from "../memory.js";
 import type * as memoryEmbeddingPolicy from "../memoryEmbeddingPolicy.js";
@@ -342,6 +343,7 @@ declare const fullApi: ApiFromModules<{
   managebacProjectionContract: typeof managebacProjectionContract;
   managebacProjectionJobs: typeof managebacProjectionJobs;
   managebacVisibility: typeof managebacVisibility;
+  manualSyncs: typeof manualSyncs;
   memberships: typeof memberships;
   memory: typeof memory;
   memoryEmbeddingPolicy: typeof memoryEmbeddingPolicy;

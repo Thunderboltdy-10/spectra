@@ -195,6 +195,11 @@ export function DevicesPage({ embed }: { embed: DevicesEmbed }) {
       selectFilesParam.current = query.get("select") === "files";
       window.history.replaceState(window.history.state, "", DEVICES_HREF);
     }
+    // "A OneNote notebook" from the Add sheet: its picker opens here.
+    if (query.get("notebooks") === "1") {
+      setNotebooks({});
+      window.history.replaceState(window.history.state, "", DEVICES_HREF);
+    }
     return pairing.subscribe(() => setWantTick((tick) => tick + 1));
   }, [pairing]);
   // The tour walks through each section while the page is showing.

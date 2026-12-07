@@ -19,12 +19,14 @@ import { cueFromBinding } from "../sync/states";
 import { plural, type AccountOverview } from "./model";
 import { syncNowFailure } from "../sync/manual-sync";
 import { moveProgress } from "../devices/work-home-choice";
+import { useImportJobs } from "../connectors/background-imports";
 
 /*
  * Connections › Activity (03): not a log of everything, but what is still on
- * its way and what arrived last, side by side, from every computer and
- * account. What waits for a person comes first, with the button that settles
- * it. Each line opens its file.
+ * its way and what arrived last, from every computer and account. What waits
+ * for a person comes first, with the button that settles it. Then a narrow
+ * live margin (what is moving, and when each connection last brought
+ * something in) beside the history, a day at a time. Each line opens its file.
  */
 
 type CloudRow = {
@@ -54,7 +56,7 @@ type Line = {
   cloud?: { row: CloudRow; account?: AccountOverview };
 };
 
-const RECENT_SHOWN = 12;
+const RECENT_SHOWN = 30;
 const WAY_SHOWN = 12;
 
 export function SyncBoard() {
@@ -63,6 +65,8 @@ export function SyncBoard() {
   const feed = useQuery(api.cloudConnections.activity, {}) as { rows: CloudRow[]; more: boolean } | undefined;
   const overview = useQuery(api.cloudConnections.overview, {}) as { connections: AccountOverview[] } | undefined;
   const move = useQuery(api.deviceMoves.current, {});
+  const walks = useQuery(api.sourceMounts.waiting, {});
+  const jobs = useImportJobs();
   const [only, setOnly] = useState<string | null>(null);
 
   const known = useMemo(() => {
@@ -120,10 +124,33 @@ export function SyncBoard() {
       ...(told.done || told.share === null ? {} : { progress: { synced: move.moved + move.stayed + move.left, total: move.total ?? 0 } }),
     };
   })();
+  // A folder still coming in after the Add sheet closed (connectors/source-walks.tsx).
+  const filling = (title: string, count: number, retryAt: number | null | undefined) =>
+    retryAt && retryAt > Date.now()
+      ? `Didn't answer; tries again at ${new Date(retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+      : count > 0 ? `Adding files, ${count.toLocaleString()} so far` : `Adding files from ${title}`;
+  const importLines: Line[] = [
+    ...(walks ?? []).filter((walk) => walk.walking).map((walk) => ({
+      id: `walk:${walk.sourceMountId}`,
+      title: walk.title,
+      reason: filling(walk.title, walk.fileCount, walk.retryAt),
+      sourceKey: `cloud:${walk.connectionId}`,
+      at: walk.seenAt,
+      ...(walk.rootNodeId ? { href: `/library?nodeId=${encodeURIComponent(walk.rootNodeId)}` } : {}),
+    })),
+    ...jobs.filter((job) => !job.backoff.stopped).map((job) => ({
+      id: `job:${job.id}`,
+      title: job.title,
+      reason: filling(job.title, job.added, job.backoff.nextAt),
+      sourceKey: `cloud:${job.connectionId}`,
+      ...(job.folderNodeId ? { href: `/library?nodeId=${encodeURIComponent(job.folderNodeId)}` } : {}),
+    })),
+  ];
   const cloudRows = feed?.rows ?? [];
   const waiting = hub.queue.needs.map(fromQueue);
   const onTheWay = [
     ...(moveLine && move?.state !== "done" ? [moveLine] : []),
+    ...importLines,
     ...hub.queue.now.map(fromQueue),
     ...hub.queue.next.map(fromQueue),
     ...cloudRows.filter((row) => row.state !== "settled").map(fromCloud),
@@ -140,6 +167,22 @@ export function SyncBoard() {
   const shownRecent = recent.filter(keep);
   const today = hub.queue.today.up + hub.queue.today.down + cloudRows.filter((row) => row.state === "settled" && row.syncedAt && isToday(row.syncedAt)).length;
   const loading = feed === undefined || sources === undefined;
+
+  // The history, a day at a time: Today, Yesterday, then the date.
+  const days = byDay(shownRecent.slice(0, RECENT_SHOWN));
+  // When each connection last brought something in, from what is listed here.
+  const lastBySource = (() => {
+    const seen = new Map<string, { source: ConnectedSource; at: number; today: number }>();
+    for (const line of recent) {
+      const source = known.get(line.sourceKey);
+      if (!source || !line.at) continue;
+      const entry = seen.get(source.key) ?? { source, at: line.at, today: 0 };
+      entry.at = Math.max(entry.at, line.at);
+      if (isToday(line.at)) entry.today += 1;
+      seen.set(source.key, entry);
+    }
+    return [...seen.values()].sort((a, b) => b.at - a.at);
+  })();
 
   // Filter chips only for sources that have something here.
   const present = new Set([...waiting, ...onTheWay, ...recent].map((line) => line.sourceKey));
@@ -196,42 +239,72 @@ export function SyncBoard() {
       ) : null}
 
       <div className="cx-lanes">
-        <section className="cx-lane" aria-labelledby="cx-lane-way" data-lane="way">
-          <h2 id="cx-lane-way" className="cx-heading">
-            <Icon name="syncing" size={14} animate={hub.queue.now.length > 0} />
-            On its way
-            {shownWay.length ? <span className="cx-lane-count">{shownWay.length}</span> : null}
-          </h2>
-          {loading ? (
-            <div className="cx-lane-ghost" data-life-ghost aria-hidden />
-          ) : shownWay.length ? (
-            <ul className="cx-lane-list">
-              {shownWay.slice(0, WAY_SHOWN).map((line) => (
-                <BoardRow key={line.id} line={line} source={known.get(line.sourceKey)} now={hub.now} />
-              ))}
-            </ul>
-          ) : (
-            <p className="cx-lane-empty">
-              <Icon name="done" size={16} />
-              Everything is sent.
-            </p>
-          )}
-          {shownWay.length > WAY_SHOWN ? <p className="cx-quiet">And {shownWay.length - WAY_SHOWN} more after these.</p> : null}
-        </section>
+        <aside className="cx-now" aria-label="Now">
+          <section className="cx-lane" aria-labelledby="cx-lane-way" data-lane="way">
+            <h2 id="cx-lane-way" className="cx-heading">
+              <Icon name="syncing" size={14} animate={hub.queue.now.length > 0} />
+              On its way
+              {shownWay.length ? <span className="cx-lane-count">{shownWay.length}</span> : null}
+            </h2>
+            {loading ? (
+              <div className="cx-lane-ghost" data-life-ghost aria-hidden />
+            ) : shownWay.length ? (
+              <ul className="cx-lane-list">
+                {shownWay.slice(0, WAY_SHOWN).map((line) => (
+                  <BoardRow key={line.id} line={line} source={known.get(line.sourceKey)} now={hub.now} />
+                ))}
+              </ul>
+            ) : (
+              <p className="cx-lane-empty">
+                <Icon name="done" size={16} />
+                Everything is sent.
+              </p>
+            )}
+            {shownWay.length > WAY_SHOWN ? <p className="cx-quiet">And {shownWay.length - WAY_SHOWN} more after these.</p> : null}
+          </section>
+          {!loading && lastBySource.length ? (
+            <section className="cx-lane" aria-labelledby="cx-lane-last">
+              <h2 id="cx-lane-last" className="cx-heading">
+                Last synced
+              </h2>
+              <ul className="cx-last">
+                {lastBySource.map(({ source, at, today: count }) => (
+                  <li key={source.key} className="cx-last-row" data-dim={(only && only !== source.key) || undefined}>
+                    <span className="cx-last-glyph" aria-hidden style={{ "--cx-tint": sourceTint(source) } as CSSProperties}>
+                      <Icon name={source.glyph} size={13} />
+                    </span>
+                    <span className="cx-last-name">{source.name}</span>
+                    <span className="cx-last-when">
+                      {count ? <span className="cx-last-count">{count} today</span> : null}
+                      <time dateTime={new Date(at).toISOString()}>{shortWhen(at, hub.now)}</time>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </aside>
 
-        <section className="cx-lane" aria-labelledby="cx-lane-recent" data-lane="recent">
-          <h2 id="cx-lane-recent" className="cx-heading">
-            <Icon name="done" size={14} />
+        <section className="cx-lane cx-ledger" aria-labelledby="cx-lane-recent" data-lane="recent">
+          <h2 id="cx-lane-recent" className="sr-only">
             Synced lately
           </h2>
           {loading ? (
             <div className="cx-lane-ghost" data-life-ghost aria-hidden />
-          ) : shownRecent.length ? (
-            <ol className="cx-lane-list">
-              {shownRecent.slice(0, RECENT_SHOWN).map((line) => (
-                <BoardRow key={line.id} line={line} source={known.get(line.sourceKey)} now={hub.now} />
-              ))}
-            </ol>
+          ) : days.length ? (
+            days.map((day) => (
+              <section key={day.key} className="cx-day" aria-labelledby={`cx-day-${day.key}`}>
+                <h3 id={`cx-day-${day.key}`} className="cx-day-head">
+                  {day.label}
+                  <span className="cx-day-count">{day.lines.length.toLocaleString()} synced</span>
+                </h3>
+                <ol className="cx-day-list">
+                  {day.lines.map((line) => (
+                    <BoardRow key={line.id} line={line} source={known.get(line.sourceKey)} now={hub.now} clock={!day.today} />
+                  ))}
+                </ol>
+              </section>
+            ))
           ) : (
             <p className="cx-lane-empty">
               Nothing has synced yet.{" "}
@@ -246,7 +319,20 @@ export function SyncBoard() {
   );
 }
 
-function BoardRow({ line, source, now, withActions }: { line: Line; source?: ConnectedSource; now: number; withActions?: boolean }) {
+function BoardRow({
+  line,
+  source,
+  now,
+  withActions,
+  clock,
+}: {
+  line: Line;
+  source?: ConnectedSource;
+  now: number;
+  withActions?: boolean;
+  /** Under a past day's heading the time of day says more than "28 Nov" again. */
+  clock?: boolean;
+}) {
   const tint = source ? sourceTint(source) : "var(--text-tertiary)";
   const glyph: IconName = source?.glyph ?? (line.sourceKey.startsWith("computer:") ? "computer" : "link");
   const share = line.progress && line.progress.total > 0 ? Math.min(1, line.progress.synced / line.progress.total) : null;
@@ -282,7 +368,7 @@ function BoardRow({ line, source, now, withActions }: { line: Line; source?: Con
         />
       ) : null}
       <time className="cx-board-when" dateTime={line.at ? new Date(line.at).toISOString() : undefined}>
-        {line.at ? shortWhen(line.at, now) : ""}
+        {line.at ? (clock ? new Date(line.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : shortWhen(line.at, now)) : ""}
       </time>
     </>
   );
@@ -343,6 +429,32 @@ function CloudTryNow({ workId }: { workId: string }) {
       </Button>
     </span>
   );
+}
+
+type Day = { key: string; label: string; today: boolean; lines: Line[] };
+
+/** Lines already newest first, cut into days. */
+function byDay(lines: Line[]): Day[] {
+  const days: Day[] = [];
+  const now = new Date();
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString();
+  for (const line of lines) {
+    const date = new Date(line.at ?? 0);
+    const key = date.toDateString();
+    let day = days[days.length - 1];
+    if (!day || day.key !== key) {
+      const today = key === now.toDateString();
+      const label = today
+        ? "Today"
+        : key === yesterday
+          ? "Yesterday"
+          : date.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+      day = { key, label, today, lines: [] };
+      days.push(day);
+    }
+    day.lines.push(line);
+  }
+  return days;
 }
 
 function isToday(at: number) {

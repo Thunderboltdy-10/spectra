@@ -107,6 +107,8 @@ export function DeviceCard({
   const standing = useClosedNotice(`device-update:${lifeKey}:${updateWords}`, "device");
   const closeUpdate = () => (updateMessage ? onCloseUpdate?.() : standing.close());
   const manualUpdate = /too old|could not be installed/i.test(updateNote ?? "");
+  // The state's word says it when all is well; a sentence shows only when it asks for something.
+  const says = device.tone === "attention" || device.tone === "paused" || device.tone === "offline" ? (device.problem ?? device.detail) : null;
 
   return (
     <article
@@ -119,17 +121,14 @@ export function DeviceCard({
     >
       <header className="device-card-head">
         <span aria-hidden className="device-card-light" />
-        <div className="min-w-0 flex-1">
-          <h3 id={`device-${lifeKey}`} data-device-name className="device-card-name">
-            {device.name}
-          </h3>
-          <p data-device-meta className="device-card-meta">
-            <SyncStateMark cue={cueFromDeviceWord(device.label, device.problem ?? device.detail)} className="mr-1 align-[-2px]" />
-            <span className="font-medium text-[var(--text-primary)]">{SYNC_STATES[cueFromDeviceWord(device.label).state].word}.</span> {device.problem ?? device.detail}
-          </p>
-          {device.uploadsHeld ? <SendRestToday /> : null}
-        </div>
+        <h3 id={`device-${lifeKey}`} data-device-name className="device-card-name">
+          {device.name}
+        </h3>
         {device.isThisComputer ? <span className="device-card-here">This computer</span> : null}
+        <span data-device-meta className="device-card-state" title={says ? undefined : device.detail}>
+          <SyncStateMark cue={cueFromDeviceWord(device.label, device.problem ?? device.detail)} />
+          {SYNC_STATES[cueFromDeviceWord(device.label).state].word}
+        </span>
         {local || (onRemove && device.id) ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -152,6 +151,8 @@ export function DeviceCard({
           </DropdownMenu>
         ) : null}
       </header>
+      {says ? <p className="device-card-meta" data-tone={device.tone}>{says}</p> : null}
+      {device.uploadsHeld ? <SendRestToday /> : null}
 
       {inside ? (
         <section ref={focusOnce} tabIndex={-1} aria-label={inside.name} className="device-opened" style={ink(device, inside)} data-tone={inside.tone} data-paused={inside.paused || undefined}>

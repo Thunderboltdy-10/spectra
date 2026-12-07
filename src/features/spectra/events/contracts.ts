@@ -172,6 +172,8 @@ export type SpectraEvents = {
   /** The user opened a notification from the island; the account's notifications act on it. */
   "notifications.choose": { id: string };
   "work.unavailable": { workId: string };
+  /** Works dragged from the Library onto the one open beside it: they open side by side, snapped to that side. */
+  "work.tileBeside": { besideId: string; side: "left" | "right" | "top" | "bottom"; works: Array<{ id: string; title: string; type?: string }> };
   "work.updated": { workId: string; origin: "human" | "ai" | "system" };
   "run.changed": { runId: string };
   /** Open a run's details: what it did, step by step (a failed run's "Open logs"). */

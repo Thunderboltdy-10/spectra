@@ -16,7 +16,7 @@ import type { WorkPicking } from "./library-note";
 import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
 import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
-import { isPlaceNode, useTreeChildren, type TreeNode } from "./tree-client";
+import { isPlaceNode, useShelfFolders, useTreeChildren, type TreeNode } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
 import { ShelfSection, useShelfFold } from "./shelf-fold";
 import { PlaceSharing } from "../sharing/place-sharing";
@@ -119,7 +119,9 @@ export function ClassShelf({
   const [allMonths, setAllMonths] = useState(false);
   const { loading, ahead, behind } = useClassTasks(providerClassId, now);
   // Read apart: a class's tasks outnumber its works, and would fill the page before any of them.
-  const children = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 60, withoutThreads: true, withoutType: TASK_TYPE });
+  const children = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 60, withoutThreads: true, withoutType: [TASK_TYPE, "folder"] });
+  // Folders in the class's own order, apart from the work, so a sync adding folders moves nothing already here.
+  const shelfFolders = useShelfFolders(folderId);
   const taskNodes = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 100, typeFilter: TASK_TYPE, enabled: !tasksHidden });
   const loadRest = useLoadOnApproach(children.status, children.loadMore);
   const shared = useSharedWorks(workspaceId);
@@ -128,7 +130,7 @@ export function ClassShelf({
   const moveInto = useShelfMoveInto();
   const gather = useShelfGather(({ nodeId, intoPlaceId }) => (intoPlaceId ? moveInto(nodeId, intoPlaceId) : undefined), !picking);
 
-  const folders = children.nodes.filter(isPlaceNode);
+  const folders = [...shelfFolders.nodes, ...children.nodes.filter(isPlaceNode)];
   const work = children.nodes.filter((node) => !isPlaceNode(node));
   const allTasks = useMemo(() => ahead.concat(behind), [ahead, behind]);
   const planners = taskNodes.nodes;

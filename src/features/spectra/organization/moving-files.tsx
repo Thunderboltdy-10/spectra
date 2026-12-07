@@ -5,6 +5,7 @@ import { Icon } from "@/components/icons";
 import { useQuery } from "@/features/spectra/data/use-kept-query";
 import { api } from "../../../../convex/_generated/api";
 import { useBridgeHealth } from "../bridge/use-bridge";
+import { useImportJobs } from "../connectors/background-imports";
 import type { BridgeActivity } from "../bridge/client";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { ShelfSection } from "./shelf-fold";
@@ -31,6 +32,23 @@ const NONE: Moving = { labels: new Map(), arriving: [], waiting: 0 };
 const MovingContext = createContext<Moving>(NONE);
 
 const fileName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+const adding = (count: number) => (count > 0 ? `Adding files, ${count.toLocaleString()} so far` : "Adding files");
+
+/**
+ * Folders still filling after the Add sheet closed: a cloud folder's walk
+ * (kept on the server) or a copy or Notion tree this browser carries on
+ * (connectors/source-walks.tsx). Each says so on its row until it is done.
+ */
+export function importLabels(
+  jobs: ReadonlyArray<{ folderNodeId: string | null; added: number; backoff: { stopped: boolean } }>,
+  walks: ReadonlyArray<{ walking: boolean; rootNodeId?: string | null; fileCount: number }>,
+) {
+  const labels = new Map<string, string>();
+  for (const walk of walks) if (walk.walking && walk.rootNodeId) labels.set(walk.rootNodeId, adding(walk.fileCount));
+  for (const job of jobs) if (job.folderNodeId && !job.backoff.stopped) labels.set(job.folderNodeId, adding(job.added));
+  return labels;
+}
 
 /** What is moving, from what Bridge says and where the Library has it. */
 export function movingFrom(items: readonly BridgeActivity[], answers: readonly Answer[], more = 0): Moving {
@@ -73,7 +91,15 @@ export function MovingFilesProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => (items.length ? (answers ? movingFrom(items, answers, more) : null) : NONE), [items, answers, more]);
   const shown = value ?? last.current;
   last.current = shown;
-  return <MovingContext.Provider value={shown}>{children}</MovingContext.Provider>;
+  const jobs = useImportJobs();
+  const walks = useQuery(api.sourceMounts.waiting, useAuthedArgs({}, "account"));
+  const withImports = useMemo(() => {
+    const filling = importLabels(jobs, walks ?? []);
+    if (!filling.size) return shown;
+    // What Bridge is moving says more about a folder than that it is still filling.
+    return { ...shown, labels: new Map([...filling, ...shown.labels]) };
+  }, [shown, jobs, walks]);
+  return <MovingContext.Provider value={withImports}>{children}</MovingContext.Provider>;
 }
 
 export function useMovingFiles() {

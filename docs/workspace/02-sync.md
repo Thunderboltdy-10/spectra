@@ -144,6 +144,49 @@ never shows an error.
 Older desktop versions report their capabilities as today; the web offers only what they support (the Bridge skill's
 rule). A source that can't fit the interface gets a written exception in this file, never special code in a page.
 
+## Sources and routes
+
+What a person syncs is a **source** (`sources`, `convex/sources.ts`): a OneDrive folder, a Drive folder, a Notion
+page, a folder on a computer. How it travels is a **route**: a computer's Bridge (`bridgeMounts`) or an online
+connection (`sourceMounts`). Each route row carries its `sourceId`. The Library is the same whichever route is used:
+one source has one Library folder, and its sub-folders are shared by its routes.
+
+**Which routes are one source.**
+- A computer folder inside OneDrive and the same OneDrive folder reached through Microsoft share a `placeKey`:
+  `sha256("spectra-cloud-place:onedrive/personal:<path below the drive root, lower-cased, joined by '/'>")`. The
+  Bridge sends it as `cloudKey` (`bridge-core/src/cloud_drive.rs`); the server computes it from Graph's
+  `parentReference.path` (`oneDrivePlaceKey`). Personal OneDrive only; work and school drives and Google Drive have
+  no place key yet, so their routes join only when the person switches account ("Switch to another account").
+- Two computers with the same cloud folder are already one source through `bridgePlacement.ts` (twins).
+
+**The same file is found, never brought in twice** (`findSameFile`, `sameFileOnline`).
+- By its bytes: online imports send the file's SHA-256, kept in `nativeFingerprints` (a cache, the latest few per
+  work); a computer's copy has the same hash as `workReplicas.contentHash`.
+- By its name, only where a second route joined the source: a work of the same kind and name in the folder the file
+  lands in.
+- Inside the source, the file links to the existing work. Elsewhere in the Library, the Add sheet says "Already in
+  Spectra as *Essay* in History" and offers Open, or Bring in anyway.
+- A computer's discovery skips an Office file the source already has online (reason `filtered`, which older
+  Bridges also treat as final).
+
+**One route writes.** `sources.writer` says which route saves changes back when both are live; online by default
+(Microsoft before the Bridge). When only one route is live, that one writes, so a computer removed or an account
+signed out hands writing over by itself. The other route reads only: `computerMayWrite` refuses a local write for a
+work linked online, `onlineMayWrite` holds a push for a work whose computer writes. The person can choose the writer
+in Connections when both are live.
+
+**Switching account, and back.**
+- Adding the same folder from another account (`sourceMounts.begin` with `joinSourceId`) retires the other online
+  route: its links are cut, its works stay where they are, the new account's walk links its files to them by bytes
+  or name.
+- A retired route is kept 180 days (`retiredAt`, `formerAccount`) with its folder map. "Switch back" reactivates it
+  and walks the folder again; the current route retires.
+- Disconnecting an account retires its routes the same way instead of deleting them. Signing in to the same account
+  again (`saveConnectionFor`) picks them up and walks them, unless the source already has another live online route.
+
+**Moving existing data over.** `internal.sources.backfill` gives every existing route a source, computer routes
+first so an online route at the same place joins them. It runs in pages, is idempotent, and stops by itself.
+
 ## Who is the truth
 
 | Thing | Truth | What Spectra holds |

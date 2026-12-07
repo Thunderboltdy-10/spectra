@@ -16,7 +16,6 @@ import {
   KINDS_FOR_TYPE,
   KIND_NAME,
   PROVIDER_NAME,
-  connectHref,
   exportCloud,
   hereForReturn,
   importCloud,
@@ -28,6 +27,7 @@ import {
   type CloudProvider,
   type NotionPageChoice,
 } from "./cloud-links";
+import { startConnect } from "./start-connect";
 
 /*
  * One place to link a work with Notion or Google, or to bring a page or file
@@ -96,6 +96,14 @@ function CloudLinkBody({ intent, onClose }: { intent: CloudLinkIntent; onClose: 
     finish(async () => {
       if (!connection || intent.mode !== "import") return;
       const made = await importCloud({ provider, connectionId: connection._id, externalId, parentNodeId: intent.parentNodeId });
+      // Spectra already has this file elsewhere (by its bytes): that one opens instead of a second copy.
+      const had = made.already?.[0];
+      if (had) {
+        toast(`Already in Spectra as ${had.title}${had.place ? ` in ${had.place}` : ""}.`);
+        void spectraBus.command("work.open", { workId: had.workId });
+        return;
+      }
+      if (!made.workId) throw new Error("That couldn't be brought in. Try again.");
       await welcome(made.workId, from);
     });
 
@@ -105,6 +113,7 @@ function CloudLinkBody({ intent, onClose }: { intent: CloudLinkIntent; onClose: 
       const picked = await pickGoogleFile(connection._id);
       if (!picked) return "stay";
       const made = await importCloud({ provider: "google", connectionId: connection._id, externalId: picked.id, parentNodeId: intent.parentNodeId });
+      if (!made.workId) throw new Error("That couldn't be brought in. Try again.");
       await welcome(made.workId, "Google");
     });
 
@@ -215,7 +224,7 @@ function ConnectFirst({ provider }: { provider: CloudProvider }) {
           ? "Connect Notion first. Notion asks which pages Spectra may see; only those can be linked."
           : "Connect your Google account first. Spectra sees only the files you choose or it makes."}
       </p>
-      <Button variant="primary" onClick={() => window.location.assign(connectHref(provider, hereForReturn()))}>
+      <Button variant="primary" onClick={() => startConnect(provider, hereForReturn())}>
         Connect {PROVIDER_NAME[provider]}
       </Button>
     </div>

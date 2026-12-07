@@ -2,12 +2,13 @@
 
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import type { IconName } from "@/components/icons";
+import { Icon, type IconName } from "@/components/icons";
+import { Button } from "@/components/ui/button";
 import { PageBody, PageHeader } from "@/components/ui/page-header";
 import { PanelTabs } from "@/components/ui/side-panel";
 import { SubPage } from "@/components/ui/sub-page";
 import { subPagesOf } from "../app-map";
-import { openConnectSheet } from "./connect-sheet-store";
+import { bringFrom, openConnectSheet } from "./connect-sheet-store";
 import { SubscriptionStatus } from "../ai/provider-setup";
 
 /*
@@ -44,14 +45,34 @@ export function ConnectionsTabs({ current }: { current: ConnectionsPage }) {
   );
 }
 
-/** "Add a connection", the header's one command on every Connections page. */
+/** "Add a connection", on every Connections page. */
 export const ADD_CONNECTION = {
   id: "add",
   command: "connections.connect",
-  icon: "add" as const,
+  icon: "link" as const,
   label: "Add a connection",
   labelPolicy: "always" as const,
   onSelect: () => openConnectSheet({}),
+};
+
+/**
+ * Add, the same sheet as the Library's (01-map, "New and Add"): find a file
+ * by name in every account, or say where it is. Beside "Add a connection",
+ * stronger, because adding is what people come to do most.
+ */
+export const ADD_FILES = {
+  id: "add-files",
+  icon: "upload" as const,
+  label: "Add",
+  labelPolicy: "always" as const,
+  pinned: true,
+  onSelect: () => bringFrom({}),
+  render: () => (
+    <Button variant="primary" size="sm" className="cx-add-files" onClick={() => bringFrom({})}>
+      <Icon name="upload" size={15} />
+      Add
+    </Button>
+  ),
 };
 
 export function ConnectionsFrame({ current, children }: { current: ConnectionsPage; children: ReactNode }) {
@@ -59,7 +80,7 @@ export function ConnectionsFrame({ current, children }: { current: ConnectionsPa
   return (
     <div className="spectra-wave-y spectra-page-scroll relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true" data-connections-page>
       <PageBody className="connections-body">
-        <PageHeader title="Connections" lifeKey="Connections" commands={[ADD_CONNECTION]} barLabel="Connections commands" accessory={<SubscriptionStatus />} />
+        <PageHeader title="Connections" lifeKey="Connections" commands={[ADD_CONNECTION, ADD_FILES]} barLabel="Connections commands" accessory={<SubscriptionStatus />} />
         <ConnectionsTabs current={current} />
         <SubPage
           group="connections"

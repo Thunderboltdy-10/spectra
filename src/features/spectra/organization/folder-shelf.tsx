@@ -10,13 +10,13 @@ import { ShelfNotes, useShelfStacks } from "./shelf-stacks";
 import { useShelfGather, useShelfMoveInto } from "./shelf-gather";
 import { SharedWorkGroups, useSharedWorks } from "./shared-works";
 import { PlaceSharing } from "../sharing/place-sharing";
-import { isPlaceNode, useTreeChildren, type TreeNode } from "./tree-client";
+import { isPlaceNode, useShelfFolders, useTreeChildren, type TreeNode } from "./tree-client";
 import { useLoadOnApproach } from "./use-load-on-approach";
 
 /*
  * A folder, or a workspace that is not a class, as a shelf (LIBRARY.md, "The
- * shelf"): the folders inside it first, as folders a press goes into, then
- * its work as cards, newest first, by when it was touched. The shelf keeps going as the reader
+ * shelf"): the folders inside it first, in its own order, as folders a press
+ * goes into, then its work as cards, newest first, by when it was touched. The shelf keeps going as the reader
  * scrolls; nothing is folded behind a "show all".
  */
 export function FolderShelf({
@@ -39,7 +39,9 @@ export function FolderShelf({
   onCreate?: () => void;
   picking?: WorkPicking;
 }) {
-  const children = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 24, withoutThreads: true });
+  // Folders in the folder's own order, apart from the work, so a sync adding folders moves nothing already here.
+  const folders = useShelfFolders(folderId);
+  const children = useTreeChildren(folderId, { sortKey: "updated", direction: "desc", pageSize: 24, withoutThreads: true, withoutType: "folder" });
   const mark = useLoadOnApproach(children.status, children.loadMore);
   const shared = useSharedWorks(workspaceId);
   // Cards and folders here can be dragged onto a folder, a workspace or a
@@ -48,10 +50,10 @@ export function FolderShelf({
   const gather = useShelfGather(({ nodeId, intoPlaceId }) => (intoPlaceId ? moveInto(nodeId, intoPlaceId) : undefined), !picking);
   const arriving = useMovingFilesHere(folderId).length;
   const sharedCount = shared.reduce((sum, group) => sum + group.works.length, 0);
-  const places = children.nodes.filter(isPlaceNode);
+  const places = [...folders.nodes, ...children.nodes.filter(isPlaceNode)];
   const work = children.nodes.filter((node) => !isPlaceNode(node));
   const items = useShelfStacks(work);
-  if (children.isLoading) return <LibraryShelfSkeleton />;
+  if (children.isLoading || folders.isLoading) return <LibraryShelfSkeleton />;
   const groups = groupByWhen(items, (item) => item.node.activityAt, now);
 
   return (

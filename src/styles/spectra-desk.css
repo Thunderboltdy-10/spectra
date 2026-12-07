@@ -1047,42 +1047,177 @@ button.work-slip:focus-visible .work-slip-open {
   }
 }
 
-/* Works laid side by side: a grip at the top of each; drop one on another and they trade places. */
-.tile-grip {
+/* Works laid side by side, snapped as on a desktop: a handle at the top of each tile drags it to an edge (that half)
+   or onto another's middle (they trade places), and opens the snap layouts. */
+.tile-handle {
   position: absolute;
   top: 2px;
   left: 50%;
   z-index: calc(var(--z-chrome) + 1);
   display: flex;
-  width: 40px;
-  height: 16px;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 999px;
+  transform: translateX(-50%);
+  transition: background-color 150ms;
+}
+
+.tile-slot:hover .tile-handle,
+.tile-handle:focus-within {
+  background: color-mix(in oklab, var(--bg-elevated) 88%, transparent);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+
+.tile-grip,
+.tile-layouts-button {
+  display: flex;
+  height: 18px;
   align-items: center;
   justify-content: center;
   border-radius: 999px;
   color: var(--text-tertiary);
-  cursor: grab;
-  transform: translateX(-50%);
   transition: background-color 150ms, color 150ms;
 }
 
-.tile-grip:hover {
+.tile-grip {
+  width: 34px;
+  cursor: grab;
+}
+
+.tile-layouts-button {
+  width: 24px;
+  opacity: 0;
+}
+
+.tile-slot:hover .tile-layouts-button,
+.tile-layouts-button:focus-visible,
+.tile-layouts-button[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.tile-grip:hover,
+.tile-layouts-button:hover,
+.tile-layouts-button[aria-expanded="true"] {
   background: var(--bg-secondary);
   color: var(--text-primary);
+}
+
+.tile-layouts-button:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 1px;
+}
+
+/* The layouts, drawn: each slot is a button that puts this tile there. */
+.tile-layouts {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  z-index: var(--z-dropdown, 50);
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-card, 12px);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-hover, 0 8px 24px rgb(0 0 0 / 0.12));
+  transform: translateX(-50%);
+}
+
+.tile-layout {
+  position: relative;
+  display: block;
+  width: 76px;
+  height: 48px;
+}
+
+.tile-layout-slot {
+  position: absolute;
+  border: 2px solid var(--bg-elevated);
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  transition: background-color 120ms, box-shadow 120ms;
+}
+
+.tile-layout-slot:hover,
+.tile-layout-slot:focus-visible {
+  background: color-mix(in oklab, var(--brand-primary) 72%, var(--bg-elevated));
+  box-shadow: inset 0 0 0 1px var(--brand-primary);
+  outline: none;
 }
 
 .tile-slot[data-dragging] {
   opacity: 0.55;
 }
 
-.tile-slot[data-drop-target]::after {
+/* While a tile is dragged, what is inside the tiles lets the drag through, so the snap reads the tile itself. */
+[data-tiles-dragging] .tile-slot > :not(.tile-handle) {
+  pointer-events: none;
+}
+
+/* Where the dragged tile will land. */
+.tile-snap-preview {
+  position: absolute;
+  z-index: calc(var(--z-chrome, 20) + 2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  pointer-events: none;
+  transition: left 140ms ease-out, top 140ms ease-out, width 140ms ease-out, height 140ms ease-out;
+}
+
+.tile-snap-preview::before {
   content: "";
   position: absolute;
   inset: 6px;
-  z-index: var(--z-chrome, 20);
   border: 2px solid var(--brand-primary);
   border-radius: var(--radius-card, 12px);
+  background: color-mix(in oklab, var(--brand-primary) 10%, transparent);
+  backdrop-filter: blur(1px);
+}
+
+.tile-snap-preview[data-swap]::before {
+  border-style: dashed;
   background: color-mix(in oklab, var(--brand-primary) 6%, transparent);
+}
+
+.tile-snap-label {
+  position: relative;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-caption, 0.8125rem);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+
+/* A work dragged from the Library over the one open beside it: the half it will take (organizer-drag.ts). */
+[data-snap-host]::after {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  z-index: calc(var(--z-chrome, 20) + 2);
+  border: 2px solid var(--brand-primary);
+  border-radius: var(--radius-card, 12px);
+  background: color-mix(in oklab, var(--brand-primary) 10%, transparent);
+  opacity: 0;
   pointer-events: none;
+  transition: opacity 120ms ease-out, left 140ms ease-out, right 140ms ease-out, top 140ms ease-out, bottom 140ms ease-out;
+}
+
+[data-snap-host][data-snap-preview]::after { opacity: 1; }
+[data-snap-host][data-snap-preview="left"]::after { right: 50%; }
+[data-snap-host][data-snap-preview="right"]::after { left: 50%; }
+[data-snap-host][data-snap-preview="top"]::after { bottom: 50%; }
+[data-snap-host][data-snap-preview="bottom"]::after { top: 50%; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tile-snap-preview,
+  [data-snap-host]::after {
+    transition: none;
+  }
 }
 
 /* Others can open this work: a quiet people mark beside the type. */

@@ -3017,6 +3017,200 @@ button.add-sheet-row:hover:not(:disabled) {
   from { opacity: 0; transform: translateY(4px); }
 }
 
+/*
+ * Where the sheet starts (01-map, "New and Add"): a name looked for in every
+ * account at once, or the place it is kept. Each place reads as a route: the
+ * place on the left, how it comes on the right, in a quieter voice.
+ */
+.add-sheet-sources-rule {
+  flex-shrink: 0;
+  height: 1px;
+  margin: 6px 10px;
+  background: var(--border-subtle);
+}
+.add-anywhere {
+  gap: 22px;
+}
+.add-where {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.add-where-title,
+.add-anywhere-head {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.add-where-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-subtle);
+}
+.add-where-item {
+  border-bottom: 1px solid var(--border-subtle);
+}
+.add-where-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto 14px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 10px;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+.add-where-row:hover,
+.add-where-row:focus-visible {
+  background: var(--bg-hover);
+}
+.add-where-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.add-where-route {
+  max-width: 260px;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.add-where-go {
+  color: var(--text-tertiary);
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
+}
+.add-where-row:hover .add-where-go,
+.add-where-row:focus-visible .add-where-go {
+  opacity: 1;
+  transform: none;
+}
+.add-where-also {
+  display: block;
+  margin: -6px 0 10px 40px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+.add-where-also:hover {
+  color: var(--text-primary);
+}
+.add-anywhere-results {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.add-anywhere-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  animation: add-sheet-rise var(--motion-base) var(--ease-standard);
+}
+.add-anywhere-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 10px;
+}
+.add-anywhere-head > span:first-of-type {
+  color: var(--text-primary);
+}
+.add-anywhere-account {
+  margin-left: 6px;
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+.add-anywhere-note {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-weight: 400;
+}
+.add-anywhere-note[data-tone="problem"] {
+  color: var(--danger);
+}
+.add-anywhere-group[aria-busy="true"] .add-anywhere-note {
+  animation: connected-breathe 1.8s var(--ease-in-out) infinite;
+}
+.add-anywhere-have:not(:disabled) {
+  cursor: pointer;
+}
+.add-anywhere-none {
+  padding: 0 10px;
+}
+.add-anywhere-link {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+
+/* Spectra had it already: where, and a second copy only on purpose. */
+.add-sheet-already {
+  grid-area: group;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border-subtle);
+  background: color-mix(in oklab, var(--success) 5%, var(--bg-primary));
+  animation: add-sheet-rise var(--motion-base) var(--ease-standard);
+}
+.add-sheet-already-mark {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: color-mix(in oklab, var(--success) 80%, var(--text-primary));
+}
+.add-sheet-already-lead {
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  line-height: 1.45;
+}
+.add-sheet-already-lead strong {
+  font-weight: 600;
+}
+.add-sheet-already-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+.add-sheet-already-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+}
+.add-sheet-already-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add-anywhere-group,
+  .add-sheet-already,
+  .add-where-go {
+    animation: none;
+    transition: none;
+  }
+  .add-anywhere-group[aria-busy="true"] .add-anywhere-note {
+    animation: none;
+  }
+}
+
 /* Bringing in: the ticked rows shimmer while they come, the footer fills, then every tick turns green before the sheet closes. */
 .add-sheet-footer {
   position: relative;
@@ -3107,4 +3301,67 @@ button.add-sheet-row:hover:not(:disabled) {
   background: color-mix(in oklab, var(--warning, #c98a2b) 12%, transparent);
   border-radius: 999px;
   padding: 1px 8px;
+}
+
+/* Where an opened folder comes from (source-origin.tsx): one quiet line under its path. */
+.origin-line {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  /* On the content's own left edge, under the toolbar. */
+  margin: 10px 32px 0;
+  font-size: var(--text-caption, 0.8125rem);
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.origin-line > svg {
+  flex-shrink: 0;
+  margin-right: -4px;
+  color: var(--text-tertiary);
+}
+.origin-says {
+  color: var(--text-primary);
+}
+.origin-place {
+  min-width: 0;
+  max-width: 48ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+.origin-writer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  font-size: var(--text-caption, 0.8125rem);
+  color: var(--text-secondary);
+}
+.origin-writer:hover,
+.origin-writer[data-state="open"] {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.origin-go {
+  font-weight: 500;
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+.origin-go:hover {
+  text-decoration: underline;
+}
+.origin-writer:focus-visible,
+.origin-go:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+.origin-fact {
+  display: block;
+  min-width: 0;
 }

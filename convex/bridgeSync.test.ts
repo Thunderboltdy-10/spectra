@@ -12,7 +12,7 @@ import { nativeOperationId, type NativeSaveReceipt } from "../shared/native-offi
 import { observeDatabase } from "../scripts/perf-read-ledger";
 import { enqueueStructureRequest } from "./bridgeStructure";
 import { detachGrant } from "./bridgeSync";
-import { findPrimaryNode } from "./orgTreeShared";
+import { createFolderNode, findPrimaryNode } from "./orgTreeShared";
 import { readProjectionBase } from "./replicaProjectionBase";
 import { recordAnswer } from "./syncDecisions";
 import { policyForChoice } from "../shared/sync-protocol";
@@ -79,6 +79,34 @@ describe("a folder that goes away and comes back", () => {
     });
     const { registrations } = await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId, resources: [resource("labs/B.docx", "b")] });
     expect(registrations[0]).toHaveProperty("replicaId");
+  });
+});
+
+describe("PDFs and pictures in a computer's folder", () => {
+  it("come in as they are, beside the Office files, and other kinds stay out", async () => {
+    const t = setupTest();
+    const fixture = await seedBridge(t);
+    const mountId = await t.mutation(api.bridgeSync.registerMount, {
+      credential, rootLabel: "Biology", grantId: "grant_d1", rootKey: "3".repeat(64),
+      scanId: crypto.randomUUID(), fileCount: 4, doubleSyncRisk: false, ownerLockPaths: [],
+    });
+    // A folder added now takes PDFs and pictures; one from before keeps them out until its settings say so.
+    await t.run((ctx) => ctx.db.insert("syncPolicies", {
+      accountId: fixture.accountId, scopeKind: "mount", scopeId: String(mountId), ...policyForChoice("sync-folder"), hasNewExclusionDefaults: true,
+      createdAt: Date.now(), updatedAt: Date.now(),
+    }));
+    const file = (name: string, key: string, nativeFormat: string) =>
+      ({ localResourceId: "lr_" + key.repeat(16), relativePath: name, size: 12, contentHash: key.repeat(64), nativeFormat });
+    const { registrations } = await t.mutation(api.bridgeSync.discoverResourcesPage, {
+      credential, mountId,
+      resources: [file("Essay.docx", "a", "docx"), file("Cells.pdf", "b", "pdf"), file("graph.PNG", "c", "png"), file("old.zip", "d", "zip")],
+    });
+    const [essay, cells, graph, zip] = registrations;
+    expect(cells).toMatchObject({ workId: expect.anything(), needsPayload: essay!.needsPayload });
+    expect(graph).toMatchObject({ workId: expect.anything(), needsPayload: essay!.needsPayload });
+    expect(zip).toEqual({ skipped: true, reason: "filtered" });
+    const work = await t.run((ctx) => ctx.db.get(cells!.workId!));
+    expect(work).toMatchObject({ blueprintKey: "resource", resourceClass: "resource", nativeFormat: "pdf" });
   });
 });
 
@@ -258,17 +286,19 @@ describe("individual file mounts", () => {
     const resource = { localResourceId: "lr_" + "e".repeat(16), relativePath: "Chosen.docx", size: 12, contentHash: "b".repeat(64), nativeFormat: "docx" };
     const original = (await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId: fileMount, resources: [resource] })).registrations[0];
     if (!("workId" in original) || !original.workId) throw new Error("Expected selected file artifact");
-    const filed = await t.run(async (ctx) => {
+    // Filed by its owner in a folder of their own (the top of the Library is where it first landed).
+    const { filed, place } = await t.run(async (ctx) => {
       const node = await findPrimaryNode(ctx, fixture.accountId, "work", String(original.workId));
-      await ctx.db.patch(node!._id, { parentId: null });
-      return node!._id;
+      const place = await createFolderNode(ctx, { accountId: fixture.accountId, name: "My essays", parentId: null });
+      await ctx.db.patch(node!._id, { parentId: place._id });
+      return { filed: node!._id, place: place._id };
     });
     const folderMount = await t.mutation(api.bridgeSync.registerMount, {
       credential, rootLabel: "Unit 2", grantId: "grant_b2", rootKey: "2".repeat(64),
       scanId: crypto.randomUUID(), fileCount: 1, doubleSyncRisk: false, ownerLockPaths: [],
     });
     await t.mutation(api.bridgeSync.discoverResourcesPage, { credential, mountId: folderMount, resources: [{ ...resource, relativePath: "Chosen.docx" }] });
-    expect((await t.run((ctx) => ctx.db.get(filed)))?.parentId).toBeNull();
+    expect((await t.run((ctx) => ctx.db.get(filed)))?.parentId).toBe(place);
   });
   it("keeps Library renames independent and preserves the artifact after re-pairing a retired device", async () => {
     const t = setupTest();

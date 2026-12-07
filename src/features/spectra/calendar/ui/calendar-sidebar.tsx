@@ -8,7 +8,8 @@ import { IssueEntry, IssueMark } from "@/components/ui/issue-mark";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { toast } from "@/components/ui/toast";
-import { connectHref, hereForReturn, type CloudProvider } from "../../connectors/cloud-links";
+import { hereForReturn, type CloudProvider } from "../../connectors/cloud-links";
+import { startConnect } from "../../connectors/start-connect";
 import { CALENDAR_LAYERS, type CalendarLayerKey } from "../domain/model";
 import { addLocalDays, startOfLocalDay, startOfLocalWeek } from "../domain/local-days";
 import { layerInk, type CalendarLayer, type LayersState, type useCalendarLayers } from "../data/use-calendar-layers";
@@ -322,7 +323,7 @@ function OutsideLayerRow({
           title={layer.source === "link" ? "This link stopped answering" : layer.state === "no_access" ? "Spectra can't read this calendar any more" : "This calendar didn't refresh"}
           actions={
             layer.state === "no_access" && layer.connection ? (
-              <Button size="sm" variant="primary" onClick={() => window.location.assign(connectHref(layer.connection!.provider as CloudProvider, hereForReturn(), { abilities: ["calendar", "tasks"], connectionId: String(layer.connection!.id) }))}>
+              <Button size="sm" variant="primary" onClick={() => startConnect(layer.connection!.provider as CloudProvider, hereForReturn(), { abilities: ["calendar", "tasks"], connectionId: String(layer.connection!.id) })}>
                 Reconnect {PROVIDER_LABEL[layer.connection.provider as CloudProvider]}
               </Button>
             ) : (
@@ -433,7 +434,7 @@ function AddCalendar({ layers, state }: { layers: ReturnType<typeof useCalendarL
   const [adding, setAdding] = useState(false);
   const offAccounts = (state?.accounts ?? []).filter((account) => account.calendar !== "ready" && account.calendar !== "syncing");
   const connect = (provider: CloudProvider, connectionId?: string) =>
-    window.location.assign(connectHref(provider, hereForReturn(), { abilities: ["calendar", "tasks"], ...(connectionId ? { connectionId } : {}) }));
+    startConnect(provider, hereForReturn(), { abilities: ["calendar", "tasks"], ...(connectionId ? { connectionId } : {}) });
   const addLink = async () => {
     const url = link.trim();
     if (!url) return;

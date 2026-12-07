@@ -85,13 +85,14 @@ describe("each account", () => {
     await expect(world.me.mutation(api.cloudConnections.setColour, { connectionId: world.connectionId, colour: "pink" })).rejects.toThrow(/CONNECTION_COLOUR_INVALID/);
   });
 
-  it("switches files off at once, and asks the provider before switching it on again", async () => {
+  it("switches files off at once and on again with the grant it kept; a new ability asks the provider", async () => {
     const world = await seed(setup());
     expect(await world.me.mutation(api.cloudConnections.setAbility, { connectionId: world.connectionId, ability: "files", on: false })).toEqual({ status: "off" });
     expect((await world.connection())?.abilities?.files).toBeUndefined();
-    expect(await world.me.mutation(api.cloudConnections.setAbility, { connectionId: world.connectionId, ability: "files", on: true })).toEqual({ status: "consent" });
-    expect((await world.connection())?.abilities?.files).toBe("needs_permission");
+    expect(await world.me.mutation(api.cloudConnections.setAbility, { connectionId: world.connectionId, ability: "files", on: true })).toEqual({ status: "on" });
+    expect((await world.connection())?.abilities?.files).toBe("on");
     expect(await world.me.mutation(api.cloudConnections.setAbility, { connectionId: world.connectionId, ability: "mail", on: true })).toEqual({ status: "consent" });
+    expect((await world.connection())?.abilities?.mail).toBe("needs_permission");
   });
 
   it("is only ever changed by the person it belongs to", async () => {

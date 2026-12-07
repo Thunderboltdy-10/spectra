@@ -973,18 +973,17 @@ async function resolveTargetParent(
 }
 
 /**
- * Where something placed at the top of the Library goes (01, "Where things
- * land"): folders and workspaces sit at the top; an artifact, a thread or a
- * link always lands in General, never at the bare root.
+ * Where something put at the top of the Library goes (01, "Where things
+ * land"): the top, whatever it is. Only something given no place at all
+ * falls back to General.
  */
 async function topLevelParent(
-  ctx: OrgWriteCtx,
-  accountId: Id<"accounts">,
-  schoolId: Id<"schools"> | undefined,
-  kind: OrgNodeKind,
-) {
-  if (isContainerKind(kind)) return null;
-  return (await ensureGeneralNode(ctx, accountId, schoolId)).node;
+  _ctx: OrgWriteCtx,
+  _accountId: Id<"accounts">,
+  _schoolId: Id<"schools"> | undefined,
+  _kind: OrgNodeKind,
+): Promise<OrgNode | null> {
+  return null;
 }
 
 /**

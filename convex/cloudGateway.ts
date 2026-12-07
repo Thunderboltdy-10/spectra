@@ -27,6 +27,7 @@ const operation = v.union(
   v.literal("calendar"),
   v.literal("mail"),
   v.literal("payload"),
+  v.literal("signIn"),
 );
 
 /** A base is a list of regions; a work past this is too large to sync anyway. */
@@ -120,6 +121,28 @@ function bytesOf(encoded: unknown) {
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   return bytes.buffer;
+}
+
+/** A provider sign-in (convex/connectorSignIns.ts): recorded at the start, finished once by the callback. */
+async function signInExchange(ctx: ActionCtx, payload: Record<string, unknown>) {
+  const accountId = payload.accountId as Id<"accounts">;
+  const provider = String(payload.provider ?? "").slice(0, 20);
+  const codeHash = String(payload.codeHash ?? "").slice(0, 100);
+  if (!accountId || !provider || !codeHash) throw new Error("CONNECTOR_GATEWAY_SIGN_IN_INVALID");
+  if (payload.action === "start")
+    return ctx.runMutation(internal.connectorSignIns.start, {
+      accountId, provider, codeHash, ...(typeof payload.watch === "string" ? { watch: payload.watch } : {}),
+    });
+  if (payload.action === "fail")
+    return ctx.runMutation(internal.connectorSignIns.fail, { accountId, provider, codeHash, outcome: String(payload.outcome ?? "failed").slice(0, 20) });
+  if (payload.action === "finish") {
+    const connection = record(payload.connection, "CONNECTION");
+    return ctx.runMutation(internal.connectorSignIns.finish, {
+      accountId, provider, codeHash, sameBrowser: payload.sameBrowser === true,
+      connection: connection as never,
+    });
+  }
+  throw new Error("CONNECTOR_GATEWAY_SIGN_IN_INVALID");
 }
 
 /** Calendars and task lists (convex/calendarLayers.ts): the layers of a connection, what it found, and what changed. */
@@ -264,6 +287,9 @@ export const exchange = action({
         return ctx.runQuery(internal.artifactAssets.contentForLink, { bindingId, assetId: payload.assetId as Id<"artifactAssets"> });
       throw new Error("PAYLOAD_ACTION_UNKNOWN");
     }
+
+    // A provider sign-in: recorded when it starts, finished (or not) by the callback in whichever browser it ends.
+    if (args.operation === "signIn") return signInExchange(ctx, payload);
 
     if (args.operation === "channel")
       return ctx.runMutation(internal.cloudSync.storeChannel, {

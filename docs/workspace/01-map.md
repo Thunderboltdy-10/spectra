@@ -309,7 +309,9 @@ The placement footer always shows the destination before anything moves, and the
 5. Made from a conversation: the conversation's workspace, else General.
 6. Saved from Mail: the last place used for Save to Library, else General.
 
-A top-level artifact always lands in General, never at the bare root (fixing today's `"root"` exception).
+"Your Library" is the top of the Library, for artifacts too: something put there stays there. Only something given
+no place at all (made from a conversation with no workspace) lands in General. A file picked on its own through Bridge lands at the top and the Add sheet moves it where it
+was sent; one Spectra already had stays where it is and also shows there.
 
 ### What opens by itself
 - Making something opens it.
@@ -330,6 +332,13 @@ A top-level artifact always lands in General, never at the bare root (fixing tod
 ### Moving
 Drag and drop, Move to and Also show in (a second appearance) work as today. Moving into, out of or between synced
 folders follows the sync protocol (02), which says when a move also moves the original.
+
+Filing a synced folder's sub-folders and files elsewhere leaves no empty shell: once the last thing moves out of a
+synced folder's top, the Library stops listing it. It still syncs, Connections still shows it and its link still
+opens it, and it is back as soon as something lands at its top (a new file at the source, or something moved or
+restored into it). A folder emptied into the Trash stays. Anything moved keeps where it comes from: an opened folder
+and an artifact's details say the source, the account or computer it syncs through, and where it is at the source,
+with Show in Connections (`sources.forNode` / `forWork`).
 
 ### Trash
 Everything deleted goes to Trash for 30 days, with the date it will go, and with its content (02). Restoring an

@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use pairing_work::PairingWork;
 use polling::{PollResult, PollScheduler, PollWake, WaitResult};
 use spectra_bridge_core::edition;
+use spectra_bridge_core::folder_rules::KeptAsIsGate;
 use spectra_bridge_core::fs::{
     FsError, Grant, GrantRegistry, SafeWriter, SyncedFile, WriteRequest, resolve_write_target,
 };
@@ -2120,6 +2121,20 @@ fn carries_native_payload(format: &str) -> bool {
     spectra_bridge_core::native_formats::carries_native_payload(format)
 }
 
+/// A file Spectra reads from the folder: an Office file that syncs both ways,
+/// or a PDF or picture that comes in as it is (never written back).
+fn travels_to_spectra(format: &str) -> bool {
+    spectra_bridge_core::native_formats::travels_to_spectra(format)
+}
+
+/// How many PDFs and pictures from this folder Spectra already has.
+fn kept_as_is_count<'a>(records: impl IntoIterator<Item = &'a ResourceRecord>) -> usize {
+    records
+        .into_iter()
+        .filter(|record| record.available && spectra_bridge_core::native_formats::is_kept_as_is(&native_format(std::path::Path::new(&record.path_key))))
+        .count()
+}
+
 fn media_type(format: &str) -> &'static str {
     spectra_bridge_core::native_formats::media_type(format)
 }
@@ -2240,7 +2255,7 @@ fn enqueue_stable_change(
     hash: &str,
     generation: u64,
 ) -> anyhow::Result<bool> {
-    if !carries_native_payload(&native_format(path)) {
+    if !travels_to_spectra(&native_format(path)) {
         return Ok(false);
     }
     let snapshot = stable_file_snapshot(path)?
@@ -2531,7 +2546,7 @@ async fn upload_in_pass<'a>(
     resource: &'a DiscoveredResource,
     registration: &DiscoveredRegistration,
 ) -> (&'a DiscoveredResource, bool, anyhow::Result<()>) {
-    let carries = registration.needs_payload && carries_native_payload(&resource.native_format);
+    let carries = registration.needs_payload && travels_to_spectra(&resource.native_format);
     let _moving = carries.then(|| moving(&grant.id, &grant.label, &resource.relative_path, Way::ToSpectra));
     let outcome = upload_discovered_resource(deployment, credential, grant, resource, registration).await;
     (resource, carries, outcome)
@@ -2544,7 +2559,7 @@ async fn upload_discovered_resource(
     resource: &DiscoveredResource,
     registration: &DiscoveredRegistration,
 ) -> anyhow::Result<()> {
-    if !registration.needs_payload || !carries_native_payload(&resource.native_format) {
+    if !registration.needs_payload || !travels_to_spectra(&resource.native_format) {
         return Ok(());
     }
     let replica_id = registration
@@ -2861,7 +2876,7 @@ fn missing_after_scan(
         .filter(|record| {
             record.available
                 && record.last_seen_generation < generation
-                && carries_native_payload(&native_format(std::path::Path::new(&record.path_key)))
+                && travels_to_spectra(&native_format(std::path::Path::new(&record.path_key)))
         })
         .map(|record| record.local_resource_id.clone())
         .collect::<Vec<_>>();
@@ -2901,6 +2916,9 @@ fn scan_local_files(
         .resources_for_grant(&grant.id)
         .map_err(|error| error.to_string())?;
     let mut candidates = records.iter().map(adoption_candidate).collect::<Vec<_>>();
+    // New PDFs and pictures pass the folder rules; what Spectra already has keeps syncing.
+    let mut kept_as_is = (grant.selected_file().is_none())
+        .then(|| KeptAsIsGate::new(grant.device_root(), kept_as_is_count(&records)));
     let by_path = records
         .into_iter()
         .filter(|record| record.available)
@@ -2917,10 +2935,19 @@ fn scan_local_files(
             continue;
         }
         let native_format = native_format(std::path::Path::new(&entry.relative_path));
-        // Spectra works with Office files. Anything else in the folder is never
-        // read, hashed or sent.
-        if !carries_native_payload(&native_format) {
+        // Spectra works with Office files, and takes PDFs and pictures as they
+        // are. Anything else in the folder is never read, hashed or sent.
+        if !travels_to_spectra(&native_format) {
             continue;
+        }
+        if let Some(gate) = kept_as_is.as_mut() {
+            let entry_path = grant.device_root().join(&entry.relative_path);
+            if spectra_bridge_core::native_formats::is_kept_as_is(&native_format)
+                && !by_path.contains_key(&relative_key(grant.device_root(), &entry_path))
+                && gate.check(&entry_path, entry.size).is_err()
+            {
+                continue;
+            }
         }
         local.double_sync_risk |= entry.double_sync_risk;
         let entry_path = grant.device_root().join(&entry.relative_path);
@@ -3507,7 +3534,7 @@ async fn run_sync(grant: &Grant, journal: &Journal) -> Result<(), String> {
                     }
                 }
             } else if registration.needs_payload
-                && carries_native_payload(&resource.native_format)
+                && travels_to_spectra(&resource.native_format)
                 && resource.size > MAX_NATIVE_PAYLOAD_BYTES
             {
                 // A repair retry cannot shrink the file; say so once instead
@@ -4062,7 +4089,7 @@ async fn finish_pending_payload_upload(
             return Ok(false);
         }
     };
-    if !carries_native_payload(&request.native_format) || snapshot.size > MAX_NATIVE_PAYLOAD_BYTES {
+    if !travels_to_spectra(&request.native_format) || snapshot.size > MAX_NATIVE_PAYLOAD_BYTES {
         return Ok(false);
     }
     let bytes = snapshot.read_bytes()?;
@@ -4708,10 +4735,29 @@ fn spawn_grant_watcher(
 
             let mut generation = None;
             let mut failed_paths: Vec<std::path::PathBuf> = Vec::new();
+            let mut kept_as_is: Option<KeptAsIsGate> = None;
             for path in pending_files.clone() {
-                if !carries_native_payload(&native_format(&path)) {
+                let format = native_format(&path);
+                if !travels_to_spectra(&format) {
                     pending_files.remove(&path);
                     continue;
+                }
+                // A new PDF or picture passes the folder rules (folder_rules.rs).
+                if spectra_bridge_core::native_formats::is_kept_as_is(&format)
+                    && grant.selected_file().is_none()
+                    && journal
+                        .resource_by_path(&grant.id, &relative_key(grant.device_root(), &path))
+                        .is_ok_and(|record| record.is_none_or(|record| !record.available))
+                {
+                    let gate = kept_as_is.get_or_insert_with(|| {
+                        let already = journal.resources_for_grant(&grant.id).map(|records| kept_as_is_count(&records)).unwrap_or(0);
+                        KeptAsIsGate::new(grant.device_root(), already)
+                    });
+                    let size = std::fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0);
+                    if path.is_file() && gate.check(&path, size).is_err() {
+                        pending_files.remove(&path);
+                        continue;
+                    }
                 }
                 if grant.selected_file().is_some()
                     && path
@@ -6035,7 +6081,7 @@ fn files_that_do_not_sync(folder: &std::path::Path) -> Vec<String> {
         .flatten()
         .take(2_000)
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter(|entry| !carries_native_payload(&native_format(&entry.path())))
+        .filter(|entry| !travels_to_spectra(&native_format(&entry.path())))
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| !name.starts_with('.') && !name.starts_with("~$") && !name.eq_ignore_ascii_case("desktop.ini"))
         .collect();
@@ -8448,6 +8494,7 @@ mod tests {
             /// that has been sitting in the folder since the last pass.
             fn settled(&self, name: &str, bytes: &[u8]) -> std::path::PathBuf {
                 let path = self.0.join(name);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(&path, bytes).unwrap();
                 set_mtime(&path, SystemTime::now() - Duration::from_secs(3_600));
                 path
@@ -8526,7 +8573,7 @@ mod tests {
             let folder = Folder::new();
             folder.settled("essay.docx", b"first draft");
             folder.settled("notes.xlsx", b"notes");
-            folder.settled("photo.jpg", b"never read");
+            folder.settled("backup.zip", b"never read");
             let grant = folder.grant();
             let journal = Journal::in_memory().unwrap();
             let first = scan_local_files(&grant, &journal, 1).unwrap();
@@ -8552,6 +8599,49 @@ mod tests {
             for resource in journal.resources_for_grant(&grant.id).unwrap() {
                 assert_eq!(resource.last_seen_generation, 2);
             }
+        }
+
+        #[test]
+        fn pdfs_and_pictures_come_in_but_not_from_code_or_tool_folders() {
+            let folder = Folder::new();
+            folder.settled("History/essay.docx", b"draft");
+            folder.settled("History/sources.pdf", b"%PDF-1.7");
+            folder.settled("History/map.PNG", b"png");
+            folder.settled("History/backup.zip", b"zip");
+            folder.settled("History/node_modules/pkg/logo.png", b"png");
+            folder.settled("Physics/sim/package.json", b"{}");
+            folder.settled("Physics/sim/figure.png", b"png");
+            folder.settled("Physics/sim/report.docx", b"report");
+            let grant = folder.grant();
+            let journal = Journal::in_memory().unwrap();
+            let scan = scan_local_files(&grant, &journal, 1).unwrap();
+            let mut names = scan
+                .files
+                .iter()
+                .map(|file| file.relative_path.replace('\\', "/"))
+                .collect::<Vec<_>>();
+            names.sort();
+            assert_eq!(
+                names,
+                ["History/essay.docx", "History/map.PNG", "History/sources.pdf", "Physics/sim/report.docx"],
+                "an Office file in a code project still syncs; its pictures stay out"
+            );
+            let pdf = scan.files.iter().find(|file| file.relative_path.ends_with("sources.pdf")).unwrap();
+            assert_eq!(pdf.native_format, "pdf");
+        }
+
+        #[test]
+        fn a_picture_spectra_has_keeps_syncing_when_its_folder_turns_into_a_project() {
+            let folder = Folder::new();
+            folder.settled("Art/sketch.jpg", b"jpg");
+            let grant = folder.grant();
+            let journal = Journal::in_memory().unwrap();
+            assert_eq!(scan_local_files(&grant, &journal, 1).unwrap().files.len(), 1);
+            folder.settled("Art/Cargo.toml", b"[package]");
+            folder.settled("Art/second.jpg", b"jpg");
+            let later = scan_local_files(&grant, &journal, 2).unwrap();
+            let names = later.files.iter().map(|file| file.relative_path.replace('\\', "/")).collect::<Vec<_>>();
+            assert_eq!(names, ["Art/sketch.jpg"]);
         }
 
         #[test]

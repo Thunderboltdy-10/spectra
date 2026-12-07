@@ -51,12 +51,38 @@ pub fn carries_native_payload(extension: &str) -> bool {
         || native_format(extension).is_some_and(|format| format.provider == "file")
 }
 
+/// PDFs and pictures: they come in as they are, one way, from the folder to
+/// Spectra, which never writes them back.
+pub const KEPT_AS_IS: &[(&str, &str)] = &[
+    ("pdf", "application/pdf"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("heic", "image/heic"),
+    ("svg", "image/svg+xml"),
+];
+
+pub fn is_kept_as_is(extension: &str) -> bool {
+    let extension = extension.trim_start_matches('.').to_ascii_lowercase();
+    KEPT_AS_IS.iter().any(|(kept, _)| *kept == extension)
+}
+
+/// Whether a file with this extension is read and sent to Spectra: a native
+/// format that syncs both ways, or a PDF or picture kept as it is.
+pub fn travels_to_spectra(extension: &str) -> bool {
+    carries_native_payload(extension) || is_kept_as_is(extension)
+}
+
 pub fn media_type(extension: &str) -> &'static str {
     if extension.eq_ignore_ascii_case(SPECTRA_PACKAGE_EXTENSION) {
         return SPECTRA_PACKAGE_MEDIA_TYPE;
     }
+    let lower = extension.trim_start_matches('.').to_ascii_lowercase();
     native_format(extension)
         .map(|format| format.media_type)
+        .or_else(|| KEPT_AS_IS.iter().find(|(kept, _)| *kept == lower).map(|(_, media)| *media))
         .unwrap_or("application/octet-stream")
 }
 
@@ -72,5 +98,16 @@ mod tests {
         assert!(carries_native_payload("spectra-pkg"));
         assert!(!carries_native_payload("onepage"), "OneNote pages are never files on disk");
         assert!(!carries_native_payload("pdf"));
+    }
+
+    #[test]
+    fn pdfs_and_pictures_travel_one_way() {
+        assert!(travels_to_spectra("PDF"));
+        assert!(travels_to_spectra("docx"));
+        assert!(!travels_to_spectra("zip"));
+        assert!(!carries_native_payload("png"), "never written back");
+        assert_eq!(media_type("jpg"), "image/jpeg");
+        assert_eq!(media_type("Pdf"), "application/pdf");
+        assert_eq!(media_type("zip"), "application/octet-stream");
     }
 }

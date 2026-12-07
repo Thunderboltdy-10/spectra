@@ -92,6 +92,9 @@ export type DriveFile = {
   mimeType: string;
   version?: string;
   modifiedTime?: string;
+  /** Bytes, for files that aren't Google's own (Docs, Sheets and Slides have none). */
+  size?: string;
+  md5Checksum?: string;
   webViewLink?: string;
   trashed?: boolean;
   iconLink?: string;
@@ -293,6 +296,30 @@ export function googleClient(connection: GoogleConnection) {
         "GET",
         `${DRIVE}/files?q=${encodeURIComponent(`'${folderId.replace(/'/g, "")}' in parents and trashed = false`)}&fields=${encodeURIComponent(`files(${FILE_FIELDS})`)}&pageSize=${Math.min(limit, 100)}&supportsAllDrives=true&includeItemsFromAllDrives=true`,
       )).files ?? [],
+    /** Everything Spectra may see in a folder, page after page, up to `max` (a folder walk, folder-walk.ts). */
+    allChildren: async (folderId: string, max = 5_000) => {
+      const found: DriveFile[] = [];
+      let pageToken: string | undefined;
+      const fields = encodeURIComponent(`nextPageToken,files(${FILE_FIELDS},size,md5Checksum)`);
+      const q = encodeURIComponent(`'${folderId.replace(/'/g, "")}' in parents and trashed = false`);
+      do {
+        const page: { files?: DriveFile[]; nextPageToken?: string } = await request("GET",
+          `${DRIVE}/files?q=${q}&fields=${fields}&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true` +
+          (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""));
+        found.push(...(page.files ?? []));
+        pageToken = page.nextPageToken;
+      } while (pageToken && found.length < max);
+      return { items: found.slice(0, max), more: Boolean(pageToken) || found.length > max };
+    },
+    /** A file's own bytes (a PDF, a picture): not for Google's own files, which only export. */
+    download: async (fileId: string) => {
+      const response = await request<Response>("GET", `${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, undefined, { raw: true });
+      if (!response.ok) {
+        if (response.status === 404) throw new Error("REMOTE_GONE: The Google file was deleted or Spectra lost access to it.");
+        throw new GoogleError(response.status, String(response.status), `GOOGLE_${response.status}: The file couldn't be read.`);
+      }
+      return new Uint8Array(await response.arrayBuffer());
+    },
     untrashFile: (fileId: string) =>
       request("PATCH", `${DRIVE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, { trashed: false }),
     trashFile: (fileId: string) =>

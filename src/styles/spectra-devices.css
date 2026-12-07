@@ -33,24 +33,41 @@
   --device-light: var(--warning);
 }
 
+/* One line: its light, its name, whether it is this one, its state, its menu. */
 .device-card-head {
   display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  margin-bottom: 18px;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.device-card-head:has(+ .device-card-meta) {
+  margin-bottom: 4px;
+}
+
+.device-card-state {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .device-card-light {
   width: 10px;
   height: 10px;
   flex-shrink: 0;
-  margin-top: 11px;
   border-radius: 999px;
   background: var(--device-light);
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--device-light) 18%, transparent);
 }
 
 .device-card-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -62,15 +79,19 @@
 }
 
 .device-card-meta {
-  margin-top: 2px;
-  font-size: 14px;
+  margin: 0 0 16px 22px;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--text-secondary);
+}
+
+.device-card-meta[data-tone="attention"] {
+  color: var(--warning);
 }
 
 /* Past the day's uploads: one quiet action under the line that says so. */
 .device-card-lift {
-  margin-top: 6px;
-  margin-left: -8px;
+  margin: -10px 0 14px 14px;
   gap: 6px;
 }
 .device-card-lift[data-state="sent"] svg {
@@ -370,7 +391,59 @@
 .folder-facts {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+}
+
+/* Where it is on the computer, and the other computer it is kept on. */
+.folder-where {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.folder-where-path {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+}
+
+.folder-where-path > svg {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.folder-also {
+  display: inline-flex;
+  height: 22px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px 0 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  cursor: help;
+}
+
+.folder-also > svg {
+  color: color-mix(in oklab, var(--folder-ink, var(--accent)) 70%, var(--text-tertiary));
+}
+
+.folder-also[data-maybe] {
+  border-style: dashed;
+}
+
+.folder-also:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 
 .folder-fact {
@@ -392,23 +465,48 @@
   color: var(--warning);
 }
 
+/* One rule, one row: what it is (explained on hover), whose choice it follows, the switch. */
 .folder-rule {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
+  min-height: 42px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-block: 1px solid var(--border-subtle);
 }
 
 .folder-rule-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 500;
   color: var(--text-primary);
+  text-decoration: underline dotted color-mix(in oklab, var(--text-tertiary) 60%, transparent);
+  text-underline-offset: 4px;
+  cursor: help;
+}
+
+.folder-rule-title:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 
 .folder-rule-about {
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--text-secondary);
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+
+.folder-rule-about + .folder-rule-about {
+  margin-left: 0;
+}
+
+.folder-rule-about[data-problem] {
+  color: var(--warning);
 }
 
 .folder-rule-follow,
@@ -1277,23 +1375,25 @@ a.device-browser-name:hover {
   color: var(--text-secondary);
 }
 
-/* Which way each file inside still has to go. */
+/* Which way each file inside still has to go: a mark beside a row, and one line per way above the list. */
 .device-browser-waiting,
-.device-browser-backlog-group h5 > svg {
+.device-browser-backlog-mark {
+  display: inline-grid;
   flex-shrink: 0;
+  place-items: center;
   box-sizing: content-box;
   padding: 2px;
   border-radius: 999px;
 }
 
 .device-browser-waiting[data-way="toComputer"],
-.device-browser-backlog-group[data-way="toComputer"] h5 > svg {
+[data-way="toComputer"] > * > .device-browser-backlog-mark {
   color: var(--accent);
   background: color-mix(in oklab, var(--accent) 14%, transparent);
 }
 
 .device-browser-waiting[data-way="toSpectra"],
-.device-browser-backlog-group[data-way="toSpectra"] h5 > svg {
+[data-way="toSpectra"] > * > .device-browser-backlog-mark {
   color: var(--ink-green);
   background: color-mix(in oklab, var(--ink-green) 16%, transparent);
 }
@@ -1301,70 +1401,80 @@ a.device-browser-name:hover {
 /* Edited in both places is Spectra's to combine when the file is opened:
    said calmly, in its own ink, never in warning. */
 .device-browser-waiting[data-way="conflict"],
-.device-browser-backlog-group[data-way="conflict"] h5 > svg {
+[data-way="conflict"] > * > .device-browser-backlog-mark {
   color: var(--ink-violet);
   background: color-mix(in oklab, var(--ink-violet) 14%, transparent);
 }
 
-.device-browser-backlog-group[data-way="problem"] h5 {
-  color: var(--warning);
-}
-
 .device-browser-waiting[data-way="problem"],
-.device-browser-backlog-group[data-way="problem"] h5 > svg {
+[data-way="problem"] > * > .device-browser-backlog-mark {
   color: var(--warning);
   background: color-mix(in oklab, var(--warning) 14%, transparent);
 }
 
-.device-browser-backlog-hint {
-  margin: -2px 0 4px;
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
-.device-browser-waiting {
-  display: inline-grid;
-  place-items: center;
-}
-
-.device-browser-insync {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
 .device-browser-backlog {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-  gap: 10px 16px;
-  padding: 2px 0 8px;
-  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 4px;
 }
 
-.device-browser-backlog-group h5 {
+.device-browser-backlog-head {
   display: flex;
+  min-width: 0;
+  min-height: 24px;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
-  font-size: 12px;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.device-browser-backlog-what {
+  flex-shrink: 0;
   font-weight: 500;
   color: var(--text-primary);
 }
 
-.device-browser-backlog-count {
-  margin-left: auto;
-  color: var(--text-tertiary);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
+[data-way="problem"] .device-browser-backlog-what {
+  color: var(--warning);
 }
 
-.device-browser-backlog-group ul {
+.device-browser-backlog-files {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.device-browser-backlog-files a:hover,
+.device-browser-backlog-all a:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.device-browser-backlog-more {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+
+.device-browser-backlog-more:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.device-browser-backlog-all {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding-left: 22px;
+  padding: 2px 0 4px 28px;
 }
 
-.device-browser-backlog-group li {
+.device-browser-backlog-all li {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1372,12 +1482,7 @@ a.device-browser-name:hover {
   color: var(--text-secondary);
 }
 
-.device-browser-backlog-group a:hover {
-  color: var(--text-primary);
-  text-decoration: underline;
-}
-
-.device-browser-backlog-more {
+.device-browser-backlog-rest {
   color: var(--text-tertiary);
 }
 

@@ -2921,10 +2921,13 @@ export default defineSchema({
     // computer (OneDrive or the like at a different path there), so their
     // files are one set of works with a copy on each computer.
     linkedToMountId: v.optional(v.id("bridgeMounts")),
+    /** The source this folder is a route of (sources.ts): the same folder reached online shares it. */
+    sourceId: v.optional(v.id("sources")),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_account_state", ["accountId", "state"])
+    .index("by_source", ["sourceId"])
     .index("by_device_state", ["deviceId", "state"])
     .index("by_device_root_key", ["deviceId", "rootKey"])
     .index("by_device_grant", ["deviceId", "grantId"])
@@ -3188,6 +3191,7 @@ export default defineSchema({
     .index("by_device_resource", ["deviceId", "localResourceId"])
     .index("by_device_state", ["deviceId", "state"])
     .index("by_device_mount_path", ["deviceId", "mountId", "relativePath"])
+    .index("by_account_content_hash", ["accountId", "contentHash"])
     .index("by_work_kind", ["workId", "kind"])
     .index("by_work_kind_account", ["workId", "kind", "accountId"])
     .index("by_payload_ref", ["payloadRef"])
@@ -3585,6 +3589,12 @@ export default defineSchema({
       mail: v.optional(v.union(v.literal("on"), v.literal("needs_permission"))),
       tasks: v.optional(v.union(v.literal("on"), v.literal("needs_permission"))),
     })),
+    /**
+     * Files was switched off here, the provider's permission still granted:
+     * its links rest (FILES_OFF) and switching Files on again resumes them
+     * without a sign-in.
+     */
+    filesOffAt: v.optional(v.number()),
     /** The permissions the provider granted, as it named them. */
     scopes: v.optional(v.array(v.string())),
     /** Notion's bot for this connection: its own edits come back as webhooks and are dropped. */
@@ -3895,12 +3905,100 @@ export default defineSchema({
     lastScanAt: v.optional(v.number()),
     /** Something new appeared under it at the source; the next open of the Library brings it in. */
     newSeenAt: v.optional(v.number()),
+    /**
+     * A walk of the folder still going (src/lib/connectors/folder-walk.ts):
+     * where it got to, as JSON, so any open Spectra goes on with it. One round
+     * at a time (`leaseUntil`); a round that fails waits longer each time and
+     * the walk stops after six (`walkError`).
+     */
+    walk: v.optional(v.object({
+      state: v.string(),
+      leaseUntil: v.optional(v.number()),
+      failures: v.number(),
+      retryAt: v.optional(v.number()),
+      updatedAt: v.number(),
+    })),
+    /** What the last walk left out ("Skipped 'my-app': it looks like a code project."). */
+    walkNote: v.optional(v.string()),
+    /** Why the last walk stopped before the end. */
+    walkError: v.optional(v.string()),
+    /** The source this is a route of (sources.ts). */
+    sourceId: v.optional(v.id("sources")),
+    /** Where it is inside its drive, as a digest the Bridge computes the same way for the folder on a computer. */
+    placeKey: v.optional(v.string()),
+    /** Switched away from (another account or a computer took over): its links were cut, the record stays to switch back. */
+    retiredAt: v.optional(v.number()),
+    /** The account it went through, kept when that account was disconnected: signing in to it again picks this up. */
+    formerAccount: v.optional(v.object({ provider: v.string(), externalId: v.string(), label: v.string() })),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_account", ["accountId"])
+    .index("by_source", ["sourceId"])
     .index("by_connection_root", ["connectionId", "rootExternalId"])
     .index("by_root_node", ["rootNodeId"]),
+
+  /**
+   * What a person syncs, whatever way it travels (sources.ts): a OneDrive or
+   * Drive folder, a Notion page, a OneNote notebook, a folder on a computer.
+   * Its routes are the `sourceMounts` (online) and `bridgeMounts` (a computer)
+   * that point here. One route writes at a time (`writer`); the others only
+   * read, so a file reached two ways is never saved twice.
+   */
+  sources: defineTable({
+    accountId: v.id("accounts"),
+    title: v.string(),
+    /** The Library folder its routes fill. */
+    rootNodeId: v.optional(v.id("orgNodes")),
+    /** The drive's account and the path inside it, hashed (`cloudKey` on a computer, `placeKey` online). */
+    placeKey: v.optional(v.string()),
+    /** Which kind of route saves changes back while both are there: online first, a computer when online can't. */
+    writer: v.union(v.literal("online"), v.literal("computer")),
+    /** Set when the person chose the writer; absent, Spectra keeps to its rule. */
+    writerChosenAt: v.optional(v.number()),
+    /** What last changed the writer, for Activity: "switched", "online-ended", "computer-ended". */
+    writerNote: v.optional(v.string()),
+    writerChangedAt: v.optional(v.number()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_account", ["accountId"])
+    .index("by_account_place", ["accountId", "placeKey"])
+    .index("by_root_node", ["rootNodeId"]),
+
+  /**
+   * The SHA-256 of a file's bytes as it came in from a provider (sources.ts),
+   * so the same file reached another way, or in another account, is found
+   * again instead of brought in twice. A computer's files carry theirs on
+   * `workReplicas.contentHash`.
+   */
+  nativeFingerprints: defineTable({
+    accountId: v.id("accounts"),
+    workId: v.id("spectraArtifacts"),
+    sha256: v.string(),
+    size: v.optional(v.number()),
+    createdAt: v.number(),
+  })
+    .index("by_account_hash", ["accountId", "sha256"])
+    .index("by_work", ["workId"]),
+
+  /**
+   * PDFs and pictures a cloud synced folder brought in as they are
+   * (resources): which file at the source each one is, so a later walk passes
+   * it over. One the person deletes in Spectra stays deleted.
+   */
+  sourceResources: defineTable({
+    accountId: v.id("accounts"),
+    sourceMountId: v.id("sourceMounts"),
+    externalId: v.string(),
+    workId: v.id("spectraArtifacts"),
+    /** The source's version when it came in (an eTag, Drive's version). */
+    version: v.optional(v.string()),
+    createdAt: v.number(),
+  })
+    .index("by_mount_external", ["sourceMountId", "externalId"])
+    .index("by_work", ["workId"])
+    .index("by_account", ["accountId"]),
 
   /**
    * Folders inside a cloud synced folder: each Library folder's source id and
@@ -3993,6 +4091,27 @@ export default defineSchema({
   // computer is behind Spectra (or ahead of it). Overwritten, never appended:
   // the server brings the two sides together when nobody's editor is open to
   // do it. A parked row ran out of tries and waits for something to change.
+  /**
+   * A provider sign-in started from Spectra (connectorSignIns.ts): the hash of
+   * the code its state carries, used once, for ten minutes. It lets a sign-in
+   * that finishes in another browser (the desktop app opens Microsoft and
+   * Google in the person's own) still reach the account that started it.
+   */
+  connectorSignIns: defineTable({
+    accountId: v.id("accounts"),
+    provider: v.string(),
+    codeHash: v.string(),
+    /** A random word the starting page watches the outcome under. */
+    watch: v.optional(v.string()),
+    expiresAt: v.number(),
+    usedAt: v.optional(v.number()),
+    /** connected, cancelled, failed, scope, school, expired. */
+    outcome: v.optional(v.string()),
+    connectionId: v.optional(v.id("cloudConnections")),
+  })
+    .index("by_code", ["codeHash"])
+    .index("by_watch", ["watch"])
+    .index("by_account_expires", ["accountId", "expiresAt"]),
   /** Tries by hand (Sync now, Try now) in the current hour, per kind of sync: manualSyncs.ts. */
   manualSyncs: defineTable({
     accountId: v.id("accounts"),
@@ -5766,6 +5885,11 @@ export default defineSchema({
     // write (orgNodeMutation.ts). Devices ask for what changed since their
     // index's cursor (06, "Loading fast"). Absent on rows not written since.
     indexedAt: v.optional(v.number()),
+    // A synced folder's top whose contents were all moved elsewhere in the
+    // Library: kept out of Library lists so no empty shell is left behind,
+    // still shown in Connections, and back as soon as something new lands at
+    // its top (orgNodeMutation.ts, "Emptied synced folders").
+    tuckedAt: v.optional(v.number()),
   })
     .index("by_account_indexed", ["accountId", "indexedAt"])
     .index("by_account_stack", ["accountId", "stackId"])

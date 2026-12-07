@@ -1,4 +1,5 @@
 import { v, type Infer } from "convex/values";
+import { computerMayWrite } from "./sourcesShared";
 import { withLiveVector } from "./artifactLiveState";
 import { insertWriteRequest } from "./bridgeWriteBase";
 import { z } from "zod";
@@ -119,7 +120,8 @@ export async function queueMaterializationInTransaction(
     ctx.db.get(local.mountId),
     ctx.db.get(local.deviceId),
   ]);
-  if (!activeReplicaWriteTarget(local, mount, device))
+  // The same file written online for its source: the drive's own app brings the change down.
+  if (!activeReplicaWriteTarget(local, mount, device) || !(await computerMayWrite(ctx, args.workId, mount)))
     throw new Error("LOCAL_REPLICA_UNAVAILABLE");
   if (args.nativeObservationId !== undefined && local.nativeObservationId !== args.nativeObservationId)
     throw new Error("MATERIALIZATION_BASE_STALE");

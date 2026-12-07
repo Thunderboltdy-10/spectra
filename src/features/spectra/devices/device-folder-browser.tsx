@@ -112,8 +112,8 @@ export function DeviceFolderBrowser({
       ) : (
         <>
           <label className="device-browser-all">
-            <input type="checkbox" checked={allPicked} onChange={toggleAll} />
-            <span>Select everything here</span>
+            <input type="checkbox" aria-label="Select everything here" checked={allPicked} onChange={toggleAll} />
+            <span>{allPicked ? "All selected" : "Select all"}</span>
           </label>
           <ul className="device-browser-list">
             {rows.map((node) => {
@@ -195,8 +195,10 @@ function WaitingBadge({ direction, computer }: { direction: BacklogDirection; co
 }
 
 /*
- * Everything in this folder still on its way, at any depth, listed by the way
- * it is going: so a file deep in a subfolder is seen without opening it.
+ * Everything in this folder still on its way, at any depth, as one line per
+ * way it is going: so a file deep in a subfolder is seen without opening it.
+ * The first names show at once; the rest open on a press. What each way means
+ * is on hover. A folder that matches says nothing: its state already says so.
  */
 function StillToSync({ backlog, computer }: { backlog: FolderBacklog; computer: string }) {
   const groups = ([
@@ -205,28 +207,56 @@ function StillToSync({ backlog, computer }: { backlog: FolderBacklog; computer: 
     ["toComputer", backlog.toComputer],
     ["toSpectra", backlog.toSpectra],
   ] as Array<[BacklogDirection, BacklogFile[]]>).filter(([, list]) => list.length);
-  if (!groups.length)
-    return <p className="device-browser-insync">Everything here matches on {computer} and in Spectra.</p>;
+  if (!groups.length) return null;
   return (
-    <div className="device-browser-backlog" aria-label="Still to sync">
+    <ul className="device-browser-backlog" aria-label="Still to sync">
       {groups.map(([direction, list]) => (
-        <section key={direction} className="device-browser-backlog-group" data-way={direction}>
-          <h5>
-            <Icon name={BACKLOG_BADGE[direction].icon} size={12} />
-            {badgeLabel(direction, computer)}
-            <span className="device-browser-backlog-count">{list.length.toLocaleString()}</span>
-          </h5>
-          <p className="device-browser-backlog-hint">{BACKLOG_BADGE[direction].hint}</p>
-          <ul>
-            {list.slice(0, 8).map((file) => (
-              <li key={file.workId} title={file.path}>
-                <Link href={`/library?artifactId=${file.workId}`} onClick={workClick(file.workId)}>{file.path || "This file"}</Link>
-              </li>
-            ))}
-            {list.length > 8 ? <li className="device-browser-backlog-more">and {(list.length - 8).toLocaleString()} more</li> : null}
-          </ul>
-        </section>
+        <BacklogLine key={direction} direction={direction} list={list} computer={computer} />
       ))}
-    </div>
+    </ul>
+  );
+}
+
+function BacklogLine({ direction, list, computer }: { direction: BacklogDirection; list: BacklogFile[]; computer: string }) {
+  const [open, setOpen] = useState(false);
+  const badge = BACKLOG_BADGE[direction];
+  const name = (file: BacklogFile) => file.path.split("/").pop() || file.path || "This file";
+  const first = list.slice(0, 2);
+  return (
+    <li className="device-browser-backlog-line" data-way={direction}>
+      <span className="device-browser-backlog-head">
+        <span className="device-browser-backlog-mark" title={badge.hint}>
+          <Icon name={badge.icon} size={12} />
+        </span>
+        <span className="device-browser-backlog-what" title={badge.hint}>
+          {badgeLabel(direction, computer)}
+        </span>
+        <span className="device-browser-backlog-files">
+          {first.map((file, index) => (
+            <span key={file.workId}>
+              {index ? ", " : null}
+              <Link href={`/library?artifactId=${file.workId}`} onClick={workClick(file.workId)} title={file.path}>
+                {name(file)}
+              </Link>
+            </span>
+          ))}
+        </span>
+        {list.length > first.length ? (
+          <button type="button" className="device-browser-backlog-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Fewer" : `${(list.length - first.length).toLocaleString()} more`}
+          </button>
+        ) : null}
+      </span>
+      {open ? (
+        <ul className="device-browser-backlog-all">
+          {list.slice(first.length, 40).map((file) => (
+            <li key={file.workId} title={file.path}>
+              <Link href={`/library?artifactId=${file.workId}`} onClick={workClick(file.workId)}>{file.path || "This file"}</Link>
+            </li>
+          ))}
+          {list.length > 40 ? <li className="device-browser-backlog-rest">and {(list.length - 40).toLocaleString()} more</li> : null}
+        </ul>
+      ) : null}
+    </li>
   );
 }

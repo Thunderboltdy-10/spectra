@@ -1,12 +1,14 @@
 import "server-only";
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 /*
  * The `state` of a connector's OAuth round trip: who started it, where to go
- * back to, and a nonce that must also be in this browser's cookie, so a
- * callback can't be replayed into someone else's session. Signed, ten
- * minutes long.
+ * back to, and a nonce. Signed, ten minutes long. The nonce's hash is recorded
+ * server-side when the sign-in starts and used once (sign-in.ts), so a state
+ * can't be replayed. The browser that started also keeps the nonce in a
+ * cookie, which says the answer may go back to the page it came from; the
+ * desktop app's sign-ins end in the person's own browser, without it.
  */
 
 const TTL_MS = 10 * 60_000;
@@ -33,7 +35,7 @@ export function createState(input: { accountId: string; provider: string; return
 
 export function readState(state: string | null, cookieNonce: string | undefined, provider: string) {
   const [body, signature] = (state ?? "").split(".");
-  if (!body || !signature || !cookieNonce) return null;
+  if (!body || !signature) return null;
   const expected = createHmac("sha256", key()).update(body).digest();
   const received = Buffer.from(signature, "base64url");
   if (received.length !== expected.length || !timingSafeEqual(received, expected)) return null;
@@ -41,10 +43,20 @@ export function readState(state: string | null, cookieNonce: string | undefined,
     const value = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as {
       accountId: string; provider: string; returnTo: string; nonce: string; expiresAt: number; abilities?: unknown;
     };
-    if (value.provider !== provider || value.expiresAt < Date.now() || value.nonce !== cookieNonce) return null;
+    if (value.provider !== provider || value.expiresAt < Date.now() || typeof value.nonce !== "string") return null;
     const abilities = Array.isArray(value.abilities) ? value.abilities.filter((entry): entry is string => typeof entry === "string").slice(0, 4) : [];
-    return { accountId: value.accountId, returnTo: safeReturn(value.returnTo), abilities };
+    return {
+      accountId: value.accountId, returnTo: safeReturn(value.returnTo), abilities,
+      codeHash: codeHashOf(value.nonce),
+      /** The browser that started the sign-in is the one it ended in. */
+      sameBrowser: Boolean(cookieNonce) && cookieNonce === value.nonce,
+    };
   } catch {
     return null;
   }
+}
+
+/** What the server keeps of a sign-in's nonce. */
+export function codeHashOf(nonce: string) {
+  return createHash("sha256").update(`spectra-connector-sign-in:${nonce}`).digest("base64url");
 }

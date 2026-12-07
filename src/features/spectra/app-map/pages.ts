@@ -308,7 +308,7 @@ const PAGES: readonly PageManifest[] = [
     purpose: "What is still on its way and what synced lately, for every computer and account.",
     aiPurpose: "What waits for the person, what is still syncing and the latest synced files, across computers and accounts, filtered by connection.",
     audience: MEMBERS,
-    sections: [{ id: "activity", title: "Activity", purpose: "Waiting for you, On its way and Synced lately, side by side." }],
+    sections: [{ id: "activity", title: "Activity", purpose: "Waiting for you first; then On its way and when each connection last synced, beside Synced lately a day at a time." }],
     since: { release: "2026.12", note: "One feed of syncing across computers and accounts." },
     changed: { release: "2026.12", note: "Activity shows what is on its way and what synced lately, not a full log." },
   },

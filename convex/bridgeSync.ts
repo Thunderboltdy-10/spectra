@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { attachComputerRoute, sameFileOnline, sourceAtPlace, sourceRoot } from "./sourcesShared";
 import { deleteLiveState } from "./artifactLiveState";
 import { dropWriteRequestBase, insertWriteRequest, writeRequestBase } from "./bridgeWriteBase";
 import { query } from "./functions";
@@ -59,7 +60,7 @@ import { bridgeWriteForTarget, settleRunNativeOutcome, syncOperationForBridgeWri
 import { platformStopped } from "./platformControls";
 import { assertBridgeMaySend, bridgeHold, touchDevice } from "./bridgeGate";
 import { deleteReplica, patchReplica, readProjectionBase } from "./replicaProjectionBase";
-import { carriesNativePayload, isOneNoteFormat, isSyncableNativeFormat } from "../shared/native-formats";
+import { carriesNativePayload, isKeptAsIsFormat, isOneNoteFormat, isSyncableNativeFormat } from "../shared/native-formats";
 import { filenameFromRelativePath } from "../shared/native-filename";
 
 const displayName = (name: string, nativeFormat: string) => filenameFromRelativePath(name, nativeFormat);
@@ -548,7 +549,9 @@ async function takeOverFromMount(
   const prefix = !previous.selectedFile && within && path.endsWith(`/${within}`) ? path.slice(0, -within.length - 1) : "";
   if (prefix && mount.rootOrgNodeId && previous.rootOrgNodeId && previous.rootOrgNodeId !== mount.rootOrgNodeId)
     await joinLargerFolder(ctx, actor, previous.rootOrgNodeId, { _id: mount._id, rootOrgNodeId: mount.rootOrgNodeId }, prefix);
-  if (node && node.deletedAt === undefined && node.parentId === previous.rootOrgNodeId && mount.rootOrgNodeId) {
+  // Still where it first landed (a file picked on its own lands at the top; earlier ones in General): it follows.
+  const whereItLanded = node?.parentId === previous.rootOrgNodeId || (previous.selectedFile !== undefined && node?.parentId === null);
+  if (node && node.deletedAt === undefined && whereItLanded && mount.rootOrgNodeId) {
     const parent = await ensureMountFolder(ctx, actor, { _id: mount._id, rootOrgNodeId: mount.rootOrgNodeId }, parts);
     if (node.parentId !== parent) await moveNode(ctx, node, { parentId: parent });
   }
@@ -646,6 +649,11 @@ export const registerMount = mutation({
       // another computer, brought in as two until now, becomes one.
       if (input.cloudKey && (existing.cloudKey !== input.cloudKey || existing.cloudAccount !== input.cloudAccount))
         await ctx.scheduler.runAfter(0, internal.bridgeSync.joinCloudTwin, { mountId: existing._id });
+      // Its source (sources.ts): once, and again when it learns where it is in its drive.
+      if (!existing.sourceId || (input.cloudKey && existing.cloudKey !== input.cloudKey)) {
+        const fresh = await ctx.db.get(existing._id);
+        if (fresh) await attachComputerRoute(ctx, fresh);
+      }
       for (const ownerLockPath of input.ownerLockPaths) {
         const staleOwnerLocks = await ctx.db.query("workReplicas")
           .withIndex("by_device_mount_path", (q) =>
@@ -687,10 +695,13 @@ export const registerMount = mutation({
       .find((candidate) => candidate.rootOrgNodeId);
     const twinRoot = twin?.rootOrgNodeId ? await ctx.db.get(twin.rootOrgNodeId) : null;
     let placement: { rootNodeId: Id<"orgNodes">; earlier?: Doc<"bridgeMounts"> };
+    // The same folder already synced online (a OneDrive folder through Microsoft): its Library folder, not a second one.
+    const onlineRoot = !twinRoot && !input.selectedFile && !args.provider ? await sourceRoot(ctx, await sourceAtPlace(ctx, actor.accountId, input.cloudKey)) : null;
     if (twinRoot && twinRoot.accountId === actor.accountId) {
       if (twinRoot.deletedAt !== undefined) await restoreTrashedNode(ctx, twinRoot);
       placement = { rootNodeId: twinRoot._id };
-    } else placement = await mountRootFor(ctx, actor, input);
+    } else if (onlineRoot) placement = { rootNodeId: onlineRoot._id };
+    else placement = await mountRootFor(ctx, actor, input);
     const { rootNodeId, earlier } = placement;
     const mountId = await ctx.db.insert("bridgeMounts", { accountId: actor.accountId, deviceId: device._id, rootLabel: input.rootLabel, selectedFile: input.selectedFile, provider: args.provider, grantId: input.grantId, rootKey: input.rootKey, rootOrgNodeId: rootNodeId, state: "active", fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount, lastScanAt: now, lastScanId: input.scanId, createdAt: now, updatedAt: now });
     if (earlier) {
@@ -702,6 +713,8 @@ export const registerMount = mutation({
       for (const replica of replicas) await ctx.db.patch(replica._id, { deviceId: device._id, mountId, updatedAt: now });
       await restampMountFolders(ctx, earlier._id, mountId);
     }
+    const made = await ctx.db.get(mountId);
+    if (made) await attachComputerRoute(ctx, made);
     return mountId;
   },
 });
@@ -992,6 +1005,8 @@ export const reportMissingResources = mutation({
 
 /** A format Spectra keeps in sync (an app's format, or Spectra's own package). */
 const isOfficeFormat = (format: string) => carriesNativePayload(format);
+/** Its bytes come to Spectra: an Office file (synced both ways) or a PDF or picture (kept as it is, one way). */
+const bringsPayload = (format: string) => carriesNativePayload(format) || isKeptAsIsFormat(format);
 const formatOfPath = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
 
 /**
@@ -1158,7 +1173,8 @@ async function discoverResourceForMount(
   | { skipped?: undefined; reason?: undefined; workId: Id<"spectraArtifacts">; replicaId: Id<"workReplicas">; revision: string; payloadHash: string | undefined; needsPayload: boolean }
 > {
     let input = reported;
-    if (!isOfficeFormat(input.nativeFormat)) return { skipped: true as const, reason: "filtered" as const };
+    // A Bridge from before PDFs and pictures never sends them; one after sends them only outside code projects.
+    if (!isOfficeFormat(input.nativeFormat) && !isKeptAsIsFormat(input.nativeFormat)) return { skipped: true as const, reason: "filtered" as const };
     if (mount.selectedFile && input.relativePath !== mount.selectedFile) throw new Error("BRIDGE_FILE_SELECTION_PATH_NOT_ALLOWED");
     const isOfficeOwnerLock = input.relativePath.replaceAll("\\", "/").split("/").pop()?.startsWith("~$") ?? false;
     if (isOfficeOwnerLock) {
@@ -1416,7 +1432,7 @@ async function discoverResourceForMount(
         replicaId: existingReplica._id,
         revision: existingReplica.revision,
         payloadHash: existingReplica.contentHash,
-        needsPayload: !staysHere && nativePayloadAllowed && carriesNativePayload(input.nativeFormat) &&
+        needsPayload: !staysHere && nativePayloadAllowed && bringsPayload(input.nativeFormat) &&
           (!existingReplica.payloadRef || input.contentHash !== existingReplica.contentHash),
       };
     }
@@ -1449,6 +1465,16 @@ async function discoverResourceForMount(
         });
         return discoverResourceForMount(ctx, device, actor, mount, input, lookups, depth + 1);
       }
+    }
+    // The same file already linked online through this folder's source: it stays with that route, not a second work.
+    if (!depth && mount.sourceId && isOfficeFormat(input.nativeFormat)) {
+      const parts = input.relativePath.replaceAll("\\", "/").split("/").filter(Boolean);
+      const online = await sameFileOnline(ctx, {
+        accountId: actor.accountId, mount, relativePath: input.relativePath,
+        title: displayName(parts[parts.length - 1] ?? "", input.nativeFormat), contentHash: input.contentHash,
+      });
+      // "filtered": every installed Bridge takes it as final and lists the file as left out, never retrying it.
+      if (online) return { skipped: true as const, reason: "filtered" as const };
     }
     let discoveryRequest = await ctx.db.query("syncDiscoveryRequests")
       .withIndex("by_device_resource", (q) => q.eq("deviceId", device._id).eq("localResourceId", input.localResourceId))
@@ -1508,11 +1534,14 @@ async function discoverResourceForMount(
         return { skipped: true as const, reason: "approval-required" as const };
       }
     }
+    // A PDF or picture is only its bytes: kept on this computer only, there is nothing to show of it.
+    if (isKeptAsIsFormat(input.nativeFormat) && mountPolicy.cloudContent !== "full") return { skipped: true as const, reason: "filtered" as const };
     // A OneNote page is listed without what it says until someone opens it.
     if (isOneNoteFormat(input.nativeFormat)) input = { ...input, contentHash: undefined };
     const parts = input.relativePath.replaceAll("\\", "/").split("/").filter(Boolean);
     const title = displayName(parts.pop()!, input.nativeFormat);
-    const parentId = await ensureMountFolder(ctx, actor, mount, parts, await lookups.sharing());
+    // A file picked on its own lands at the top of the Library (the Add sheet moves it where it was sent).
+    const parentId = mount.selectedFile ? null : await ensureMountFolder(ctx, actor, mount, parts, await lookups.sharing());
     const now = Date.now();
     const workId = await ctx.db.insert("spectraArtifacts", { ownerAccountId: actor.accountId, schoolId: actor.schoolId, blueprintKey: "resource", resourceClass: "resource", nativeFormat: input.nativeFormat, compatibilityProfile: "strict-native", title, summary: isOneNoteFormat(input.nativeFormat) ? "OneNote page" : formatByteCount(input.size), content: null, schemaVersion: 1, contentHash: input.contentHash, tags: [], status: "active", createdFrom: { source: "manual" }, createdAt: now, updatedAt: now });
     const replicaId = await ctx.db.insert("workReplicas", { accountId: actor.accountId, workId, kind: "local", deviceId: device._id, mountId: mount._id, localResourceId: input.localResourceId, relativePath: input.relativePath, nativeFormat: input.nativeFormat, revision: input.contentHash ?? `discovered:${input.localResourceId}`, contentHash: input.contentHash, state: input.contentHash && mountPolicy.cloudContent !== "full" ? "current" : "ahead", lastVerifiedAt: input.contentHash ? now : undefined, updatedAt: now });
@@ -1523,7 +1552,7 @@ async function discoverResourceForMount(
       replicaId,
       revision: input.contentHash ?? `discovered:${input.localResourceId}`,
       payloadHash: undefined,
-      needsPayload: !isOneNoteFormat(input.nativeFormat) && mountPolicy.cloudContent === "full" && carriesNativePayload(input.nativeFormat),
+      needsPayload: !isOneNoteFormat(input.nativeFormat) && mountPolicy.cloudContent === "full" && bringsPayload(input.nativeFormat),
     };
 }
 

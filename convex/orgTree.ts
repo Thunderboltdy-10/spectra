@@ -211,15 +211,16 @@ export const listChildren = query({
     // Threads live behind the Threads button, not among the work (LIBRARY.md).
     // Types the reader put out of sight are left out of the page, so it still comes back full.
     const hidden = (args.hiddenTypes ?? []).slice(0, MAX_HIDDEN_TYPES);
-    const result = await (args.withoutThreads || hidden.length
-      ? ordered.filter((q) =>
-          q.and(
-            ...(args.withoutThreads ? [q.neq(q.field("kind"), "thread")] : []),
-            ...hidden.map((type) => q.neq(q.field("typeKey"), type)),
-          ),
-        )
-      : ordered
-    ).paginate(paginationOpts);
+    // A synced folder emptied by moving its contents out stays out of sight (syncedRootTuck.ts).
+    const result = await ordered
+      .filter((q) =>
+        q.and(
+          q.eq(q.field("tuckedAt"), undefined),
+          ...(args.withoutThreads ? [q.neq(q.field("kind"), "thread")] : []),
+          ...hidden.map((type) => q.neq(q.field("typeKey"), type)),
+        ),
+      )
+      .paginate(paginationOpts);
     return {
       ...result,
       page: await hydrateNodes(ctx, result.page, {
@@ -405,7 +406,7 @@ export const listContainers = query({
       )
       .take(500);
     const containers = rows
-      .filter((row) => isContainerKind(row.kind))
+      .filter((row) => isContainerKind(row.kind) && row.tuckedAt === undefined)
       .slice(0, 500);
     return {
       nodes: await hydrateNodes(ctx, containers, {
@@ -567,7 +568,7 @@ export const containersPage = query({
     const result = await ctx.db.query("orgNodes")
       .withIndex("by_account_parent_live_order", (q) => q.eq("accountId", actor.accountId).eq("parentId", parentId).eq("deletedAt", undefined))
       .paginate(paging.options);
-    return paging.result({ ...result, page: await hydrateNodes(ctx, result.page.filter((row) => isContainerKind(row.kind)), {
+    return paging.result({ ...result, page: await hydrateNodes(ctx, result.page.filter((row) => isContainerKind(row.kind) && row.tuckedAt === undefined), {
       withChildCounts: true, withSource: true, accountId: actor.accountId,
     }) });
   },
@@ -867,13 +868,6 @@ export const move = mutation({
       throw new Error("Move at most 200 items at a time.");
     const parentId = await resolveParentId(ctx, args.parentId ?? null, actor.accountId);
     requireResolvedParent(args.parentId, parentId);
-    // Work and threads with no other home live in General: the top level holds places.
-    let general: Id<"orgNodes"> | null = null;
-    const homeOf = async (node: Doc<"orgNodes">) => {
-      if (parentId !== null || !LOOSE_KINDS.has(node.kind)) return parentId;
-      general ??= (await ensureGeneralNode(ctx, actor.accountId, actor.schoolId ?? undefined)).node._id;
-      return general;
-    };
     const moved: Id<"orgNodes">[] = [];
     // Where each one stood, for the caller's Undo.
     const previous: Array<{ nodeId: Id<"orgNodes">; parentId: Id<"orgNodes"> | null }> = [];
@@ -883,14 +877,11 @@ export const move = mutation({
     for (const nodeId of args.nodeIds) {
       const node = await requireOwnNode(ctx, nodeId, actor.accountId);
       previous.push({ nodeId: node._id, parentId: node.parentId ?? null });
-      const home = await homeOf(node);
-      const result = await moveNode(ctx, node, home === parentId
-        ? {
-            parentId,
-            beforeSiblingId: afterSiblingId ? null : (args.beforeSiblingId ?? null),
-            afterSiblingId,
-          }
-        : { parentId: home });
+      const result = await moveNode(ctx, node, {
+        parentId,
+        beforeSiblingId: afterSiblingId ? null : (args.beforeSiblingId ?? null),
+        afterSiblingId,
+      });
       moved.push(result._id);
       if (result.kind === "folder") await folderMoved(ctx, actor.accountId, result);
       if (result.kind === "work" && result.sourceId) {
@@ -1233,9 +1224,6 @@ export const ensureAccountRoots = mutation({
       await ensureWorkspaceNode(ctx, row);
       created += 1;
     }
-    // Work left at the top level from before General held it all moves there.
-    if (await fileLooseIntoGeneral(ctx, actor.accountId, node._id))
-      await ctx.scheduler.runAfter(0, internal.orgTree.fileLooseIntoGeneralPage, { accountId: actor.accountId });
     const roots = await listChildNodes(ctx, actor.accountId, null);
     return {
       generalWorkspaceId: workspace._id,
@@ -1243,34 +1231,6 @@ export const ensureAccountRoots = mutation({
       workspaceNodesCreated: created,
       rootCount: roots.length,
     };
-  },
-});
-
-/** What lives in General rather than at the top level, beside the places. */
-const LOOSE_KINDS = new Set<Doc<"orgNodes">["kind"]>(["work", "thread"]);
-const LOOSE_PAGE = 100;
-
-/** Moves a page of top-level work and threads into General; true while more are left. */
-async function fileLooseIntoGeneral(ctx: MutationCtx, accountId: Id<"accounts">, generalNodeId: Id<"orgNodes">) {
-  const top = await ctx.db
-    .query("orgNodes")
-    .withIndex("by_account_parent_live_order", (q) =>
-      q.eq("accountId", accountId).eq("parentId", null).eq("deletedAt", undefined),
-    )
-    .take(400);
-  const loose = top.filter((node) => LOOSE_KINDS.has(node.kind));
-  for (const node of loose.slice(0, LOOSE_PAGE)) await moveNode(ctx, node, { parentId: generalNodeId });
-  return loose.length > LOOSE_PAGE || (top.length === 400 && loose.length > 0);
-}
-
-export const fileLooseIntoGeneralPage = internalMutation({
-  args: { accountId: v.id("accounts") },
-  handler: async (ctx, args) => {
-    const account = await ctx.db.get(args.accountId);
-    if (!account) return;
-    const { node } = await ensureGeneralNode(ctx, args.accountId, undefined);
-    if (await fileLooseIntoGeneral(ctx, args.accountId, node._id))
-      await ctx.scheduler.runAfter(0, internal.orgTree.fileLooseIntoGeneralPage, args);
   },
 });
 

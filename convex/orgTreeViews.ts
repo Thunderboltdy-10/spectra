@@ -41,6 +41,8 @@ export type OrgNodeView = {
   /** The work type, as the board's columns key on it. */
   typeKey?: string;
   trashedAt?: number;
+  /** A synced folder whose contents all moved elsewhere: left out of Library lists (syncedRootTuck.ts). */
+  tucked?: true;
   /** The shelf stack this work is gathered into, if any. */
   stackId?: string;
   /** A work in a workspace that its people can see; absent, it is private to its author. */
@@ -157,6 +159,7 @@ export function baseView(node: OrgNode): OrgNodeView {
     activityAt: node.activityAt ?? node.updatedAt,
     typeKey: node.typeKey,
     trashedAt: node.deletedAt,
+    ...(node.tuckedAt !== undefined ? { tucked: true as const } : {}),
     stackId: node.stackId,
     sharedWithWorkspace:
       node.kind === "work" && node.workspaceContextId && sharesWithWorkspace(node) ? true : undefined,
@@ -199,7 +202,9 @@ function connectionKeys(ctx: ViewCtx) {
     if (node.bridgeFolder) return bridgeMount(node.bridgeFolder.mountId);
     const root = await ctx.db.query("bridgeMounts").withIndex("by_root_org_node", (q) => q.eq("rootOrgNodeId", node._id)).first();
     if (root && root.state !== "revoked") return `computer:${root.deviceId}`;
-    const cloudRoot = await ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", node._id)).first();
+    const roots = await ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", node._id)).take(10);
+    // A source switched to another account keeps its former route on the same folder: the live one names it.
+    const cloudRoot = roots.find((row) => row.retiredAt === undefined) ?? roots[0];
     if (cloudRoot) return `cloud:${cloudRoot.connectionId}`;
     const inside = await ctx.db.query("syncedFolders").withIndex("by_node", (q) => q.eq("nodeId", node._id)).first();
     return inside ? cloudMount(inside.sourceMountId) : null;

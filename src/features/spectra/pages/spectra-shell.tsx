@@ -43,7 +43,7 @@ import {
   StudioTabRail,
   useArtifactStudioState,
 } from "../components/artifact-studio-shell";
-import { ArtifactTileSurface } from "../components/artifact-tile-surface";
+import { ArtifactTileSurface, queueTileSnap } from "../components/artifact-tile-surface";
 import { useShellArtifactOpen } from "../components/use-shell-artifact-open";
 import { useShellArtifactContent } from "../components/use-shell-artifact-content";
 import { mergeShellArtifactContent } from "../components/shell-artifact-content";
@@ -160,6 +160,7 @@ import {
   readSharedWorkbenchSession,
   updateWorkbenchSurface,
   writeSharedWorkbenchSession,
+  type SnapSide,
 } from "../workbench";
 import { onLibraryHandoff, takeLibraryHandoffs } from "../workbench/library-handoff";
 import {
@@ -2841,7 +2842,9 @@ export function SpectraShell({
     );
     const removeShare = spectraBus.handle("surface.share", shareFromShell);
     const removeRunDetails = spectraBus.on("run.openDetails", ({ runId, title }) => void openRunPanel(runId, title));
+    const removeTileBeside = spectraBus.on("work.tileBeside", tileBeside);
     return () => {
+      removeTileBeside();
       removeRunDetails();
       removeOpenArtifact();
       removeOpenConversation();
@@ -3013,7 +3016,6 @@ export function SpectraShell({
   }
 
   function openSelectedArtifactsInTiles() {
-    cancelArtifactOpen();
     const selectedIds = [...selectedContextIds]
       .filter((id) => pickedWorkRef.current.has(id) || allArtifacts.some((artifact) => artifact._id === id))
       .slice(0, 24);
@@ -3021,7 +3023,23 @@ export function SpectraShell({
       toast.message("Select one or more artifacts first.");
       return;
     }
-    const objects = selectedIds.flatMap((id) => {
+    openArtifactsInTiles(selectedIds);
+  }
+
+  /** Works dragged from the Library onto the one open beside it: side by side, snapped to the side they were dropped on. */
+  function tileBeside({ besideId, side, works }: { besideId: string; side: SnapSide; works: Array<{ id: string; title: string; type?: string }> }) {
+    const host = studio.activeArtifact?._id === besideId ? studio.activeArtifact : allArtifacts.find((artifact) => artifact._id === besideId);
+    if (host && !pickedWorkRef.current.has(besideId)) pickedWorkRef.current.set(besideId, { title: host.title, type: host.blueprintKey });
+    for (const work of works) if (!pickedWorkRef.current.has(work.id)) pickedWorkRef.current.set(work.id, { title: work.title, type: work.type });
+    const workIds = works.map((work) => work.id).filter((id) => id !== besideId).slice(0, 23);
+    if (!workIds.length || !pickedWorkRef.current.has(besideId)) return;
+    queueTileSnap(besideId, side, workIds);
+    openArtifactsInTiles([besideId, ...workIds]);
+  }
+
+  function openArtifactsInTiles(ids: string[]) {
+    cancelArtifactOpen();
+    const objects = ids.flatMap((id) => {
         const artifact = allArtifacts.find((item) => item._id === id);
         const label = artifact?.title ?? pickedWorkRef.current.get(id)?.title;
         return label
@@ -3036,9 +3054,10 @@ export function SpectraShell({
             ]
           : [];
       });
+    // The studio closes first: closing it closes its work, which would take that work's new tile with it.
+    studio.closeStudio();
     setTileObjects(objects);
     openedDeepLinkRef.current = null;
-    studio.closeStudio();
     replaceWorkspaceLocation(selectedWorkspaceId);
     setWorkSetIsolated(true);
     // The picked work gets its own tab in the top rail, so the page it was picked on stays where it was.

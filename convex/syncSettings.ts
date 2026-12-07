@@ -36,8 +36,8 @@ async function computerMountAt(ctx: Reader, accountId: Id<"accounts">, nodeId: I
 }
 
 async function cloudMountAt(ctx: Reader, accountId: Id<"accounts">, nodeId: Id<"orgNodes">) {
-  const mount = await ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", nodeId)).first();
-  return mount && mount.accountId === accountId && mount.state !== "stopped" ? mount : null;
+  const mounts = await ctx.db.query("sourceMounts").withIndex("by_root_node", (q) => q.eq("rootNodeId", nodeId)).take(10);
+  return mounts.find((mount) => mount.accountId === accountId && mount.state !== "stopped") ?? null;
 }
 
 function policyValues(policy: SyncPolicyValues): SyncPolicyValues {

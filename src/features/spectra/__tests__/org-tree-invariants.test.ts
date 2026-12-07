@@ -305,17 +305,14 @@ describe("workspaceContextId follows the nearest workspace ancestor", () => {
     expect(await contextOf(work._id)).toBe(project._id);
   });
 
-  it("a work moved to the top of the Library leaves its workspace for General", async () => {
+  it("a work moved to the top of the Library stays there, in no workspace", async () => {
     const biology = await seedWorkspace(db, accountId, "Biology");
     const artifactId = await seedArtifact(db, accountId, "Essay");
     const work = await placeWork(artifactId, { workspaceId: biology._id });
 
     await moveNode(ctx, work, { parentId: null });
 
-    const general = db
-      .all("spectraWorkspaces")
-      .find((row) => row.starterKey === GENERAL_STARTER_KEY);
-    expect(await contextOf(work._id)).toBe(general!._id);
+    expect(await contextOf(work._id)).toBeUndefined();
   });
 
   it("a folder moved to the top of the Library has no workspace", async () => {

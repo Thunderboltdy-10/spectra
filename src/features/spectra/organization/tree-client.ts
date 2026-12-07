@@ -46,6 +46,8 @@ export type TreeNode = {
   /** The work type, as the type filter keys on it. */
   typeKey?: string;
   trashedAt?: number;
+  /** A synced folder whose contents all moved elsewhere: kept out of lists. */
+  tucked?: true;
   /** The shelf stack this work is gathered into, if any. */
   stackId?: string;
   /** A work in a workspace that its people can see; absent, it is private to its author. */
@@ -163,6 +165,17 @@ export function isPlaceNode(node: TreeNode): boolean {
   return node.kind === "link" && (node.target?.kind === "folder" || node.target?.kind === "workspace");
 }
 
+/**
+ * The folders inside a place, in the place's own order: the order the List
+ * view shows and a person arranges. A folder that arrives joins the end, so
+ * nothing already on the shelf moves while a sync brings in folders, and every
+ * folder shows at once, however many files sit beside them. A reference to a
+ * folder lives among the files and is put after them by the shelf.
+ */
+export function useShelfFolders(placeId: string, enabled = true) {
+  return useTreeChildren(placeId, { sortKey: "manual", typeFilter: "folder", pageSize: 100, enabled });
+}
+
 /** The children of one folder, paginated so a 2k-item folder still opens fast. */
 export function useTreeChildren(
   parentId: string | null,
@@ -174,16 +187,16 @@ export function useTreeChildren(
     typeFilter?: string;
     /** Leave threads out: they live behind the Threads button. */
     withoutThreads?: boolean;
-    /** A kind of work to leave out here whatever the reader hides. Constant for the caller. */
-    withoutType?: string;
+    /** Kinds to leave out here whatever the reader hides. Constant for the caller. */
+    withoutType?: string | readonly string[];
   },
 ) {
   const chosenHidden = useHiddenTypes();
-  const withoutType = options?.withoutType;
-  const hiddenTypes = useMemo(
-    () => (withoutType && !chosenHidden?.includes(withoutType) ? [...(chosenHidden ?? []), withoutType] : chosenHidden),
-    [chosenHidden, withoutType],
-  );
+  const withoutKey = [options?.withoutType ?? []].flat().join(",");
+  const hiddenTypes = useMemo(() => {
+    const left = withoutKey ? withoutKey.split(",").filter((type) => !chosenHidden?.includes(type)) : [];
+    return left.length ? [...(chosenHidden ?? []), ...left] : chosenHidden;
+  }, [chosenHidden, withoutKey]);
   const enabled = options?.enabled ?? true;
   const result = usePaginatedQuery(
     api.orgTree.listChildren,

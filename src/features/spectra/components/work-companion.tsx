@@ -11,6 +11,7 @@ import { previewExtent, workPreview } from "../artifacts/work-preview";
 import { getSpectraThreads, keptSpectraThreads, type SpectraArtifact, type SpectraThread } from "../data/api";
 import { formatRelativeTime, formatShortDate } from "./spectra-view-model";
 import { useWorkPlaces, WorkPlaceLink } from "./work-origin";
+import { WorkOrigin } from "../organization/source-origin";
 
 /*
  * What the pane says about a work (see studio-pane): its colophon and the
@@ -102,6 +103,7 @@ export function WorkDetails({
             "Your library"
           )}
         </Fact>
+        <WorkOrigin workId={String(work._id)} frame={(content) => <Fact label="Synced">{content}</Fact>} />
         <Fact label="Made">
           {formatShortDate(work.createdAt)}
           {source ? (

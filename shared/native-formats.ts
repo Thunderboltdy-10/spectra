@@ -167,8 +167,24 @@ export function isSyncableNativeFormat(extension: string | null | undefined) {
   return BY_EXTENSION.has(normalize(extension));
 }
 
+/**
+ * PDFs and pictures in a synced folder come in as they are, one way: from the
+ * source into Spectra (src/lib/connectors/folder-walk.ts for OneDrive and
+ * Drive, bridge-core native_formats.rs for a computer). Spectra never writes
+ * them back.
+ */
+export const KEPT_AS_IS_MEDIA_TYPES = {
+  pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif",
+  webp: "image/webp", heic: "image/heic", svg: "image/svg+xml",
+} as const;
+
+export function isKeptAsIsFormat(extension: string | null | undefined) {
+  return Object.hasOwn(KEPT_AS_IS_MEDIA_TYPES, normalize(extension));
+}
+
 export function nativeMediaType(extension: string | null | undefined): string {
-  return (NATIVE_MEDIA_TYPES as Record<string, string>)[normalize(extension)] ?? "application/octet-stream";
+  const value = normalize(extension);
+  return (NATIVE_MEDIA_TYPES as Record<string, string>)[value] ?? (KEPT_AS_IS_MEDIA_TYPES as Record<string, string>)[value] ?? "application/octet-stream";
 }
 
 export function nativeSchemaVersionFor(typeKey: string): number | null {

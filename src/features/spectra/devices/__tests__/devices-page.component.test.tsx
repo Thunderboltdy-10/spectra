@@ -30,7 +30,7 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: unknown, args: unknown) => {
     if (args === "skip") return undefined;
     const name = String((ref as { _name?: string })?._name ?? ref);
-    if (/deviceWorks|deviceMoves|bridge:hub|needsYou/.test(name)) return undefined;
+    if (/deviceWorks|deviceMoves|bridge:hub|needsYou|sourceMounts/.test(name)) return undefined;
     if (/bridge:syncedNodes/.test(name)) return [{ grantId: "grant_a", relativePath: "Labs/Results.xlsx", nodeId: "results" }];
     if (/connections:list/.test(name)) return { sources: [], syncedRoots: [] };
     if (/cloudConnections:activity/.test(name)) return { rows: [], more: false };
@@ -58,6 +58,7 @@ vi.mock("../../../../../convex/_generated/api", () => {
       connections: { list: ref("connections:list") },
       cloudConnections: { activity: ref("cloudConnections:activity"), overview: ref("cloudConnections:overview") },
       syncPolicy: { effective: ref("syncPolicy:effective"), overrideAccount: ref("syncPolicy:overrideAccount"), setFolderNewFiles: ref("syncPolicy:setFolderNewFiles") },
+      sourceMounts: { waiting: ref("sourceMounts:waiting") },
       deviceMoves: { current: ref("deviceMoves:current"), start: ref("deviceMoves:start"), report: ref("deviceMoves:report") },
       deviceWorks: { settings: ref("deviceWorks:settings"), counts: ref("deviceWorks:counts"), onThisComputer: ref("deviceWorks:onThisComputer"), movable: ref("deviceWorks:movable"), backupsToRestore: ref("deviceWorks:backupsToRestore"), choose: ref("deviceWorks:choose"), backupUploadUrl: ref("deviceWorks:backupUploadUrl"), recordBackup: ref("deviceWorks:recordBackup"), adoptRestored: ref("deviceWorks:adoptRestored"), deleteBackups: ref("deviceWorks:deleteBackups") },
     },

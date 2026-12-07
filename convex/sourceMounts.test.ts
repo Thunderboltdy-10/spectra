@@ -1,10 +1,11 @@
 /// <reference types="vite/client" />
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { convexTest } from "convex-test";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { observeDatabase } from "../scripts/perf-read-ledger";
+import { WALK_LEASE_MS, WALK_RETRY_MS } from "./sourceMountsShared";
 
 /*
  * Synced folders from cloud accounts (02-sync.md): a Notion page tree or a
@@ -102,6 +103,9 @@ describe("a Notion page with subpages", () => {
     const known = await world.me.query(api.sourceMounts.known, { sourceMountId });
     expect(new Set(known?.linked)).toEqual(new Set([page(1), page(2)]));
 
+    // Marked from its start until its walk's last round, so a page that closes mid-walk leaves the rest to the next one.
+    expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([expect.objectContaining({ sourceMountId, walking: false })]);
+    await world.me.mutation(api.sourceMounts.finishScan, { sourceMountId, seenAt: Date.now() + 1 });
     expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([]);
     await t.mutation(internal.cloudSync.notionEvent, { type: "page.created", pageId: page(9), parentId: page(2), workspaceId: WORKSPACE, authors: [{ id: "person", type: "person" }] });
     const waiting = await world.me.query(api.sourceMounts.waiting, {});
@@ -155,10 +159,110 @@ describe("a Notion page with subpages", () => {
       folders: await ctx.db.query("syncedFolders").collect(),
       root: await ctx.db.get(rootNodeId),
     }));
-    expect(left.mounts).toEqual([]);
-    expect(left.folders).toEqual([]);
+    // The route is kept, stopped, for 180 days: signing in to the same workspace picks it up again.
+    expect(left.mounts).toEqual([expect.objectContaining({
+      state: "stopped", retiredAt: expect.any(Number), formerAccount: expect.objectContaining({ provider: "notion", externalId: "notion-workspace" }),
+    })]);
+    expect(left.folders).toHaveLength(1);
+    expect((await world.me.query(api.connections.list, {})).syncedRoots).toEqual([]);
     // The Library folder and what's in it stay: only the syncing goes.
     expect(left.root?.deletedAt).toBeUndefined();
+  });
+});
+
+/** A OneDrive folder brought in whole: its walk is kept on its row (src/lib/connectors/folder-import.ts). */
+async function oneDrive(t: ReturnType<typeof setupTest>) {
+  const world = await seed(t);
+  const connectionId = await t.run(async (ctx) => {
+    const now = Date.now();
+    return ctx.db.insert("cloudConnections", {
+      accountId: world.accountId, provider: "microsoft", externalId: "ms-ana", label: "ana@example.test",
+      token: { ciphertext: "x", nonce: "x", authTag: "x", keyVersion: 1 }, state: "active", lastUsedAt: now, createdAt: now, updatedAt: now,
+    });
+  });
+  const { sourceMountId, rootNodeId } = (await world.me.mutation(api.sourceMounts.begin, {
+    connectionId, provider: "microsoft", rootExternalId: "ROOT!ITEM-1", title: "IBDP1", followsNew: true,
+  }))!;
+  await world.me.mutation(api.sourceMounts.saveWalk, { sourceMountId, state: "walk-1", startedAt: Date.now() });
+  const claim = () => world.me.mutation(api.sourceMounts.claimWalk, { sourceMountId });
+  const fail = () => world.me.mutation(api.sourceMounts.walkFailed, { sourceMountId, code: "REMOTE_UNAVAILABLE", state: "walk-later" });
+  return { ...world, connectionId, sourceMountId, rootNodeId, claim, fail };
+}
+
+describe("a OneDrive or Drive folder's walk", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("is held by one page at a time, and lets go by itself", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+    const t = setupTest();
+    const world = await oneDrive(t);
+    expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([
+      expect.objectContaining({ sourceMountId: world.sourceMountId, walking: true, retryAt: null, title: "IBDP1", rootNodeId: world.rootNodeId }),
+    ]);
+    expect(await world.claim()).toMatchObject({ state: "walk-1" });
+    // Another page asks while the round runs: not its turn.
+    expect(await world.claim()).toBeNull();
+    // The page closed mid-round: a few minutes later the walk is free again.
+    vi.setSystemTime(Date.now() + WALK_LEASE_MS + 1);
+    expect(await world.claim()).toMatchObject({ state: "walk-1" });
+  });
+
+  it("waits longer after each failed round and stops at the sixth in a row", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+    const t = setupTest();
+    const world = await oneDrive(t);
+    for (const delay of WALK_RETRY_MS) {
+      expect(await world.claim()).not.toBeNull();
+      const failed = await world.fail();
+      expect(failed).toEqual({ stopped: false, retryAt: Date.now() + delay });
+      // Not before its time, whoever asks.
+      expect(await world.claim()).toBeNull();
+      vi.setSystemTime(failed.retryAt!);
+    }
+    // The round that failed kept where it got to.
+    expect(await world.claim()).toMatchObject({ state: "walk-later" });
+    expect(await world.fail()).toEqual({ stopped: true, retryAt: null });
+    expect(await world.mount(world.sourceMountId)).toMatchObject({ walkError: "REMOTE_UNAVAILABLE" });
+    expect((await world.mount(world.sourceMountId))?.walk).toBeUndefined();
+    expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([]);
+    expect(await world.claim()).toBeNull();
+  });
+
+  it("a round that goes through starts the count again, and the last one is a scan with what stayed out", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+    const t = setupTest();
+    const world = await oneDrive(t);
+    await world.fail();
+    await world.fail();
+    await world.me.mutation(api.sourceMounts.saveWalk, { sourceMountId: world.sourceMountId, state: "walk-2", startedAt: Date.now() });
+    expect((await world.mount(world.sourceMountId))?.walk).toMatchObject({ state: "walk-2", failures: 0 });
+    expect((await world.mount(world.sourceMountId))?.walk?.retryAt).toBeUndefined();
+    await world.me.mutation(api.sourceMounts.saveWalk, { sourceMountId: world.sourceMountId, note: "1 file of other kinds stayed out.", startedAt: Date.now() });
+    const done = await world.mount(world.sourceMountId);
+    expect(done?.walk).toBeUndefined();
+    expect(done).toMatchObject({ walkNote: "1 file of other kinds stayed out.", lastScanAt: Date.now() });
+    expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([]);
+  });
+
+  it("a PDF it brought in is counted once and passed over next time", async () => {
+    const t = setupTest();
+    const world = await oneDrive(t);
+    const { artifactId } = await world.me.mutation(api.spectraArtifacts.create, { blueprintKey: "document", title: "Cells.pdf", parentNodeId: String(world.rootNodeId) } as never) as { artifactId: Id<"spectraArtifacts"> };
+    for (let i = 0; i < 2; i += 1)
+      await world.me.mutation(api.sourceMounts.rememberResource, { sourceMountId: world.sourceMountId, externalId: "ROOT!PDF-1", workId: artifactId, version: "etag-1" });
+    expect((await world.mount(world.sourceMountId))?.fileCount).toBe(1);
+    const known = await world.me.query(api.sourceMounts.known, { sourceMountId: world.sourceMountId });
+    expect(known?.linked).toEqual(["ROOT!PDF-1"]);
+  });
+
+  it("waits while its account is signed out", async () => {
+    const t = setupTest();
+    const world = await oneDrive(t);
+    await t.run((ctx) => ctx.db.patch(world.connectionId, { state: "revoked" }));
+    expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([]);
   });
 });
 

@@ -38,6 +38,8 @@ type Body = {
   queue?: unknown;
   /** Walk a synced tree again for what's new, even if it has no subpages left. */
   scan?: boolean;
+  /** Only make the tree's Library folder and answer; the rounds come after (connectors/source-walks.tsx). */
+  start?: boolean;
 };
 
 type TreeItem = { pageId: string; title: string; container: string; nodeId: string; root: boolean };
@@ -175,7 +177,8 @@ export async function POST(request: NextRequest) {
       let added = 0;
       let skipped = 0;
       let folders = 0;
-      while (queue.length && Date.now() - started < TREE_BUDGET_MS && added < TREE_PAGES_PER_REQUEST) {
+      const startOnly = body.start === true && !queueOf(body.queue);
+      while (!startOnly && queue.length && Date.now() - started < TREE_BUDGET_MS && added < TREE_PAGES_PER_REQUEST) {
         const item = queue.shift()!;
         const kids = (await client.children(item.pageId).catch(remoteError))
           .filter((block) => block.type === "child_page")

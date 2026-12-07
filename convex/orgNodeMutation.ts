@@ -51,6 +51,7 @@ import { syncExternalRecordHead, unsettleForProjection } from "./externalRecordH
 import { needsYouForBridgeWrite, needsYouForCloudBinding, needsYouForConflict, needsYouForFolderOp, needsYouForNativeOutbox } from "./needsYou";
 import { sourceDeleteRestored } from "./sourceDeletesShared";
 import { stampLibraryChange } from "./libraryIndexShared";
+import { tuckEmptiedSyncedRoot } from "./syncedRootTuck";
 
 const triggers = new Triggers<DataModel>();
 triggers.register("externalRecords", async (ctx, change) => {
@@ -118,6 +119,14 @@ triggers.register("orgNodes", async (ctx, change) => {
 // device's index catches up with one query (libraryIndex.ts).
 triggers.register("orgNodes", async (ctx, change) => {
   await stampLibraryChange({ db: ctx.innerDb }, change.id, change.oldDoc, change.newDoc);
+});
+
+// Emptied synced folders: moving the last thing out of a synced folder's top
+// leaves no empty shell in the Library. The folder is tucked (still synced,
+// still in Connections, still opened by its link) until something lands at its
+// top again. Trashing is not moving: a folder emptied into the Trash stays.
+triggers.register("orgNodes", async (ctx, change) => {
+  await tuckEmptiedSyncedRoot(ctx.innerDb, change.oldDoc, change.newDoc);
 });
 
 // A work restored from the Trash settles the notice that said its source deleted it.

@@ -1,4 +1,5 @@
 import { unedited } from "../shared/work-edit";
+import { computerMayWrite } from "./sourcesShared";
 import { withLiveVector } from "./artifactLiveState";
 import { externalReconciliationArgs, recordExternalConflict } from "./nativeReconciliation";
 import { insertWriteRequest } from "./bridgeWriteBase";
@@ -1097,7 +1098,7 @@ export const applyProtectedPending = mutation({
     });
     if (existing) return { requestId: existing._id, state: existing.state };
     const [mount, device] = await Promise.all([ctx.db.get(local.mountId), ctx.db.get(local.deviceId)]);
-    if (!activeReplicaWriteTarget(local, mount, device)) throw new Error("LOCAL_REPLICA_UNAVAILABLE");
+    if (!activeReplicaWriteTarget(local, mount, device) || !(await computerMayWrite(ctx, args.workId, mount))) throw new Error("LOCAL_REPLICA_UNAVAILABLE");
     const now = Date.now();
     const requestId = await insertWriteRequest(ctx.db, {
       accountId: actor.accountId, workId: args.workId, replicaId: local._id, deviceId: local.deviceId, mountId: local.mountId,

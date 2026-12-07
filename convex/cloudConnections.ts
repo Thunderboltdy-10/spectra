@@ -1,4 +1,6 @@
-import { v } from "convex/values";
+import { v, type ObjectType } from "convex/values";
+import { rememberFingerprint } from "./sourcesShared";
+import { reattachFormerRoutes } from "./sourceRoutes";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -6,7 +8,7 @@ import { query } from "./functions";
 // Linking marks the work (`cloudBound`); that write must run the artifact triggers.
 import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
-import { BINDINGS_PER_WORK, OFFLINE_ERRORS, PUSH_IDLE_MS, connectionOpensAt, cutWithLastCopy, flagBinding, hasBase, removeBinding } from "./cloudSyncShared";
+import { BINDINGS_PER_WORK, FILES_OFF, OFFLINE_ERRORS, PUSH_IDLE_MS, connectionOpensAt, cutWithLastCopy, flagBinding, hasBase, removeBinding } from "./cloudSyncShared";
 import { LAST_COPY_WAIT_MS, ensureChannel } from "./cloudSync";
 import { countLink } from "./sourceMountsShared";
 import { trashNode } from "./orgTreeShared";
@@ -94,23 +96,28 @@ export const overview = query({
   handler: async (ctx) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) return { connections: [], more: false };
-    const [rows, links] = await Promise.all([
+    const [rows, links, mounts] = await Promise.all([
       ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(CONNECTIONS_LISTED),
       ctx.db.query("cloudBindings").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(LINKS_COUNTED + 1),
+      ctx.db.query("sourceMounts").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(200),
     ]);
     const counted = links.slice(0, LINKS_COUNTED);
     return {
       more: links.length > LINKS_COUNTED,
       connections: rows.filter((row) => row.errorCode !== "DISCONNECTING").map((connection) => {
         const own = counted.filter((link) => link.connectionId === connection._id);
+        // A synced folder's count has its PDFs and pictures too, which come in without a link.
+        const inFolders = mounts
+          .filter((mount) => mount.connectionId === connection._id && mount.retiredAt === undefined && mount.state !== "stopped")
+          .reduce((sum, mount) => sum + mount.fileCount, 0);
         return {
           ...publicConnection(connection),
           email: connection.email,
           /** Folders that sync from it (a Drive or OneDrive folder, a Notion page tree). */
           folders: new Set(own.flatMap((link) => (link.sourceMountId ? [link.sourceMountId] : []))).size,
           files: own.filter((link) => !link.sourceMountId).length,
-          needsYou: own.filter((link) => link.state === "parked" && !link.lastError?.startsWith("REMOTE_TRASHED")).length,
-          linked: own.length,
+          needsYou: own.filter((link) => link.state === "parked" && !link.lastError?.startsWith("REMOTE_TRASHED") && link.lastError !== FILES_OFF).length,
+          linked: Math.max(own.length, own.filter((link) => !link.sourceMountId).length + inFolders),
           syncing: own.filter((link) => link.state === "sending" || link.state === "waiting" || link.pull || link.push).length,
           paused: own.filter((link) => link.state === "parked").length,
           syncedAt: own.reduce<number | undefined>((latest, link) => (link.syncedAt && (!latest || link.syncedAt > latest) ? link.syncedAt : latest), undefined),
@@ -150,64 +157,81 @@ export const forWork = query({
 });
 
 /** A connection the app just made (OAuth callback): its token arrives already encrypted. */
+/** What a provider's sign-in gives to keep: one connection per outside account. */
+export const saveArgs = {
+  provider,
+  externalId: v.string(),
+  label: v.string(),
+  iconUrl: v.optional(v.string()),
+  botId: v.optional(v.string()),
+  token: tokenEnvelope,
+  email: v.optional(v.string()),
+  /** The scopes the provider granted; they say which abilities are on. */
+  scopes: v.optional(v.array(v.string())),
+  abilities: v.optional(v.object({
+    files: v.optional(v.literal("on")), calendar: v.optional(v.literal("on")),
+    mail: v.optional(v.literal("on")), tasks: v.optional(v.literal("on")),
+  })),
+};
+export type SaveConnection = ObjectType<typeof saveArgs>;
+
 export const save = mutation({
-  args: {
-    provider,
-    externalId: v.string(),
-    label: v.string(),
-    iconUrl: v.optional(v.string()),
-    botId: v.optional(v.string()),
-    token: tokenEnvelope,
-    email: v.optional(v.string()),
-    /** The scopes the provider granted; they say which abilities are on. */
-    scopes: v.optional(v.array(v.string())),
-    abilities: v.optional(v.object({
-      files: v.optional(v.literal("on")), calendar: v.optional(v.literal("on")),
-      mail: v.optional(v.literal("on")), tasks: v.optional(v.literal("on")),
-    })),
-  },
+  args: saveArgs,
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
     if (!actor) throw new Error("AUTH_ACCOUNT_REQUIRED");
-    if (!args.externalId.trim() || args.externalId.length > 200) throw new Error("CONNECTION_INVALID");
-    const at = Date.now();
-    const fields = {
-      label: args.label.trim().slice(0, 120) || PROVIDER_NAME[args.provider],
-      ...(args.email ? { email: args.email.trim().slice(0, 200) } : {}),
-      ...(args.scopes ? { scopes: args.scopes.slice(0, 40).map((scope) => scope.slice(0, 200)) } : {}),
-      iconUrl: args.iconUrl && /^https:\/\//.test(args.iconUrl) && args.iconUrl.length < 1_000 ? args.iconUrl : undefined,
-      botId: args.botId?.slice(0, 120),
-      token: args.token,
-      state: "active" as const,
-      errorCode: undefined,
-      lastUsedAt: at,
-      updatedAt: at,
-    };
-    const existing = await ctx.db.query("cloudConnections")
-      .withIndex("by_account_provider_external", (q) =>
-        q.eq("accountId", actor.accountId).eq("provider", args.provider).eq("externalId", args.externalId))
-      .unique();
-    if (existing) {
-      // Asking again for more (a calendar) keeps what was already on.
-      await ctx.db.patch(existing._id, { ...fields, abilities: { ...(existing.abilities ?? { files: "on" as const }), ...(args.abilities ?? {}) } });
-      // Reconnected: whatever waited on the old token goes again.
-      const parked = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", existing._id)).take(100);
-      for (const binding of parked) if (binding.state === "parked") await flagBinding(ctx, binding, "pull", { unstick: true, trigger: "manual" });
-      await findCalendars(ctx, existing._id, args.provider, args.abilities);
-      return existing._id;
-    }
-    const count = await ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(CONNECTIONS_LISTED);
-    if (count.length >= CONNECTIONS_LISTED) throw new Error("CONNECTION_LIMIT: Disconnect one first.");
-    const connectionId = await ctx.db.insert("cloudConnections", {
-      accountId: actor.accountId, provider: args.provider, externalId: args.externalId, ...fields, createdAt: at,
-      nickname: defaultNickname(args.provider, args.email, fields.label),
-      colour: nextColour(count.map((row) => row.colour)),
-      abilities: args.abilities ?? { files: "on" },
-    });
-    await findCalendars(ctx, connectionId, args.provider, args.abilities);
-    return connectionId;
+    return saveConnectionFor(ctx, actor.accountId, args);
   },
 });
+
+/**
+ * Keeps a sign-in's grant for an account: called as the person (`save`), or by
+ * a sign-in finished in another browser (connectorSignIns.ts), which checked
+ * the account through its one-time record.
+ */
+export async function saveConnectionFor(ctx: MutationCtx, accountId: Id<"accounts">, args: SaveConnection) {
+  if (!args.externalId.trim() || args.externalId.length > 200) throw new Error("CONNECTION_INVALID");
+  const at = Date.now();
+  const fields = {
+    label: args.label.trim().slice(0, 120) || PROVIDER_NAME[args.provider],
+    ...(args.email ? { email: args.email.trim().slice(0, 200) } : {}),
+    ...(args.scopes ? { scopes: args.scopes.slice(0, 40).map((scope) => scope.slice(0, 200)) } : {}),
+    iconUrl: args.iconUrl && /^https:\/\//.test(args.iconUrl) && args.iconUrl.length < 1_000 ? args.iconUrl : undefined,
+    botId: args.botId?.slice(0, 120),
+    token: args.token,
+    state: "active" as const,
+    errorCode: undefined,
+    lastUsedAt: at,
+    updatedAt: at,
+  };
+  const existing = await ctx.db.query("cloudConnections")
+    .withIndex("by_account_provider_external", (q) =>
+      q.eq("accountId", accountId).eq("provider", args.provider).eq("externalId", args.externalId))
+    .unique();
+  if (existing) {
+    // Asking again for more (a calendar) keeps what was already on.
+    const abilities = { ...(existing.abilities ?? { files: "on" as const }), ...(args.abilities ?? {}) };
+    await ctx.db.patch(existing._id, { ...fields, abilities, ...(abilities.files === "on" ? { filesOffAt: undefined } : {}) });
+    // Reconnected: whatever waited on the old token goes again.
+    const parked = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", existing._id)).take(100);
+    for (const binding of parked) if (binding.state === "parked") await flagBinding(ctx, binding, "pull", { unstick: true, trigger: "manual" });
+    await findCalendars(ctx, existing._id, args.provider, args.abilities);
+    return existing._id;
+  }
+  const count = await ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", accountId)).take(CONNECTIONS_LISTED);
+  if (count.length >= CONNECTIONS_LISTED) throw new Error("CONNECTION_LIMIT: Disconnect one first.");
+  const connectionId = await ctx.db.insert("cloudConnections", {
+    accountId, provider: args.provider, externalId: args.externalId, ...fields, createdAt: at,
+    nickname: defaultNickname(args.provider, args.email, fields.label),
+    colour: nextColour(count.map((row) => row.colour)),
+    abilities: args.abilities ?? { files: "on" },
+  });
+  await findCalendars(ctx, connectionId, args.provider, args.abilities);
+  // An account signed in to again: its synced folders kept since it was disconnected pick up where they were.
+  const inserted = await ctx.db.get(connectionId);
+  if (inserted) await reattachFormerRoutes(ctx, inserted);
+  return connectionId;
+}
 
 /**
  * Links a work to a page or file: called by the app's import and export
@@ -224,6 +248,9 @@ export const link = mutation({
     externalTitle: v.optional(v.string()),
     /** Part of a synced folder (a Notion page tree, a Drive folder). */
     sourceMountId: v.optional(v.id("sourceMounts")),
+    /** The SHA-256 of the file's bytes as read, so the same file is found again (sourcesShared.ts). */
+    sha256: v.optional(v.string()),
+    size: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const actor = await getAuthenticatedActor(ctx);
@@ -260,6 +287,7 @@ export const link = mutation({
     });
     if (mount) await countLink(ctx, mount._id, 1);
     if (!work.cloudBound) await ctx.db.patch(work._id, { cloudBound: true });
+    await rememberFingerprint(ctx, { accountId: actor.accountId, workId: work._id, sha256: args.sha256, size: args.size });
     await ctx.db.patch(connection._id, { lastUsedAt: at });
     await ensureChannel(ctx, connection);
     return bindingId;
@@ -532,7 +560,11 @@ export const setAbility = mutation({
     const abilities = { ...(connection.abilities ?? { files: "on" as const }) };
     if (!args.on) {
       delete abilities[args.ability];
-      await ctx.db.patch(connection._id, { abilities, updatedAt: Date.now() });
+      // Files off rests every link of the account (cloudSync.claim); the grant stays, so on again needs no sign-in.
+      await ctx.db.patch(connection._id, {
+        abilities, updatedAt: Date.now(),
+        ...(args.ability === "files" && states.files === "on" ? { filesOffAt: Date.now() } : {}),
+      });
       // Calendars and lists leave Spectra with the ability; they stay in the account.
       if (args.ability === "calendar" || args.ability === "tasks") await dropConnectionLayers(ctx, connection._id, args.ability);
       // The mailbox and its digest go; drafts stay, waiting for another account (05, "Edge cases").
@@ -540,6 +572,15 @@ export const setAbility = mutation({
       return { status: "off" as const };
     }
     if (states[args.ability] === "on") return { status: "on" as const };
+    // Files was only switched off here: on again at once, and what rested goes again.
+    if (args.ability === "files" && connection.filesOffAt !== undefined && connection.state === "active") {
+      abilities.files = "on";
+      await ctx.db.patch(connection._id, { abilities, filesOffAt: undefined, updatedAt: Date.now() });
+      const rested = await ctx.db.query("cloudBindings").withIndex("by_connection", (q) => q.eq("connectionId", connection._id)).take(ACCOUNT_SYNC_PAGE * 2);
+      for (const binding of rested)
+        if (binding.state === "parked" && binding.lastError === FILES_OFF) await flagBinding(ctx, binding, "pull", { unstick: true, trigger: "manual" });
+      return { status: "on" as const };
+    }
     // Marked until the consent comes back; the callback switches it on with what was granted.
     abilities[args.ability] = "needs_permission";
     await ctx.db.patch(connection._id, { abilities, updatedAt: Date.now() });

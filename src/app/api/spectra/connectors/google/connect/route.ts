@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAccount } from "@/lib/auth-server";
 import { GOOGLE_ABILITY_SCOPES, googleCredentials, googleScopes, type GoogleAbility } from "@/lib/connectors/google/api";
-import { STATE_COOKIE, createState, safeReturn } from "@/lib/connectors/oauth-state";
+import { safeReturn } from "@/lib/connectors/oauth-state";
+import { startSignIn, watchOf, withStateCookie } from "@/lib/connectors/sign-in";
 
 /**
  * Starts connecting Google, or adds an ability to an account already
@@ -27,7 +28,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL(`${returnTo}${returnTo.includes("?") ? "&" : "?"}connector=google-unavailable`, request.nextUrl.origin));
   }
   const abilities = abilitiesOf(request.nextUrl.searchParams.get("abilities"));
-  const { state, nonce } = createState({ accountId: account.accountId, provider: "google", returnTo, abilities });
+  const { state, nonce } = await startSignIn({
+    accountId: account.accountId, provider: "google", returnTo, abilities, watch: watchOf(request.nextUrl.searchParams.get("watch")),
+  });
   const authorize = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   authorize.searchParams.set("client_id", clientId);
   authorize.searchParams.set("response_type", "code");
@@ -39,10 +42,5 @@ export async function GET(request: NextRequest) {
   authorize.searchParams.set("include_granted_scopes", "true");
   authorize.searchParams.set("redirect_uri", `${request.nextUrl.origin}/api/spectra/connectors/google/callback`);
   authorize.searchParams.set("state", state);
-  const response = NextResponse.redirect(authorize);
-  response.cookies.set(STATE_COOKIE, nonce, {
-    httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "lax", maxAge: 600,
-    path: "/api/spectra/connectors",
-  });
-  return response;
+  return withStateCookie(request, NextResponse.redirect(authorize), nonce);
 }

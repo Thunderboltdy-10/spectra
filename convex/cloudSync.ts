@@ -1,4 +1,4 @@
-import { connectorProvider } from "./connectionsShared";
+import { abilityStates, connectorProvider } from "./connectionsShared";
 import { removeChannels, storeChannelRow } from "./providerChannelsShared";
 import { v } from "convex/values";
 import { setLiveVector, withLiveVector } from "./artifactLiveState";
@@ -25,7 +25,7 @@ import { dropConnectionLayers } from "./calendarLayers";
 import {
   BINDINGS_PER_WORK, DAY_MS, PERSON_SENDS_PER_DAY, CHANNEL_RENEW_AHEAD_MS, CHANNEL_USED_WITHIN_MS, DROPPED_ERRORS, HOUR_MS, OFFLINE_ERRORS, OFFLINE_PARK_AFTER_MS, OFFLINE_RETRY_MS, PARKED_ERRORS,
   REMOTE_GONE_KEEP_MS, RETRY_DELAYS_MS, SCAN_DELAY_MS, SEND_STALE_MS, budgetOpensAt, flagBinding, idleFor, nextScanDelay,
-  LAST_COPY, LOST_ACCESS_ERRORS, UNTRASH, providerLabel, FLAPPING, SYNC_BUDGET, connectionOpensAt, flapping, forgetBase, hasBase, removeBinding, spendConnection, turned, spend, type SyncCtx,
+  FILES_OFF, LAST_COPY, LOST_ACCESS_ERRORS, UNTRASH, providerLabel, FLAPPING, SYNC_BUDGET, connectionOpensAt, flapping, forgetBase, hasBase, removeBinding, spendConnection, turned, spend, type SyncCtx,
 } from "./cloudSyncShared";
 
 /*
@@ -205,6 +205,11 @@ export const claim = internalMutation({
     }
     if (connection.state !== "active") {
       await park(ctx, row, "CONNECTION_REVOKED");
+      return { state: "parked" as const };
+    }
+    // Files switched off: the link rests, its last edits kept in Spectra, until Files is on again.
+    if (abilityStates(connection).files !== "on" && row.lastError !== FINAL_PULL && row.lastError !== LAST_COPY) {
+      await park(ctx, row, FILES_OFF);
       return { state: "parked" as const };
     }
     if (!manual && await platformStopped(ctx, "background")) {

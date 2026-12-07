@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -22,9 +23,9 @@ import { useBridgeHealth } from "../bridge/use-bridge";
 import {
   importCloud,
   importDriveFolder,
-  importNotionTree,
   importOneDriveFolder,
-  connectHref,
+  notionTreeRound,
+  type FolderRound,
   driveAccess,
   hereForReturn,
   listDrive,
@@ -35,9 +36,15 @@ import {
   type OneDriveEntry,
   pickDriveItems,
   searchNotionPages,
+  searchDrive,
+  searchOneDrive,
+  type AlreadyIn,
   type DrivePick,
   type NotionPageChoice,
+  type OneDriveHit,
 } from "../connectors/cloud-links";
+import { startConnect } from "../connectors/start-connect";
+import { importJobs, newJobId } from "../connectors/background-imports";
 import { openConnectSheet } from "../connections/connect-sheet-store";
 import { SOURCE_TINT, sourceTint, useConnectedSources, type ConnectedSource } from "./connected-section";
 import type { SourceData } from "./source-data";
@@ -66,7 +73,21 @@ export type Place = { nodeId: string | null; name: string };
 type Mode = "sync" | "copy";
 /** What came in first: a single file opens, a folder opens in the Library. */
 export type AddedTarget = { workId: string } | { nodeId: string };
-type Outcome = { added: number; noun: string; note?: string; place?: Place; first?: AddedTarget; /** Picked things that did not come in, by name. */ missed?: string[] };
+type Outcome = {
+  added: number;
+  noun: string;
+  note?: string;
+  place?: Place;
+  first?: AddedTarget;
+  /** Picked things that did not come in, by name. */
+  missed?: string[];
+  /** Folders whose files come in after the sheet closes (connectors/source-walks.tsx), by name. */
+  coming?: string[];
+  /** Files Spectra already had elsewhere, not brought in twice: the sheet says where, and offers them anyway. */
+  already?: AlreadyHere[];
+};
+
+type AlreadyHere = AlreadyIn & { again: () => Promise<string | undefined> };
 
 /** What a source's browser has ticked, as the footer needs it. */
 type Picked = {
@@ -75,10 +96,14 @@ type Picked = {
   /** How many things are ticked: several can go into one new folder. */
   count: number;
   modes: readonly Mode[];
+  /** A folder or page tree: its files come in after the sheet closes, so the sheet closes when it is pressed. */
+  background?: boolean;
   run: (mode: Mode, place: Place, progress: (done: number, total: number) => void) => Promise<Outcome | null>;
 };
 
 const DEVICE_KEY = "device";
+/** Where the sheet starts: find by name, or say where it is. */
+const ANYWHERE_KEY = "anywhere";
 const HINTS_KEY = "spectra.add.hints";
 const HINT_TIMES = 3;
 const placeKey = (sourceKey: string) => `spectra.add.place.${sourceKey}`;
@@ -111,8 +136,12 @@ export function pickedSummary(parts: Array<[number, string, string?]>) {
 
 type SheetProps = {
   onClose: () => void;
-  /** One file from this browser into the place, as a copy, quietly. Resolves with the new work, or null. */
-  onUpload: (file: File, parentNodeId: string | null) => Promise<string | null>;
+  /**
+   * One file from this browser into the place, as a copy, quietly. Resolves
+   * with the new work, or null. Left out (Connections), files from this
+   * browser are added through the Library's own sheet.
+   */
+  onUpload?: (file: File, parentNodeId: string | null) => Promise<string | null>;
   /** The toast's Show: the place in the Library. */
   onShow: (place: Place) => void;
   /**
@@ -134,11 +163,12 @@ export function AddSheet({ request, ...props }: SheetProps & { request: AddSheet
 }
 
 const DONE_PAUSE_MS = 650;
+const NO_UPLOAD = () => Promise.resolve(null);
 
 function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }: SheetProps & { request: AddSheetRequest }) {
   const connected = useConnectedSources();
   const sources = useMemo(() => (connected?.sources ?? []) as ConnectedSource[], [connected]);
-  const [sourceKey, setSourceKey] = useState(request.sourceKey ?? DEVICE_KEY);
+  const [sourceKey, setSourceKey] = useState(request.sourceKey ?? (lockSource ? DEVICE_KEY : ANYWHERE_KEY));
   const source = sources.find((entry) => entry.key === sourceKey) ?? null;
   const [picked, setPicked] = useState<Picked | null>(null);
   const [placeChoice, setPlaceChoice] = useState<Record<string, Place>>({});
@@ -151,6 +181,8 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
   const [running, setRunning] = useState<{ mode: Mode; done: number; total: number } | null>(null);
   const [finished, setFinished] = useState(false);
   const [grouping, setGrouping] = useState<{ on: boolean; name: string }>({ on: false, name: "" });
+  // Files Spectra already has elsewhere, after the rest came in: said here before the sheet goes.
+  const [already, setAlready] = useState<{ items: AlreadyHere[]; outcome: Outcome; mode: Mode; into: Place } | null>(null);
   const createFolder = useMutation(api.orgTree.createFolder);
   const groupable = Boolean(picked && picked.count > 1);
   const [hints] = useState(() => {
@@ -159,16 +191,87 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
     return seen < HINT_TIMES;
   });
 
+  const router = useRouter();
+  const upload = onUpload ?? NO_UPLOAD;
   // Another source starts with nothing ticked.
   const choose = (key: string) => {
     if (running) return;
+    if (key === DEVICE_KEY && !onUpload) {
+      onClose();
+      router.push(`/library?add=${DEVICE_KEY}`);
+      return;
+    }
     setPicked(null);
+    setAlready(null);
     setSourceKey(key);
+  };
+
+  /** What came in, said once the sheet has gone: one thing opens, otherwise the toast offers the place. */
+  const conclude = (outcome: Outcome, mode: Mode, into: Place, said: { id?: string | number; duration?: number }) => {
+    const where = outcome.place ?? into;
+    const missed = missedNote(outcome.missed);
+    const coming = outcome.coming ?? [];
+    onClose();
+    if (!outcome.added && !coming.length) {
+      if (missed) toast.error(missed, said);
+      else toast(outcome.note ?? "Nothing new was added.", said);
+      return;
+    }
+    reach("first_add");
+    // One thing opens; several, put in a new folder, open as that folder; otherwise the toast offers the place.
+    const grouped: AddedTarget | undefined = into !== place && into.nodeId ? { nodeId: into.nodeId } : undefined;
+    const target = grouped ?? (picked?.count === 1 || outcome.added === 1 ? outcome.first : undefined);
+    const words = [
+      outcome.added ? `${count(outcome.added, outcome.noun)} ${mode === "sync" ? "syncing" : "added"} in ${where.name}.` : "",
+      coming.length ? `${coming.length === 1 ? `“${coming[0]}”` : `${coming.length} folders`} coming in${outcome.added ? "" : ` to ${where.name}`}. Files appear as they arrive.` : "",
+    ].filter(Boolean).join(" ");
+    if (missed) toast.error(missed);
+    if (onOpen && target) {
+      onOpen(target);
+      toast.success(words, { ...said, description: outcome.note });
+      return;
+    }
+    const shown = target && "nodeId" in target ? { nodeId: target.nodeId, name: where.name } : where;
+    toast.success(words, { ...said, description: outcome.note, action: { label: onOpen ? "Show" : "See in Library", onClick: () => onShow(shown) } });
+  };
+
+  /** "Bring in anyway": the files Spectra had elsewhere come in as new ones after all. */
+  const bringAnyway = async () => {
+    if (!already || running) return;
+    setRunning({ mode: already.mode, done: 0, total: already.items.length });
+    let added = 0;
+    let first: AddedTarget | undefined = already.outcome.first;
+    const missed = [...(already.outcome.missed ?? [])];
+    try {
+      for (const [index, item] of already.items.entries()) {
+        try {
+          const workId = await item.again();
+          if (workId) {
+            added += 1;
+            first ??= { workId };
+          }
+        } catch {
+          missed.push(item.name);
+        }
+        setRunning({ mode: already.mode, done: index + 1, total: already.items.length });
+      }
+      conclude({ ...already.outcome, added: already.outcome.added + added, first, missed, already: undefined }, already.mode, already.into, {});
+    } finally {
+      setRunning(null);
+      setAlready(null);
+    }
   };
 
   const run = async (mode: Mode) => {
     if (!picked || running) return;
     setRunning({ mode, done: 0, total: 0 });
+    /* A folder comes in over minutes anyway: the sheet goes at once and a word says what is happening,
+       then becomes what happened. */
+    const pending = picked.background
+      ? toast(`Adding ${picked.summary} to ${place.name}…`, { duration: Infinity })
+      : undefined;
+    if (pending !== undefined) onClose();
+    const said = pending === undefined ? {} : { id: pending, duration: undefined };
     try {
       // Several things, asked to stay together: one new folder in the place, and everything goes in it.
       let into = place;
@@ -178,35 +281,28 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
         into = { nodeId: made.nodeId, name: made.name };
       }
       const outcome = await picked.run(mode, into, (done, total) => setRunning({ mode, done, total }));
-      if (!outcome) return;
+      if (!outcome) {
+        if (pending !== undefined) toast.dismiss(pending);
+        return;
+      }
       writeStored(placeKey(sourceKey), place);
-      const where = outcome.place ?? into;
-      const missed = missedNote(outcome.missed);
-      if (!outcome.added) {
-        onClose();
-        if (missed) toast.error(missed);
-        else toast(outcome.note ?? "Nothing new was added.");
+      // Spectra had some of it already: the sheet stays and says where, so a second copy is a choice.
+      if (outcome.already?.length && pending === undefined) {
+        setAlready({ items: outcome.already, outcome, mode, into });
         return;
       }
-      reach("first_add");
-      // A moment on the finished list, so what came in is seen arriving.
-      setFinished(true);
-      await new Promise((resolve) => setTimeout(resolve, DONE_PAUSE_MS));
-      onClose();
-      // One thing opens; several, put in a new folder, open as that folder; otherwise the toast offers the place.
-      const grouped: AddedTarget | undefined = into !== place && into.nodeId ? { nodeId: into.nodeId } : undefined;
-      const target = grouped ?? (picked.count === 1 ? outcome.first : undefined);
-      const words = `${count(outcome.added, outcome.noun)} ${mode === "sync" ? "syncing" : "added"} in ${where.name}.`;
-      if (missed) toast.error(missed);
-      if (onOpen && target) {
-        onOpen(target);
-        toast.success(words, { description: outcome.note });
-        return;
+      if (outcome.already?.length && pending !== undefined) {
+        const one = outcome.already[0]!;
+        toast(outcome.already.length === 1 ? `“${one.name}” is already in Spectra as ${one.title}${one.place ? ` in ${one.place}` : ""}.` : `${outcome.already.length} files were already in Spectra.`);
       }
-      const shown = target && "nodeId" in target ? { nodeId: target.nodeId, name: where.name } : where;
-      toast.success(words, { description: outcome.note, action: { label: onOpen ? "Show" : "See in Library", onClick: () => onShow(shown) } });
+      // A moment on the finished list, so what came in is seen arriving; a folder still coming in closes at once.
+      if (outcome.added && !outcome.coming?.length) {
+        setFinished(true);
+        await new Promise((resolve) => setTimeout(resolve, DONE_PAUSE_MS));
+      }
+      conclude(outcome, mode, into, said);
     } catch (error) {
-      toast.error(error instanceof Error && error.message ? error.message : "That didn't work. Try again.");
+      toast.error(error instanceof Error && error.message ? error.message : "That didn't work. Try again.", said);
     } finally {
       setRunning(null);
       setFinished(false);
@@ -237,6 +333,14 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
       </header>
 
       {lockSource ? null : <nav className="add-sheet-sources" aria-label="Add from">
+        <SourceButton
+          active={sourceKey === ANYWHERE_KEY}
+          glyph="search"
+          tint="var(--text-secondary)"
+          name="Find or choose"
+          onClick={() => choose(ANYWHERE_KEY)}
+        />
+        <span className="add-sheet-sources-rule" aria-hidden />
         <SourceButton
           active={sourceKey === DEVICE_KEY}
           glyph="upload"
@@ -275,13 +379,21 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
         </button>
       </nav>}
 
-      <section className="add-sheet-browser" aria-label={source?.name ?? "From this device"} key={sourceKey}>
-        {sourceKey === DEVICE_KEY ? (
-          <DevicePane onPicked={setPicked} onUpload={onUpload} />
+      <section className="add-sheet-browser" aria-label={sourceKey === ANYWHERE_KEY ? "Find or choose" : source?.name ?? "From this device"} key={sourceKey}>
+        {sourceKey === ANYWHERE_KEY ? (
+          <AnywherePane
+            sources={sources}
+            onPicked={setPicked}
+            onChoose={choose}
+            onLeave={(go) => { onClose(); go(); }}
+            onOpen={onOpen ? (target) => { onClose(); onOpen(target); } : undefined}
+          />
+        ) : sourceKey === DEVICE_KEY ? (
+          <DevicePane onPicked={setPicked} onUpload={upload} />
         ) : !source ? (
           <p className="add-sheet-quiet">This isn&apos;t connected anymore.</p>
         ) : source.kind === "computer" ? (
-          <ComputerPane source={source} onPicked={setPicked} onUpload={onUpload} onShow={(at) => { onClose(); onShow(at); }} />
+          <ComputerPane source={source} onPicked={setPicked} onUpload={upload} onShow={(at) => { onClose(); onShow(at); }} />
         ) : source.kind === "notion" ? (
           <NotionPane source={source} onPicked={setPicked} />
         ) : source.kind === "microsoft" ? (
@@ -291,7 +403,16 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
         )}
       </section>
 
-      {groupable ? (
+      {already ? (
+        <AlreadyStrip
+          items={already.items}
+          added={already.outcome.added}
+          busy={Boolean(running)}
+          onOpen={onOpen ? (workId) => { onClose(); onOpen({ workId }); } : undefined}
+          onAnyway={() => void bringAnyway()}
+          onDone={() => { conclude(already.outcome, already.mode, already.into, {}); setAlready(null); }}
+        />
+      ) : groupable ? (
         <div className="add-sheet-group" data-on={grouping.on ? "" : undefined}>
           <label className="add-sheet-group-toggle">
             <input type="checkbox" checked={grouping.on} disabled={Boolean(running)} onChange={(event) => setGrouping((current) => ({ ...current, on: event.target.checked }))} />
@@ -345,6 +466,62 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
 function defaultGroupName(sourceName?: string) {
   const day = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return sourceName ? `From ${sourceName}, ${day}` : `Added ${day}`;
+}
+
+/**
+ * Files Spectra already had elsewhere, found by their bytes: where each is,
+ * with Open, and Bring in anyway for a second copy on purpose.
+ */
+function AlreadyStrip({
+  items,
+  added,
+  busy,
+  onOpen,
+  onAnyway,
+  onDone,
+}: {
+  items: AlreadyHere[];
+  added: number;
+  busy: boolean;
+  onOpen?: (workId: string) => void;
+  onAnyway: () => void;
+  onDone: () => void;
+}) {
+  const one = items.length === 1 ? items[0]! : null;
+  return (
+    <div className="add-sheet-already" role="status">
+      <Icon name="copy" size={15} className="add-sheet-already-mark" />
+      <div className="min-w-0 flex-1">
+        <p className="add-sheet-already-lead">
+          {one ? (
+            <>“{one.name}” is already in Spectra as <strong>{one.title}</strong>{one.place ? <> in {one.place}</> : null}.</>
+          ) : (
+            <>{items.length} of these are already in Spectra.</>
+          )}
+          {added ? ` ${count(added, "other")} came in.` : ""}
+        </p>
+        {one ? null : (
+          <ul className="add-sheet-already-list">
+            {items.slice(0, 4).map((item) => (
+              <li key={item.workId}>
+                <span className="min-w-0 truncate">{item.name}</span>
+                <span className="add-sheet-where">In {item.place ?? "your Library"}</span>
+              </li>
+            ))}
+            {items.length > 4 ? <li className="add-sheet-quiet">and {items.length - 4} more</li> : null}
+          </ul>
+        )}
+      </div>
+      <div className="add-sheet-already-actions">
+        {one && onOpen ? <Button variant="secondary" size="sm" disabled={busy} onClick={() => onOpen(one.workId)}>Open it</Button> : null}
+        <Button variant="secondary" size="sm" disabled={busy} onClick={onAnyway}>
+          {busy ? <Icon name="working" size={14} animate /> : null}
+          Bring in anyway
+        </Button>
+        <Button variant="primary" size="sm" disabled={busy} onClick={onDone}>Done</Button>
+      </div>
+    </div>
+  );
 }
 
 function SourceButton({
@@ -732,7 +909,10 @@ function ComputerPane({
         }
         const files = outcome.data as BridgeFilesSelected | undefined;
         const chosen: BridgeFile[] = files ? [...files.added, ...files.existing] : [];
-        if (place.nodeId && chosen.length) void placeWhenSynced(convex, chosen, place.nodeId);
+        if (place.nodeId && chosen.length) {
+          const fresh = new Set(files?.added ?? []);
+          void placeWhenSynced(convex, chosen, place.nodeId, { isNew: (file) => fresh.has(file) });
+        }
         return { added: chosen.length, noun: "file" };
       },
     });
@@ -873,9 +1053,339 @@ async function each<T extends { name: string }>(items: T[], progress: (done: num
 }
 
 /** What did not come in, said once after the rest. */
+/**
+ * A folder whose walk has started: a synced one goes on from its row on the
+ * server; a copy's walk is kept in this browser until it is done.
+ */
+function handOffFolder(provider: "microsoft" | "google", connectionId: string, title: string, made: FolderRound) {
+  if (!made.walk) return;
+  importJobs.add({ id: newJobId(), kind: "folder", provider, connectionId, walk: made.walk, title, folderNodeId: made.folderNodeId });
+}
+
 function missedNote(missed: string[] | undefined) {
   if (!missed?.length) return undefined;
   return missed.length === 1 ? `“${missed[0]}” couldn't be added. Try it again on its own.` : `${missed.length} couldn't be added: ${missed.join(", ")}.`;
+}
+
+/** A OneDrive file Spectra already has elsewhere: said, with a way to bring it in anyway. */
+function alreadyOf(found: AlreadyIn[] | undefined, again: () => Promise<{ workId?: string }>): AlreadyHere[] {
+  return (found ?? []).map((entry) => ({ ...entry, again: async () => (await again()).workId }));
+}
+
+/* ------------------------------------------------------------ Anywhere */
+
+/**
+ * Where the Add sheet starts (01-map, "New and Add"): a name typed once is
+ * looked for in every connected account at once; or the person says where the
+ * thing is kept and the sheet opens there, by the route that suits it
+ * (Microsoft before a computer for OneDrive; a computer for OneNote).
+ */
+type Hit =
+  | { key: string; source: ConnectedSource; provider: "microsoft"; name: string; item: OneDriveHit }
+  | { key: string; source: ConnectedSource; provider: "google"; name: string; item: DrivePick }
+  | { key: string; source: ConnectedSource; provider: "notion"; name: string; item: NotionPageChoice };
+
+type Found = { state: "looking" } | { state: "failed"; why: string } | { state: "done"; hits: Hit[] };
+
+const FIND_MIN = 2;
+
+function AnywherePane({
+  sources,
+  onPicked,
+  onChoose,
+  onLeave,
+  onOpen,
+}: {
+  sources: ConnectedSource[];
+  onPicked: (picked: Picked | null) => void;
+  onChoose: (key: string) => void;
+  /** Somewhere outside the sheet: Connect, or the computers page. */
+  onLeave: (go: () => void) => void;
+  onOpen?: (target: AddedTarget) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const term = query.trim();
+  const searchable = useMemo(() => sources.filter((source) => source.kind !== "computer"), [sources]);
+  const [found, setFound] = useState<Record<string, Found>>({});
+  const known = useRef(new Map<string, Hit>());
+  const { ticked, toggle } = useTicks();
+  const asked = useRef(0);
+  const inSpectra = useQuery(api.orgTree.search, term.length >= FIND_MIN ? { term, limit: 6 } : "skip");
+
+  useEffect(() => {
+    if (term.length < FIND_MIN) {
+      setFound({});
+      return;
+    }
+    const ask = ++asked.current;
+    const timer = setTimeout(() => {
+      setFound(Object.fromEntries(searchable.map((source) => [source.key, { state: "looking" } as Found])));
+      for (const source of searchable) {
+        const connectionId = connectionIdOf(source);
+        const hits: Promise<Hit[]> =
+          source.kind === "microsoft"
+            ? searchOneDrive(connectionId, term).then((items) => items.map((item) => ({ key: `${source.key}|${item.id}`, source, provider: "microsoft" as const, name: item.name, item })))
+            : source.kind === "google"
+              ? searchDrive(connectionId, term).then((items) => items.map((item) => ({ key: `${source.key}|${item.id}`, source, provider: "google" as const, name: item.name, item })))
+              : searchNotionPages(connectionId, term).then((answer) => answer.pages.map((item) => ({ key: `${source.key}|${item.id}`, source, provider: "notion" as const, name: item.title || "Untitled", item })));
+        hits
+          .then((list) => {
+            if (ask !== asked.current) return;
+            for (const hit of list) known.current.set(hit.key, hit);
+            setFound((current) => ({ ...current, [source.key]: { state: "done", hits: list } }));
+          })
+          .catch((error: unknown) => {
+            if (ask !== asked.current) return;
+            setFound((current) => ({ ...current, [source.key]: { state: "failed", why: error instanceof Error ? error.message : "It didn't answer. Try again." } }));
+          });
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchable, term]);
+
+  // What is ticked stays ticked while the words change, so several searches can fill one Add.
+  useEffect(() => {
+    const chosen = [...ticked].flatMap((key) => (known.current.get(key) ? [known.current.get(key)!] : []));
+    if (!chosen.length) return onPicked(null);
+    const folders = chosen.filter((hit) => hit.provider !== "notion" && hit.item.folder);
+    const pages = chosen.filter((hit) => hit.provider === "notion");
+    const files = chosen.length - folders.length - pages.length;
+    onPicked({
+      summary: pickedSummary([[files, "file"], [pages.length, "page"], [folders.length, "folder"]]),
+      count: chosen.length,
+      modes: ["copy", "sync"],
+      background: folders.length > 0 || pages.length > 1,
+      run: async (mode, place, progress) => {
+        let first: AddedTarget | undefined;
+        const coming: string[] = [];
+        const already: AlreadyHere[] = [];
+        const copy = mode === "copy";
+        const { added, missed } = await each(chosen, progress, async (hit) => {
+          const connectionId = connectionIdOf(hit.source);
+          if (hit.provider === "notion") {
+            const made = await notionTreeRound({ connectionId, pageId: hit.item.id, parentNodeId: place.nodeId, copy, start: true });
+            if (made.next) {
+              importJobs.add({
+                id: newJobId(), kind: "notion", connectionId, pageId: hit.item.id, copy, title: hit.name, folderNodeId: made.folderNodeId,
+                next: { queue: made.next, sourceMountId: made.sourceMountId, ...(made.rootNodeId ? { rootNodeId: made.rootNodeId } : {}) },
+              });
+              coming.push(hit.name);
+            }
+            if (made.folderNodeId) first ??= { nodeId: made.folderNodeId };
+            else if (made.workId) first ??= { workId: made.workId };
+            return made.added;
+          }
+          if (hit.item.folder) {
+            const start = hit.provider === "microsoft" ? importOneDriveFolder : importDriveFolder;
+            const made = await start({ connectionId, folderId: hit.item.id, parentNodeId: place.nodeId, copy });
+            if (made.folderNodeId) first ??= { nodeId: made.folderNodeId };
+            handOffFolder(hit.provider, connectionId, hit.name, made);
+            coming.push(hit.name);
+            return 0;
+          }
+          const input = { provider: hit.provider, connectionId, externalId: hit.item.id, parentNodeId: place.nodeId, copy };
+          const made = await importCloud(input);
+          if (made.already?.length) {
+            already.push(...alreadyOf(made.already, () => importCloud({ ...input, force: true })));
+            return 0;
+          }
+          if (made.workId) first ??= { workId: made.workId };
+          return made.workId ? 1 : 0;
+        });
+        return { added, missed, noun: "file", first, coming, already };
+      },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticked]);
+
+  const libraryHits = (inSpectra?.results ?? []).filter((node) => node.kind === "work" || node.kind === "folder");
+  const looking = term.length >= FIND_MIN;
+  const nothing =
+    looking &&
+    inSpectra !== undefined &&
+    !libraryHits.length &&
+    searchable.every((source) => found[source.key]?.state === "done" && !(found[source.key] as { hits: Hit[] }).hits.length);
+
+  return (
+    <div className="add-sheet-pane add-anywhere">
+      <SearchField
+        label={searchable.length ? `Find by name in ${namesOf(searchable)}` : "Find by name in your Library"}
+        value={query}
+        onChange={setQuery}
+        autoFocus
+      />
+      {!looking ? (
+        <WhereList sources={sources} onChoose={onChoose} onLeave={onLeave} />
+      ) : (
+        <div className="add-anywhere-results" aria-live="polite">
+          {searchable.map((source) => (
+            <HitGroup key={source.key} source={source} found={found[source.key]} ticked={ticked} onToggle={toggle} />
+          ))}
+          {libraryHits.length ? (
+            <section className="add-anywhere-group" aria-label="Already in Spectra">
+              <h3 className="add-anywhere-head">
+                <Icon name="library" size={14} className="text-[var(--text-tertiary)]" />
+                <span className="min-w-0 truncate">Already in Spectra</span>
+              </h3>
+              <ul className="add-sheet-list">
+                {libraryHits.map((node) => (
+                  <li key={node.nodeId}>
+                    <button
+                      type="button"
+                      className="add-sheet-row add-anywhere-have"
+                      disabled={!onOpen}
+                      onClick={() => {
+                        if (!onOpen) return;
+                        onOpen(node.kind === "work" && node.sourceId ? { workId: node.sourceId } : { nodeId: String(node.nodeId) });
+                      }}
+                    >
+                      <Icon name={node.kind === "folder" ? "folder" : "document"} size={15} className="shrink-0 text-[var(--text-tertiary)]" />
+                      <span className="min-w-0 flex-1 truncate">{node.name}</span>
+                      <span className="add-sheet-where">In {node.parentPath.at(-1) ?? "your Library"}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {nothing ? (
+            <p className="add-sheet-quiet add-anywhere-none">
+              Nothing called “{term}”.{" "}
+              <button type="button" className="add-anywhere-link" onClick={() => setQuery("")}>
+                Say where it is instead
+              </button>
+            </p>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** "OneDrive, Google Drive and Notion": what a search looks through. */
+function namesOf(sources: ConnectedSource[]) {
+  const names = [...new Set(sources.map((source) => PLACE_NAME[source.kind]))];
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0] ?? "";
+}
+
+const PLACE_NAME: Record<ConnectedSource["kind"], string> = { microsoft: "OneDrive", google: "Google Drive", notion: "Notion", computer: "your computers" };
+
+/** One account's answers: tickable, with where each sits; one already in Spectra says where instead. */
+function HitGroup({ source, found, ticked, onToggle }: { source: ConnectedSource; found: Found | undefined; ticked: ReadonlySet<string>; onToggle: (key: string) => void }) {
+  const linked = useLinked(source);
+  if (!found || found.state === "looking") {
+    return (
+      <section className="add-anywhere-group" aria-busy="true" aria-label={`${PLACE_NAME[source.kind]}, ${source.name}`}>
+        <GroupHead source={source} note="Looking…" />
+      </section>
+    );
+  }
+  if (found.state === "failed") {
+    return (
+      <section className="add-anywhere-group" aria-label={`${PLACE_NAME[source.kind]}, ${source.name}`}>
+        <GroupHead source={source} note={found.why} tone="problem" />
+      </section>
+    );
+  }
+  if (!found.hits.length) return null;
+  return (
+    <section className="add-anywhere-group" aria-label={`${PLACE_NAME[source.kind]}, ${source.name}`}>
+      <GroupHead source={source} note={count(found.hits.length, "match", "matches")} />
+      <PickList
+        label={`${PLACE_NAME[source.kind]} matches`}
+        rows={found.hits.map((hit) => ({
+          id: hit.key,
+          name: hit.name,
+          glyph: hitGlyph(hit),
+          inLibrary: linked.get(hit.item.id) ?? (hit.provider === "notion" ? linked.get(hit.item.id.replace(/-/g, "").toLowerCase()) : undefined),
+          detail: hit.provider === "microsoft" ? hit.item.path : hit.provider !== "notion" && hit.item.folder ? "Folder" : undefined,
+        }))}
+        ticked={ticked}
+        onToggle={onToggle}
+      />
+    </section>
+  );
+}
+
+function GroupHead({ source, note, tone }: { source: ConnectedSource; note: string; tone?: "problem" }) {
+  return (
+    <h3 className="add-anywhere-head">
+      <Icon name={source.kind === "microsoft" ? "onedrive" : source.kind === "google" ? "drive" : source.glyph} size={14} style={{ color: sourceTint(source) }} />
+      <span className="min-w-0 truncate">
+        {PLACE_NAME[source.kind]}
+        <span className="add-anywhere-account">{source.name}</span>
+      </span>
+      <span className="add-anywhere-note" data-tone={tone}>{note}</span>
+    </h3>
+  );
+}
+
+function hitGlyph(hit: Hit): IconName {
+  if (hit.provider === "notion") return "notion";
+  if (hit.item.folder) return "folder";
+  if (hit.provider === "google") return driveGlyph(hit.item);
+  return hit.item.kind === "onedrive_xlsx" ? "excel" : hit.item.kind === "onedrive_pptx" ? "powerpoint" : "word";
+}
+
+type Spot = { id: string; name: string; glyph: IconName; tint?: string; route: string; act: () => void; also?: { label: string; act: () => void } };
+
+/**
+ * "Where is it?": each place a thing can be kept, with the route it comes by.
+ * A place with no route yet says how to get one.
+ */
+function WhereList({ sources, onChoose, onLeave }: { sources: ConnectedSource[]; onChoose: (key: string) => void; onLeave: (go: () => void) => void }) {
+  const router = useRouter();
+  const of = (kind: ConnectedSource["kind"]) => sources.filter((source) => source.kind === kind);
+  const computers = of("computer");
+  const here = thisComputerId();
+  const connect = (provider: "microsoft" | "google" | "notion") => () => onLeave(() => openConnectSheet({ provider, ticked: ["files"] }));
+  const account = (kind: "microsoft" | "google" | "notion", name: string, glyph: IconName, provider: string): Spot[] =>
+    of(kind).length
+      ? of(kind).map((source) => ({ id: source.key, name, glyph, tint: sourceTint(source), route: source.name, act: () => onChoose(source.key) }))
+      : [{
+          id: kind, name, glyph, tint: SOURCE_TINT[kind], route: `Connect ${provider}`, act: connect(kind),
+          // OneDrive kept on a computer can come that way until Microsoft is connected.
+          ...(kind === "microsoft" && computers[0] ? { also: { label: `Or from its folder on ${computers[0].name}`, act: () => onChoose(computers[0]!.key) } } : {}),
+        }];
+  const spots: Spot[] = [
+    ...account("microsoft", "OneDrive", "onedrive", "Microsoft"),
+    ...account("google", "Google Drive", "drive", "Google"),
+    ...account("notion", "Notion", "notion", "Notion"),
+    {
+      id: "onenote", name: "A OneNote notebook", glyph: "onenote", tint: "var(--hue-violet)",
+      route: computers.length ? "Through Spectra for desktop" : "Needs Spectra for desktop",
+      act: () => onLeave(() => router.push(computers.length ? `${DEVICES_HREF}?notebooks=1` : `${DEVICES_HREF}?connect=1`)),
+    },
+    ...(computers.length
+      ? computers.map((source) => ({
+          id: source.key, name: `A folder on ${source.name}`, glyph: "computer" as IconName, tint: sourceTint(source),
+          route: source.key === `computer:${here}` ? "This computer" : "Through Spectra for desktop", act: () => onChoose(source.key),
+        }))
+      : [{ id: "computer", name: "A folder on your computer", glyph: "computer" as IconName, tint: SOURCE_TINT.computer, route: "Set up Spectra for desktop", act: () => onLeave(() => router.push(`${DEVICES_HREF}?connect=1`)) }]),
+    { id: DEVICE_KEY, name: "A file from this device", glyph: "upload", route: "Copied into Spectra", act: () => onChoose(DEVICE_KEY) },
+  ];
+  return (
+    <section className="add-where" aria-labelledby="add-where-title">
+      <h3 id="add-where-title" className="add-where-title">Or say where it is</h3>
+      <ul className="add-where-list">
+        {spots.map((spot) => (
+          <li key={spot.id} className="add-where-item">
+            <button type="button" className="add-where-row group" onClick={spot.act}>
+              <Icon name={spot.glyph} size={16} className="shrink-0" style={{ color: spot.tint ?? "var(--text-secondary)" }} />
+              <span className="add-where-name">{spot.name}</span>
+              <span className="add-where-route">{spot.route}</span>
+              <Icon name="chevronRight" size={14} className="add-where-go" />
+            </button>
+            {spot.also ? (
+              <button type="button" className="add-where-also" onClick={spot.also.act}>
+                {spot.also.label}
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 type NotionPlace = { kind: "root" } | { kind: "database"; id: string; title: string } | { kind: "group"; id: string; title: string; group: string };
@@ -981,19 +1491,30 @@ function NotionPane({ source, onPicked }: { source: ConnectedSource; onPicked: (
             summary: pickedSummary([[chosen.length - folders, "page"], [folders, "folder"]]),
             count: chosen.length,
             modes: ["copy", "sync"],
+            // One page opens when it lands; several, or a folder of them, fill in after the sheet closes.
+            background: !(chosen.length === 1 && chosen[0]!.kind === "page"),
             run: async (mode, place, progress) => {
               const live = chosen.length === 1 && chosen[0]!.kind === "page";
               let first: AddedTarget | undefined;
               let done = 0;
               let added = 0;
               const missed: string[] = [];
+              const coming: string[] = [];
+              // A page comes in at once; one with subpages becomes a folder now and fills in after the sheet closes.
               const bring = async (page: { id: string; title?: string }, parentNodeId: string | null) => {
                 try {
-                  const made = await importNotionTree(
-                    { connectionId: connectionIdOf(source), pageId: page.id, parentNodeId, copy: mode === "copy" },
-                    live ? (count) => progress(count, -1) : undefined,
-                  );
+                  const connectionId = connectionIdOf(source);
+                  const made = await notionTreeRound({ connectionId, pageId: page.id, parentNodeId, copy: mode === "copy", start: true });
                   added += made.added;
+                  if (made.next) {
+                    const title = page.title || "Untitled";
+                    importJobs.add({
+                      id: newJobId(), kind: "notion", connectionId, pageId: page.id, copy: mode === "copy", title, folderNodeId: made.folderNodeId,
+                      next: { queue: made.next, sourceMountId: made.sourceMountId, ...(made.rootNodeId ? { rootNodeId: made.rootNodeId } : {}) },
+                    });
+                    coming.push(title);
+                  }
+                  if (live && !made.folderNodeId && made.workId) first ??= { workId: made.workId };
                   return made.folderNodeId;
                 } catch (error) {
                   if (live) throw error;
@@ -1019,7 +1540,7 @@ function NotionPane({ source, onPicked }: { source: ConnectedSource; onPicked: (
                 }
                 for (const page of entry.pages) await bring(page, made.nodeId);
               }
-              return { added, missed, noun: "page", first };
+              return { added, missed, noun: "page", first, coming };
             },
           }
         : null,
@@ -1134,21 +1655,30 @@ function OneDrivePane({ source, onPicked }: { source: ConnectedSource; onPicked:
             summary: pickedSummary([[files.length, "file"], [folders.length, "folder"]]),
             count: chosen.length,
             modes: ["copy", "sync"],
+            background: folders.length > 0,
             run: async (mode, place, progress) => {
-              let empty: string | null = null;
               let first: AddedTarget | undefined;
+              const coming: string[] = [];
+              const already: AlreadyHere[] = [];
               const { added, missed } = await each(chosen, progress, async (item) => {
                 if (!item.folder) {
-                  const made = await importCloud({ provider: "microsoft", connectionId: connectionIdOf(source), externalId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+                  const input = { provider: "microsoft" as const, connectionId: connectionIdOf(source), externalId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" };
+                  const made = await importCloud(input);
+                  if (made.already?.length) {
+                    already.push(...alreadyOf(made.already, () => importCloud({ ...input, force: true })));
+                    return 0;
+                  }
+                  if (!made.workId) return 0;
                   first ??= { workId: made.workId };
                   return 1;
                 }
                 const made = await importOneDriveFolder({ connectionId: connectionIdOf(source), folderId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
                 if (made.folderNodeId) first ??= { nodeId: made.folderNodeId };
-                if (!made.added) empty = item.name;
-                return made.added;
+                handOffFolder("microsoft", connectionIdOf(source), item.name, made);
+                coming.push(item.name);
+                return 0;
               });
-              return { added, missed, noun: "file", first, note: empty ? `${empty} has no Word, Excel or PowerPoint files.` : undefined };
+              return { added, missed, noun: "file", first, coming, already };
             },
           }
         : null,
@@ -1207,27 +1737,24 @@ function drivePicked(source: ConnectedSource, chosen: DrivePick[]): Picked | nul
     summary: pickedSummary([[files.length, "file"], [folders.length, "folder"]]),
     count: chosen.length,
     modes: ["copy", "sync"],
+    background: folders.length > 0,
     run: async (mode, place, progress) => {
-      let empty: string | null = null;
       let first: AddedTarget | undefined;
+      const coming: string[] = [];
       const { added, missed } = await each(chosen, progress, async (item) => {
         if (!item.folder) {
           const made = await importCloud({ provider: "google", connectionId: connectionIdOf(source), externalId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
+          if (!made.workId) return 0;
           first ??= { workId: made.workId };
           return 1;
         }
         const made = await importDriveFolder({ connectionId: connectionIdOf(source), folderId: item.id, parentNodeId: place.nodeId, copy: mode === "copy" });
         if (made.folderNodeId) first ??= { nodeId: made.folderNodeId };
-        if (!made.added) empty = item.name;
-        return made.added;
+        handOffFolder("google", connectionIdOf(source), item.name, made);
+        coming.push(item.name);
+        return 0;
       });
-      return {
-        added,
-        missed,
-        noun: "file",
-        first,
-        note: empty ? `Drive didn't share what's in ${empty}. Pick the files inside it instead.` : undefined,
-      };
+      return { added, missed, noun: "file", first, coming };
     },
   };
 }
@@ -1351,7 +1878,7 @@ function DrivePicker({ source, onPicked, offerBrowse }: { source: ConnectedSourc
 
   const allowBrowse = () => {
     const back = window.location.pathname.startsWith("/library") ? `/library?add=${encodeURIComponent(`cloud:${connectionIdOf(source)}`)}` : hereForReturn();
-    window.location.assign(connectHref("google", back, { connectionId: connectionIdOf(source), browse: true }));
+    startConnect("google", back, { connectionId: connectionIdOf(source), browse: true });
   };
 
   useEffect(() => {

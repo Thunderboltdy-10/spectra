@@ -860,6 +860,15 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     server: ["cloudConnections:rename", "cloudConnections:setColour", "cloudConnections:setAbility", "cloudConnections:syncConnection"],
     reach: user("These are on the account's own page in Connections; switching an ability on goes through the provider's consent, which only the user completes."),
   },
+  {
+    id: "connections.sources",
+    area: "connections",
+    title: "Fix or switch what a synced folder comes through",
+    description: "Start a stopped folder walk again, keep files that lost access as Spectra's own, pick which computer or account saves a synced folder's changes, or switch it back to an account used before.",
+    keywords: ["try again", "keep in spectra", "lost access", "switch account", "switch back", "which computer saves", "route"],
+    server: ["connectionDetails:retryWalk", "connectionDetails:keepLostInSpectra", "sources:chooseWriter", "sources:switchBack"],
+    reach: user("These are on the account's row in Connections and in a folder's details, where the consequences are shown before anything changes."),
+  },
 
   // Sharing
   {

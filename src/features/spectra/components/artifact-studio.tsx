@@ -5912,6 +5912,8 @@ function ArtifactStudioEditor({
       onWheelCapture={noteStudioInteraction}
       onTouchStartCapture={noteStudioInteraction}
       data-studio-mode={mode}
+      // Open beside the Library: a work dragged here from the Library snaps beside this one (organizer-drag.ts).
+      data-snap-host={mode === "split" && !compact && !instanceKey ? artifact._id : undefined}
       data-studio-density={studioDensity}
       data-ai-state={
         artifact.aiState === "creating" && visibleAiWorking

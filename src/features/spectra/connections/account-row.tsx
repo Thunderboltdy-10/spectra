@@ -12,18 +12,19 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
 import { PROVIDER_NAME, type Ability, type ConnectionColour } from "../connectors/cloud-links";
 import { plainFailure, reconnect, useSwitchAbility } from "./account-actions";
+import { AccountDetails, ChangeLines, type AbilityChange } from "./account-sources";
 import { ABILITY_LOOK, abilityPermission, abilityWord, accountSentence, accountStatus, hueOf, plural, type AccountOverview } from "./model";
-import { bringFrom } from "./connect-sheet-store";
 import { ColourSwatches } from "./parts";
 
 /*
  * One account, opened where it stands in "Your connections" (03): who it is
- * and how it syncs as pills, what Spectra uses from it (one chip each, pressed
- * to switch; new permissions gather for one sign-in), then Bring in and Show
- * in Library first, with colour, Sync now and the rest quieter beside them.
- * Bring in opens the Add sheet here, on this account. There is no page per account.
- * Disconnect asks what happens to the files that came through it: kept as
- * copies (the default) or moved to Trash.
+ * and how it syncs as pills; what Spectra uses from it, one chip each, where
+ * a press only marks the change and Apply first shows what it would do; what
+ * needs you there and what syncs through it (account-sources.tsx); then Show
+ * in Library, with colour, Sync now and the rest quieter beside them. Adding
+ * is the row's own Add, open or not. There is no page per account.
+ * Disconnect shows the same consequences, for keeping the files as copies
+ * (the default) or moving them to Trash.
  */
 
 const ORDER: readonly Ability[] = ["files", "mail", "calendar", "tasks"];
@@ -33,15 +34,16 @@ export function AccountSettings({ account, onGone }: { account: AccountOverview;
   const setColour = useMutation(api.cloudConnections.setColour);
   const syncConnection = useMutation(api.cloudConnections.syncConnection);
   const disconnect = useMutation(api.cloudConnections.disconnect);
-  // New permissions are gathered, then asked for in one sign-in.
-  const [asking, setAsking] = useState<readonly Ability[]>([]);
-  const gather = (ability: Ability) => setAsking((current) => (current.includes(ability) ? current.filter((entry) => entry !== ability) : [...current, ability]));
-  const switchAbility = useSwitchAbility({ onConsent: gather });
+  // A press marks the change; Apply shows what it does, then makes it. New permissions go to one sign-in.
+  const [staged, setStaged] = useState<Partial<Record<Ability, boolean>>>({});
+  const [reviewing, setReviewing] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const consents = useRef<Ability[]>([]);
+  const switchAbility = useSwitchAbility({ onConsent: (ability) => consents.current.push(ability) });
   const [ending, setEnding] = useState(false);
   const [removeFiles, setRemoveFiles] = useState(false);
   const [pending, setPending] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [switching, setSwitching] = useState<Ability | null>(null);
   const [colour, setLocalColour] = useState<ConnectionColour | undefined>();
   const [renaming, setRenaming] = useState(false);
   const router = useRouter();
@@ -51,6 +53,19 @@ export function AccountSettings({ account, onGone }: { account: AccountOverview;
   const who = account.email ?? account.label;
   const status = accountStatus(account);
   const filesOn = account.abilities.files === "on";
+  const changes: AbilityChange[] = ORDER.flatMap((ability) => (staged[ability] === undefined ? [] : [{ ability, on: staged[ability]! }]));
+
+  const apply = async () => {
+    setApplying(true);
+    consents.current = [];
+    let failed = false;
+    for (const change of changes) if ((await switchAbility(account, change.ability, change.on)) === null) failed = true;
+    setApplying(false);
+    setReviewing(false);
+    setStaged({});
+    if (consents.current.length) reconnect(account.provider, account._id, consents.current);
+    else if (!failed) toast.success(changes.length === 1 ? "Change applied." : "Changes applied.");
+  };
 
   return (
     <div className="cx-row-body" style={{ "--cx-tint": hueOf(colour ?? account.colour, "var(--accent)") } as CSSProperties}>
@@ -78,77 +93,65 @@ export function AccountSettings({ account, onGone }: { account: AccountOverview;
           const state = account.abilities[ability];
           const on = state === "on";
           const word = abilityWord(account.provider, ability);
-          const asked = asking.includes(ability);
-          if (state === "needs_permission" || asked)
-            return (
-              <button
-                key={ability}
-                type="button"
-                className="cx-use"
-                data-state="ask"
-                aria-pressed={asked}
-                title={`${PROVIDER_NAME[account.provider]} hasn't given permission yet`}
-                onClick={() => gather(ability)}
-              >
-                <Icon name={asked ? "check" : ABILITY_LOOK[ability].glyph} size={15} />
-                {word}
-                <span className="cx-use-note">{asked ? "Asks at sign-in" : "Give permission"}</span>
-              </button>
-            );
+          const marked = staged[ability];
+          const shown = marked ?? on;
+          const look = state === "not_yet" ? "soon" : marked !== undefined ? (shown ? "on" : "off") : state === "needs_permission" ? "ask" : on ? "on" : "off";
           return (
             <button
               key={ability}
               type="button"
               className="cx-use"
-              data-state={state === "not_yet" ? "soon" : on ? "on" : "off"}
-              aria-pressed={on}
-              disabled={state === "not_yet" || signedOut || switching === ability}
-              title={state === "not_yet" ? `${word} is coming soon` : abilityPermission(account.provider, ability)}
-              onClick={() => {
-                setSwitching(ability);
-                void switchAbility(account, ability, !on).finally(() => setSwitching(null));
-              }}
+              data-state={look}
+              data-staged={marked !== undefined ? (marked ? "on" : "off") : undefined}
+              aria-pressed={shown}
+              disabled={state === "not_yet" || signedOut || applying}
+              title={state === "not_yet" ? `${word} is coming soon` : state === "needs_permission" ? `${PROVIDER_NAME[account.provider]} hasn't given permission yet` : abilityPermission(account.provider, ability)}
+              onClick={() =>
+                setStaged((current) => {
+                  const next = { ...current };
+                  const want = !(current[ability] ?? on);
+                  if (want === on) delete next[ability];
+                  else next[ability] = want;
+                  return next;
+                })
+              }
             >
-              <Icon name={switching === ability ? "working" : on ? ABILITY_LOOK[ability].glyph : "add"} size={15} animate={switching === ability} />
+              <Icon name={shown ? ABILITY_LOOK[ability].glyph : "add"} size={15} />
               {word}
               {state === "not_yet" ? <span className="cx-use-note">Soon</span> : null}
+              {marked !== undefined ? <span className="cx-use-note">{marked ? "Turns on" : "Turns off"}</span> : null}
+              {marked === undefined && state === "needs_permission" ? <span className="cx-use-note">Give permission</span> : null}
             </button>
           );
         })}
       </div>
 
-      {asking.length ? (
-        <div className="cx-asking" role="status">
+      {changes.length ? (
+        <div className="cx-staged" role="status">
           <span>
-            {PROVIDER_NAME[account.provider]} asks once for {listWords(asking.map((ability) => abilityWord(account.provider, ability).toLowerCase()))}.
+            {listWords(changes.map((change) => `${abilityWord(account.provider, change.ability)} ${change.on ? "on" : "off"}`))}. Not applied yet.
           </span>
-          <Button variant="primary" size="sm" onClick={() => reconnect(account.provider, account._id, asking)}>
-            Sign in to allow
+          <Button variant="primary" size="sm" disabled={applying} onClick={() => setReviewing(true)}>
+            Review and apply
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setAsking([])}>
-            Not now
+          <Button variant="ghost" size="sm" disabled={applying} onClick={() => setStaged({})}>
+            Undo
           </Button>
         </div>
       ) : null}
+
+      <AccountDetails account={account} />
 
       <div className="cx-row-foot">
         {signedOut ? (
           <Button variant="primary" size="sm" onClick={() => reconnect(account.provider, account._id)}>
             Sign in again
           </Button>
-        ) : filesOn ? (
-          <>
-            <button type="button" className="cx-act" data-strong="" onClick={() => bringFrom(account._id)}>
-              <Icon name="add" size={15} />
-              {account.provider === "notion" ? "Bring in pages" : "Bring in files"}
-            </button>
-            {account.linked ? (
-              <button type="button" className="cx-act" onClick={() => router.push(`/library?source=${encodeURIComponent(`cloud:${account._id}`)}`)}>
-                <Icon name="library" size={15} />
-                Show in Library
-              </button>
-            ) : null}
-          </>
+        ) : filesOn && account.linked ? (
+          <button type="button" className="cx-act" onClick={() => router.push(`/library?source=${encodeURIComponent(`cloud:${account._id}`)}`)}>
+            <Icon name="library" size={15} />
+            Show in Library
+          </button>
         ) : null}
         <span className="flex-1" />
         {renaming ? (
@@ -199,14 +202,21 @@ export function AccountSettings({ account, onGone }: { account: AccountOverview;
       </div>
 
       <ConfirmDialog
+        open={reviewing}
+        title={`Apply to ${account.nickname}?`}
+        detail={reviewing ? <ChangeLines connectionId={account._id} changes={changes} /> : null}
+        confirmLabel="Apply"
+        destructive={changes.some((change) => !change.on)}
+        pending={applying}
+        onCancel={() => setReviewing(false)}
+        onConfirm={() => void apply()}
+      />
+
+      <ConfirmDialog
         open={ending}
         title={`Disconnect ${account.nickname}?`}
         detail={
           <span className="flex flex-col gap-3">
-            <span>
-              {account.linked ? `${plural(account.linked, "file")} came through it. They stop syncing.` : "Nothing came through it yet."} Nothing changes in{" "}
-              {PROVIDER_NAME[account.provider]}.
-            </span>
             {account.linked ? (
               <span className="cx-choice" role="radiogroup" aria-label="What happens to its files">
                 <label>
@@ -219,6 +229,7 @@ export function AccountSettings({ account, onGone }: { account: AccountOverview;
                 </label>
               </span>
             ) : null}
+            {ending ? <ChangeLines connectionId={account._id} disconnect={{ remove: removeFiles }} /> : null}
           </span>
         }
         confirmLabel="Disconnect"

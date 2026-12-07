@@ -683,19 +683,72 @@ button.cx-used-card:hover {
   animation: cx-rise 320ms var(--ease-standard) both;
   animation-delay: calc(var(--cx-i, 0) * 40ms);
 }
+/* The head opens the row anywhere it is pressed; its own buttons sit above that. */
+.cx-list-head {
+  position: relative;
+  animation: none;
+}
 .cx-list-toggle {
-  width: 100%;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
   border: 0;
   background: transparent;
   font: inherit;
   text-align: left;
   color: inherit;
   cursor: pointer;
-  animation: none;
+}
+.cx-list-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 .cx-list-toggle:focus-visible {
+  outline: none;
+}
+.cx-list-toggle:focus-visible::after {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: -2px;
+}
+.cx-list-head .cx-list-state,
+.cx-list-head .cx-list-chevron {
+  pointer-events: none;
+}
+/* Add, then Open or Connect, then how it is at the edge. */
+.cx-list-acts {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+/* Fixed columns, filled or not, so every Add, Open and state lines up down the list. */
+.cx-list-slot {
+  display: inline-flex;
+  justify-content: flex-start;
+}
+.cx-list-slot[data-slot="add"] {
+  width: 76px;
+}
+.cx-list-slot[data-slot="act"] {
+  width: 84px;
+}
+.cx-list-slot:empty {
+  pointer-events: none;
+}
+.cx-list-chevron-room {
+  flex-shrink: 0;
+  width: 16px;
+}
+.cx-add-here {
+  color: var(--text-secondary);
+}
+.cx-add-here:hover {
+  color: var(--text-primary);
 }
 .cx-list-chevron {
   flex-shrink: 0;
@@ -757,26 +810,6 @@ button.cx-used-card:hover {
 .cx-pill[data-tone="warn"] .cx-pill-dot { background: var(--warning); }
 @keyframes cx-pulse {
   50% { opacity: 0.35; }
-}
-/* New permissions, gathered for one sign-in. */
-.cx-asking {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 10px 12px 10px 14px;
-  border-radius: var(--control-radius);
-  background: color-mix(in oklab, var(--warning) 9%, transparent);
-  color: var(--text-primary);
-  font-size: var(--text-caption);
-  animation: cx-open 220ms var(--ease-out-expo) both;
-}
-.cx-asking > span {
-  flex: 1;
-  min-width: 200px;
-}
-.cx-use[data-state="ask"][aria-pressed="true"] {
-  background: color-mix(in oklab, var(--warning) 10%, transparent);
 }
 /* The account's two main actions, washed in its colour. */
 .cx-act {
@@ -895,6 +928,293 @@ button.cx-used-card:hover {
 .cx-use[data-state="ask"] .cx-use-note {
   color: var(--warning);
 }
+/* A marked change: dashed until Apply, so a press never takes effect by itself. */
+.cx-use[data-staged] {
+  box-shadow: inset 0 0 0 1.5px transparent;
+  outline: 1.5px dashed color-mix(in oklab, var(--cx-tint, var(--accent)) 70%, var(--text-tertiary));
+  outline-offset: -1.5px;
+}
+.cx-use[data-staged="off"] {
+  outline-color: var(--text-tertiary);
+}
+.cx-use[data-staged] .cx-use-note {
+  color: var(--text-secondary);
+}
+.cx-staged {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--control-radius);
+  background: color-mix(in oklab, var(--cx-tint, var(--accent)) 8%, transparent);
+  color: var(--text-primary);
+  font-size: var(--text-caption);
+  animation: cx-open 220ms var(--ease-out-expo) both;
+}
+.cx-staged > span {
+  flex: 1;
+  min-width: 200px;
+}
+
+/* What a change does, one line each, marked by what kind of line it is. */
+.cx-change-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cx-change-lines > li {
+  position: relative;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.cx-change-lines > li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.5em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.cx-change-lines > li[data-tone="stop"] {
+  color: var(--text-primary);
+}
+.cx-change-lines > li[data-tone="stop"]::before {
+  background: var(--warning);
+}
+.cx-change-lines > li[data-tone="go"]::before {
+  background: var(--success);
+}
+.cx-change-lines > li[data-tone="ask"]::before {
+  background: var(--accent);
+}
+.cx-change-lines > li[data-tone="keep"]::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-tertiary);
+}
+.cx-change-wait {
+  color: var(--text-tertiary);
+}
+
+/* Needs you, in the account it belongs to: each with its fix beside it. */
+.cx-here {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cx-here-head,
+.cx-syncs-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.cx-here-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.cx-here-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: var(--control-radius);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warning) 28%, var(--border-subtle));
+  background: color-mix(in oklab, var(--warning) 4%, transparent);
+}
+.cx-here-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 10px 10px 14px;
+}
+.cx-here-row + .cx-here-row {
+  border-top: 1px solid color-mix(in oklab, var(--warning) 18%, var(--border-subtle));
+}
+.cx-here-title {
+  display: block;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.cx-here-detail {
+  display: block;
+  margin-top: 1px;
+  font-size: var(--text-micro);
+  color: var(--text-secondary);
+}
+.cx-here-fixes {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+/* What syncs: a short tree, the way the drive has it. */
+.cx-syncs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cx-syncs-count {
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.cx-syncs-list,
+.cx-sync-children,
+.cx-syncs-former {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cx-syncs-list {
+  border-radius: var(--control-radius);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+.cx-syncs-list > .cx-sync + .cx-sync {
+  border-top: 1px solid var(--border-subtle);
+}
+.cx-sync-row,
+.cx-former {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 6px 6px 12px;
+}
+.cx-sync-children {
+  position: relative;
+  margin-left: 19px;
+  padding-left: 12px;
+}
+/* The line down from a folder to the ones synced inside it. */
+.cx-sync-children::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 22px;
+  width: 1px;
+  background: var(--border-default);
+}
+.cx-sync-children .cx-sync-row {
+  padding-left: 4px;
+}
+/* Glyph, state and menu sit on the name's line, however many lines follow. */
+.cx-sync-glyph {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--cx-tint, var(--text-tertiary));
+}
+.cx-sync-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.cx-sync-name {
+  cursor: pointer;
+}
+button.cx-sync-name:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--text-tertiary);
+  text-underline-offset: 3px;
+}
+button.cx-sync-name:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.cx-sync-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  margin-top: 1px;
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+.cx-sync-also {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  cursor: help;
+}
+.cx-sync-note {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-micro);
+  color: var(--text-tertiary);
+}
+.cx-sync-state {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  width: 92px;
+  height: 22px;
+  font-size: var(--text-micro);
+  color: var(--text-secondary);
+}
+.cx-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.cx-sync-state[data-tone="good"] .cx-sync-dot { background: var(--success); }
+.cx-sync-state[data-tone="busy"] .cx-sync-dot { background: var(--accent-cyan); animation: cx-breathe 1.6s var(--ease-standard) infinite; }
+.cx-sync-state[data-tone="warn"] { color: var(--warning); }
+.cx-sync-state[data-tone="warn"] .cx-sync-dot { background: var(--warning); }
+.cx-sync-state[data-tone="quiet"] .cx-sync-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-tertiary); }
+.cx-syncs-former {
+  margin-top: 2px;
+}
+.cx-sync-row > [data-slot="overflow"],
+.cx-sync-row > button:last-child {
+  margin-top: -3px;
+}
+.cx-former > button {
+  margin-top: 2px;
+}
+.cx-former {
+  min-height: 44px;
+  color: var(--text-secondary);
+}
+.cx-former-name {
+  display: block;
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+@media (prefers-reduced-motion: reduce) {
+  .cx-staged,
+  .cx-sync-state[data-tone="busy"] .cx-sync-dot {
+    animation: none;
+  }
+}
 .cx-row-files {
   display: inline-flex;
   gap: 12px;
@@ -946,9 +1266,10 @@ button.cx-used-card:hover {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  min-width: 112px;
+  width: 136px;
   font-size: var(--text-caption);
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 .cx-list-dot {
   width: 7px;
@@ -978,7 +1299,13 @@ button.cx-used-card:hover {
 }
 @container (max-width: 640px) {
   .cx-list-state {
-    min-width: 0;
+    width: auto;
+  }
+  .cx-list-slot:empty {
+    display: none;
+  }
+  .cx-list-slot[data-slot] {
+    width: auto;
   }
 }
 
@@ -1172,6 +1499,14 @@ button.cx-used-card:hover {
   justify-content: flex-end;
   gap: 8px;
   padding-top: 4px;
+}
+.cx-sheet-waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 0 0;
+  font-size: var(--text-caption);
+  color: var(--text-secondary);
 }
 .cx-back {
   display: inline-flex;
@@ -1410,16 +1745,145 @@ button.cx-used-card:hover {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--cx-tint, var(--text-primary)) 45%, transparent);
 }
 
+/* A narrow live margin (what moves now, when each connection last synced)
+   beside the history, which reads a day at a time. The margin stays in view
+   while the history scrolls. */
 .cx-lanes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  gap: 24px 48px;
   align-items: start;
 }
-@container (max-width: 760px) {
+@container (max-width: 900px) {
   .cx-lanes {
     grid-template-columns: minmax(0, 1fr);
   }
+  .cx-now {
+    position: static;
+  }
+}
+.cx-now {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+  padding: 16px 14px 14px;
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+.cx-now .cx-heading {
+  padding-inline: 2px;
+}
+/* Inside the margin, lists sit on its paper: no frame of their own. */
+.cx-now .cx-lane-list {
+  margin-inline: -6px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.cx-now .cx-board-main {
+  padding-left: 6px;
+}
+.cx-now .cx-lane-empty {
+  padding: 4px 2px;
+  box-shadow: none;
+}
+.cx-now .cx-lane-empty > svg {
+  color: var(--success);
+}
+.cx-now .cx-lane-ghost {
+  height: 120px;
+}
+.cx-last {
+  display: flex;
+  flex-direction: column;
+}
+.cx-last-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 2px;
+  font-size: var(--text-caption);
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+.cx-last-row + .cx-last-row {
+  border-top: 1px solid var(--border-subtle);
+}
+.cx-last-row[data-dim] {
+  opacity: 0.45;
+}
+.cx-last-glyph {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 16px;
+  color: var(--cx-tint);
+}
+.cx-last-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.cx-last-when {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.cx-last-count {
+  color: var(--text-secondary);
+}
+
+/* The history: a heading per day, rows straight on the page. */
+.cx-ledger {
+  gap: 0;
+  padding-top: 10px;
+}
+.cx-day + .cx-day {
+  margin-top: 22px;
+}
+.cx-day-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px 6px;
+  border-bottom: 1px solid var(--border-default);
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+.cx-day-count {
+  font-family: var(--font-sans, inherit);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.cx-day-list {
+  display: flex;
+  flex-direction: column;
+}
+.cx-day-list .cx-board-row {
+  border-radius: 8px;
+}
+.cx-day-list .cx-board-row:hover {
+  background: var(--bg-hover);
+}
+.cx-day-list .cx-board-row + .cx-board-row {
+  border-top-color: color-mix(in oklab, var(--border-subtle) 70%, transparent);
 }
 .cx-lane {
   display: flex;

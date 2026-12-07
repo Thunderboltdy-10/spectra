@@ -2232,8 +2232,8 @@ const createArgs = {
     /**
      * Exact destination in the tree. Wins over `workspaceId` when both come.
      * `"root"` is the top of the Library, spelled as every other tree call
-     * spells it; an artifact made there lands in General (01, "Where things
-     * land"), never at the bare root.
+     * spells it; an artifact made there stays at the top (01, "Where things
+     * land"). With no place at all it lands in General.
      */
     parentNodeId: v.optional(v.union(v.id("orgNodes"), v.literal("root"))),
     /** Filed in the same folder as this work, when no place is named. */

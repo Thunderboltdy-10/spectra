@@ -105,16 +105,24 @@ const FAILURES: Array<[RegExp, string]> = [
   [/WORK_TOO_LARGE/, "That file is too large to sync."],
 ];
 
+/** A connector request that failed: what to say, and the server's code for what went wrong. */
+export class ConnectorRequestError extends Error {
+  constructor(message: string, readonly code: string) {
+    super(message);
+  }
+}
+
 async function failureOf(response: Response, fallback: string) {
-  if (response.status === 401) return "Sign in again to continue.";
+  if (response.status === 401) return new ConnectorRequestError("Sign in again to continue.", "AUTH_ACCOUNT_REQUIRED");
   const body = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } | string } | null;
   const error = typeof body?.error === "string" ? { code: body.error, message: "" } : body?.error;
+  const code = error?.code ?? `HTTP_${response.status}`;
   const raw = `${error?.code ?? ""}: ${error?.message ?? ""}`;
   for (const [test, copy] of FAILURES) {
     if (!test.test(raw)) continue;
-    return copy || error?.message || fallback;
+    return new ConnectorRequestError(copy || error?.message || fallback, code);
   }
-  return error?.code && error.code !== "INTERNAL_ERROR" && error.message ? error.message : fallback;
+  return new ConnectorRequestError(error?.code && error.code !== "INTERNAL_ERROR" && error.message ? error.message : fallback, code);
 }
 
 async function post<T>(path: string, body: Record<string, unknown>, fallback: string): Promise<T> {
@@ -123,7 +131,7 @@ async function post<T>(path: string, body: Record<string, unknown>, fallback: st
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(await failureOf(response, fallback));
+  if (!response.ok) throw await failureOf(response, fallback);
   return (await response.json()) as T;
 }
 
@@ -149,9 +157,16 @@ export function searchNotionPages(connectionId: string, query: string, cursor?: 
   );
 }
 
-/** A new work from a page or file: linked (Sync), or Spectra's own (`copy`). */
-export function importCloud(input: { provider: CloudProvider; connectionId: string; externalId: string; parentNodeId?: string | null; copy?: boolean }) {
-  return post<{ workId: string; reused?: boolean }>(
+/** A file Spectra already has somewhere else, found by its bytes: listed instead of brought in twice. */
+export type AlreadyIn = { name: string; workId: string; title: string; place: string | null };
+
+/**
+ * A new work from a page or file: linked (Sync), or Spectra's own (`copy`).
+ * A OneDrive file Spectra already has elsewhere comes back in `already`
+ * instead, unless `force` brings it in anyway.
+ */
+export function importCloud(input: { provider: CloudProvider; connectionId: string; externalId: string; parentNodeId?: string | null; copy?: boolean; force?: boolean }) {
+  return post<{ workId?: string; reused?: boolean; already?: AlreadyIn[] }>(
     `/api/spectra/connectors/${input.provider}/link`,
     {
       mode: "import",
@@ -159,12 +174,13 @@ export function importCloud(input: { provider: CloudProvider; connectionId: stri
       ...(input.provider === "notion" ? { pageId: input.externalId } : input.provider === "microsoft" ? { itemIds: [input.externalId] } : { fileId: input.externalId }),
       ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
       ...(input.copy ? { copy: true } : {}),
+      ...(input.force ? { force: true } : {}),
     },
     "That couldn't be brought in. Try again.",
   );
 }
 
-type TreeStep = {
+export type TreeStep = {
   added: number;
   skipped: number;
   folders: number;
@@ -209,10 +225,33 @@ export async function importNotionTree(
   return { added, skipped, folderNodeId: step?.folderNodeId ?? null, more: Boolean(step?.next) };
 }
 
-/** A Drive folder's Docs, Sheets and Slides, once, into a Library folder of its name. */
+/**
+ * One answer of a whole-folder import (src/lib/connectors/folder-import.ts).
+ * The first only makes the Library folder and starts the walk; each next one
+ * is a round of it. A synced folder keeps its walk on the server; a copy's
+ * comes back in `walk` for the next round.
+ */
+export type FolderRound = {
+  added: number;
+  failed?: number;
+  more: boolean;
+  /** Nothing came in and files failed: the walk waits before its next round. */
+  stuck?: boolean;
+  /** Another page is on this walk's round. */
+  busy?: boolean;
+  folderNodeId: string | null;
+  sourceMountId: string | null;
+  walk?: string;
+  /** What stayed out (other kinds, a code project, the limits), once the walk is done. */
+  note?: string;
+};
+
+const FOLDER_ROUTE = { microsoft: "/api/spectra/connectors/microsoft/link", google: "/api/spectra/connectors/google/link" } as const;
+
+/** A Drive folder, whole: starts the walk (the rest comes in the background, connectors/source-walks.tsx). */
 export function importDriveFolder(input: { connectionId: string; folderId: string; parentNodeId?: string | null; copy?: boolean }) {
-  return post<{ added: number; folderNodeId: string | null; skipped?: number }>(
-    "/api/spectra/connectors/google/link",
+  return post<FolderRound>(
+    FOLDER_ROUTE.google,
     {
       mode: "folder",
       connectionId: input.connectionId,
@@ -224,10 +263,10 @@ export function importDriveFolder(input: { connectionId: string; folderId: strin
   );
 }
 
-/** A OneDrive folder's Word, Excel and PowerPoint files, as a synced folder (or copies). */
+/** A OneDrive folder, whole: starts the walk (the rest comes in the background, connectors/source-walks.tsx). */
 export function importOneDriveFolder(input: { connectionId: string; folderId: string; parentNodeId?: string | null; copy?: boolean }) {
-  return post<{ added: number; folderNodeId: string | null; skipped?: number }>(
-    "/api/spectra/connectors/microsoft/link",
+  return post<FolderRound>(
+    FOLDER_ROUTE.microsoft,
     {
       mode: "folder",
       connectionId: input.connectionId,
@@ -236,6 +275,42 @@ export function importOneDriveFolder(input: { connectionId: string; folderId: st
       ...(input.copy ? { copy: true } : {}),
     },
     "That folder couldn't be brought in. Try again.",
+  );
+}
+
+/** The next round of a folder's walk: a synced folder's (by its id) or a copy's (its carried walk). */
+export function folderRound(provider: "microsoft" | "google", input: { connectionId: string; sourceMountId?: string; walk?: string }) {
+  return post<FolderRound>(
+    FOLDER_ROUTE[provider],
+    {
+      mode: "folder",
+      connectionId: input.connectionId,
+      ...(input.sourceMountId ? { sourceMountId: input.sourceMountId } : {}),
+      ...(input.walk ? { walk: input.walk, copy: true } : {}),
+    },
+    "That folder couldn't be brought in. Try again.",
+  );
+}
+
+/** One round of a Notion tree; `next` goes back for the round after. */
+export function notionTreeRound(input: {
+  connectionId: string; pageId: string; parentNodeId?: string | null; copy?: boolean;
+  /** Only make the Library folder (a page without subpages comes in whole). */
+  start?: boolean;
+  next?: { queue: unknown[]; sourceMountId?: string | null; rootNodeId?: string };
+}) {
+  return post<TreeStep & { workId?: string }>(
+    "/api/spectra/connectors/notion/link",
+    {
+      mode: "tree",
+      connectionId: input.connectionId,
+      pageId: input.pageId,
+      ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
+      ...(input.copy ? { copy: true } : {}),
+      ...(input.start && !input.next ? { start: true } : {}),
+      ...(input.next ? { queue: input.next.queue, sourceMountId: input.next.sourceMountId ?? undefined, rootNodeId: input.next.rootNodeId } : {}),
+    },
+    "That page couldn't be brought in. Try again.",
   );
 }
 
@@ -251,7 +326,7 @@ async function graphToken(connectionId: string) {
   const kept = tokens.get(connectionId);
   if (kept && kept.until > Date.now()) return kept.token;
   const response = await requestSpectra(`/api/spectra/connectors/microsoft/picker?connection=${encodeURIComponent(connectionId)}`, { cache: "no-store" });
-  if (!response.ok) throw new Error(await failureOf(response, "OneDrive didn't answer. Try again."));
+  if (!response.ok) throw await failureOf(response, "OneDrive didn't answer. Try again.");
   const { accessToken } = (await response.json()) as { accessToken: string };
   tokens.set(connectionId, { token: accessToken, until: Date.now() + 40 * 60_000 });
   return accessToken;
@@ -334,7 +409,7 @@ function loadPicker() {
  */
 export async function pickGoogleFile(connectionId: string, kinds: CloudKind[] = ["google_doc", "google_sheet", "google_slides"]): Promise<PickedDoc | null> {
   const response = await requestSpectra(`/api/spectra/connectors/google/picker?connection=${encodeURIComponent(connectionId)}`, { cache: "no-store" });
-  if (!response.ok) throw new Error(await failureOf(response, "Google didn't answer. Try again."));
+  if (!response.ok) throw await failureOf(response, "Google didn't answer. Try again.");
   const config = (await response.json()) as PickerConfig;
   await loadPicker();
   const google = (window as unknown as { google: { picker: Record<string, any> } }).google; // eslint-disable-line @typescript-eslint/no-explicit-any -- Google's picker has no types here
@@ -364,11 +439,41 @@ const KIND_OF_MIME: Record<string, CloudKind> = {
 
 const driveTokens = new Map<string, { config: PickerConfig; until: number }>();
 
+/** A OneDrive search hit: where it sits, as OneDrive shows it ("Documents/IBDP1"). */
+export type OneDriveHit = OneDriveEntry & { path?: string };
+
+/** OneDrive's own search by name, read straight from Microsoft: folders and Word, Excel and PowerPoint files. */
+export async function searchOneDrive(connectionId: string, term: string): Promise<OneDriveHit[]> {
+  const token = await graphToken(connectionId);
+  const q = encodeURIComponent(term.replace(/'/g, "''"));
+  const response = await fetch(`https://graph.microsoft.com/v1.0/me/drive/root/search(q='${q}')?$select=id,name,folder,file,parentReference&$top=30`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (response.status === 401) tokens.delete(connectionId);
+  if (!response.ok) throw new Error("OneDrive didn't answer. Try again.");
+  const body = (await response.json()) as { value?: Array<{ id: string; name: string; folder?: { childCount?: number }; file?: unknown; parentReference?: { path?: string } }> };
+  const where = (path?: string) => {
+    const inside = path?.split("root:")[1];
+    if (inside === undefined) return undefined;
+    try {
+      return decodeURIComponent(inside).replace(/^\//, "") || "OneDrive";
+    } catch {
+      return undefined;
+    }
+  };
+  return (body.value ?? []).flatMap((item): OneDriveHit[] => {
+    const path = where(item.parentReference?.path);
+    if (item.folder) return [{ id: item.id, name: item.name, folder: true, count: item.folder.childCount, ...(path ? { path } : {}) }];
+    const kind = ONEDRIVE_KIND[item.name.split(".").pop()?.toLowerCase() ?? ""];
+    return kind ? [{ id: item.id, name: item.name, folder: false, kind, ...(path ? { path } : {}) }] : [];
+  });
+}
+
 async function driveConfig(connectionId: string, fresh = false) {
   const kept = driveTokens.get(connectionId);
   if (!fresh && kept && kept.until > Date.now()) return kept.config;
   const response = await requestSpectra(`/api/spectra/connectors/google/picker?connection=${encodeURIComponent(connectionId)}`, { cache: "no-store" });
-  if (!response.ok) throw new Error(await failureOf(response, "Google didn't answer. Try again."));
+  if (!response.ok) throw await failureOf(response, "Google didn't answer. Try again.");
   const config = (await response.json()) as PickerConfig;
   driveTokens.set(connectionId, { config, until: Date.now() + 40 * 60_000 });
   return config;
@@ -393,6 +498,30 @@ export async function listDrive(connectionId: string, folderId: string | null): 
   const response = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` } });
   if (response.status === 401) driveTokens.delete(connectionId);
   if (!response.ok) throw new Error(response.status === 404 ? "That folder isn't in Drive anymore." : "Drive didn't answer. Try again.");
+  const body = (await response.json()) as { files?: Array<{ id: string; name: string; mimeType: string }> };
+  return (body.files ?? []).map((file) => ({
+    id: file.id,
+    name: file.name || "Untitled",
+    folder: file.mimeType === "application/vnd.google-apps.folder",
+    kind: KIND_OF_MIME[file.mimeType],
+  }));
+}
+
+/**
+ * Drive files and folders whose name holds the words, read straight from
+ * Google. Without whole-Drive access Google answers only with what was picked
+ * before, so the search says less rather than failing.
+ */
+export async function searchDrive(connectionId: string, term: string): Promise<DrivePick[]> {
+  const { accessToken } = await driveConfig(connectionId);
+  const mimes = [...PICKER_MIMES.split(","), "application/vnd.google-apps.folder"].map((mime) => `mimeType = '${mime}'`).join(" or ");
+  // Drive's query language escapes a quote and a backslash with a backslash.
+  const quoted = term.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const q = `name contains '${quoted}' and trashed = false and (${mimes})`;
+  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=${encodeURIComponent("files(id,name,mimeType)")}&pageSize=30&supportsAllDrives=true&includeItemsFromAllDrives=true`;
+  const response = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` } });
+  if (response.status === 401) driveTokens.delete(connectionId);
+  if (!response.ok) throw new Error("Drive didn't answer. Try again.");
   const body = (await response.json()) as { files?: Array<{ id: string; name: string; mimeType: string }> };
   return (body.files ?? []).map((file) => ({
     id: file.id,

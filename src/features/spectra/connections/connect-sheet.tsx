@@ -13,7 +13,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
-import { PROVIDER_NAME, connectHref, type Ability, type CloudProvider, type ConnectionColour } from "../connectors/cloud-links";
+import { PROVIDER_NAME, type Ability, type CloudProvider, type ConnectionColour } from "../connectors/cloud-links";
+import { clearPendingSignIn, startConnect, usePendingSignIn } from "../connectors/start-connect";
 import { bringFrom, closeConnectSheet, openConnectSheet, showConnected, useBringing, useConnectSheet, type ConnectSheetState } from "./connect-sheet-store";
 import { AddSheet } from "../organization/add-sheet";
 import { ABILITY_LOOK, PROVIDER_GLYPH, abilityPermission, abilityWord, hueOf, type AccountOverview } from "./model";
@@ -66,6 +67,7 @@ export function ConnectSheetMount() {
   return (
     <Suspense fallback={null}>
       <ConnectSheetAddress />
+      <SignInWatch />
       <ConnectSheetHost />
     </Suspense>
   );
@@ -92,22 +94,41 @@ function ConnectSheetAddress() {
       return;
     }
     const [provider, result] = (outcome ?? "").split("-") as [CloudProvider, string];
-    if (!(provider in PROVIDER_NAME)) return;
-    const connectionId = params.get("connection");
-    if (result === "connected" && connectionId) {
-      if (again) setTimeout(() => toast.success(`${PROVIDER_NAME[provider]} is connected again.`), 0);
-      else showConnected(provider, connectionId);
-      return;
-    }
-    const said = RETURNS[result];
-    if (!said) return;
-    // The toaster mounts after the page, so this waits a tick.
-    setTimeout(
-      () =>
-        toast[said.tone](`${PROVIDER_NAME[provider]}: ${said.text}`, said.retry ? { action: { label: "Try again", onClick: () => openConnectSheet({ provider }) } } : undefined),
-      0,
-    );
+    settleSignIn(provider, result, params.get("connection"), again);
   }, [params, pathname, router]);
+  return null;
+}
+
+/** How a provider's sign-in ended, said once: the Connected step, or a toast. */
+function settleSignIn(provider: CloudProvider, result: string, connectionId: string | null, again: boolean) {
+  if (!(provider in PROVIDER_NAME)) return;
+  if (result === "connected" && connectionId) {
+    if (again) setTimeout(() => toast.success(`${PROVIDER_NAME[provider]} is connected again.`), 0);
+    else showConnected(provider, connectionId);
+    return;
+  }
+  const said = RETURNS[result];
+  if (!said) return;
+  // The toaster mounts after the page, so this waits a tick.
+  setTimeout(
+    () =>
+      toast[said.tone](`${PROVIDER_NAME[provider]}: ${said.text}`, said.retry ? { action: { label: "Try again", onClick: () => openConnectSheet({ provider }) } } : undefined),
+    0,
+  );
+}
+
+/**
+ * In the desktop app the provider's sign-in ends in the person's own browser;
+ * this window learns how it ended from the sign-in's record, live.
+ */
+function SignInWatch() {
+  const pending = usePendingSignIn();
+  const ended = useQuery(api.connectorSignIns.outcome, pending ? { watch: pending.watch } : "skip");
+  useEffect(() => {
+    if (!pending || !ended) return;
+    clearPendingSignIn();
+    settleSignIn(ended.provider as CloudProvider, ended.outcome, ended.connectionId, pending.again);
+  }, [pending, ended]);
   return null;
 }
 
@@ -129,10 +150,10 @@ function ConnectSheetHost() {
   return (
     <>
     <AddSheet
-      request={bringing ? { sourceKey: `cloud:${bringing}`, place: { nodeId: null, name: "your Library" } } : null}
-      lockSource
+      request={bringing ? { ...(bringing.sourceKey ? { sourceKey: bringing.sourceKey } : {}), place: { nodeId: null, name: "your Library" } } : null}
+      lockSource={Boolean(bringing?.sourceKey)}
       onClose={() => bringFrom(null)}
-      onUpload={() => Promise.resolve(null)}
+      // Files from this browser go through the Library's own Add: it has the upload.
       onShow={(place) => router.push(place.nodeId ? `/library?nodeId=${encodeURIComponent(place.nodeId)}` : "/library")}
     />
     <Dialog
@@ -226,11 +247,21 @@ function Abilities({ state, provider, onChanged }: { state: NonNullable<ConnectS
   const changed = ticked.size !== start.size || [...ticked].some((ability) => !start.has(ability));
   useEffect(() => onChanged(changed), [changed, onChanged]);
   const [leaving, setLeaving] = useState(false);
+  // In the desktop app the sign-in goes on in the person's own browser while this sheet waits.
+  const pending = usePendingSignIn();
+  const inBrowser = leaving && pending?.provider === provider;
+  // A sign-in in the browser that ended without connecting (a toast says how) leaves the sheet ready to go again.
+  const [waited, setWaited] = useState(false);
+  if (inBrowser && !waited) setWaited(true);
+  if (waited && !pending) {
+    setWaited(false);
+    setLeaving(false);
+  }
   const offered = ORDER.filter((ability) => PROVIDER_ABILITIES[provider][ability]);
   const go = () => {
     setLeaving(true);
     const back = state.returnTo ?? `${window.location.pathname}${window.location.search}`;
-    window.location.assign(connectHref(provider, back, { abilities: [...ticked] }));
+    startConnect(provider, back, { abilities: [...ticked] });
   };
   return (
     <>
@@ -279,10 +310,20 @@ function Abilities({ state, provider, onChanged }: { state: NonNullable<ConnectS
         })}
       </ul>
       <div className="cx-sheet-foot">
-        <Button variant="primary" disabled={!ticked.size || leaving} onClick={go}>
-          {leaving ? <Icon name="working" size={14} animate /> : null}
-          Continue to {PROVIDER_NAME[provider]}
-        </Button>
+        {inBrowser ? (
+          <p className="cx-sheet-waiting" role="status">
+            <Icon name="working" size={14} animate />
+            Finish signing in to {PROVIDER_NAME[provider]} in your browser. This updates by itself.
+          </p>
+        ) : null}
+        {inBrowser ? (
+          <Button variant="ghost" onClick={() => { clearPendingSignIn(); setLeaving(false); }}>Start again</Button>
+        ) : (
+          <Button variant="primary" disabled={!ticked.size || leaving} onClick={go}>
+            {leaving ? <Icon name="working" size={14} animate /> : null}
+            Continue to {PROVIDER_NAME[provider]}
+          </Button>
+        )}
       </div>
     </>
   );
@@ -364,7 +405,7 @@ function Connected({ provider, connectionId }: { provider: CloudProvider; connec
               onClick={() => {
                 // Stay on this page: the Library opens its own sheet, anywhere else the sheet opens over the page.
                 if (inLibrary) void finish(`/library?add=${encodeURIComponent(`cloud:${connectionId}`)}`);
-                else void finish().then(() => bringFrom(connectionId));
+                else void finish().then(() => bringFrom({ sourceKey: `cloud:${connectionId}` }));
               }}
             >
               <Icon name="folder" size={16} />

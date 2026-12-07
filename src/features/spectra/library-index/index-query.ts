@@ -71,6 +71,7 @@ function children(rows: ReadonlyMap<string, IndexRow>, request: Extract<IndexReq
     (row) =>
       row.parentId === request.parentId &&
       row.trashedAt === undefined &&
+      !row.tucked &&
       !(request.withoutThreads && row.kind === "thread") &&
       passes(row, request),
   );

@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import "server-only";
 
 import { channelToken } from "../../../../shared/provider-events";
@@ -64,7 +65,12 @@ export async function readOneDriveFile(client: GraphClient, file: DriveItem) {
   const opened = await openOffice(format, bytes);
   const title = file.name.replace(/\.(docx|xlsx|pptx)$/i, "") || "Untitled";
   const base: OfficeBase = { version: 1, kind: "onedrive", format, title, projection: opened.projection as OfficeBase["projection"] };
-  return { kind, blueprintKey: BLUEPRINT_OF[format], title, content: officeContent(format, base.projection), base, hash: officeBaseHash(base) };
+  // The file's own bytes, hashed as a computer hashes them, so the same file is found again (convex/sourcesShared.ts).
+  const sha256 = createHash("sha256").update(Buffer.from(bytes)).digest("hex");
+  return {
+    kind, blueprintKey: BLUEPRINT_OF[format], title, content: officeContent(format, base.projection), base, hash: officeBaseHash(base),
+    sha256, size: bytes.byteLength,
+  };
 }
 
 export async function seedMicrosoftLink(input: { bindingId: string; file: DriveItem; base: OfficeBase; hash: string; pull?: boolean }) {

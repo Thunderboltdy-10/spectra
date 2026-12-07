@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { HostLayer } from "@/components/ui/layer-context";
-import { GitCompareArrows as SideBySide, GripVertical, Maximize2, Plus, X } from "@/components/icons/glyph-icons";
+import { GitCompareArrows as SideBySide, GripVertical, LayoutGrid, Maximize2, Plus, X } from "@/components/icons/glyph-icons";
 import {
   useEffect,
   useMemo,
@@ -20,14 +20,22 @@ import { isArtifactTypeKey } from "../artifacts/registry";
 import { presentArtifact } from "../artifacts/presentation";
 import { spectraBus } from "../events";
 import {
+  applySnapLayout,
+  besideLayout,
   createAutomaticWorkbenchLayout,
   collectWorkbenchTabs,
+  dockWorkbenchTab,
+  dockWorkbenchTabAtEdge,
   enforceWorkbenchMinimums,
   firstWorkbenchPaneId,
+  nearestSnapSide,
   readSharedWorkbenchSession,
+  snapLayoutsFor,
   swapWorkbenchPanes,
   writeSharedWorkbenchSession,
   validateWorkbenchTree,
+  type SnapLayout,
+  type SnapSide,
   type WorkbenchNode,
 } from "../workbench";
 import { WorkbenchSplitTree } from "./workbench-split-tree";
@@ -57,6 +65,29 @@ const ArtifactStudio = dynamic(
   () => import("./artifact-studio").then((module) => module.ArtifactStudio),
   { loading: () => <StudioSplitPlaceholder /> },
 );
+
+/*
+ * Works dropped from the Library beside the one open there: a snap asked for
+ * before those works are on the surface. It is laid out once they all are,
+ * and forgotten after a minute so a later set of tiles never inherits it.
+ */
+let queuedSnap: { hostId: string; side: SnapSide; workIds: string[]; at: number } | null = null;
+
+export function queueTileSnap(hostId: string, side: SnapSide, workIds: string[]) {
+  queuedSnap = { hostId, side, workIds, at: Date.now() };
+}
+
+function takeQueuedSnap(ids: string) {
+  const queued = queuedSnap;
+  if (!queued) return null;
+  if (Date.now() - queued.at > 60_000) {
+    queuedSnap = null;
+    return null;
+  }
+  if ([queued.hostId, ...queued.workIds].sort().join(":") !== ids) return null;
+  queuedSnap = null;
+  return queued;
+}
 
 export function ArtifactTileSurface({
   artifacts,
@@ -90,7 +121,9 @@ export function ArtifactTileSurface({
     (state) => state.moveTileBefore,
   );
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  // Where a dragged tile would go: a half of the tile under it, the middle (trade places), or a half of everything.
+  const [snap, setSnap] = useState<(Snap & { box: Box | null }) | null>(null);
+  const areaRef = useRef<HTMLDivElement | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const stageRef = useRef<HTMLElement | null>(null);
   const [inlineSize, setInlineSize] = useState(1200);
@@ -140,12 +173,15 @@ export function ArtifactTileSurface({
       .map((tab) => tab.id)
       .sort()
       .join(":");
+    const queued = takeQueuedSnap(nextIds);
+    const snapped = queued ? besideLayout(workbenchTabs, queued.hostId, queued.side, queued.workIds) : null;
     setLayout(
-      session.openPanes &&
+      snapped ??
+        (session.openPanes &&
         storedIds === nextIds &&
         validateWorkbenchTree(session.openPanes).length === 0
-        ? session.openPanes
-        : automaticLayout,
+          ? session.openPanes
+          : automaticLayout),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the works laid out are represented by tabSignature
   }, [tabSignature]);
@@ -178,15 +214,77 @@ export function ArtifactTileSurface({
     minimumFallback && fallbackLayout ? fallbackLayout : fittedLayout;
   useEffect(() => setFallbackLayout(null), [inlineSize, layout]);
 
-  // A tile dropped on another trades places with it, and the order follows.
-  function dropOn(event: DragEvent, targetId: string) {
+  /*
+   * Snapping, as on a desktop. Near an edge of the surface, a tile takes that
+   * half of everything; over another tile, the half of it nearest the pointer;
+   * over its middle, the two trade places. The preview shows where it lands.
+   */
+  function snapAt(event: DragEvent): Snap | null {
+    const area = areaRef.current;
+    if (!area || !draggingId) return null;
+    const box = area.getBoundingClientRect();
+    const x = event.clientX;
+    const y = event.clientY;
+    if (visibleArtifacts.length > 2) {
+      const edge = [
+        ["left", x - box.left],
+        ["right", box.right - x],
+        ["top", y - box.top],
+        ["bottom", box.bottom - y],
+      ] as const;
+      const nearest = edge.reduce((best, entry) => (entry[1] < best[1] ? entry : best));
+      if (nearest[1] >= 0 && nearest[1] < SURFACE_EDGE) return { kind: "edge", side: nearest[0] };
+    }
+    const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-tile-id]");
+    const targetId = slot?.dataset.tileId;
+    if (!slot || !targetId || targetId === draggingId) return null;
+    const tile = slot.getBoundingClientRect();
+    const fx = (x - tile.left) / Math.max(1, tile.width);
+    const fy = (y - tile.top) / Math.max(1, tile.height);
+    const middle = fx > 0.3 && fx < 0.7 && fy > 0.3 && fy < 0.7;
+    return { kind: "tile", targetId, zone: middle ? "center" : nearestSnapSide(x, y, tile) };
+  }
+
+  function dropSnap(event: DragEvent) {
     if (!draggingId) return;
     event.preventDefault();
     event.stopPropagation();
-    setDropTargetId(null);
-    if (draggingId === targetId) return;
-    setLayout((current) => (current ? swapWorkbenchPanes(current, draggingId, targetId) : current));
-    moveTileBefore(draggingId, targetId);
+    const where = snapAt(event) ?? snap;
+    setSnap(null);
+    if (!where) return;
+    if (where.kind === "edge") {
+      setLayout((current) => (current ? dockWorkbenchTabAtEdge(current, draggingId, where.side) : current));
+      return;
+    }
+    if (where.zone === "center") {
+      setLayout((current) => (current ? swapWorkbenchPanes(current, draggingId, where.targetId) : current));
+      moveTileBefore(draggingId, where.targetId);
+      return;
+    }
+    setLayout((current) => (current ? dockWorkbenchTab(current, draggingId, where.targetId, where.zone as SnapSide) : current));
+  }
+
+  /** The box the preview draws, in the area's own coordinates. */
+  function previewBox(where: Snap): Box | null {
+    const area = areaRef.current;
+    if (!area) return null;
+    const box = area.getBoundingClientRect();
+    const host =
+      where.kind === "edge"
+        ? { left: 0, top: 0, width: box.width, height: box.height }
+        : (() => {
+            const slot = area.querySelector<HTMLElement>(`[data-tile-id="${CSS.escape(where.targetId)}"]`);
+            if (!slot) return null;
+            const tile = slot.getBoundingClientRect();
+            return { left: tile.left - box.left, top: tile.top - box.top, width: tile.width, height: tile.height };
+          })();
+    if (!host) return null;
+    const side = where.kind === "edge" ? where.side : where.zone;
+    if (side === "center") return host;
+    if (side === "left") return { ...host, width: host.width / 2 };
+    if (side === "right") return { ...host, left: host.left + host.width / 2, width: host.width / 2 };
+    if (side === "top") return { ...host, height: host.height / 2 };
+    return { ...host, top: host.top + host.height / 2, height: host.height / 2 };
   }
 
   function safeClose(artifactId: string) {
@@ -293,7 +391,21 @@ export function ArtifactTileSurface({
         </button>
       </div>
       <div
-        className="flex h-full min-h-0 min-w-0 flex-1"
+        ref={areaRef}
+        className="relative flex h-full min-h-0 min-w-0 flex-1"
+        onDragOver={(event) => {
+          if (!draggingId) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          const next = snapAt(event);
+          if (sameSnap(snap, next)) return;
+          setSnap(next ? { ...next, box: previewBox(next) } : null);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSnap(null);
+        }}
+        onDrop={dropSnap}
+        data-tiles-dragging={draggingId ? true : undefined}
         data-workbench-valid={
           renderedLayout
             ? validateWorkbenchTree(renderedLayout).length === 0
@@ -312,38 +424,40 @@ export function ArtifactTileSurface({
               )!;
               return (
                 <div
-                  onDragOver={(event) => {
-                    if (!draggingId) return;
-                    event.preventDefault();
-                    setDropTargetId(artifact._id === draggingId ? null : artifact._id);
-                  }}
-                  onDragLeave={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTargetId(null);
-                  }}
-                  onDrop={(event) => dropOn(event, artifact._id)}
+                  data-tile-id={artifact._id}
                   data-dragging={draggingId === artifact._id || undefined}
-                  data-drop-target={dropTargetId === artifact._id || undefined}
                   className="tile-slot relative flex h-full min-h-0 min-w-0 flex-1"
                 >
                   {visibleArtifacts.length > 1 ? (
-                    <span
-                      draggable
-                      onDragStart={(event) => {
-                        event.dataTransfer.effectAllowed = "move";
-                        event.dataTransfer.setData("application/x-spectra-tile", artifact._id);
-                        const tile = event.currentTarget.parentElement;
-                        if (tile) event.dataTransfer.setDragImage(tile, 24, 24);
-                        setDraggingId(artifact._id);
-                      }}
-                      onDragEnd={() => {
-                        setDraggingId(null);
-                        setDropTargetId(null);
-                      }}
-                      className="tile-grip"
-                      title="Drag onto another artifact to trade places"
-                      aria-hidden
-                    >
-                      <GripVertical className="h-3.5 w-3.5 rotate-90" />
+                    <span className="tile-handle">
+                      <span
+                        draggable
+                        onDragStart={(event) => {
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("application/x-spectra-tile", artifact._id);
+                          const tile = event.currentTarget.closest<HTMLElement>(".tile-slot");
+                          if (tile) event.dataTransfer.setDragImage(tile, 24, 24);
+                          setDraggingId(artifact._id);
+                        }}
+                        onDragEnd={() => {
+                          setDraggingId(null);
+                          setSnap(null);
+                        }}
+                        className="tile-grip"
+                        title="Drag to an edge to snap it there, or onto the middle of another to trade places"
+                        aria-hidden
+                      >
+                        <GripVertical className="h-3.5 w-3.5 rotate-90" />
+                      </span>
+                      {layout && snapLayoutsFor(visibleArtifacts.length).length ? (
+                        <SnapLayouts
+                          title={artifact.title}
+                          layouts={snapLayoutsFor(visibleArtifacts.length)}
+                          onPick={(layoutId, slot) =>
+                            setLayout((current) => (current ? applySnapLayout(current, layoutId, slot, artifact._id) : current))
+                          }
+                        />
+                      ) : null}
                     </span>
                   ) : null}
                   <ArtifactStudio
@@ -371,9 +485,107 @@ export function ArtifactTileSurface({
             }}
           />
         ) : null}
+        {snap && draggingId ? <SnapPreview box={snap.box} swap={snap.kind === "tile" && snap.zone === "center"} /> : null}
       </div>
     </section>
     </HostLayer>
+  );
+}
+
+type Snap = { kind: "edge"; side: SnapSide } | { kind: "tile"; targetId: string; zone: SnapSide | "center" };
+type Box = { left: number; top: number; width: number; height: number };
+
+/** How near an edge of the whole surface a tile has to be to take that half of everything. */
+const SURFACE_EDGE = 28;
+
+function sameSnap(a: Snap | null, b: Snap | null) {
+  if (!a || !b) return a === b;
+  if (a.kind === "edge" || b.kind === "edge") return a.kind === b.kind && (a as { side: SnapSide }).side === (b as { side: SnapSide }).side;
+  return a.targetId === b.targetId && a.zone === b.zone;
+}
+
+/** Where a dragged tile will land, drawn before it does. */
+function SnapPreview({ box, swap }: { box: Box | null; swap: boolean }) {
+  if (!box) return null;
+  return (
+    <div aria-hidden className="tile-snap-preview" data-swap={swap || undefined} style={{ left: box.left, top: box.top, width: box.width, height: box.height }}>
+      {swap ? <span className="tile-snap-label">Trade places</span> : null}
+    </div>
+  );
+}
+
+/**
+ * The layouts a tile can be put in, as a desktop offers them on its maximize
+ * button: a picture of each, and a click on a slot puts this tile there while
+ * the others fill the rest in their order. Opens on hover or a click.
+ */
+function SnapLayouts({ title, layouts, onPick }: { title: string; layouts: SnapLayout[]; onPick: (layoutId: string, slot: number) => void }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLSpanElement>(null);
+  const hoverRef = useRef<number | null>(null);
+  const clearHover = () => {
+    if (hoverRef.current !== null) window.clearTimeout(hoverRef.current);
+    hoverRef.current = null;
+  };
+  useEffect(() => clearHover, []);
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+  return (
+    <span
+      ref={rootRef}
+      className="relative flex"
+      onPointerEnter={() => {
+        clearHover();
+        hoverRef.current = window.setTimeout(() => setOpen(true), 280);
+      }}
+      onPointerLeave={() => {
+        clearHover();
+        hoverRef.current = window.setTimeout(() => setOpen(false), 220);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="tile-layouts-button"
+        aria-label={`Snap layouts for ${title}`}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <LayoutGrid className="h-3.5 w-3.5" />
+      </button>
+      {open ? (
+        <span className="tile-layouts" role="group" aria-label={`Put ${title} in a layout`}>
+          {layouts.map((layout) => (
+            <span key={layout.id} className="tile-layout" title={layout.label}>
+              {layout.boxes.map((box, slot) => (
+                <button
+                  key={slot}
+                  type="button"
+                  className="tile-layout-slot"
+                  aria-label={`${layout.label}: put ${title} in place ${slot + 1} of ${layout.slots}`}
+                  style={{ left: `${box.x * 100}%`, top: `${box.y * 100}%`, width: `${box.w * 100}%`, height: `${box.h * 100}%` }}
+                  onClick={() => {
+                    onPick(layout.id, slot);
+                    setOpen(false);
+                  }}
+                />
+              ))}
+            </span>
+          ))}
+        </span>
+      ) : null}
+    </span>
   );
 }
 

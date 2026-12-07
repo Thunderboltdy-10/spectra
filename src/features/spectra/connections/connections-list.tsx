@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Icon } from "@/components/icons";
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { AccountSettings } from "./account-row";
 import { SchoolSettings } from "./school-connection";
 import { PROVIDER_NAME, type Ability, type CloudProvider } from "../connectors/cloud-links";
-import { openConnectSheet } from "./connect-sheet-store";
+import { bringFrom, openConnectSheet } from "./connect-sheet-store";
 import { accountNode, computerNode, connectionHref, schoolNode, abilityWord, type AccountOverview, type ComputerSource, type LineState, type SchoolCard } from "./model";
 import { GlyphTile } from "./parts";
 
@@ -18,7 +18,8 @@ import { GlyphTile } from "./parts";
  * opens in its own row (there is no page per account; `?account=` opens
  * one, `?open=school` the school); a computer opens on Computers. Providers
  * not connected yet sit at the end with Connect, which opens the Connect
- * sheet.
+ * sheet. Read from the right: how it is, at the edge; what opens it; and Add,
+ * which opens the Add sheet on that computer or account.
  */
 
 const STATE_WORD: Record<LineState, string> = {
@@ -93,6 +94,7 @@ export function YourConnections({
               detail={node.detail ?? ""}
               state={node.line}
               title={node.sentence}
+              add={() => bringFrom({ sourceKey: computer.key })}
               action={{ label: "Open", href: connectionHref(computer.key) }}
             />
           );
@@ -143,6 +145,7 @@ function Row({
   stateWord,
   title,
   quiet,
+  add,
   action,
 }: {
   index: number;
@@ -154,6 +157,8 @@ function Row({
   stateWord?: string;
   title?: string;
   quiet?: boolean;
+  /** Opens the Add sheet on this one. */
+  add?: () => void;
   action: { label: string; primary?: boolean; href?: string; run?: () => void };
 }) {
   return (
@@ -163,20 +168,60 @@ function Row({
         <span className="cx-list-name">{name}</span>
         <span className="cx-list-detail">{detail}</span>
       </span>
-      <span className="cx-list-state" data-line={state} title={title}>
-        <span className="cx-list-dot" aria-hidden />
-        {stateWord ?? STATE_WORD[state]}
-      </span>
-      {action.href ? (
-        <Button asChild variant={action.primary ? "primary" : "secondary"} size="sm">
-          <Link href={action.href}>{action.label}</Link>
-        </Button>
-      ) : (
-        <Button variant={action.primary ? "primary" : "secondary"} size="sm" onClick={action.run}>
-          {action.label}
-        </Button>
-      )}
+      <Acts
+        add={add ? <AddHere name={name} onAdd={add} /> : null}
+        act={
+          action.href ? (
+            <Button asChild variant={action.primary ? "primary" : "secondary"} size="sm">
+              <Link href={action.href}>{action.label}</Link>
+            </Button>
+          ) : (
+            <Button variant={action.primary ? "primary" : "secondary"} size="sm" onClick={action.run}>
+              {action.label}
+            </Button>
+          )
+        }
+      />
+      <State line={state} word={stateWord ?? STATE_WORD[state]} title={title} />
+      {/* Where an account's row has its chevron, so every state lines up at the edge. */}
+      <span className="cx-list-chevron-room" aria-hidden />
     </li>
+  );
+}
+
+function State({ line, word, title }: { line: LineState; word: string; title?: string }) {
+  return (
+    <span className="cx-list-state" data-line={line} title={title}>
+      <span className="cx-list-dot" aria-hidden />
+      {word}
+    </span>
+  );
+}
+
+/**
+ * The right of a row, in columns every row keeps whether it has them or not:
+ * Add, then Open or Connect, so each sits under the one above it.
+ */
+function Acts({ add, act }: { add?: ReactNode; act?: ReactNode }) {
+  return (
+    <span className="cx-list-acts">
+      <span className="cx-list-slot" data-slot="add">
+        {add}
+      </span>
+      <span className="cx-list-slot" data-slot="act">
+        {act}
+      </span>
+    </span>
+  );
+}
+
+/** A row's Add: the Add sheet, on this computer or account. */
+function AddHere({ name, onAdd }: { name: string; onAdd: () => void }) {
+  return (
+    <Button variant="ghost" size="sm" className="cx-add-here" aria-label={`Add from ${name}`} onClick={onAdd}>
+      <Icon name="upload" size={14} />
+      Add
+    </Button>
   );
 }
 
@@ -187,20 +232,22 @@ function AccountRow({ index, account, open, onToggle }: { index: number; account
   useEffect(() => {
     if (open) row.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [open]);
+  // Files from this account come in from its row, without opening it.
+  const canAdd = account.state === "active" && account.abilities.files === "on";
   return (
     <li ref={row} className="cx-list-item" data-open={open || undefined} data-line={node.line} style={{ "--cx-tint": node.tint, "--cx-i": index } as CSSProperties}>
-      <button type="button" className="cx-list-row cx-list-toggle" aria-expanded={open} aria-controls={`cx-row-${account._id}`} onClick={onToggle}>
-        <GlyphTile glyph={node.glyph} tint={node.tint} size={36} />
-        <span className="min-w-0 flex-1">
-          <span className="cx-list-name">{account.nickname}</span>
-          <span className="cx-list-detail">{`${PROVIDER_NAME[account.provider]}: ${brings(account)}`}</span>
-        </span>
-        <span className="cx-list-state" data-line={node.line} title={node.sentence}>
-          <span className="cx-list-dot" aria-hidden />
-          {STATE_WORD[node.line]}
-        </span>
-        <Icon name="chevronDown" size={16} className="cx-list-chevron" />
-      </button>
+      <div className="cx-list-row cx-list-head">
+        <button type="button" className="cx-list-toggle" aria-expanded={open} aria-controls={`cx-row-${account._id}`} onClick={onToggle}>
+          <GlyphTile glyph={node.glyph} tint={node.tint} size={36} />
+          <span className="min-w-0 flex-1">
+            <span className="cx-list-name">{account.nickname}</span>
+            <span className="cx-list-detail">{`${PROVIDER_NAME[account.provider]}: ${brings(account)}`}</span>
+          </span>
+        </button>
+        <Acts add={canAdd ? <AddHere name={account.nickname} onAdd={() => bringFrom({ sourceKey: `cloud:${account._id}` })} /> : null} />
+        <State line={node.line} word={STATE_WORD[node.line]} title={node.sentence} />
+        <Icon name="chevronDown" size={16} className="cx-list-chevron" aria-hidden />
+      </div>
       {open ? (
         <div id={`cx-row-${account._id}`}>
           <AccountSettings account={account} onGone={onToggle} />
@@ -214,18 +261,18 @@ function SchoolRow({ index, school, open, onToggle }: { index: number; school: S
   const node = schoolNode(school);
   return (
     <li className="cx-list-item" data-open={open || undefined} data-line={node.line} style={{ "--cx-tint": node.tint, "--cx-i": index } as CSSProperties}>
-      <button type="button" className="cx-list-row cx-list-toggle" aria-expanded={open} aria-controls="cx-row-school" onClick={onToggle}>
-        <GlyphTile glyph="school" tint={node.tint} size={36} />
-        <span className="min-w-0 flex-1">
-          <span className="cx-list-name">School</span>
-          <span className="cx-list-detail">ManageBac classes, tasks and lessons, connected by your school</span>
-        </span>
-        <span className="cx-list-state" data-line={node.line} title={node.sentence}>
-          <span className="cx-list-dot" aria-hidden />
-          {STATE_WORD[node.line]}
-        </span>
-        <Icon name="chevronDown" size={16} className="cx-list-chevron" />
-      </button>
+      <div className="cx-list-row cx-list-head">
+        <button type="button" className="cx-list-toggle" aria-expanded={open} aria-controls="cx-row-school" onClick={onToggle}>
+          <GlyphTile glyph="school" tint={node.tint} size={36} />
+          <span className="min-w-0 flex-1">
+            <span className="cx-list-name">School</span>
+            <span className="cx-list-detail">ManageBac classes, tasks and lessons, connected by your school</span>
+          </span>
+        </button>
+        <Acts />
+        <State line={node.line} word={STATE_WORD[node.line]} title={node.sentence} />
+        <Icon name="chevronDown" size={16} className="cx-list-chevron" aria-hidden />
+      </div>
       {open ? (
         <div id="cx-row-school">
           <SchoolSettings card={school} />

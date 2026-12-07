@@ -33,7 +33,7 @@ afterEach(cleanup);
 describe("files in a folder on a computer", () => {
   it("lists folders first, opens an artifact, and opens a folder into the path", () => {
     render(<DeviceFolderBrowser rootNodeId="root" name="School" />);
-    const names = screen.getAllByRole("checkbox", { name: /^Select / }).map((box) => box.getAttribute("aria-label")).filter(Boolean);
+    const names = screen.getAllByRole("checkbox", { name: /^Select / }).map((box) => box.getAttribute("aria-label")).filter((label) => label && label !== "Select everything here");
     expect(names).toEqual(["Select Labs", "Select Essay.docx", "Select Notes.txt", "Select Data.xlsx"]);
     expect(screen.getByRole("link", { name: "Essay.docx" }).getAttribute("href")).toBe("/library?artifactId=art-1");
     fireEvent.click(screen.getByRole("button", { name: "Labs" }));
@@ -56,6 +56,23 @@ describe("files in a folder on a computer", () => {
     expect(screen.queryByRole("button", { name: /Put in a workspace/ })).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select everything here" }));
     expect(screen.getByText("4 selected")).toBeTruthy();
+  });
+
+  it("puts what is still on its way in one line each way, the rest behind a press", () => {
+    const file = (workId: string, path: string) => ({ workId, path, direction: "toSpectra" as const });
+    const backlog = { toComputer: [], conflict: [], problem: [], toSpectra: [file("a", "EE/Maths EE.docx"), file("b", "Notes.docx"), file("c", "Lab/Lab 2.docx")] };
+    render(<DeviceFolderBrowser rootNodeId="root" name="School" backlog={backlog} />);
+    const lines = screen.getByRole("list", { name: "Still to sync" });
+    expect(lines.textContent).toContain("Edits on the way to Spectra");
+    expect(screen.getByRole("link", { name: "Maths EE.docx" })).toBeTruthy();
+    expect(screen.queryByText("Lab/Lab 2.docx")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "1 more" }));
+    expect(screen.getByText("Lab/Lab 2.docx")).toBeTruthy();
+  });
+
+  it("says nothing about the backlog when everything matches", () => {
+    render(<DeviceFolderBrowser rootNodeId="root" name="School" backlog={{ toComputer: [], toSpectra: [], conflict: [], problem: [] }} />);
+    expect(screen.queryByRole("list", { name: "Still to sync" })).toBeNull();
   });
 
   it("says when a folder is still empty", () => {

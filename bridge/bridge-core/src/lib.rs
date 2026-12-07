@@ -6,6 +6,7 @@ pub mod agent_relay;
 pub mod cloud_drive;
 pub mod computer_names;
 pub mod edition;
+pub mod folder_rules;
 pub mod fs;
 pub mod identity;
 pub mod journal;

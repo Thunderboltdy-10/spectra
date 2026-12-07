@@ -183,6 +183,30 @@ their text; their geometry is preserved. Videos, charts, word art, groups and li
 | Media proxy cache | Browser cache, 50 minutes | Itself |
 | Versions on the computer around a sync | The computer's own version history rules | Bridge, as for any edit |
 
+## When an account goes away
+
+Spectra never loses a person's words because an account stopped answering.
+Each case below is what Connections › Overview shows in the opened account
+(`connectionDetails.forConnection`), with the fix beside it, and what Spectra
+does meanwhile. Covered by `convex/connectionDetails.test.ts`,
+`convex/sources.test.ts` and `convex/sourceMounts.test.ts`.
+
+| What happened | What Spectra does | What the person sees and can do |
+| --- | --- | --- |
+| **Signed out or access revoked** (token refused, `CONNECTION_REVOKED`) | Works stay editable. Each link parks; edits wait in Spectra. A source with a computer route moves writing to the computer (`writerOf`). | One entry, "12 files can't reach Microsoft": **Sign in again** (every parked link goes again, `saveConnectionFor`), or **Keep in Spectra** (`keepLostInSpectra`: the links go, the words stay). Switching the folder to another account (Add, from that account) keeps every work. |
+| **A file no longer reachable** (`REMOTE_FORBIDDEN`, `REMOTE_GONE`) | Same as above, per file. | Same entry, counted with the rest. |
+| **Deleted at the source** | Read once more, then the work goes to Spectra's Trash with its newest words, through the mass-change guard (`REMOTE_TRASHED`). | "'Essay' was deleted in OneDrive": **Restore** puts it back in the Library as Spectra's own. A held batch says it is still in the Library. |
+| **Adding a folder stopped** (six failed rounds in a row) | What came in stays. Nothing retries by itself. | "Adding 'IBDP1' stopped": **Try again** (starts the walk over; files already in are passed over) or **Stop syncing**. |
+| **Files switched off** | Every link rests (`FILES_OFF`), not a problem, so no Needs you. Walks stop. Writing moves to a computer route if there is one. The grant stays (`filesOffAt`). | The folders show "Files off". Switching Files on again resumes every link with no sign-in. |
+| **Disconnected** | Default: each link is read one last time and cut; the works stay as copies; the synced folders' routes are kept 180 days (`retiredAt`, `formerAccount`). "Move to Trash" instead puts them in Trash (30 days). | The dialog lists what stays and what goes. Signing in to the same account within 180 days picks the folders up again (`reattachFormerRoutes`), each file finding its work by its bytes. |
+| **Switched to another account** | The old route retires with its links cut; the source's Library folder and works stay; the new account's files find their works by hash, then by name inside the source. | The old account lists the folder under "Switched away" with **Switch back** until its 180 days end. |
+| **A computer removed** | Its routes stop; a source that also syncs online keeps going online; one that doesn't keeps its works, waiting. | The computer's folders leave Computers; the works stay in the Library. |
+
+Every change to an account is staged first: pressing an ability only marks
+it, and **Review and apply** opens a dialog that lists, counted, what the
+change does (`connectionDetails.previewChange`). Disconnect shows the same
+lines for whichever choice is ticked.
+
 ## Setting it up
 
 Spectra registers with each provider once per environment. Each user then authorizes their own account in **Profile → Connections**. The app reads the same variable names in each environment. The credentials and callback hosts are specific to the environment.

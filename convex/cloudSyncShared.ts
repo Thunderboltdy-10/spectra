@@ -1,4 +1,5 @@
 import { internal } from "./_generated/api";
+import { onlineMayWrite } from "./sourcesShared";
 import { CONNECTION_SYNCS_PER_DAY, FLAP_LIMIT, FLAP_WINDOW_MS, PERSON_SYNCS_PER_DAY } from "../shared/sync-protocol";
 import { forgetPayloadBytes } from "./blobStore";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -58,6 +59,8 @@ export const UNTRASH = "REMOTE_TRASHED_RESTORING";
  * the link goes and the artifact stays as a plain copy.
  */
 export const LAST_COPY = "REMOTE_LAST_COPY";
+/** The person switched Files off for the account: the link rests until it is on again (cloudConnections.setAbility). */
+export const FILES_OFF = "FILES_OFF";
 
 /** Cut a link the person ended. Returns whether a last read is on its way first. */
 export async function cutWithLastCopy(
@@ -239,7 +242,8 @@ export async function flagBinding(
  */
 export async function noteCloudChange(ctx: SyncCtx, workId: Id<"spectraArtifacts">) {
   const bindings = await ctx.db.query("cloudBindings").withIndex("by_work", (q) => q.eq("workId", workId)).take(BINDINGS_PER_WORK);
-  for (const binding of bindings) await flagBinding(ctx, binding, "push", { trigger: "save" });
+  // A file a computer writes for its source leaves this link to read what the drive brings up.
+  for (const binding of bindings) if (await onlineMayWrite(ctx, binding)) await flagBinding(ctx, binding, "push", { trigger: "save" });
 }
 
 /** Whether the link has a snapshot both sides agreed on (it was seeded). */

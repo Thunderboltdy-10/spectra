@@ -34,11 +34,15 @@ export function showConnected(provider: CloudProvider, connectionId: string) {
   set({ step: "connected", provider, connectionId });
 }
 
-/** "Bring in files" from the Connected step, on a page without its own Add sheet: the sheet opens right there. */
-let bringing: string | null = null;
+/**
+ * The Add sheet on a page without its own (Connections): on one computer or
+ * account (`sourceKey`, a row's Add), or anywhere (the page's own Add).
+ */
+export type Bringing = { sourceKey?: string };
+let bringing: Bringing | null = null;
 const bringListeners = new Set<() => void>();
-export function bringFrom(connectionId: string | null) {
-  bringing = connectionId;
+export function bringFrom(request: Bringing | null) {
+  bringing = request;
   for (const listener of bringListeners) listener();
 }
 export function useBringing() {

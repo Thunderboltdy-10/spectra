@@ -24,13 +24,44 @@ export async function noteNewAtSource(ctx: Writer, parent: Doc<"cloudBindings">)
   return true;
 }
 
-/** A connection that goes takes its synced folders' rows; the Library folders and their pages stay. */
+/**
+ * A connection that goes: its synced folders stop, and the Library folders
+ * and their pages stay. Each one that is a route of a source is remembered
+ * for 180 days with the account it went through (sourcesShared.ts), so
+ * signing in to that account again picks it up where it was; the rest go.
+ */
 export async function removeMountsForConnection(ctx: Writer, connectionId: Id<"cloudConnections">) {
+  const connection = await ctx.db.get(connectionId);
   const mounts = await ctx.db.query("sourceMounts").withIndex("by_connection_root", (q) => q.eq("connectionId", connectionId)).take(50);
+  const at = Date.now();
   for (const mount of mounts) {
-    const folders = await ctx.db.query("syncedFolders").withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id)).take(MOUNT_READ.folders);
-    for (const folder of folders) await ctx.db.delete(folder._id);
+    if (mount.sourceId && connection) {
+      await ctx.db.patch(mount._id, {
+        state: "stopped", retiredAt: mount.retiredAt ?? at, walk: undefined, walkError: undefined, newSeenAt: undefined,
+        formerAccount: { provider: connection.provider, externalId: connection.externalId, label: connection.email ?? connection.label },
+        updatedAt: at,
+      });
+      continue;
+    }
+    await dropMountRows(ctx, mount._id);
     await ctx.db.delete(mount._id);
   }
   return mounts.length;
 }
+
+/** A synced folder's own bookkeeping, before its row goes: its folders' and resources' source ids. */
+export async function dropMountRows(ctx: Writer, mountId: Id<"sourceMounts">) {
+  const folders = await ctx.db.query("syncedFolders").withIndex("by_mount_external", (q) => q.eq("sourceMountId", mountId)).take(MOUNT_READ.folders);
+  for (const folder of folders) await ctx.db.delete(folder._id);
+  const resources = await ctx.db.query("sourceResources").withIndex("by_mount_external", (q) => q.eq("sourceMountId", mountId)).take(MOUNT_READ.links);
+  for (const resource of resources) await ctx.db.delete(resource._id);
+}
+
+/** How long a walk waits after its nth failed round in a row; the sixth in a row stops it (null). */
+export const WALK_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 3 * 60 * 60_000] as const;
+export const WALK_MAX_FAILURES = WALK_RETRY_MS.length + 1;
+export function walkRetryDelay(failures: number) {
+  return failures >= 1 && failures <= WALK_RETRY_MS.length ? WALK_RETRY_MS[failures - 1]! : null;
+}
+/** A round holds the walk this long; a page that closed mid-round lets go by itself. */
+export const WALK_LEASE_MS = 3 * 60_000;

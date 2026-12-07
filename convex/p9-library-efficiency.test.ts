@@ -430,24 +430,66 @@ describe("P9.I3 denormalized child counts", () => {
   });
 });
 
-/* 01, "Where things land": a top-level artifact always lands in General. */
-describe("General, never the bare root", () => {
-  it("files an artifact made or moved to the top of the Library in General, and leaves folders at the top", async () => {
+/* 01, "Where things land": the top of the Library takes what is put there; only no place at all means General. */
+describe("The top of the Library", () => {
+  it("keeps an artifact made or moved to the top there, and files one with no place in General", async () => {
     const t = setupTest();
     await seedActor(t);
     const asUser = t.withIdentity(identity);
     const roots = await asUser.mutation(api.orgTree.ensureAccountRoots, {});
     const made = await asUser.mutation(api.spectraArtifacts.create, { blueprintKey: "document", title: "Loose notes", parentNodeId: "root" });
+    const placeless = await asUser.mutation(api.spectraArtifacts.create, { blueprintKey: "document", title: "No place" });
     const folder = await asUser.mutation(api.orgTree.createFolder, { name: "Top folder", parentId: null });
     const inside = await asUser.mutation(api.spectraArtifacts.create, { blueprintKey: "document", title: "Filed", parentNodeId: folder.nodeId });
     await asUser.mutation(api.orgTree.move, { nodeIds: [inside.nodeId], parentId: null });
+    // Opening the Library again leaves them where they were put.
+    await asUser.mutation(api.orgTree.ensureAccountRoots, {});
     const parents = await t.run(async (ctx) => ({
       made: (await ctx.db.get(made.nodeId))?.parentId,
+      placeless: (await ctx.db.get(placeless.nodeId))?.parentId,
       moved: (await ctx.db.get(inside.nodeId))?.parentId,
       folder: (await ctx.db.get(folder.nodeId))?.parentId,
     }));
-    expect(parents.made).toBe(roots.generalNodeId);
-    expect(parents.moved).toBe(roots.generalNodeId);
+    expect(parents.made).toBeNull();
+    expect(parents.placeless).toBe(roots.generalNodeId);
+    expect(parents.moved).toBeNull();
     expect(parents.folder).toBeNull();
+  });
+});
+
+describe("Folders on a shelf while a sync brings things in", () => {
+  it("keep their places: new files go among the work and a new folder joins the end", async () => {
+    const t = setupTest();
+    await seedActor(t);
+    const asUser = t.withIdentity(identity);
+    await asUser.mutation(api.orgTree.ensureAccountRoots, {});
+    const imported = await asUser.mutation(api.orgTree.createFolder, { name: "IBDP1", parentId: null });
+    const essays = await asUser.mutation(api.orgTree.createFolder, { name: "Essays", parentId: imported.nodeId });
+    const physics = await asUser.mutation(api.orgTree.createFolder, { name: "Physics", parentId: imported.nodeId });
+    const shelfFolders = async () =>
+      (await asUser.query(api.orgTree.listChildren, {
+        parentId: imported.nodeId,
+        sortKey: "manual",
+        typeFilter: "folder",
+        paginationOpts: { numItems: 100, cursor: null },
+      })).page.map((node) => node.name);
+    expect(await shelfFolders()).toEqual(["Essays", "Physics"]);
+
+    // Files arriving, and touched again, are newer than both folders: they change nothing above.
+    for (const title of ["History essay.docx", "Lab report.docx"])
+      await asUser.mutation(api.spectraArtifacts.create, { blueprintKey: "document", title, parentNodeId: imported.nodeId });
+    const biology = await asUser.mutation(api.orgTree.createFolder, { name: "Biology", parentId: imported.nodeId });
+    expect(await shelfFolders()).toEqual(["Essays", "Physics", "Biology"]);
+
+    // The work beside them leaves the folders out, so a page of files can't hide one.
+    const work = await asUser.query(api.orgTree.listChildren, {
+      parentId: imported.nodeId,
+      sortKey: "updated",
+      direction: "desc",
+      hiddenTypes: ["folder"],
+      paginationOpts: { numItems: 24, cursor: null },
+    });
+    expect(work.page.map((node) => node.kind)).toEqual(["work", "work"]);
+    expect([essays.nodeId, physics.nodeId, biology.nodeId].every(Boolean)).toBe(true);
   });
 });

@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAccount } from "@/lib/auth-server";
 import { connectorGateway } from "@/lib/connectors/gateway";
 import { MICROSOFT_ABILITY_SCOPES, microsoftAuthorizeUrl, microsoftConfigured, type MicrosoftAbility } from "@/lib/connectors/microsoft/api";
-import { STATE_COOKIE, createState, safeReturn } from "@/lib/connectors/oauth-state";
+import { safeReturn } from "@/lib/connectors/oauth-state";
+import { startSignIn, watchOf, withStateCookie } from "@/lib/connectors/sign-in";
 
 /**
  * Starts connecting a Microsoft account, or adds a permission to one already
@@ -32,14 +33,11 @@ export async function GET(request: NextRequest) {
       .catch(() => null);
     if (connection?.accountId === account.accountId && connection.provider === "microsoft") loginHint = connection.email;
   }
-  const { state, nonce } = createState({ accountId: account.accountId, provider: "microsoft", returnTo, abilities });
+  const { state, nonce } = await startSignIn({
+    accountId: account.accountId, provider: "microsoft", returnTo, abilities, watch: watchOf(request.nextUrl.searchParams.get("watch")),
+  });
   const authorize = microsoftAuthorizeUrl({
     redirectUri: `${request.nextUrl.origin}/api/spectra/connectors/microsoft/callback`, state, abilities, loginHint,
   });
-  const response = NextResponse.redirect(authorize);
-  response.cookies.set(STATE_COOKIE, nonce, {
-    httpOnly: true, secure: request.nextUrl.protocol === "https:", sameSite: "lax", maxAge: 600,
-    path: "/api/spectra/connectors",
-  });
-  return response;
+  return withStateCookie(request, NextResponse.redirect(authorize), nonce);
 }

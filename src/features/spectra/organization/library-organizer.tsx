@@ -90,10 +90,10 @@ import {
 } from "./tree-model";
 import { IconButton } from "@/components/ui/icon-button";
 import { useOrganizerDrag } from "./organizer-drag";
+import { FolderOrigin } from "./source-origin";
 import { DisconnectedFolderBanner, FROM_ANYWHERE, matchesFrom, SurfaceFromFilter, type FromFilter } from "./from-source";
 import type { ConnectedSource } from "./connected-section";
 import { useConnectedSources } from "./connected-section";
-import { useFollowNewAtSource } from "../connectors/follow-new";
 import { SyncQuestions, SyncSettingsDialog } from "../sync/sync-settings";
 import { menuBlocks } from "../app-map";
 import { OrganizerRail, type OrganizerLocation } from "./organizer-rail";
@@ -464,7 +464,6 @@ function LibraryOrganizerBody({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const router = useRouter();
   const connected = useConnectedSources();
-  useFollowNewAtSource();
   // Each computer's synced folder, by its Library folder, with the computer's state.
   const sourcesByKey = useMemo(
     () => new Map<string, ConnectedSource>(((connected?.sources ?? []) as ConnectedSource[]).map((entry) => [entry.key, entry])),
@@ -499,11 +498,12 @@ function LibraryOrganizerBody({
   currentParentRef.current = currentParentId;
 
   /* Asked for by address (Ctrl+K, a link): `?view=trash` opens a view,
-     `?new=document` starts one, `?add=<source>` opens the Add sheet there.
+     `?new=document` starts one, `?add=<source>` opens the Add sheet there,
+     `?folder=<nodeId>` opens a folder.
      Each is done once, then dropped from the address so Back and a reload
      land on the Library itself. */
   const searchParams = useSearchParams();
-  const asked = scope ? null : (["view", "new", "add", "source"] as const).find((key) => searchParams.get(key));
+  const asked = scope ? null : (["view", "new", "add", "source", "folder"] as const).find((key) => searchParams.get(key));
   const askedValue = asked ? searchParams.get(asked) : null;
   const askRef = useRef({ createWorkHere: (_kind: BlueprintChoiceKey) => {}, createFolderHere: () => {}, moveTo: (_next: OrganizerLocation) => {} });
   useEffect(() => {
@@ -516,6 +516,9 @@ function LibraryOrganizerBody({
       const root = (connected?.syncedRoots ?? []).find((entry) => entry.sourceKey === askedValue);
       if (root) askRef.current.moveTo({ kind: "folder", nodeId: root.nodeId });
       else if (source) setFromFilter(source.key);
+    } else if (asked === "folder") {
+      // A folder named by Connections ("Show in Library" on a synced folder).
+      askRef.current.moveTo({ kind: "folder", nodeId: askedValue });
     } else if (asked === "view") {
       if (askedValue === "trash") askRef.current.moveTo({ kind: "trash" });
       else if (askedValue === "recent" || askedValue === "favorites" || askedValue === "shared") askRef.current.moveTo({ kind: "quick", view: askedValue });
@@ -922,6 +925,14 @@ function LibraryOrganizerBody({
     onMove: moveNodes,
     onReference: referenceNodes,
     onRejected: (reason) => toast.message(reason),
+    // Works dropped on the work open beside the Library open side by side with it.
+    onBeside: (nodeIds, besideId, side) => {
+      const works = nodeIds
+        .map((id) => nodesById.get(id))
+        .filter((node): node is TreeNode => Boolean(node?.sourceId) && node!.sourceId !== besideId)
+        .map((node) => ({ id: node.sourceId!, title: node.name, ...(node.typeKey ? { type: node.typeKey } : {}) }));
+      if (works.length) spectraBus.emit("work.tileBeside", { besideId, side, works });
+    },
   });
 
   const trashNodes = useCallback(
@@ -1559,6 +1570,8 @@ function LibraryOrganizerBody({
           source={disconnectedHere}
           onRemove={() => trashNodes([path.node.nodeId])}
         />
+      ) : inFolder && currentParentId && !trashedHere && !searching && path?.node.kind === "folder" ? (
+        <FolderOrigin key={currentParentId} nodeId={currentParentId} name={path.node.name} />
       ) : null}
       {trashedHere && !searching ? (
         <div className="library-trash-head" role="status">
@@ -2400,7 +2413,8 @@ function DragProxy({
       aria-hidden
       className="pointer-events-none fixed z-toast flex items-center gap-2 rounded-control border px-2.5 py-1.5 text-caption shadow-[var(--shadow-lg)]"
       style={{
-        left: drag.x + 12,
+        // Near the right edge it trails on the pointer's left, so it stays readable.
+        ...(drag.x > window.innerWidth - 340 ? { right: window.innerWidth - drag.x + 12 } : { left: drag.x + 12 }),
         top: drag.y + 10,
         backgroundColor: "var(--bg-elevated)",
         borderColor: allowed ? "var(--brand-primary)" : "var(--border-default)",
@@ -2408,12 +2422,14 @@ function DragProxy({
         opacity: allowed ? 1 : 0.72,
       }}
     >
-      {drag.mode === "reference" ? (
+      {drag.mode === "reference" && drag.target?.type !== "beside" ? (
         <Link2 className="size-3.5 text-[var(--brand-primary)]" />
       ) : null}
       <span className="max-w-[220px] truncate font-medium">{drag.label}</span>
       <span className="text-[var(--text-tertiary)]">
-        {drag.mode === "reference"
+        {drag.target?.type === "beside"
+          ? "side by side"
+          : drag.mode === "reference"
           ? "reference"
           : allowed
             ? "move"

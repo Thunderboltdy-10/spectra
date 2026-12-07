@@ -16,6 +16,8 @@ vi.mock("../components/work-origin", () => ({
   WorkPlaceLink: () => null,
 }));
 
+vi.mock("../organization/source-origin", () => ({ WorkOrigin: () => null }));
+
 import { WorkConversations, WorkDetails } from "../components/work-companion";
 
 const work = {

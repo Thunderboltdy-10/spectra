@@ -98,9 +98,11 @@ export function useOutsideFinds(query: string, open: boolean) {
     setStates((current) => ({ ...current, [key]: { state: "adding" } }));
     try {
       const result = await importCloud({ provider: "notion", connectionId: find.sourceKey.slice("cloud:".length), externalId: find.id });
-      setStates((current) => ({ ...current, [key]: { state: "added", workId: result.workId } }));
+      if (!result.workId) throw new Error("That couldn't be brought in. Try again.");
+      const workId = result.workId;
+      setStates((current) => ({ ...current, [key]: { state: "added", workId } }));
       linked.current?.get(find.sourceKey)?.add(pageKey(find.id));
-      return result.workId;
+      return workId;
     } catch (error) {
       setStates((current) => ({ ...current, [key]: { state: "ready" } }));
       throw error;

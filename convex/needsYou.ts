@@ -94,7 +94,8 @@ export async function needsYouForCloudBinding(
   const doc = (newDoc ?? oldDoc)!;
   const causeKey = `cloud:${id}`;
   // Deleted at the source: the bell's notice says so, and the guard asks when it must.
-  if (!isParked || doc.lastError?.startsWith("REMOTE_TRASHED")) return settleNeedsYou(ctx, doc.accountId, causeKey);
+  // Files switched off is the person's own choice, not something to fix.
+  if (!isParked || doc.lastError?.startsWith("REMOTE_TRASHED") || doc.lastError === "FILES_OFF") return settleNeedsYou(ctx, doc.accountId, causeKey);
   const provider = doc.provider === "notion" ? "Notion" : "Google";
   const lostAccess = NO_ACCESS_ERRORS.some((code) => (doc.lastError ?? "").startsWith(code));
   const title = await workTitle(ctx, doc.workId);

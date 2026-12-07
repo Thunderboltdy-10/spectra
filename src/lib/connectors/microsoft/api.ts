@@ -66,11 +66,34 @@ export type DriveItem = {
   size?: number;
   webUrl?: string;
   lastModifiedDateTime?: string;
-  file?: { mimeType?: string };
+  file?: { mimeType?: string; hashes?: { quickXorHash?: string; sha1Hash?: string; sha256Hash?: string } };
   folder?: { childCount?: number };
   deleted?: { state?: string };
-  parentReference?: { driveId?: string; id?: string; path?: string };
+  parentReference?: { driveId?: string; driveType?: string; id?: string; path?: string };
 };
+
+/**
+ * Where a OneDrive folder is in its drive, hashed the way the Bridge hashes a
+ * folder on a computer (bridge-core cloud_drive.rs: "spectra-cloud-place:",
+ * the drive, then the path below the drive's top, lower case), so the same
+ * folder reached online and on a computer is one source. Personal drives only:
+ * a work or school drive is named on a computer by its organisation, which
+ * Graph doesn't give here.
+ */
+export function oneDrivePlaceKey(folder: Pick<DriveItem, "name" | "parentReference">, digest: (value: string) => string) {
+  const parent = folder.parentReference;
+  if (parent?.driveType !== "personal" || typeof parent.path !== "string") return undefined;
+  const below = parent.path.split("root:")[1];
+  if (below === undefined) return undefined;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(below);
+  } catch {
+    decoded = below;
+  }
+  const parts = [...decoded.split("/"), folder.name].map((part) => part.trim().toLowerCase()).filter(Boolean);
+  return digest(`spectra-cloud-place:onedrive/personal:${parts.join("/")}`);
+}
 
 const lastCall = new Map<string, number>();
 
@@ -264,6 +287,18 @@ export function graphClient(connection: MicrosoftConnection) {
     item: (itemId: string) => request<DriveItem>("GET", `${item(itemId)}?$select=${ITEM_FIELDS}`),
     children: async (itemId: string, limit = 200) =>
       (await request<{ value?: DriveItem[] }>("GET", `${item(itemId)}/children?$select=${ITEM_FIELDS}&$top=${Math.min(limit, 200)}`)).value ?? [],
+    /** Everything a folder holds, page after page, up to `max` (a folder walk, folder-walk.ts). */
+    allChildren: async (itemId: string, max = 5_000) => {
+      const found: DriveItem[] = [];
+      let next: string | null = `${item(itemId)}/children?$select=${ITEM_FIELDS}&$top=200`;
+      while (next && found.length < max) {
+        const page: { value?: DriveItem[]; "@odata.nextLink"?: string } = await request("GET", next);
+        found.push(...(page.value ?? []));
+        const link = page["@odata.nextLink"];
+        next = link && link.startsWith(`${GRAPH}/`) ? link : null;
+      }
+      return { items: found.slice(0, max), more: Boolean(next) || found.length > max };
+    },
     /** The file's bytes. Graph answers with a redirect to a short-lived download address, which fetch follows. */
     download: async (itemId: string) => {
       const response = await request<Response>("GET", `${item(itemId)}/content`, undefined, { raw: true });

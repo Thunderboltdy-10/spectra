@@ -5,6 +5,7 @@ import { useCallback, useState, type PointerEvent, type ReactNode } from "react"
 import {
   activateWorkbenchTab,
   collectWorkbenchPaneIds,
+  evenWorkbenchSplit,
   moveWorkbenchTab,
   removeWorkbenchTab,
   setSplitRatio,
@@ -118,12 +119,17 @@ export function WorkbenchSplitTree({
         <button
           type="button"
           onPointerDown={beginResize}
+          // As on a desktop: a divider double-clicked shares its room evenly again.
+          onDoubleClick={() => onChange(evenWorkbenchSplit(node, current.splitId))}
           onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === "=") { event.preventDefault(); onChange(evenWorkbenchSplit(node, current.splitId)); return; }
             const delta = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -0.05 : event.key === "ArrowRight" || event.key === "ArrowDown" ? 0.05 : 0;
             if (delta) { event.preventDefault(); updateRatio(current.splitId, current.ratio + delta); }
           }}
           className={`${horizontal ? "w-2 cursor-col-resize" : "h-2 cursor-row-resize"} group relative shrink-0 bg-transparent outline-none focus-visible:bg-[color-mix(in_oklab,var(--accent-cyan)_18%,transparent)]`}
           aria-label={`Resize ${horizontal ? "columns" : "rows"}`}
+          title="Drag to resize. Double-click to even."
+          data-workbench-divider={current.splitId}
         >
           <span className={`absolute bg-transparent transition-colors group-hover:bg-[var(--accent-cyan)] group-focus-visible:bg-[var(--accent-cyan)] ${horizontal ? "inset-y-0 left-1/2 w-px" : "inset-x-0 top-1/2 h-px"}`} />
         </button>

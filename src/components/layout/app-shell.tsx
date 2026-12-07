@@ -32,6 +32,7 @@ import { spectraBus } from "@/features/spectra/events";
 import { ActivityBeat } from "@/features/spectra/activity/activity-beat";
 import { rememberPagePlace, showPage } from "@/features/spectra/components/page-sides";
 import { ConnectSheetMount } from "@/features/spectra/connections/connect-sheet";
+import { SourceWalksMount } from "@/features/spectra/connectors/source-walks";
 import { MainTabRow } from "@/features/spectra/panes/main-tab-row";
 import { SideDropZone } from "@/features/spectra/panes/side-tab-row";
 import { Rail } from "./rail";
@@ -142,6 +143,7 @@ function AppShellContent({ children }: { children: ReactNode }) {
         <HelpMount />
         <SetupMount />
         <ConnectSheetMount />
+        <SourceWalksMount />
         </main>
       </div>
     </div>

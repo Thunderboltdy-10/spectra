@@ -1,11 +1,14 @@
 import { createImportedArtifact } from "@/lib/connectors/create-imported";
 import { NextResponse, type NextRequest } from "next/server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
-import { convexMutation } from "@/lib/convex-server";
+import { convexMutation, convexQuery } from "@/lib/convex-server";
 import { GOOGLE_MIME, kindOfMime, liveFile, type DriveFile, type GoogleKind } from "@/lib/connectors/google/api";
 import { emptyBase, readGoogleFile, seedGoogleLink } from "@/lib/connectors/google/jobs";
 import { ownGoogleConnection } from "@/lib/connectors/google/owned";
 import { alreadyLinked, discardWork, existingLink, priorLink, unlink } from "@/lib/connectors/link-guard";
+import { continueFolderImport, recordWalkFailure, startFolderImport } from "@/lib/connectors/folder-import";
+import type { WalkPort } from "@/lib/connectors/folder-walk";
+import { importResource, mediaTypeFromName } from "@/lib/import-resource-server";
 
 /*
  * Making a Google link. `import`: a file the student picked becomes a new
@@ -28,7 +31,15 @@ type Body = {
   kind?: GoogleKind;
   title?: string;
   parentNodeId?: string;
+  /** The next round of a folder walk: a synced folder's, or a copy's carried walk. */
+  sourceMountId?: string;
+  walk?: string;
+  /** Switching a source to this account: the folder picked fills that source's Library folder. */
+  joinSourceId?: string;
 };
+
+/** A Drive shortcut points at a file elsewhere: the file itself comes in where it lives, if at all. */
+const GOOGLE_SHORTCUT = "application/vnd.google-apps.shortcut";
 
 const MIME: Record<GoogleKind, string> = { google_doc: GOOGLE_MIME.doc, google_sheet: GOOGLE_MIME.sheet, google_slides: GOOGLE_MIME.slides };
 const LABEL: Record<GoogleKind, string> = { google_doc: "Google Doc", google_sheet: "Google Sheet", google_slides: "Google Slides deck" };
@@ -49,7 +60,12 @@ async function link(input: { workId: string; connectionId: string; kind: GoogleK
 export async function POST(request: NextRequest) {
   return withRouteErrorHandling(async () => {
     const body = (await request.json().catch(() => ({}))) as Body;
-    const { connection, client } = await ownGoogleConnection(body.connectionId);
+    // A synced folder's next round whose account can't be reached counts as a failed round, so it backs off.
+    const continuing = body.mode === "folder" && typeof body.sourceMountId === "string" && body.sourceMountId ? body.sourceMountId : null;
+    const { connection, client } = await ownGoogleConnection(body.connectionId).catch(async (error: unknown) => {
+      if (continuing) await recordWalkFailure(continuing, error);
+      throw error;
+    });
 
     /**
      * One Google file into the Library. Sync links it; Copy (`copy`) makes
@@ -64,6 +80,23 @@ export async function POST(request: NextRequest) {
       const kind = kindOfMime(file.mimeType);
       if (!kind) throw new Error("REMOTE_INVALID: Pick a Google Doc, Sheet or Slides deck.");
       const read = await readGoogleFile(client, connection._id, kind, file);
+      // A source switched to this account already has this file as a work (by its name where it lands): it links to that one.
+      if (!copy && sourceMountId) {
+        const same = await convexQuery<Record<string, unknown>, { match: string; workId: string } | null>("sources:sameFile", {
+          provider: "google", sourceMountId, title: (file.name || "Untitled").slice(0, 300), want: "work", blueprint: read.blueprintKey,
+          ...(parentNodeId ? { parentNodeId } : {}),
+        }).catch(() => null);
+        if (same?.match === "link") {
+          const bindingId = await link({ workId: same.workId, connectionId: connection._id, kind, file, sourceMountId });
+          try {
+            await seedGoogleLink({ bindingId, file, base: read.base, hash: read.hash });
+          } catch (error) {
+            await unlink(bindingId);
+            throw error;
+          }
+          return { workId: same.workId, bindingId, reused: true };
+        }
+      }
       const created = await createImportedArtifact({
         blueprintKey: read.blueprintKey,
         title: (file.name || "Untitled").slice(0, 300),
@@ -102,35 +135,60 @@ export async function POST(request: NextRequest) {
 
     /*
      * A Drive folder (docs/workspace/10-sequence.md, the folder-pick
-     * experiment's "no" branch): its Docs, Sheets and Slides come in once,
-     * each synced on its own, inside a Library folder of the same name that
-     * counts as a synced folder (`sourceMounts`, not following new files: the
-     * drive.file permission can't see files added in Drive later). A Copy
-     * makes a plain folder.
+     * experiment's "no" branch), whole: its sub-folders, its Docs, Sheets and
+     * Slides each synced on its own, and its PDFs and pictures as they are
+     * (folder-walk.ts), inside a Library folder of the same name that counts
+     * as a synced folder (`sourceMounts`). With only the drive.file
+     * permission Drive shows what was shared with Spectra, which may be less.
+     * The first request makes the folder and the walk; each request with
+     * `sourceMountId` (or a copy's `walk`) is one more round.
      */
     if (body.mode === "folder") {
+      const copy = body.copy === true || (body.mode === "folder" && !continuing && typeof body.walk === "string");
+      const sourceMountId = typeof body.sourceMountId === "string" && body.sourceMountId ? body.sourceMountId : undefined;
+      if (sourceMountId || typeof body.walk === "string") {
+        const round = await continueFolderImport({
+          sourceMountId, walk: body.walk,
+          port: (): WalkPort => {
+            const seen = new Map<string, DriveFile>();
+            return {
+              list: async (id) => {
+                const { items } = await client.allChildren(id);
+                return items.filter((file) => !file.trashed && file.mimeType !== GOOGLE_SHORTCUT).map((file) => {
+                  seen.set(file.id, file);
+                  return { id: file.id, name: file.name, folder: file.mimeType === GOOGLE_MIME.folder, size: file.size ? Number(file.size) : undefined, mimeType: file.mimeType };
+                });
+              },
+              isWork: (child) => Boolean(kindOfMime(seen.get(child.id)?.mimeType ?? "")),
+              makeFolder: async (child, parentNodeId) => sourceMountId
+                ? (await convexMutation<Record<string, unknown>, { nodeId: string | null }>("sourceMounts:folderFor", {
+                  sourceMountId, externalId: child.id, title: child.name, parentExternalId: child.parentId,
+                })).nodeId
+                : (await convexMutation<Record<string, unknown>, { nodeId: string }>("orgTree:createFolder", { name: child.name.slice(0, 200), parentId: parentNodeId })).nodeId,
+              bring: async (child, as, parentNodeId) => {
+                const file = seen.get(child.id);
+                if (!file) throw new Error("REMOTE_GONE");
+                if (as === "work") {
+                  await bringIn(file, parentNodeId, copy, sourceMountId);
+                  return;
+                }
+                const bytes = await client.download(file.id);
+                const made = await importResource({ name: file.name, bytes: Buffer.from(bytes), mimeType: file.mimeType || mediaTypeFromName(file.name), parentNodeId });
+                if (sourceMountId)
+                  await convexMutation("sourceMounts:rememberResource", { sourceMountId, externalId: file.id, workId: made.artifactId, ...(file.version ? { version: file.version } : {}) });
+              },
+            };
+          },
+        });
+        return NextResponse.json({ ok: true, ...round, sourceMountId: sourceMountId ?? null });
+      }
       const folder = await liveFile(client, fileIdOf(body.fileId));
       if (folder.mimeType !== GOOGLE_MIME.folder) throw new Error("REMOTE_INVALID: Pick a Drive folder.");
-      const inside = (await client.children(folder.id)).filter((child) => kindOfMime(child.mimeType));
-      if (!inside.length) return NextResponse.json({ ok: true, added: 0, folderNodeId: null });
-      const copy = body.copy === true;
-      const name = (folder.name || "Drive folder").slice(0, 200);
-      const made = copy
-        ? { ...(await convexMutation<Record<string, unknown>, { nodeId: string }>("orgTree:createFolder", { name, parentId: parentNodeId ?? null })), sourceMountId: undefined }
-        : await convexMutation<Record<string, unknown>, { rootNodeId: string; sourceMountId: string }>("sourceMounts:begin", {
-          connectionId: connection._id, provider: "google", rootExternalId: folder.id, title: name, followsNew: false,
-          ...(parentNodeId ? { parentNodeId } : {}),
-        }).then((begun) => ({ nodeId: begun.rootNodeId, sourceMountId: begun.sourceMountId }));
-      let added = 0;
-      for (const child of inside.slice(0, 50)) {
-        try {
-          await bringIn(child, made.nodeId, copy, made.sourceMountId);
-          added += 1;
-        } catch {
-          // One file that can't come in never stops the rest.
-        }
-      }
-      return NextResponse.json({ ok: true, added, folderNodeId: made.nodeId, skipped: inside.length - added });
+      const started = await startFolderImport({
+        connectionId: connection._id, provider: "google", folder: { id: folder.id, name: folder.name }, copy, parentNodeId,
+        ...(typeof body.joinSourceId === "string" && body.joinSourceId ? { joinSourceId: body.joinSourceId } : {}),
+      });
+      return NextResponse.json({ ok: true, added: 0, ...started });
     }
 
     if (body.mode === "export") {

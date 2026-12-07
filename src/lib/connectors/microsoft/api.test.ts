@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const gateway = vi.hoisted(() => vi.fn(async () => ({})));
@@ -16,6 +17,9 @@ import {
   isAdminConsentError,
   kindOfName,
   microsoftScopes,
+  oneDriveDriveKey,
+  oneDriveIdentity,
+  oneDriveKeys,
 } from "./api";
 
 /*
@@ -129,5 +133,42 @@ describe("talking to Graph", () => {
     fetchMock.mockResolvedValueOnce(answer(412, { error: { code: "preconditionFailed" } }));
     await expect(graphClient(CONNECTION).upload("abc", new Uint8Array([1, 2, 3]), '"etag"')).rejects.toThrow("CONNECTOR_REMOTE_MOVED");
     expect((fetchMock.mock.calls[0]![1]?.headers as Record<string, string>)["if-match"]).toBe('"etag"');
+  });
+});
+
+describe("where a folder is, drive and all", () => {
+  const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+
+  it("names a personal drive by its account number and a work drive by its address, as the Bridge does", () => {
+    expect(oneDriveIdentity({ driveType: "personal", id: "00B2F3A4C5D6E7F8" })).toBe("onedrive-personal/b2f3a4c5d6e7f8");
+    expect(oneDriveIdentity({ driveType: "personal", id: "not hex" })).toBeUndefined();
+    expect(oneDriveIdentity({ driveType: "business", webUrl: "https://Contoso-my.sharepoint.com/personal/ana_contoso_com/Documents/" }))
+      .toBe("url/contoso-my.sharepoint.com/personal/ana_contoso_com/documents");
+    expect(oneDriveIdentity({ driveType: "documentLibrary", webUrl: "https://school.sharepoint.com/sites/Bio/Shared%20Documents" }))
+      .toBe("url/school.sharepoint.com/sites/bio/shared documents");
+    expect(oneDriveIdentity({ driveType: "business" })).toBeUndefined();
+  });
+
+  it("hashes the drive and the path below its top (bridge-core cloud_drive.rs drive_key)", () => {
+    const folder = { name: "Unit 1", parentReference: { path: "/drive/root:/Biology" } };
+    // The same string the Bridge's test hashes for this folder.
+    expect(oneDriveDriveKey(folder, "onedrive-personal/aa", sha)).toBe(sha("spectra-drive-place:onedrive-personal/aa:biology/unit 1"));
+    expect(oneDriveDriveKey(folder, "onedrive-personal/bb", sha)).not.toBe(oneDriveDriveKey(folder, "onedrive-personal/aa", sha));
+    expect(oneDriveDriveKey({ name: "Top", parentReference: { path: "/drives/b!x/root:" } }, "url/x.sharepoint.com/personal/a/documents", sha))
+      .toBe(sha("spectra-drive-place:url/x.sharepoint.com/personal/a/documents:top"));
+    expect(oneDriveDriveKey(folder, undefined, sha)).toBeUndefined();
+  });
+
+  it("gives a folder in the person's own drive both keys, and one shared from another drive none", () => {
+    const drive = { id: "B2F3A4C5D6E7F8", driveType: "personal" };
+    const own = { name: "Unit 1", parentReference: { driveId: "b2f3a4c5d6e7f8", driveType: "personal", path: "/drive/root:/Biology" } };
+    expect(oneDriveKeys(own, drive, sha)).toEqual({
+      placeKey: sha("spectra-cloud-place:onedrive/personal:biology/unit 1"),
+      driveKey: sha("spectra-drive-place:onedrive-personal/b2f3a4c5d6e7f8:biology/unit 1"),
+    });
+    const shared = { ...own, parentReference: { ...own.parentReference, driveId: "ffff000011112222" } };
+    expect(oneDriveKeys(shared, drive, sha)).toEqual({});
+    // The drive unknown (Graph didn't answer): the path alone, as before drive keys.
+    expect(oneDriveKeys(own, undefined, sha)).toEqual({ placeKey: sha("spectra-cloud-place:onedrive/personal:biology/unit 1") });
   });
 });

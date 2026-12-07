@@ -186,6 +186,7 @@ import type * as sourceDeletes from "../sourceDeletes.js";
 import type * as sourceDeletesShared from "../sourceDeletesShared.js";
 import type * as sourceMounts from "../sourceMounts.js";
 import type * as sourceMountsShared from "../sourceMountsShared.js";
+import type * as sourcePlaces from "../sourcePlaces.js";
 import type * as sourceRoutes from "../sourceRoutes.js";
 import type * as sources from "../sources.js";
 import type * as sourcesShared from "../sourcesShared.js";
@@ -415,6 +416,7 @@ declare const fullApi: ApiFromModules<{
   sourceDeletesShared: typeof sourceDeletesShared;
   sourceMounts: typeof sourceMounts;
   sourceMountsShared: typeof sourceMountsShared;
+  sourcePlaces: typeof sourcePlaces;
   sourceRoutes: typeof sourceRoutes;
   sources: typeof sources;
   sourcesShared: typeof sourcesShared;

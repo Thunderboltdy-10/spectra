@@ -4,6 +4,7 @@ import {
   accountNode,
   accountSentence,
   computerNode,
+  polygonCorner,
   prismOptics,
   schoolLine,
   schoolNode,
@@ -130,5 +131,25 @@ describe("Used in", () => {
 
   it("invites a first connection when nothing feeds the Library", () => {
     expect(usedIn([], [], {})[0]).toMatchObject({ feeds: [], line: "Connect a computer or an account to bring files in" });
+  });
+});
+
+describe("polygonCorner", () => {
+  it("spaces nodes evenly around the prism, from the left over the top", () => {
+    const five = Array.from({ length: 5 }, (_, index) => polygonCorner(index, 5));
+    const angles = five.map(({ cos, sin }) => Math.atan2(sin, cos));
+    for (let index = 0; index < 5; index += 1) {
+      const step = (angles[(index + 1) % 5]! - angles[index]! + 2 * Math.PI) % (2 * Math.PI);
+      expect(step).toBeCloseTo((2 * Math.PI) / 5, 2);
+    }
+    expect(five[0]).toMatchObject({ cos: -1, face: "left" });
+    // Second goes up (screen y is down), not down.
+    expect(five[1]!.sin).toBeLessThan(0);
+  });
+
+  it("puts two on either side and faces the cards towards the prism", () => {
+    expect(polygonCorner(0, 2)).toMatchObject({ face: "left" });
+    expect(polygonCorner(1, 2)).toMatchObject({ cos: 1, face: "right" });
+    expect(polygonCorner(1, 4)).toMatchObject({ face: "middle" });
   });
 });

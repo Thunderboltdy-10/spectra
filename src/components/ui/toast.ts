@@ -9,7 +9,7 @@ import { toast as sonner } from "sonner";
  * the words themselves are always here.
  */
 
-export type ToastTone = "success" | "error" | "warning" | "info";
+export type ToastTone = "success" | "error" | "warning" | "info" | "loading";
 
 export type ToastAction = {
   label: ReactNode;
@@ -37,6 +37,7 @@ function say(tone: ToastTone, message: ReactNode, given?: ToastOptions): string 
   if (tone === "success") return sonner.success(...args);
   if (tone === "error") return sonner.error(...args);
   if (tone === "warning") return sonner.warning(...args);
+  if (tone === "loading") return sonner.loading(...args);
   return sonner.message(...args);
 }
 
@@ -45,6 +46,8 @@ export const toast = Object.assign((message: ReactNode, options?: ToastOptions) 
   error: (message: ReactNode, options?: ToastOptions) => say("error", message, options),
   warning: (message: ReactNode, options?: ToastOptions) => say("warning", message, options),
   info: (message: ReactNode, options?: ToastOptions) => say("info", message, options),
+  /** Something still going: a spinner until the same id says how it ended. */
+  loading: (message: ReactNode, options?: ToastOptions) => say("loading", message, options),
   message: (message: ReactNode, options?: ToastOptions) => say("info", message, options),
   dismiss: (id?: string | number) => sonner.dismiss(id),
   /** A whole surface of its own. */

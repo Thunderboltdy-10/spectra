@@ -2917,12 +2917,16 @@ export default defineSchema({
     // computer can tell. Both are digests.
     cloudKey: v.optional(v.string()),
     cloudAccount: v.optional(v.string()),
+    /** The place with the drive itself in it (a personal drive's account, a school drive's address), from newer Bridges. */
+    driveKey: v.optional(v.string()),
     // Set by hand: this folder is the same one as that mount on another
     // computer (OneDrive or the like at a different path there), so their
     // files are one set of works with a copy on each computer.
     linkedToMountId: v.optional(v.id("bridgeMounts")),
     /** The source this folder is a route of (sources.ts): the same folder reached online shares it. */
     sourceId: v.optional(v.id("sources")),
+    /** New, and maybe a OneDrive folder already synced online: its files wait for Microsoft's answer until then (sourcePlaces.ts). */
+    placingUntil: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -3917,7 +3921,11 @@ export default defineSchema({
       failures: v.number(),
       retryAt: v.optional(v.number()),
       updatedAt: v.number(),
+      /** A look for new files (sourceMountsShared.ts, "New files"): quiet, said only when something came. */
+      rescan: v.optional(v.boolean()),
     })),
+    /** Looks for new files in a row that found nothing: each doubles the wait before the next. */
+    quietScans: v.optional(v.number()),
     /** What the last walk left out ("Skipped 'my-app': it looks like a code project."). */
     walkNote: v.optional(v.string()),
     /** Why the last walk stopped before the end. */
@@ -3926,6 +3934,11 @@ export default defineSchema({
     sourceId: v.optional(v.id("sources")),
     /** Where it is inside its drive, as a digest the Bridge computes the same way for the folder on a computer. */
     placeKey: v.optional(v.string()),
+    /** The same with the drive itself in it (microsoft/api.ts `oneDriveDriveKey`). */
+    driveKey: v.optional(v.string()),
+    /** A folder brought in before place keys: when Microsoft was last asked where it is, and when it answered (sourcePlaces.ts). */
+    placeAskedAt: v.optional(v.number()),
+    placeAnsweredAt: v.optional(v.number()),
     /** Switched away from (another account or a computer took over): its links were cut, the record stays to switch back. */
     retiredAt: v.optional(v.number()),
     /** The account it went through, kept when that account was disconnected: signing in to it again picks this up. */
@@ -3952,6 +3965,12 @@ export default defineSchema({
     rootNodeId: v.optional(v.id("orgNodes")),
     /** The drive's account and the path inside it, hashed (`cloudKey` on a computer, `placeKey` online). */
     placeKey: v.optional(v.string()),
+    /**
+     * The place with the drive itself in it: a personal drive's account number
+     * or a work drive's address, then the path. Two accounts' drives never
+     * share one, where `placeKey` can't tell two personal drives apart.
+     */
+    driveKey: v.optional(v.string()),
     /** Which kind of route saves changes back while both are there: online first, a computer when online can't. */
     writer: v.union(v.literal("online"), v.literal("computer")),
     /** Set when the person chose the writer; absent, Spectra keeps to its rule. */
@@ -3964,6 +3983,7 @@ export default defineSchema({
   })
     .index("by_account", ["accountId"])
     .index("by_account_place", ["accountId", "placeKey"])
+    .index("by_account_drive", ["accountId", "driveKey"])
     .index("by_root_node", ["rootNodeId"]),
 
   /**
@@ -5890,6 +5910,9 @@ export default defineSchema({
     // still shown in Connections, and back as soon as something new lands at
     // its top (orgNodeMutation.ts, "Emptied synced folders").
     tuckedAt: v.optional(v.number()),
+    // A tucked folder that came back because a new file arrived at its top:
+    // the Library marks it "New files" until it is opened, renamed or moved.
+    returnedAt: v.optional(v.number()),
   })
     .index("by_account_indexed", ["accountId", "indexedAt"])
     .index("by_account_stack", ["accountId", "stackId"])

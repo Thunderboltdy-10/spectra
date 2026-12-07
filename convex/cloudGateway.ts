@@ -28,6 +28,7 @@ const operation = v.union(
   v.literal("mail"),
   v.literal("payload"),
   v.literal("signIn"),
+  v.literal("place"),
 );
 
 /** A base is a list of regions; a work past this is too large to sync anyway. */
@@ -255,6 +256,14 @@ export const exchange = action({
             ...(item.trashed === true ? { trashed: true } : {}),
           };
         }),
+      });
+
+    // Where an older OneDrive folder is in its drive (convex/sourcePlaces.ts).
+    if (args.operation === "place")
+      return ctx.runMutation(internal.sourcePlaces.placed, {
+        sourceMountId: payload.sourceMountId as Id<"sourceMounts">,
+        ...(typeof payload.placeKey === "string" ? { placeKey: payload.placeKey.slice(0, 64) } : {}),
+        ...(typeof payload.driveKey === "string" ? { driveKey: payload.driveKey.slice(0, 64) } : {}),
       });
 
     if (args.operation === "calendar") return calendarExchange(ctx, payload);

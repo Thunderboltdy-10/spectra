@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUSY_WAIT_MS, FRESH, afterRound, nextDue, retryAfter, type Backoff } from "./background-imports";
+import { BUSY_WAIT_MS, FRESH, afterRound, comingWords, nextDue, retryAfter, type Backoff } from "./background-imports";
 
 describe("imports that go on in the background", () => {
   it("a failing round waits 1m, 5m, 15m, 1h, 3h, and the sixth failure in a row stops it", () => {
@@ -37,5 +37,21 @@ describe("imports that go on in the background", () => {
     expect(nextDue(items, 1_000)).toEqual({ run: "overdue", wakeAt: 5_000 });
     expect(nextDue(items.filter((item) => item.at > 1_000 || item.stopped), 1_000)).toEqual({ run: null, wakeAt: 5_000 });
     expect(nextDue([{ key: "stopped", at: 0, stopped: true }], 1_000)).toEqual({ run: null, wakeAt: null });
+  });
+
+  it("one word follows everything coming in, with how far each got", () => {
+    expect(comingWords([])).toBeNull();
+    expect(comingWords([{ key: "a", title: "IBDP1", count: 0, noun: "file", nodeId: "n" }])).toEqual({
+      title: "Bringing in “IBDP1”", description: "Looking through the folder.",
+    });
+    expect(comingWords([{ key: "a", title: "IBDP1", count: 1, noun: "file", nodeId: "n" }])?.description).toBe("1 file so far.");
+    expect(comingWords([
+      { key: "a", title: "IBDP1", count: 34, noun: "file", nodeId: "n" },
+      { key: "b", title: "Notes", count: 3, noun: "page", nodeId: null },
+    ])).toEqual({ title: "Bringing in 2 folders", description: "IBDP1: 34 files, Notes: 3 pages so far." });
+    expect(comingWords([
+      { key: "a", title: "A", count: 0, noun: "page", nodeId: null },
+      { key: "b", title: "B", count: 0, noun: "page", nodeId: null },
+    ])).toEqual({ title: "Bringing in 2 page trees", description: "A, B" });
   });
 });

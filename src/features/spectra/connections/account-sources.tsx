@@ -184,12 +184,13 @@ function SyncRow({ account, source, depth, children }: { account: AccountOvervie
   const router = useRouter();
   const keep = useMutation(api.sourceMounts.keepInSpectra);
   const retryWalk = useMutation(api.connectionDetails.retryWalk);
+  const startLook = useMutation(api.sourceMounts.startLook);
   const [stopping, setStopping] = useState(false);
   const [pending, setPending] = useState(false);
   const look = STATE[source.state];
   const glyph: IconName = account.provider === "notion" ? "notion" : "folder";
   const where = source.place ? `In ${source.place}` : "Top of your Library";
-  const show = source.rootNodeId ? () => router.push(`/library?folder=${encodeURIComponent(source.rootNodeId!)}`) : null;
+  const show = source.rootNodeId ? () => router.push(`/library?nodeId=${encodeURIComponent(source.rootNodeId!)}`) : null;
   const hasChildren = Array.isArray(children) ? children.length > 0 : Boolean(children);
   return (
     <li className="cx-sync" data-depth={depth}>
@@ -226,11 +227,19 @@ function SyncRow({ account, source, depth, children }: { account: AccountOvervie
           items={[
             ...(show ? [{ key: "show" as const, label: "Show in Library", icon: "library" as const }] : []),
             ...(source.state === "stopped" ? [{ key: "retry" as const, label: "Try again", icon: "retry" as const }] : []),
+            // OneDrive and Drive don't say when a file is added: Spectra looks by itself, and this looks now.
+            ...(source.state === "synced" && account.provider !== "notion" && source.followsNew
+              ? [{ key: "look" as const, label: "Check for new files", icon: "search" as const }]
+              : []),
             ...(source.rootNodeId ? [{ key: "stop" as const, label: "Stop syncing", icon: "unlinked" as const, divided: true }] : []),
           ]}
           onSelect={(key) => {
             if (key === "show") show?.();
             else if (key === "retry") void retryWalk({ sourceMountId: source.sourceMountId }).then(() => toast.success("Adding it again.")).catch((error) => toast.error(plainFailure(error)));
+            else if (key === "look")
+              void startLook({ sourceMountId: source.sourceMountId, now: true })
+                .then((made) => (made.started ? toast.success(`Looking in "${source.title}" for new files.`, { description: "Anything new shows in your Library as it comes in." }) : toast(`"${source.title}" is already being looked through.`)))
+                .catch((error) => toast.error(plainFailure(error)));
             else setStopping(true);
           }}
         />

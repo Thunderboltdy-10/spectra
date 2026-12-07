@@ -59,7 +59,16 @@ export function NotebooksDialog({ open, name, onClose, bridge }: { open: boolean
  * which of their sections and pages. Notebook ids are this computer's own:
  * they go to its Bridge and nowhere else.
  */
-export function OnenoteNotebooks({ name, bridge = LOCAL_BRIDGE }: { name?: string; bridge?: OnenoteBridge }) {
+export function OnenoteNotebooks({
+  name,
+  bridge = LOCAL_BRIDGE,
+  onSaved,
+}: {
+  name?: string;
+  bridge?: OnenoteBridge;
+  /** Said elsewhere once a choice is saved (the Add sheet closes and says it); otherwise said here. */
+  onSaved?: (said: string) => void;
+}) {
   const [listing, setListing] = useState<Listing>({ state: "loading" });
   const [opened, setOpened] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
@@ -161,9 +170,13 @@ export function OnenoteNotebooks({ name, bridge = LOCAL_BRIDGE }: { name?: strin
                   notebook={notebook}
                   bridge={bridge}
                   onSaved={async (said) => {
+                    spectraBus.emit("devices.changed", {});
+                    if (onSaved) {
+                      onSaved(said);
+                      return;
+                    }
                     setNote(said);
                     setOpened(null);
-                    spectraBus.emit("devices.changed", {});
                     await load(false);
                   }}
                 />

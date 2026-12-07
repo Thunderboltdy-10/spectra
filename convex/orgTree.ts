@@ -783,6 +783,18 @@ export const placementForSource = query({
 
 /* ------------------------------------------------------------------- writes */
 
+/** A folder marked "New files" (syncedRootTuck.ts) was opened: the mark goes. */
+export const seenReturned = mutation({
+  args: { nodeId: v.id("orgNodes") },
+  handler: async (ctx, { nodeId }) => {
+    const actor = await requireSpectraActor(ctx);
+    const node = await ctx.db.get(nodeId);
+    if (!node || node.accountId !== actor.accountId || node.returnedAt === undefined) return null;
+    await ctx.db.patch(nodeId, { returnedAt: undefined, indexedAt: Date.now() });
+    return null;
+  },
+});
+
 export const createFolder = mutation({
   args: {
     name: v.string(),
@@ -1272,7 +1284,8 @@ export const backfillChildCounts = internalMutation({
         .withIndex("by_parent", (q) => q.eq("parentId", node._id))
         .collect();
       await ctx.db.patch(node._id, {
-        childCount: children.filter((child) => child.deletedAt === undefined)
+        // A tucked synced folder isn't counted (syncedRootTuck.ts).
+        childCount: children.filter((child) => child.deletedAt === undefined && child.tuckedAt === undefined)
           .length,
       });
       containers += 1;

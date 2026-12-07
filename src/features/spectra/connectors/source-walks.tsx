@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "convex/react";
-import { toast } from "sonner";
+import { useRouter } from "next/navigation";
+import { useMutation, useQuery } from "convex/react";
+import { toast, type ToastAction } from "@/components/ui/toast";
 import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
 import { ConnectorRequestError, folderRound, importNotionTree, notionTreeRound } from "./cloud-links";
 import {
-  FRESH, NOTION_GRACE_MS, afterRound, importJobs, nextDue, useImportJobs, type Backoff, type ImportJob, type RoundEnd,
+  COMING_TOAST, FRESH, NOTION_GRACE_MS, afterRound, comingWords, importJobs, nextDue, useImportJobs,
+  type Backoff, type Coming, type ImportJob, type RoundEnd,
 } from "./background-imports";
 
 /*
@@ -19,7 +22,15 @@ import {
  * next thing due. A round that fails waits longer each time (1m, 5m, 15m, 1h,
  * 3h) and the sixth failure in a row stops it; the server keeps the same
  * count for synced folders, so another page or a reload doesn't start over.
+ *
+ * Every step is said: one word follows everything coming in ("Bringing in
+ * “IBDP1”, 34 files so far"), each one that finishes says so with Show, a
+ * wait after a failure says when it tries again, and one that stops says why
+ * with Try again (Activity keeps it too).
  */
+
+/** A failure is said once it has happened this many times in a row (the first waits only a minute). */
+const SAY_FAILURE_FROM = 2;
 
 const BACKOFF_KEY = "spectra.imports.backoff";
 
@@ -46,6 +57,8 @@ function writeBackoff(entries: Record<string, Backoff & { seenAt?: number }>) {
 }
 
 const reasonOf = (error: unknown) => (error instanceof Error && error.message ? error.message : "It didn't answer.");
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const libraryHref = (nodeId: string) => `/library?nodeId=${encodeURIComponent(nodeId)}`;
 /** Failures no wait will fix: the job stops at once. */
 const PERMANENT = /^(CONNECTION_NOT_FOUND|CONNECTION_REVOKED|SOURCE_MOUNT_NOT_FOUND|REMOTE_GONE|REMOTE_INVALID|CONNECTOR_REQUEST_INVALID|WALK_TOO_LARGE)/;
 const permanent = (error: unknown) => error instanceof ConnectorRequestError && PERMANENT.test(error.code);
@@ -55,9 +68,15 @@ type Due = { key: string; at: number; stopped?: boolean; run: () => Promise<void
 export function SourceWalksMount() {
   const waiting = useWaiting();
   const jobs = useImportJobs();
+  const router = useRouter();
+  const retryWalk = useMutation(api.connectionDetails.retryWalk);
+  const startLook = useMutation(api.sourceMounts.startLook);
   const backoff = useRef<Record<string, Backoff & { seenAt?: number }> | null>(null);
   const busy = useRef(false);
   const [tick, setTick] = useState(0);
+
+  const show = (nodeId: string | null | undefined): ToastAction | undefined =>
+    nodeId ? { label: "Show", onClick: () => router.push(libraryHref(nodeId)) } : undefined;
 
   const due = useMemo(() => {
     if (typeof window === "undefined") return [] as Due[];
@@ -67,11 +86,11 @@ export function SourceWalksMount() {
       entries[key] = { ...afterRound(entries[key] ?? FRESH, end, Date.now()), ...(seenAt !== undefined ? { seenAt } : {}) };
       writeBackoff(entries);
     };
-    const covered = new Set(jobs.flatMap((job) => (job.kind === "notion" ? [job.pageId, job.next.sourceMountId ?? ""] : [])));
+    const covered = new Set(jobs.flatMap((job) => (job.kind === "notion" && !job.backoff.stopped ? [job.pageId, job.next.sourceMountId ?? ""] : [])));
     const list: Due[] = [];
 
     for (const job of jobs) {
-      list.push({ key: `job:${job.id}`, at: job.backoff.nextAt, stopped: job.backoff.stopped, run: () => runJob(job) });
+      list.push({ key: `job:${job.id}`, at: job.backoff.nextAt, stopped: job.backoff.stopped, run: () => runJob(job, show) });
     }
 
     for (const mount of (waiting ?? []) as Waiting[]) {
@@ -85,12 +104,58 @@ export function SourceWalksMount() {
             try {
               const round = await folderRound(provider, { connectionId: mount.connectionId, sourceMountId: mount.sourceMountId });
               set(key, round.busy ? "busy" : round.stuck ? "stuck" : round.more ? "more" : "done");
-              if (!round.busy && !round.more && !round.stuck) {
-                toast.success(`${mount.title} is in your Library`, { description: round.note || undefined });
+              // A look for new files is quiet: said only when it brought something.
+              if (mount.rescan) {
+                const found = round.taken ?? 0;
+                if (!round.busy && !round.more && !round.stuck && found)
+                  toast.success(`${found.toLocaleString()} new ${found === 1 ? "file" : "files"} in “${mount.title}”`, { id: `done:${key}`, action: show(mount.rootNodeId) });
+                return;
               }
+              if (!round.busy && !round.more && !round.stuck) {
+                const count = mount.fileCount + round.added;
+                toast.success(`“${mount.title}” is in your Library`, {
+                  id: `done:${key}`,
+                  description: [count ? `${count.toLocaleString()} ${count === 1 ? "file" : "files"} synced.` : "", round.note ?? ""].filter(Boolean).join(" ") || undefined,
+                  action: show(mount.rootNodeId),
+                });
+              } else if (round.stuck) sayWaiting(key, mount.title, entries[key]);
             } catch (error) {
               set(key, "failed");
-              if (entries[key]?.stopped) toast.error(`${mount.title} stopped coming in`, { description: reasonOf(error) });
+              const entry = entries[key];
+              if (entry?.stopped) {
+                toast.error(mount.rescan ? `Spectra can't look in “${mount.title}” for new files` : `“${mount.title}” stopped coming in`, {
+                  id: `done:${key}`,
+                  description: `${reasonOf(error)} What came in stays.`,
+                  action: {
+                    label: "Try again",
+                    onClick: () => {
+                      entries[key] = FRESH;
+                      writeBackoff(entries);
+                      void retryWalk({ sourceMountId: mount.sourceMountId as Id<"sourceMounts"> })
+                        .then(() => toast.loading(`Adding “${mount.title}” again`, { id: COMING_TOAST, description: "Files already in stay as they are." }))
+                        .catch((again) => toast.error(reasonOf(again)));
+                      setTick((value) => value + 1);
+                    },
+                  },
+                });
+              } else if (!mount.rescan) sayWaiting(key, mount.title, entry);
+            }
+          },
+        });
+        continue;
+      }
+      // A OneDrive or Drive folder that follows new files, due for its next look (sourceMountsShared.ts, "New files").
+      if (!mount.walking && mount.followAt !== null && (mount.provider === "microsoft" || mount.provider === "google")) {
+        const key = `look:${mount.sourceMountId}`;
+        const local = entries[key] ?? FRESH;
+        list.push({
+          key, at: Math.max(mount.followAt, local.nextAt), stopped: local.stopped,
+          run: async () => {
+            try {
+              await startLook({ sourceMountId: mount.sourceMountId as Id<"sourceMounts"> });
+              set(key, "done");
+            } catch {
+              set(key, "failed");
             }
           },
         });
@@ -105,8 +170,10 @@ export function SourceWalksMount() {
           key, at: Math.max(mount.seenAt + NOTION_GRACE_MS, local.nextAt), stopped: local.stopped,
           run: async () => {
             try {
-              await importNotionTree({ connectionId: mount.connectionId, pageId: mount.rootExternalId, scan: true });
+              const made = await importNotionTree({ connectionId: mount.connectionId, pageId: mount.rootExternalId, scan: true });
               set(key, "done", mount.seenAt);
+              const added = made.added;
+              if (added) toast.success(`${added} new ${added === 1 ? "page" : "pages"} in “${mount.title}”`, { id: `done:${key}`, action: show(mount.rootNodeId) });
             } catch {
               set(key, "failed", mount.seenAt);
             }
@@ -137,21 +204,84 @@ export function SourceWalksMount() {
     return () => window.clearTimeout(timer);
   }, [due]);
 
+  /* What is coming in, followed by one toast until it is all in. Closed by
+     hand, it stays closed until something else starts coming in. */
+  const coming = useMemo<Coming[]>(() => {
+    const now = Date.now();
+    const entries = backoff.current ?? {};
+    const list: Coming[] = [];
+    for (const mount of (waiting ?? []) as Waiting[]) {
+      if (!mount.walking || mount.rescan) continue;
+      const key = `walk:${mount.sourceMountId}`;
+      // Waiting a while after a failure is said once, not followed.
+      if (entries[key]?.stopped || Math.max(mount.retryAt ?? 0, entries[key]?.nextAt ?? 0) > now + 60_000) continue;
+      list.push({ key, title: mount.title, count: mount.fileCount, noun: "file", nodeId: mount.rootNodeId ?? null });
+    }
+    for (const job of jobs) {
+      if (job.backoff.stopped || job.backoff.nextAt > now + 60_000) continue;
+      list.push({ key: `job:${job.id}`, title: job.title, count: job.added, noun: job.kind === "notion" ? "page" : "file", nodeId: job.folderNodeId });
+    }
+    return list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, jobs, tick]);
+  const closedFor = useRef<string | null>(null);
+  const showing = useRef(false);
+  const words = comingWords(coming);
+  const set = coming.map((entry) => entry.key).sort().join("|");
+  const first = coming.find((entry) => entry.nodeId)?.nodeId ?? null;
+  useEffect(() => {
+    if (!words) {
+      if (showing.current) toast.dismiss(COMING_TOAST);
+      showing.current = false;
+      closedFor.current = null;
+      return;
+    }
+    if (closedFor.current === set) return;
+    showing.current = true;
+    toast.loading(words.title, {
+      id: COMING_TOAST,
+      description: words.description,
+      duration: Infinity,
+      closeButton: true,
+      onDismiss: () => {
+        if (showing.current) closedFor.current = set;
+      },
+      ...(first ? { action: { label: "Show", onClick: (event) => { event.preventDefault(); router.push(libraryHref(first)); } } } : {}),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [words?.title, words?.description, set, first]);
+
   return null;
 }
 
+/** After the second failure in a row: when it tries again (the first waits only a minute). */
+function sayWaiting(key: string, title: string, entry: Backoff | undefined) {
+  if (!entry || entry.stopped || entry.failures < SAY_FAILURE_FROM || entry.nextAt <= Date.now()) return;
+  toast.warning(`“${title}” didn't answer`, {
+    id: `wait:${key}`,
+    description: `Spectra tries again at ${clock(entry.nextAt)}. What came in stays; Activity shows it.`,
+  });
+}
+
 /** One round of a job kept in this browser. */
-async function runJob(job: ImportJob) {
+async function runJob(job: ImportJob, show: (nodeId: string | null | undefined) => ToastAction | undefined) {
+  const key = `job:${job.id}`;
   try {
     if (job.kind === "folder") {
       const round = await folderRound(job.provider, { connectionId: job.connectionId, walk: job.walk });
       const added = job.added + round.added;
       if (round.more && round.walk) {
-        importJobs.update(job.id, { walk: round.walk, added, backoff: afterRound(job.backoff, round.stuck ? "stuck" : "more", Date.now()) });
+        const backoff = afterRound(job.backoff, round.stuck ? "stuck" : "more", Date.now());
+        importJobs.update(job.id, { walk: round.walk, added, backoff });
+        if (round.stuck) sayWaiting(key, job.title, backoff);
         return;
       }
       importJobs.remove(job.id);
-      toast.success(`${job.title} is in your Library`, { description: [`${added} ${added === 1 ? "file" : "files"} came in.`, round.note].filter(Boolean).join(" ") });
+      toast.success(`“${job.title}” is in your Library`, {
+        id: `done:${key}`,
+        description: [`${added.toLocaleString()} ${added === 1 ? "file" : "files"} came in.`, round.note].filter(Boolean).join(" "),
+        action: show(job.folderNodeId),
+      });
       return;
     }
     const step = await notionTreeRound({ connectionId: job.connectionId, pageId: job.pageId, copy: job.copy, next: job.next });
@@ -164,15 +294,25 @@ async function runJob(job: ImportJob) {
       return;
     }
     importJobs.remove(job.id);
-    toast.success(`${job.title} is in your Library`, { description: `${added} ${added === 1 ? "page" : "pages"} came in.` });
+    toast.success(`“${job.title}” is in your Library`, {
+      id: `done:${key}`,
+      description: `${added.toLocaleString()} ${added === 1 ? "page" : "pages"} came in.`,
+      action: show(job.folderNodeId ?? job.next.rootNodeId),
+    });
   } catch (error) {
     const reason = reasonOf(error);
     const backoff = permanent(error) ? { ...job.backoff, stopped: true } : afterRound(job.backoff, "failed", Date.now());
     if (!backoff.stopped) {
       importJobs.update(job.id, { backoff });
+      sayWaiting(key, job.title, backoff);
       return;
     }
-    importJobs.remove(job.id);
-    toast.error(`${job.title} stopped coming in`, { description: `${job.added ? `${job.added} came in before it stopped. ` : ""}${reason}` });
+    // Kept, so Activity can offer it again; said now with the same Try again.
+    importJobs.stop(job.id, reason);
+    toast.error(`“${job.title}” stopped coming in`, {
+      id: `done:${key}`,
+      description: `${job.added ? `${job.added.toLocaleString()} came in before it stopped. ` : ""}${reason}`,
+      action: { label: "Try again", onClick: () => importJobs.again(job.id) },
+    });
   }
 }

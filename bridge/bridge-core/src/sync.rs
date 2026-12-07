@@ -644,13 +644,27 @@ pub async fn register_mount(
     if let Some(name) = selected_file {
         args["selectedFile"] = name.into();
     }
+    let mut drive_key = false;
     if let Some(place) = cloud_place {
         args["cloudKey"] = place.key.as_str().into();
         if let Some(account) = &place.account {
             args["cloudAccount"] = account.as_str().into();
         }
+        if let Some(key) = &place.drive_key {
+            args["driveKey"] = key.as_str().into();
+            drive_key = true;
+        }
     }
-    mutation(deployment_url, "bridgeSync:registerMount", args).await
+    match mutation(deployment_url, "bridgeSync:registerMount", args.clone()).await {
+        // A Spectra from before drive keys: the folder registers without one.
+        Err(error) if drive_key && refuses_field(&error) => {
+            if let Some(fields) = args.as_object_mut() {
+                fields.remove("driveKey");
+            }
+            mutation(deployment_url, "bridgeSync:registerMount", args).await
+        }
+        result => result,
+    }
 }
 
 /// Registers a OneNote notebook as a mount. Its pages are families, not files,

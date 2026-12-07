@@ -244,7 +244,8 @@ describe("a OneDrive or Drive folder's walk", () => {
     const done = await world.mount(world.sourceMountId);
     expect(done?.walk).toBeUndefined();
     expect(done).toMatchObject({ walkNote: "1 file of other kinds stayed out.", lastScanAt: Date.now() });
-    expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([]);
+    // Done adding: what is left is the quiet look for new files.
+    expect(await world.me.query(api.sourceMounts.waiting, {})).toEqual([expect.objectContaining({ walking: false, rescan: false, retryAt: null })]);
   });
 
   it("a PDF it brought in is counted once and passed over next time", async () => {

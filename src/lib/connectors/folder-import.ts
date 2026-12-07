@@ -24,6 +24,8 @@ export type FolderStart = {
   parentNodeId?: string;
   /** Where the folder is in its drive (sources): the same folder synced on a computer joins its source. */
   placeKey?: string;
+  /** The same, with the drive itself in it (oneDriveDriveKey): tells two accounts' drives apart. */
+  driveKey?: string;
   /** Switching a source to this account: the folder fills that source's Library folder. */
   joinSourceId?: string;
 };
@@ -39,6 +41,7 @@ export async function startFolderImport(input: FolderStart) {
     connectionId: input.connectionId, provider: input.provider, rootExternalId: input.folder.id, title: name, followsNew: true,
     ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
     ...(input.placeKey ? { placeKey: input.placeKey } : {}),
+    ...(input.driveKey ? { driveKey: input.driveKey } : {}),
     ...(input.joinSourceId ? { joinSourceId: input.joinSourceId } : {}),
   });
   const state = startWalk(input.folder.id, begun.rootNodeId, name);
@@ -94,7 +97,7 @@ export async function continueFolderImport(input: {
   if (input.sourceMountId) {
     if (stuck) await convexMutation("sourceMounts:walkFailed", { sourceMountId: input.sourceMountId, code: "FILES_FAILED", state: JSON.stringify(state) });
     else if (round.more) await convexMutation("sourceMounts:saveWalk", { sourceMountId: input.sourceMountId, state: JSON.stringify(state), startedAt: state.startedAt });
-    else await convexMutation("sourceMounts:saveWalk", { sourceMountId: input.sourceMountId, note: leftOutNote(state.left) ?? "", startedAt: state.startedAt });
+    else await convexMutation("sourceMounts:saveWalk", { sourceMountId: input.sourceMountId, note: leftOutNote(state.left) ?? "", startedAt: state.startedAt, taken: state.taken });
   }
   return {
     busy: false,
@@ -104,6 +107,8 @@ export async function continueFolderImport(input: {
     stuck,
     folderNodeId,
     note: round.more ? undefined : leftOutNote(state.left),
+    /** Every file this walk brought in so far, over all its rounds. */
+    taken: state.taken,
     // A copy has no row to keep its walk: the page carries it to the next round.
     walk: !input.sourceMountId && round.more ? JSON.stringify(state) : undefined,
   };

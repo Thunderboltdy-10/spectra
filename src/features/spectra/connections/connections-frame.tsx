@@ -10,6 +10,7 @@ import { SubPage } from "@/components/ui/sub-page";
 import { subPagesOf } from "../app-map";
 import { bringFrom, openConnectSheet } from "./connect-sheet-store";
 import { SubscriptionStatus } from "../ai/provider-setup";
+import { commandTarget } from "@/components/ui/spectra-targets";
 
 /*
  * Connections' frame (03): one header, its sub-pages as tabs (each an
@@ -60,6 +61,21 @@ export const ADD_CONNECTION = {
  * by name in every account, or say where it is. Beside "Add a connection",
  * stronger, because adding is what people come to do most.
  */
+export function ConnectionsAddButtons() {
+  return (
+    <div className="cx-overview-actions" role="group" aria-label="Connections commands">
+      <button type="button" className="cx-cta" onClick={() => openConnectSheet({})} {...commandTarget("connections.connect")}>
+        <Icon name="link" size={15} />
+        Add a connection
+      </button>
+      <button type="button" className="cx-cta" data-strong onClick={() => bringFrom({})}>
+        <Icon name="upload" size={15} />
+        Add
+      </button>
+    </div>
+  );
+}
+
 export const ADD_FILES = {
   id: "add-files",
   icon: "upload" as const,
@@ -80,7 +96,14 @@ export function ConnectionsFrame({ current, children }: { current: ConnectionsPa
   return (
     <div className="spectra-wave-y spectra-page-scroll relative isolate h-full min-h-0 flex-1 overflow-y-auto" data-spectra-app-surface="true" data-connections-page>
       <PageBody className="connections-body">
-        <PageHeader title="Connections" lifeKey="Connections" commands={[ADD_CONNECTION, ADD_FILES]} barLabel="Connections commands" accessory={<SubscriptionStatus />} />
+        {/* On Overview the two sit at the top of the map instead (ConnectionsOverview). */}
+        <PageHeader
+          title="Connections"
+          lifeKey="Connections"
+          commands={current === "connections" ? [] : [ADD_CONNECTION, ADD_FILES]}
+          barLabel="Connections commands"
+          accessory={<SubscriptionStatus />}
+        />
         <ConnectionsTabs current={current} />
         <SubPage
           group="connections"

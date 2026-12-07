@@ -3,7 +3,7 @@
 import { workClick } from "@/features/spectra/components/side-open";
 import { useConvex, useConvexAuth } from "convex/react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../../convex/_generated/api";
 import { Icon } from "@/components/icons";
@@ -36,6 +36,7 @@ export function RailRecentWorks() {
   const convex = useConvex();
   const { isAuthenticated } = useConvexAuth();
   const pathname = usePathname();
+  const router = useRouter();
   const [works, setWorks] = useState<RecentWork[] | null>(null);
   const lastRead = useRef(0);
   const edited = useSyncExternalStore(subscribeEditedWorks, editedWorks, editedWorks);
@@ -149,6 +150,16 @@ export function RailRecentWorks() {
             className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
           >
             <Icon name={searching ? "close" : "search"} size={13} />
+          </button>
+        </Tooltip>
+        <Tooltip label="New artifact" side="right">
+          <button
+            type="button"
+            aria-label="New artifact"
+            onClick={() => router.push("/library?new=document")}
+            className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+          >
+            <Icon name="add" size={14} />
           </button>
         </Tooltip>
       </div>

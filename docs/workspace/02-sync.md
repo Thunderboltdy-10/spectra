@@ -152,11 +152,18 @@ connection (`sourceMounts`). Each route row carries its `sourceId`. The Library 
 one source has one Library folder, and its sub-folders are shared by its routes.
 
 **Which routes are one source.**
-- A computer folder inside OneDrive and the same OneDrive folder reached through Microsoft share a `placeKey`:
-  `sha256("spectra-cloud-place:onedrive/personal:<path below the drive root, lower-cased, joined by '/'>")`. The
-  Bridge sends it as `cloudKey` (`bridge-core/src/cloud_drive.rs`); the server computes it from Graph's
-  `parentReference.path` (`oneDrivePlaceKey`). Personal OneDrive only; work and school drives and Google Drive have
-  no place key yet, so their routes join only when the person switches account ("Switch to another account").
+- A computer folder inside OneDrive and the same OneDrive folder reached through Microsoft share a `driveKey`:
+  `sha256("spectra-drive-place:<drive>:<path below the drive root, lower-cased, joined by '/'>")`, where the drive is
+  `onedrive-personal/<account number>` or `url/<work or school drive address>`. The Bridge computes it
+  (`bridge-core/src/cloud_drive.rs` `drive_key`); the server computes it from Graph's `/me/drive` and
+  `parentReference.path` (`oneDriveKeys`), and only for a folder in the person's own drive. Older Bridges send only
+  the personal `placeKey` (`cloudKey`, the same digest without the drive), matched when neither side names its
+  drive. Google Drive has no place key (its scope sees only picked files): its routes join by the files' bytes.
+- OneDrive folders brought in through Microsoft before place keys have none. A new computer folder that matches
+  nothing asks Microsoft where those folders are (connector job `place`, once a day per folder,
+  `convex/sourcePlaces.ts`) and holds its files back for up to 90 seconds (`bridgeMounts.placingUntil`; discovery
+  answers `placing`, which every Bridge retries). An answer at the same place moves the computer folder into that
+  source and Library folder, and the empty folder made for it goes; otherwise it goes on as a folder of its own.
 - Two computers with the same cloud folder are already one source through `bridgePlacement.ts` (twins).
 
 **The same file is found, never brought in twice** (`findSameFile`, `sameFileOnline`).
@@ -185,7 +192,8 @@ in Connections when both are live.
   again (`saveConnectionFor`) picks them up and walks them, unless the source already has another live online route.
 
 **Moving existing data over.** `internal.sources.backfill` gives every existing route a source, computer routes
-first so an online route at the same place joins them. It runs in pages, is idempotent, and stops by itself.
+first so an online route at the same place joins them, and asks Microsoft for the place of each OneDrive folder that
+has none (a second apart). It runs in pages, is idempotent, and stops by itself.
 
 ## Who is the truth
 

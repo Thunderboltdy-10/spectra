@@ -7,9 +7,15 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { Icon, type IconName } from "@/components/icons";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
-import { PROVIDER_NAME, type CloudProvider } from "../connectors/cloud-links";
+import {
+  PROVIDER_NAME, importDriveFolder, pickDriveItems, switchToOneDrive, type CloudConnection, type CloudProvider,
+} from "../connectors/cloud-links";
+import { COMING_TOAST } from "../connectors/background-imports";
 import { connectionHref } from "../connections/model";
 
 /*
@@ -128,6 +134,116 @@ function WriterChoice({ origin }: { origin: Origin }) {
   );
 }
 
+/**
+ * Syncing a source through an account instead, in place (sources and routes):
+ * a computer's OneDrive folder through Microsoft, or an online folder through
+ * another account of the same kind. Asked first, with what happens; the works
+ * stay where they are, each file finding the one it already is, and the route
+ * left behind stays to switch back to.
+ */
+export function RouteSwitch({ origin }: { origin: Origin }) {
+  const connections = useQuery(api.cloudConnections.mine, {}) as CloudConnection[] | undefined;
+  const [asked, setAsked] = useState<CloudConnection | null>(null);
+  const [busy, setBusy] = useState(false);
+  const source = origin.source;
+  if (!source || !connections) return null;
+  const live = source.online.filter((route) => route.live);
+  const provider = (live[0]?.provider ?? (source.inDrive && source.computers.length ? "microsoft" : null)) as CloudProvider | null;
+  if (!provider || provider === "notion") return null;
+  const through = new Set<string>(live.map((route) => route.connectionId));
+  const choices = connections.filter(
+    (connection) => connection.provider === provider && connection.state === "active" && connection.abilities.files === "on" && !through.has(connection._id),
+  );
+  if (!choices.length) return null;
+  const computer = source.computers.find((route) => route.live);
+  const toAccount = live.length > 0;
+  const label = toAccount ? "Switch account" : `Sync through ${PROVIDER_NAME[provider]}`;
+
+  const run = async (connection: CloudConnection) => {
+    setBusy(true);
+    const title = source.title;
+    try {
+      if (provider === "microsoft") {
+        const done = await switchToOneDrive({ connectionId: connection._id, sourceId: source.sourceId });
+        if (!done.found) {
+          toast.warning(`“${title}” isn't in ${connection.nickname}'s OneDrive`, {
+            description: toAccount
+              ? "Copy the folder there first, or pick another account."
+              : "Only a folder kept in OneDrive can sync through Microsoft. Nothing changed.",
+          });
+          return;
+        }
+      } else {
+        // Google shows only what was picked: the folder is picked in its own picker.
+        const picked = (await pickDriveItems(connection._id, title)).find((item) => item.folder);
+        if (!picked) {
+          toast.info("Nothing switched", { description: `Pick the “${title}” folder itself to sync it through ${connection.nickname}.` });
+          return;
+        }
+        await importDriveFolder({ connectionId: connection._id, folderId: picked.id, joinSourceId: source.sourceId });
+      }
+      toast.loading(`Switching “${title}” to ${connection.nickname}`, {
+        id: COMING_TOAST,
+        description: "Its files stay where they are and link one by one.",
+        duration: 60_000,
+      });
+      setAsked(null);
+    } catch (error) {
+      toast.error("That didn't switch", { description: error instanceof Error ? error.message : "Try again." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {choices.length === 1 ? (
+        <button type="button" className="origin-writer" disabled={busy} onClick={() => setAsked(choices[0]!)}>
+          {label}
+        </button>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="origin-writer" disabled={busy}>
+              {label}
+              <Icon name="chevronDown" size={12} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-64">
+            {choices.map((connection) => (
+              <DropdownMenuItem key={connection._id} onSelect={() => setAsked(connection)}>
+                <Icon name={GLYPH[provider]} size={14} />
+                <span className="min-w-0 truncate">{connection.nickname}</span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <ConfirmDialog
+        open={Boolean(asked)}
+        pending={busy}
+        title={asked ? `Sync “${source.title}” through ${asked.nickname}?` : ""}
+        detail={
+          asked
+            ? [
+                toAccount
+                  ? `Spectra finds the same folder in ${asked.nickname} and links each file to the artifact it already is. The links to ${live.map((route) => route.account).join(", ")} stop; you can switch back for 180 days.`
+                  : `Spectra finds this folder in ${asked.nickname}'s OneDrive and links each file to the artifact it already is. Changes then save straight to OneDrive, computer on or off.`,
+                computer && !toAccount ? `${computer.device} keeps its copy and stays in step through OneDrive.` : "",
+                "Nothing is brought in twice, and history, comments and places stay.",
+              ].filter(Boolean).join(" ")
+            : ""
+        }
+        confirmLabel="Switch"
+        onCancel={() => setAsked(null)}
+        onConfirm={() => {
+          if (asked) void run(asked);
+        }}
+      />
+    </>
+  );
+}
+
 /** One quiet line under an opened folder's path: where it comes from, and the way to Connections. */
 export function FolderOrigin({ nodeId, name }: { nodeId: string; name: string }) {
   const origin = useQuery(api.sources.forNode, { nodeId: nodeId as Id<"orgNodes"> });
@@ -147,11 +263,18 @@ export function FolderOrigin({ nodeId, name }: { nodeId: string; name: string })
         </span>
       ) : null}
       <WriterChoice origin={origin} />
+      <RouteSwitch origin={origin} />
       <Link href={words.href} className="origin-go">
         Show in Connections
       </Link>
     </p>
   );
+}
+
+/** The same offer where Connections shows a computer's folder: found by the Library folder it fills. */
+export function FolderRouteSwitch({ nodeId }: { nodeId: string }) {
+  const origin = useQuery(api.sources.forNode, { nodeId: nodeId as Id<"orgNodes"> });
+  return origin ? <RouteSwitch origin={origin} /> : null;
 }
 
 /** The same for an artifact's details, in the frame its colophon gives: nothing when it was made in Spectra. */

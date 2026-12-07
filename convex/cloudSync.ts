@@ -258,6 +258,8 @@ const job = v.union(
     kind: v.literal("taskDone"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider),
     itemId: v.id("outsideItems"), listId: v.string(), taskId: v.string(), done: v.boolean(),
   }),
+  // Where a OneDrive folder brought in before place keys is in its drive (convex/sourcePlaces.ts).
+  v.object({ kind: v.literal("place"), sourceMountId: v.id("sourceMounts"), connectionId: v.id("cloudConnections"), itemId: v.string(), provider: v.literal("microsoft") }),
   v.object({
     kind: v.literal("revoke"),
     provider: connectorProvider,
@@ -310,6 +312,8 @@ export const send = internalAction({
       if (work.kind === "changes") await ctx.runMutation(internal.cloudSync.scanFailed, { connectionId: work.connectionId });
       if (work.kind === "calendar") await ctx.runMutation(internal.calendarLayers.syncFailed, { connectionId: work.connectionId, layerId: work.layerId, code: outcome.error.slice(0, 60) });
       if (work.kind === "taskDone") await ctx.runMutation(internal.calendarLayers.taskDoneFailed, { itemId: work.itemId, done: work.done, code: outcome.error.slice(0, 60) });
+      // No answer: a computer folder waiting for it goes on without it.
+      if (work.kind === "place") await ctx.runMutation(internal.sourcePlaces.placed, { sourceMountId: work.sourceMountId });
     } else if (work.kind === "changes" && outcome.state === "more" && (work.round ?? 0) + 1 < SCAN_ROUNDS) {
       // A long run of Drive changes: the next round starts where this one stopped.
       await ctx.scheduler.runAfter(2_000, internal.cloudSync.send, {

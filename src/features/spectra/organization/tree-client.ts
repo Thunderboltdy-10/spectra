@@ -48,6 +48,8 @@ export type TreeNode = {
   trashedAt?: number;
   /** A synced folder whose contents all moved elsewhere: kept out of lists. */
   tucked?: true;
+  /** Brought back by a new file from its source: "New files" until opened. */
+  returned?: true;
   /** The shelf stack this work is gathered into, if any. */
   stackId?: string;
   /** A work in a workspace that its people can see; absent, it is private to its author. */

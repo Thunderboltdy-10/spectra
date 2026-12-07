@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { createImportedArtifact } from "@/lib/connectors/create-imported";
 import { NextResponse, type NextRequest } from "next/server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
@@ -49,13 +50,25 @@ const fileIdOf = (value: unknown) => {
   return value;
 };
 
-async function link(input: { workId: string; connectionId: string; kind: GoogleKind; file: DriveFile; sourceMountId?: string }) {
+async function link(input: { workId: string; connectionId: string; kind: GoogleKind; file: DriveFile; sourceMountId?: string; print?: string }) {
   return convexMutation<Record<string, unknown>, string>("cloudConnections:link", {
     workId: input.workId, connectionId: input.connectionId, kind: input.kind, externalId: input.file.id,
     externalTitle: input.file.name, ...(input.file.webViewLink ? { externalUrl: input.file.webViewLink } : {}),
     ...(input.sourceMountId ? { sourceMountId: input.sourceMountId } : {}),
+    ...(input.print ? { sha256: input.print } : {}),
   });
 }
+
+/**
+ * A Google Doc, Sheet or Slides deck has no bytes of its own: what it holds,
+ * read the way Spectra reads it and without its name, stands in for them. The
+ * same file in another Google account (a source switched account) is found by
+ * it, as a OneDrive file is by its bytes.
+ */
+const contentPrint = (base: unknown) =>
+  createHash("sha256").update(`spectra-google-content:${JSON.stringify({ ...(base as Record<string, unknown>), title: "" })}`).digest("hex");
+
+const bytesPrint = (bytes: ArrayBuffer | Uint8Array) => createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
 
 export async function POST(request: NextRequest) {
   return withRouteErrorHandling(async () => {
@@ -80,14 +93,15 @@ export async function POST(request: NextRequest) {
       const kind = kindOfMime(file.mimeType);
       if (!kind) throw new Error("REMOTE_INVALID: Pick a Google Doc, Sheet or Slides deck.");
       const read = await readGoogleFile(client, connection._id, kind, file);
-      // A source switched to this account already has this file as a work (by its name where it lands): it links to that one.
+      const print = contentPrint(read.base);
+      // A source switched to this account already has this file as a work (by what it holds, or its name where it lands): it links to that one.
       if (!copy && sourceMountId) {
         const same = await convexQuery<Record<string, unknown>, { match: string; workId: string } | null>("sources:sameFile", {
           provider: "google", sourceMountId, title: (file.name || "Untitled").slice(0, 300), want: "work", blueprint: read.blueprintKey,
-          ...(parentNodeId ? { parentNodeId } : {}),
+          sha256: print, ...(parentNodeId ? { parentNodeId } : {}),
         }).catch(() => null);
         if (same?.match === "link") {
-          const bindingId = await link({ workId: same.workId, connectionId: connection._id, kind, file, sourceMountId });
+          const bindingId = await link({ workId: same.workId, connectionId: connection._id, kind, file, sourceMountId, print });
           try {
             await seedGoogleLink({ bindingId, file, base: read.base, hash: read.hash });
           } catch (error) {
@@ -109,7 +123,7 @@ export async function POST(request: NextRequest) {
       if (copy) return { workId: created.artifactId };
       let bindingId: string;
       try {
-        bindingId = await link({ workId: created.artifactId, connectionId: connection._id, kind, file, ...(sourceMountId ? { sourceMountId } : {}) });
+        bindingId = await link({ workId: created.artifactId, connectionId: connection._id, kind, file, print, ...(sourceMountId ? { sourceMountId } : {}) });
       } catch (error) {
         await discardWork(created.artifactId);
         // Another request linked this file first: its work is the one.
@@ -173,9 +187,22 @@ export async function POST(request: NextRequest) {
                   return;
                 }
                 const bytes = await client.download(file.id);
+                const sha256 = bytesPrint(bytes);
+                const remember = (workId: string) => convexMutation("sourceMounts:rememberResource", {
+                  sourceMountId, externalId: file.id, workId, sha256, size: bytes.byteLength, ...(file.version ? { version: file.version } : {}),
+                });
+                // A PDF or picture this source already has (a switch of account), by its bytes or its name where it lands.
+                if (sourceMountId) {
+                  const same = await convexQuery<Record<string, unknown>, { match: string; workId: string } | null>("sources:sameFile", {
+                    provider: "google", sourceMountId, parentNodeId, title: file.name.replace(/\.[^.]+$/, "").trim(), want: "resource", sha256,
+                  }).catch(() => null);
+                  if (same?.match === "resource") {
+                    await remember(same.workId);
+                    return;
+                  }
+                }
                 const made = await importResource({ name: file.name, bytes: Buffer.from(bytes), mimeType: file.mimeType || mediaTypeFromName(file.name), parentNodeId });
-                if (sourceMountId)
-                  await convexMutation("sourceMounts:rememberResource", { sourceMountId, externalId: file.id, workId: made.artifactId, ...(file.version ? { version: file.version } : {}) });
+                if (sourceMountId) await remember(made.artifactId);
               },
             };
           },

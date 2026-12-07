@@ -9,6 +9,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import type { FolderView } from "./devices-model";
+import { FolderRouteSwitch } from "../organization/source-origin";
 
 /*
  * One synced folder up close, in as few words as it takes: where it is on
@@ -87,6 +88,11 @@ export function FolderDetails({
             </Tooltip>
           ) : null}
         </p>
+      ) : null}
+      {folder.kind !== "file" && folder.rootNodeId ? (
+        <div className="folder-where folder-route">
+          <FolderRouteSwitch nodeId={folder.rootNodeId} />
+        </div>
       ) : null}
       {folder.tone === "attention" && folder.detail ? (
         <p className="folder-fact" data-problem>

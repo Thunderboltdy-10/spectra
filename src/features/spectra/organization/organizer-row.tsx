@@ -239,6 +239,14 @@ export const OrganizerRow = memo(function OrganizerRow({
               {node.childCount ?? 0} {node.childCount === 1 ? "item" : "items"}
             </span>
           ) : null}
+          {node.returned ? (
+            <span
+              className="ml-2 rounded-chip bg-[color-mix(in_oklab,var(--brand-primary)_14%,var(--bg-elevated))] px-1.5 py-px text-micro font-medium text-[var(--brand-primary)]"
+              title={`New files arrived in ${node.name} from where it syncs, so it's back in your Library.`}
+            >
+              New files
+            </span>
+          ) : null}
           {shared ? (
             <Users
               className="ml-1.5 inline size-3 -translate-y-px text-[var(--text-tertiary)]"

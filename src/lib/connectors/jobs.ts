@@ -6,8 +6,8 @@ import { syncNotionLink } from "./notion/sync";
 
 /*
  * What convex/cloudSync.ts `send` can ask for, signed: sync one link, scan a
- * Google connection's changes, renew its push channel, or revoke a token after
- * a disconnect. Each answers a state or throws a coded error the binding row
+ * Google connection's changes, renew its push channel, find where an older
+ * OneDrive folder is in its drive, or revoke a token after a disconnect. Each answers a state or throws a coded error the binding row
  * understands (parked, dropped, rate limited, retried).
  */
 
@@ -18,6 +18,7 @@ export type ConnectorJob =
   | { kind: "calendar"; connectionId: string; provider?: string; layerId?: string }
   | { kind: "taskDone"; connectionId: string; provider?: string; itemId: string; listId: string; taskId: string; done: boolean }
   | { kind: "mailSend"; envelopeId: string; connectionId: string; provider?: string }
+  | { kind: "place"; sourceMountId: string; connectionId: string; itemId: string; provider: "microsoft" }
   | { kind: "revoke"; provider: "notion" | "google" | "microsoft"; accountId: string; token: TokenEnvelope; channelId?: string; channelResourceId?: string };
 
 const PROVIDERS = new Set(["notion", "google", "microsoft"]);
@@ -31,6 +32,9 @@ export function parseJob(raw: string): ConnectorJob | null {
     if (value.kind === "mailSend" && typeof value.envelopeId === "string" && typeof value.connectionId === "string") return value as ConnectorJob;
     if (value.kind === "taskDone" && typeof value.connectionId === "string" && typeof value.listId === "string" &&
         typeof value.taskId === "string" && typeof value.done === "boolean")
+      return value as ConnectorJob;
+    if (value.kind === "place" && value.provider === "microsoft" && typeof value.sourceMountId === "string" &&
+        typeof value.connectionId === "string" && typeof value.itemId === "string")
       return value as ConnectorJob;
     if (value.kind === "revoke" && PROVIDERS.has(String(value.provider)) && typeof value.accountId === "string" &&
         value.token && typeof value.token === "object")
@@ -74,6 +78,8 @@ export async function runJob(job: ConnectorJob): Promise<{ state: string; messag
       return (await import("./mail")).sendQueuedEmail(job.envelopeId);
     case "taskDone":
       return (await import("./calendar")).setOutsideTaskDone(job.connectionId, job.listId, job.taskId, job.done);
+    case "place":
+      return (await microsoft()).placeMicrosoftFolder(job);
     case "revoke": {
       let tokens;
       try {

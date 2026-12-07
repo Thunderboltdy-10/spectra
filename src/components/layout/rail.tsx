@@ -654,6 +654,16 @@ function RailThreads() {
         >
           Threads
         </Link>
+        <Tooltip label="All threads" side="right">
+          <Link
+            href={HOME_PATH}
+            prefetch={false}
+            aria-label="All threads"
+            className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
+          >
+            <Icon name="search" size={13} />
+          </Link>
+        </Tooltip>
         <Tooltip label="New thread" shortcut="Ctrl Shift N" side="right">
           <button
             type="button"
@@ -709,18 +719,6 @@ function RailThreads() {
             </li>
             );
           })}
-          <li>
-            <Link
-              href={HOME_PATH}
-              prefetch={false}
-              className="flex h-8 items-center gap-2.5 rounded-control px-2.5 text-caption text-[var(--text-tertiary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
-            >
-              <span className="grid size-4 place-items-center">
-                <Icon name="search" size={13} />
-              </span>
-              All threads
-            </Link>
-          </li>
         </ul>
       ) : (
         <p className="px-2.5 py-1 text-caption leading-5 text-[var(--text-tertiary)]">Threads you start appear here.</p>

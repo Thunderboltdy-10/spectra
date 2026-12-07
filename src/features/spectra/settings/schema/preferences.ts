@@ -178,9 +178,15 @@ const integrationsSchema = z.object({
   reached: z.array(z.string().min(1).max(64)).max(32).default([]),
   /** The Finish setup card on Home, until every item is done or it is hidden. */
   finishSetup: z.enum(["shown", "hidden"]).default("shown"),
-  /** Where the person moved each connection on the Connections map: an offset from its own place, in pixels. */
+  /**
+   * Where the person moved each connection on the Connections map: an offset from its own place, in pixels.
+   * `around` marks offsets from a corner of the polygon layout; older ones (from the columns) are ignored.
+   */
   mapPlaces: z
-    .record(z.string().min(1).max(160), z.object({ x: z.number().min(-4000).max(4000), y: z.number().min(-4000).max(4000) }))
+    .record(
+      z.string().min(1).max(160),
+      z.object({ x: z.number().min(-4000).max(4000), y: z.number().min(-4000).max(4000), around: z.literal(true).optional() }),
+    )
     .default({}),
 });
 

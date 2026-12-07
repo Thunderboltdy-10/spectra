@@ -10,6 +10,7 @@ import { appPage } from "../app-map";
 import { NeedsYouRow, useNeedsYou } from "../sync/needs-you";
 import { SYNC_STATES } from "../sync/states";
 import { useConnectedSources } from "../organization/connected-section";
+import { ConnectionsAddButtons } from "./connections-frame";
 import { ConnectionsMap } from "./connections-map";
 import { YourConnections } from "./connections-list";
 import { openConnectSheet } from "./connect-sheet-store";
@@ -65,9 +66,12 @@ export function ConnectionsOverview() {
 
   return (
     <div className="cx-overview" aria-busy={loading || undefined}>
-      <p className="cx-sentence" role="status" data-line={nodes.find((node) => node.line !== "synced" && node.line !== "unused")?.line ?? "synced"}>
-        {loading ? " " : stateSentence(nodes)}
-      </p>
+      <div className="cx-overview-head">
+        <p className="cx-sentence" role="status" data-line={nodes.find((node) => node.line !== "synced" && node.line !== "unused")?.line ?? "synced"}>
+          {loading ? " " : stateSentence(nodes)}
+        </p>
+        <ConnectionsAddButtons />
+      </div>
       {loading ? (
         <div className="cx-map cx-map--ghost" data-life-ghost aria-hidden />
       ) : (

@@ -119,7 +119,8 @@ export const forConnection = query({
         state: filesOff ? ("off" as const)
           : connection.state !== "active" ? ("waiting" as const)
           : mount.walkError ? ("stopped" as const)
-          : mount.walk ? ("adding" as const)
+          // A quiet look for new files isn't adding: the folder reads as synced while it looks.
+          : mount.walk && !mount.walk.rescan ? ("adding" as const)
           : mount.state === "paused" ? ("paused" as const)
           : ("synced" as const),
         note: mount.walkNote ?? null,

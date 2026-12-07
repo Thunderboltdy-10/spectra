@@ -80,4 +80,33 @@ describe("a synced folder emptied by moving", () => {
     await w.me.mutation(api.orgTree.move, { nodeIds: [lab], parentId: null });
     expect((await w.t.run((ctx) => ctx.db.get(plainId)))!.tuckedAt).toBeUndefined();
   });
+
+  it("isn't counted in its parent while tucked, and comes back marked when a new file brings it", async () => {
+    const w = await seed();
+    const made = (await w.me.mutation(api.orgTree.createFolder, { name: "Imports", parentId: null } as never)) as { nodeId: Id<"orgNodes"> } | Id<"orgNodes">;
+    const imports = (typeof made === "string" ? made : made.nodeId) as Id<"orgNodes">;
+    await w.me.mutation(api.orgTree.move, { nodeIds: [w.rootId], parentId: String(imports) } as never);
+    const count = async () => (await w.t.run((ctx) => ctx.db.get(imports)))!.childCount;
+    expect(await count()).toBe(1);
+
+    const essay = await w.nodeOf((await w.work("Essay", String(w.rootId))).artifactId);
+    await w.me.mutation(api.orgTree.move, { nodeIds: [essay], parentId: null });
+    expect((await w.root())!.tuckedAt).toBeTypeOf("number");
+    expect(await count()).toBe(0);
+
+    // A new file from its source: back, counted, and marked until opened.
+    await w.work("New notes", String(w.rootId));
+    expect((await w.root())!.tuckedAt).toBeUndefined();
+    expect((await w.root())!.returnedAt).toBeTypeOf("number");
+    expect(await count()).toBe(1);
+    await w.me.mutation(api.orgTree.seenReturned, { nodeId: w.rootId });
+    expect((await w.root())!.returnedAt).toBeUndefined();
+
+    // Tucked again, then moved somewhere else by hand: neither place counts it twice.
+    const children = await w.t.run((ctx) => ctx.db.query("orgNodes").filter((q) => q.eq(q.field("parentId"), w.rootId)).collect());
+    await w.me.mutation(api.orgTree.move, { nodeIds: children.filter((child) => child.deletedAt === undefined).map((child) => child._id), parentId: null });
+    expect(await count()).toBe(0);
+    await w.me.mutation(api.orgTree.move, { nodeIds: [w.rootId], parentId: null });
+    expect(await count()).toBe(0);
+  });
 });

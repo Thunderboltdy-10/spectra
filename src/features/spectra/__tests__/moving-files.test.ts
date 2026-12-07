@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { movingFrom, importLabels } from "../organization/moving-files";
+import { movingFrom, importLabels, stoppedLabels } from "../organization/moving-files";
 
 const item = (path: string, direction: "toSpectra" | "fromSpectra" = "toSpectra") =>
   ({ id: path, grantId: "g", path, direction, phase: "running" }) as never;
@@ -37,4 +37,13 @@ describe("folders still filling after the Add sheet closed", () => {
       fresh: "Adding files",
     });
   });
+});
+
+it("marks a folder whose adding stopped, from the server or this browser", () => {
+  const labels = stoppedLabels(
+    [{ folderNodeId: "copy", backoff: { stopped: true } }, { folderNodeId: "going", backoff: { stopped: false } }],
+    [{ rootNodeId: "synced" }],
+  );
+  expect([...labels.keys()].sort()).toEqual(["copy", "synced"]);
+  expect(labels.get("synced")).toMatch(/Adding stopped/);
 });

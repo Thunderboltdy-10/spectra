@@ -244,12 +244,14 @@ export type FolderRound = {
   walk?: string;
   /** What stayed out (other kinds, a code project, the limits), once the walk is done. */
   note?: string;
+  /** Every file the walk brought in so far, over all its rounds. */
+  taken?: number;
 };
 
 const FOLDER_ROUTE = { microsoft: "/api/spectra/connectors/microsoft/link", google: "/api/spectra/connectors/google/link" } as const;
 
 /** A Drive folder, whole: starts the walk (the rest comes in the background, connectors/source-walks.tsx). */
-export function importDriveFolder(input: { connectionId: string; folderId: string; parentNodeId?: string | null; copy?: boolean }) {
+export function importDriveFolder(input: { connectionId: string; folderId: string; parentNodeId?: string | null; copy?: boolean; joinSourceId?: string }) {
   return post<FolderRound>(
     FOLDER_ROUTE.google,
     {
@@ -258,6 +260,7 @@ export function importDriveFolder(input: { connectionId: string; folderId: strin
       fileId: input.folderId,
       ...(input.parentNodeId ? { parentNodeId: input.parentNodeId } : {}),
       ...(input.copy ? { copy: true } : {}),
+      ...(input.joinSourceId ? { joinSourceId: input.joinSourceId } : {}),
     },
     "That folder couldn't be brought in. Try again.",
   );
@@ -275,6 +278,15 @@ export function importOneDriveFolder(input: { connectionId: string; folderId: st
       ...(input.copy ? { copy: true } : {}),
     },
     "That folder couldn't be brought in. Try again.",
+  );
+}
+
+/** A source synced through a Microsoft account instead, in place: found there by name and place (microsoft/link `switch`). */
+export function switchToOneDrive(input: { connectionId: string; sourceId: string }) {
+  return post<{ found: boolean; title: string; folderNodeId?: string; sourceMountId?: string | null }>(
+    FOLDER_ROUTE.microsoft,
+    { mode: "switch", connectionId: input.connectionId, sourceId: input.sourceId },
+    "That folder couldn't switch. Try again.",
   );
 }
 
@@ -533,9 +545,12 @@ export async function searchDrive(connectionId: string, term: string): Promise<D
 
 /**
  * Drive's own picker for the Add sheet: several files and folders at once.
- * Resolves with what was picked, or nothing when it is closed.
+ * Resolves with what was picked, or nothing when it is closed. `query` opens
+ * it already searching, for a name Spectra itself can't look for: without
+ * whole-Drive access Google shows Spectra only what was picked before, but
+ * its own window searches all of Drive.
  */
-export async function pickDriveItems(connectionId: string): Promise<DrivePick[]> {
+export async function pickDriveItems(connectionId: string, query?: string): Promise<DrivePick[]> {
   const config = await driveConfig(connectionId, true);
   if (!config.developerKey) throw new Error("Google's file picker isn't set up on this Spectra.");
   await loadPicker();
@@ -546,6 +561,7 @@ export async function pickDriveItems(connectionId: string): Promise<DrivePick[]>
       .setIncludeFolders(true)
       .setSelectFolderEnabled(true)
       .setMode(google.picker.DocsViewMode.LIST);
+    if (query?.trim()) view.setQuery(query.trim());
     const picker = new google.picker.PickerBuilder()
       .addView(view)
       .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)

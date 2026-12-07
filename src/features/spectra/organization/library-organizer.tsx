@@ -436,6 +436,7 @@ function LibraryOrganizerBody({
   const [movingTo, setMovingTo] = useState<{ x: number; y: number; nodes: TreeNode[] } | null>(null);
   const [exporting, setExporting] = useState<ExportWork[] | null>(null);
   const setNodeColor = useMutation(api.orgTree.setColor);
+  const seenReturned = useMutation(api.orgTree.seenReturned);
   const keepInSpectra = useMutation(api.sourceMounts.keepInSpectra);
   const makeWorkspace = useMutation(api.spectraWorkspaces.fromFolder);
   const transfer = useWorkspaceTransfer();
@@ -851,6 +852,8 @@ function LibraryOrganizerBody({
         return;
       }
       if (node.kind === "folder" || node.kind === "workspace") {
+        // Opened: a folder marked "New files" has been seen.
+        if (node.returned) void seenReturned({ nodeId: node.nodeId as Id<"orgNodes"> }).catch(() => undefined);
         navigate({ kind: "folder", nodeId: node.nodeId });
         return;
       }
@@ -875,7 +878,7 @@ function LibraryOrganizerBody({
       if (kind === "work") onOpenWork(sourceId);
       else if (kind === "thread") onOpenThread(sourceId, name);
     },
-    [floorId, location, navigate, onOpenThread, onOpenWork, onOpenWorkspace],
+    [floorId, location, navigate, onOpenThread, onOpenWork, onOpenWorkspace, seenReturned],
   );
 
   const moveNodes = useCallback(
@@ -1845,7 +1848,9 @@ function LibraryOrganizerBody({
                           : undefined
                       }
                       syncCue={
-                        moving.labelOf(node.nodeId)
+                        moving.stoppedOf(node.nodeId)
+                          ? { state: "needs-you", why: moving.stoppedOf(node.nodeId) }
+                          : moving.labelOf(node.nodeId)
                           ? { state: "syncing", why: moving.labelOf(node.nodeId) }
                           : syncedRoots.get(node.nodeId) ??
                             (node.sourceId ? syncByWorkId.get(node.sourceId)?.cue : undefined)

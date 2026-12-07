@@ -10,6 +10,29 @@
   container-type: inline-size;
 }
 
+/* Too narrow for a polygon: the prism, then each node under it. */
+@container (max-width: 680px) {
+  .cx-map {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    height: auto;
+    padding-block: 8px;
+  }
+  .cx-map .cx-centre,
+  .cx-map .cx-node {
+    position: static;
+    transform: none;
+  }
+  .cx-map .cx-node {
+    align-items: center;
+  }
+  .cx-map .cx-lines {
+    display: none;
+  }
+}
+
 .connections-tabs {
   margin-bottom: 2px;
 }
@@ -123,6 +146,67 @@
 
 /* ----------------------------------------------------------- the map */
 
+.cx-overview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.cx-overview-head .cx-sentence {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.cx-overview-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* The page's two most used commands, above the map, in the same washed
+   pills as an account's own actions (.cx-act): Add filled, Add a connection ringed. */
+.cx-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 16px 0 13px;
+  border-radius: var(--radius-pill);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 30%, var(--border-subtle));
+  transition: background-color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-spring);
+}
+.cx-cta svg {
+  color: var(--accent);
+}
+.cx-cta:hover {
+  background: color-mix(in oklab, var(--accent) 9%, transparent);
+}
+.cx-cta[data-strong] {
+  background: color-mix(in oklab, var(--accent) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent);
+}
+.cx-cta[data-strong]:hover {
+  background: color-mix(in oklab, var(--accent) 22%, transparent);
+}
+.cx-cta:active {
+  transform: scale(0.97);
+}
+.cx-cta:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cx-cta {
+    transition: none;
+  }
+  .cx-cta:active {
+    transform: none;
+  }
+}
+
 .cx-sentence {
   min-height: 1.5em;
   font-size: var(--text-subhead);
@@ -144,22 +228,23 @@
   gap: 28px;
 }
 
+/* The prism in the middle; every computer and account at a corner of a
+   polygon around it (connections-map.tsx, polygonCorner), on an ellipse as
+   wide as the page allows. --cx-cos/--cx-sin place each node's centre. */
 .cx-map {
+  --cx-rx: min(50% - 150px, 460px);
+  --cx-ry: calc(50% - 64px);
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(140px, 0.8fr) minmax(0, 1fr);
-  grid-template-areas: "left centre right";
-  align-items: center;
-  column-gap: 24px;
-  row-gap: 56px;
-  min-height: 340px;
-  padding: 28px 4px;
+  height: 440px;
   isolation: isolate;
 }
-.cx-map[data-has-bottom] {
-  grid-template-areas:
-    "left centre right"
-    "bottom bottom bottom";
+.cx-map[data-corners="6"],
+.cx-map[data-corners="7"],
+.cx-map[data-corners="8"] {
+  height: 500px;
+}
+.cx-map:is([data-corners="9"], [data-corners="10"], [data-corners="11"], [data-corners="12"]) {
+  height: 580px;
 }
 
 .cx-map--ghost {
@@ -284,9 +369,12 @@
 }
 
 .cx-centre {
-  grid-area: centre;
+  position: absolute;
+  left: 50%;
+  top: 50%;
   display: grid;
   place-items: center;
+  transform: translate(-50%, -50%);
 }
 .cx-prism {
   position: relative;
@@ -317,48 +405,26 @@
   }
 }
 
-.cx-column {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-.cx-column[data-side="left"] {
-  grid-area: left;
-  align-items: flex-end;
-}
-.cx-column[data-side="right"] {
-  grid-area: right;
-  align-items: flex-start;
-}
-.cx-column[data-side="bottom"] {
-  grid-area: bottom;
-  flex-direction: row;
-  justify-content: center;
-}
-
 .cx-node {
+  position: absolute;
+  left: calc(50% + var(--cx-cos, 0) * var(--cx-rx));
+  top: calc(50% + var(--cx-sin, 0) * var(--cx-ry));
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 100%;
-  animation: cx-rise 420ms var(--ease-standard) both;
+  width: max-content;
+  max-width: 280px;
+  transform: translate(-50%, -50%);
+  /* Not cx-rise: its transform would undo the centring above. */
+  animation: cx-node-rise 420ms var(--ease-standard) both;
   transition: opacity var(--motion-base) var(--ease-standard);
 }
-.cx-column[data-side="left"] .cx-node {
+/* Facing the prism: a node on the left reads towards it, one above or below is centred. */
+.cx-node[data-face="left"] {
   align-items: flex-end;
 }
-.cx-column[data-side="bottom"] .cx-node {
+.cx-node[data-face="middle"] {
   align-items: center;
-}
-.cx-column .cx-node:nth-child(2) {
-  animation-delay: 60ms;
-}
-.cx-column .cx-node:nth-child(3) {
-  animation-delay: 120ms;
-}
-.cx-column .cx-node:nth-child(n + 4) {
-  animation-delay: 180ms;
 }
 
 .cx-node-card {
@@ -373,7 +439,7 @@
   box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-soft);
   transition: transform var(--motion-fast) var(--ease-spring), box-shadow var(--motion-base) var(--ease-standard);
 }
-.cx-column[data-side="left"] .cx-node-card {
+.cx-node[data-face="left"] .cx-node-card {
   flex-direction: row-reverse;
   padding: 8px 8px 8px 14px;
   text-align: right;
@@ -2039,6 +2105,12 @@ a.cx-board-main:hover .cx-board-title {
   from {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+@keyframes cx-node-rise {
+  from {
+    opacity: 0;
+    margin-top: 6px;
   }
 }
 @keyframes cx-pop {

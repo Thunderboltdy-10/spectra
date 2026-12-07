@@ -7,7 +7,7 @@ import { connectorGateway } from "../gateway";
 import { readSpectraHead, type SyncContext } from "../spectra-head";
 import { withLinkScope } from "../link-scope";
 import { loadBaseJson, withFreshRetries } from "../sync-shared";
-import { GRAPH, graphClient, graphRemoteError, kindOfName, type DriveItem, type GraphClient, type MicrosoftConnection, type OneDriveKind } from "./api";
+import { GRAPH, graphClient, graphRemoteError, kindOfName, oneDriveKeys, type DriveItem, type GraphClient, type MicrosoftConnection, type OneDriveKind } from "./api";
 import { BLUEPRINT_OF, FORMAT_OF, officeBaseHash, officeContent, openOffice, syncOneDriveOffice, type OfficeBase } from "./office";
 
 /*
@@ -144,6 +144,26 @@ export async function scanMicrosoftChanges(connectionId: string) {
     });
   if (!caughtUp) return { state: "more" };
   return { state: latest.length ? "flagged" : "unchanged" };
+}
+
+// ---------------------------------------------------------------- places
+
+const sha256Hex = (value: string) => createHash("sha256").update(value).digest("hex");
+
+/**
+ * Where a OneDrive folder brought in before place keys is in its drive, told
+ * to Convex (convex/sourcePlaces.ts): a computer syncing the same folder then
+ * joins it instead of bringing every file in again.
+ */
+export async function placeMicrosoftFolder(job: { sourceMountId: string; connectionId: string; itemId: string }) {
+  const connection = await connectionOf(job.connectionId);
+  if (!connection || connection.state !== "active") throw new Error("CONNECTION_REVOKED");
+  const client = graphClient(connection);
+  const folder = await client.item(job.itemId).catch(graphRemoteError);
+  const drive = await client.drive().catch(() => undefined);
+  const keys = folder.deleted || !folder.folder ? {} : oneDriveKeys(folder, drive, sha256Hex);
+  await connectorGateway("place", { sourceMountId: job.sourceMountId, ...keys });
+  return { state: keys.placeKey || keys.driveKey ? "placed" : "unknown" };
 }
 
 /** Where Graph sends its notifications: the events Worker, which only takes https from Graph. */

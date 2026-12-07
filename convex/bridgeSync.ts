@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { attachComputerRoute, sameFileOnline, sourceAtPlace, sourceRoot } from "./sourcesShared";
+import { holdForPlaces } from "./sourcePlaces";
 import { deleteLiveState } from "./artifactLiveState";
 import { dropWriteRequestBase, insertWriteRequest, writeRequestBase } from "./bridgeWriteBase";
 import { query } from "./functions";
@@ -267,7 +268,9 @@ export const joinCloudTwin = internalMutation({
     const [joining, kept] = mount.createdAt > twin.createdAt ? [mount, twin] : [twin, mount];
     const oneFolder = joining.rootOrgNodeId === kept.rootOrgNodeId && !joining.selectedFile;
     if (oneFolder) return null;
-    if (!joining.cloudAccount || joining.cloudAccount !== kept.cloudAccount) {
+    // Both name their drive, and it is the same: one folder. Otherwise a file they share says so.
+    const oneDrive = joining.driveKey && kept.driveKey ? joining.driveKey === kept.driveKey : joining.cloudAccount && joining.cloudAccount === kept.cloudAccount;
+    if (!oneDrive) {
       let shared = false;
       const files = await ctx.db.query("workReplicas").withIndex("by_mount", (q) => q.eq("mountId", joining._id)).take(TWIN_EVIDENCE);
       for (const file of files) {
@@ -383,7 +386,7 @@ export const mergeLinkedFolder = internalMutation({
 async function mountRootFor(
   ctx: MutationCtx,
   actor: { accountId: Id<"accounts">; schoolId: Id<"schools"> },
-  mount: { rootLabel: string; rootKey: string; selectedFile?: string; cloudKey?: string; cloudAccount?: string },
+  mount: { rootLabel: string; rootKey: string; selectedFile?: string; cloudKey?: string; cloudAccount?: string; driveKey?: string },
 ): Promise<{ rootNodeId: Id<"orgNodes">; earlier?: Doc<"bridgeMounts"> }> {
   const { rootLabel, rootKey, selectedFile } = mount;
   const retiredDevices = await ctx.db.query("bridgeDevices")
@@ -588,12 +591,14 @@ async function joinLargerFolder(
 }
 
 export const registerMount = mutation({
-  args: { credential: v.string(), rootLabel: v.string(), selectedFile: v.optional(v.string()), grantId: v.string(), rootKey: v.string(), scanId: v.string(), fileCount: v.number(), doubleSyncRisk: v.boolean(), ownerLockPaths: v.array(v.string()), provider: v.optional(v.literal("onenote")), cloudKey: v.optional(v.string()), cloudAccount: v.optional(v.string()) },
+  args: { credential: v.string(), rootLabel: v.string(), selectedFile: v.optional(v.string()), grantId: v.string(), rootKey: v.string(), scanId: v.string(), fileCount: v.number(), doubleSyncRisk: v.boolean(), ownerLockPaths: v.array(v.string()), provider: v.optional(v.literal("onenote")), cloudKey: v.optional(v.string()), cloudAccount: v.optional(v.string()), driveKey: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const { device, actor } = await requireDevice(ctx, args.credential);
     const input = z.object({
       cloudKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       cloudAccount: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      // The place with the drive itself in it (bridge-core cloud_drive.rs `drive_key`); older Bridges don't send it.
+      driveKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       rootLabel: z.string().min(1).max(255),
       selectedFile: z.string().min(1).max(255).refine((name) => !/[\\/:\u0000]/.test(name) && name !== "." && name !== ".." && !name.startsWith("~$")).optional(),
       grantId: z.string().regex(/^grant_[a-f0-9]+$/),
@@ -643,14 +648,17 @@ export const registerMount = mutation({
         existing.rootKey === input.rootKey && existing.fileCount === input.fileCount &&
         existing.doubleSyncRisk === input.doubleSyncRisk && existing.state === "active" &&
         existing.cloudKey === input.cloudKey && existing.cloudAccount === input.cloudAccount &&
+        (input.driveKey === undefined || existing.driveKey === input.driveKey) &&
         now - (existing.lastScanAt ?? 0) < MOUNT_SCAN_STAMP_MS;
-      if (!same) await ctx.db.patch(existing._id, { rootLabel: input.rootLabel, grantId: input.grantId, rootKey: input.rootKey, fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount, state: "active", lastScanAt: now, lastScanId: input.scanId, updatedAt: now });
+      // An older Bridge sends no drive key: the one a newer one told stays.
+      const driveKey = input.driveKey ?? existing.driveKey;
+      if (!same) await ctx.db.patch(existing._id, { rootLabel: input.rootLabel, grantId: input.grantId, rootKey: input.rootKey, fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount, driveKey, state: "active", lastScanAt: now, lastScanId: input.scanId, updatedAt: now });
       // First told where it is in its cloud drive: the same folder synced from
       // another computer, brought in as two until now, becomes one.
       if (input.cloudKey && (existing.cloudKey !== input.cloudKey || existing.cloudAccount !== input.cloudAccount))
         await ctx.scheduler.runAfter(0, internal.bridgeSync.joinCloudTwin, { mountId: existing._id });
       // Its source (sources.ts): once, and again when it learns where it is in its drive.
-      if (!existing.sourceId || (input.cloudKey && existing.cloudKey !== input.cloudKey)) {
+      if (!existing.sourceId || (input.cloudKey && existing.cloudKey !== input.cloudKey) || (input.driveKey && existing.driveKey !== input.driveKey)) {
         const fresh = await ctx.db.get(existing._id);
         if (fresh) await attachComputerRoute(ctx, fresh);
       }
@@ -691,19 +699,19 @@ export const registerMount = mutation({
       }
       return existing._id;
     }
-    const twin = input.selectedFile ? undefined : (await twinMounts(ctx, actor.accountId, { deviceId: device._id, rootKey: input.rootKey, doubleSyncRisk: input.doubleSyncRisk, provider: args.provider, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount }))
+    const twin = input.selectedFile ? undefined : (await twinMounts(ctx, actor.accountId, { deviceId: device._id, rootKey: input.rootKey, doubleSyncRisk: input.doubleSyncRisk, provider: args.provider, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount, driveKey: input.driveKey }))
       .find((candidate) => candidate.rootOrgNodeId);
     const twinRoot = twin?.rootOrgNodeId ? await ctx.db.get(twin.rootOrgNodeId) : null;
     let placement: { rootNodeId: Id<"orgNodes">; earlier?: Doc<"bridgeMounts"> };
     // The same folder already synced online (a OneDrive folder through Microsoft): its Library folder, not a second one.
-    const onlineRoot = !twinRoot && !input.selectedFile && !args.provider ? await sourceRoot(ctx, await sourceAtPlace(ctx, actor.accountId, input.cloudKey)) : null;
+    const onlineRoot = !twinRoot && !input.selectedFile && !args.provider ? await sourceRoot(ctx, await sourceAtPlace(ctx, actor.accountId, { placeKey: input.cloudKey, driveKey: input.driveKey })) : null;
     if (twinRoot && twinRoot.accountId === actor.accountId) {
       if (twinRoot.deletedAt !== undefined) await restoreTrashedNode(ctx, twinRoot);
       placement = { rootNodeId: twinRoot._id };
     } else if (onlineRoot) placement = { rootNodeId: onlineRoot._id };
     else placement = await mountRootFor(ctx, actor, input);
     const { rootNodeId, earlier } = placement;
-    const mountId = await ctx.db.insert("bridgeMounts", { accountId: actor.accountId, deviceId: device._id, rootLabel: input.rootLabel, selectedFile: input.selectedFile, provider: args.provider, grantId: input.grantId, rootKey: input.rootKey, rootOrgNodeId: rootNodeId, state: "active", fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount, lastScanAt: now, lastScanId: input.scanId, createdAt: now, updatedAt: now });
+    const mountId = await ctx.db.insert("bridgeMounts", { accountId: actor.accountId, deviceId: device._id, rootLabel: input.rootLabel, selectedFile: input.selectedFile, provider: args.provider, grantId: input.grantId, rootKey: input.rootKey, rootOrgNodeId: rootNodeId, state: "active", fileCount: input.fileCount, doubleSyncRisk: input.doubleSyncRisk, cloudKey: input.cloudKey, cloudAccount: input.cloudAccount, ...(input.driveKey ? { driveKey: input.driveKey } : {}), lastScanAt: now, lastScanId: input.scanId, createdAt: now, updatedAt: now });
     if (earlier) {
       // The earlier files move to this mount, so the scan finds each unchanged
       // file's work by its path instead of bringing it in a second time.
@@ -715,6 +723,8 @@ export const registerMount = mutation({
     }
     const made = await ctx.db.get(mountId);
     if (made) await attachComputerRoute(ctx, made);
+    // Nothing here matched its place: it may be a OneDrive folder brought in online before place keys.
+    if (made && !twinRoot && !onlineRoot && !earlier) await holdForPlaces(ctx, (await ctx.db.get(mountId))!);
     return mountId;
   },
 });
@@ -1172,6 +1182,8 @@ async function discoverResourceForMount(
   | { skipped: true; reason: string; workId?: undefined; replicaId?: undefined; revision?: undefined; payloadHash?: undefined; needsPayload?: undefined }
   | { skipped?: undefined; reason?: undefined; workId: Id<"spectraArtifacts">; replicaId: Id<"workReplicas">; revision: string; payloadHash: string | undefined; needsPayload: boolean }
 > {
+    // A new folder that may be one already synced online waits for Microsoft's answer (sourcePlaces.ts); the Bridge tries again.
+    if ((mount.placingUntil ?? 0) > Date.now()) return { skipped: true as const, reason: "placing" as const };
     let input = reported;
     // A Bridge from before PDFs and pictures never sends them; one after sends them only outside code projects.
     if (!isOfficeFormat(input.nativeFormat) && !isKeptAsIsFormat(input.nativeFormat)) return { skipped: true as const, reason: "filtered" as const };

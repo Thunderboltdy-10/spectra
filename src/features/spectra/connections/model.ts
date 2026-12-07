@@ -322,3 +322,17 @@ export function usedIn(accounts: AccountOverview[], computers: ComputerSource[],
     tile("tasks", "Tasks", "task", "tasks", "task lists"),
   ];
 }
+
+export type Corner = { cos: number; sin: number; face: "left" | "right" | "middle" };
+
+/**
+ * Where the i-th of n nodes sits around the prism: corners of a regular
+ * polygon, from the left, clockwise over the top. Which way its card faces
+ * follows the corner: towards the prism from either side, centred above or below.
+ */
+export function polygonCorner(index: number, count: number): Corner {
+  const angle = Math.PI + (index * 2 * Math.PI) / Math.max(1, count);
+  const cos = Math.round(Math.cos(angle) * 1000) / 1000;
+  const sin = Math.round(Math.sin(angle) * 1000) / 1000;
+  return { cos, sin, face: cos < -0.3 ? "left" : cos > 0.3 ? "right" : "middle" };
+}

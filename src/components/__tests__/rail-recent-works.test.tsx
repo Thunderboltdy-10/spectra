@@ -4,8 +4,9 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const convex = vi.hoisted(() => ({ query: vi.fn() }));
+const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("convex/react", () => ({ useAction: () => async () => ({ results: [] }), useConvex: () => convex, useConvexAuth: () => ({ isAuthenticated: true }) }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/home" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/home", useRouter: () => router }));
 vi.mock("next/link", () => ({ default: ({ href, children, prefetch: _prefetch, ...rest }: { href: string; children: ReactNode; prefetch?: boolean }) => <a href={href} {...rest}>{children}</a> }));
 vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("../../../convex/_generated/api", () => ({ api: { orgTree: { recentWorks: "orgTree:recentWorks", search: "orgTree:search" }, semantic: { search: "semantic:search", searchThreads: "semantic:searchThreads" } } }));
@@ -49,5 +50,12 @@ describe("the rail's recent artifacts", () => {
     expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Physics progress", "Physics IA"]);
     fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
     expect(screen.queryByRole("searchbox")).toBeNull();
+  });
+
+  it("opens the new artifact composer from its +", async () => {
+    render(<RailRecentWorks />);
+    await screen.findAllByRole("link");
+    fireEvent.click(screen.getByRole("button", { name: "New artifact" }));
+    expect(router.push).toHaveBeenCalledWith("/library?new=document");
   });
 });

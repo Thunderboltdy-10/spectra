@@ -57,8 +57,9 @@ type JobBase = {
   folderNodeId: string | null;
   added: number;
   backoff: Backoff;
-  /** Why it stopped, once it has. */
+  /** Why it stopped, once it has: Activity keeps it there with Try again for a week. */
   stoppedBecause?: string;
+  stoppedAt?: number;
 };
 
 export type ImportJob =
@@ -74,6 +75,7 @@ export type ImportJob =
 export type NewImportJob = ImportJob extends infer Job ? (Job extends ImportJob ? Omit<Job, "backoff" | "added"> : never) : never;
 
 const STORE_KEY = "spectra.imports.jobs";
+const STOPPED_KEPT_MS = 7 * 24 * 60 * 60_000;
 const EMPTY: ImportJob[] = [];
 let jobs: ImportJob[] | null = null;
 const listeners = new Set<() => void>();
@@ -85,7 +87,9 @@ function loaded() {
   try {
     const raw = window.localStorage.getItem(STORE_KEY);
     const parsed = raw ? (JSON.parse(raw) as ImportJob[]) : [];
-    jobs = Array.isArray(parsed) ? parsed.filter((job) => job && typeof job.id === "string" && !job.backoff?.stopped) : [];
+    // A stopped job stays a week, where Activity offers Try again; then it goes.
+    const since = Date.now() - STOPPED_KEPT_MS;
+    jobs = Array.isArray(parsed) ? parsed.filter((job) => job && typeof job.id === "string" && (!job.backoff?.stopped || (job.stoppedAt ?? 0) > since)) : [];
   } catch {
     jobs = [];
   }
@@ -114,6 +118,14 @@ export const importJobs = {
   remove(id: string) {
     changed(loaded().filter((job) => job.id !== id));
   },
+  /** Gave up after its tries, or on a failure no wait fixes: kept, said, and offered again. */
+  stop(id: string, reason: string) {
+    changed(loaded().map((job) => (job.id === id ? ({ ...job, backoff: { ...job.backoff, stopped: true }, stoppedBecause: reason, stoppedAt: Date.now() } as ImportJob) : job)));
+  },
+  /** Try again: from where it stopped, with fresh tries. */
+  again(id: string) {
+    changed(loaded().map((job) => (job.id === id ? ({ ...job, backoff: FRESH, stoppedBecause: undefined, stoppedAt: undefined } as ImportJob) : job)));
+  },
   subscribe(listener: () => void) {
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -125,3 +137,31 @@ export function useImportJobs() {
 }
 
 export const newJobId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+/** The one toast that follows what is coming in (source-walks.tsx; the Add sheet starts it). */
+export const COMING_TOAST = "spectra-coming-in";
+
+/** Something coming in after the Add sheet closed, as the toast says it. */
+export type Coming = { key: string; title: string; count: number; noun: "file" | "page"; nodeId: string | null };
+
+const counted = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? "" : "s"}`;
+
+/** The one word that follows everything coming in: what, and how far it got. */
+export function comingWords(list: readonly Coming[]) {
+  if (!list.length) return null;
+  if (list.length === 1) {
+    const [one] = list as [Coming];
+    return {
+      title: `Bringing in “${one.title}”`,
+      description: one.count ? `${counted(one.count, one.noun)} so far.` : one.noun === "page" ? "Reading its pages." : "Looking through the folder.",
+    };
+  }
+  const total = list.reduce((sum, entry) => sum + entry.count, 0);
+  const nouns = new Set(list.map((entry) => entry.noun));
+  return {
+    title: `Bringing in ${list.length} ${nouns.size === 1 && nouns.has("page") ? "page trees" : "folders"}`,
+    description: total
+      ? `${list.map((entry) => `${entry.title}: ${counted(entry.count, entry.noun)}`).join(", ")} so far.`
+      : list.map((entry) => entry.title).join(", "),
+  };
+}

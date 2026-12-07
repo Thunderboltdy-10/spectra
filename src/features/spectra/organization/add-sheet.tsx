@@ -44,11 +44,12 @@ import {
   type OneDriveHit,
 } from "../connectors/cloud-links";
 import { startConnect } from "../connectors/start-connect";
-import { importJobs, newJobId } from "../connectors/background-imports";
+import { COMING_TOAST, importJobs, newJobId } from "../connectors/background-imports";
 import { openConnectSheet } from "../connections/connect-sheet-store";
 import { SOURCE_TINT, sourceTint, useConnectedSources, type ConnectedSource } from "./connected-section";
 import type { SourceData } from "./source-data";
 import { reach } from "../onboarding/first-run";
+import { OnenoteNotebooks } from "../devices/onenote-notebooks";
 
 /*
  * The Add sheet (docs/workspace/01-map.md, "New and Add"; 02-sync.md, "Sync
@@ -102,6 +103,8 @@ type Picked = {
 };
 
 const DEVICE_KEY = "device";
+/** A OneNote notebook, picked through this computer's Spectra for desktop. */
+const ONENOTE_KEY = "onenote";
 /** Where the sheet starts: find by name, or say where it is. */
 const ANYWHERE_KEY = "anywhere";
 const HINTS_KEY = "spectra.add.hints";
@@ -207,7 +210,8 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
   };
 
   /** What came in, said once the sheet has gone: one thing opens, otherwise the toast offers the place. */
-  const conclude = (outcome: Outcome, mode: Mode, into: Place, said: { id?: string | number; duration?: number }) => {
+  const conclude = (outcome: Outcome, mode: Mode, into: Place, given: { id?: string | number; duration?: number }) => {
+    let said = given;
     const where = outcome.place ?? into;
     const missed = missedNote(outcome.missed);
     const coming = outcome.coming ?? [];
@@ -218,14 +222,20 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
       return;
     }
     reach("first_add");
+    if (missed) toast.error(missed);
+    // Folders still coming in: one word follows them from here until they are in (connectors/source-walks.tsx).
+    if (coming.length) {
+      toast.loading(coming.length === 1 ? `Bringing in “${coming[0]}”` : `Bringing in ${coming.length} folders`, {
+        id: COMING_TOAST, description: `Into ${where.name}. Files appear there as they arrive.`, duration: 60_000,
+      });
+      if (said.id !== undefined) toast.dismiss(said.id);
+      if (!outcome.added) return;
+    }
     // One thing opens; several, put in a new folder, open as that folder; otherwise the toast offers the place.
     const grouped: AddedTarget | undefined = into !== place && into.nodeId ? { nodeId: into.nodeId } : undefined;
     const target = grouped ?? (picked?.count === 1 || outcome.added === 1 ? outcome.first : undefined);
-    const words = [
-      outcome.added ? `${count(outcome.added, outcome.noun)} ${mode === "sync" ? "syncing" : "added"} in ${where.name}.` : "",
-      coming.length ? `${coming.length === 1 ? `“${coming[0]}”` : `${coming.length} folders`} coming in${outcome.added ? "" : ` to ${where.name}`}. Files appear as they arrive.` : "",
-    ].filter(Boolean).join(" ");
-    if (missed) toast.error(missed);
+    const words = `${count(outcome.added, outcome.noun)} ${mode === "sync" ? "syncing" : "added"} in ${where.name}.`;
+    if (coming.length) said = {};
     if (onOpen && target) {
       onOpen(target);
       toast.success(words, { ...said, description: outcome.note });
@@ -379,7 +389,11 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
         </button>
       </nav>}
 
-      <section className="add-sheet-browser" aria-label={sourceKey === ANYWHERE_KEY ? "Find or choose" : source?.name ?? "From this device"} key={sourceKey}>
+      <section
+        className="add-sheet-browser"
+        aria-label={sourceKey === ANYWHERE_KEY ? "Find or choose" : sourceKey === ONENOTE_KEY ? "OneNote" : source?.name ?? "From this device"}
+        key={sourceKey}
+      >
         {sourceKey === ANYWHERE_KEY ? (
           <AnywherePane
             sources={sources}
@@ -390,6 +404,18 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
           />
         ) : sourceKey === DEVICE_KEY ? (
           <DevicePane onPicked={setPicked} onUpload={upload} />
+        ) : sourceKey === ONENOTE_KEY ? (
+          <div className="add-sheet-onenote">
+            <OnenoteNotebooks
+              onSaved={(said) => {
+                onClose();
+                toast.success(said, {
+                  description: "Its pages come into your Library as whiteboards, a little at a time.",
+                  action: { label: "See notebooks", onClick: () => router.push(`${DEVICES_HREF}?notebooks=1`) },
+                });
+              }}
+            />
+          </div>
         ) : !source ? (
           <p className="add-sheet-quiet">This isn&apos;t connected anymore.</p>
         ) : source.kind === "computer" ? (
@@ -433,7 +459,8 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
         </div>
       ) : null}
 
-      <footer className="add-sheet-footer" data-ready={picked ? "true" : undefined} style={{ "--tile-tint": tint } as CSSProperties}>
+      {/* A notebook is chosen and saved in its own pane: nothing to tick here. */}
+      {sourceKey === ONENOTE_KEY ? null : <footer className="add-sheet-footer" data-ready={picked ? "true" : undefined} style={{ "--tile-tint": tint } as CSSProperties}>
         {running ? (
           <span
             className="add-sheet-progress"
@@ -457,7 +484,7 @@ function AddSheetBody({ request, onClose, onUpload, onShow, onOpen, lockSource }
             </>
           )}
         </div>
-      </footer>
+      </footer>}
     </DialogContent>
   );
 }
@@ -1108,9 +1135,47 @@ function AnywherePane({
   const searchable = useMemo(() => sources.filter((source) => source.kind !== "computer"), [sources]);
   const [found, setFound] = useState<Record<string, Found>>({});
   const known = useRef(new Map<string, Hit>());
-  const { ticked, toggle } = useTicks();
+  const { ticked, setTicked, toggle } = useTicks();
   const asked = useRef(0);
   const inSpectra = useQuery(api.orgTree.search, term.length >= FIND_MIN ? { term, limit: 6 } : "skip");
+  // Google accounts Spectra may only search through what was picked before: Drive's own window looks everywhere.
+  const [narrowDrive, setNarrowDrive] = useState<ReadonlySet<string>>(new Set());
+  const googleKeys = searchable.filter((source) => source.kind === "google").map((source) => source.key).join("|");
+  useEffect(() => {
+    let live = true;
+    for (const source of searchable.filter((entry) => entry.kind === "google"))
+      void driveAccess(connectionIdOf(source))
+        .then((access) => {
+          if (live && access.picker && !access.allowed) setNarrowDrive((current) => new Set([...current, source.key]));
+        })
+        .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [googleKeys]);
+  const [lookingWider, setLookingWider] = useState<string | null>(null);
+  /** Drive's own window, already searching for the words: what is picked there joins the matches, ticked. */
+  const lookWider = async (source: ConnectedSource) => {
+    setLookingWider(source.key);
+    try {
+      const picks = await pickDriveItems(connectionIdOf(source), term);
+      if (!picks.length) return;
+      const hits: Hit[] = picks.map((item) => ({ key: `${source.key}|${item.id}`, source, provider: "google" as const, name: item.name, item }));
+      for (const hit of hits) known.current.set(hit.key, hit);
+      setFound((current) => {
+        const prior = current[source.key];
+        const had = prior?.state === "done" ? prior.hits : [];
+        const seen = new Set(had.map((hit) => hit.key));
+        return { ...current, [source.key]: { state: "done", hits: [...had, ...hits.filter((hit) => !seen.has(hit.key))] } };
+      });
+      setTicked((current) => new Set([...current, ...hits.map((hit) => hit.key)]));
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "Google Drive didn't open. Try again.");
+    } finally {
+      setLookingWider(null);
+    }
+  };
 
   useEffect(() => {
     if (term.length < FIND_MIN) {
@@ -1204,6 +1269,7 @@ function AnywherePane({
     looking &&
     inSpectra !== undefined &&
     !libraryHits.length &&
+    !narrowDrive.size &&
     searchable.every((source) => found[source.key]?.state === "done" && !(found[source.key] as { hits: Hit[] }).hits.length);
 
   return (
@@ -1219,7 +1285,14 @@ function AnywherePane({
       ) : (
         <div className="add-anywhere-results" aria-live="polite">
           {searchable.map((source) => (
-            <HitGroup key={source.key} source={source} found={found[source.key]} ticked={ticked} onToggle={toggle} />
+            <HitGroup
+              key={source.key}
+              source={source}
+              found={found[source.key]}
+              ticked={ticked}
+              onToggle={toggle}
+              wider={narrowDrive.has(source.key) ? { term, busy: lookingWider === source.key, open: () => void lookWider(source) } : undefined}
+            />
           ))}
           {libraryHits.length ? (
             <section className="add-anywhere-group" aria-label="Already in Spectra">
@@ -1271,8 +1344,33 @@ function namesOf(sources: ConnectedSource[]) {
 const PLACE_NAME: Record<ConnectedSource["kind"], string> = { microsoft: "OneDrive", google: "Google Drive", notion: "Notion", computer: "your computers" };
 
 /** One account's answers: tickable, with where each sits; one already in Spectra says where instead. */
-function HitGroup({ source, found, ticked, onToggle }: { source: ConnectedSource; found: Found | undefined; ticked: ReadonlySet<string>; onToggle: (key: string) => void }) {
+function HitGroup({
+  source,
+  found,
+  ticked,
+  onToggle,
+  wider,
+}: {
+  source: ConnectedSource;
+  found: Found | undefined;
+  ticked: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  /** Google, when Spectra sees only what was picked before: Drive's own window searches the rest. */
+  wider?: { term: string; busy: boolean; open: () => void };
+}) {
   const linked = useLinked(source);
+  const widerRow = wider ? (
+    <button
+      type="button"
+      className="add-anywhere-wider"
+      onClick={wider.open}
+      disabled={wider.busy}
+      title="Spectra sees only the Drive files you've picked before. Google's own window searches all of your Drive."
+    >
+      <Icon name={wider.busy ? "syncing" : "search"} size={14} animate={wider.busy} />
+      <span className="min-w-0 truncate">Search all of Google Drive for “{wider.term}”</span>
+    </button>
+  ) : null;
   if (!found || found.state === "looking") {
     return (
       <section className="add-anywhere-group" aria-busy="true" aria-label={`${PLACE_NAME[source.kind]}, ${source.name}`}>
@@ -1287,7 +1385,15 @@ function HitGroup({ source, found, ticked, onToggle }: { source: ConnectedSource
       </section>
     );
   }
-  if (!found.hits.length) return null;
+  if (!found.hits.length) {
+    if (!widerRow) return null;
+    return (
+      <section className="add-anywhere-group" aria-label={`${PLACE_NAME[source.kind]}, ${source.name}`}>
+        <GroupHead source={source} note="Nothing picked before matches" />
+        {widerRow}
+      </section>
+    );
+  }
   return (
     <section className="add-anywhere-group" aria-label={`${PLACE_NAME[source.kind]}, ${source.name}`}>
       <GroupHead source={source} note={count(found.hits.length, "match", "matches")} />
@@ -1303,6 +1409,7 @@ function HitGroup({ source, found, ticked, onToggle }: { source: ConnectedSource
         ticked={ticked}
         onToggle={onToggle}
       />
+      {widerRow}
     </section>
   );
 }
@@ -1351,11 +1458,14 @@ function WhereList({ sources, onChoose, onLeave }: { sources: ConnectedSource[];
     ...account("microsoft", "OneDrive", "onedrive", "Microsoft"),
     ...account("google", "Google Drive", "drive", "Google"),
     ...account("notion", "Notion", "notion", "Notion"),
-    {
-      id: "onenote", name: "A OneNote notebook", glyph: "onenote", tint: "var(--hue-violet)",
-      route: computers.length ? "Through Spectra for desktop" : "Needs Spectra for desktop",
-      act: () => onLeave(() => router.push(computers.length ? `${DEVICES_HREF}?notebooks=1` : `${DEVICES_HREF}?connect=1`)),
-    },
+    // OneNote is read on the computer it is open on: its notebooks are picked here when that is this one.
+    computers.some((source) => source.key === `computer:${here}`)
+      ? { id: "onenote", name: "A OneNote notebook", glyph: "onenote", tint: "var(--hue-violet)", route: "This computer", act: () => onChoose(ONENOTE_KEY) }
+      : {
+          id: "onenote", name: "A OneNote notebook", glyph: "onenote", tint: "var(--hue-violet)",
+          route: computers.length ? `On ${computers[0]!.name}, in Spectra for desktop` : "Needs Spectra for desktop",
+          act: () => onLeave(() => router.push(computers.length ? `${DEVICES_HREF}?notebooks=1` : `${DEVICES_HREF}?connect=1`)),
+        },
     ...(computers.length
       ? computers.map((source) => ({
           id: source.key, name: `A folder on ${source.name}`, glyph: "computer" as IconName, tint: sourceTint(source),

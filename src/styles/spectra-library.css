@@ -3148,6 +3148,30 @@ button.add-sheet-row:hover:not(:disabled) {
 .add-anywhere-none {
   padding: 0 10px;
 }
+/* Google sees only what was picked before: its own window searches the rest. */
+.add-anywhere-wider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-chip);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+.add-anywhere-wider:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.add-anywhere-wider:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--brand-primary));
+  outline-offset: -2px;
+}
+.add-anywhere-wider:disabled {
+  cursor: progress;
+}
 .add-anywhere-link {
   color: var(--text-primary);
   text-decoration: underline;

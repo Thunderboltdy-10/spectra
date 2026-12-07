@@ -6,6 +6,7 @@ import { internalMutation, mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
 import { defaultNickname } from "./connectionsShared";
 import { retireOnlineRoute } from "./sourceRoutes";
+import { askPlace } from "./sourcePlaces";
 import { findPrimaryNode } from "./orgTreeShared";
 import { internal } from "./_generated/api";
 import {
@@ -55,6 +56,8 @@ async function describe(ctx: Reader, source: Doc<"sources">, routes: SourceRoute
     /** Both kinds of route are there, so which one writes is a choice. */
     canChooseWriter: routes.liveOnline.length > 0 && routes.liveComputer.length > 0,
     writerChosen: source.writerChosenAt !== undefined,
+    /** Where it is in a cloud drive is known: the same folder can be found online to sync through an account. */
+    inDrive: Boolean(source.placeKey || source.driveKey),
     writerNote: source.writerNote ?? null,
     writerChangedAt: source.writerChangedAt ?? null,
     online: routes.online.map((mount) => {
@@ -194,6 +197,33 @@ async function originOf(ctx: Reader, accountId: Id<"accounts">, node: Doc<"orgNo
 
 export type NodeOrigin = NonNullable<Awaited<ReturnType<typeof originOf>>>;
 
+/**
+ * What finds a source's folder in an account (the connector routes' "switch"):
+ * the names it goes by and where it is in its drive. The account's own copy
+ * of the folder is the one with the same name and place.
+ */
+export const placeOf = query({
+  args: { sourceId: v.id("sources") },
+  handler: async (ctx, { sourceId }) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return null;
+    const source = await ctx.db.get(sourceId);
+    if (!source || source.accountId !== actor.accountId) return null;
+    const routes = await routesOf(ctx, source._id);
+    const root = await sourceRoot(ctx, source);
+    const names = [...new Set([
+      ...routes.computer.map((mount) => mount.rootLabel), ...routes.online.map((mount) => mount.rootTitle),
+      ...routes.former.map((mount) => mount.rootTitle), source.title, root?.name,
+    ].flatMap((name) => (name?.trim() ? [name.trim()] : [])))].slice(0, 4);
+    return {
+      title: root?.name ?? source.title, names,
+      ...(source.placeKey ? { placeKey: source.placeKey } : {}), ...(source.driveKey ? { driveKey: source.driveKey } : {}),
+      /** The accounts it already syncs through: switching to one of them is no switch. */
+      connections: routes.online.map((mount) => mount.connectionId),
+    };
+  },
+});
+
 export const forNode = query({
   args: { nodeId: v.id("orgNodes") },
   handler: async (ctx, { nodeId }) => {
@@ -317,14 +347,18 @@ export const backfill = internalMutation({
     }
     const page = await ctx.db.query("sourceMounts").paginate({ numItems: 100, cursor: args.cursor ?? null });
     let attached = 0;
+    let asked = 0;
     for (const mount of page.page) {
-      if (mount.sourceId) continue;
-      const at = Date.now();
-      const sourceId = await ctx.db.insert("sources", {
-        accountId: mount.accountId, title: mount.rootTitle, rootNodeId: mount.rootNodeId, writer: "online", createdAt: at, updatedAt: at,
-      });
-      await ctx.db.patch(mount._id, { sourceId });
-      attached += 1;
+      if (!mount.sourceId) {
+        const at = Date.now();
+        const sourceId = await ctx.db.insert("sources", {
+          accountId: mount.accountId, title: mount.rootTitle, rootNodeId: mount.rootNodeId, writer: "online", createdAt: at, updatedAt: at,
+        });
+        await ctx.db.patch(mount._id, { sourceId });
+        attached += 1;
+      }
+      // A OneDrive folder from before place keys: Microsoft says where it is, a second apart (sourcePlaces.ts).
+      if (await askPlace(ctx, (await ctx.db.get(mount._id))!, asked * 1_000)) asked += 1;
     }
     if (!page.isDone) await ctx.scheduler.runAfter(0, internal.sources.backfill, { phase, cursor: page.continueCursor });
     return { phase, attached, done: page.isDone };

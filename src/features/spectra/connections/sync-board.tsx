@@ -19,7 +19,7 @@ import { cueFromBinding } from "../sync/states";
 import { plural, type AccountOverview } from "./model";
 import { syncNowFailure } from "../sync/manual-sync";
 import { moveProgress } from "../devices/work-home-choice";
-import { useImportJobs } from "../connectors/background-imports";
+import { importJobs, useImportJobs } from "../connectors/background-imports";
 
 /*
  * Connections › Activity (03): not a log of everything, but what is still on
@@ -54,6 +54,8 @@ type Line = {
   progress?: { synced: number; total: number };
   queue?: QueueItem;
   cloud?: { row: CloudRow; account?: AccountOverview };
+  /** What settles it, said back when done. */
+  actions?: Array<{ label: string; primary?: boolean; run: () => Promise<unknown> | void; done: string }>;
 };
 
 const RECENT_SHOWN = 30;
@@ -66,6 +68,8 @@ export function SyncBoard() {
   const overview = useQuery(api.cloudConnections.overview, {}) as { connections: AccountOverview[] } | undefined;
   const move = useQuery(api.deviceMoves.current, {});
   const walks = useQuery(api.sourceMounts.waiting, {});
+  const stoppedWalks = useQuery(api.sourceMounts.stoppedWalks, {});
+  const retryWalk = useMutation(api.connectionDetails.retryWalk);
   const jobs = useImportJobs();
   const [only, setOnly] = useState<string | null>(null);
 
@@ -130,7 +134,7 @@ export function SyncBoard() {
       ? `Didn't answer; tries again at ${new Date(retryAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
       : count > 0 ? `Adding files, ${count.toLocaleString()} so far` : `Adding files from ${title}`;
   const importLines: Line[] = [
-    ...(walks ?? []).filter((walk) => walk.walking).map((walk) => ({
+    ...(walks ?? []).filter((walk) => walk.walking && !walk.rescan).map((walk) => ({
       id: `walk:${walk.sourceMountId}`,
       title: walk.title,
       reason: filling(walk.title, walk.fileCount, walk.retryAt),
@@ -146,8 +150,32 @@ export function SyncBoard() {
       ...(job.folderNodeId ? { href: `/library?nodeId=${encodeURIComponent(job.folderNodeId)}` } : {}),
     })),
   ];
+  // Adding that stopped after its tries: here with Try again, as well as on the account's row.
+  const stoppedLines: Line[] = [
+    ...(stoppedWalks ?? []).map((walk) => ({
+      id: `stopped:${walk.sourceMountId}`,
+      title: walk.title,
+      reason: `Adding stopped after six tries${walk.fileCount ? `, with ${walk.fileCount.toLocaleString()} ${walk.fileCount === 1 ? "file" : "files"} in` : ""}. What came in stays.`,
+      sourceKey: `cloud:${walk.connectionId}`,
+      at: walk.at,
+      href: `/library?nodeId=${encodeURIComponent(walk.rootNodeId)}`,
+      actions: [{ label: "Try again", primary: true, run: () => retryWalk({ sourceMountId: walk.sourceMountId }), done: `Adding “${walk.title}” again. Files already in stay as they are.` }],
+    })),
+    ...jobs.filter((job) => job.backoff.stopped).map((job) => ({
+      id: `stopped-job:${job.id}`,
+      title: job.title,
+      reason: `Stopped coming in${job.added ? ` after ${job.added.toLocaleString()}` : ""}. ${job.stoppedBecause ?? ""}`.trim(),
+      sourceKey: `cloud:${job.connectionId}`,
+      at: job.stoppedAt,
+      ...(job.folderNodeId ? { href: `/library?nodeId=${encodeURIComponent(job.folderNodeId)}` } : {}),
+      actions: [
+        { label: "Try again", primary: true, run: () => importJobs.again(job.id), done: `Bringing in “${job.title}” again.` },
+        { label: "Leave it", run: () => importJobs.remove(job.id), done: `Left “${job.title}” as it is. What came in stays.` },
+      ],
+    })),
+  ];
   const cloudRows = feed?.rows ?? [];
-  const waiting = hub.queue.needs.map(fromQueue);
+  const waiting = [...stoppedLines, ...hub.queue.needs.map(fromQueue)];
   const onTheWay = [
     ...(moveLine && move?.state !== "done" ? [moveLine] : []),
     ...importLines,
@@ -385,9 +413,39 @@ function BoardRow({
         <span className="cx-board-main">{body}</span>
       )}
       {withActions && line.queue ? <QueueButtons item={line.queue} size="xs" /> : null}
+      {withActions && line.actions ? <LineActions actions={line.actions} /> : null}
       {!withActions && line.queue && tryNow(line.queue) ? <QueueButtons item={tryNow(line.queue)!} size="xs" /> : null}
       {line.cloud && cloudRetrying(line.cloud) ? <CloudTryNow workId={line.cloud.row.workId} /> : null}
     </li>
+  );
+}
+
+/** A line's own buttons: each says what it did, or why it couldn't. */
+function LineActions({ actions }: { actions: NonNullable<Line["actions"]> }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  return (
+    <span className="hub-actions">
+      {actions.map((action) => (
+        <Button
+          key={action.label}
+          variant={action.primary ? "primary" : "secondary"}
+          size="sm"
+          className="hub-action-xs"
+          disabled={busy !== null}
+          onClick={() => {
+            setBusy(action.label);
+            void Promise.resolve()
+              .then(action.run)
+              .then(() => toast.success(action.done))
+              .catch((error) => toast.error(syncNowFailure(error, "That didn't work. Try again.")))
+              .finally(() => setBusy(null));
+          }}
+        >
+          {busy === action.label ? <Icon name="syncing" size={14} animate /> : null}
+          {action.label}
+        </Button>
+      ))}
+    </span>
   );
 }
 

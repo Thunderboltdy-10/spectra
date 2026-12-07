@@ -65,3 +65,30 @@ export function walkRetryDelay(failures: number) {
 }
 /** A round holds the walk this long; a page that closed mid-round lets go by itself. */
 export const WALK_LEASE_MS = 3 * 60_000;
+
+/*
+ * New files in a synced OneDrive or Drive folder (Notion says when a page is
+ * made; these two don't): while Spectra is open, the folder is looked through
+ * again for files it doesn't have yet (a walk that passes over every file it
+ * knows). The first look is half an hour after the last; each look that finds
+ * nothing doubles the wait, up to a day, and after about a week of nothing
+ * new the looking stops until something starts it again (a new file found,
+ * Check for new files, or adding it again).
+ */
+export const FOLLOW_FIRST_MS = 30 * 60_000;
+export const FOLLOW_MAX_MS = 24 * 60 * 60_000;
+/** Quiet looks in a row after which it stops by itself: 30m, 1h, 2h, 4h, 8h, 16h, then a day six times. */
+export const FOLLOW_STOP_AFTER = 12;
+
+/** How long after the last look the next one goes, or null when it has stopped. */
+export function followWait(quietScans: number) {
+  if (quietScans >= FOLLOW_STOP_AFTER) return null;
+  return Math.min(FOLLOW_MAX_MS, FOLLOW_FIRST_MS * 2 ** Math.max(0, quietScans));
+}
+
+/** When a synced folder is next looked through for new files; null when it isn't followed or has stopped. */
+export function nextFollowAt(mount: Pick<Doc<"sourceMounts">, "provider" | "followsNew" | "state" | "walk" | "walkError" | "retiredAt" | "lastScanAt" | "createdAt" | "quietScans">) {
+  if (mount.provider === "notion" || !mount.followsNew || mount.state !== "active" || mount.walk || mount.walkError !== undefined || mount.retiredAt !== undefined) return null;
+  const wait = followWait(mount.quietScans ?? 0);
+  return wait === null ? null : (mount.lastScanAt ?? mount.createdAt) + wait;
+}

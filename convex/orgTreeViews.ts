@@ -1,5 +1,6 @@
 import type { Id } from "./_generated/dataModel";
 import { requireSpectraActor } from "./spectraShared";
+import { RETURNED_SHOWN_MS } from "./syncedRootTuck";
 import {
   ARTIFACT_SUMMARY_READ_MODEL_VERSION,
   artifactSummaryProjection,
@@ -43,6 +44,8 @@ export type OrgNodeView = {
   trashedAt?: number;
   /** A synced folder whose contents all moved elsewhere: left out of Library lists (syncedRootTuck.ts). */
   tucked?: true;
+  /** Brought back by a new file from its source: the Library says "New files" until it is opened. */
+  returned?: true;
   /** The shelf stack this work is gathered into, if any. */
   stackId?: string;
   /** A work in a workspace that its people can see; absent, it is private to its author. */
@@ -160,6 +163,7 @@ export function baseView(node: OrgNode): OrgNodeView {
     typeKey: node.typeKey,
     trashedAt: node.deletedAt,
     ...(node.tuckedAt !== undefined ? { tucked: true as const } : {}),
+    ...(node.returnedAt !== undefined && node.returnedAt > Date.now() - RETURNED_SHOWN_MS ? { returned: true as const } : {}),
     stackId: node.stackId,
     sharedWithWorkspace:
       node.kind === "work" && node.workspaceContextId && sharesWithWorkspace(node) ? true : undefined,

@@ -83,7 +83,9 @@ export async function classWorkspaceNodes(ctx: QueryCtx | MutationCtx, accountId
 
 /**
  * The parent for a path inside a mount: a top-level subfolder named for a
- * class goes into that class when the chosen folder itself is not in one.
+ * class goes into that class when the chosen folder itself is not in one,
+ * unless the synced folder already holds one of that name (one synced
+ * online first, say): that one stands for it.
  */
 export async function mountPathBase(
   ctx: QueryCtx | MutationCtx,
@@ -94,6 +96,7 @@ export async function mountPathBase(
   if (segments.length === 0) return rootId;
   const root = await ctx.db.get(rootId);
   if (!root || root.workspaceContextId !== undefined) return rootId;
+  if (await childFolder(ctx, accountId, rootId, sourceFolderName(segments[0]!))) return rootId;
   const match = matchClass(segments[0], await classWorkspaceNodes(ctx, accountId));
   return match?._id ?? rootId;
 }
@@ -203,16 +206,25 @@ type TwinSide = {
   doubleSyncRisk: boolean;
   cloudKey?: string;
   cloudAccount?: string;
+  driveKey?: string;
   rootOrgNodeId?: Id<"orgNodes">;
   _id?: Id<"bridgeMounts">;
   linkedToMountId?: Id<"bridgeMounts">;
 };
 
-const sameDrive = (a: { cloudAccount?: string }, b: { cloudAccount?: string }) =>
-  !a.cloudAccount || !b.cloudAccount || a.cloudAccount === b.cloudAccount;
+type DriveSide = { cloudAccount?: string; driveKey?: string };
+
+/**
+ * Not told apart: the same account's drive, as far as both computers can
+ * tell. Every personal OneDrive has one address, so two people's personal
+ * drives differ only by the drive key newer Bridges send.
+ */
+const sameDrive = (a: DriveSide, b: DriveSide) =>
+  (!a.cloudAccount || !b.cloudAccount || a.cloudAccount === b.cloudAccount) &&
+  (!a.driveKey || !b.driveKey || a.driveKey === b.driveKey);
 
 /** Folders (or single files) of this account at one place in one cloud drive, on any computer. */
-export async function sameCloudPlace(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, mount: { cloudKey?: string; cloudAccount?: string; selectedFile?: string }) {
+export async function sameCloudPlace(ctx: QueryCtx | MutationCtx, accountId: Id<"accounts">, mount: { cloudKey?: string; cloudAccount?: string; driveKey?: string; selectedFile?: string }) {
   if (!mount.cloudKey) return [];
   const found = await ctx.db.query("bridgeMounts")
     .withIndex("by_account_cloud_key", (q) => q.eq("accountId", accountId).eq("cloudKey", mount.cloudKey))

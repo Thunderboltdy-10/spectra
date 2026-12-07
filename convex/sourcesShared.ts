@@ -104,10 +104,34 @@ export async function onlineMayWrite(ctx: Reader, binding: Pick<Doc<"cloudBindin
   return writerOf(source, routes) !== "computer";
 }
 
-/** The source already at a place in a drive, if any. */
-export async function sourceAtPlace(ctx: Reader, accountId: Id<"accounts">, placeKey: string | undefined) {
-  if (!placeKey) return null;
-  return ctx.db.query("sources").withIndex("by_account_place", (q) => q.eq("accountId", accountId).eq("placeKey", placeKey)).first();
+export type Place = { placeKey?: string; driveKey?: string };
+
+/** Two places that name their drives name different drives: never one source. */
+export function otherDrive(source: Pick<Doc<"sources">, "driveKey">, place: Place) {
+  return Boolean(source.driveKey && place.driveKey && source.driveKey !== place.driveKey);
+}
+
+/**
+ * The source already at a place in a drive, if any. By the drive and path
+ * first (`driveKey`), then by the path alone for an older Bridge or a source
+ * made before drive keys, unless both name their drives and they differ.
+ */
+export async function sourceAtPlace(ctx: Reader, accountId: Id<"accounts">, place: Place) {
+  if (place.driveKey) {
+    const same = await ctx.db.query("sources").withIndex("by_account_drive", (q) => q.eq("accountId", accountId).eq("driveKey", place.driveKey)).first();
+    if (same) return same;
+  }
+  if (!place.placeKey) return null;
+  const candidates = await ctx.db.query("sources").withIndex("by_account_place", (q) => q.eq("accountId", accountId).eq("placeKey", place.placeKey)).take(10);
+  return candidates.find((source) => !otherDrive(source, place)) ?? null;
+}
+
+/** What a route adds to its source's place: the keys it knows that the source doesn't yet. */
+function placePatch(source: Pick<Doc<"sources">, "placeKey" | "driveKey">, place: Place) {
+  const patch: Partial<Doc<"sources">> = {};
+  if (!source.placeKey && place.placeKey) patch.placeKey = place.placeKey;
+  if (!source.driveKey && place.driveKey) patch.driveKey = place.driveKey;
+  return patch;
 }
 
 async function liveFolder(ctx: Reader, id: Id<"orgNodes"> | undefined) {
@@ -120,10 +144,10 @@ async function liveFolder(ctx: Reader, id: Id<"orgNodes"> | undefined) {
  * the one at the same place in the drive (the same OneDrive folder a computer
  * syncs). Null for a source of its own.
  */
-export async function joinableSource(ctx: Reader, accountId: Id<"accounts">, input: { joinSourceId?: Id<"sources">; placeKey?: string }) {
+export async function joinableSource(ctx: Reader, accountId: Id<"accounts">, input: Place & { joinSourceId?: Id<"sources"> }) {
   const named = input.joinSourceId ? await ctx.db.get(input.joinSourceId) : null;
   if (named && named.accountId === accountId) return named;
-  return sourceAtPlace(ctx, accountId, input.placeKey);
+  return sourceAtPlace(ctx, accountId, input);
 }
 
 /** The Library folder a source fills, while it is there. */
@@ -139,23 +163,25 @@ export async function sourceRoot(ctx: Reader, source: Pick<Doc<"sources">, "root
 export async function attachOnlineRoute(
   ctx: Writer,
   mount: Doc<"sourceMounts">,
-  input: { placeKey?: string; joinSourceId?: Id<"sources"> },
+  input: Place & { joinSourceId?: Id<"sources"> },
 ) {
   const at = Date.now();
   const source = await joinableSource(ctx, mount.accountId, input);
+  const keys = {
+    ...(input.placeKey ? { placeKey: input.placeKey } : {}),
+    ...(input.driveKey ? { driveKey: input.driveKey } : {}),
+  };
   if (!source) {
     const sourceId = await ctx.db.insert("sources", {
-      accountId: mount.accountId, title: mount.rootTitle, rootNodeId: mount.rootNodeId,
-      ...(input.placeKey ? { placeKey: input.placeKey } : {}), writer: "online", createdAt: at, updatedAt: at,
+      accountId: mount.accountId, title: mount.rootTitle, rootNodeId: mount.rootNodeId, ...keys, writer: "online", createdAt: at, updatedAt: at,
     });
-    await ctx.db.patch(mount._id, { sourceId, ...(input.placeKey ? { placeKey: input.placeKey } : {}) });
+    await ctx.db.patch(mount._id, { sourceId, ...keys });
     return sourceId;
   }
-  await ctx.db.patch(mount._id, { sourceId: source._id, ...(input.placeKey ? { placeKey: input.placeKey } : {}) });
-  const patch: Partial<Doc<"sources">> = {};
+  await ctx.db.patch(mount._id, { sourceId: source._id, ...keys });
+  const patch: Partial<Doc<"sources">> = placePatch(source, input);
   if (source.writerChosenAt === undefined && source.writer !== "online")
     Object.assign(patch, { writer: "online" as const, writerNote: "online-joined", writerChangedAt: at });
-  if (!source.placeKey && input.placeKey) patch.placeKey = input.placeKey;
   if (!(await liveFolder(ctx, source.rootNodeId))) patch.rootNodeId = mount.rootNodeId;
   if (Object.keys(patch).length) await ctx.db.patch(source._id, { ...patch, updatedAt: at });
   return source._id;
@@ -170,26 +196,31 @@ export async function attachOnlineRoute(
 export async function attachComputerRoute(ctx: Writer, mount: Doc<"bridgeMounts">) {
   if (mount.selectedFile || mount.state === "revoked") return mount.sourceId ?? null;
   const at = Date.now();
+  const place: Place = { placeKey: mount.cloudKey, driveKey: mount.driveKey };
   let source = mount.sourceId ? await ctx.db.get(mount.sourceId) : null;
   if (source && mount.cloudKey && source.placeKey && source.placeKey !== mount.cloudKey) source = null;
+  if (source && otherDrive(source, place)) source = null;
   if (!source && mount.linkedToMountId) {
     const linked = await ctx.db.get(mount.linkedToMountId);
     if (linked?.sourceId) source = await ctx.db.get(linked.sourceId);
   }
-  if (!source) source = await sourceAtPlace(ctx, mount.accountId, mount.cloudKey);
+  if (source && otherDrive(source, place)) source = null;
+  if (!source) source = await sourceAtPlace(ctx, mount.accountId, place);
   if (!source && mount.rootOrgNodeId)
     source = await ctx.db.query("sources").withIndex("by_root_node", (q) => q.eq("rootNodeId", mount.rootOrgNodeId)).first();
   if (source && source.accountId !== mount.accountId) source = null;
   if (!source) {
     const sourceId = await ctx.db.insert("sources", {
       accountId: mount.accountId, title: mount.rootLabel, rootNodeId: mount.rootOrgNodeId,
-      ...(mount.cloudKey ? { placeKey: mount.cloudKey } : {}), writer: "computer", createdAt: at, updatedAt: at,
+      ...(mount.cloudKey ? { placeKey: mount.cloudKey } : {}), ...(mount.driveKey ? { driveKey: mount.driveKey } : {}),
+      writer: "computer", createdAt: at, updatedAt: at,
     });
     await ctx.db.patch(mount._id, { sourceId });
     return sourceId;
   }
   if (mount.sourceId !== source._id) await ctx.db.patch(mount._id, { sourceId: source._id });
-  if (!source.placeKey && mount.cloudKey) await ctx.db.patch(source._id, { placeKey: mount.cloudKey, updatedAt: at });
+  const patch = placePatch(source, place);
+  if (Object.keys(patch).length) await ctx.db.patch(source._id, { ...patch, updatedAt: at });
   return source._id;
 }
 

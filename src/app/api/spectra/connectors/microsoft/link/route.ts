@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withRouteErrorHandling } from "@/lib/route-handler";
 import { createHash } from "crypto";
 import { convexMutation, convexQuery } from "@/lib/convex-server";
-import { graphRemoteError, kindOfName, oneDrivePlaceKey, type DriveItem } from "@/lib/connectors/microsoft/api";
+import { graphRemoteError, kindOfName, oneDriveIdentity, oneDriveKeys, type DriveItem } from "@/lib/connectors/microsoft/api";
 import { readOneDriveFile, seedMicrosoftLink } from "@/lib/connectors/microsoft/jobs";
 import { ownMicrosoftConnection } from "@/lib/connectors/microsoft/owned";
 import { alreadyLinked, discardWork, existingLink, priorLink, unlink } from "@/lib/connectors/link-guard";
@@ -25,7 +25,9 @@ export const runtime = "nodejs";
 export const maxDuration = 120;
 
 type Body = {
-  mode?: "import" | "folder"; copy?: boolean; connectionId?: string; itemIds?: unknown; itemId?: string; parentNodeId?: string;
+  mode?: "import" | "folder" | "switch";
+  /** `switch`: the source to sync through this account, found in its OneDrive by name and place. */
+  sourceId?: string; copy?: boolean; connectionId?: string; itemIds?: unknown; itemId?: string; parentNodeId?: string;
   /** The next round of a folder walk: a synced folder's, or a copy's carried walk. */
   sourceMountId?: string; walk?: string;
   /** Switching a source to this account: the folder picked fills that source's Library folder. */
@@ -161,6 +163,42 @@ export async function POST(request: NextRequest) {
     }
 
     /*
+     * A source synced through this account instead, in place (sources and
+     * routes): a computer's OneDrive folder, or a folder another account
+     * synced. Its folder is found in this OneDrive by name and by where it is
+     * in its drive, then walked as a route of the same source, so every file
+     * finds the work it already is (by its bytes, else its name) and keeps its
+     * history and place. Not found: nothing changes, and the answer says so.
+     */
+    if (body.mode === "switch") {
+      if (typeof body.sourceId !== "string" || !body.sourceId) throw new Error("CONNECTOR_REQUEST_INVALID");
+      const place = await convexQuery<Record<string, unknown>, {
+        title: string; names: string[]; placeKey?: string; driveKey?: string; connections: string[];
+      } | null>("sources:placeOf", { sourceId: body.sourceId });
+      if (!place) throw new Error("SOURCE_NOT_FOUND: That synced folder is gone.");
+      const drive = await client.drive().catch(() => undefined);
+      // The same drive (a computer's folder): its keys say so. Another account: the same path, else the one folder of that name.
+      const sameDrive = Boolean(place.driveKey && drive && oneDriveIdentity(drive));
+      const candidates: DriveItem[] = [];
+      for (const name of place.names) {
+        const hits = await client.searchItems(name).catch(() => [] as DriveItem[]);
+        for (const hit of hits) {
+          if (!hit.folder || hit.name.trim().toLowerCase() !== name.toLowerCase() || candidates.some((known) => known.id === hit.id)) continue;
+          candidates.push(hit.parentReference?.path ? hit : await client.item(hit.id).catch(() => hit));
+        }
+      }
+      const byDrive = sameDrive ? candidates.find((item) => oneDriveKeys(item, drive, digest).driveKey === place.driveKey) : undefined;
+      const byPath = place.placeKey ? candidates.find((item) => oneDriveKeys(item, drive, digest).placeKey === place.placeKey) : undefined;
+      const found = byDrive ?? (sameDrive ? undefined : byPath ?? (candidates.length === 1 && !place.driveKey ? candidates[0] : undefined));
+      if (!found) return NextResponse.json({ ok: true, found: false, title: place.title });
+      const started = await startFolderImport({
+        connectionId: connection._id, provider: "microsoft", folder: { id: found.id, name: found.name }, copy: false,
+        ...oneDriveKeys(found, drive, digest), joinSourceId: body.sourceId,
+      });
+      return NextResponse.json({ ok: true, found: true, title: place.title, ...started });
+    }
+
+    /*
      * A OneDrive folder, whole: sub-folders, Office files that sync, PDFs and
      * pictures as they are (folder-walk.ts). The first request makes the
      * Library folder and the walk and answers at once; each request with
@@ -200,16 +238,29 @@ export async function POST(request: NextRequest) {
                     provider: "microsoft", sourceMountId, parentNodeId, title: item.name.replace(/\.[^.]+$/, "").trim(), want: "resource",
                   });
                   if (same?.match === "resource") {
-                    await convexMutation("sourceMounts:rememberResource", { sourceMountId, externalId: item.id, workId: same.workId, ...(item.eTag ? { version: item.eTag } : {}) });
+                    await convexMutation("sourceMounts:rememberResource", {
+                      sourceMountId, externalId: item.id, workId: same.workId, ...(item.size !== undefined ? { size: item.size } : {}), ...(item.eTag ? { version: item.eTag } : {}),
+                    });
                     return;
                   }
                 }
                 const bytes = await client.download(item.id).catch(graphRemoteError);
+                const sha256 = createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
+                const remember = (workId: string) => convexMutation("sourceMounts:rememberResource", {
+                  sourceMountId, externalId: item.id, workId, sha256, size: bytes.byteLength, ...(item.eTag ? { version: item.eTag } : {}),
+                });
+                // Or by its bytes, wherever it was put in the source.
+                if (sourceMountId) {
+                  const same = await sameFile({ provider: "microsoft", sourceMountId, parentNodeId, title: item.name.replace(/\.[^.]+$/, "").trim(), want: "resource", sha256 });
+                  if (same?.match === "resource") {
+                    await remember(same.workId);
+                    return;
+                  }
+                }
                 const made = await importResource({
                   name: item.name, bytes: Buffer.from(bytes), mimeType: item.file?.mimeType || mediaTypeFromName(item.name), parentNodeId,
                 });
-                if (sourceMountId)
-                  await convexMutation("sourceMounts:rememberResource", { sourceMountId, externalId: item.id, workId: made.artifactId, ...(item.eTag ? { version: item.eTag } : {}) });
+                if (sourceMountId) await remember(made.artifactId);
               },
             };
           },
@@ -220,7 +271,7 @@ export async function POST(request: NextRequest) {
       if (!folder.folder) throw new Error("REMOTE_INVALID: Pick a OneDrive folder.");
       const started = await startFolderImport({
         connectionId: connection._id, provider: "microsoft", folder: { id: folder.id, name: folder.name }, copy, parentNodeId,
-        placeKey: oneDrivePlaceKey(folder, digest),
+        ...oneDriveKeys(folder, await client.drive().catch(() => undefined), digest),
         ...(typeof body.joinSourceId === "string" && body.joinSourceId ? { joinSourceId: body.joinSourceId } : {}),
       });
       return NextResponse.json({ ok: true, added: 0, ...started });

@@ -6,10 +6,10 @@ import { query } from "./functions";
 import { mutation } from "./orgNodeMutation";
 import { getAuthenticatedActor } from "./identityShared";
 import { createFolderNode, sourceFolderName } from "./orgTreeShared";
-import { attachOnlineRoute, joinableSource, routesOf, sourceRoot } from "./sourcesShared";
+import { attachOnlineRoute, freshWalk, joinableSource, rememberFingerprint, routesOf, sourceRoot } from "./sourcesShared";
 import { retireOnlineRoute } from "./sourceRoutes";
 import { removeBinding } from "./cloudSyncShared";
-import { MOUNT_READ, WALK_LEASE_MS, countLink, dropMountRows, walkRetryDelay } from "./sourceMountsShared";
+import { MOUNT_READ, WALK_LEASE_MS, countLink, dropMountRows, nextFollowAt, walkRetryDelay } from "./sourceMountsShared";
 
 /*
  * Synced folders from cloud accounts (docs/workspace/02-sync.md, "Where the
@@ -71,6 +71,8 @@ export const begin = mutation({
     onlyExisting: v.optional(v.boolean()),
     /** Where the folder is in its drive, hashed as a computer hashes it (sourcesShared.ts): the same folder joins one source. */
     placeKey: v.optional(v.string()),
+    /** The same with the drive itself in it: two accounts' drives are told apart. */
+    driveKey: v.optional(v.string()),
     /** Switching a source to this account: the folder fills that source's Library folder and its files find their works. */
     joinSourceId: v.optional(v.id("sources")),
   },
@@ -94,7 +96,8 @@ export const begin = mutation({
      */
     const pending = args.provider === "notion" && !args.onlyExisting ? { newSeenAt: at } : {};
     const placeKey = args.placeKey && /^[a-f0-9]{64}$/.test(args.placeKey) ? args.placeKey : undefined;
-    const route = { placeKey, joinSourceId: args.joinSourceId };
+    const driveKey = args.driveKey && /^[a-f0-9]{64}$/.test(args.driveKey) ? args.driveKey : undefined;
+    const route = { placeKey, driveKey, joinSourceId: args.joinSourceId };
     // A route switched away from and picked again is the same route again.
     const wasRetired = existing?.retiredAt !== undefined && !args.onlyExisting;
     const unretire = wasRetired ? { retiredAt: undefined, formerAccount: undefined } : {};
@@ -294,7 +297,7 @@ export const waiting = query({
     const live = new Set(connections.filter((connection) => connection.state === "active" && abilityStates(connection).files === "on").map((connection) => connection._id));
     return mounts
       .filter((mount) => mount.state === "active" && live.has(mount.connectionId)
-        && (mount.walk !== undefined || (mount.followsNew && mount.newSeenAt !== undefined)))
+        && (mount.walk !== undefined || (mount.followsNew && mount.newSeenAt !== undefined) || nextFollowAt(mount) !== null))
       .map((mount) => ({
         sourceMountId: mount._id, connectionId: mount.connectionId, provider: mount.provider, rootExternalId: mount.rootExternalId,
         title: mount.rootTitle, rootNodeId: mount.rootNodeId, fileCount: mount.fileCount,
@@ -302,7 +305,65 @@ export const waiting = query({
         /** A walk is still going: the next round goes at `retryAt` (now when absent). */
         walking: mount.walk !== undefined,
         retryAt: mount.walk?.retryAt ?? null,
+        /** The walk is only a look for new files: followed quietly, said when something came. */
+        rescan: mount.walk?.rescan === true,
+        /** A OneDrive or Drive folder that follows new files: when it is next looked through (null: not now). */
+        followAt: nextFollowAt(mount),
       }));
+  },
+});
+
+/**
+ * Synced folders whose adding stopped after six tries (`walkError`), on
+ * accounts that still work: Activity and the Library say so with Try again,
+ * not only the account's row in Connections.
+ */
+export const stoppedWalks = query({
+  args: {},
+  handler: async (ctx) => {
+    const actor = await getAuthenticatedActor(ctx);
+    if (!actor) return [];
+    const mounts = await ctx.db.query("sourceMounts").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(MOUNT_READ.mounts);
+    const stopped = mounts.filter((mount) => mount.state === "active" && mount.walkError !== undefined && mount.walk === undefined && mount.retiredAt === undefined);
+    if (!stopped.length) return [];
+    const connections = await ctx.db.query("cloudConnections").withIndex("by_account", (q) => q.eq("accountId", actor.accountId)).take(MOUNT_READ.mounts);
+    const live = new Set(connections.filter((connection) => connection.state === "active" && abilityStates(connection).files === "on").map((connection) => connection._id));
+    return stopped
+      .filter((mount) => live.has(mount.connectionId))
+      .map((mount) => ({
+        sourceMountId: mount._id, connectionId: mount.connectionId, provider: mount.provider,
+        title: mount.rootTitle, rootNodeId: mount.rootNodeId, fileCount: mount.fileCount,
+        error: mount.walkError!, at: mount.updatedAt,
+      }));
+  },
+});
+
+/**
+ * A OneDrive or Drive folder that follows new files, due for its next look
+ * (`followAt`): starts a quiet walk that passes over every file already in.
+ * `now`: the person asked (Check for new files), so it goes at once and the
+ * waits start again. Whichever open Spectra asks first starts it; the rest
+ * find it walking.
+ */
+export const startLook = mutation({
+  args: { sourceMountId: v.id("sourceMounts"), now: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const actor = await actorOf(ctx);
+    const mount = await ownMount(ctx, args.sourceMountId, actor.accountId);
+    const connection = await ctx.db.get(mount.connectionId);
+    if (!connection || connection.state !== "active" || abilityStates(connection).files !== "on") return { started: false };
+    const at = Date.now();
+    if (args.now) {
+      if (mount.provider === "notion" || mount.state !== "active" || mount.walk || mount.retiredAt !== undefined) return { started: false };
+    } else {
+      const due = nextFollowAt(mount);
+      if (due === null || due > at) return { started: false };
+    }
+    await ctx.db.patch(mount._id, {
+      walk: { state: freshWalk(mount.rootExternalId, mount.rootNodeId, mount.rootTitle, at), failures: 0, updatedAt: at, rescan: true },
+      walkError: undefined, ...(args.now ? { quietScans: 0 } : {}), updatedAt: at,
+    });
+    return { started: true };
   },
 });
 
@@ -328,21 +389,29 @@ export const claimWalk = mutation({
  * finished, with what it left out. A finished walk counts as a scan.
  */
 export const saveWalk = mutation({
-  args: { sourceMountId: v.id("sourceMounts"), state: v.optional(v.string()), note: v.optional(v.string()), startedAt: v.number() },
+  args: {
+    sourceMountId: v.id("sourceMounts"), state: v.optional(v.string()), note: v.optional(v.string()), startedAt: v.number(),
+    /** How many files the finished walk brought in. */
+    taken: v.optional(v.number()),
+  },
   handler: async (ctx, args) => {
     const actor = await actorOf(ctx);
     const mount = await ownMount(ctx, args.sourceMountId, actor.accountId);
     const at = Date.now();
     if (args.state !== undefined) {
       if (args.state.length > 600_000) throw new Error("WALK_TOO_LARGE");
-      await ctx.db.patch(mount._id, { walk: { state: args.state, failures: 0, updatedAt: at }, walkError: undefined, updatedAt: at });
+      await ctx.db.patch(mount._id, {
+        walk: { state: args.state, failures: 0, updatedAt: at, ...(mount.walk?.rescan ? { rescan: true } : {}) }, walkError: undefined, updatedAt: at,
+      });
       return null;
     }
     // Something that appeared while this walk ran keeps its mark for the next one.
     const newSeenAt = mount.newSeenAt !== undefined && mount.newSeenAt > args.startedAt ? mount.newSeenAt : undefined;
+    // A look for new files that found none waits twice as long next time (sourceMountsShared.ts, "New files").
+    const quietScans = mount.walk?.rescan && !args.taken ? (mount.quietScans ?? 0) + 1 : 0;
     await ctx.db.patch(mount._id, {
       walk: undefined, walkError: undefined, walkNote: args.note?.slice(0, 600) || undefined,
-      lastScanAt: at, newSeenAt, updatedAt: at,
+      lastScanAt: at, newSeenAt, quietScans, updatedAt: at,
     });
     return null;
   },
@@ -373,12 +442,17 @@ export const walkFailed = mutation({
 
 /** A PDF or picture a walk brought in: which source file it is, so the next walk passes it over. */
 export const rememberResource = mutation({
-  args: { sourceMountId: v.id("sourceMounts"), externalId: v.string(), workId: v.id("spectraArtifacts"), version: v.optional(v.string()) },
+  args: {
+    sourceMountId: v.id("sourceMounts"), externalId: v.string(), workId: v.id("spectraArtifacts"), version: v.optional(v.string()),
+    /** The file's bytes hashed, so the same PDF or picture is found again through another route or account. */
+    sha256: v.optional(v.string()), size: v.optional(v.number()),
+  },
   handler: async (ctx, args) => {
     const actor = await actorOf(ctx);
     const mount = await ownMount(ctx, args.sourceMountId, actor.accountId);
     const work = await ctx.db.get(args.workId);
     if (!work || work.ownerAccountId !== actor.accountId) throw new Error("WORK_NOT_FOUND");
+    await rememberFingerprint(ctx, { accountId: actor.accountId, workId: work._id, sha256: args.sha256?.toLowerCase(), size: args.size });
     const externalId = sourceExternalId(mount.provider, args.externalId);
     const existing = await ctx.db.query("sourceResources")
       .withIndex("by_mount_external", (q) => q.eq("sourceMountId", mount._id).eq("externalId", externalId))

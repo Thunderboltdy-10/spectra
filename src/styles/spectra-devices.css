@@ -405,6 +405,10 @@
   color: var(--text-secondary);
 }
 
+/* Sync through an account instead (source-origin.tsx RouteSwitch): only there when it can. */
+.folder-route:empty {
+  display: none;
+}
 .folder-where-path {
   display: inline-flex;
   min-width: 0;

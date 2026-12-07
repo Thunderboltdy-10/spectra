@@ -82,17 +82,68 @@ export type DriveItem = {
  */
 export function oneDrivePlaceKey(folder: Pick<DriveItem, "name" | "parentReference">, digest: (value: string) => string) {
   const parent = folder.parentReference;
-  if (parent?.driveType !== "personal" || typeof parent.path !== "string") return undefined;
-  const below = parent.path.split("root:")[1];
-  if (below === undefined) return undefined;
-  let decoded: string;
+  if (parent?.driveType !== "personal") return undefined;
+  const parts = pathBelowTop(folder);
+  return parts ? digest(`spectra-cloud-place:onedrive/personal:${parts.join("/")}`) : undefined;
+}
+
+/** A folder's path below its drive's top, lower case, ending in its own name. */
+function pathBelowTop(folder: Pick<DriveItem, "name" | "parentReference">) {
+  const path = folder.parentReference?.path;
+  if (typeof path !== "string") return null;
+  const below = path.split("root:")[1];
+  if (below === undefined) return null;
+  return [...decoded(below).split("/"), folder.name].map((part) => part.trim().toLowerCase()).filter(Boolean);
+}
+
+function decoded(value: string) {
   try {
-    decoded = decodeURIComponent(below);
+    return decodeURIComponent(value);
   } catch {
-    decoded = below;
+    return value;
   }
-  const parts = [...decoded.split("/"), folder.name].map((part) => part.trim().toLowerCase()).filter(Boolean);
-  return digest(`spectra-cloud-place:onedrive/personal:${parts.join("/")}`);
+}
+
+/**
+ * What names a drive alike online and on a computer (bridge-core
+ * cloud_drive.rs `drive_identity`): a personal drive by its account number,
+ * lower case and without leading zeros; a work or school drive by its web
+ * address, without scheme, case or trailing slash.
+ */
+export function oneDriveIdentity(drive: { driveType?: string; id?: string; webUrl?: string }) {
+  if (drive.driveType === "personal") {
+    const cid = (drive.id ?? "").trim().toLowerCase().replace(/^0+/, "");
+    return cid && cid.length <= 32 && /^[a-f0-9]+$/.test(cid) ? `onedrive-personal/${cid}` : undefined;
+  }
+  const address = decoded((drive.webUrl ?? "").trim()).toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/\/+$/, "");
+  return address ? `url/${address}` : undefined;
+}
+
+/**
+ * Where a folder is, drive and all (bridge-core cloud_drive.rs `drive_key`):
+ * two personal drives, or two schools' drives, never share a key, so the same
+ * folder reached online and on a computer is one source only when it is in
+ * the same drive.
+ */
+export function oneDriveDriveKey(folder: Pick<DriveItem, "name" | "parentReference">, identity: string | undefined, digest: (value: string) => string) {
+  const parts = identity ? pathBelowTop(folder) : null;
+  return parts ? digest(`spectra-drive-place:${identity}:${parts.join("/")}`) : undefined;
+}
+
+/**
+ * A folder's place keys, given the person's own drive. A folder shared from
+ * someone else's drive is not where a computer keeps it: it gets none.
+ */
+export function oneDriveKeys(
+  folder: Pick<DriveItem, "name" | "parentReference">,
+  drive: { id?: string; driveType?: string; webUrl?: string } | undefined,
+  digest: (value: string) => string,
+): { placeKey?: string; driveKey?: string } {
+  const driveId = folder.parentReference?.driveId;
+  if (drive?.id && driveId && driveId.toLowerCase() !== drive.id.toLowerCase()) return {};
+  const placeKey = oneDrivePlaceKey(folder, digest);
+  const driveKey = drive ? oneDriveDriveKey(folder, oneDriveIdentity(drive), digest) : undefined;
+  return { ...(placeKey ? { placeKey } : {}), ...(driveKey ? { driveKey } : {}) };
 }
 
 const lastCall = new Map<string, number>();
@@ -285,6 +336,11 @@ export function graphClient(connection: MicrosoftConnection) {
     accessToken,
     me: () => request<{ id: string; mail?: string; userPrincipalName?: string; displayName?: string }>("GET", "/me?$select=id,mail,userPrincipalName,displayName"),
     item: (itemId: string) => request<DriveItem>("GET", `${item(itemId)}?$select=${ITEM_FIELDS}`),
+    /** Folders and files in the person's drive whose name matches, as OneDrive's own search finds them. */
+    searchItems: async (term: string) =>
+      (await request<{ value?: DriveItem[] }>("GET", `/me/drive/root/search(q='${encodeURIComponent(term.replace(/'/g, "''"))}')?$select=${ITEM_FIELDS}&$top=50`)).value ?? [],
+    /** The person's own drive: what names it (oneDriveIdentity). */
+    drive: () => request<{ id: string; driveType?: string; webUrl?: string }>("GET", "/me/drive?$select=id,driveType,webUrl"),
     children: async (itemId: string, limit = 200) =>
       (await request<{ value?: DriveItem[] }>("GET", `${item(itemId)}/children?$select=${ITEM_FIELDS}&$top=${Math.min(limit, 200)}`)).value ?? [],
     /** Everything a folder holds, page after page, up to `max` (a folder walk, folder-walk.ts). */

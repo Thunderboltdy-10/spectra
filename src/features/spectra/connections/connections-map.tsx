@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "@/components/icons";
 import { PrismLoader } from "@/components/spectra-prism-optic";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -10,7 +10,7 @@ import { useSpectraPreferences } from "../settings/preference-store";
 import { SYNC_STATES } from "../sync/states";
 import type { Ability } from "../connectors/cloud-links";
 import { openConnectSheet } from "./connect-sheet-store";
-import { prismOptics, type LineState, type MapNode } from "./model";
+import { polygonCorner, prismOptics, type Corner, type LineState, type MapNode } from "./model";
 import { AbilityChip, GlyphTile } from "./parts";
 
 /*
@@ -29,6 +29,10 @@ type Place = { x: number; y: number };
 const ORIGIN: Place = { x: 0, y: 0 };
 /** How far the pointer goes before a press becomes a drag, so a click still opens the node. */
 const PICK_UP = 5;
+
+type Slot = { key: string; node?: MapNode; empty?: "computer" | "account" };
+const cornerStyle = (corner: Corner, order: number) =>
+  ({ "--cx-cos": corner.cos, "--cx-sin": corner.sin, animationDelay: `${Math.min(order, 6) * 60}ms` }) as CSSProperties;
 
 type Line = { id: string; d: string; mid: { x: number; y: number }; line: LineState; tint: string };
 
@@ -63,7 +67,11 @@ export function ConnectionsMap({
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [focus, setFocus] = useState<string | null>(null);
   const { preferences, update } = useSpectraPreferences();
-  const kept = preferences.integrations.mapPlaces;
+  // Only places kept since the map became a polygon: an offset from a column means nothing now.
+  const kept = useMemo(
+    () => Object.fromEntries(Object.entries(preferences.integrations.mapPlaces).filter(([, place]) => place.around)),
+    [preferences.integrations.mapPlaces],
+  );
   // The node in hand moves locally every frame; it is kept with the account when it is put down.
   const [held, setHeld] = useState<{ id: string; place: Place } | null>(null);
   // How far an unmoved node steps down so it never sits under one that was put somewhere (a new account, "Add a connection").
@@ -77,11 +85,21 @@ export function ConnectionsMap({
   });
   const putDown = (id: string, place: Place) => {
     setHeld(null);
-    update("integrations", { mapPlaces: { ...kept, [id]: { x: Math.round(place.x), y: Math.round(place.y) } } });
+    update("integrations", { mapPlaces: { ...kept, [id]: { x: Math.round(place.x), y: Math.round(place.y), around: true } } });
   };
   const left = nodes.filter((node) => node.side === "left");
   const right = nodes.filter((node) => node.side === "right");
   const bottom = nodes.filter((node) => node.side === "bottom");
+  // Around the prism like the corners of a polygon: the same angle between neighbours,
+  // starting at the left (computers) and going over the top to the accounts, then the school.
+  const slots: Slot[] = [
+    ...left.map((node) => ({ key: node.id, node })),
+    ...(!left.length ? [{ key: "empty:left", empty: "computer" as const }] : []),
+    ...right.map((node) => ({ key: node.id, node })),
+    ...(!right.length ? [{ key: "empty:right", empty: "account" as const }] : []),
+    ...bottom.map((node) => ({ key: node.id, node })),
+  ];
+  const corner = (index: number) => polygonCorner(index, slots.length);
   const places = nodes.map((node) => `${node.id}:${placeOf(node.id).x},${placeOf(node.id).y}`).join("|");
   const shape = `${nodes.map((node) => `${node.id}:${node.line}:${node.tint}`).join("|")}#${places}#${Object.entries(avoid).join("|")}`;
 
@@ -132,7 +150,7 @@ export function ConnectionsMap({
     // Unmoved nodes, in reading order, step down below any moved node they would sit under.
     const clearOverlaps = (root: HTMLElement) => {
       const all = [...root.querySelectorAll<HTMLElement>(".cx-node")].map((element) => {
-        const key = element.dataset.cxNode ?? `empty:${element.dataset.side}`;
+        const key = element.dataset.cxNode ?? `empty:${element.dataset.cxEmpty}`;
         const r = element.getBoundingClientRect();
         // Where the node sits untranslated, then where its translate is headed: a node mid-glide
         // must not be read at its in-between place, or the step-down chases itself forever.
@@ -176,7 +194,7 @@ export function ConnectionsMap({
   }, [shape]);
 
   return (
-    <div ref={stage} className="cx-map" data-holding={held ? "" : undefined} data-focus={(held?.id ?? focus) ?? undefined} data-has-bottom={bottom.length ? "" : undefined} data-spectra-section="map">
+    <div ref={stage} className="cx-map" data-holding={held ? "" : undefined} data-focus={(held?.id ?? focus) ?? undefined} data-corners={slots.length} data-spectra-section="map">
       <svg className="cx-lines" width={size.w} height={size.h} viewBox={`0 0 ${size.w || 1} ${size.h || 1}`} aria-hidden>
         <defs>
           {lines.map((line, index) => (
@@ -225,27 +243,34 @@ export function ConnectionsMap({
           </span>
         ))}
 
-      <div className="cx-column" data-side="left">
-        {left.map((node) => (
-          <Node key={node.id} node={node} held={held?.id === node.id} place={placeOf(node.id)} avoid={avoid[node.id] ?? 0} stage={stage} onHold={(place) => setHeld({ id: node.id, place })} onPutDown={(place) => putDown(node.id, place)} onFocus={setFocus} onSwitchOn={onSwitchOn} />
-        ))}
-        {!left.length ? (
-          <EmptyNode label="Connect a computer" detail="Sync folders with Spectra for desktop" href="/connections/computers?connect=1" side="left" avoid={avoid["empty:left"] ?? 0} />
-        ) : null}
-      </div>
-
       <div className="cx-centre">
         <div ref={prism} className="cx-prism" data-optics={prismOptics(nodes)} data-prism-host>
           <PrismLoader size={84} optics={prismOptics(nodes)} label="Spectra" interactive />
         </div>
       </div>
 
-      <div className="cx-column" data-side="right">
-        {right.map((node) => (
-          <Node key={node.id} node={node} held={held?.id === node.id} place={placeOf(node.id)} avoid={avoid[node.id] ?? 0} stage={stage} onHold={(place) => setHeld({ id: node.id, place })} onPutDown={(place) => putDown(node.id, place)} onFocus={setFocus} onSwitchOn={onSwitchOn} />
-        ))}
-        <EmptyNode label="Add a connection" detail="Google, Microsoft or Notion" onClick={() => openConnectSheet({})} side="right" avoid={avoid["empty:right"] ?? 0} />
-      </div>
+      {slots.map((slot, index) =>
+        slot.node ? (
+          <Node
+            key={slot.key}
+            node={slot.node}
+            corner={corner(index)}
+            order={index}
+            held={held?.id === slot.node.id}
+            place={placeOf(slot.node.id)}
+            avoid={avoid[slot.node.id] ?? 0}
+            stage={stage}
+            onHold={(place) => setHeld({ id: slot.node!.id, place })}
+            onPutDown={(place) => putDown(slot.node!.id, place)}
+            onFocus={setFocus}
+            onSwitchOn={onSwitchOn}
+          />
+        ) : slot.empty === "computer" ? (
+          <EmptyNode key={slot.key} empty="left" corner={corner(index)} order={index} label="Connect a computer" detail="Sync folders with Spectra for desktop" href="/connections/computers?connect=1" avoid={avoid[slot.key] ?? 0} />
+        ) : (
+          <EmptyNode key={slot.key} empty="right" corner={corner(index)} order={index} label="Add a connection" detail="Google, Microsoft or Notion" onClick={() => openConnectSheet({})} avoid={avoid[slot.key] ?? 0} />
+        ),
+      )}
 
       {moved && !held ? (
         <div className="cx-map-reset">
@@ -256,19 +281,14 @@ export function ConnectionsMap({
         </div>
       ) : null}
 
-      {bottom.length ? (
-        <div className="cx-column" data-side="bottom">
-          {bottom.map((node) => (
-            <Node key={node.id} node={node} held={held?.id === node.id} place={placeOf(node.id)} avoid={avoid[node.id] ?? 0} stage={stage} onHold={(place) => setHeld({ id: node.id, place })} onPutDown={(place) => putDown(node.id, place)} onFocus={setFocus} onSwitchOn={onSwitchOn} />
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 }
 
 function Node({
   node,
+  corner,
+  order,
   held,
   place,
   avoid,
@@ -279,6 +299,8 @@ function Node({
   onSwitchOn,
 }: {
   node: MapNode;
+  corner: Corner;
+  order: number;
   held: boolean;
   place: Place;
   avoid: number;
@@ -332,6 +354,9 @@ function Node({
     // The click that ends a drag is not a click on the node.
     swallowClick.current = true;
     onPutDown(p.last);
+    // Put down: nothing stays lit or focused once the pointer goes.
+    if (self.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    if (!self.current?.matches(":hover")) onFocus(null);
   };
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (!event.altKey) return;
@@ -351,11 +376,11 @@ function Node({
       ref={self}
       className="cx-node"
       data-cx-node={node.id}
-      data-side={node.side}
+      data-face={corner.face}
       data-line={node.line}
       data-held={held || undefined}
       data-moved={place.x || place.y ? "" : undefined}
-      style={{ "--cx-tint": node.tint, "--cx-dx": `${place.x}px`, "--cx-dy": `${place.y + avoid}px` } as CSSProperties}
+      style={{ ...cornerStyle(corner, order), "--cx-tint": node.tint, "--cx-dx": `${place.x}px`, "--cx-dy": `${place.y + avoid}px` } as CSSProperties}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -373,7 +398,11 @@ function Node({
       onKeyDown={onKeyDown}
       onPointerEnter={() => onFocus(node.id)}
       onPointerLeave={() => onFocus(null)}
-      onFocus={() => onFocus(node.id)}
+      // Only a keyboard's focus lights it: a press focuses the card too, and a
+      // node put down by the pointer must not keep the others dimmed.
+      onFocus={(event) => {
+        if ((event.target as Element).matches(":focus-visible")) onFocus(node.id);
+      }}
       onBlur={() => onFocus(null)}
     >
       <Tooltip label={node.sentence} className="cx-node-hover">
@@ -406,7 +435,25 @@ function Node({
   );
 }
 
-function EmptyNode({ label, detail, href, onClick, side, avoid }: { label: string; detail: string; href?: string; onClick?: () => void; side: "left" | "right"; avoid: number }) {
+function EmptyNode({
+  label,
+  detail,
+  href,
+  onClick,
+  empty,
+  corner,
+  order,
+  avoid,
+}: {
+  label: string;
+  detail: string;
+  href?: string;
+  onClick?: () => void;
+  empty: "left" | "right";
+  corner: Corner;
+  order: number;
+  avoid: number;
+}) {
   const inner = (
     <>
       <span className="cx-node-anchor">
@@ -421,7 +468,7 @@ function EmptyNode({ label, detail, href, onClick, side, avoid }: { label: strin
     </>
   );
   return (
-    <div className="cx-node cx-node--empty" data-side={side} style={avoid ? ({ "--cx-dy": `${avoid}px` } as CSSProperties) : undefined}>
+    <div className="cx-node cx-node--empty" data-cx-empty={empty} data-face={corner.face} style={{ ...cornerStyle(corner, order), ...(avoid ? { "--cx-dy": `${avoid}px` } : {}) } as CSSProperties}>
       {href ? (
         <Link href={href} className="cx-node-card">
           {inner}

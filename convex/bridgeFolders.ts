@@ -5,7 +5,8 @@ import { bridgeHold } from "./bridgeGate";
 import { activeDevice } from "./bridgeAuth";
 import { mutation } from "./orgNodeMutation";
 import { getActorForAccountId } from "./identityShared";
-import { ensureMountFolder, mountPathBase } from "./bridgePlacement";
+import { ensureMountFolder, mountFolderChain, mountPathBase } from "./bridgePlacement";
+import { skipsFolderByName } from "../src/lib/connectors/folder-walk";
 import { moveNode, renameNode, trashNode } from "./orgTreeShared";
 import { computeEffectivePolicy } from "./syncPolicy";
 import { recordedAnswer } from "./syncDecisions";
@@ -326,12 +327,16 @@ export const report = mutation({
     const { device, actor } = await requireDevice(ctx, args.credential);
     const mount = await ctx.db.get(args.mountId);
     if (!foldersSync(mount) || mount.deviceId !== device._id) return { again: false, renamed: 0, made: 0, trashed: 0 };
+    // Waiting to learn whether it is a folder already synced online (sourcePlaces.ts): no folders yet, the Bridge reports again.
+    if ((mount.placingUntil ?? 0) > Date.now()) return { again: true, renamed: 0, made: 0, trashed: 0 };
     if (args.folders.length > FOLDER_REPORT_CAP) throw new Error("BRIDGE_FOLDER_REPORT_TOO_LARGE");
     const policy = await computeEffectivePolicy(ctx, actor.accountId, { account: String(actor.accountId), mount: String(mount._id) });
     const movesFollow = policy.structure === "mirror-from-disk" || policy.structure === "mirror-both";
     const reported = args.folders
       .map((folder) => ({ path: folder.path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, ""), folderId: folder.folderId }))
       .filter((folder) => folder.path && !folder.path.split("/").includes(".."))
+      // A tool's own folder (node_modules, .git, build output…) never becomes a Library folder.
+      .filter((folder) => !folder.path.split("/").some(skipsFolderByName))
       // Outer folders first: a renamed parent is settled before its children are looked at.
       .sort((a, b) => a.path.split("/").length - b.path.split("/").length || a.path.localeCompare(b.path));
     const stamped = (await ctx.db.query("orgNodes")
@@ -391,6 +396,20 @@ export const report = mutation({
         atPath.bridgeFolder = { mountId: mount._id, path: folder.path, fsId: folder.folderId };
         remember(atPath);
         continue;
+      }
+      // A Library folder already at that place (an online sync's, say, that this
+      // computer folder joined) stands for it, whatever discovery says: nothing new comes in.
+      const chain = await mountFolderChain(ctx, actor.accountId, { _id: mount._id, rootOrgNodeId: mount.rootOrgNodeId! }, folder.path.split("/"));
+      const there = chain.whole ? await ctx.db.get(chain.nodeIds[chain.nodeIds.length - 1]!) : null;
+      if (there && there._id !== mount.rootOrgNodeId && there.kind === "folder") {
+        const standsFor = there.bridgeFolder ? await ctx.db.get(there.bridgeFolder.mountId) : null;
+        if (standsFor?.state !== "active") {
+          seen.add(there._id);
+          there.bridgeFolder = { mountId: mount._id, path: folder.path, fsId: folder.folderId };
+          await ctx.db.patch(there._id, { bridgeFolder: there.bridgeFolder });
+          remember(there);
+          continue;
+        }
       }
       if (policy.discovery !== "auto") continue;
       if (made >= NEW_FOLDERS_PER_REPORT) {

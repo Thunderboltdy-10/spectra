@@ -113,9 +113,10 @@ Tick an entry once it has run on production.
 - [x] Unset `BLOB_KEEP_CONVEX_COPIES` and `blobMover:dropConvexCopies` for
   `payloadObjects`, `cloudBindings` and the four tables above, after
   `blobMover:checkMoved` found no problems (December 6, 2026).
-- [ ] After the release that adds `blobMover:dropUnfinishedUploads`: run it
+- [x] After the release that adds `blobMover:dropUnfinishedUploads`: run it
   with the 73 ids in `.spectra-local/unfinished-uploads-2026-12-06.json`, at
   most 100 per call (`CLOUDFLARE.md`, step 5). It answers how many it dropped.
+  Ran December 7, 2026: dropped 73.
 - [x] After the release that replaces the workspace count components with
   counter rows: `orgNodeTallies:continueCountRebuild '{}'` once, right after
   the Convex deploy. It continues by itself and stops when every account is

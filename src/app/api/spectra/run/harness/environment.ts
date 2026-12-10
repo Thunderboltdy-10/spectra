@@ -1,4 +1,5 @@
 import type { MemoryHead } from "../../../../../../shared/memory-files";
+import type { RunSource } from "@/features/spectra/ai/harness/sources";
 import { DEFAULT_PERMISSION_PREFS, readPermissionPrefs, type PermissionPrefs } from "@/features/spectra/ai/harness/permissions";
 import type { EnvironmentInput, EnvironmentPlace, EnvironmentPointer, EnvironmentRecentWork } from "@/features/spectra/ai/harness/prompt";
 import { attachedFileNote, notesMessage } from "@/features/spectra/ai/harness/compaction";
@@ -192,7 +193,22 @@ export type ThreadHistory = {
   lastRuntime?: string;
   /** Pictures sent earlier in the thread, newest first, for a runtime taking it over. */
   images?: Array<{ id: string; name: string; size: number }>;
+  /** Sources earlier replies cited: a follow-up citing them again links them without a new search. */
+  earlierSources?: RunSource[];
 };
+
+/** A saved source, as the reply's metadata holds it. */
+function sourceFrom(value: unknown): RunSource | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const id = text(row.id);
+  const title = text(row.title).slice(0, 200) || "Source";
+  if (!id) return null;
+  if (text(row.url).startsWith("http")) return { id, title, url: text(row.url) };
+  if (text(row.workId)) return { id, title, workId: text(row.workId) };
+  if (text(row.threadId)) return { id, title, threadId: text(row.threadId) };
+  return null;
+}
 
 function carriedReadsFrom(value: unknown): CarriedRead[] {
   if (!Array.isArray(value)) return [];
@@ -202,6 +218,11 @@ function carriedReadsFrom(value: unknown): CarriedRead[] {
       ? [{ name: row.name.slice(0, 80), arguments: row.arguments }]
       : [];
   });
+}
+
+/** How a reply's reads are told in the history: as the reply's own note, with when to trust it. */
+export function readDigestNote(digest: string) {
+  return `(What I read for this reply, in short. It is what was true then: use it when it still answers the question, and read again when you need more than this shows or it may have changed since.)\n${digest}`;
 }
 
 export const EMPTY_HISTORY: ThreadHistory = { messages: [], unfolded: [] };
@@ -229,12 +250,19 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
   const unfolded: ThreadHistory["unfolded"] = [];
   let carriedReads: CarriedRead[] = [];
   let lastRuntime: string | undefined;
+  const earlierSources: RunSource[] = [];
   const images: NonNullable<ThreadHistory["images"]> = [];
   const answersTold = new Set(rows(page?.messages).flatMap((message) => rows(message.answers).flatMap((answer) => (answer.kind === "approval" ? [] : [text(answer.toolCallId)]))));
   for (const message of rows(page?.messages)) {
     if (String(message.runId ?? "") === runId) continue;
     if (message.role === "assistant") carriedReads = carriedReadsFrom(message.carriedReads);
     if (message.role === "assistant" && text(message.answeredWith)) lastRuntime = text(message.answeredWith);
+    if (message.role === "assistant" && Array.isArray(message.sources))
+      for (const source of message.sources.map(sourceFrom)) if (source && !earlierSources.some((known) => known.id === source.id)) earlierSources.push(source);
+    // Web pages the reply found but did not cite are in its note of what it read: citable too.
+    if (message.role === "assistant" && typeof message.readDigest === "string")
+      for (const match of message.readDigest.matchAll(/\[source ([^\]]+)\] (.+?) — (https?:\/\/[^\s;]+)/g))
+        if (!earlierSources.some((known) => known.id === match[1])) earlierSources.push({ id: match[1]!, title: match[2]!.slice(0, 200), url: match[3]! });
     for (const file of rows(message.files))
       if (file.image === true && text(file.id)) images.unshift({ id: text(file.id), name: text(file.name) || "picture", size: Number(file.size) || 0 });
     const role = message.role === "assistant" ? "assistant" : message.role === "user" ? "user" : null;
@@ -263,6 +291,13 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
       add("assistant", content.slice(from));
       continue;
     }
+    // A reply's reads, in short, follow it: what was found then, to use again or to check again as the question needs.
+    const digest = role === "assistant" && typeof message.readDigest === "string" ? message.readDigest.trim() : "";
+    if (digest) {
+      const words = content.length > HISTORY_MESSAGE_CHARS ? `${content.slice(0, HISTORY_MESSAGE_CHARS)}…` : content;
+      unfolded.push({ role, content: `${words}\n\n${readDigestNote(digest)}`, createdAt });
+      continue;
+    }
     add(role, [content, ...files].join("\n"));
     // A run left at its question: what was asked stays part of the conversation.
     if (role === "user" && text(message.asked)) add("assistant", text(message.asked));
@@ -278,6 +313,7 @@ export async function readThreadHistory(actorClerkId: string, threadId: string |
     ...(carriedReads.length ? { carriedReads } : {}),
     ...(lastRuntime ? { lastRuntime } : {}),
     ...(images.length ? { images } : {}),
+    ...(earlierSources.length ? { earlierSources: earlierSources.slice(-40) } : {}),
   };
 }
 

@@ -164,12 +164,15 @@ const quiz: Glyph = () => (
   </>
 );
 
+/* Two cards fanned out, the front one with its corner turning to show the answer. */
 const flashcards: Glyph = () => (
   <>
-    <path d="M6.9 7.5V5a1.5 1.5 0 0 1 1.5-1.5h7.35a1.5 1.5 0 0 1 1.5 1.5v6.1a1.5 1.5 0 0 1-1.5 1.5h-1.25" strokeOpacity={0.6} className="sg-peek" />
-    <Sheet d={box(2.75, 7.5, 11.75, 9.25, 1.6)} />
-    <AccentLine d="M10.45 13.6a2.35 2.35 0 1 1-.55-2.75" width={1.35} />
-    <AccentLine d="M10.25 9.55l-.3 1.35 1.35.3" width={1.35} />
+    <g transform="rotate(-9 6 16)" className="sg-fan" strokeOpacity={0.6}>
+      <Sheet d={box(3, 4.75, 11.5, 8, 1.5)} />
+    </g>
+    <Sheet d="M6.25 8.5h9.5a1.5 1.5 0 0 1 1.5 1.5v4.1l-3.15 3.15H6.25a1.5 1.5 0 0 1-1.5-1.5V10a1.5 1.5 0 0 1 1.5-1.5z" />
+    <AccentFill d="M17.25 14.1h-1.65a1.5 1.5 0 0 0-1.5 1.5v1.65z" className="sg-turn" />
+    <AccentLine d="M7.6 12.1h4.6" width={1.3} />
   </>
 );
 
@@ -266,8 +269,11 @@ const library: Glyph = () => (
     <Sheet d={box(3.25, 5.25, 3, 11.25, 0.7)} />
     <Sheet d={box(7.25, 3.5, 3.1, 13, 0.7)} />
     <AccentLine d="M7.25 6.6h3.1" width={1.25} />
-    <g transform="rotate(11 14.6 16.5)" className="sg-lean">
-      <Sheet d={box(11.6, 5.25, 3, 11.25, 0.7)} />
+    {/* The third rests its top against the second; on hover it eases upright. */}
+    <g transform="rotate(-10 12.3 16.5)">
+      <g className="sg-lean">
+        <Sheet d={box(12.3, 5.5, 3, 11, 0.7)} />
+      </g>
     </g>
     <path d="M2.5 17.25h15" />
   </>

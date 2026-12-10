@@ -24,12 +24,13 @@ const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short",
 
 export function ShareLink({ access }: { access: ShareAccess }) {
   const [expiry, setExpiry] = useState<(typeof EXPIRY_OPTIONS)[number]["value"]>("never");
-  const [made, setMade] = useState<string | null>(null);
+  const [madeLink, setMadeLink] = useState<{ url: string; linkId?: string } | null>(null);
+  const made = madeLink?.url ?? null;
   const links = access.publicLinks;
 
   const make = async () => {
-    const url = await access.createLink(expiry === "never" ? null : Number(expiry));
-    if (url) setMade(url);
+    const created = await access.createLink(expiry === "never" ? null : Number(expiry));
+    if (created) setMadeLink(created);
   };
   const copyMade = async () => {
     if (!made) return;
@@ -85,7 +86,13 @@ export function ShareLink({ access }: { access: ShareAccess }) {
                       Copy link
                     </Button>
                   ) : null}
-                  <Button variant="ghost" size="sm" disabled={turningOff} onClick={() => access.revokeLink(link).then(() => setMade(null))}>
+                  <Button variant="ghost" size="sm" disabled={turningOff} onClick={() =>
+                      access.revokeLink(link).then(() => {
+                        // Only the new link's own Turn off hides its address.
+                        if (!madeLink?.linkId || madeLink.linkId === link.linkId) setMadeLink((current) => (current === madeLink ? null : current));
+                      })
+                    }
+                  >
                     {turningOff ? <Loader2 className="size-3.5 animate-spin" /> : null}
                     Turn off
                   </Button>

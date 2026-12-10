@@ -850,8 +850,19 @@
   width: calc(100% - 24px);
   margin-top: 10px;
 }
+/* Beside another tile the bar is narrow: Replace takes a second row. */
+.spectra-document-studio[data-compact] .spectra-document-findbar {
+  flex-wrap: wrap;
+}
+.spectra-document-studio[data-compact] .spectra-document-findbar [data-find-close] {
+  order: 1;
+}
 .spectra-document-studio[data-compact] .spectra-document-findbar [data-find-replace] {
-  display: none;
+  order: 2;
+}
+.spectra-document-studio[data-compact] .spectra-document-findbar > input[data-find-replace] {
+  width: auto;
+  flex: 1 0 calc(100% - 200px);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1123,4 +1134,178 @@
 /* Carrying a look: the pointer is the brush that will give it. */
 .spectra-document-studio .ProseMirror[data-format-brush] {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3v12M3 3h4M3 15h4' stroke='white' stroke-width='3.5'/%3E%3Cpath d='M5 3v12M3 3h4M3 15h4' stroke='%23222' stroke-width='1.5'/%3E%3Cpath d='M20 3l-7 7M13 10c-1.800-.400-3.300.800-3.600 2.600-.200 1.300-.900 2-2 2.400 2.600 1 6.200.300 7-2.200.300-1.200-.300-2.300-1.400-2.800z' fill='%23fff' stroke='%23222' stroke-width='1.500'/%3E%3C/svg%3E") 5 9, copy;
+}
+
+/* --- Spelling and grammar review (editor/proofing-review.tsx) ---------- */
+
+.proofing-review {
+  position: sticky;
+  top: 12px;
+  z-index: 4;
+  display: grid;
+  width: min(816px, calc(100% - 48px));
+  gap: 10px;
+  margin: 14px auto 0;
+  padding: 10px 12px 12px 16px;
+  border: 1px solid var(--card-border-soft);
+  border-radius: 10px;
+  background: var(--card-paper);
+  box-shadow: 0 12px 28px -22px color-mix(in oklab, var(--text-primary) 50%, transparent);
+  animation: sheet-unfold var(--motion-fast) var(--ease-standard) both;
+}
+.proofing-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.proofing-review-head h2 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.proofing-review-close,
+.proofing-review-steps button {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.proofing-review-close:hover,
+.proofing-review-steps button:hover {
+  background: var(--bg-hover, color-mix(in oklab, var(--text-primary) 6%, transparent));
+  color: var(--text-primary);
+}
+.proofing-review-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.proofing-review-kinds button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.proofing-review-kinds button span {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.proofing-review-kinds button[data-kind="spelling"] span { color: var(--danger); }
+.proofing-review-kinds button[data-kind="grammar"] span,
+.proofing-review-kinds button[data-kind="punctuation"] span { color: var(--status-info); }
+.proofing-review-kinds button[data-on] {
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+.proofing-review-kinds button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.proofing-review-card {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--card-border-soft);
+}
+.proofing-review-kind {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+.proofing-review-message {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+}
+.proofing-review-sentence {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.proofing-review-sentence mark {
+  background: none;
+  color: var(--text-primary);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
+}
+.proofing-review-sentence mark[data-kind="spelling"] {
+  text-decoration-style: wavy;
+  text-decoration-color: var(--danger);
+}
+.proofing-review-sentence mark[data-kind="grammar"],
+.proofing-review-sentence mark[data-kind="punctuation"] {
+  text-decoration-style: double;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--status-info);
+}
+.proofing-review-sentence mark[data-kind="clarity"] {
+  text-decoration-style: dotted;
+  text-decoration-thickness: 2px;
+}
+.proofing-review-offers,
+.proofing-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.proofing-review-offers button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+.proofing-review-offers button:hover:not(:disabled) {
+  border-color: var(--text-tertiary);
+}
+.proofing-review-actions > button {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.proofing-review-actions > button:hover {
+  color: var(--text-primary);
+  background: color-mix(in oklab, var(--text-primary) 6%, transparent);
+}
+.proofing-review-steps {
+  display: inline-flex;
+  margin-left: auto;
+}
+.proofing-review-none,
+.proofing-review-clear {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+}
+.proofing-review :focus-visible {
+  outline: 2px solid var(--focus-ring, var(--brand-primary));
+  outline-offset: 1px;
 }

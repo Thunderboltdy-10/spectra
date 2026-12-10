@@ -19,6 +19,7 @@ import { useAuthedArgs } from "../data/use-authed-args";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { PROVIDER_LABEL, providerProblem, useAgentRuntime } from "./use-agent-runtime";
 import { isRuntimeId, type RuntimeId } from "./thread-runtime-marks";
+import { RuntimeLogo } from "./runtime-logo";
 
 export { isRuntimeId, runtimeMarks } from "./thread-runtime-marks";
 
@@ -83,8 +84,13 @@ export function useRuntimeProblem(provider: RuntimeId): { short: string; reason:
   return { short, reason };
 }
 
+/** The runtime's maker, by its mark; it empties and turns amber when it can't answer from here. */
 function RuntimeDot({ provider, problem }: { provider: RuntimeId; problem?: boolean }) {
-  return <span key={provider} aria-hidden className="runtime-dot" data-runtime={provider} data-problem={problem ? "" : undefined} />;
+  return (
+    <span key={provider} aria-hidden className="runtime-dot runtime-dot--mark" data-runtime={provider} data-problem={problem ? "" : undefined}>
+      <RuntimeLogo provider={provider} size={14} problem={problem} />
+    </span>
+  );
 }
 
 function RuntimeOption({ provider, current }: { provider: RuntimeId; current: boolean }) {

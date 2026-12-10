@@ -196,11 +196,18 @@ describe("the header around it", () => {
 
   it("moves commands into More from the end, and never the pinned status", () => {
     const fixed = 200;
-    const tight = HEADER_IDENTITY_MIN + fixed + 4 + 32;
+    const tight = HEADER_IDENTITY_MIN + fixed + 4 + 36;
     expect([...shedHeaderCommands({ commands, rowWidth: tight, fixedWidth: fixed })]).toEqual(["open-full", "chats"]);
     expect([...shedHeaderCommands({ commands, rowWidth: 300, fixedWidth: fixed })].sort()).toEqual(
       ["chats", "comments", "open-full"],
     );
+  });
+
+  it("gives a long name its whole width before keeping a command, within bounds", () => {
+    const fixed = 200;
+    const row = HEADER_IDENTITY_MIN + fixed + 4 + 3 * 36 + 2 * 4;
+    expect(shedHeaderCommands({ commands, rowWidth: row, fixedWidth: fixed }).size).toBe(0);
+    expect([...shedHeaderCommands({ commands, rowWidth: row, fixedWidth: fixed, identityWidth: HEADER_IDENTITY_MIN + 60 })]).toEqual(["open-full", "chats"]);
   });
 
   it("renders the status control just before More, with no second overflow button", () => {

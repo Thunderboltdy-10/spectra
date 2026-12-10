@@ -153,6 +153,8 @@ export type HarnessRunResult = LoopOutcome & {
   memoryWritten: boolean;
   /** Reads to carry into the thread's next message (saved with the reply). */
   carriedReads: CarriedRead[];
+  /** What the run read, in short, so the thread's next message knows what is already known. */
+  readDigest?: string;
   /** Who answered last: the person's runtime, or the one the run moved to. */
   finishedWith: RuntimeName;
   /** The run left the person's runtime for the next in their order. */
@@ -523,9 +525,76 @@ export async function runHarness(input: HarnessRunInput): Promise<HarnessRunResu
     titling,
     memoryWritten: session.memoryWritten === true,
     carriedReads: carriedReadsOf(tools, outcome.state.messages),
+    readDigest: readDigestOf(tools, outcome.state.messages),
     finishedWith: chain?.finishedWith() ?? (provider ?? "spectra"),
     moved: Boolean(chain && chain.finishedWith() !== provider),
   };
+}
+
+const DIGEST_READS = 10;
+const DIGEST_RESULT_CHARS = 360;
+const DIGEST_WEB_CHARS = 1_000;
+export const DIGEST_CHARS = 3_200;
+
+const squash = (text: string, max: number) => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
+/**
+ * What this run read, in short: each read's call and the start of what it found
+ * (titles, ids). It goes with the reply, so a follow-up in the thread knows what
+ * is already known and reads again only what it needs to.
+ */
+/**
+ * A web search in short: every source it found (id, title, address), which is
+ * what a follow-up needs to cite them or read one again, instead of a cut
+ * after the first snippet that left it searching the same thing again.
+ */
+function webDigest(content: string) {
+  const sources = [...content.matchAll(/^\[source ([^\]]+)\] (.+)$/gm)].map((match) => `[source ${match[1]}] ${squash(match[2] ?? "", 150)}`);
+  if (!sources.length) return squash(content, DIGEST_RESULT_CHARS);
+  return squash(sources.slice(0, 8).join("; "), DIGEST_WEB_CHARS);
+}
+
+export function readDigestOf(tools: readonly AnyHarnessTool[], messages: readonly HarnessMessage[]): string | undefined {
+  const reads = new Map<string, AnyHarnessTool>();
+  for (const tool of tools) {
+    if (tool.quiet || tool.carry) continue;
+    reads.set(tool.name, tool);
+  }
+  const calls = new Map<string, { name: string; args: string }>();
+  for (const message of messages) {
+    if (message.role !== "assistant") continue;
+    for (const call of message.tool_calls ?? []) {
+      const tool = reads.get(call.function.name);
+      if (!tool) continue;
+      let effect: string;
+      try {
+        effect = typeof tool.effect === "function" ? tool.effect(JSON.parse(call.function.arguments || "{}")) : tool.effect;
+      } catch {
+        continue;
+      }
+      if (effect === "read") calls.set(call.id, { name: call.function.name, args: call.function.arguments });
+    }
+  }
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const message of messages) {
+    if (message.role !== "tool") continue;
+    const call = calls.get(message.tool_call_id);
+    const content = typeof message.content === "string" ? message.content : "";
+    if (!call || !content || content === ALREADY_READ_RESULT || content.startsWith(`${call.name} failed`) || content.startsWith(`${call.name} did not finish`)) continue;
+    const key = `${call.name}:${call.args}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    lines.push(`- ${call.name} ${squash(call.args, 160)}: ${call.name === "web_search" ? webDigest(content) : squash(content, DIGEST_RESULT_CHARS)}`);
+  }
+  if (!lines.length) return undefined;
+  const kept = lines.slice(-DIGEST_READS);
+  let digest = kept.join("\n");
+  while (digest.length > DIGEST_CHARS && kept.length > 1) digest = (kept.shift(), kept.join("\n"));
+  return digest.slice(0, DIGEST_CHARS);
 }
 
 const MAX_CARRIED_READS = 4;

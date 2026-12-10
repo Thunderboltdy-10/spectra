@@ -270,6 +270,33 @@ async function schoolStoredInventory(ctx: Ctx, schoolId: Id<"schools">) {
   return { fileBytes: Math.max(0, fileBytes), artifacts, tasks, capped };
 }
 
+/**
+ * ManageBac's classes, one per class: Spectra makes each person their own
+ * workspace for a class, so the workspaces are grouped by the class they came
+ * from. People are the owners of those workspaces; the viewer's own is kept so
+ * the class can open.
+ */
+function schoolClassesFrom(workspaces: Doc<"spectraWorkspaces">[], viewerAccountId: Id<"accounts">) {
+  const classes = new Map<string, { key: string; title: string; people: Set<string>; lastActivityAt?: number; workspaceId?: Id<"spectraWorkspaces"> }>();
+  for (const workspace of workspaces) {
+    const key = workspace.sourceContext?.providerClassId ?? workspace.sourceContext?.sourceRecordId ?? `title:${workspace.title}`;
+    const entry = classes.get(key) ?? { key, title: workspace.title, people: new Set<string>() };
+    entry.people.add(workspace.ownerAccountId);
+    entry.lastActivityAt = Math.max(entry.lastActivityAt ?? 0, workspace.lastActivityAt ?? 0) || undefined;
+    if (workspace.ownerAccountId === viewerAccountId) entry.workspaceId = workspace._id;
+    classes.set(key, entry);
+  }
+  return [...classes.values()].sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
+}
+
+async function schoolClassWorkspaces(ctx: Ctx, schoolId: Id<"schools">) {
+  return ctx.db
+    .query("spectraWorkspaces")
+    .withIndex("by_school_starter_status", (q) => q.eq("schoolId", schoolId).eq("starterKey", "managebac-class").eq("status", "active"))
+    .order("desc")
+    .take(2000);
+}
+
 export const schoolOverview = mutation({
   args: {
     operatorSessionId: v.optional(v.id("operatorSchoolSessions")),
@@ -307,16 +334,7 @@ export const schoolOverview = mutation({
           q.eq("schoolId", school._id).eq("status", "active"),
         )
         .collect(),
-      ctx.db
-        .query("spectraWorkspaces")
-        .withIndex("by_school_starter_status", (q) =>
-          q
-            .eq("schoolId", school._id)
-            .eq("starterKey", "managebac-class")
-            .eq("status", "active"),
-        )
-        .order("desc")
-        .take(500),
+      schoolClassWorkspaces(ctx, school._id),
       ctx.db
         .query("feedbackReports")
         .withIndex("by_school_status", (q) =>
@@ -360,7 +378,7 @@ export const schoolOverview = mutation({
       ({ account }) =>
         (account?.lastSeenAt ?? 0) >= Date.now() - 30 * 24 * 60 * 60_000,
     ).length;
-    const classWorkspaces = workspaces;
+    const classWorkspaces = schoolClassesFrom(workspaces, actor.accountId);
     const computedAt = Date.now();
     const directMetricState = { kind: "available" as const, updatedAt: computedAt };
     const counterMetricState = counters.length
@@ -466,11 +484,13 @@ export const schoolOverview = mutation({
             coverage: integration.capabilityCoverage,
           }
         : null,
-      groupWorkspaces: classWorkspaces.slice(0, 12).map((workspace) => ({
-        workspaceId: workspace._id,
-        title: workspace.title,
+      groupWorkspaces: classWorkspaces.slice(0, 12).map((schoolClass) => ({
+        classKey: schoolClass.key,
+        workspaceId: schoolClass.workspaceId,
+        title: schoolClass.title,
         type: "class",
-        lastActivityAt: workspace.lastActivityAt,
+        people: schoolClass.people.size,
+        lastActivityAt: schoolClass.lastActivityAt,
       })),
       feedback: feedback.slice(0, 8).map((item) => ({
         feedbackId: item._id,
@@ -860,14 +880,26 @@ export const revokeInvitation = mutation({
 export const groups = query({
   args: { operatorSessionId: v.optional(v.id("operatorSchoolSessions")) },
   handler: async (ctx, args) => {
-    const { school } = await schoolScope(ctx, args.operatorSessionId);
+    const { actor, school } = await schoolScope(ctx, args.operatorSessionId);
     const rows = await ctx.db
       .query("schoolGroups")
       .withIndex("by_school_status", (q) =>
         q.eq("schoolId", school._id).eq("status", "active"),
       )
       .collect();
-    return Promise.all(
+    // ManageBac's classes are listed with the groups made here, as the overview counts them.
+    const classes = schoolClassesFrom(await schoolClassWorkspaces(ctx, school._id), actor.accountId).map((schoolClass) => ({
+      groupId: `class:${schoolClass.key}`,
+      name: schoolClass.title,
+      description: undefined,
+      type: "class" as const,
+      source: "managebac" as const,
+      memberCount: schoolClass.people.size,
+      leaderAccountIds: [] as Id<"accounts">[],
+      memberAccountIds: undefined,
+      updatedAt: schoolClass.lastActivityAt ?? 0,
+    }));
+    const made = await Promise.all(
       rows.map(async (group) => {
         const members = await ctx.db
           .query("schoolGroupMembers")
@@ -887,6 +919,7 @@ export const groups = query({
         };
       }),
     );
+    return [...made, ...classes];
   },
 });
 

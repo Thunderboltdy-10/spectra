@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import { evaluateAccessForActor } from "./authorityShared";
 import { getActiveMembership, getAuthenticatedActor, type AuthenticatedActor } from "./identityShared";
 import { requireArtifactCapability } from "./spectraShared";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { isSensitiveQuizRegion } from "./quizPrivacy";
 
@@ -105,7 +105,19 @@ export const list = query({
         if (parent.parentCommentId) frontier.push(parent.parentCommentId);
       }
     }
+    /* Resolving is for the whole thread: replies under a resolved comment
+       leave the open list with it, and come back with Show resolved. */
+    const rootOf = (comment: Doc<"artifactComments">) => {
+      let current = comment;
+      for (let depth = 0; depth < 12 && current.parentCommentId; depth += 1) {
+        const parent = selectedById.get(current.parentCommentId);
+        if (!parent) break;
+        current = parent;
+      }
+      return current;
+    };
     const selected = [...selectedById.values()]
+      .filter((comment) => args.includeResolved || rootOf(comment).status !== "resolved")
       .filter(
         (comment) =>
           artifact.blueprintKey !== "quiz" ||

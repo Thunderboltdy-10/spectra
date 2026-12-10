@@ -8,7 +8,7 @@
 
 export type ShapeBox = { x: number; y: number; width: number; height: number; radius: number; background: string };
 
-export const MORPH_MS = 300;
+export const MORPH_MS = 230;
 const EASE = "cubic-bezier(0.22, 1.18, 0.36, 1)";
 
 /** Where a shape is, how round, and in what paper. */

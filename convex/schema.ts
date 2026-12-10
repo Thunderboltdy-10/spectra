@@ -115,6 +115,8 @@ export default defineSchema({
     recap: v.optional(v.string()),
     /** What matters next; the part of the brief that's always there. */
     ahead: v.optional(v.string()),
+    /** Mondays: last week in a few sentences, shown as Your week. */
+    week: v.optional(v.string()),
     suggestions: v.optional(v.array(briefSuggestionValidator)),
     /** What memory says is done or not theirs, from the lists the brief read. */
     settled: v.optional(briefSettledValidator),
@@ -124,6 +126,7 @@ export default defineSchema({
         day: v.string(),
         recap: v.optional(v.string()),
         ahead: v.optional(v.string()),
+        week: v.optional(v.string()),
         suggestions: v.optional(v.array(briefSuggestionValidator)),
         settled: v.optional(briefSettledValidator),
       }),
@@ -3695,6 +3698,15 @@ export default defineSchema({
     sorting: v.optional(v.boolean()),
     /** When sorting was switched on: older emails are sorted only up to SORT_BACKLOG (mail/sorting.ts). */
     sortingSince: v.optional(v.number()),
+    /** "Keep my email in Spectra" (convex/mailStore.ts): on unless switched off. */
+    keep: v.optional(v.boolean()),
+    /** Where the provider's changes were read up to: Graph's delta link, or Gmail's history id. */
+    keepCursor: v.optional(v.string()),
+    keptAt: v.optional(v.number()),
+    /** When a read of the provider was last queued, so a burst of pings queues one. */
+    keepQueuedAt: v.optional(v.number()),
+    /** Reads that failed in a row; each waits longer, and after the last it waits for the next ping. */
+    keepFailures: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -3752,6 +3764,36 @@ export default defineSchema({
    * What inbox sorting kept of an email (05, "AI and Mail"): its headers, the
    * first 200 characters and its lane, for 30 days. Only while sorting is on.
    */
+  /**
+   * A received email kept in Spectra (convex/mailStore.ts, 05-mail.md "Kept
+   * email"): its headers and its words as plain text, so the AI, the morning
+   * brief and search read it without asking the provider. Never its HTML or
+   * files. Kept a year; gone with its mailbox, or when keeping is switched off.
+   */
+  mailMessages: defineTable({
+    accountId: v.id("accounts"),
+    mailboxId: v.id("mailboxes"),
+    /** The provider's id for it (Graph's immutable id, Gmail's message id). */
+    messageId: v.string(),
+    threadId: v.optional(v.string()),
+    fromAddress: v.string(),
+    fromName: v.optional(v.string()),
+    /** Who it went to, as one line. */
+    to: v.string(),
+    subject: v.string(),
+    /** The words, plain text, cut at MAIL_TEXT_CAP. */
+    text: v.string(),
+    receivedAt: v.number(),
+    unread: v.boolean(),
+    hasAttachments: v.boolean(),
+    expiresAt: v.number(),
+  })
+    .index("by_mailbox_message", ["mailboxId", "messageId"])
+    .index("by_account_received", ["accountId", "receivedAt"])
+    .index("by_expires", ["expiresAt"])
+    .searchIndex("search_text", { searchField: "text", filterFields: ["accountId"] })
+    .searchIndex("search_subject", { searchField: "subject", filterFields: ["accountId"] }),
+
   mailDigest: defineTable({
     accountId: v.id("accounts"),
     mailboxId: v.id("mailboxes"),

@@ -587,9 +587,9 @@ export async function parseQuizImport(file: File): Promise<QuizImportResult> {
         maxCompressionRatio: 1_200,
       })
     ).entries;
-    const xmlFiles = Object.entries(archive)
-      .filter(([name]) => name.toLowerCase().endsWith(".xml"))
-      .slice(0, 500);
+    const allXmlFiles = Object.entries(archive).filter(([name]) => name.toLowerCase().endsWith(".xml"));
+    // Every item the package can hold comes in (the archive reader stops at 1,000 files).
+    const xmlFiles = allXmlFiles.slice(0, 1_000);
     if (!xmlFiles.length)
       throw new Error("The QTI package does not contain XML assessment items.");
     const documents = xmlFiles.flatMap(([, bytes]) => {

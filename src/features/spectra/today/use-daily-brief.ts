@@ -32,6 +32,8 @@ export type BriefState =
       wakeTime: string;
       recap: string;
       ahead?: string;
+      /** Mondays: last week, shown as Your week. */
+      week?: string;
       suggestions: BriefSuggestion[];
       /** Deadlines memory says are done or not theirs: Home stops counting them. */
       settled?: BriefSettled[];
@@ -109,6 +111,7 @@ export function useDailyBrief(now: number | null): BriefState {
         wakeTime,
         recap: row.recap ?? "",
         ...(row.ahead ? { ahead: row.ahead } : {}),
+        ...(row.week ? { week: row.week } : {}),
         suggestions: row.suggestions as BriefSuggestion[],
         ...(row.settled?.length ? { settled: row.settled } : {}),
       };

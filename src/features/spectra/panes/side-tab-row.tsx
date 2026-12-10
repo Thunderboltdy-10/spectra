@@ -8,12 +8,18 @@ import type { PaneTab } from "./pane-model";
 import { usePanes } from "./pane-store";
 import { TAB_MIME, closePaneTab, dropIndexAt, land } from "./pane-drop";
 import { PaneTabChip, useRunningThreads } from "./main-tab-row";
+import { carryWorkBeside } from "../components/page-sides";
+import { threadHref } from "../chat/home-routes";
+import { useSpectraRouter } from "../hooks/use-spectra-router";
 
 /*
  * Side's row of tabs (01): the threads open beside, shown only while a thread
  * is in front. An artifact or a page beside brings its own header instead.
- * Closing the last thread closes the panel. A drag over the Side opens a gap
- * in this row; a drop anywhere on the Side's open middle lands at the end.
+ * It is the same row as the Library's: each tab carries its own "open as a
+ * page" and close; the button at the row's end puts the whole Side away
+ * (its tabs kept) and the page's top corner brings it back. Closing the last
+ * thread closes the panel. A drag over the Side opens a gap in this row; a
+ * drop anywhere on the Side's open middle lands at the end.
  */
 
 function useSideDrop(rowRef: React.RefObject<HTMLDivElement | null>) {
@@ -38,8 +44,9 @@ function useSideDrop(rowRef: React.RefObject<HTMLDivElement | null>) {
   return { onDragOver, onDrop, onDragLeave };
 }
 
-export function SideTabRow() {
+export function SideTabRow({ showing: shown }: { showing?: boolean } = {}) {
   const { side, sideActive, drag, over } = usePanes();
+  const router = useSpectraRouter();
   const rowRef = useRef<HTMLDivElement>(null);
   const running = useRunningThreads();
   const drop = useSideDrop(rowRef);
@@ -63,7 +70,8 @@ export function SideTabRow() {
 
   const gap = over?.pane === "side" ? over.index : null;
   const threads = side.filter((tab) => tab.kind === "thread");
-  const showing = side.find((tab) => tab.id === sideActive)?.kind === "thread";
+  const showing = shown ?? side.find((tab) => tab.id === sideActive)?.kind === "thread";
+  const frontThread = threads.some((tab) => tab.id === sideActive) ? sideActive : threads.at(-1)?.id;
   return (
     <div className="pane-row pane-row--side" hidden={!showing} data-dropping={drag ? "" : undefined} data-over={gap !== null || undefined}>
       <div ref={rowRef} className="pane-row-tabs" data-pane-row role="tablist" aria-label="Threads beside the page">
@@ -72,15 +80,21 @@ export function SideTabRow() {
             key={tab.id}
             pane="side"
             tab={tab}
-            active={tab.id === sideActive}
+            active={tab.id === frontThread}
             working={tab.kind === "thread" && running.has(tab.ref)}
             style={{ order: side.indexOf(tab) * 2 }}
             onActivate={() => usePanes.getState().activate("side", tab.id)}
             onClose={() => closePaneTab("side", tab.id)}
+            onExpand={() => {
+              carryWorkBeside();
+              closePaneTab("side", tab.id);
+              router.push(threadHref(tab.ref));
+            }}
           />
         ))}
         {gap !== null ? <span aria-hidden className="pane-gap" style={{ order: gap * 2 - 1 }} /> : null}
       </div>
+      <IconButton icon="sidePanel" label="Put the threads away" size="compact" tooltipSide="bottom" className="pane-side-tuck" onClick={() => usePanes.getState().tuckSide(true)} />
     </div>
   );
 }

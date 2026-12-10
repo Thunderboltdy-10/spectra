@@ -56,6 +56,24 @@ export type ReadyOutcome =
 
 const PLACEHOLDER_TITLE = /^(new agent|untitled( agent)?)?$/i;
 
+/** A digest of the file's bytes; empty when the browser can't make one. */
+async function fileFingerprint(file: File) {
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return "";
+  }
+}
+
+/** "Rubric", or "Rubric (2)" when a different file already has that name. */
+function distinctLabel(label: string, taken: readonly string[]) {
+  if (!taken.includes(label)) return label;
+  let count = 2;
+  while (taken.includes(`${label} (${count})`)) count += 1;
+  return `${label} (${count})`;
+}
+
 function toolGrantsFrom(toolIds: readonly string[], existing: readonly AgentTool[]): AgentTool[] {
   return TOOL_CHOICES.filter((tool) => toolIds.includes(tool.id)).map((tool) => {
     const previous = existing.find((entry) => entry.key === tool.id);
@@ -81,6 +99,8 @@ export function useAgentDraft(agentId: string) {
   const latest = useRef<AgentFoundryContent | null>(null);
   const naming = useRef({ title: "", summary: "" });
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  /** The last save failed: what the server holds is older than the page. */
+  const saveFailed = useRef(false);
 
   const canEdit = Boolean(artifact?.capabilities?.includes("modify") ?? artifact?.accessLevel === "modify");
 
@@ -150,8 +170,14 @@ export function useAgentDraft(agentId: string) {
           }),
         )
         .then(
-          () => setSaveState("saved"),
-          () => setSaveState("failed"),
+          () => {
+            saveFailed.current = false;
+            setSaveState("saved");
+          },
+          () => {
+            saveFailed.current = true;
+            setSaveState("failed");
+          },
         );
       return projected;
     },
@@ -207,13 +233,18 @@ export function useAgentDraft(agentId: string) {
     async (files: File[]) => {
       const added: Array<{ id: string; label: string }> = [];
       for (const file of files) {
-        const label = labelFromFileName(file.name);
+        const fingerprint = await fileFingerprint(file);
+        const bindings = latest.current?.foundry.evidenceBindings ?? [];
         // A file it already reads is not read twice; this answer just points at it.
-        const known = latest.current?.foundry.evidenceBindings.find((binding) => binding.label === label);
+        // The same name with other content (an updated rubric) is a new source.
+        const known = bindings.find((binding) =>
+          fingerprint && binding.fingerprint ? binding.fingerprint === fingerprint : binding.label === labelFromFileName(file.name),
+        );
         if (known) {
-          if (!added.some((entry) => entry.id === known.id)) added.push({ id: known.id, label });
+          if (!added.some((entry) => entry.id === known.id)) added.push({ id: known.id, label: known.label });
           continue;
         }
+        const label = distinctLabel(labelFromFileName(file.name), bindings.map((binding) => binding.label));
         setReading(label);
         const attachment = await readCommandAttachment(file);
         if (attachment.error || !attachment.data) {
@@ -242,6 +273,7 @@ export function useAgentDraft(agentId: string) {
           label,
           confirmed: true,
           extraction: result.extraction as EvidenceExtraction,
+          ...(fingerprint ? { fingerprint } : {}),
         };
         const current = latest.current!;
         commit(
@@ -418,6 +450,20 @@ export function useAgentDraft(agentId: string) {
   const makeReady = useCallback(
     async (justMe = false): Promise<ReadyOutcome | undefined> => {
       await queue.current.catch(() => undefined);
+      // Checks and releases read the saved draft: one older than the page would ship the wrong agent.
+      if (saveFailed.current && latest.current) {
+        setSaveState("saving");
+        const saved = await saveSpectraAgentDraft({ agentId, content: latest.current, title: naming.current.title, summary: naming.current.summary }).then(
+          () => true,
+          () => false,
+        );
+        saveFailed.current = !saved;
+        setSaveState(saved ? "saved" : "failed");
+        if (!saved) {
+          setProblem("Your latest changes didn't save, so it wasn't made ready. Check your connection and try again.");
+          return undefined;
+        }
+      }
       if (justMe) {
         const release = await run("release", "It couldn't be made ready. Try again.", () =>
           publishSpectraAgent(agentId, latest.current?.foundry.draftReleaseNotes || undefined, "internal_test"),

@@ -1027,7 +1027,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "open_in_spectra",
       description:
-        "Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a workspace or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). Use it only when they ask to see something; it opens straight away. Say it opened at a passage only when you gave that passage's region; otherwise name the section.",
+        "Show the user a place in Spectra: library, calendar, settings, devices, agents (targetId: an agent to open its page), school, analytics, a thread (targetId: its id from read_thread or search; it opens on Home), a workspace or an artifact (targetId; region: the region a search result gives, to open it at that slide, range, block or card). Use it only when they ask to see something; it opens straight away. Say it opened at a passage only when you gave that passage's region; otherwise name the section.",
       parameters: {
         type: "object",
         properties: {
@@ -1040,13 +1040,13 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
       },
       effect: "read",
       label: (args: { destination: string; targetId?: string; region?: string }) =>
-        args.destination === "artifact" ? `Opening ${titled(session, args.targetId, "your artifact")}` : `Opening ${args.destination}`,
+        args.destination === "artifact" ? `Opening ${titled(session, args.targetId, "your artifact")}` : args.destination === "thread" ? `Opening ${titled(session, args.targetId, "the conversation")}` : `Opening ${args.destination}`,
       doneLabel: (args: { destination: string; targetId?: string }) =>
-        args.destination === "artifact" ? `Opened ${titled(session, args.targetId, "your artifact")}` : `Opened ${args.destination}`,
+        args.destination === "artifact" ? `Opened ${titled(session, args.targetId, "your artifact")}` : args.destination === "thread" ? `Opened ${titled(session, args.targetId, "the conversation")}` : `Opened ${args.destination}`,
       parse: (raw) => {
         const destination = oneOf(raw, "destination", OPEN_IN_SPECTRA_DESTINATIONS);
         const targetId = optionalString(raw, "targetId", 200);
-        if ((destination === "artifact" || destination === "workspace") && !targetId) throw new ToolInputError("targetId is required.");
+        if ((destination === "artifact" || destination === "workspace" || destination === "thread") && !targetId) throw new ToolInputError("targetId is required.");
         const region = destination === "artifact" ? optionalString(raw, "region", 400) : undefined;
         return { destination, ...(targetId ? { targetId } : {}), ...(region ? { region } : {}) };
       },

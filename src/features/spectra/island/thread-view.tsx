@@ -123,12 +123,14 @@ export const ThreadView = forwardRef<
     onReply: () => void;
     /** Puts the card away; the thread stays on the rail. */
     onMinimise: () => void;
+    /** Off the island: the tab goes, the thread stays in Threads. */
+    onRemove?: () => void;
     /** Sends the chat to the Trash. */
     onDelete?: () => void;
     onPointerEnter?: () => void;
     onPointerLeave?: () => void;
   }
->(function ThreadView({ tab, engine, visible, offset, onOpenSide, onOpenPage, onReply, onMinimise, onDelete, onPointerEnter, onPointerLeave }, ref) {
+>(function ThreadView({ tab, engine, visible, offset, onOpenSide, onOpenPage, onReply, onMinimise, onRemove, onDelete, onPointerEnter, onPointerLeave }, ref) {
   const live = engine?.liveExchange?.runId === tab.runId ? engine.liveExchange : null;
   const { size, startResize, reset } = useCardSize();
   const moving = tab.status === "working" || tab.state === "needs_input";
@@ -159,9 +161,13 @@ export const ThreadView = forwardRef<
         : []),
       ...(!moving && onDelete ? [{ id: "delete", icon: "trash", label: "Delete chat", labelPolicy: "never", onSelect: onDelete } satisfies BarCommand] : []),
       // Undo lives once, under the reply beside the work it changed (ReplyWork), not here as well.
-      { id: "minimise", icon: "close", label: "Minimise", labelPolicy: "never", onSelect: onMinimise },
+      // Folding the card keeps the tab; the cross takes the thread off the island (it stays in Threads).
+      { id: "minimise", icon: "chevronDown", label: "Minimise", labelPolicy: "never", onSelect: onMinimise },
+      ...(!moving && onRemove
+        ? [{ id: "remove", icon: "close", label: "Remove from island", labelPolicy: "never", onSelect: onRemove } satisfies BarCommand]
+        : []),
     ],
-    [engine, followed, moving, onDelete, onMinimise, onOpenPage, onOpenSide, tab.runId],
+    [engine, followed, moving, onDelete, onMinimise, onOpenPage, onOpenSide, onRemove, tab.runId],
   );
 
   return (
@@ -216,7 +222,8 @@ export const ThreadView = forwardRef<
         </div>
         <AdaptiveBar commands={commands} plan={PLAN} label="Thread commands" layer="toast" className="max-w-[60%] flex-none" />
       </header>
-      <div key={tab.threadId} className="island-content-in h-[min(var(--island-thread-h),72vh)] min-h-0 overflow-hidden rounded-b-[inherit]">
+      {/* As tall as the thread, up to the size the card was given: a short thread leaves no empty card. */}
+      <div key={tab.threadId} className="island-content-in flex max-h-[min(var(--island-thread-h),72vh)] min-h-0 flex-col overflow-hidden rounded-b-[inherit] [&>*]:min-h-0 [&>*]:flex-[0_1_auto]">
         <ThreadConversation threadId={tab.threadId} compact liveExchange={live} onOpenArtifact={openWork} />
       </div>
     </div>

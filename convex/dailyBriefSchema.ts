@@ -5,7 +5,7 @@ import { v } from "convex/values";
  * BriefSuggestion): what to make, ask, open or add, and whether it was done.
  */
 export const briefSuggestionValidator = v.object({
-  kind: v.union(v.literal("make"), v.literal("ask"), v.literal("open"), v.literal("task"), v.literal("add")),
+  kind: v.union(v.literal("make"), v.literal("ask"), v.literal("open"), v.literal("task"), v.literal("add"), v.literal("reply")),
   title: v.string(),
   why: v.string(),
   prompt: v.optional(v.string()),

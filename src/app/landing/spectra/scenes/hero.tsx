@@ -316,7 +316,7 @@ export function Hero({ film = false }: { film?: boolean } = {}) {
           >
             <ShowcaseTime.Provider value={time}>
               <div ref={homeRef} className="sp-home">
-                <HomeDay mockup onAllThreads={() => undefined} />
+                <HomeDay mockup />
               </div>
             </ShowcaseTime.Provider>
           </Window>

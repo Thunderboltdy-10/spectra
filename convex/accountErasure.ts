@@ -565,6 +565,7 @@ const ACCOUNT_TABLES: TableStep[] = [
     },
   ),
   drain((ctx, id, n) => ctx.db.query("providerChannels").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("mailMessages").withIndex("by_account_received", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("mailDigest").withIndex("by_account_lane_received", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("emailEnvelopes").withIndex("by_account_updated", (q) => q.eq("accountId", id)).take(n)),

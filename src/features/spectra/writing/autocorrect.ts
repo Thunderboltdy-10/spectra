@@ -7,6 +7,7 @@
 
 import { ENGLISH_PAIRS, ENGLISH_WORDS, SPANISH_WORDS } from "./autocorrect-table";
 import { certain, type WordList } from "./spelling";
+import { detectLanguage } from "./proofing/language";
 
 export type AutocorrectChoices = {
   /** Misspelt words. */
@@ -81,7 +82,9 @@ function words(text: string, choices: AutocorrectChoices, place: AutocorrectPlac
   const plain = typed.toLowerCase().replace(/’/g, "'");
   if (choices.ignored.has(plain)) return text;
 
-  const language = languageOf(`${place.earlier ?? ""} ${ahead}`, place.list);
+  // The paragraph's own words come first: a Spanish paragraph after English ones is Spanish, and its words are not English typos.
+  const own = detectLanguage(ahead, /^es/i.test(place.language ?? "") ? "es" : "en");
+  const language = own === "es" ? "spanish" : own && own !== "en" ? "other" : languageOf(`${place.earlier ?? ""} ${ahead}`, place.list);
   const english = language === "english" || (language === null && !/^(?!en)/i.test(place.language ?? "en"));
   const spanish = language === "spanish" || (language === null && /^es/i.test(place.language ?? ""));
   const lower = typed === typed.toLowerCase();

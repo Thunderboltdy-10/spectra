@@ -588,7 +588,8 @@ layoutSuite("user message content sizing", () => {
               overflow: bubble.scrollWidth - bubble.clientWidth, text: bubble.textContent,
               whitespace: getComputedStyle(bubble).whiteSpace };
           });
-          if (prompt === "Hi.") expect(sizes.bubble).toBeLessThan(100);
+          // A short prompt hugs its words (the bubble is a little roomier since the chat polish).
+          if (prompt === "Hi.") expect(sizes.bubble).toBeLessThan(112);
           expect(sizes.bubble).toBeLessThanOrEqual(sizes.column * 0.82 + 1);
           expect(Math.abs(sizes.right)).toBeLessThan(1);
           expect(sizes.overflow).toBeLessThanOrEqual(1);

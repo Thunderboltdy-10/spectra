@@ -261,13 +261,78 @@
 .pane-side {
   transition: box-shadow var(--motion-base) var(--ease-standard);
 }
+/* The Side's row is the Library's row: the same height (its line meets the
+   page's), the same tabs with their close inside, and the Side's own line
+   running from the sheet's top to its foot. */
 .pane-row--side {
-  height: 40px;
+  height: 42px;
   flex: none;
-  padding: 0 8px;
+  gap: 4px;
+  padding: 0 6px 0 8px;
   border-bottom: 1px solid var(--border-subtle);
   border-left: 1px solid var(--border-subtle);
-  background: color-mix(in oklab, var(--bg-elevated) 70%, var(--bg-primary));
+}
+.pane-row--side .pane-row-tabs {
+  gap: 6px;
+}
+.pane-row--side .pane-tab {
+  height: 32px;
+  min-width: 120px;
+  max-width: 236px;
+  flex: none;
+  padding-right: 3px;
+  border: 1px solid transparent;
+  animation-duration: 240ms;
+}
+.pane-row--side .pane-tab:hover {
+  background: var(--bg-hover);
+}
+.pane-row--side .pane-tab[data-active] {
+  border-color: color-mix(in oklab, var(--brand-primary) 36%, var(--border-default));
+  background: var(--bg-elevated);
+  box-shadow:
+    inset 0 2px var(--brand-primary),
+    0 1px 6px rgb(27 20 12 / 0.06);
+}
+.pane-row--side .pane-tab::after {
+  content: none;
+}
+.pane-row--side .pane-tab-body {
+  padding-left: 10px;
+  gap: 6px;
+}
+.pane-row--side .pane-tab-glyph {
+  color: var(--text-secondary);
+}
+.pane-row--side .pane-tab-close {
+  margin-right: 0;
+  opacity: 1;
+}
+.pane-row--side .pane-tab-expand {
+  opacity: 0;
+}
+.pane-row--side .pane-tab:is(:hover, :focus-within, [data-active]) .pane-tab-expand {
+  opacity: 1;
+}
+.pane-row--side .pane-row-tabs:has(.pane-tab:nth-of-type(9)) .pane-tab:not([data-active]) .pane-tab-title {
+  max-width: none;
+}
+.pane-side-tuck {
+  flex: none;
+}
+/* Put away, the Side's button waits in the page's top corner, where it stood. */
+.pane-side-reopen {
+  position: fixed;
+  top: 14px;
+  right: 15px;
+  z-index: var(--z-chrome);
+  animation: pane-reopen-in 260ms var(--ease-spring) both;
+}
+@keyframes pane-reopen-in {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
 }
 .pane-side:has(.pane-row--side[data-dropping]) {
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent), inset 0 0 36px color-mix(in oklab, var(--accent) 6%, transparent);
@@ -387,6 +452,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pane-tab,
+  .pane-side-reopen,
   .pane-slot,
   .pane-side-page,
   .pane-side-zone,

@@ -992,19 +992,49 @@
   border-radius: 2px;
 }
 
-.passport-prompt {
-  max-height: 260px;
-  overflow: auto;
-  padding: 12px 14px;
+/* The prompt to take to the other AI: a box of its own, readable whole, one press to copy. */
+.passport-copybox {
+  display: grid;
   border: 1px solid var(--card-border);
   border-radius: var(--radius-md);
   background: var(--bg-secondary);
-  font-family: var(--font-sans);
-  font-size: var(--text-caption);
-  line-height: 1.5;
+  overflow: hidden;
+  transition: border-color 200ms var(--ease-standard);
+}
+.passport-copybox[data-copied] {
+  border-color: color-mix(in oklab, var(--brand-primary) 45%, var(--card-border));
+}
+.passport-copybox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 6px 6px 14px;
+  border-bottom: 1px solid var(--card-border);
+}
+.passport-copybox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-micro);
+  color: var(--text-secondary);
+}
+.passport-copybox-body {
+  position: relative;
+  max-height: 168px;
+  margin: 0;
+  overflow: auto;
+  padding: 12px 14px 14px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  line-height: 1.6;
   white-space: pre-wrap;
   color: var(--text-secondary);
-  user-select: all;
+  scrollbar-width: thin;
+}
+.passport-copybox-body:focus-visible {
+  outline: 2px solid var(--focus-ring-color, var(--accent-cyan));
+  outline-offset: -2px;
 }
 
 .passport-answer {

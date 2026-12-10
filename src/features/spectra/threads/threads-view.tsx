@@ -40,6 +40,8 @@ export const ThreadsBrowser = forwardRef<
     onChoose: (thread: SpectraThread, row: HTMLElement) => void;
     /** The thread the pointer or the keyboard is on, for a preview beside the list. */
     onPoint?: (thread: SpectraThread) => void;
+    /** Takes a thread off the island (its tab), keeping the thread: offered on the rows that have a tab. */
+    onRemoveFromIsland?: (thread: SpectraThread) => void;
     /** What the search starts with (a query handed over from elsewhere). */
     initialQuery?: string;
     /** Only the threads of this class or workspace. */
@@ -49,7 +51,7 @@ export const ThreadsBrowser = forwardRef<
     listClassName?: string;
     className?: string;
   }
->(function ThreadsBrowser({ selectedId, onChoose, onPoint, initialQuery = "", workspaceId, autoFocus, listClassName, className }, ref) {
+>(function ThreadsBrowser({ selectedId, onChoose, onPoint, onRemoveFromIsland, initialQuery = "", workspaceId, autoFocus, listClassName, className }, ref) {
   const fieldRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(initialQuery);
   const [threads, setThreads] = useState<SpectraThread[]>([]);
@@ -119,6 +121,7 @@ export const ThreadsBrowser = forwardRef<
   }, [autoFocus]);
 
   const activeIds = useMemo(() => new Set(tabs.filter((tab) => isActiveRunStatus(tab.run.status)).map((tab) => tab.threadId)), [tabs]);
+  const islandIds = useMemo(() => new Set(tabs.map((tab) => tab.threadId)), [tabs]);
   // A place's threads are read from the same pages; scrolling on reads older ones in.
   const listed = useMemo(
     () => (workspaceId ? threads.filter((thread) => threadInWorkspace(thread, workspaceId)) : threads),
@@ -211,6 +214,8 @@ export const ThreadsBrowser = forwardRef<
                         identity={threadClass(thread, book.named)}
                         onChoose={onChoose}
                         onPoint={onPoint}
+                        onIsland={islandIds.has(thread._id)}
+                        onRemove={onRemoveFromIsland && islandIds.has(thread._id) && !activeIds.has(thread._id) ? onRemoveFromIsland : undefined}
                         departs={!searching}
                       />
                     </li>
@@ -265,6 +270,8 @@ function ThreadRow({
   identity,
   onChoose,
   onPoint,
+  onIsland,
+  onRemove,
   departs,
 }: {
   thread: SpectraThread;
@@ -274,6 +281,9 @@ function ThreadRow({
   identity: ClassIdentity | null;
   onChoose: (thread: SpectraThread, row: HTMLElement) => void;
   onPoint?: (thread: SpectraThread) => void;
+  /** It has a tab on the island: marked, so the island is easy to tidy from here. */
+  onIsland: boolean;
+  onRemove?: (thread: SpectraThread) => void;
   departs: boolean;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
@@ -292,7 +302,17 @@ function ThreadRow({
       onClick={(event) => onChoose(thread, event.currentTarget)}
       onPointerEnter={onPoint ? () => onPoint(thread) : undefined}
       onFocus={onPoint ? () => onPoint(thread) : undefined}
+      onKeyDown={
+        onRemove
+          ? (event) => {
+              if (event.key !== "Delete") return;
+              event.preventDefault();
+              onRemove(thread);
+            }
+          : undefined
+      }
       style={identity ? inkStyle(identity) : undefined}
+      data-on-island={onIsland || undefined}
       className="thread-row group"
     >
       <span className="mt-[3px] grid size-4 shrink-0 place-items-center">
@@ -309,7 +329,13 @@ function ThreadRow({
           <span data-row-title className="thread-row-title">
             {heading.title}
           </span>
-          <span className="shrink-0 text-micro tabular-nums text-[var(--text-tertiary)]">{formatRelativeTime(thread.lastMessageAt ?? thread.updatedAt)}</span>
+          {onIsland ? (
+            <span className="thread-row-island" title="On your island">
+              <span aria-hidden className="thread-row-island-tab" />
+              <span className="sr-only">On your island</span>
+            </span>
+          ) : null}
+          <span data-row-time className="shrink-0 text-micro tabular-nums text-[var(--text-tertiary)]">{formatRelativeTime(thread.lastMessageAt ?? thread.updatedAt)}</span>
         </span>
         {heading.summary ? (
           <span data-row-summary className="thread-row-summary">
@@ -329,6 +355,22 @@ function ThreadRow({
           </span>
         ) : null}
       </span>
+      {onRemove ? (
+        <span
+          role="button"
+          tabIndex={-1}
+          aria-label={`Remove ${heading.title} from the island`}
+          title="Remove from island (the thread stays in Threads)"
+          className="thread-row-remove"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove(thread);
+          }}
+        >
+          <Icon name="close" size={13} />
+        </span>
+      ) : null}
     </button>
   );
 }

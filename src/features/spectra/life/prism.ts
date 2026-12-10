@@ -850,11 +850,11 @@ export class PrismBody {
   }
 
   /** The pointer enters or leaves. Entering turns it round once, away from the pointer. */
-  hover(on: boolean) {
+  hover(on: boolean, turn = true) {
     if (on === this.hovering) return;
     this.hovering = on;
     this.settled = false;
-    if (on && Math.abs(this.w[1]) < 4) this.spin(1, this.leanTarget[0] < 0 ? -1 : 1);
+    if (on && turn && Math.abs(this.w[1]) < 4) this.spin(1, this.leanTarget[0] < 0 ? -1 : 1);
     if (!on) this.leanTarget = [0, 0];
   }
 

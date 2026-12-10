@@ -116,6 +116,25 @@ const appearanceSchema = z.object({
   folderLook: z.enum(["peek", "plain"]).default("peek"),
   /** Folders switched to the other look from the folder itself. */
   folderLookFlipped: z.array(z.string().max(64)).max(300).default([]),
+  /** Home's sections in this person's order, each shown or not (Edit view); empty is Spectra's own Home. */
+  homeSections: z
+    .array(z.object({ id: z.string().max(32), shown: z.boolean() }))
+    .max(16)
+    .default([]),
+  /** Places pinned to Home's Shortcuts: pages, workspaces, folders and works, in order. */
+  homeShortcuts: z
+    .array(
+      z.object({
+        kind: z.enum(["page", "workspace", "folder", "work"]),
+        id: z.string().max(128),
+        title: z.string().max(160),
+        href: z.string().max(400),
+        glyph: z.string().max(40).optional(),
+        color: z.string().max(40).optional(),
+      }),
+    )
+    .max(24)
+    .default([]),
 });
 
 const computeSchema = z.object({

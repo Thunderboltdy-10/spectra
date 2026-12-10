@@ -233,10 +233,9 @@ describe("Live Dock V2", () => {
     const island = read("src/features/spectra/island/island.tsx");
     expect(island).toContain("threadId: focus?.threadId ?? null");
     expect(island).toContain("slot?.startNewThread?.();");
-    // The thread panel's width state is its intent; the row allocator turns
-    // intents into actual widths (`allocateWorkbenchPanes`).
-    expect(shell).toContain("width={paneWidths.thread ?? liveThreadPanelWidth}");
-    expect(shell).toContain('notePaneIntent("thread", next)');
+    // A conversation opens as a tab of the shared side panes, as on every page;
+    // the panes keep its width (panes store), not the shell.
+    expect(shell).toContain('panes.open("side", threadSeed(thread.id, thread.title))');
     const runHook = read("src/features/spectra/ai/use-spectra-run.ts");
     expect(runHook).toContain("options?.threadId === null");
     // Tabs open their thread on hover and on Enter, and Delete dismisses a done one.

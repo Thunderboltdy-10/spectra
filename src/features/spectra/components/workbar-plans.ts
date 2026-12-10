@@ -125,14 +125,14 @@ const document: WorkbarPlan = {
       ...more("group:Review", "group:Find"),
     ],
     Format: [
-      ...fold("Order", "Blocks"),
+      ...fold("Order", "Blocks", "Proofing"),
       ...hide("format.clear"),
       ...fold("Styles"),
       ...more("group:Order", "group:Blocks"),
       ...fold("Lists", "Paragraph"),
       ...more("group:Styles", "group:Lists"),
       ...fold("Font"),
-      ...more("group:Paragraph"),
+      ...more("group:Paragraph", "group:Proofing"),
     ],
     Insert: [
       ...fold("Breaks", "Math"),

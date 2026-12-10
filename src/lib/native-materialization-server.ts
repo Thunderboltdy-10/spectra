@@ -9,15 +9,29 @@ import type { EffectiveSyncPolicy } from "../../shared/sync-policy";
 
 /** Native bytes still advance in Spectra when desktop writeback is disabled. */
 export async function writableNativeReplica<T extends { kind: string; state: string; mountId?: Id<"bridgeMounts"> }>(workId: Id<"spectraArtifacts">, replicas: readonly T[]) {
-  // The newest present copy: with one folder synced on two computers, an older
-  // copy may not have caught up yet.
-  const local = replicas
-    .filter(replica => replica.kind === "local" && replica.state !== "unavailable")
-    .sort((left, right) => ((right as { updatedAt?: number }).updatedAt ?? 0) - ((left as { updatedAt?: number }).updatedAt ?? 0))[0];
+  const local = pickWritableLocal(replicas);
   if (!local) return undefined;
   const policy = await convexQuery<{ itemId: Id<"spectraArtifacts">; mountId?: Id<"bridgeMounts"> }, EffectiveSyncPolicy>(
     "syncPolicy:effective", { itemId: workId, ...(local.mountId ? { mountId: local.mountId } : {}) });
   return policy.protectedOriginal || policy.contentDirection === "bidirectional" || policy.contentDirection === "spectra-to-local" ? local : undefined;
+}
+
+type ReplicaLike = { kind: string; state: string; updatedAt?: number; revision?: string; contentHash?: string };
+
+/**
+ * Which computer's copy a change is written to. With one folder synced on two
+ * computers, the copy in step with Spectra's comes first: a change is built on
+ * Spectra's version, and an AI edit is only admitted onto a copy that holds
+ * exactly it (nativeAiCommit). A copy that merely scanned last may not have
+ * caught up. Among copies equally in step, the newest.
+ */
+export function pickWritableLocal<T extends { kind: string; state: string }>(replicas: readonly T[]): T | undefined {
+  const cloud = replicas.find(replica => replica.kind === "cloud") as (T & ReplicaLike) | undefined;
+  const held = cloud?.contentHash ?? cloud?.revision;
+  const inStep = (replica: T & ReplicaLike) => Boolean(held) && (replica.contentHash ?? replica.revision) === held && replica.revision === cloud?.revision;
+  return (replicas as readonly (T & ReplicaLike)[])
+    .filter(replica => replica.kind === "local" && replica.state !== "unavailable")
+    .sort((left, right) => Number(inStep(right)) - Number(inStep(left)) || (right.updatedAt ?? 0) - (left.updatedAt ?? 0))[0];
 }
 
 /**

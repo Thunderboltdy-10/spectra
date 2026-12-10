@@ -19,6 +19,8 @@ const isPublicRoute = createRouteMatcher([
   "/desktop/latest",
   // Signing in the desktop app: the page signs this browser in itself first.
   "/desktop/sign-in",
+  // The desktop app's Ctrl+Space island: signed out, it only says to sign in.
+  "/overlay",
   "/api/spectra/public(.*)",
   // The scheduled connector worker authenticates with a short-lived HMAC in
   // the route itself. Interactive actions still call requireActor(), so

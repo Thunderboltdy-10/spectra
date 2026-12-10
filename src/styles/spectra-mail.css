@@ -30,6 +30,11 @@
 .mail-frame[data-side="closed"] {
   --mail-side-w: 64px;
 }
+/* Arriving, the sidebar is already as it was left: no fold plays until the kept one is in place. */
+.mail-frame:not([data-settled]),
+.mail-frame:not([data-settled]) * {
+  transition: none !important;
+}
 
 .mail-side-shell {
   position: relative;
@@ -411,7 +416,7 @@
   padding: 1px 7px;
   border-radius: var(--radius-pill);
   background: var(--brand-primary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: center;
@@ -958,7 +963,7 @@ button.mail-row-pick:hover .mail-row-tick,
   padding: 0 8px;
   border-radius: var(--radius-pill);
   background: var(--bg-hover);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   color: var(--text-secondary);
@@ -2506,7 +2511,7 @@ button.mail-row-pick:hover .mail-row-tick,
   padding: 1px 6px;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--brand-primary) 14%, transparent);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   text-align: center;

@@ -798,11 +798,13 @@
 
 .work-stack-folder-front {
   position: absolute;
-  inset: 40px 0 0;
+  inset: auto 0 0;
   display: flex;
-  min-height: 0;
+  height: max(86px, 46%);
   flex-direction: column;
-  padding: 14px 10px 12px;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 12px 16px 14px;
   border-radius: 4px 4px 14px 14px;
   background: var(--folder-front);
   box-shadow:
@@ -812,48 +814,64 @@
 }
 
 .work-stack:not([data-open]):hover .work-stack-folder-front {
-  translate: 0 3px;
+  translate: 0 4px;
   transition-duration: 200ms;
 }
 
-.work-stack-names {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  gap: 2px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
+/* Its newest works, peeking over the front's edge as sheets, each opening its work. */
+.work-stack-sheets {
+  position: absolute;
+  inset: 38px 0 0;
 }
 
-.work-stack-names button {
+.work-stack-sheets > li {
+  position: absolute;
+  top: calc(var(--sheet-index) * 30px);
+  right: calc(14px + var(--sheet-index) * 10px);
+  left: calc(14px + var(--sheet-index) * 6px);
+  transition: translate 220ms var(--ease-standard);
+}
+
+.work-stack-sheets > li:nth-child(2) {
+  rotate: -0.8deg;
+}
+
+.work-stack:not([data-open]):hover .work-stack-sheets > li {
+  translate: 0 -4px;
+}
+
+.work-stack-sheets button {
   display: flex;
   width: 100%;
-  min-width: 0;
-  align-items: center;
-  gap: 9px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  color: var(--text-primary);
-  font-family: var(--font-display);
-  font-size: 15px;
-  line-height: 1.3;
+  height: 72px;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 11px 0;
+  border-top: 3px solid var(--work-hue);
+  border-radius: 6px 6px 0 0;
+  background: var(--card-paper);
+  box-shadow: 0 0 0 1px var(--card-border);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.25;
   text-align: left;
-  transition: background-color 140ms ease;
+  transition: color 140ms ease, translate 160ms var(--ease-standard);
 }
 
-.work-stack-names button:hover,
-.work-stack-names button:focus-visible {
-  background: color-mix(in oklab, var(--folder-kraft) 16%, var(--card-paper));
+.work-stack-sheets button:hover,
+.work-stack-sheets button:focus-visible {
+  color: var(--text-primary);
   outline: none;
+  translate: 0 -3px;
 }
 
-.work-stack-names svg {
-  flex-shrink: 0;
+.work-stack-sheets svg {
+  flex: none;
+  margin-top: 1px;
   color: var(--work-hue);
 }
 
-.work-stack-names span {
+.work-stack-sheets span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -906,14 +924,6 @@
 .work-stack-fold:focus-visible {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 1px;
-}
-
-/* A stack holding many works lists them in columns rather than one long scroll. */
-.work-stack-names:has(> li:nth-child(6)) {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr));
-  align-content: start;
-  column-gap: 6px;
 }
 
 /* Folders sit in a row of their own, a little wider than a work's card. */
@@ -1066,7 +1076,7 @@
   padding: 6px 9px 0;
   border-top: 3px solid var(--sheet-hue);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
 }
 
@@ -1499,51 +1509,78 @@ button[data-shelf-place][data-gather-over]:not(.folder-card) {
   cursor: zoom-in;
 }
 
-/* The places a drag can go, risen at the top while it lasts (places-dock.tsx). */
+/* The places a drag can go, risen over the island while it lasts (places-dock.tsx). */
 .places-dock {
   position: fixed;
-  top: 64px;
-  left: 50%;
+  bottom: 104px;
+  left: var(--dock-x, 50%);
   z-index: calc(var(--z-toast) - 2);
   display: flex;
-  max-width: min(880px, calc(100vw - 48px));
+  max-width: min(920px, calc(100vw - var(--spectra-rail-width, 0px) - 48px));
   translate: -50% 0;
   align-items: center;
-  gap: 10px;
-  padding: 6px 6px 6px 14px;
-  border: 1px solid var(--border-default);
-  border-radius: 14px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-lg);
-  animation: places-dock-rise 140ms var(--ease-standard, ease-out);
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--card-border, var(--border-default));
+  border-radius: 16px;
+  background: var(--card-paper, var(--bg-elevated));
+  box-shadow:
+    0 1px 2px rgb(40 28 80 / 0.06),
+    0 18px 44px -18px color-mix(in oklab, var(--brand-primary) 34%, rgb(0 0 0 / 0.3));
+  animation: places-dock-rise 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .places-dock-label {
   flex: none;
+  padding-left: 8px;
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
 .places-dock-list {
   display: flex;
   min-width: 0;
+  align-items: center;
   gap: 4px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
+  /* Places past either end fade, so there is clearly more to scroll to. */
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 28px), transparent);
+  padding-inline: 10px 22px;
+}
+
+.places-dock-list::-webkit-scrollbar {
+  display: none;
 }
 
 .places-dock-place {
+  position: relative;
   display: inline-flex;
   max-width: 200px;
   flex: none;
   align-items: center;
   gap: 7px;
-  height: 32px;
-  padding: 0 10px 0 5px;
-  border-radius: 9px;
+  height: 34px;
+  padding: 0 11px 0 6px;
+  border-radius: 10px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 13.5px;
   transition: background-color var(--motion-fast, 120ms) ease, color var(--motion-fast, 120ms) ease;
+}
+
+/* The way back up comes first, quieter. */
+.places-dock-place[data-up] {
+  color: var(--text-tertiary);
+}
+
+.places-dock-rule {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  margin-inline: 4px;
+  background: var(--border-default);
 }
 
 .places-dock-place.is-over,
@@ -1553,24 +1590,94 @@ button[data-shelf-place][data-gather-over]:not(.folder-card) {
   box-shadow: inset 0 0 0 1.5px var(--brand-primary);
 }
 
+/* Held over, a place fills from the left until it opens. */
+.places-dock-place.is-holding::after,
+.places-dock-back.is-holding::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 3px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--brand-primary);
+  transform-origin: 0 50%;
+  animation: places-dock-hold 650ms linear both;
+}
+
+.places-dock-back.is-holding::after {
+  animation-duration: 450ms;
+}
+
+@keyframes places-dock-hold {
+  from { transform: scaleX(0); }
+}
+
+.places-dock-back {
+  position: relative;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+
+.places-dock-here {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.places-dock-empty {
+  flex: none;
+  padding-inline: 8px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+
 .places-dock-glyph {
   display: grid;
   width: 22px;
   height: 22px;
   flex: none;
   place-items: center;
-  border-radius: 7px;
 }
 
 @keyframes places-dock-rise {
   from {
     opacity: 0;
-    translate: -50% -6px;
+    translate: -50% 10px;
+    scale: 0.97;
   }
 }
 
+/* Where a work carried to the screen's edge will open (places-dock.tsx, useEdgeSnap). */
+.edge-snap-preview {
+  position: fixed;
+  z-index: calc(var(--z-toast) - 3);
+  border: 1.5px solid color-mix(in oklab, var(--brand-primary) 55%, transparent);
+  border-radius: 18px;
+  background: color-mix(in oklab, var(--brand-primary) 9%, transparent);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  pointer-events: none;
+  animation: edge-snap-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --snap-left: calc(var(--spectra-rail-width, 0px) + 10px);
+}
+
+.edge-snap-preview[data-side="right"] { inset: 10px 10px 10px calc(50% + var(--spectra-rail-width, 0px) / 2); }
+.edge-snap-preview[data-side="right"][data-panel] { left: max(calc(100% - 640px), calc(50% + var(--spectra-rail-width, 0px) / 2)); }
+.edge-snap-preview[data-side="left"] { inset: 10px calc(50% - var(--spectra-rail-width, 0px) / 2) 10px var(--snap-left); }
+.edge-snap-preview[data-side="top"] { inset: 10px 10px 50% var(--snap-left); }
+.edge-snap-preview[data-side="bottom"] { inset: 50% 10px 10px var(--snap-left); }
+
+@keyframes edge-snap-in {
+  from { opacity: 0; scale: 0.98; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .places-dock {
+  .places-dock,
+  .edge-snap-preview {
     animation: none;
   }
 }

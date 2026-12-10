@@ -2,6 +2,7 @@
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { Icon } from "@/components/icons";
 import { WorkingMark } from "@/components/ui/skeleton";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -36,6 +37,10 @@ export type RailHandlers = {
   onPress: (tab: IslandTab) => void;
   onMenu: (tab: IslandTab, x: number, y: number) => void;
   onPointerDown: (tab: IslandTab, event: ReactPointerEvent<HTMLButtonElement>) => void;
+  /** Off the island, the thread kept: the cross a finished tab shows under the pointer. */
+  onRemove: (tab: IslandTab) => void;
+  /** Ctrl (or Cmd) adds a tab to the picked ones or takes it out; Shift picks the run from the last one picked. */
+  onPick: (tab: IslandTab, intent: "toggle" | "range") => void;
 };
 
 export function IslandRail({
@@ -49,6 +54,7 @@ export function IslandRail({
   tabRefs,
   dividerRef,
   bottom,
+  follows,
   maxWidth,
   handlers,
   waiting,
@@ -59,6 +65,7 @@ export function IslandRail({
   rests,
   onRest,
   onReadAll,
+  picked,
 }: {
   play: readonly IslandTab[];
   done: readonly IslandTab[];
@@ -74,6 +81,8 @@ export function IslandRail({
   dividerRef: RefObject<HTMLSpanElement | null>;
   /** Where the bar's top edge is, from the bottom of the island. */
   bottom: number;
+  /** The bar only grew (a new line): the rail moves with it at once instead of gliding after it. */
+  follows?: boolean;
   maxWidth: number;
   handlers: RailHandlers;
   /** Questions put aside, by thread: the tab counts them until they are answered. */
@@ -89,6 +98,8 @@ export function IslandRail({
   onRest: (where: IslandRest) => void;
   /** Several threads have something new: they can all be marked read at once. */
   onReadAll?: (() => void) | null;
+  /** Tabs picked together (Ctrl or Shift and a click), for one action on all of them. */
+  picked?: ReadonlySet<string>;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const focusRef = useRef<HTMLSpanElement>(null);
@@ -123,16 +134,19 @@ export function IslandRail({
       tabRefs={tabRefs}
       handlers={handlers}
       waiting={waiting.get(item.threadId) ?? 0}
+      picked={picked?.has(item.runId) ?? false}
     />
   );
   return (
     <div
       role="toolbar"
-      aria-label="Spectra threads"
+      aria-label={picked?.size ? `Spectra threads, ${picked.size} picked: right-click one for what to do with them, Escape clears` : "Spectra threads"}
       data-island-rail
+      data-picking={picked?.size ? "" : undefined}
       data-band-overhang
       data-raised={raised || undefined}
       data-settled={settled || undefined}
+      data-follows={follows || undefined}
       inert={!raised}
       onKeyDown={onKeyDown}
       // Three threads across, all three readable: a third of the room between the ends
@@ -169,7 +183,8 @@ export function IslandRail({
       >
       {focusTitle ? (
         <span ref={focusRef} data-rail-tab data-current style={{ "--order": order++ } as CSSProperties} className="island-rail-tab">
-          <Icon name="conversations" size={13} className="text-[var(--text-tertiary)]" />
+          {/* A thread the page has open, finished and read: the same tick a read tab shows. */}
+          <Icon name="done" size={14} className="text-[var(--text-tertiary)]" />
           <span className="min-w-0 truncate">{tabTitle(focusTitle)}</span>
         </span>
       ) : null}
@@ -280,6 +295,7 @@ function RailTab({
   tabRefs,
   handlers,
   waiting,
+  picked,
 }: {
   tab: IslandTab;
   order: number;
@@ -290,6 +306,7 @@ function RailTab({
   tabRefs: RefObject<Map<string, HTMLButtonElement>>;
   handlers: RailHandlers;
   waiting: number;
+  picked: boolean;
 }) {
   const state = railState(tab);
   const finished = useJustFinished(state);
@@ -307,10 +324,11 @@ function RailTab({
       data-state={state}
       data-finished={finished || undefined}
       data-current={current || undefined}
+      data-picked={picked || undefined}
       data-life-working={tab.status === "working" ? "" : undefined}
-      aria-label={`${tab.title}: ${waiting ? `${waiting} question${waiting === 1 ? "" : "s"} waiting` : tab.caption}`}
+      aria-label={`${picked ? "Picked: " : ""}${tab.title}: ${waiting ? `${waiting} question${waiting === 1 ? "" : "s"} waiting` : tab.caption}`}
       aria-pressed={current}
-      aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Delete"
+      aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Delete Control+Space Shift+Space"
       style={{ "--order": order } as CSSProperties}
       onPointerEnter={() => {
         // Its card opens on hover: start reading the thread now.
@@ -318,13 +336,29 @@ function RailTab({
         handlers.onHover(tab);
       }}
       onPointerLeave={() => handlers.onLeave(tab)}
-      onPointerDown={(event) => handlers.onPointerDown(tab, event)}
-      onClick={() => handlers.onPress(tab)}
+      onPointerDown={(event) => {
+        // Picking is a click, not the start of a drag.
+        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+        handlers.onPointerDown(tab, event);
+      }}
+      onClick={(event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey) {
+          event.preventDefault();
+          handlers.onPick(tab, event.shiftKey ? "range" : "toggle");
+          return;
+        }
+        handlers.onPress(tab);
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
         handlers.onMenu(tab, event.clientX, event.clientY);
       }}
       onKeyDown={(event) => {
+        if (event.key === " " && (event.ctrlKey || event.shiftKey)) {
+          event.preventDefault();
+          handlers.onPick(tab, event.shiftKey ? "range" : "toggle");
+          return;
+        }
         if (event.key !== "Enter") return;
         event.preventDefault();
         handlers.onPress(tab);
@@ -340,6 +374,21 @@ function RailTab({
           {waiting}
         </span>
       ) : null}
+      {state === "working" || state === "needs" ? null : (
+        <span
+          aria-hidden
+          data-tab-remove
+          title="Remove from island (the thread stays in Threads)"
+          className="island-tab-remove"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            handlers.onRemove(tab);
+          }}
+        >
+          <Icon name="close" size={11} />
+        </span>
+      )}
     </button>
   );
 }
@@ -390,14 +439,23 @@ export type RailSeat = { height: number; width: number; radius: number };
  * straight part. It follows the shape as it changes and grows.
  */
 export function useRailSeat(shape: string | null, find: () => HTMLElement | null | undefined) {
-  const [seat, setSeat] = useState<(RailSeat & { shape: string }) | null>(null);
+  const [seat, setSeat] = useState<(RailSeat & { shape: string; follows: boolean }) | null>(null);
   useLayoutEffect(() => {
     const element = shape ? find() : null;
     if (!shape || !element || typeof ResizeObserver === "undefined") return;
-    // Delivered after layout and before paint, so the rail is never a frame behind its shape.
+    // Delivered after layout and before paint, and drawn in that same frame, so the rail is never behind its shape.
+    // The same shape growing (a new line in the field) is followed at once; only a change of shape glides.
     const observer = new ResizeObserver(() => {
       const radius = parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0;
-      setSeat({ shape, height: element.offsetHeight, width: element.offsetWidth, radius: Math.min(radius, element.offsetHeight / 2) });
+      flushSync(() =>
+        setSeat((before) => ({
+          shape,
+          follows: before?.shape === shape,
+          height: element.offsetHeight,
+          width: element.offsetWidth,
+          radius: Math.min(radius, element.offsetHeight / 2),
+        })),
+      );
     });
     observer.observe(element);
     return () => observer.disconnect();

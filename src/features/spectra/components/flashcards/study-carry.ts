@@ -15,6 +15,8 @@ export type CarriedStudy = {
   typedCorrect: boolean | undefined;
   typingChoice: boolean | undefined;
   ratings: Record<SpectraFlashcardRating, number>;
+  /** The grade each card in the queue was given, by its place, so a card graded again counts once. */
+  grades?: Array<[number, SpectraFlashcardRating]>;
 };
 
 /** A carried session is for the deck that mounts next, not one opened later. */

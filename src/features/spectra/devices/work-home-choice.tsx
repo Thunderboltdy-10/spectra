@@ -32,6 +32,8 @@ export type Computers = "one" | "several";
 
 export const RECOMMENDED: Record<Computers, WorkStorage> = { one: "device_backup", several: "cloud" };
 
+const BACKUP_PROMISE = "A copy is saved online once a day, so losing this computer costs a day at most";
+
 const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; note: string; impacts: Impact[] }> = [
   {
     value: "device_only",
@@ -49,7 +51,7 @@ const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; note: string; 
     note: "Best if this computer could be lost",
     impacts: [
       { good: true, text: "Opens and saves instantly, even offline" },
-      { good: true, text: "A copy is saved online once a day, so losing this computer costs a day at most" },
+      { good: true, text: BACKUP_PROMISE },
       { good: true, text: "Your other computers open it from the backup" },
       { good: false, text: "Other computers see changes after the next backup, not on every edit" },
     ],
@@ -66,6 +68,14 @@ const CHOICES: ReadonlyArray<{ value: WorkStorage; label: string; note: string; 
     ],
   },
 ];
+
+/** The backup line, said for how often it actually runs. */
+function backupPromise(everyHours: number | undefined) {
+  if (!everyHours || everyHours === 24) return BACKUP_PROMISE;
+  const span = everyHours < 24 ? `${everyHours} hours` : everyHours === 168 ? "a week" : `${Math.round(everyHours / 24)} days`;
+  const often = everyHours < 24 ? `every ${everyHours} hours` : everyHours === 168 ? "once a week" : `every ${Math.round(everyHours / 24)} days`;
+  return `A copy is saved online ${often}, so losing this computer costs ${span} of work at most`;
+}
 
 const COMPUTER_ANSWERS = [
   { value: "one", label: "one computer" },
@@ -136,9 +146,11 @@ function ChoiceCard({
   selected,
   recommended,
   unavailable,
+  backupEveryHours,
   onChoose,
 }: {
   choice: (typeof CHOICES)[number];
+  backupEveryHours?: number;
   selected: boolean;
   recommended: boolean;
   unavailable: string | null;
@@ -167,7 +179,7 @@ function ChoiceCard({
         {choice.impacts.map((impact) => (
           <span key={impact.text} className="work-home-impact" data-good={impact.good}>
             <span aria-hidden className="work-home-impact-mark" />
-            {impact.text}
+            {impact.text === BACKUP_PROMISE ? backupPromise(backupEveryHours) : impact.text}
           </span>
         ))}
       </span>
@@ -510,6 +522,7 @@ export function WorkHomeChoice({
             choice={choice}
             selected={value === choice.value}
             recommended={recommended === choice.value}
+            backupEveryHours={settings?.backupEveryHours}
             unavailable={
               lockedUntil && value !== choice.value
                 ? lockWords

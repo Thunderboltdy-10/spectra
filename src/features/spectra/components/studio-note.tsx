@@ -110,6 +110,7 @@ export function StudioNote({
   wide = false,
   role = "status",
   quiet = false,
+  everyOpen = false,
 }: {
   artifactId: string;
   /** What it says now: a new identity is a new note, even after the last was closed. */
@@ -124,13 +125,17 @@ export function StudioNote({
   role?: "alert" | "status" | "note";
   /** Goes straight to the mark beside the title instead of floating over the work first. */
   quiet?: boolean;
+  /** Floats over the work again each time it is opened, closed or not before. */
+  everyOpen?: boolean;
 }) {
   const slot = useContext(SlotContext);
   const tray = useContext(TrayContext);
   const [closed, setClosed] = useState<{ artifactId: string; identity: unknown } | null>(null);
   const id = `${artifactId}:${String(identity)}`;
   const remembered = useClosedNotice(id, keep ?? "visit");
-  const [settledHere, setSettledHere] = useState(() => settled.has(id));
+  const [settledHere, setSettledHere] = useState(() => !everyOpen && settled.has(id));
+  // Opened again, it is news again.
+  useEffect(() => (everyOpen ? () => void settled.delete(id) : undefined), [everyOpen, id]);
   const hovered = useRef(false);
   const isClosed = (closed?.artifactId === artifactId && closed.identity === identity) || Boolean(keep && remembered.closed);
   const hide = () => {
@@ -141,7 +146,7 @@ export function StudioNote({
     settled.add(id);
     setSettledHere(true);
   };
-  const resting = Boolean(tray) && (quiet || settledHere || settled.has(id) || slot === null);
+  const resting = Boolean(tray) && (quiet || settledHere || (!everyOpen && settled.has(id)) || slot === null);
 
   // A new note floats for a moment, longer while the pointer is on it.
   useEffect(() => {

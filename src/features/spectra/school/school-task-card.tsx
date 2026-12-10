@@ -166,7 +166,7 @@ export function SchoolTaskBody({ recordId, onOpenWork }: { recordId: string; onO
         </section>
       ) : null}
 
-      {task.keepsOwn ? <TaskNotes key={recordId} initial={task.notes} save={(notes) => setNotes({ recordId: recordId as Id<"externalRecords">, notes })} /> : null}
+      {task.keepsOwn ? <TaskNotes key={recordId} id={recordId} initial={task.notes} save={(notes) => setNotes({ recordId: recordId as Id<"externalRecords">, notes })} /> : null}
 
       <section className="school-task-work" aria-label="Your work for this task">
         <p className="school-task-label">Your work</p>
@@ -207,13 +207,16 @@ export function SchoolTaskBody({ recordId, onOpenWork }: { recordId: string; onO
 }
 
 /** The student's own words on the task, saved as they pause. */
-function TaskNotes({ initial, save }: { initial: string; save: (notes: string) => Promise<unknown> }) {
-  const [value, setValue] = useState(initial);
-  const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
+/** Notes that haven't reached the server yet, by task: closing the card doesn't lose them. */
+const unsavedNotes = new Map<string, string>();
+
+function TaskNotes({ id, initial, save }: { id: string; initial: string; save: (notes: string) => Promise<unknown> }) {
+  const [value, setValue] = useState(() => unsavedNotes.get(id) ?? initial);
+  const [state, setState] = useState<"idle" | "saving" | "saved" | "failed">(() => (unsavedNotes.has(id) ? "failed" : "idle"));
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef(save);
   latest.current = save;
-  const pending = useRef<string | null>(null);
+  const pending = useRef<string | null>(unsavedNotes.get(id) ?? null);
 
   const flush = useCallback(() => {
     window.clearTimeout(timer.current);
@@ -223,12 +226,17 @@ function TaskNotes({ initial, save }: { initial: string; save: (notes: string) =
     setState("saving");
     latest
       .current(notes)
-      .then(() => setState("saved"))
+      .then(() => {
+        if (unsavedNotes.get(id) === notes) unsavedNotes.delete(id);
+        if (pending.current === null) setState("saved");
+      })
       .catch((error) => {
-        setState("idle");
+        // The text stays, and is what Try again sends unless a newer one is waiting.
+        pending.current ??= notes;
+        setState("failed");
         toast.error(sentenceOf(error, "Your notes didn't save. Try again."));
       });
-  }, []);
+  }, [id]);
   useEffect(() => flush, [flush]);
 
   return (
@@ -236,8 +244,13 @@ function TaskNotes({ initial, save }: { initial: string; save: (notes: string) =
       <span className="school-task-label">
         Your notes
         <span className="school-task-saved" data-state={state} aria-live="polite">
-          {state === "saving" ? "Saving" : state === "saved" ? "Saved" : ""}
+          {state === "saving" ? "Saving" : state === "saved" ? "Saved" : state === "failed" ? "Not saved" : ""}
         </span>
+        {state === "failed" ? (
+          <button type="button" className="school-task-retry" onClick={flush}>
+            Try again
+          </button>
+        ) : null}
       </span>
       <textarea
         value={value}
@@ -246,6 +259,7 @@ function TaskNotes({ initial, save }: { initial: string; save: (notes: string) =
         onChange={(event) => {
           setValue(event.target.value);
           pending.current = event.target.value;
+          unsavedNotes.set(id, event.target.value);
           setState("idle");
           window.clearTimeout(timer.current);
           timer.current = window.setTimeout(flush, NOTES_SAVE_MS);

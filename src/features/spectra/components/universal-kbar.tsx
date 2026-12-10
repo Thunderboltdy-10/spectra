@@ -62,6 +62,12 @@ import {
   type Glyph,
 } from "../find/find-rows";
 import { useOutsideFinds } from "../find/use-outside-finds";
+import { looksLikePrompt } from "../find/prompt-like";
+import { OverlayIsland } from "../find/overlay-island";
+import { desktopInvoke } from "../desktop/desktop";
+import { COMMAND_HANDOFF_EVENT, commandHandoffPath, readCommandHandoff, withoutCommandHandoff, type CommandHandoff } from "../desktop/command-handoff";
+import { useRunTabs } from "../island/run-tabs";
+import { threadName } from "../threads/threads-model";
 import { syncNowFailure } from "../sync/manual-sync";
 
 /*
@@ -151,20 +157,41 @@ const NEW_ACTIONS = () => (newActions ??= [
 /** Where the box has been narrowed to, by Tab. */
 type Scope =
   | { kind: "inside"; nodeId: string; name: string }
-  | { kind: "move"; nodeIds: string[]; name: string };
+  | { kind: "move"; nodeIds: string[]; name: string }
+  /** Only artifacts: what Recent's search in the sidebar opens. */
+  | { kind: "works"; name: string };
+
+const WORKS_ONLY: readonly TreeNode["kind"][] = ["work"];
 
 const THINGS: readonly TreeNode["kind"][] = ["folder", "workspace", "work", "thread"];
 const PLACES_ONLY: readonly TreeNode["kind"][] = ["folder", "workspace"];
 
-export function UniversalKBar() {
+/** Where Spectra's window stands, from the overlay's corner (overlay.rs, `Place`). */
+type WindowPlace = { x: number; y: number; width: number; height: number };
+
+/**
+ * Find. As a dialog over the page (Ctrl+K), or as the Ctrl+Space overlay of
+ * Spectra for desktop (`variant="overlay"`, the /overlay page): there it is the
+ * island at the top of the screen, its threads as tabs over it and Find's rows
+ * under it, and whatever it opens opens in Spectra's window while the island
+ * glides down to that window's own.
+ */
+export function UniversalKBar({ variant = "dialog" }: { variant?: "dialog" | "overlay" } = {}) {
+  const overlay = variant === "overlay";
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const router = useRouter();
+  const appRouter = useRouter();
+  /** The overlay's way out: Spectra's window opens `path` (set below, once `launch` exists). */
+  const launchRef = useRef<(path: string) => void>(() => undefined);
+  const router = useMemo(
+    () => (overlay ? { ...appRouter, push: (href: string) => launchRef.current(href) } : appRouter),
+    [appRouter, overlay],
+  );
   const convex = useConvex();
   const { following } = useFollowAi();
   const { preferences, replace: replacePreferences } = useSpectraPreferences();
   const motionLevel = useSpectraMotion();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(overlay);
   const [leaving, setLeaving] = useState(false);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<Scope | null>(null);
@@ -178,7 +205,7 @@ export function UniversalKBar() {
   const [activeRunIds, setActiveRunIds] = useState<readonly string[]>(
     () => spectraBus.getQuery("run.active")?.runIds ?? [],
   );
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const treeActions = useTreeActions();
   const syncNow = useMutation(api.bridge.syncNow);
@@ -216,24 +243,32 @@ export function UniversalKBar() {
     );
   }, [activeRunIds, following, preferences.ai.continueCurrentConversation]);
 
-  const openKBar = useCallback(() => {
+  const openKBar = useCallback((request?: { only?: "works" }) => {
     setOpen(true);
     setParametersFor(null);
     setConfirming(null);
     setResultMessage(null);
     setQuery("");
-    setScope(null);
+    setScope(request?.only === "works" ? { kind: "works", name: "Artifacts" } : null);
     setSelected(0);
   }, []);
 
   /** `leaving`: the box is opening another page, so it goes at once instead of fading over it. */
+  const launchingRef = useRef(false);
   const closeKBar = useCallback((leaving = false) => {
+    if (overlay) {
+      // What it does next may open Spectra (a launch); otherwise the overlay steps away.
+      window.setTimeout(() => {
+        if (!launchingRef.current) void desktopInvoke("overlay_hide").catch(() => undefined);
+      }, 120);
+      return;
+    }
     setLeaving(leaving);
     setOpen(false);
     setParametersFor(null);
     setConfirming(null);
     setRunning(false);
-  }, []);
+  }, [overlay]);
 
   useEffect(
     () => spectraBus.on("shell.openCommandBar", openKBar),
@@ -241,6 +276,7 @@ export function UniversalKBar() {
   );
 
   useEffect(() => {
+    if (overlay) return;
     const onShortcut = (event: globalThis.KeyboardEvent) => {
       if (event.key.toLowerCase() !== "k" || !(event.metaKey || event.ctrlKey) || event.altKey) return;
       event.preventDefault();
@@ -248,7 +284,7 @@ export function UniversalKBar() {
     };
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
-  }, [open, openKBar]);
+  }, [open, openKBar, overlay]);
 
   // Opening reads the device's index and asks once what changed; who is
   // signed in decides which admin pages are places.
@@ -276,14 +312,19 @@ export function UniversalKBar() {
     inputRef.current?.focus();
   }, [open, parametersFor, confirming]);
 
-  const listing = open && !parametersFor && !confirming;
   const term = query.trim();
+  /* Longer typing is a request: the list steps aside and Enter sends it, no
+     "Ask Spectra" row to pick first. Inside a scope it stays a search. */
+  const prompting = open && !parametersFor && !confirming && !scope && looksLikePrompt(query);
+  const listing = open && !parametersFor && !confirming && !prompting;
 
   // Things, from the Library index on this device (a worker once it is large).
   const indexRequest: IndexRequest | null = !listing
     ? null
     : scope?.kind === "move"
       ? term ? { kind: "search", term, kinds: PLACES_ONLY } : { kind: "quick", view: "recent", kinds: PLACES_ONLY }
+      : scope?.kind === "works"
+        ? term ? { kind: "search", term, kinds: WORKS_ONLY } : { kind: "quick", view: "recent", kinds: WORKS_ONLY }
       : term
         ? { kind: "search", term, kinds: THINGS, ...(scope ? { scopeNodeId: scope.nodeId } : {}) }
         : scope
@@ -296,7 +337,7 @@ export function UniversalKBar() {
   const semantic = useSemanticSearch(query, {
     kinds: [...KBAR_SEMANTIC_KINDS],
     limit: 12,
-    enabled: listing && !scope && term.length > 1,
+    enabled: listing && (!scope || scope.kind === "works") && term.length > 1,
     openItemIds: [context.activeArtifactId, context.activeThreadId].filter((id): id is string => Boolean(id)),
   });
   const outside = useOutsideFinds(scope ? "" : query, listing);
@@ -319,6 +360,22 @@ export function UniversalKBar() {
       const rows = destinationRows(indexRows, term, new Set(scope.nodeIds));
       return rows.length ? [{ key: "places", title: "Move to", rows }] : [];
     }
+    // Artifacts alone: by name and by what is in them, nothing else the box can do.
+    if (scope?.kind === "works") {
+      if (!term) return scopedGroups(indexRows, term).map((group) => ({ ...group, title: "Recent" }));
+      return findGroups({
+        query,
+        places: [],
+        commands: [],
+        actions: [],
+        indexRows,
+        semantic: semanticKBarResults(semantic.results).filter((result) => result.kind === "artifact"),
+        recent: [],
+        outside: [],
+        looks: [],
+        whereIs: (workId) => libraryIndex.workNode(workId),
+      }).filter((group) => group.key !== "ask");
+    }
     if (scope) return scopedGroups(indexRows, term);
     return findGroups({
       query,
@@ -335,6 +392,11 @@ export function UniversalKBar() {
   }, [actions, commands, indexRows, outside.finds, outside.looks, places, query, scope, semantic.results, term]);
   const rows = useMemo(() => flatRows(groups), [groups]);
   const searching = listing && term.length > 1 && (outside.searching || (semantic.status === "loading" && !semantic.results.length));
+
+  // Emptied (opened again, or cleared), the field is one line again.
+  useEffect(() => {
+    if (!query && inputRef.current) inputRef.current.style.height = "";
+  }, [query]);
 
   // A new answer puts the cursor back on the best match.
   useEffect(() => setSelected(0), [query, scope]);
@@ -451,11 +513,46 @@ export function UniversalKBar() {
       // happened in a toast; navigation and opening show their own result.
       if (effect === "toggle" || effect === "mutate") toast.success(message);
     } catch (error) {
+      // The overlay has no page or panel to tell: Spectra's window runs it (command-handoff.ts).
+      const handoff = overlay && error instanceof Error && error.message.startsWith("APPLICATION_COMMAND_HANDLER_UNAVAILABLE")
+        ? commandHandoffPath(entry.command.id, params)
+        : null;
+      if (handoff) {
+        launchRef.current(handoff);
+        return;
+      }
       setResultMessage(commandFailureMessage(error, entry.label));
     } finally {
       setRunning(false);
     }
-  }, [closeKBar, dispatch, readCurrentContext]);
+  }, [closeKBar, dispatch, overlay, readCurrentContext]);
+
+  // Spectra's window: a command the overlay handed over, from the open page or on arrival.
+  const runHandoff = useCallback((handoff: CommandHandoff) => {
+    const command = APP_COMMANDS.find((candidate) => candidate.id === handoff.commandId);
+    if (!command || command.visibility === "internal") return;
+    const entry: KBarEntry = { id: `command:${command.id}`, command, label: command.title, description: command.description, score: 0 };
+    void executeEntry(entry, handoff.params);
+  }, [executeEntry]);
+  useEffect(() => {
+    if (overlay) return;
+    const onHandoff = (event: Event) => {
+      const detail = (event as CustomEvent<CommandHandoff | undefined>).detail;
+      if (detail && typeof detail.commandId === "string") runHandoff(detail);
+    };
+    window.addEventListener(COMMAND_HANDOFF_EVENT, onHandoff);
+    return () => window.removeEventListener(COMMAND_HANDOFF_EVENT, onHandoff);
+  }, [overlay, runHandoff]);
+  const arrivedHandoff = overlay ? null : readCommandHandoff(new URLSearchParams(searchParams.toString()));
+  const arrivedKey = arrivedHandoff ? searchParams.toString() : null;
+  useEffect(() => {
+    if (!arrivedKey) return;
+    const handoff = readCommandHandoff(new URLSearchParams(arrivedKey));
+    appRouter.replace(withoutCommandHandoff(pathname, new URLSearchParams(arrivedKey)));
+    if (handoff) runHandoff(handoff);
+    // Once per address that carries one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrivedKey]);
 
   const startEntry = useCallback((entry: KBarEntry) => {
     const availability = entry.command.availability(commandContext);
@@ -536,6 +633,18 @@ export function UniversalKBar() {
     }
   }, [closeKBar, openArtifact, outside]);
 
+  const ask = useCallback((text: string) => {
+    if (!text.trim()) return;
+    if (overlay) {
+      // Home sends it as a new thread the moment it arrives (chat-shell.tsx, `prompt`).
+      launchRef.current(`/home?prompt=${encodeURIComponent(text.trim())}`);
+      return;
+    }
+    closeKBar();
+    // The island sends it from the page in view, so Spectra knows where the question was asked.
+    spectraBus.emit("island.compose", { text: text.trim(), send: true });
+  }, [closeKBar, overlay]);
+
   const runRow = useCallback((row: FindRow) => {
     switch (row.kind) {
       case "command":
@@ -569,9 +678,7 @@ export function UniversalKBar() {
         return;
       }
       case "ask":
-        closeKBar();
-        // The island sends it from the page in view, so Spectra knows where the question was asked.
-        spectraBus.emit("island.compose", { text: row.text, send: true });
+        ask(row.text);
         return;
       default:
         break;
@@ -588,13 +695,94 @@ export function UniversalKBar() {
       else if (thing.type === "workspace") void openRoute(workspaceHref(thing.workspaceId));
       else void openRoute(threadHref(thing.threadId));
     }
-  }, [addOutside, closeKBar, dispatch, fillIn, openArtifact, openRoute, router, scope, startEntry, syncNow, treeActions]);
+  }, [addOutside, ask, closeKBar, dispatch, fillIn, openArtifact, openRoute, router, scope, startEntry, syncNow, treeActions]);
+
+  /* The overlay: the island's glide down to Spectra's own, and its threads as tabs. */
+  const headRef = useRef<HTMLDivElement>(null);
+  const [landing, setLanding] = useState<{ x: number; y: number } | null>(null);
+  const runTabs = useRunTabs({ enabled: overlay });
+  const islandTabs = useMemo(
+    () =>
+      overlay
+        ? runTabs
+            .filter((tab) => !tab.hiddenAt)
+            .slice()
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+            .slice(0, 5)
+            .map((tab) => ({ threadId: tab.threadId, title: threadName(tab.thread), working: tab.run.status === "running" || tab.run.status === "queued" }))
+        : [],
+    [overlay, runTabs],
+  );
+  useEffect(() => {
+    if (!overlay) return;
+    launchRef.current = (path: string) => {
+      if (launchingRef.current) return;
+      launchingRef.current = true;
+      const head = headRef.current?.getBoundingClientRect();
+      const glide = (place: WindowPlace | null) => {
+        // Spectra's island sits at the bottom middle of its window.
+        const target = place
+          ? { x: place.x + place.width / 2, y: place.y + place.height - 64 }
+          : { x: window.innerWidth / 2, y: window.innerHeight - 64 };
+        setLanding(head ? { x: target.x - (head.left + head.width / 2), y: target.y - (head.top + head.height / 2) } : { x: 0, y: 0 });
+      };
+      void desktopInvoke<WindowPlace | null>("overlay_open", { path }).then(
+        (place) => {
+          glide(place);
+          window.setTimeout(() => void desktopInvoke("overlay_hide").catch(() => undefined), motionLevel.reduced ? 80 : 640);
+        },
+        () => {
+          // Not in the desktop app (a browser trying /overlay): the glide, then the page.
+          glide(null);
+          window.setTimeout(() => window.location.assign(path), motionLevel.reduced ? 80 : 640);
+        },
+      );
+    };
+  }, [motionLevel.reduced, overlay]);
+  useEffect(() => {
+    if (!overlay) return;
+    const reset = () => {
+      launchingRef.current = false;
+      setLanding(null);
+      setQuery("");
+      setScope(null);
+      setParametersFor(null);
+      setConfirming(null);
+      setResultMessage(null);
+      setSelected(0);
+    };
+    const onShow = () => {
+      reset();
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    };
+    window.addEventListener("spectra-overlay-show", onShow);
+    window.addEventListener("spectra-overlay-hide", reset);
+    return () => {
+      window.removeEventListener("spectra-overlay-show", onShow);
+      window.removeEventListener("spectra-overlay-hide", reset);
+    };
+  }, [overlay]);
 
   const onDialogKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Keys from a portalled list (an open Select) bubble through React but
     // belong to that list: its Escape closes the list, not this step.
     if (!event.currentTarget.contains(event.target as Node)) return;
+    // The overlay has no dialog to step back for it: Escape does it here.
+    if (overlay && event.key === "Escape") {
+      event.preventDefault();
+      if (confirming) setConfirming(null);
+      else if (parametersFor) setParametersFor(null);
+      else if (scope) setScope(null);
+      else void desktopInvoke("overlay_hide").catch(() => undefined);
+      return;
+    }
     if (parametersFor || confirming) return;
+    // A request, or Shift+Enter on anything typed: Spectra is asked at once.
+    if (event.key === "Enter" && !event.nativeEvent.isComposing && term && (prompting || (event.shiftKey && !scope))) {
+      event.preventDefault();
+      ask(query);
+      return;
+    }
     if (event.key === "Backspace" && scope && !query) {
       event.preventDefault();
       setScope(null);
@@ -621,39 +809,19 @@ export function UniversalKBar() {
       ? "Check this first"
       : scope?.kind === "move"
         ? "Which folder?"
-        : scope
+        : scope?.kind === "works"
+          ? "Find an artifact"
+          : scope
           ? `Find in ${scope.name}`
           : "Find anything, or ask Spectra";
 
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) closeKBar();
-      }}
-    >
-      <DialogContent
-        aria-describedby={undefined}
-        hideCloseButton
-        onKeyDown={onDialogKeyDown}
-        onEscapeKeyDown={(event) => {
-          // Escape steps back one level; only the list closes the bar.
-          if (confirming) setConfirming(null);
-          else if (parametersFor) setParametersFor(null);
-          else if (scope) setScope(null);
-          else return;
-          event.preventDefault();
-        }}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          inputRef.current?.focus();
-        }}
-        overlayClassName={leaving ? "find-leaving" : undefined}
-        className={`find-box top-[12vh] max-w-[680px] translate-y-0 gap-0 overflow-hidden p-0${leaving ? " find-leaving" : ""}`}
-      >
-        <DialogTitle className="sr-only">Find anything</DialogTitle>
-        <div className="find-head">
-          <Icon name="search" size={18} className="find-head-glyph" />
+  const body = (
+    <>
+        <div ref={headRef} className="find-head" data-prompting={prompting || undefined}>
+          <span className="find-head-glyph" aria-hidden="true">
+            <Icon name="search" size={18} className="find-head-search" />
+            <SpectraMark size={18} className="find-head-mark" />
+          </span>
           <AnimatePresence initial={false}>
             {scope && !parametersFor && !confirming ? (
               <motion.button
@@ -665,23 +833,35 @@ export function UniversalKBar() {
                 exit={{ opacity: 0, scale: 0.86 }}
                 transition={{ type: "spring", stiffness: 520, damping: 32 }}
                 onClick={() => setScope(null)}
-                aria-label={scope.kind === "move" ? `Moving ${scope.name}. Press to stop` : `Only in ${scope.name}. Press to look everywhere`}
+                aria-label={scope.kind === "move" ? `Moving ${scope.name}. Press to stop` : scope.kind === "works" ? "Only artifacts. Press to look for everything" : `Only in ${scope.name}. Press to look everywhere`}
               >
-                {scope.kind === "move" ? <>Move <span className="find-scope-name">{scope.name}</span> to</> : <>In <span className="find-scope-name">{scope.name}</span></>}
+                {scope.kind === "move" ? (
+                  <>Move <span className="find-scope-name">{scope.name}</span> to</>
+                ) : scope.kind === "works" ? (
+                  <span className="find-scope-name">{scope.name}</span>
+                ) : (
+                  <>In <span className="find-scope-name">{scope.name}</span></>
+                )}
                 <Icon name="chevronRight" size={12} />
               </motion.button>
             ) : null}
           </AnimatePresence>
-          <input
+          <textarea
             ref={inputRef}
+            rows={1}
             value={parametersFor || confirming ? "" : query}
             onChange={(event) => {
               setQuery(event.target.value);
               setResultMessage(null);
+              // The field grows with a request, a few lines at most.
+              const field = event.currentTarget;
+              field.style.height = "auto";
+              field.style.height = `${Math.min(field.scrollHeight, 152)}px`;
             }}
             placeholder={placeholder}
             aria-label="Find anything, or ask Spectra"
             aria-controls="find-list"
+            spellCheck={prompting}
             aria-activedescendant={current ? `find-${current.id}` : undefined}
             role="combobox"
             aria-expanded={listing}
@@ -743,7 +923,7 @@ export function UniversalKBar() {
           </div>
         ) : (
           <>
-            <div ref={listRef} id="find-list" role="listbox" aria-label="Results" className="find-list">
+            <div ref={listRef} id="find-list" role="listbox" aria-label="Results" className="find-list" hidden={prompting}>
               {groups.map((group) => (
                 <div key={group.key} role="group" aria-label={group.title ?? "Ask Spectra"} className="find-group" data-group={group.key}>
                   {group.title ? <p className="find-group-title" aria-hidden="true">{group.title}</p> : null}
@@ -765,19 +945,73 @@ export function UniversalKBar() {
                   })}
                 </div>
               ))}
-              {!rows.length && scope ? <p className="find-quiet">{scope.kind === "move" ? "No folder by that name." : `Nothing in ${scope.name} by that name.`}</p> : null}
+              {!rows.length && scope ? <p className="find-quiet">{scope.kind === "move" ? "No folder by that name." : scope.kind === "works" ? "No artifact by that name." : `Nothing in ${scope.name} by that name.`}</p> : null}
             </div>
             <div className="find-foot">
+              {prompting ? (
+                <span className="find-keys" aria-hidden="true">
+                  <Key>Enter</Key><span>Send to Spectra</span>
+                  <Key>Esc</Key><span>Close</span>
+                </span>
+              ) : (
               <span className="find-keys" aria-hidden="true">
                 <Key>↑</Key><Key>↓</Key><span>Move</span>
                 <Key>Enter</Key><span>{current?.kind === "ask" ? "Ask" : current?.kind === "outside" ? "Add" : "Open"}</span>
                 {current && canFill(current, query) ? <><Key>Tab</Key><span>{(current.kind === "thing" && current.container) || (current.kind === "action" && current.action.asksWhere) ? "Narrow" : "Fill in"}</span></> : null}
+                {term && !scope ? <><Key>Shift</Key><Key>Enter</Key><span>Ask</span></> : null}
                 <Key>Esc</Key><span>{scope ? "Back" : "Close"}</span>
               </span>
+              )}
               {resultMessage ? <span role="status" className="find-status">{resultMessage}</span> : null}
             </div>
           </>
         )}
+    </>
+  );
+
+  if (overlay) {
+    return (
+      <OverlayIsland
+        landing={landing}
+        reduced={motionLevel.reduced}
+        tabs={islandTabs}
+        onTab={(threadId) => launchRef.current(threadHref(threadId))}
+        onAway={() => void desktopInvoke("overlay_hide").catch(() => undefined)}
+        onKeyDown={onDialogKeyDown}
+      >
+        {body}
+      </OverlayIsland>
+    );
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) closeKBar();
+      }}
+    >
+      <DialogContent
+        aria-describedby={undefined}
+        hideCloseButton
+        onKeyDown={onDialogKeyDown}
+        onEscapeKeyDown={(event) => {
+          // Escape steps back one level; only the list closes the bar.
+          if (confirming) setConfirming(null);
+          else if (parametersFor) setParametersFor(null);
+          else if (scope) setScope(null);
+          else return;
+          event.preventDefault();
+        }}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          inputRef.current?.focus();
+        }}
+        overlayClassName={leaving ? "find-leaving" : undefined}
+        className={`find-box top-[12vh] max-w-[680px] translate-y-0 gap-0 overflow-hidden p-0${leaving ? " find-leaving" : ""}`}
+      >
+        <DialogTitle className="sr-only">Find anything</DialogTitle>
+        {body}
       </DialogContent>
     </Dialog>
   );

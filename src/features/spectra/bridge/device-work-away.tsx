@@ -4,6 +4,9 @@ import { EditorSkeleton } from "../components/editor-skeleton";
 import { StudioExit } from "../components/studio-exit";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useConvexAuth } from "convex/react";
+import { useQuery } from "@/features/spectra/data/use-kept-query";
+import { api } from "../../../../convex/_generated/api";
 import { accountStorageRevision } from "@/lib/account-storage-scope";
 import { bridgeUnavailableReason, useBridgeAvailability } from "./availability";
 import { relayStoreCall } from "./device-relay";
@@ -39,10 +42,18 @@ export function useDeviceWorkAway(artifact: Placed, checkRelay = false) {
   return "This artifact is kept on another of your computers. Open it there, or move it to the cloud from that computer.";
 }
 
-/** For a row in a list: the reason it can't open here, once that's actually known. */
+/**
+ * For a row in a list: the reason it can't open here, once that's actually
+ * known. Backed up (every choice but keeping work only on the computer), an
+ * away work still opens here, from its backup, so it is not shown as out of
+ * reach: the editor says it is the backup.
+ */
 export function useDeviceWorkAwayNote(artifact: Placed | undefined) {
   const away = useDeviceWorkAway(artifact ?? {});
-  return away === "checking" ? null : away;
+  const { isAuthenticated } = useConvexAuth();
+  const settings = useQuery(api.deviceWorks.settings, isAuthenticated && artifact?.storageHome === "device" ? {} : "skip");
+  if (away === "checking" || !away) return null;
+  return settings && settings.storage !== "device_only" ? null : away;
 }
 
 export function DeviceWorkAway({ title, reason, noBackup }: { title: string; reason: string | "checking"; noBackup?: boolean }) {

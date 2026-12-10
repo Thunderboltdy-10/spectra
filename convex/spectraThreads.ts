@@ -1454,6 +1454,10 @@ export const agentHistory = query({
           ...(message.role === "assistant" && Array.isArray(record(message.metadata).answers) ? { answers: record(message.metadata).answers } : {}),
           // Course guides the run read, so the next run starts with them instead of reading again.
           ...(message.role === "assistant" && Array.isArray(message.metadata?.carriedReads) ? { carriedReads: message.metadata.carriedReads } : {}),
+          // What the reply read, in short, so a follow-up knows what is already known.
+          ...(message.role === "assistant" && typeof record(message.metadata).readDigest === "string" ? { readDigest: String(record(message.metadata).readDigest).slice(0, 4_000) } : {}),
+          // The sources the reply cited, so a follow-up can cite them again without searching again.
+          ...(message.role === "assistant" && Array.isArray(record(message.metadata).sources) ? { sources: (record(message.metadata).sources as unknown[]).slice(0, 12) } : {}),
           // The runtime that wrote the reply, so a run can tell it is taking the conversation over.
           ...(message.role === "assistant" && typeof record(message.metadata).answeredWith === "string" ? { answeredWith: record(message.metadata).answeredWith } : {}),
         })),

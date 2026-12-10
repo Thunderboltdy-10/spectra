@@ -2462,32 +2462,57 @@ export function formatCalculatedCell(
   }
 }
 
+/**
+ * Rows of CSV or tab-separated text. A quote opens a quoted cell only at the
+ * cell's start, so 12" or 5'11" in plain text stays as written. Blank rows are
+ * dropped unless `keepBlankRows` (a pasted range keeps its gaps; only the
+ * blank rows at its end go).
+ */
 export function parseDelimited(
   text: string,
   delimiter = text.includes("\t") ? "\t" : ",",
+  options: { keepBlankRows?: boolean } = {},
 ) {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
   let quoted = false;
+  let atStart = true;
   for (let index = 0; index <= text.length; index += 1) {
     const character = text[index] ?? "\n";
-    if (character === '"') {
-      if (quoted && text[index + 1] === '"') {
+    if (quoted) {
+      if (character === '"' && text[index + 1] === '"') {
         cell += '"';
         index += 1;
-      } else quoted = !quoted;
-    } else if (!quoted && character === delimiter) {
+      } else if (character === '"') quoted = false;
+      else cell += index < text.length ? character : "";
+      continue;
+    }
+    if (character === '"' && atStart) {
+      quoted = true;
+      atStart = false;
+    } else if (character === delimiter) {
       row.push(cell);
       cell = "";
-    } else if (!quoted && (character === "\n" || character === "\r")) {
+      atStart = true;
+    } else if (character === "\n" || character === "\r") {
       if (character === "\r" && text[index + 1] === "\n") index += 1;
       row.push(cell);
       cell = "";
-      if (row.some((value) => value.length > 0)) rows.push(row);
+      atStart = true;
+      if (options.keepBlankRows || row.some((value) => value.length > 0)) rows.push(row);
       row = [];
-    } else cell += character;
+    } else {
+      cell += character;
+      atStart = false;
+    }
   }
+  if (quoted) {
+    row.push(cell);
+    rows.push(row);
+  }
+  if (options.keepBlankRows)
+    while (rows.length && rows.at(-1)!.every((value) => value.length === 0)) rows.pop();
   return rows;
 }
 

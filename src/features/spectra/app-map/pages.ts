@@ -21,6 +21,8 @@ const PAGES: readonly PageManifest[] = [
     audience: MEMBERS,
     rail: { order: 0, glyph: "home" },
     openCommand: "app.page.chat",
+    // A conversation opens on Home: the AI shows one the way it shows an artifact.
+    follow: { key: "thread", target: { query: "threadId", at: "/home" }, keywords: ["chat", "conversation", "thread", "earlier chat"], ui: ["app.thread.open"], example: "th1" },
     sections: [
       { id: "brief", title: "Your day", purpose: "The greeting, the morning brief and what is due." },
       { id: "recent", title: "Pick up where you left off", purpose: "Artifacts opened lately." },
@@ -437,6 +439,7 @@ const PAGES: readonly PageManifest[] = [
   { id: "landing.film", route: "/landing/film/[shot]", parent: "landing", title: "Film", purpose: "One shot of the landing film.", aiPurpose: "A landing film shot.", audience: "public", since: FIRST },
   { id: "sign-in", route: "/sign-in/[[...sign-in]]", title: "Sign in", purpose: "Sign in to Spectra.", aiPurpose: "Sign-in.", audience: "public", since: FIRST },
   { id: "sign-up", route: "/sign-up/[[...sign-up]]", title: "Sign up", purpose: "Make a Spectra account.", aiPurpose: "Sign-up.", audience: "public", since: FIRST },
+  { id: "desktop.overlay", route: "/overlay", title: "Spectra from anywhere", purpose: "Find anything or ask Spectra from any app, with the desktop shortcut.", aiPurpose: "The desktop shortcut's find-and-ask window, shown over other apps.", audience: "public", since: { release: "2026.12", note: "Ctrl+Space opens Spectra over any app: find, run a command or ask." } },
   { id: "desktop.sign-in", route: "/desktop/sign-in", title: "Sign in to Spectra for desktop", purpose: "Sign the desktop app in.", aiPurpose: "Desktop sign-in.", audience: "public", since: FIRST },
   { id: "join", route: "/join", title: "Join your school", purpose: "Join a school with its code.", aiPurpose: "Joining a school.", audience: "public", since: FIRST },
   { id: "request-access", route: "/request-access", title: "Request access", purpose: "Ask for Spectra at your school.", aiPurpose: "Access requests.", audience: "public", since: FIRST },

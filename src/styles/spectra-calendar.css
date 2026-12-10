@@ -103,7 +103,7 @@
 .cal-mini-weekday {
   padding: 0 0 4px;
   text-align: center;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-tertiary);
 }
@@ -798,7 +798,7 @@
   background: var(--accent-coral);
   box-shadow: 0 0 0 2px var(--cal-sheet, var(--bg-primary));
   transform: translateY(-50%);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -867,7 +867,7 @@
   padding: 0 4px;
   border-radius: var(--radius-pill);
   background: var(--block-ink, var(--entry-ink));
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   color: var(--card-paper);
@@ -1102,7 +1102,7 @@
 
 .cal-month-entry-time {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
 }
@@ -1259,7 +1259,7 @@
   padding: 1px 7px;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--brand-primary) 9%, transparent);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   color: var(--brand-primary);
 }
@@ -1298,7 +1298,7 @@
 }
 
 .cal-tt-period small {
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
 }
@@ -1408,7 +1408,7 @@
   padding: 0 5px;
   border-radius: var(--radius-pill);
   background: var(--lesson-ink);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--card-paper);
 }
@@ -2133,6 +2133,23 @@
 
 .tasks-fold-head[aria-expanded="true"] .tasks-fold-caret {
   transform: rotate(90deg);
+}
+
+.tasks-fold-more {
+  margin: 6px 0 0 24px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard);
+}
+
+.tasks-fold-more:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 
 .tasks-empty {

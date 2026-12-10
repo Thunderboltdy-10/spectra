@@ -1,5 +1,6 @@
 "use client";
 
+import { RuntimeLogo } from "../ai/runtime-logo";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown } from "@/components/icons/glyph-icons";
@@ -10,7 +11,8 @@ import { CrossfadeText } from "../motion/motion-primitives";
 import type { SpectraLiveExchange } from "../ai/use-spectra-run";
 import type { AnsweredInput } from "../ai/harness-exchange";
 import { InlineEmphasis } from "./inline-emphasis";
-import { failedProgressTitle, pastTenseProgressTitle } from "./progress-title";
+import { failedProgressTitle, pastTenseProgressTitle, progressGlyph } from "./progress-title";
+import { Icon } from "@/components/icons/icon";
 
 const groupOpenByKey = new Map<string, boolean>();
 // When a trace saw its run finish, so a remount still says how long it worked.
@@ -23,6 +25,19 @@ export function openTraceWhenShown(persistKey: string) {
 
 /** "8s", "1m 20s", "1h 4m": how long Spectra has been at it. */
 /** "Finished with Claude Code" when the run moved off the person's runtime; the last one is named. */
+/** Who answered: "Claude Code", with its maker's mark before the name. */
+function FinishedWith({ label }: { label: string }) {
+  const name = label.replace(/^(Finished|Continued) with /, "");
+  const provider = /claude/i.test(name) ? "claude" : /codex|chatgpt|openai/i.test(name) ? "codex" : /spectra/i.test(name) ? "spectra" : null;
+  if (!provider) return <>{name}</>;
+  return (
+    <span className="inline-flex items-center gap-1 align-[-2px]">
+      <RuntimeLogo provider={provider} size={13} />
+      {name}
+    </span>
+  );
+}
+
 export function finishedWithLabel(steps: ReadonlyArray<{ id: string; title: string }>) {
   const moved = [...steps].reverse().find((step) => step.id.startsWith("runtime-move:"));
   return moved ? moved.title.replace(/^Continued with /, "Finished with ") : undefined;
@@ -111,6 +126,17 @@ function ThinkingParagraph({ text, streaming }: { text: string; streaming: boole
   );
 }
 
+/** The mark beside a step: a glow for thinking, the glyph of what it did for the rest, the working mark while it runs. */
+function TraceMark({ title, tone }: { title?: string; tone: "thinking" | "running" | "done" | "error" }) {
+  if (tone === "running") return <span className="spectra-trace-mark" data-tone="running"><WorkingMark /></span>;
+  if (tone === "thinking") return <span aria-hidden className="spectra-trace-mark" data-tone="thinking" />;
+  return (
+    <span aria-hidden className="spectra-trace-mark" data-tone={tone}>
+      <Icon name={tone === "error" ? "problem" : progressGlyph(title ?? "")} size={13} />
+    </span>
+  );
+}
+
 /** One stretch of the model's thinking, written out as it comes. */
 function ThinkingPart({
   step,
@@ -134,15 +160,15 @@ function ThinkingPart({
         if (block.heading)
           return (
             <div key={index} className="spectra-trace-line">
-              <span aria-hidden className="spectra-thinking-mark" />
-              <span className={cn("min-w-0 flex-1 text-caption font-medium text-[var(--text-secondary)]", streaming && last && "thinking-wave")}>
+              {index === 0 ? <TraceMark tone="thinking" /> : <span aria-hidden className="spectra-thinking-indent" />}
+              <span className={cn("min-w-0 flex-1 text-ui font-medium leading-5 text-[var(--text-secondary)]", streaming && last && "thinking-wave")}>
                 {pastTenseProgressTitle(block.text, !(streaming && last))}
               </span>
             </div>
           );
         return (
           <div key={index} className="spectra-trace-line">
-            {index === 0 ? <span aria-hidden className="spectra-thinking-mark" /> : <span aria-hidden className="spectra-thinking-indent" />}
+            {index === 0 ? <TraceMark tone="thinking" /> : <span aria-hidden className="spectra-thinking-indent" />}
             <ThinkingParagraph text={block.text} streaming={streaming && last} />
           </div>
         );
@@ -248,8 +274,11 @@ export function ProgressTrace({
 
   const visibleSteps = visibleTraceSteps(steps, active);
   if (continuation && !visibleSteps.length) return null;
-  const expandable = steps.length > 0;
-  const showTraceToggle = active || expandable || timed;
+  // A group of one plain step already says it all in its header: opening it would only repeat the line.
+  const sole = continuation && visibleSteps.length === 1 ? visibleSteps[0]! : undefined;
+  const saysAll = Boolean(sole && sole.kind !== "thinking" && !sole.repeats && !sole.added && !sole.removed && sole.status !== "error");
+  const expandable = steps.length > 0 && !saysAll;
+  const showTraceToggle = active || expandable || timed || saysAll;
   // The header says what Spectra is doing now, then what it did.
   const runningStep = [...steps].reverse().find((step) => step.status === "running");
   const headline = continuation
@@ -290,7 +319,7 @@ export function ProgressTrace({
         >
           <span
             className={cn(
-              "min-w-0 truncate text-caption font-medium tracking-[-0.01em] text-[var(--text-secondary)] opacity-70",
+              "min-w-0 truncate text-ui font-medium tracking-[-0.01em] text-[var(--text-secondary)] opacity-80",
               // While Spectra works, the skeleton's band of light passes along the header.
               !finished && current && "thinking-wave",
             )}
@@ -298,7 +327,7 @@ export function ProgressTrace({
             {/* Present tense becomes past tense with a quick cross-fade. */}
             <CrossfadeText value={headline} primitive="completion" />
             {elapsed ? <span className="tabular-nums"> {elapsed}</span> : null}
-            {finished && timed && finishedWith ? <span> · {finishedWith}</span> : null}
+            {finished && timed && finishedWith ? <span> · <FinishedWith label={finishedWith} /></span> : null}
           </span>
           {expandable ? (
             <ChevronDown
@@ -338,17 +367,17 @@ export function ProgressTrace({
                   initial={reduceMotion || !active ? false : { opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={revealTransition}
-                  className="py-1"
+                  className="spectra-trace-step py-1"
                 >
                   {step.kind === "thinking" ? (
                     <ThinkingPart step={step} streaming={active && step.status === "running" && index === visibleSteps.length - 1} />
                   ) : (
                     <div className="spectra-trace-line">
-                      {active && step.status === "running" ? <WorkingMark /> : <span aria-hidden className="spectra-thinking-mark" />}
+                      <TraceMark title={step.title} tone={active && step.status === "running" ? "running" : step.status === "error" ? "error" : "done"} />
                       <span
                         title={step.summary}
                         className={cn(
-                          "min-w-0 truncate text-caption font-medium text-[var(--text-secondary)]",
+                          "min-w-0 truncate text-ui font-medium leading-5 text-[var(--text-secondary)]",
                           active && step.status === "running" && "thinking-wave",
                         )}
                       >
@@ -368,7 +397,7 @@ export function ProgressTrace({
         <ul className="mb-1.5 space-y-1" aria-label="Your answers">
           {answers.map((answer) => (
             <li key={answer.toolCallId} className="flex min-w-0 items-center gap-2 text-caption text-[var(--text-secondary)]">
-              <span aria-hidden className="spectra-thinking-mark" />
+              <TraceMark title="Asked you" tone="done" />
               <span className="min-w-0 truncate">
                 {answer.question ? (
                   <span className="text-[var(--text-tertiary)]">
@@ -423,8 +452,8 @@ export function WorkedForReveal({
         aria-expanded={false}
         className="mb-1.5 flex min-w-0 cursor-pointer items-center gap-1.5 py-0.5 text-left"
       >
-        <span className={cn("min-w-0 truncate text-caption font-medium tracking-[-0.01em] text-[var(--text-secondary)] opacity-70", loading && "thinking-wave")}>
-          {error ? "The steps did not load. Try again" : <>Worked for <span className="tabular-nums">{workedDuration(durationMs)}</span>{finishedWith ? ` · ${finishedWith}` : null}</>}
+        <span className={cn("min-w-0 truncate text-ui font-medium tracking-[-0.01em] text-[var(--text-secondary)] opacity-80", loading && "thinking-wave")}>
+          {error ? "The steps did not load. Try again" : <>Worked for <span className="tabular-nums">{workedDuration(durationMs)}</span>{finishedWith ? <> · <FinishedWith label={finishedWith} /></> : null}</>}
         </span>
         <ChevronDown className="h-3.5 w-3.5 text-[var(--text-tertiary)] opacity-70" />
       </button>

@@ -43,6 +43,7 @@ import { api } from "../../../convex/_generated/api";
 import { DevicesIssueMark } from "@/features/spectra/bridge/bridge-issues";
 import { OfflineMark } from "@/features/spectra/bridge/product-offline-banner";
 import { HOME_PATH, threadHref } from "@/features/spectra/chat/home-routes";
+import { cancelPrefetchOnRest, prefetchOnRest } from "@/features/spectra/data/thread-cache";
 
 /*
  * The rail (SHELL.md, "The rail"): the prism and the name as the way home,
@@ -654,15 +655,15 @@ function RailThreads() {
         >
           Threads
         </Link>
-        <Tooltip label="All threads" side="right">
-          <Link
-            href={HOME_PATH}
-            prefetch={false}
-            aria-label="All threads"
+        <Tooltip label="Search threads" side="right">
+          <button
+            type="button"
+            aria-label="Search threads"
+            onClick={() => spectraBus.emit("threads.open", {})}
             className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
           >
             <Icon name="search" size={13} />
-          </Link>
+          </button>
         </Tooltip>
         <Tooltip label="New thread" shortcut="Ctrl Shift N" side="right">
           <button
@@ -699,6 +700,9 @@ function RailThreads() {
               <Link
                 href={threadHref(thread._id)}
                 prefetch={false}
+                onPointerEnter={() => prefetchOnRest(thread._id)}
+                onPointerLeave={cancelPrefetchOnRest}
+                onFocus={() => prefetchOnRest(thread._id)}
                 onClick={threadClick(thread)}
                 title={`${name}${place ? `, in ${place.title}` : ""}, ${formatRelativeTime(thread.lastMessageAt ?? thread.updatedAt)}`}
                 className="flex h-8 w-full items-center gap-2.5 rounded-control px-2.5 text-caption text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"

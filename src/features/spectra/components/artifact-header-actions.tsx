@@ -21,11 +21,15 @@ export type HeaderCommand = {
   onSelect: () => void;
   /** Showing right now: pressing it again puts it away. */
   pressed?: boolean;
+  /** Extra attributes for the button in the row (a command target). */
+  attrs?: Record<string, string>;
 };
 
 /** What the work's name keeps before a header command gives way. */
 export const HEADER_IDENTITY_MIN = 168;
-const COMMAND_WIDTH = 32;
+/** A long name never asks for more than this. */
+const HEADER_IDENTITY_MAX = 320;
+const COMMAND_WIDTH = 36;
 const GAP = 4;
 
 /** Commands leave from the end of the row: the last one is the least needed. */
@@ -33,17 +37,41 @@ function planOf(commands: readonly HeaderCommand[]): CollapseStep[] {
   return [...commands].reverse().map((command) => ({ toMenu: command.id }));
 }
 
+/** The width a work's name wants: its whole text, plus the kind mark, within bounds. */
+function identityWant(row: HTMLElement) {
+  const title = row.querySelector<HTMLTextAreaElement | HTMLElement>(".spectra-artifact-title");
+  const text = title instanceof HTMLTextAreaElement ? title.value || title.placeholder : title?.textContent ?? "";
+  if (!title || !text) return HEADER_IDENTITY_MIN;
+  const context = measureCanvas()?.getContext("2d");
+  if (!context) return HEADER_IDENTITY_MIN;
+  const style = getComputedStyle(title);
+  context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  // The kind mark and the gap before the name: 24 + 10, and a little air.
+  const want = context.measureText(text).width + 44;
+  return Math.round(Math.min(HEADER_IDENTITY_MAX, Math.max(HEADER_IDENTITY_MIN, want)));
+}
+
+let canvas: HTMLCanvasElement | null = null;
+function measureCanvas() {
+  if (typeof document === "undefined") return null;
+  canvas ??= document.createElement("canvas");
+  return canvas;
+}
+
 /** Which header commands step into More at this width. Pure, for tests. */
 export function shedHeaderCommands({
   commands,
   rowWidth,
   fixedWidth,
+  identityWidth = HEADER_IDENTITY_MIN,
 }: {
   commands: readonly HeaderCommand[];
   /** The whole header row. */
   rowWidth: number;
   /** The pinned controls, More and Close. */
   fixedWidth: number;
+  /** What the name in front wants: its whole width, within bounds. */
+  identityWidth?: number;
 }): Set<string> {
   const bar: BarCommand[] = commands.map((command) => ({
     id: command.id,
@@ -52,7 +80,7 @@ export function shedHeaderCommands({
     labelPolicy: "never",
   }));
   const widths = Object.fromEntries(commands.map((command) => [command.id, { full: COMMAND_WIDTH, icon: COMMAND_WIDTH }]));
-  const available = rowWidth - HEADER_IDENTITY_MIN - fixedWidth - GAP;
+  const available = rowWidth - identityWidth - fixedWidth - GAP;
   // The header's More is always there (it is in `fixedWidth`), so shedding
   // never adds a button: cancel the gap the engine keeps for one.
   const layout = planLayout({ commands: bar, plan: planOf(commands), widths, available, gap: GAP, more: -GAP });
@@ -81,6 +109,9 @@ export function ArtifactHeaderActions({
   const pinnedRef = useRef<HTMLSpanElement>(null);
   const tailRef = useRef<HTMLSpanElement>(null);
   const [shed, setShed] = useState<ReadonlySet<string>>(() => new Set());
+  // With every command in More and the name still short of room, the status keeps its mark and drops its words.
+  const [tight, setTight] = useState(false);
+  const wordsWidth = useRef(0);
   const signature = commands.map((command) => command.id).join("|");
 
   useLayoutEffect(() => {
@@ -91,20 +122,33 @@ export function ArtifactHeaderActions({
       const rowWidth = row.clientWidth;
       // Not laid out yet (tests, a hidden panel): keep everything in the row.
       if (rowWidth < 40) return;
+      const words = tailRef.current?.querySelector<HTMLElement>(".spectra-status-words");
+      const shown = words && words.offsetWidth ? words.offsetWidth + GAP : 0;
+      if (shown) wordsWidth.current = shown;
       const fixedWidth =
         (pinnedRef.current?.getBoundingClientRect().width ?? 0) +
-        (tailRef.current?.getBoundingClientRect().width ?? 0) +
+        (tailRef.current?.getBoundingClientRect().width ?? 0) -
+        shown +
         GAP * 2;
-      const next = shedHeaderCommands({ commands, rowWidth, fixedWidth });
+      const identityWidth = identityWant(row);
+      const next = shedHeaderCommands({ commands, rowWidth, fixedWidth: fixedWidth + shown, identityWidth });
       setShed((current) => (sameSet(current, next) ? current : next));
+      const spare = rowWidth - identityWidth - fixedWidth - GAP;
+      setTight(next.size === commands.length && spare < (shown || wordsWidth.current));
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(row);
+    // A renamed work wants a different width.
+    const title = row.querySelector(".spectra-artifact-title");
+    title?.addEventListener("input", fit);
     if (pinnedRef.current) observer.observe(pinnedRef.current);
     // The status words come and go: the tail's width moves with them.
     if (tailRef.current) observer.observe(tailRef.current);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      title?.removeEventListener("input", fit);
+    };
     // `signature` stands for the commands: their handlers change every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
@@ -113,13 +157,13 @@ export function ArtifactHeaderActions({
   const folded = commands.filter((command) => shed.has(command.id));
 
   return (
-    <div ref={hostRef} className="spectra-artifact-header-actions flex shrink-0 items-center gap-1">
+    <div ref={hostRef} className="spectra-artifact-header-actions flex shrink-0 items-center gap-1" data-tight={tight || undefined}>
       <span ref={pinnedRef} className="inline-flex items-center gap-1" data-header-pinned>
         {presence}
       </span>
       {visible.map((command) => {
         const Glyph = command.icon;
-        return <IconButton key={command.id} label={command.label} onClick={command.onSelect} pressed={command.pressed} icon={<Glyph className="size-4" />} />;
+        return <IconButton key={command.id} label={command.label} onClick={command.onSelect} pressed={command.pressed} icon={<Glyph className="size-4" />} {...command.attrs} />;
       })}
       <span ref={tailRef} className="inline-flex items-center gap-1">
         {status}

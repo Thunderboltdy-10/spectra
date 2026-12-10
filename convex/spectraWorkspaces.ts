@@ -963,19 +963,33 @@ export const exportPortableManifest = query({
       "read",
     );
     const contents = await workspaceContextNodes(ctx, workspace._id);
+    /* A reference to work filed elsewhere is part of the workspace too (an
+       import adds one for work the reader already had), so it travels as the
+       work it points at. */
     const items = contents.filter(
-      (node) => node.kind === "work" || node.kind === "thread",
+      (node) => node.kind === "work" || node.kind === "thread" || node.kind === "link",
     );
     const placements: Array<Record<string, unknown>> = [];
     const unsupported = new Set<string>();
+    const exportedIds = new Set<string>();
     let inaccessible = 0;
 
     for (const item of items.slice(0, MAX_WORKSPACE_MANIFEST_PLACEMENTS)) {
-      if (item.kind !== "work" || !item.sourceId) {
+      let workSourceId = item.kind === "work" ? item.sourceId : undefined;
+      if (item.kind === "link") {
+        const targetId = item.sourceId ? ctx.db.normalizeId("orgNodes", item.sourceId) : null;
+        const target = targetId ? await ctx.db.get(targetId) : null;
+        // A reference to a folder or workspace is a shortcut, not content of its own.
+        if (!target || target.deletedAt !== undefined || target.kind !== "work") continue;
+        workSourceId = target.sourceId;
+      }
+      if (!workSourceId) {
         unsupported.add(item.kind);
         continue;
       }
-      const artifactId = ctx.db.normalizeId("spectraArtifacts", item.sourceId);
+      if (exportedIds.has(workSourceId)) continue;
+      exportedIds.add(workSourceId);
+      const artifactId = ctx.db.normalizeId("spectraArtifacts", workSourceId);
       if (!artifactId) {
         inaccessible += 1;
         continue;

@@ -1097,6 +1097,20 @@ function LibraryOrganizerBody({
         .filter((node): node is TreeNode => Boolean(node)),
     [rows, selection.ids],
   );
+  /* The selection bar's close says Esc, wherever focus is: on the Overview the
+     list that handles keys isn't there. A field, menu or dialog keeps its own Esc. */
+  const selectionBarShown = selectedNodes.length > 1 && !menu && !movingTo && !selectionMode;
+  useEffect(() => {
+    if (!selectionBarShown) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], [role='menu'], [data-organizer-scroll]")) return;
+      setSelection(EMPTY_SELECTION);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selectionBarShown]);
   const shelfSelection = useMemo<ShelfSelection>(
     () => ({
       ids: selection.ids,
@@ -1125,7 +1139,7 @@ function LibraryOrganizerBody({
       setMenu({ x: event.clientX, y: event.clientY, nodeIds: [...selection.ids] });
       return;
     }
-    setSelection({ ids: new Set([node.nodeId]), anchorId: node.nodeId, cursorId: node.nodeId });
+    // The menu is for this card alone; it does not pick the card, so nothing stays picked when the menu closes.
     setMenu({ x: event.clientX, y: event.clientY, nodeIds: [node.nodeId] });
   };
   /** Everything in view: the listing's rows, or every card the shelf has drawn. */
@@ -2030,7 +2044,7 @@ function LibraryOrganizerBody({
           onClose={() => setExporting(null)}
         />
       ) : null}
-      {selectedNodes.length > 1 && !menu && !movingTo && !selectionMode ? (
+      {selectionBarShown ? (
         <SelectionBar
           count={selectedNodes.length}
           inTrash={location.kind === "trash"}

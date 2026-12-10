@@ -1372,6 +1372,25 @@
 .school-task-saved[data-state="saved"] {
   color: color-mix(in oklab, var(--success) 75%, var(--text-secondary));
 }
+.school-task-saved[data-state="failed"] {
+  opacity: 1;
+  color: var(--danger);
+}
+.school-task-retry {
+  margin-left: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-micro);
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.school-task-retry:hover {
+  color: var(--text-primary);
+}
 .school-task-notes {
   display: block;
 }

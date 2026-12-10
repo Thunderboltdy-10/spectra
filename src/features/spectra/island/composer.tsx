@@ -1,6 +1,7 @@
 "use client";
 
 import { claudeModelAlias } from "../ai/model-config";
+import { RuntimeLogo } from "../ai/runtime-logo";
 import {
   forwardRef,
   useCallback,
@@ -53,7 +54,7 @@ import { isRuntimeId, useThreadRuntime } from "../ai/thread-runtime";
 import { bridgeUnavailableReason, useBridgeAvailability } from "../bridge/availability";
 import { DEVICES_HREF } from "../bridge/client";
 import { pastedFiles } from "../rich-content/clipboard";
-import { installProvider, setupActionFor, startProviderSetup } from "../ai/provider-setup";
+import { installProvider, setupActionFor, startProviderSetup, useSubscriptionUsage } from "../ai/provider-setup";
 
 /*
  * The island's composer (ISLAND.md, "The composer"): Spectra's only one.
@@ -95,8 +96,6 @@ export type ComposerHandle = {
 const MAX_LINES = 5;
 const LINE = 22;
 /** The island's resting width, and how wide a long line may stretch it before it wraps. */
-const ISLAND_BASE = 680;
-const ISLAND_MAX = 960;
 let measurer: CanvasRenderingContext2D | null = null;
 const drafts = new Map<string, string>();
 
@@ -224,21 +223,26 @@ export const IslandComposer = forwardRef<
     };
   }, [visible]);
 
-  // A long line first widens the island (up to its widest), then wraps; the field grows upward line by
-  // line and scrolls only past five lines. Empty, it is as tall as the line it shows.
+  // The island keeps its width. Words that no longer fit beside the buttons take the whole width
+  // above them, and the field grows upward line by line, scrolling only past five lines. Empty, it is
+  // as tall as the line it shows.
+  const [stacked, setStacked] = useState(false);
+  /** The room the words have on the buttons' line, read while they share it. */
+  const inlineRoom = useRef(0);
   useLayoutEffect(() => {
     const field = fieldRef.current;
-    const root = rootRef.current;
     if (!field) return;
-    if (root) {
-      measurer ??= document.createElement("canvas").getContext("2d");
-      let longest = 0;
-      if (measurer && text) {
-        measurer.font = getComputedStyle(field).font;
-        for (const line of text.split("\n")) longest = Math.max(longest, measurer.measureText(line).width);
-      }
-      const chrome = root.offsetWidth - field.clientWidth + 24;
-      root.style.setProperty("--island-width", `${Math.round(Math.min(ISLAND_MAX, Math.max(ISLAND_BASE, longest + chrome)))}px`);
+    if (!stacked) inlineRoom.current = field.clientWidth - 12;
+    let longest = 0;
+    measurer ??= document.createElement("canvas").getContext("2d");
+    if (measurer && text) {
+      measurer.font = getComputedStyle(field).font;
+      for (const line of text.split("\n")) longest = Math.max(longest, measurer.measureText(line).width);
+    }
+    const wraps = text.includes("\n") || (inlineRoom.current > 0 && longest > inlineRoom.current);
+    if (wraps !== stacked) {
+      setStacked(wraps);
+      return;
     }
     const max = LINE * MAX_LINES + 8;
     field.style.height = "auto";
@@ -246,7 +250,7 @@ export const IslandComposer = forwardRef<
     const wanted = Math.max(field.scrollHeight, hint);
     field.style.height = `${Math.min(wanted, max)}px`;
     field.style.overflowY = wanted > max ? "auto" : "hidden";
-  }, [text, visible, placeholder]);
+  }, [text, visible, placeholder, stacked]);
 
   // @ opens the picker of the user's things.
   useEffect(() => {
@@ -462,9 +466,13 @@ export const IslandComposer = forwardRef<
           ))}
         </div>
       ) : null}
-      <div className="flex items-end gap-1.5 p-2">
+      {/* Spectra's mark stays in the middle of the field as it grows; the actions stay by the last line. */}
+      <div
+        data-stacked={stacked || undefined}
+        className={cn("flex items-end gap-1.5 p-2", stacked ? "flex-wrap" : "[&>[data-agent-switch]]:self-center")}
+      >
         <AgentSwitch label={agentLabel} agent={agent} chosen={shown ?? null} agents={agents} sends={sends} working={working} unread={unread} threadId={threadId} onChoose={setPicked} />
-        <div className="relative grid min-w-0 flex-1">
+        <div className={cn("relative grid min-w-0", stacked ? "order-first basis-full" : "flex-1")}>
           {!text ? <PlaceholderLine text={placeholder} /> : null}
           <textarea
             ref={fieldRef}
@@ -491,7 +499,7 @@ export const IslandComposer = forwardRef<
           label="Attach files"
           onClick={() => fileRef.current?.click()}
           disabled={ready.length >= MAX_ATTACHMENTS}
-          className="size-10 rounded-full"
+          className={cn("size-10 rounded-full", stacked && "ml-auto")}
         />
         {dictation.available ? (
           <IconButton
@@ -669,6 +677,8 @@ function AgentSwitch({
 function RuntimeControls({ threadId }: { threadId?: string }) {
   const { preferences, update } = useSpectraPreferences();
   const { status, checking, recheck } = useAgentRuntime();
+  // Each subscription's 5-hour / weekly use beside its name, measured as the menu opens.
+  const { shortUsage } = useSubscriptionUsage();
   // The menu opening is a good moment to look again when nothing was found last time:
   // someone who just installed Codex or Claude Code sees it here without reloading.
   const nothingFound = status !== null && status.codex.state !== "ready" && status.claude.state !== "ready";
@@ -707,7 +717,10 @@ function RuntimeControls({ threadId }: { threadId?: string }) {
       <DropdownMenuSub>
         <DropdownMenuSubTrigger>
           <span className="flex-1">Model</span>
-          <span className="max-w-[9rem] truncate text-micro text-[var(--text-tertiary)]">{modelLabel}</span>
+          <span className="inline-flex min-w-0 max-w-[10rem] items-center gap-1.5 text-micro text-[var(--text-tertiary)]">
+            <RuntimeLogo provider={standingIn ? "spectra" : current.provider} size={13} className="shrink-0" />
+            <span className="truncate">{modelLabel}</span>
+          </span>
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent layer="toast">
           <DropdownMenuRadioGroup value={value} onValueChange={choose}>
@@ -719,7 +732,7 @@ function RuntimeControls({ threadId }: { threadId?: string }) {
                 <div key={provider} className="mb-1.5 border-b border-[var(--border-subtle)] pb-1.5">
                   {unavailable ? (
                     <>
-                      <div className="px-2 pb-1 text-micro font-medium text-[var(--text-tertiary)]">{PROVIDER_LABEL[provider]}</div>
+                      <div className="flex items-center gap-1.5 px-2 pb-1 text-micro font-medium text-[var(--text-tertiary)]"><RuntimeLogo provider={provider} size={13} />{PROVIDER_LABEL[provider]}</div>
                       <Tooltip label={unavailable} className="flex" side="right">
                         <DropdownMenuItem asChild>
                           <Link href={DEVICES_HREF} className="text-[var(--text-secondary)]">
@@ -730,7 +743,7 @@ function RuntimeControls({ threadId }: { threadId?: string }) {
                     </>
                   ) : problem ? (
                     <>
-                      <div className="px-2 pb-1 text-micro font-medium text-[var(--text-tertiary)]">{PROVIDER_LABEL[provider]}</div>
+                      <div className="flex items-center gap-1.5 px-2 pb-1 text-micro font-medium text-[var(--text-tertiary)]"><RuntimeLogo provider={provider} size={13} />{PROVIDER_LABEL[provider]}</div>
                       <p className="px-2 pb-1 text-micro leading-[18px] text-[var(--text-secondary)]">{problem}</p>
                       {setupActionFor(entry?.state) ? (
                         <DropdownMenuItem
@@ -745,7 +758,17 @@ function RuntimeControls({ threadId }: { threadId?: string }) {
                   ) : (
                     <DropdownMenuDisclosure
                       heading
-                      label={PROVIDER_LABEL[provider]}
+                      label={
+                        <span className="inline-flex items-center gap-1.5">
+                          <RuntimeLogo provider={provider} size={13} />
+                          {PROVIDER_LABEL[provider]}
+                          {shortUsage(provider) ? (
+                            <span className="runtime-usage" title="Used: 5-hour limit / weekly limit" aria-label={`5-hour and weekly use: ${shortUsage(provider)}`}>
+                              {shortUsage(provider)}
+                            </span>
+                          ) : null}
+                        </span>
+                      }
                       hint={providerChosen ? modelLabel : "Ready"}
                       defaultOpen={providerChosen}
                     >
@@ -758,7 +781,7 @@ function RuntimeControls({ threadId }: { threadId?: string }) {
                 </div>
               );
             })}
-            <DropdownMenuRadioItem value="spectra">Spectra AI</DropdownMenuRadioItem>
+            <DropdownMenuRadioItem value="spectra"><span className="inline-flex items-center gap-2"><RuntimeLogo provider="spectra" size={14} />Spectra AI</span></DropdownMenuRadioItem>
           </DropdownMenuRadioGroup>
         </DropdownMenuSubContent>
       </DropdownMenuSub>

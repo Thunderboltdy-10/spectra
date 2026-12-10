@@ -1,5 +1,6 @@
 "use client";
 
+import { RuntimeLogo } from "../../ai/runtime-logo";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -19,11 +20,11 @@ export function applyRuntimeChoice(runtime: Ai["runtime"], update: (patch: Parti
   update({ runtime, runtimeChosen: true });
 }
 
-function Row({ label, description, control }: { label: string; description?: string; control: ReactNode }) {
+function Row({ label, description, control, mark }: { label: string; description?: string; control: ReactNode; mark?: ReactNode }) {
   return (
     <div className="flex min-h-[68px] items-center gap-4 rounded-card px-3.5 py-3 transition-colors hover:bg-[var(--bg-secondary)] sm:px-4">
       <div className="min-w-0 flex-1">
-        <div className="text-ui font-medium text-[var(--text-primary)]">{label}</div>
+        <div className="flex items-center gap-2 text-ui font-medium text-[var(--text-primary)]">{mark}{label}</div>
         {description ? <div className="mt-0.5 max-w-2xl text-micro leading-[18px] text-[var(--text-secondary)]">{description}</div> : null}
       </div>
       <div className="shrink-0">{control}</div>
@@ -56,14 +57,15 @@ function ProviderRow({ provider, model, onModel }: {
     return (
       <Row
         label={name}
+        mark={<RuntimeLogo provider={provider} size={15} />}
         description={unavailable}
         control={<Button size="sm" variant="secondary" asChild><Link href={DEVICES_HREF}>Go to Devices</Link></Button>}
       />
     );
   }
-  if (!entry) return <Row label={name} description="Checking this computer…" control={null} />;
+  if (!entry) return <Row label={name} mark={<RuntimeLogo provider={provider} size={15} />} description="Checking this computer…" control={null} />;
   if (entry.state !== "ready") {
-    return <Row label={name} description={providerProblem(provider, entry.state) ?? undefined} control={<ProviderSetupButton provider={provider} state={entry.state} />} />;
+    return <Row label={name} mark={<RuntimeLogo provider={provider} size={15} />} description={providerProblem(provider, entry.state) ?? undefined} control={<ProviderSetupButton provider={provider} state={entry.state} />} />;
   }
   const plan = entry.plan ? `${entry.plan.charAt(0).toUpperCase()}${entry.plan.slice(1)} plan` : null;
   const signedIn = entry.account ? `Signed in as ${entry.account}` : "Signed in";
@@ -71,6 +73,7 @@ function ProviderRow({ provider, model, onModel }: {
   return (
     <Row
       label={name}
+      mark={<RuntimeLogo provider={provider} size={15} />}
       description={description}
       control={
         <SelectField

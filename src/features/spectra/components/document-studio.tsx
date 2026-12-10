@@ -1,7 +1,10 @@
 ﻿"use client";
 
-import { ignoreWord } from "../writing/autocorrect-state";
-import { Autocorrect, misspelling } from "../editor/autocorrect";
+import { Autocorrect } from "../editor/autocorrect";
+import { applyProofFix, ignoreProofFinding, Proofing, proofFindingAt, proofFindings, refreshProofing } from "../editor/proofing";
+import { ProofingReview } from "../editor/proofing-review";
+import { writersLanguage } from "../writing/autocorrect-state";
+import { LANGUAGE_NAME } from "../writing/proofing/language";
 import { IslandMark } from "@/components/ui/island-marks";
 import { FormatPainter, heldFormat } from "../editor/format-painter";
 import { loadPdfjs } from "@/lib/pdfjs";
@@ -1043,6 +1046,10 @@ export function DocumentStudio({
   });
   const [replaceOpen, setReplaceOpen] = useState(false);
   const [spellcheckOn, setSpellcheckOn] = useState(true);
+  const [proofingReviewOpen, setProofingReviewOpen] = useState(false);
+  // Proofing reads these from the editor's plugin, which outlives the render that made it.
+  const proofingOn = useLatest(spellcheckOn);
+  const proofingDocument = useLatest(artifactId);
   const [revisionsOpen, setRevisionsOpen] = useState(false);
   const [academicDraft, setAcademicDraft] = useState<{ kind: "comment" | "revision" | "citation"; anchor: WordTextAnchor; text: string; author: string; year: string; pages: string; url: string; citationId?: string; expectedText?: string; source?: WordSource } | null>(null);
   const [academicError, setAcademicError] = useState<string | null>(null);
@@ -1165,6 +1172,11 @@ export function DocumentStudio({
         DragHandle,
         FormatMenu,
         Autocorrect,
+        Proofing.configure({
+          enabled: () => proofingOn.current && !answersLocked.current,
+          documentId: () => proofingDocument.current,
+          language: () => (/^es/i.test(writersLanguage()) ? "es" : "en"),
+        }),
         PageFlow,
         AiRegionDecoration,
         AiSpeculationDecoration,
@@ -3101,6 +3113,12 @@ export function DocumentStudio({
     spellcheck: {
       active: spellcheckOn,
       toggle: () => setSpellcheckOn((on) => !on),
+      review: () => {
+        setSpellcheckOn(true);
+        setProofingReviewOpen((open) => !open);
+      },
+      reviewOpen: proofingReviewOpen,
+      issues: editor ? proofFindings(editor.state).length : 0,
     },
     insert: {
       table: () =>
@@ -3532,19 +3550,25 @@ export function DocumentStudio({
     const run = (id: string) => () => runDocumentCommandLatest.current(id);
     const groups: StudioMenuGroup[] = [];
     const pressed = canEdit && editor ? editor.view.posAtCoords({ left: x, top: y }) : null;
-    const wrong = pressed && editor ? misspelling(editor.view, pressed.pos) : null;
-    if (wrong && editor) {
-      // First, as in Word: what it was meant to be, or that it is right.
+    const finding = pressed && editor && spellcheckOn ? proofFindingAt(editor.view, pressed.pos) : null;
+    if (finding && editor) {
+      // First, as in Word: what is wrong, what it was meant to be, and leaving it be.
+      const view = editor.view;
+      const language = finding.language ? ` (${LANGUAGE_NAME[finding.language]})` : "";
       groups.push(
-        wrong.offers.map((offer) => ({
-          key: `spelling-${offer}`,
-          label: offer,
-          onSelect: () => {
-            if (editor.state.doc.textBetween(wrong.from, wrong.to) !== wrong.word) return;
-            editor.view.dispatch(editor.state.tr.insertText(offer, wrong.from, wrong.to));
-          },
-        })),
-        [{ key: "spelling-add", label: `Leave “${wrong.word}” alone`, onSelect: () => ignoreWord(wrong.word.toLowerCase()) }],
+        [{ key: "proof-message", label: `${finding.message}${finding.kind === "spelling" ? "" : language}`, disabled: true, onSelect: () => undefined }],
+        finding.offers.length
+          ? finding.offers.slice(0, 5).map((offer) => ({
+              key: `proof-${offer || "remove"}`,
+              label: offer === "" ? "Remove it" : offer.trim() === "" ? "One space" : offer,
+              onSelect: () => void applyProofFix(view, finding, offer),
+            }))
+          : [{ key: "proof-none", label: finding.kind === "spelling" ? "No suggestions" : "Nothing to put in its place", disabled: true, onSelect: () => undefined }],
+        [
+          { key: "proof-ignore", label: "Ignore", onSelect: () => ignoreProofFinding(view, finding, "once", artifactId) },
+          { key: "proof-ignore-all", label: "Ignore all", onSelect: () => ignoreProofFinding(view, finding, "all", artifactId) },
+          ...(finding.word ? [{ key: "proof-add", label: "Add to dictionary", onSelect: () => ignoreProofFinding(view, finding, "dictionary", artifactId) }] : []),
+        ],
       );
     }
     if (canEdit && target.closest("td, th")) {
@@ -3705,7 +3729,9 @@ export function DocumentStudio({
   });
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    editor.view.dom.setAttribute("spellcheck", spellcheckOn ? "true" : "false");
+    // Spectra draws its own marks (editor/proofing.ts): the browser's would mark every other language red and ignore "Ignore".
+    editor.view.dom.setAttribute("spellcheck", "false");
+    refreshProofing();
   }, [editor, spellcheckOn]);
   const findKey = findMatches.map((match) => `${match.from}:${match.to}`).join(",");
   const findDoc = editor?.state.doc;
@@ -3861,6 +3887,9 @@ export function DocumentStudio({
         }}
       />
       <div className="spectra-editor-body">
+        {proofingReviewOpen && spellcheckOn && editor ? (
+          <ProofingReview editor={editor} documentId={artifactId} readOnly={readOnly} onClose={() => setProofingReviewOpen(false)} />
+        ) : null}
         {findOpen ? (
           <div className="spectra-document-findbar">
             <Search className="h-4 w-4" />
@@ -3979,6 +4008,7 @@ export function DocumentStudio({
             ) : null}
             <button
               type="button"
+              data-find-close=""
               aria-label="Close find and replace"
               onClick={closeFind}
             >

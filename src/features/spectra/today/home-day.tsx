@@ -1,46 +1,38 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import Link from "next/link";
-import { useMemo, useState, useSyncExternalStore } from "react";
-import { aiWorking } from "../artifacts/ai-working";
-import { useWorkPreviews } from "../artifacts/use-work-previews";
-import { meaningfulSummary } from "../artifacts/work-preview";
-import { openWorkInSide } from "../components/side-open";
-import { WorkCard } from "../components/work-card";
-import { formatRelativeTime } from "../components/spectra-view-model";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { spectraBus } from "../events";
 import { useClassBook } from "../school/use-class-book";
-import type { SpectraArtifact } from "../data/api";
 import { isActiveRunStatus, useRunTabs } from "../island/run-tabs";
 import { daySentence, firstAhead, firstQuestions, greeting, withoutSettled } from "./today-model";
 import { TodayBrief } from "./today-brief";
 import { useDailyBrief } from "./use-daily-brief";
-import { TodayThreads } from "./today-threads";
 import { TodayWeek } from "./today-week";
 import { useToday } from "./use-today";
-import { editedWorks, subscribeEditedWorks } from "./recent-edits";
-import { useSpectraRouter } from "../hooks/use-spectra-router";
-import { useGoneWorks, WorkDeskMenu, type WorkDeskMenuAt } from "./work-desk-menu";
+import { useHomeEditing, useHomeView, type HomeSectionId } from "./home-view";
+import { useDragReorder } from "@/components/ui/use-drag-reorder";
+import { TodayShortcuts } from "./today-shortcuts";
+import { TodayThreads } from "./today-threads";
+import { TodayWorks } from "./today-works";
 import { HelpButton, PageIntro } from "../onboarding/page-guide";
 import { FinishSetupCard, NewForYou } from "../onboarding/first-run-cards";
 
-/** One row of cards, then another row each time. */
-const WORKS_SHOWN = 3;
-const WORKS_MORE = 6;
-
 /*
- * Home's day (docs/product/HOME.md): the week at a glance, then the work to
- * pick up beside the threads still going. It has no search box and no
- * composer of its own: everything new starts from the island, and a thread
- * started or opened here takes the page in its place (chat/home-lead).
+ * Home's day (docs/product/HOME.md): the greeting, then the sections this
+ * person chose in Edit view (home-view.ts), in their order, with the island
+ * open below like a new chat. It has no search box and no composer of its
+ * own: everything new starts from the island, and a thread started or opened
+ * here takes the page in its place (chat/home-lead). With every section off,
+ * Home is the greeting alone with the island come up under it.
  */
-
-const placeOf = (work: SpectraArtifact) => work.placements?.[0]?.workspaceTitle ?? (work.placementStatus === "shared" ? "Shared with you" : "Inbox");
 
 /**
  * `mockup` is Home drawn as a picture (the landing page): the brief and the
  * week only, the brief's moves in a column beside its story.
  */
-export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => void; mockup?: boolean }) {
+export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   const today = useToday();
   const { now, name, threads, works, agendaFailed, needsSchool } = today;
   const brief = useDailyBrief(today.now);
@@ -49,46 +41,71 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
   const agenda = useMemo(() => withoutSettled(today.agenda, settled), [settled, today.agenda]);
   const tabs = useRunTabs();
   const moving = useMemo(() => new Set(tabs.filter((tab) => isActiveRunStatus(tab.run.status)).map((tab) => tab.threadId)), [tabs]);
-  const edited = useSyncExternalStore(subscribeEditedWorks, editedWorks, editedWorks);
-  const [worksShown, setWorksShown] = useState(WORKS_SHOWN);
-  // The server hears of an edit at its next checkpoint; what this device touched last leads now.
-  const touched = (work: SpectraArtifact) => Math.max(work.updatedAt, edited[work._id] ?? 0);
-  // A work sent to the Trash, here or anywhere else, leaves the list at once.
-  const [trashed, setTrashed] = useState<ReadonlySet<string>>(() => new Set());
-  const gone = useGoneWorks(works);
-  const recent = useMemo(
-    () => (works ? [...works].filter((work) => !trashed.has(work._id) && !gone.has(work._id)).sort((a, b) => touched(b) - touched(a)) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [edited, gone, trashed, works],
-  );
-  const [menu, setMenu] = useState<WorkDeskMenuAt | null>(null);
-  const router = useSpectraRouter();
-  const shownWorks = recent?.slice(0, worksShown) ?? null;
-  const previewOf = useWorkPreviews(shownWorks);
   const book = useClassBook();
+  const view = useHomeView();
+  const editing = useHomeEditing() && !mockup;
+  // While Edit view is open, each section is picked up and dropped where it should go, on the page itself.
+  const blocks = useDragReorder({ ids: view.sections.map((section) => section.id), onReorder: view.reorder, disabled: !editing, attribute: "data-home-block" });
 
   // A new account with no thread yet and no brief to show gets three first questions in the brief's rows (F9).
   const firstBrief = useMemo(() => {
     if (!now || threads === undefined || threads === null || threads.length > 0) return null;
     if (brief.status === "ready" || brief.status === "writing") return null;
     const named = book.classes.find((entry) => entry.selected && !entry.archived) ?? book.classes.find((entry) => !entry.archived);
-    const suggestions = firstQuestions({ agenda, recentWork: recent?.[0] ?? null, className: named?.title ?? null, now });
+    const suggestions = firstQuestions({ agenda, recentWork: works?.[0] ?? null, className: named?.title ?? null, now });
     const ahead = firstAhead({ agenda, className: named?.title ?? null, now });
     return { status: "ready" as const, day: "first", wakeTime: "", recap: "", ahead, suggestions };
-  }, [agenda, book.classes, brief.status, now, recent, threads]);
+  }, [agenda, book.classes, brief.status, now, threads, works]);
 
-  // Moving threads lead, then the most recent.
-  const shownThreads = useMemo(
-    () => (threads ? [...threads].sort((a, b) => Number(moving.has(b._id)) - Number(moving.has(a._id))).slice(0, 3) : null),
-    [moving, threads],
-  );
+  // Mockup (the landing page) is Spectra's own Home: the brief and the week.
+  const shownSection = (id: HomeSectionId) => (mockup ? id === "brief" || id === "week" : view.shown(id));
+  const minimal = !mockup && view.minimal;
+  // With one big section or none, it has the page: nothing folds away and the day sits in the middle.
+  const roomy = !mockup && (["brief", "week", "works", "threads"] as const).filter((id) => shownSection(id)).length <= 1;
+  const moved = useMemo(() => (threads ? [...threads].sort((a, b) => Number(moving.has(b._id)) - Number(moving.has(a._id))).slice(0, 4) : null), [moving, threads]);
 
+  const sectionOf = (id: HomeSectionId): ReactNode => {
+    if (!shownSection(id) || id === "side") return null;
+    if (needsSchool && (id === "brief" || id === "week")) return null;
+    switch (id) {
+      case "brief":
+        return <TodayBrief key={id} brief={firstBrief ?? brief} agenda={agenda} />;
+      case "week":
+        return now ? <TodayWeek key={id} agenda={agenda} failed={agendaFailed} now={now} roomy={roomy} /> : <div key={id} className="h-[260px]" />;
+      case "shortcuts":
+        return <TodayShortcuts key={id} shortcuts={view.shortcuts} />;
+      case "works":
+        return <TodayWorks key={id} works={works} />;
+      case "threads":
+        return (
+          <section key={id} aria-labelledby="today-threads" className="today-threads">
+            <div className="today-section-head">
+              <h2 id="today-threads">Threads</h2>
+              <button type="button" onClick={() => spectraBus.emit("threads.open", {})} className="today-link">
+                All threads
+              </button>
+            </div>
+            <TodayThreads threads={moved} moving={moving} />
+          </section>
+        );
+    }
+  };
+
+  // Just the greeting: small, in the middle of the page, with the island come up under it (spectra-today.css).
+  if (minimal) return <MinimalHome title={now ? greeting(new Date(now).getHours(), name) : " "} />;
+
+  const side = !mockup && shownSection("side");
   // Beside the day: what is new, then setup, folded. What needs them lives in
   // the bell and on Connections, not on Home.
   return (
-    <div className="today-frame mx-auto max-w-[1480px] px-4 pb-40 pt-4 sm:px-6">
-    <div className="today-page" data-side={mockup ? undefined : true}>
-      <div data-mockup={mockup || undefined} className="today flex flex-wrap gap-x-12 gap-y-14">
+    <div data-mockup={mockup || undefined} data-roomy={roomy || undefined} className={cn("today-frame mx-auto px-4 pt-4 sm:px-6", mockup ? "max-w-[1480px] pb-40" : "pb-6")}>
+    <div className="today-page" data-side={side || undefined}>
+      <div
+        ref={blocks.containerRef as React.RefObject<HTMLDivElement>}
+        data-mockup={mockup || undefined}
+        data-editing={editing || undefined}
+        className="today flex flex-wrap gap-x-12 gap-y-14"
+      >
         <header className="-mb-4 max-w-[760px]">
           <div className="flex items-center gap-3">
             <h1 className="page-greeting">{now ? greeting(new Date(now).getHours(), name) : " "}</h1>
@@ -111,93 +128,72 @@ export function HomeDay({ onAllThreads, mockup = false }: { onAllThreads: () => 
           </section>
         ) : null}
 
-        {needsSchool ? null : <TodayBrief brief={firstBrief ?? brief} agenda={agenda} />}
-
-        {needsSchool ? null : now ? <TodayWeek agenda={agenda} failed={agendaFailed} now={now} /> : <div className="h-[260px]" />}
-
-        {mockup ? null : (
-        <section aria-labelledby="today-works" className="today-works">
-          <div className="today-section-head">
-            <h2 id="today-works">Pick up where you left off</h2>
-            <Link href="/library" prefetch={false} className="today-link">
-              Library
-            </Link>
-          </div>
-          {recent && !recent.length ? (
-            <p className="text-caption text-[var(--text-secondary)]">Documents, decks and quizzes you make or open appear here.</p>
-          ) : (
-            <div className="work-desk grid grid-cols-[repeat(auto-fill,minmax(min(100%,232px),1fr))] gap-x-4 gap-y-6">
-              {(shownWorks ?? Array.from({ length: WORKS_SHOWN }, () => null)).map((work, index) =>
-                work ? (
-                  <WorkCard
-                    key={work._id}
-                    workId={work._id}
-                    type={work.blueprintKey}
-                    title={work.title}
-                    nativeFormat={work.nativeFormat}
-                    preview={previewOf(work)}
-                    summary={meaningfulSummary(work.blueprintKey, work.summary)}
-                    place={placeOf(work)}
-                    ink={book.named(placeOf(work))?.ink}
-                    when={formatRelativeTime(touched(work))}
-                    href={`/library/${encodeURIComponent(work._id)}`}
-                    onOpen={() => openWorkInSide(work._id)}
-                    onMenu={(event) => setMenu({ work, x: event.clientX, y: event.clientY })}
-                    live={aiWorking(work)}
-                  />
-                ) : (
-                  <div key={index} data-life-ghost className="h-[236px] animate-pulse rounded-surface bg-[var(--bg-secondary)]" />
-                ),
-              )}
-            </div>
-          )}
-          {recent && recent.length > WORKS_SHOWN ? (
-            <button
-              type="button"
-              className="today-more"
-              onClick={() => setWorksShown((count) => (count >= recent.length ? WORKS_SHOWN : count + WORKS_MORE))}
+        {blocks.order.map((id) => {
+          const content = sectionOf(id as HomeSectionId);
+          if (!content) return null;
+          const label = view.sections.find((section) => section.id === id)?.label ?? id;
+          return (
+            <div
+              key={id}
+              className="today-block"
+              {...(editing
+                ? { ...blocks.itemProps(id), "aria-label": `${label}. Drag to move it, or Alt and the arrow keys.`, tabIndex: 0 }
+                : { "data-home-block": id })}
+              data-dragging={blocks.draggingId === id || undefined}
             >
-              {worksShown >= recent.length ? "Show less" : "Show more"}
-            </button>
-          ) : null}
-          <WorkDeskMenu
-            menu={menu}
-            onClose={() => setMenu(null)}
-            onOpenBeside={(work) => openWorkInSide(work._id)}
-            onOpenPage={(work) => router.push(`/library/${encodeURIComponent(work._id)}`)}
-            onTrashed={(workId, restored) =>
-              setTrashed((current) => {
-                const next = new Set(current);
-                if (restored) next.delete(workId);
-                else next.add(workId);
-                return next;
-              })
-            }
-          />
-        </section>
-        )}
-
-        {mockup ? null : (
-        <section aria-labelledby="today-threads" className="today-threads">
-          <div className="today-section-head">
-            <h2 id="today-threads">Threads</h2>
-            <button type="button" onClick={onAllThreads} className="today-link">
-              All threads
-            </button>
-          </div>
-          <TodayThreads threads={shownThreads} moving={moving} />
-        </section>
-        )}
+              {content}
+            </div>
+          );
+        })}
       </div>
       {/* First run (08) and sync: one column beside the day, never above it. */}
-      {mockup ? null : (
+      {side ? (
         <aside className="today-side" aria-label="New and setup">
           <NewForYou />
           <FinishSetupCard />
         </aside>
-      )}
+      ) : null}
     </div>
     </div>
   );
 }
 
+/** Room between the greeting and the island under it. */
+const GREETING_GAP = 22;
+
+/** Just the greeting, over the island's middle wherever the island is centred (the page or the screen). */
+function MinimalHome({ title }: { title: string }) {
+  const ref = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const heading = ref.current;
+    if (!heading) return;
+    // The island comes to the middle of the screen; the greeting sits just over where it lands
+    // (from the screen's height, not where the island is on its way), and rises as the island grows.
+    const place = () => {
+      const bar = document.querySelector<HTMLElement>("[data-island-bar]");
+      const frame = heading.parentElement;
+      if (!bar || !frame) return;
+      const island = bar.getBoundingClientRect();
+      const page = frame.getBoundingClientRect();
+      // Where it stands untranslated: the frame puts it at its foot (spectra-today.css), whatever it is moving through.
+      const naturalBottom = page.bottom - (Number.parseFloat(getComputedStyle(frame).paddingBottom) || 0);
+      const landedTop = window.innerHeight / 2 - island.height / 2;
+      const x = Math.round(island.left + island.width / 2 - (page.left + page.width / 2));
+      const y = Math.round(landedTop - GREETING_GAP - naturalBottom);
+      heading.style.translate = `${x}px ${y}px`;
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(document.documentElement);
+    const bar = document.querySelector("[data-island-bar]");
+    if (bar) watch.observe(bar);
+    return () => watch.disconnect();
+  }, []);
+  return (
+    <div data-minimal className="today-frame today-frame--minimal">
+      <h1 ref={ref} className="page-greeting page-greeting--minimal">
+        {title}
+      </h1>
+    </div>
+  );
+}

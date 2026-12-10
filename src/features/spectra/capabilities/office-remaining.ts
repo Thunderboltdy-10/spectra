@@ -317,6 +317,11 @@ const DOCUMENT_SPECS: Spec<"document">[] = [
     { params: bool, requires: false, exposed: false },
   ],
   [
+    "review.proofing.panel",
+    "Open the spelling and grammar review.",
+    { requires: false, exposed: false },
+  ],
+  [
     "insert.callout.info",
     "Insert an info callout at the caret.",
     { delta: "insert-paragraph", touches: ["body"], manifest: "insert_callout" },

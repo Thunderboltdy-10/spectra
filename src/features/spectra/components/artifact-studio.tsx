@@ -5622,8 +5622,17 @@ function ArtifactStudioEditor({
   const [savedHereAt, setSavedHereAt] = useState<number | undefined>(undefined);
   const savingHere = dirty || presentation.state === "saving" || presentation.state === "pending";
   const wasSavingHere = useRef(savingHere);
+  // Only an edit made here counts: opening a work connects it ("pending"), and
+  // that settling is not a save, so it must not say "Saved just now".
+  const editedHere = useRef(false);
   useEffect(() => {
-    if (wasSavingHere.current && !savingHere) setSavedHereAt(Date.now());
+    if (dirty) editedHere.current = true;
+  }, [dirty]);
+  useEffect(() => {
+    if (wasSavingHere.current && !savingHere && editedHere.current) {
+      setSavedHereAt(Date.now());
+      editedHere.current = false;
+    }
     wasSavingHere.current = savingHere;
   }, [savingHere]);
   const artifactStatus = useMemo(
@@ -5764,7 +5773,11 @@ function ArtifactStudioEditor({
   // A work on its own page has room for these in the row; held in a side panel
   // they join the rest under More.
   const paneInRow = mode === "tab" && !compact;
-  const headerCommands: HeaderCommand[] = paneInRow
+  // Share comes first, so it is the last to step into More when the name needs the room.
+  const shareCommand: HeaderCommand[] = onShare
+    ? [{ id: "share", label: "Share", icon: Share2, onSelect: () => onShare(), attrs: commandTarget("sharing.change") as Record<string, string> }]
+    : [];
+  const headerCommands: HeaderCommand[] = [...shareCommand, ...(paneInRow
     ? [
         { id: "comments", label: "Comments", icon: MessageSquare, pressed: paneKind === "comments", onSelect: () => togglePane("comments") },
         ...(detailsEligible
@@ -5776,7 +5789,7 @@ function ArtifactStudioEditor({
       ]
     : mode === "split" && !compact
       ? [{ id: "open-full", label: "Open full", icon: Maximize2, onSelect: onExpand }]
-      : [];
+      : [])];
   const syncTruth = useMemo(
     () => ({ state: presentation.state, label: presentation.label }),
     [presentation.label, presentation.state],
@@ -6015,9 +6028,6 @@ function ArtifactStudioEditor({
               <>
               <HandInBar artifactId={artifact._id} />
               <SharedPeopleButton artifactId={artifact._id} onShare={onShare} onCopy={() => void makeCopy()} />
-              {onShare ? (
-                <IconButton label="Share" icon={Share2} onClick={() => onShare()} {...commandTarget("sharing.change")} />
-              ) : null}
               <StudioPresenceIndicator
                 transport={live.transport}
                 currentAccountId={live.accountId}

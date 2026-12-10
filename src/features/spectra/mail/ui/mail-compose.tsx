@@ -117,20 +117,24 @@ export function MailCompose({
     if (row.cc.length || row.bcc.length) setShowCopies(true);
   }, [row, draft]);
 
+  /** Saves what is typed; false when it didn't save, and the text waits to be saved again. */
   async function flush() {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
     const next = pending.current;
     pending.current = null;
-    if (!next) return;
+    if (!next) return true;
     setSaving("saving");
     try {
       const { connectionId, ...rest } = next;
       await saveDraft({ id, ...rest, ...(connectionId ? { connectionId } : {}) });
-      setSaving("saved");
+      setSaving(pending.current ? "idle" : "saved");
+      return true;
     } catch (error) {
+      pending.current ??= next;
       setSaving("failed");
       toast.error(words(error));
+      return false;
     }
   }
 
@@ -179,7 +183,7 @@ export function MailCompose({
   async function close() {
     if (row?.state === "draft" && empty && !pending.current) {
       await remove({ id }).catch(() => undefined);
-    } else await flush();
+    } else if (!(await flush())) return; // Closing would lose what didn't save.
     onClose();
   }
 
@@ -191,7 +195,8 @@ export function MailCompose({
     }
     setBusy(true);
     try {
-      await flush();
+      // Sending what was saved before the latest edits would send the wrong email.
+      if (!(await flush())) return;
       const result = await sendEmail({ id, ...(sendAt ? { sendAt } : {}), ...(confirmed ? { confirmMany: true } : {}) });
       if (result.status === "confirm") {
         setConfirmMany({ count: result.count, ...(sendAt ? { sendAt } : {}) });

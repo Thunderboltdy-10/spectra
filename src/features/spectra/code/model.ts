@@ -989,6 +989,7 @@ export async function importCodeFiles(selected: readonly File[]) {
   let manifestEntryPath: string | null = null;
   let manifestParameters: CodeParameter[] = [];
   let manifestVisualisation: CodeContent["visualisation"] | undefined;
+  let manifestTests: unknown[] = [];
   const spectraManifestIndex = imported.findIndex(
     (file) => file.path.toLowerCase() === "spectra.manifest.json",
   );
@@ -1010,6 +1011,7 @@ export async function importCodeFiles(selected: readonly File[]) {
         if (typeof manifest.entryFile === "string")
           manifestEntryPath = normalizeCodePath(manifest.entryFile);
         manifestParameters = normalizeParameters(manifest.parameters);
+        if (Array.isArray(manifest.tests)) manifestTests = manifest.tests;
         if (
           manifest.visualisation &&
           typeof manifest.visualisation === "object" &&
@@ -1101,7 +1103,23 @@ export async function importCodeFiles(selected: readonly File[]) {
   if (!imported.length)
     throw new Error("The archive contained a manifest but no source files.");
   const runtime = manifestRuntime ?? inferRuntime(imported);
+  const tests = normalizeCodeTests(
+    manifestTests.map((test) => {
+      if (!test || typeof test !== "object") return test;
+      const row = test as Record<string, unknown>;
+      const filePath =
+        typeof row.filePath === "string" ? normalizeCodePath(row.filePath) : undefined;
+      const { filePath: _path, ...rest } = row;
+      void _path;
+      return {
+        ...rest,
+        fileId: filePath ? imported.find((file) => file.path === filePath)?.id : undefined,
+      };
+    }),
+    imported,
+  );
   return {
+    tests,
     files: imported,
     assets: importedAssets,
     dependencies,
@@ -1204,6 +1222,15 @@ export function exportCodeArchive(
         networkPolicy: content.networkPolicy ?? { mode: "none" },
         visualisation: content.visualisation,
         parameters: content.parameters ?? [],
+        // Tests travel with the source; files are named by path, since ids are remade on import.
+        tests: (content.tests ?? []).map((test) => ({
+          name: test.name,
+          ...(test.fileId
+            ? { filePath: content.files.find((file) => file.id === test.fileId)?.path }
+            : {}),
+          source: test.source,
+          ...(typeof test.enabled === "boolean" ? { enabled: test.enabled } : {}),
+        })),
         assets: (content.assets ?? []).map((asset) => ({
           id: asset.id,
           path: asset.path,

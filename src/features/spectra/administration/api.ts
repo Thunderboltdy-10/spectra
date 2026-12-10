@@ -93,10 +93,13 @@ export type SchoolAdministrationOverview = {
       quarantined: number;
     };
   };
+  /** ManageBac's classes, one per class; the workspace is the viewer's own copy, when they have one. */
   groupWorkspaces: Array<{
-    workspaceId: string;
+    classKey: string;
+    workspaceId?: string;
     title: string;
     type: string;
+    people: number;
     lastActivityAt?: number;
   }>;
   feedback: Array<{

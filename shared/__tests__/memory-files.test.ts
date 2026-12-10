@@ -22,7 +22,7 @@ describe("memory files", () => {
 
   it("refuses to grow past the cap and says what to do instead", () => {
     const result = applyMemoryText("x".repeat(MEMORY_CAPS.preferences), { add: "one more" }, MEMORY_CAPS.preferences, "The preferences file");
-    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/limit is 1600.*Rewrite it shorter/) });
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(new RegExp(`limit is ${MEMORY_CAPS.preferences}.*Rewrite it shorter`)) });
     expect(applyMemoryText("x".repeat(50), { rewrite: "short" }, 10, about)).toEqual({ ok: true, text: "short" });
   });
 
@@ -41,5 +41,14 @@ describe("reflection", () => {
     expect(parseReflection('```json\n{"changes":[{"file":"about","add":"Year 12."},{"file":"secrets","add":"x"}]}\n```')).toEqual([{ file: "about", add: "Year 12." }]);
     expect(parseReflection("No changes needed.")).toEqual([]);
     expect(parseReflection('{"changes": oops')).toEqual([]);
+  });
+});
+
+describe("tidying", () => {
+  const head = (about: string) => ({ enabled: true, about, preferences: "", topics: [] });
+  it("asks for a tidy only once the notes pass half their room", async () => {
+    const { tidyNote } = await import("../../src/features/spectra/ai/harness/memory-reflection");
+    expect(tidyNote(head("Year 12, IB Diploma."))).toBe("");
+    expect(tidyNote(head("x".repeat(MEMORY_CAPS.about * 0.6)))).toMatch(/need tidying.*about is past half its limit/);
   });
 });

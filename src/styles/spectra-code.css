@@ -295,7 +295,7 @@
   overflow: hidden;
   color: var(--text-tertiary);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 17px;
   text-overflow: ellipsis;
 }

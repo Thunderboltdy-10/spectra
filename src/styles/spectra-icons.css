@@ -144,10 +144,30 @@
 }
 :is(button, a, [role="button"], [data-icon-host]):hover .spectra-icon .sg-lean,
 .spectra-icon[data-animate] .sg-lean {
-  transform: rotate(-6deg);
+  transform: rotate(7deg);
 }
 .spectra-icon .sg-lean {
+  transform-box: fill-box;
   transform-origin: 0% 100%;
+}
+/* The card behind fans out a little further; the front card's corner turns. */
+.spectra-icon .sg-fan,
+.spectra-icon .sg-turn {
+  transform-box: fill-box;
+}
+.spectra-icon .sg-fan {
+  transform-origin: 0% 100%;
+}
+.spectra-icon .sg-turn {
+  transform-origin: 100% 100%;
+}
+:is(button, a, [role="button"], [data-icon-host]):hover .spectra-icon .sg-fan,
+.spectra-icon[data-animate] .sg-fan {
+  transform: rotate(-5deg);
+}
+:is(button, a, [role="button"], [data-icon-host]):hover .spectra-icon .sg-turn,
+.spectra-icon[data-animate] .sg-turn {
+  transform: scale(1.18);
 }
 :is(button, a, [role="button"], [data-icon-host]):hover .spectra-icon .sg-knob-a,
 .spectra-icon[data-animate] .sg-knob-a {

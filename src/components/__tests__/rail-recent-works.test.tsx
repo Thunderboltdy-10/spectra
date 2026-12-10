@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +11,7 @@ vi.mock("next/link", () => ({ default: ({ href, children, prefetch: _prefetch, .
 vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("../../../convex/_generated/api", () => ({ api: { orgTree: { recentWorks: "orgTree:recentWorks", search: "orgTree:search" }, semantic: { search: "semantic:search", searchThreads: "semantic:searchThreads" } } }));
 import { RailRecentWorks } from "../layout/rail-recent-works";
+import { spectraBus } from "@/features/spectra/events";
 
 const work = (workId: string, title: string, activityAt: number) => ({ workId, title, typeKey: "document", activityAt });
 
@@ -37,19 +38,14 @@ describe("the rail's recent artifacts", () => {
     expect(convex.query).toHaveBeenCalledWith("orgTree:recentWorks", { limit: 12 });
   });
 
-  it("searches the recent ones first, then asks the Library once by name", async () => {
+  it("searches in the K-bar, shown only artifacts", async () => {
+    const opened = vi.fn();
+    const stop = spectraBus.on("shell.openCommandBar", opened);
     render(<RailRecentWorks />);
     await screen.findAllByRole("link");
     fireEvent.click(screen.getByRole("button", { name: "Search your artifacts" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Find an artifact" }), { target: { value: "physics" } });
-    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Physics progress"]);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
-    expect(convex.query).toHaveBeenCalledWith("orgTree:search", { term: "physics", kinds: ["work"], limit: 8 });
-    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Physics progress", "Physics IA"]);
-    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
-    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(opened).toHaveBeenCalledWith({ only: "works" });
+    stop();
   });
 
   it("opens the new artifact composer from its +", async () => {

@@ -174,8 +174,12 @@ export async function saveAssistantMessage(params: {
   answeredWith?: string;
   /** Course guides to carry into the thread's next message. */
   carriedReads?: Array<{ name: string; arguments: string }>;
+  /** What the run read, in short, for the thread's next message. */
+  readDigest?: string;
   /** What the run asked and what it was told, where in the reply. */
   answers?: Array<{ toolCallId: string; kind: string; question: string; label: string; textAt: number }>;
+  /** What could come next, shown as buttons under the reply. */
+  nextSteps?: string[];
 }) {
   if (!params.threadId || !params.content.trim()) return;
   await mutate("spectraThreads:appendMessage", {
@@ -204,6 +208,8 @@ export async function saveAssistantMessage(params: {
       ...(params.answeredWith ? { answeredWith: params.answeredWith } : {}),
       ...(params.answers?.length ? { answers: params.answers } : {}),
       ...(params.carriedReads?.length ? { carriedReads: params.carriedReads } : {}),
+      ...(params.readDigest ? { readDigest: params.readDigest.slice(0, 4_000) } : {}),
+      ...(params.nextSteps?.length ? { nextSteps: params.nextSteps } : {}),
     },
   });
 }

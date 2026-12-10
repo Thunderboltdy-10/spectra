@@ -1,4 +1,4 @@
-import { BookOpen, ExcelApp, OneNoteApp, PowerPointApp, WordApp, CalendarCheck2, Code2, File, HelpCircle, Image, Table2, Bot, CalendarDays, FileText, MessageSquare, Presentation, Workflow, type GlyphIcon } from "@/components/icons/glyph-icons";
+import { Layers, ExcelApp, OneNoteApp, PowerPointApp, WordApp, CalendarCheck2, Code2, File, HelpCircle, Image, Table2, Bot, CalendarDays, FileText, MessageSquare, Presentation, Workflow, type GlyphIcon } from "@/components/icons/glyph-icons";
 import type { IconName } from "@/components/icons";
 import { ARTIFACT_TYPE_KEYS, type ArtifactTypeKey } from "./types";
 import { requireArtifactTypeManifest } from "./registry";
@@ -18,7 +18,7 @@ const visuals: Record<PresentedWorkType, Omit<TypePresentation, "label">> = {
   document: { glyph: "document", icon: FileText, ...hue("document") },
   thread_reference: { glyph: "conversations", icon: MessageSquare, ...hue("chat") },
   resource: { glyph: "pdf", icon: File, ...hue("file") },
-  flashcard_deck: { glyph: "flashcards", icon: BookOpen, ...hue("flashcards") },
+  flashcard_deck: { glyph: "flashcards", icon: Layers, ...hue("flashcards") },
   quiz: { glyph: "quiz", icon: HelpCircle, ...hue("quiz") },
   planner_task: { glyph: "task", icon: CalendarCheck2, ...hue("task") },
   agent: { glyph: "agent", icon: Bot, ...hue("agent") },

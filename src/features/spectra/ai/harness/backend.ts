@@ -220,6 +220,12 @@ export interface HarnessBackend {
    */
   viewBoard?(input: { artifactId: string; content: unknown; pageId: string; region?: BoardRegionInput }, signal: AbortSignal): Promise<BoardPicture>;
   readCalendar(input: { from: number; to: number; title?: string }, signal: AbortSignal): Promise<string>;
+  /**
+   * The user's received email kept in Spectra (convex/mailStore.ts): one email
+   * by id, those matching words, or what came in over the last days. Absent
+   * where mail can't be read.
+   */
+  readMail?(input: { id?: string; words?: string; days?: number; unreadOnly?: boolean }, signal: AbortSignal): Promise<string>;
   /** A work's comments, resolved ones too when asked; null when the user cannot open the work. */
   readComments(input: { artifactId: string; includeResolved?: boolean }, signal: AbortSignal): Promise<CommentRow[] | null>;
   /** A work's saved versions, newest first, and whether older ones exist; null when the user cannot open the work. */

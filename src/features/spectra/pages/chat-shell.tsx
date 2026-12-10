@@ -52,6 +52,7 @@ import {
   type SpectraThreadDetail,
   type SpectraWorkspace,
 } from "../data/api";
+import { cachedThread, readThread } from "../data/thread-cache";
 import { useSpectraPreferences } from "../settings/preference-store";
 import { useSetupDue } from "../onboarding/setup-state";
 import { expectLanding } from "../anchors/open-anchor";
@@ -65,6 +66,7 @@ import { ChatRunsPanel } from "../chat/chat-runs-panel";
 import { ChatThreadColumn } from "../chat/chat-thread-column";
 import { HomeLead } from "../chat/home-lead";
 import { HomeDay } from "../today/home-day";
+import { HomeEditButton } from "../today/home-edit";
 import { ThreadRenameField } from "../chat/thread-rename-field";
 import { useThreadActions } from "../chat/use-thread-actions";
 import { useThreadColumn } from "../chat/use-thread-column";
@@ -105,6 +107,16 @@ function chatLoadErrorMessage(threadId: string | null) {
  * island is this page's composer. The column, the welcome, the runs panel
  * and the thread's own actions live in features/spectra/chat.
  */
+
+/**
+ * Home's address follows the thread on screen without asking the server for
+ * the page again: Home renders in the browser, and a server round trip made
+ * every thread switch wait on it. useSearchParams still sees the change.
+ */
+function replaceHomeAddress(href: string) {
+  if (`${window.location.pathname}${window.location.search}` === href) return;
+  window.history.replaceState(null, "", href);
+}
 
 export function ChatShell() {
   const router = useRouter();
@@ -185,7 +197,8 @@ export function ChatShell() {
         // A new-chat route has no primary detail read; catalogs own its load.
         await catalogs;
       }
-      const selected = nextThreadId ? await getSpectraThread(nextThreadId) : null;
+      // Read through the thread cache, so the next open of this thread shows at once.
+      const selected = nextThreadId ? await readThread(nextThreadId) : null;
       if (!isCurrentLoad()) return { threadFound: true, stale: true };
       setDetail(selected);
       return { threadFound: !nextThreadId || Boolean(selected), stale: false };
@@ -198,8 +211,10 @@ export function ChatShell() {
       const generation = loadGenerationRef.current + 1;
       loadGenerationRef.current = generation;
       activeThreadRef.current = nextThreadId;
-      if (clearDetail) setDetail(null);
-      setLoading(Boolean(nextThreadId));
+      // A thread read before shows at once while its fresh copy loads behind it.
+      const kept = nextThreadId ? cachedThread(nextThreadId) : null;
+      if (clearDetail) setDetail(kept);
+      setLoading(Boolean(nextThreadId) && !kept);
       setLoadError(null);
       setContextLoadError(false);
       void refresh(nextThreadId, generation)
@@ -215,7 +230,7 @@ export function ChatShell() {
           setThreadId(null);
           setDetail(null);
           setComposerThread(null);
-          router.replace(HOME_PATH);
+          replaceHomeAddress(HOME_PATH);
           toast.message(
             "That thread is no longer available. Opened a new thread instead.",
           );
@@ -236,7 +251,7 @@ export function ChatShell() {
             setLoading(false);
         });
     },
-    [refresh, router, setComposerThread],
+    [refresh, setComposerThread],
   );
 
   const refreshActiveThread = useCallback(async () => {
@@ -345,15 +360,13 @@ export function ChatShell() {
       if (id && id === activeThreadRef.current) return;
       setThreadId(id);
       activeThreadRef.current = id;
-      setDetail(null);
+      setDetail(id ? cachedThread(id) : null);
       setChatWorkspaceId(null);
       setComposerThread(id ? { id, title: knownTitle ?? "Thread" } : null);
       closePresentation("thread-panel");
-      router.replace(
-        id ? threadHref(id) : HOME_PATH,
-      );
+      replaceHomeAddress(id ? threadHref(id) : HOME_PATH);
     },
-    [closePresentation, router, setComposerThread],
+    [closePresentation, setComposerThread],
   );
 
   const threadActions = useThreadActions({
@@ -518,7 +531,7 @@ export function ChatShell() {
       if (id !== threadId) {
         setThreadId(id);
         activeThreadRef.current = id;
-        router.replace(threadHref(id));
+        replaceHomeAddress(threadHref(id));
       }
       await refreshActiveThread();
     },
@@ -590,11 +603,7 @@ export function ChatShell() {
     if ((composerThread?.id ?? null) !== requestedThreadId) return;
     consumedPromptRef.current = prompt;
     void runEngine.run(prompt);
-    router.replace(
-      threadId
-        ? threadHref(threadId)
-        : HOME_PATH,
-    );
+    replaceHomeAddress(threadId ? threadHref(threadId) : HOME_PATH);
   }, [
     composerThread?.id,
     requestedPrompt,
@@ -760,6 +769,18 @@ export function ChatShell() {
           studio.mode === "tab" ? "hidden" : "chat-conversation relative flex min-w-0 flex-1 flex-col"
         }
       >
+        {/* Home has no header, but its threads stay one press away. */}
+        {atHome && !column.open ? (
+          <div className="absolute left-6 top-3 z-chrome">
+            <IconButton icon="sidebar" label="Show threads" onClick={() => column.setOpen(true)} />
+          </div>
+        ) : null}
+        {/* Home arranged by its owner: sections, their order, shortcuts (today/home-edit). */}
+        {atHome ? (
+          <div className="absolute right-6 top-3 z-chrome">
+            <HomeEditButton />
+          </div>
+        ) : null}
         <div className={atHome ? "hidden" : "shrink-0 px-6 pt-2.5"}>
           <PageHeader
             level="nested"
@@ -790,7 +811,7 @@ export function ChatShell() {
           lead={
             leadState === "gone" ? undefined : (
               <HomeLead leaving={leadState === "leaving"} onGone={() => setLeadState("gone")}>
-                <HomeDay onAllThreads={() => column.setOpen(true)} />
+                <HomeDay />
               </HomeLead>
             )
           }

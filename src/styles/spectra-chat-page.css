@@ -679,3 +679,170 @@ html:is([data-spectra-motion="reduced"], [data-spectra-motion="none"]) :is(.runt
   outline-offset: 2px;
   border-radius: 4px;
 }
+
+/* A thread with a tab on the island: a small tab, in the island's ink, by its time. */
+.thread-row-island {
+  display: inline-grid;
+  height: 14px;
+  flex: none;
+  place-items: end center;
+}
+
+.thread-row-island-tab {
+  width: 12px;
+  height: 7px;
+  border: 1.5px solid color-mix(in oklab, var(--brand-primary) 70%, var(--text-tertiary));
+  border-bottom-width: 0;
+  border-radius: 4px 4px 0 0;
+  box-shadow: 0 1.5px 0 -0.5px color-mix(in oklab, var(--brand-primary) 70%, var(--text-tertiary));
+}
+
+/* Remove from island: on hover or focus, where the row's time stands. */
+.thread-row-remove {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--text-tertiary);
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+
+.thread-row [data-row-time] {
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.thread-row:is(:hover, :focus-visible) .thread-row-remove {
+  opacity: 1;
+}
+
+.thread-row:is(:hover, :focus-visible):has(.thread-row-remove) [data-row-time] {
+  opacity: 0;
+}
+
+.thread-row-remove:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+/* The runtime by its maker's mark (runtime-logo.tsx): no dot behind it. */
+.runtime-dot.runtime-dot--mark {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.runtime-logo[data-runtime="claude"] {
+  color: #d97757;
+}
+.runtime-logo[data-runtime="codex"] {
+  color: var(--text-primary);
+}
+.runtime-dot--mark[data-problem] .runtime-logo,
+.runtime-dot--mark[data-problem] .spectra-mark {
+  color: var(--status-warning, #c98a14);
+  opacity: 0.85;
+}
+
+/* ── What could come next (next-step-pills.tsx) ─────────────────────────── */
+.next-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.next-steps > li {
+  animation: next-step-in 420ms var(--ease-out-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+.next-step {
+  --step-ink: var(--brand-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  max-width: min(100%, 520px);
+  padding: 7px 14px 7px 12px;
+  /* A pill on one line; a long step wraps into a soft-cornered card. */
+  border-radius: 18px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  line-height: 1.3;
+  text-align: left;
+  transition:
+    border-color 140ms var(--ease-standard),
+    background-color 140ms var(--ease-standard),
+    transform 140ms var(--ease-standard),
+    opacity 200ms var(--ease-standard);
+}
+.next-step-glyph {
+  flex: none;
+  color: var(--step-ink);
+  transition: transform 180ms var(--ease-standard);
+}
+/* A follow-up turns onto the next line: the reply arrow, facing forward. */
+.next-step[data-kind="ask"] .next-step-glyph {
+  transform: scaleX(-1);
+}
+.next-step-text {
+  min-width: 0;
+}
+.next-step-kind {
+  flex: none;
+  margin-left: 2px;
+  color: var(--step-ink);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.next-step:hover:not(:disabled),
+.next-step:focus-visible {
+  border-color: color-mix(in oklab, var(--step-ink) 42%, var(--border-default));
+  background: color-mix(in oklab, var(--step-ink) 6%, var(--bg-elevated));
+}
+.next-step:hover:not(:disabled) .next-step-glyph {
+  transform: translateX(2px);
+}
+.next-step[data-kind="ask"]:hover:not(:disabled) .next-step-glyph {
+  transform: scaleX(-1) translateX(-2px);
+}
+.next-step:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.next-step:disabled:not([data-picked]) {
+  opacity: 0.45;
+}
+.next-step[data-picked] {
+  border-color: color-mix(in oklab, var(--step-ink) 50%, transparent);
+}
+@keyframes next-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .next-steps > li {
+    animation: none;
+  }
+}
+
+/* A subscription's use in the Model menu: 5-hour / weekly, quiet beside its name. */
+.runtime-usage {
+  margin-left: 0.25rem;
+  font-size: var(--text-micro, 0.6875rem);
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  letter-spacing: 0;
+}

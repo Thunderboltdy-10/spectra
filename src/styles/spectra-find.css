@@ -21,20 +21,66 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* The search glass, turning into Spectra's mark as typing becomes a request. */
 .find-head-glyph {
+  position: relative;
+  display: grid;
+  width: 18px;
+  height: 18px;
   flex: none;
+  align-self: flex-start;
+  margin-top: 19px;
   color: var(--text-tertiary);
+}
+.find-head-glyph > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity 220ms var(--ease-standard),
+    transform 320ms var(--ease-spring);
+}
+.find-head-mark {
+  opacity: 0;
+  transform: scale(0.6) rotate(-30deg);
+}
+.find-head[data-prompting] .find-head-search {
+  opacity: 0;
+  transform: scale(0.6) rotate(30deg);
+}
+.find-head[data-prompting] .find-head-mark {
+  opacity: 1;
+  transform: none;
 }
 
 .find-input {
   flex: 1;
   min-width: 0;
   height: 56px;
+  max-height: 152px;
+  padding: 17px 0;
   border: 0;
   background: transparent;
   outline: none;
+  resize: none;
+  overflow-y: auto;
   font-size: var(--text-body);
+  line-height: 22px;
   color: var(--text-primary);
+  scrollbar-width: thin;
+}
+
+/* A request: the box breathes a little of Spectra's light while it waits to be sent. */
+.find-box:has(.find-head[data-prompting]) {
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px color-mix(in oklab, var(--brand-primary) 22%, transparent),
+    0 18px 60px -12px color-mix(in oklab, var(--brand-primary) 26%, transparent);
+  transition: box-shadow 420ms var(--ease-standard);
+}
+.find-head[data-prompting] {
+  border-bottom-color: transparent;
+}
+.find-list[hidden] {
+  display: none;
 }
 
 .find-input::placeholder {
@@ -42,6 +88,8 @@
 }
 
 .find-close {
+  align-self: flex-start;
+  margin-top: 13px;
   display: inline-grid;
   place-items: center;
   width: 30px;
@@ -423,4 +471,157 @@
 /* Leaving for another page: the box goes at once, so the page that opens is what moves. */
 .find-leaving[data-state="closed"] {
   animation: none !important;
+}
+
+/* ── The Ctrl+Space overlay (Spectra for desktop) ─────────────────────────── */
+/* Its window is see-through: the page paints only the haze and the island. */
+html[data-overlay],
+html[data-overlay] body {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+.overlay-stage {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: max(56px, 9vh);
+}
+
+.overlay-haze {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  cursor: default;
+  background:
+    radial-gradient(ellipse 46% 34% at 50% 9%, color-mix(in oklab, var(--brand-primary) 30%, transparent), transparent 72%),
+    radial-gradient(ellipse 80% 62% at 50% 0%, color-mix(in oklab, var(--brand-primary) 12%, transparent), transparent 78%),
+    color-mix(in oklab, #0a0614 22%, transparent);
+  animation: overlay-haze-in 360ms var(--ease-standard) both;
+  transition: opacity 420ms var(--ease-standard);
+}
+.overlay-stage[data-landing] .overlay-haze {
+  opacity: 0;
+}
+
+.overlay-island {
+  position: relative;
+  width: min(680px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  will-change: transform;
+}
+
+.find-box--island {
+  overflow: hidden;
+  border-radius: 24px;
+  box-shadow:
+    var(--shadow-lg),
+    0 0 0 1px color-mix(in oklab, var(--brand-primary) 26%, transparent),
+    0 24px 80px -16px color-mix(in oklab, var(--brand-primary) 42%, transparent);
+}
+.find-box--island .find-head {
+  min-height: 60px;
+}
+.find-box--island .find-list {
+  max-height: min(56vh, 460px);
+}
+/* Landing: the rows fold away first, leaving the island itself to glide. */
+.overlay-stage[data-landing] .find-box--island > :not(.find-head),
+.overlay-stage[data-landing] .overlay-tabs {
+  opacity: 0;
+  transition: opacity 140ms var(--ease-standard);
+}
+.overlay-stage[data-landing] .find-box--island .find-list,
+.overlay-stage[data-landing] .find-box--island .find-foot {
+  display: none;
+}
+.overlay-stage[data-landing] .find-head {
+  border-bottom-color: transparent;
+}
+
+.overlay-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+}
+.overlay-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 200px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--brand-primary) 18%, var(--card-border));
+  background: color-mix(in oklab, var(--bg-elevated) 88%, transparent);
+  backdrop-filter: blur(14px) saturate(1.2);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: var(--shadow-sm);
+  transition: color 140ms var(--ease-standard), border-color 140ms var(--ease-standard), transform 140ms var(--ease-standard);
+}
+.overlay-tab:hover,
+.overlay-tab:focus-visible {
+  color: var(--text-primary);
+  border-color: color-mix(in oklab, var(--brand-primary) 46%, transparent);
+  transform: translateY(-1px);
+}
+.overlay-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.overlay-tab-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-tertiary);
+}
+.overlay-tab-dot[data-working] {
+  background: var(--brand-primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-primary) 22%, transparent);
+  animation: overlay-tab-pulse 1.6s ease-in-out infinite;
+}
+
+.overlay-signed-out {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 16px 16px 20px;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+.overlay-signed-out p {
+  flex: 1;
+}
+.overlay-signed-out-open {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--brand-primary);
+  color: var(--text-on-brand, #fff);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+@keyframes overlay-haze-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes overlay-tab-pulse {
+  50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--brand-primary) 8%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .overlay-haze,
+  .overlay-tab-dot[data-working] {
+    animation: none;
+  }
 }

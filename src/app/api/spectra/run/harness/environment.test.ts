@@ -41,3 +41,41 @@ describe("a reply that broke off", () => {
     expect(note).toContain("Cells are");
   });
 });
+
+describe("what an earlier reply read", () => {
+  beforeEach(() => io.query.mockReset());
+
+  it("follows the reply in the history, so a follow-up knows what is already known", async () => {
+    io.query.mockResolvedValue({
+      messages: [
+        { role: "user", content: "Where is my EE?", runId: "r1", createdAt: 1 },
+        { role: "assistant", content: "Your first draft is done.", runId: "r1", createdAt: 2, readDigest: '- search_library {"query":"EE"}: Essay draft (id w1)' },
+        { role: "user", content: "And the next step?", runId: "r2", createdAt: 3 },
+      ],
+    });
+    const history = await readThreadHistory("u", "t1", "r2");
+    const reply = history.messages.find((message) => message.role === "assistant");
+    expect(reply?.content).toContain("Your first draft is done.");
+    expect(reply?.content).toContain("What I read for this reply");
+    expect(reply?.content).toContain("Essay draft (id w1)");
+  });
+
+  it("keeps the sources earlier replies found, so citing them again links them", async () => {
+    io.query.mockResolvedValue({
+      messages: [
+        { role: "user", content: "Kyoto?", runId: "r1", createdAt: 1 },
+        {
+          role: "assistant", content: "It came in 2005.", runId: "r1", createdAt: 2,
+          sources: [{ id: "s1", title: "UN", url: "https://un.org/kyoto" }],
+          readDigest: '- web_search {"query":"Kyoto"}: [source s1] UN — https://un.org/kyoto; [source s2] BBC — https://bbc.co.uk/kyoto',
+        },
+        { role: "user", content: "Who left it?", runId: "r2", createdAt: 3 },
+      ],
+    });
+    const history = await readThreadHistory("u", "t1", "r2");
+    expect(history.earlierSources).toEqual([
+      { id: "s1", title: "UN", url: "https://un.org/kyoto" },
+      { id: "s2", title: "BBC", url: "https://bbc.co.uk/kyoto" },
+    ]);
+  });
+});

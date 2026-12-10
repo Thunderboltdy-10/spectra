@@ -149,6 +149,15 @@ export function PlanStudio({
   }
 
   function patchTask(taskId: string, patch: Partial<PlanTask>) {
+    // The same rule as marking several done: what it depends on is finished first.
+    if (patch.status === "done") {
+      const task = plan.tasks.find((entry) => entry.id === taskId);
+      const unfinished = (task?.dependencyIds ?? []).filter((id) => plan.tasks.find((entry) => entry.id === id)?.status !== "done");
+      if (task?.status !== "done" && unfinished.length) {
+        setProblem(`Finish ${unfinished.length} task${unfinished.length === 1 ? "" : "s"} it depends on first.`);
+        return;
+      }
+    }
     commit({ ...plan, tasks: plan.tasks.map((task) => (task.id === taskId ? { ...task, ...patch } : task)) });
   }
 
@@ -269,7 +278,8 @@ export function PlanStudio({
       result.plan,
       [
         `Imported ${result.imported} task${result.imported === 1 ? "" : "s"}.`,
-        result.warnings.length ? `${result.warnings.length} row${result.warnings.length === 1 ? "" : "s"} skipped.` : "",
+        result.skipped ? `${result.skipped} row${result.skipped === 1 ? "" : "s"} without a title skipped.` : "",
+        ...result.warnings.filter((warning) => !/^Row \d+ has no title/.test(warning)).slice(0, 2),
       ]
         .filter(Boolean)
         .join(" "),

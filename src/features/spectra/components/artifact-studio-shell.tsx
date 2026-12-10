@@ -392,6 +392,9 @@ function inFlowSiblingPanels(host: HTMLElement, panel: HTMLElement) {
 }
 
 /** Fit against the canvas, never a route wrapper sized by the panel itself. */
+/** How much room must come back before a squeezed panel grows into it. */
+const REFIT_GROW_PX = 24;
+
 function splitSizingHost(panel: HTMLElement | null) {
   return panel?.closest<HTMLElement>("[data-split-host], .spectra-global-stage") ?? null;
 }
@@ -548,6 +551,8 @@ export function StudioSplitShell({
     function fitPanel() {
       const panel = panelRef.current;
       if (!panel) return;
+      // A drag owns the width while it lasts; fitting under it makes the two fight.
+      if (resizingRef.current) return;
       const host = splitSizingHost(panel);
       if (!host) return;
       // While the panel is an overlay it has no in-flow width to fit; the
@@ -589,7 +594,10 @@ export function StudioSplitShell({
           floor,
           Math.min(intentWidthRef.current, maximum),
         );
-        if (Math.abs(target - width) >= 2) updateWidth(target);
+        /* Growing back waits for real room: a scrollbar coming and going
+           moves the room by a few pixels, and following it would refit
+           forever (the panel's own width brings the scrollbar back). */
+        if (target < width ? width - target >= 2 : target - width >= REFIT_GROW_PX) updateWidth(target);
         return;
       }
       const next = Math.max(

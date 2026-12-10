@@ -212,7 +212,7 @@ export function AwayCopyBanner({ artifactId, copy }: { artifactId: string; copy:
           ? "Your changes couldn't be sent yet. They're kept in this browser and go when they can."
           : `Changes go to ${computer} and merge with it the next time it's on with Spectra open.`;
   return (
-    <StudioNote artifactId={artifactId} identity={`away:${copy.send === "failed" ? "failed" : "open"}`} keep="visit">
+    <StudioNote artifactId={artifactId} identity={`away:${copy.send === "failed" ? "failed" : "open"}`} everyOpen>
       <strong>
         {computer} is away, so you&apos;re editing its backup{copy.at ? ` from ${timeAgo(copy.at, Date.now())}` : ""}.
       </strong>{" "}

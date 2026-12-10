@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compileBrowserArtifact } from "../code/browser-build-server";
 import { checkCode } from "../code/check-server";
 import { librarySpecifier } from "../code/libraries";
-import { compileReactArtifact } from "../code/react-build-server";
+import { compileReactArtifact, typecheckSource } from "../code/react-build-server";
 import { buildSpectraSandboxDocument } from "../embed/sandbox-protocol";
 
 const project = (runtime: string, files: Record<string, string>, entry = Object.keys(files)[0]!) => ({
@@ -127,5 +127,12 @@ describe("checking a project", () => {
     expect(component!.problems).toEqual(expect.arrayContaining([expect.stringMatching(/^App\.tsx:2 Cannot find name 'useState'/), expect.stringMatching(/^App\.tsx:3 Cannot find name 'Chart'/)]));
     const fine = await checkCode(project("react", { "App.tsx": 'import { useState } from "react";\nimport * as THREE from "three";\nexport default function App({ start = 1 }) {\n  const [n, setN] = useState(start);\n  const scene: THREE.Scene = new THREE.Scene();\n  return <button onClick={() => setN(n + 1)}>{n}{scene.name}</button>;\n}' }));
     expect(fine).toEqual({ ok: true, problems: [] });
+  }, 60_000);
+
+  it("says a value of the wrong type in TypeScript, and stays quiet about JavaScript's guesses", () => {
+    const typed = typecheckSource([{ path: "count.ts", source: ["let count: number = 1;", 'count = "three";', "export { count };"].join("\n") }]);
+    expect(typed).toEqual([expect.objectContaining({ file: "count.ts", line: 2, message: expect.stringMatching(/not assignable to type 'number'/) })]);
+    const loose = typecheckSource([{ path: "count.js", source: ["let count = 1;", 'count = "three";', "export { count };"].join("\n") }]);
+    expect(loose).toEqual([]);
   }, 60_000);
 });

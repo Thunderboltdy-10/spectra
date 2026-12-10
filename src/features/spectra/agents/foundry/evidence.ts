@@ -140,6 +140,8 @@ export type EvidenceBinding = {
   /** Creator confirmed the extraction reflects the source. */
   confirmed: boolean;
   extraction?: EvidenceExtraction;
+  /** The file's content digest, so a different file under the same name is its own source. */
+  fingerprint?: string;
 };
 
 export function createEmptyExtraction(

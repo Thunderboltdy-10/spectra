@@ -162,6 +162,7 @@ export const RETENTION = {
   providerChannels: { class: "cache", by: "with:cloudConnections", owner: "providerChannels.ts", rule: "Push subscriptions; a stopped one goes with its renewal, all go with their connection." },
   mailboxes: { class: "cache", by: "with:cloudConnections", owner: "mail.ts", rule: "One per account with mail on: its unread count and version; goes when mail is switched off." },
   emailEnvelopes: { class: "truth", by: "sweeper:mail", due: "by_state_sent", owner: "mail.ts", rule: "Emails written in Spectra; drafts stay until deleted, sent ones go 30 days after sending." },
+  mailMessages: { class: "cache", by: "sweeper:mail", due: "by_expires", owner: "mailStore.ts", rule: "A received email kept as plain text for a year, only while keeping is on for its mailbox." },
   mailDigest: { class: "cache", by: "sweeper:mail", due: "by_expires", owner: "mail.ts", rule: "What inbox sorting kept of an email, for 30 days, only while sorting is on." },
   sentCopies: { class: "truth", by: "sweeper:sharing", due: "by_unsent", owner: "sentCopies.ts", rule: "A copy sent to people or a class; an unsent one goes 30 days after it was unsent." },
   sentCopyRecipients: { class: "truth", by: "with:sentCopies", owner: "sentCopies.ts", rule: "Who a copy reached, and whether they opened or kept it." },

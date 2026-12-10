@@ -132,8 +132,15 @@ export async function listFolders(connectionId: string): Promise<MailFolder[]> {
   return [...folders.slice(0, 1), starred, ...folders.slice(1), ...own];
 }
 
+/** Graph's next page keeps the first page's size; a later page may ask for more. */
+function sized(next: string, size: number) {
+  const url = new URL(next);
+  if (url.searchParams.has("$top")) url.searchParams.set("$top", String(Math.max(1, Math.min(PAGE_SIZE, size))));
+  return url.toString();
+}
+
 /** A page of one folder, newest first; Graph's own filter for unread, files and flags. */
-export async function listMessages(connectionId: string, folderId: string, filter: ListFilter, next?: string | null): Promise<MailPage> {
+export async function listMessages(connectionId: string, folderId: string, filter: ListFilter, next?: string | null, size = PAGE_SIZE): Promise<MailPage> {
   if (next && !next.startsWith(`${GRAPH}/`)) throw new MailReadError("That page link isn't Outlook's.", 400);
   const starred = folderId === "starred";
   const filterWords =
@@ -141,14 +148,14 @@ export async function listMessages(connectionId: string, folderId: string, filte
   const where = [starred && filter !== "flagged" ? "flag/flagStatus eq 'flagged'" : null, filterWords].filter(Boolean).join(" and ") || null;
   // Graph wants the sorted field in the filter, first, whenever both are given.
   const query = new URLSearchParams({
-    $top: String(PAGE_SIZE),
+    $top: String(Math.max(1, Math.min(PAGE_SIZE, size))),
     $select: SUMMARY_FIELDS,
     $orderby: "receivedDateTime desc",
     ...(where ? { $filter: `receivedDateTime ge 1900-01-01T00:00:00Z and ${where}` } : {}),
   });
   const page = await graph<{ value: GraphMessage[]; "@odata.nextLink"?: string }>(
     connectionId,
-    next ?? (starred ? `/me/messages?${query}` : `/me/mailFolders/${encodeURIComponent(folderId)}/messages?${query}`),
+    next ? sized(next, size) : starred ? `/me/messages?${query}` : `/me/mailFolders/${encodeURIComponent(folderId)}/messages?${query}`,
   );
   return { items: (page.value ?? []).map((message) => summary(connectionId, message)), next: page["@odata.nextLink"] ?? null };
 }

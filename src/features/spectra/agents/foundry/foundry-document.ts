@@ -448,6 +448,7 @@ export function normalizeFoundryContent(value: unknown): AgentFoundryContent {
                 : "source_document") as EvidenceBinding["kind"],
               label: text(entry.label, 300, "Source"),
               confirmed: entry.confirmed === true,
+              ...(typeof entry.fingerprint === "string" ? { fingerprint: entry.fingerprint.slice(0, 128) } : {}),
               ...(entry.extraction
                 ? { extraction: entry.extraction as EvidenceBinding["extraction"] }
                 : {}),

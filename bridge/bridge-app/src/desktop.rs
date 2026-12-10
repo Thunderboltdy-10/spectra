@@ -90,7 +90,7 @@ pub fn marker_script(version: &str, site: &DesktopSite) -> String {
         "protocol": "1",
         "platform": std::env::consts::OS,
         "origin": site.origin,
-        "capabilities": ["window", "silent-pair", "sign-in-handoff", "restart-update"],
+        "capabilities": ["window", "silent-pair", "sign-in-handoff", "restart-update", "overlay"],
     });
     format!(
         r#"(function(){{var o={origins};var here=location.origin;var shell=location.protocol==="tauri:"||location.hostname==="tauri.localhost";if(!shell&&o.indexOf(here)<0)return;var m={marker};m.capabilities=Object.freeze(m.capabilities);try{{Object.defineProperty(window,"spectraDesktop",{{value:Object.freeze(m),writable:false,configurable:false,enumerable:false}});}}catch(e){{}}}})();"#

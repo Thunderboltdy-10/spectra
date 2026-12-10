@@ -272,6 +272,19 @@ export const exchange = action({
     if (args.operation === "mail") {
       if (payload.action === "envelope") return ctx.runQuery(internal.mail.forSending, { id: payload.envelopeId as Id<"emailEnvelopes"> });
       const connectionId = payload.connectionId as Id<"cloudConnections">;
+      if (payload.action === "keepState") return ctx.runQuery(internal.mailStore.keepState, { connectionId });
+      if (payload.action === "keep") {
+        const batch = payload as { messages?: unknown; removed?: unknown; cursor?: unknown; more?: unknown; round?: unknown; older?: unknown };
+        return ctx.runMutation(internal.mailStore.keepBatch, {
+          connectionId,
+          messages: Array.isArray(batch.messages) ? (batch.messages as never[]) : [],
+          removed: Array.isArray(batch.removed) ? batch.removed.filter((id): id is string => typeof id === "string") : [],
+          ...(typeof batch.cursor === "string" ? { cursor: batch.cursor } : {}),
+          ...(batch.more === true ? { more: true } : {}),
+          ...(typeof batch.round === "number" ? { round: batch.round } : {}),
+          ...(batch.older === true ? { older: true } : {}),
+        });
+      }
       if (payload.action === "box") return ctx.runQuery(internal.mail.channelBox, { connectionId });
       if (payload.action === "channel")
         return ctx.runMutation(internal.mail.storeMailChannel, { connectionId, channelId: String(payload.channelId ?? "").slice(0, 200), expiresAt: Number(payload.expiresAt ?? 0) });

@@ -1,5 +1,7 @@
 "use client";
 
+import { nextStepsOf, withoutNextSteps } from "../ai/next-steps";
+import { NextStepPills } from "./next-step-pills";
 import { useClosedNotice } from "@/components/ui/closed-notices";
 import { ReplyVisualDrafts } from "./live-visual-draft";
 import { cachedThread, readThread } from "../data/thread-cache";
@@ -17,11 +19,12 @@ import {
 import { Code2, Loader2, ShieldCheck, AlertCircle, Check, ChevronDown, ExternalLink, FileText, FolderPlus, Star, ArrowDown, CircleDot, GitCompareArrows, Undo2, Wrench, X } from "@/components/icons/glyph-icons";
 import { toast } from "@/components/ui/toast";
 import { SpectraMark } from "@/components/spectra-mark";
-import { PrismLoader, type PrismOptics } from "@/components/spectra-prism-optic";
+import { PrismLoader } from "@/components/spectra-prism-optic";
 import { useFollowLatest } from "./use-follow-latest";
 import { SpectraRichContent, type CitationSource } from "./spectra-rich-content";
 import { useStreamingReveal } from "../runs/streaming/use-streaming-reveal";
 import { spectraBus } from "../events";
+import { threadName } from "../threads/threads-model";
 import { cn } from "@/lib/utils";
 import { SelectField } from "@/components/ui/select";
 import { useSpectraRun, type SpectraLiveExchange } from "../ai/use-spectra-run";
@@ -61,6 +64,7 @@ import { BatchedChoiceBlock, ChoiceBlock } from "./conversation-choice";
 import { compareConflictRegions } from "../collaboration/region-text";
 import { Icon } from "@/components/icons";
 import { IconButton } from "@/components/ui/icon-button";
+import { CopyButton } from "./copy-button";
 import { runTabCard, useRunTabs } from "../island/run-tabs";
 import { AnsweredInputs, HarnessInputPanel, WorkTouchCards, messageTouches } from "./harness-run-parts";
 import { HarnessWidgets, messageWidgets } from "./thread-widget";
@@ -68,7 +72,7 @@ import { answerLabel, forgetAnswered, liveAnswerKey, noteAnswered, useAnsweredNo
 import { applyHarnessEvent, isHarnessExchangeEvent, replyBlocks, type AnsweredInput, type HarnessAnswerValue, type HarnessExchangeFields, type LiveHandoff, type LiveWidget } from "../ai/harness-exchange";
 import { AgentMark } from "../agents/agent-mark";
 import { RuntimeMark, runtimeMarks, useRuntimeProblem, useThreadRuntime } from "../ai/thread-runtime";
-import { agentAtEnd, agentFill, agentInk, isSpectra } from "../agents/agent-identity";
+import { agentAtEnd, agentFill, agentInk } from "../agents/agent-identity";
 import { parseSpectraStreamEvent, type HarnessArtifactTouchView } from "../ai/stream-events";
 
 function operationLabel(
@@ -214,30 +218,18 @@ function RunDetailsDisclosure({
 const NO_SOURCES: readonly CitationSource[] = [];
 
 /** How the prism beside a reply being written shows where the run is. */
-const LIVE_OPTICS: Record<SpectraLiveExchange["status"], PrismOptics> = {
-  starting: "working",
-  streaming: "working",
-  waiting: "waiting",
-  failed: "failed",
-  stopped: "dormant",
-};
-
-/** Spectra beside its reply: the live prism, turning while it works, leaning toward a near pointer and turning when pressed. */
-function ReplyMark({ optics = "dormant", agentId }: { optics?: PrismOptics; agentId?: string }) {
-  // An agent's reply carries its colour; Spectra's is the prism, the whole spectrum.
-  const fill = isSpectra(agentId) ? null : agentFill(agentId);
-  if (fill)
-    return (
-      <span aria-hidden className="absolute left-0 top-0.5 flex size-6 items-center justify-center">
-        <span className="reply-mark-agent" style={{ "--reply-mark-fill": fill } as CSSProperties} />
-      </span>
-    );
-  return (
-    <span aria-hidden data-prism-host className="absolute left-0 top-0.5 flex size-6 items-center justify-center">
-      <PrismLoader size={20} optics={optics} interactive />
-    </span>
-  );
+/** Stands a control over the island's middle, where the eye already is; the page's middle when there is no island. */
+function centreOverIsland(button: HTMLElement | null) {
+  const bar = button && document.querySelector<HTMLElement>("[data-island] [data-island-bar]")?.getBoundingClientRect();
+  const frame = button?.offsetParent?.getBoundingClientRect();
+  if (!button || !bar?.width || !frame) return;
+  const x = bar.left + bar.width / 2 - frame.left;
+  if (x > 24 && x < frame.width - 24) button.style.left = `${x}px`;
 }
+
+/** A message the person sent: a soft filled bubble, as in any chat. */
+const USER_BUBBLE =
+  "whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[20px] rounded-br-md bg-[color-mix(in_oklab,var(--accent-cyan)_7%,var(--bg-secondary))] px-4 py-2.5 text-ui leading-6 text-[var(--text-primary)]";
 
 /** What a result card asks the user to decide; a card with one of these is never folded away. */
 const DECISION_ACTIONS = new Set(["confirm", "cancel", "reject", "retry"]);
@@ -1244,7 +1236,7 @@ function ChronologicalReply({
   workedMs?: number;
   renderText: (text: string, last: boolean) => ReactNode;
 }) {
-  const blocks = replyBlocks(content, steps, answers, renderWidgets ? widgets : undefined, handoffs);
+  const blocks = replyBlocks(withoutNextSteps(content), steps, answers, renderWidgets ? widgets : undefined, handoffs);
   const lastIndex = blocks.length - 1;
   return (
     <>
@@ -1277,7 +1269,7 @@ function ChronologicalReply({
   );
 }
 
-function PersistedProgressTrace({ trace, workedMs }: { trace: SpectraThreadTrace; workedMs?: number }) {
+function PersistedProgressTrace({ trace, workedMs, finishedWith }: { trace: SpectraThreadTrace; workedMs?: number; finishedWith?: string }) {
   const harness = harnessTraceFields(trace);
   if (harness)
     return (
@@ -1289,6 +1281,7 @@ function PersistedProgressTrace({ trace, workedMs }: { trace: SpectraThreadTrace
         persistKey={trace.run._id}
         {...traceTiming(trace)}
         workedMs={workedMs}
+        finishedWith={finishedWith ?? finishedWithLabel(harness.steps)}
       />
     );
   return <LegacyProgressTrace trace={trace} />;
@@ -1323,10 +1316,13 @@ function messageWorkedMs(metadata: unknown) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-/** "Finished with Claude Code" when the saved reply's run moved off the person's runtime. */
+const RUNTIME_LABEL: Record<string, string> = { spectra: "Spectra", codex: "Codex", claude: "Claude Code" };
+
+/** Who wrote the saved reply: Spectra, Codex or Claude Code (the last one, when the run moved). */
 function messageFinishedWith(metadata: unknown) {
-  const value = metadata && typeof metadata === "object" ? (metadata as { finishedWith?: unknown }).finishedWith : undefined;
-  return typeof value === "string" && value ? `Finished with ${value}` : undefined;
+  const value = metadata && typeof metadata === "object" ? (metadata as { finishedWith?: unknown; answeredWith?: unknown }) : undefined;
+  if (typeof value?.finishedWith === "string" && value.finishedWith) return value.finishedWith;
+  return typeof value?.answeredWith === "string" ? RUNTIME_LABEL[value.answeredWith] : undefined;
 }
 
 /** When a stored run began and settled: its last event, or its last change. */
@@ -2242,6 +2238,15 @@ export function ConversationSurface({
   // A lead with nothing under it yet is a page read from the top, not a conversation to follow.
   const resting = Boolean(lead) && !renderedDetail && !liveExchange && !loading;
   const { following, goToEnd } = useFollowLatest(scrollRef, contentRef, { resetKey: renderedDetail?.thread._id, paused: resting });
+  // Sending is a return to the end: what was just sent, and its reply, are what to read next,
+  // wherever in the thread the person was.
+  const sentId = liveExchange?.id;
+  const lastSent = useRef(sentId);
+  useEffect(() => {
+    if (!sentId || sentId === lastSent.current) return;
+    lastSent.current = sentId;
+    goToEnd();
+  }, [goToEnd, sentId]);
   // Nothing is edited while a reply is still being written here.
   const answering =
     liveExchange?.status === "starting" || liveExchange?.status === "streaming" ||
@@ -2276,7 +2281,8 @@ export function ConversationSurface({
           ref={contentRef}
           className={cn("mx-auto", compact ? "max-w-[760px]" : "max-w-[820px]")}
         >
-          {loading ? (
+          {/* A message just sent already stands here: no ghost of a conversation above it while the thread loads. */}
+          {loading && !liveExchange ? (
             <div className="space-y-8 py-10" aria-label="Loading conversation">
               <div data-life-ghost className="ml-auto h-16 w-[58%] animate-pulse rounded-surface bg-[var(--bg-secondary)]" />
               {/* One ghost for the reply: its lines are bars of the same figure, so they settle as lines together. */}
@@ -2442,21 +2448,22 @@ export function ConversationSurface({
                   ) : message.role === "user" ? (
                     <>
                       <div className="ml-auto w-fit max-w-[82%]">
-                        <div className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-card rounded-br-chip border border-[color-mix(in_oklab,var(--accent-cyan)_16%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-cyan)_5%,var(--bg-elevated))] px-4 py-3 text-ui leading-6 text-[var(--text-primary)]">
+                        <div className={USER_BUBBLE}>
                           <UserPromptText text={message.content} />
                           <MessageFiles files={filesOfMessage(message.metadata)} runId={message.runId} />
                         </div>
-                        <div className="mt-1 flex items-center justify-end gap-1 text-micro text-[var(--text-tertiary)]">
+                        {/* Its time and controls come with the hand, as in any chat. */}
+                        <div className="mt-1 flex items-center justify-end gap-0.5 text-micro text-[var(--text-tertiary)] opacity-0 transition-opacity duration-[var(--motion-fast)] group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+                          <span className="mr-1">{messageMeta(message)}</span>
+                          <CopyButton text={() => message.content} label="Copy message" />
                           {onEditMessage && !answering && !filesOfMessage(message.metadata).length ? (
                             <IconButton
                               icon="edit"
                               label="Edit and ask again"
                               size="compact"
-                              className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                               onClick={() => setEditingMessageId(message._id)}
                             />
                           ) : null}
-                          <span>{messageMeta(message)}</span>
                         </div>
                         {/* A question still being answered shows its answer coming; details are for one left without a reply. */}
                         {shouldOfferTrace && message.runId && !(activeRun && isWorkingAiRunStatus(activeRun.status)) ? (
@@ -2486,22 +2493,20 @@ export function ConversationSurface({
                       ) : null}
                     </>
                   ) : (
-                    <div className="relative pl-9">
+                    <div className="relative">
                       {(() => {
-                        // The reply's colour is the agent it ended with; a mark at its top when it began with a new one.
+                        // A mark at the reply's top when it began with a new agent.
                         const start = messageAgentStart(message.metadata);
-                        const handoffs = messageHandoffs(message.metadata);
                         const before = visibleMessages.slice(0, messageIndex).reverse().find((other) => other.role === "assistant");
                         const previous = before ? agentAtEnd(messageAgentStart(before.metadata), messageHandoffs(before.metadata)) : "spectra";
                         return (
                           <>
-                            <ReplyMark agentId={agentAtEnd(start, handoffs)} />
                             {start && start.id !== previous ? <AgentMark agentId={start.id} title={start.title} start /> : null}
                           </>
                         );
                       })()}
                       {replyWork ? null : trace ? (
-                        <PersistedProgressTrace trace={trace} workedMs={messageWorkedMs(message.metadata)} />
+                        <PersistedProgressTrace trace={trace} workedMs={messageWorkedMs(message.metadata)} finishedWith={messageFinishedWith(message.metadata)} />
                       ) : !activeRun && message.runId ? (
                         (() => {
                           const asked = visibleMessages.find((other) => other.role === "user" && other.runId === message.runId);
@@ -2582,6 +2587,21 @@ export function ConversationSurface({
                       {message.role === "assistant" ? (
                         <HarnessWidgets widgets={unplacedWidgets(messageWidgets(message.metadata))} threadId={observedThreadId} onOpenArtifact={onOpenArtifact} />
                       ) : null}
+                      {message.role === "assistant" &&
+                      messageIndex === visibleMessages.length - 1 &&
+                      observedThreadId &&
+                      !(liveExchange && (!liveExchange.runId || !persistedAssistantRunIds.has(liveExchange.runId))) ? (
+                        <NextStepPills
+                          steps={nextStepsOf(message.metadata)}
+                          onPick={(text) =>
+                            spectraBus.emit("island.compose", {
+                              text,
+                              send: true,
+                              thread: { threadId: observedThreadId, title: renderedDetail ? threadName(renderedDetail.thread) : "Thread" },
+                            })
+                          }
+                        />
+                      ) : null}
                       <ReplyWork
                         threadId={observedThreadId}
                         runId={message.role === "assistant" ? message.runId : undefined}
@@ -2654,9 +2674,39 @@ export function ConversationSurface({
                           />
                         );
                       })()}
-                      <div className="mt-2 text-micro text-[var(--text-tertiary)]">
-                        {messageMeta(message)}
-                      </div>
+                      {(() => {
+                        // Copy and Try again under a reply, as in any chat: on the latest reply they stay, on older ones they come with the hand.
+                        const latest = !visibleMessages.slice(messageIndex + 1).some((other) => other.role === "assistant");
+                        const asked = message.runId ? visibleMessages.find((other) => other.role === "user" && other.runId === message.runId) : undefined;
+                        const again = latest && asked && onEditMessage && !answering && !filesOfMessage(asked.metadata).length ? asked : undefined;
+                        return message.content.trim() ? (
+                          <div
+                            className={cn(
+                              "-ml-1.5 mt-1.5 flex items-center gap-0.5 text-micro text-[var(--text-tertiary)] transition-opacity duration-[var(--motion-fast)]",
+                              !latest && "opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100",
+                            )}
+                          >
+                            <CopyButton text={() => message.content} label="Copy reply" />
+                            {again ? (
+                              <IconButton
+                                icon="retry"
+                                label="Try again"
+                                size="compact"
+                                onClick={async () => {
+                                  const later = visibleMessages.slice(visibleMessages.indexOf(again)).map((other) => other._id);
+                                  const sent = await onEditMessage!(again._id, again.content);
+                                  if (!sent) return;
+                                  setTakenBack((current) => new Set([...current, ...later]));
+                                  setOlderMessages((current) => current.filter((other) => other.createdAt < again.createdAt));
+                                }}
+                              />
+                            ) : null}
+                            <span className="ml-1.5 opacity-0 transition-opacity group-hover:opacity-100">{messageMeta(message)}</span>
+                          </div>
+                        ) : (
+                          <div className="mt-2 text-micro text-[var(--text-tertiary)]">{messageMeta(message)}</div>
+                        );
+                      })()}
                       {trace ? <AgentRoutingControl trace={trace} /> : null}
                       {trace && showsOperationalTrace(trace) ? <OperationalTrace trace={trace} /> : null}
                       {trace ? (
@@ -2748,11 +2798,12 @@ export function ConversationSurface({
               !persistedUserRunIds.has(liveExchange.runId) ? (
                 <article className={cn("relative", compact ? "mb-7" : "mb-10")}>
                   <div className="ml-auto w-fit max-w-[82%]">
-                    <div className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-card rounded-br-chip border border-[color-mix(in_oklab,var(--accent-cyan)_16%,var(--border-subtle))] bg-[color-mix(in_oklab,var(--accent-cyan)_5%,var(--bg-elevated))] px-4 py-3 text-ui leading-6 text-[var(--text-primary)]">
+                    <div className={USER_BUBBLE}>
                       {liveExchange.prompt}
                       <MessageFiles files={liveExchange.files ?? []} />
                     </div>
-                    <div className="mt-1.5 text-right text-micro text-[var(--text-tertiary)]">
+                    {/* As tall as the row the sent message will have, so nothing moves when it is saved. */}
+                    <div className="mt-1 flex min-h-7 items-center justify-end text-micro text-[var(--text-tertiary)]">
                       Sending now
                     </div>
                   </div>
@@ -2761,8 +2812,7 @@ export function ConversationSurface({
               {!liveExchange.runId ||
               !persistedAssistantRunIds.has(liveExchange.runId) ? (
                 <article className={cn("relative", compact ? "mb-7" : "mb-10")}>
-                  <div className="relative pl-9">
-                    <ReplyMark optics={LIVE_OPTICS[liveExchange.status]} agentId={agentAtEnd(liveExchange.agentStart, liveExchange.handoffs ?? [])} />
+                  <div className="relative">
                     {liveExchange.agentStart ? <AgentMark agentId={liveExchange.agentStart.id} title={liveExchange.agentStart.title} start /> : null}
                     {rememberWatchedRun(liveExchange)}
                     <ChronologicalReply
@@ -2901,7 +2951,8 @@ export function ConversationSurface({
           type="button"
           onClick={goToEnd}
           aria-label="Go to the latest message"
-          className="absolute bottom-28 right-4 z-chrome grid size-8 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-card transition-colors hover:text-[var(--text-primary)]"
+          ref={centreOverIsland}
+          className="absolute bottom-28 left-1/2 z-chrome grid size-8 -translate-x-1/2 place-items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] shadow-card transition-colors hover:text-[var(--text-primary)]"
         >
           <ArrowDown className="h-3.5 w-3.5" />
         </button>

@@ -45,6 +45,7 @@ export function PrismLoader({
   label,
   interactive = false,
   turns = 0,
+  turnOnHover = true,
 }: {
   size?: number;
   optics?: PrismOptics;
@@ -52,6 +53,8 @@ export function PrismLoader({
   label?: string;
   interactive?: boolean;
   turns?: number;
+  /** Off where hovering already sets something else moving (the folded island shrinking into its bar). */
+  turnOnHover?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const bodyRef = useRef<PrismBody | null>(null);
@@ -131,7 +134,7 @@ export function PrismLoader({
     };
     const enter = (event: PointerEvent) => {
       lean(event);
-      body.hover(true);
+      body.hover(true, turnOnHover);
       if (!hovering) window.addEventListener("pointermove", stray, { passive: true });
       hovering = true;
       wake();
@@ -167,7 +170,7 @@ export function PrismLoader({
       host?.removeEventListener("pointerup", lift);
       window.removeEventListener("pointermove", stray);
     };
-  }, [box, interactive, optics, size]);
+  }, [box, interactive, optics, size, turnOnHover]);
 
   useEffect(() => {
     if (!turns) return;

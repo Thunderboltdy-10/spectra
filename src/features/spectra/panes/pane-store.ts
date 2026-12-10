@@ -25,6 +25,8 @@ import type { IconName } from "@/components/icons";
  */
 
 const KEY = "spectra.panes.v1";
+/** The Side put away (its tabs kept): one flag of its own, beside the tabs. */
+const TUCKED_KEY = "spectra.panes.tucked";
 
 /** Where a drag would land: a pane and the gap in its row. */
 export type DropSpot = { pane: PaneName; index: number };
@@ -33,6 +35,8 @@ export type PaneDrag = { seed: TabSeed; from?: { pane: PaneName; id: string } };
 
 type PaneStore = Panes & {
   hydrated: boolean;
+  /** The Side is put away: its tabs stay, the panel does not show until it is brought back. */
+  sideTucked: boolean;
   /** The pane the person last worked in: where Ctrl+W and Ctrl+Tab act. */
   focus: PaneName;
   drag: PaneDrag | null;
@@ -45,6 +49,7 @@ type PaneStore = Panes & {
   activate: (pane: PaneName, id: string) => void;
   retitle: (kind: TabKind, ref: string, title: string, glyph?: IconName) => void;
   setFocus: (pane: PaneName) => void;
+  tuckSide: (tucked: boolean) => void;
   setDrag: (drag: PaneDrag | null) => void;
   setOver: (over: DropSpot | null) => void;
 };
@@ -75,6 +80,7 @@ export const usePanes = create<PaneStore>()((set, get) => {
   return {
     ...EMPTY_PANES,
     hydrated: false,
+    sideTucked: false,
     focus: "main",
     drag: null,
     over: null,
@@ -87,7 +93,13 @@ export const usePanes = create<PaneStore>()((set, get) => {
         kept = EMPTY_PANES;
       }
       firstFollow = true;
-      set({ ...kept, hydrated: true });
+      let sideTucked = false;
+      try {
+        sideTucked = window.localStorage.getItem(TUCKED_KEY) === "1";
+      } catch {
+        sideTucked = false;
+      }
+      set({ ...kept, sideTucked, hydrated: true });
     },
     follow: (href) => {
       const state = panesOf(get());
@@ -104,6 +116,8 @@ export const usePanes = create<PaneStore>()((set, get) => {
     open: (pane, seed, index) => {
       const result = openTab(panesOf(get()), pane, seed, index);
       apply(result.panes);
+      // Opening something beside brings the Side back.
+      if (pane === "side" && get().sideTucked) get().tuckSide(false);
       return result.tab;
     },
     close: (pane, id) => {
@@ -125,6 +139,16 @@ export const usePanes = create<PaneStore>()((set, get) => {
     setFocus: (focus) => {
       if (get().focus !== focus) set({ focus });
     },
+    tuckSide: (sideTucked) => {
+      if (get().sideTucked === sideTucked) return;
+      set({ sideTucked });
+      try {
+        if (sideTucked) window.localStorage.setItem(TUCKED_KEY, "1");
+        else window.localStorage.removeItem(TUCKED_KEY);
+      } catch {
+        // Not kept: the Side only comes back open after a reload.
+      }
+    },
     setDrag: (drag) => set(drag ? { drag } : { drag: null, over: null }),
     setOver: (over) => {
       const current = get().over;
@@ -136,5 +160,5 @@ export const usePanes = create<PaneStore>()((set, get) => {
 /** Forgets the kept tabs (sign-out clears `spectra.panes.` with the account's other storage). */
 export function resetPanes() {
   firstFollow = true;
-  usePanes.setState({ ...EMPTY_PANES, hydrated: false, drag: null, over: null, focus: "main" });
+  usePanes.setState({ ...EMPTY_PANES, hydrated: false, sideTucked: false, drag: null, over: null, focus: "main" });
 }

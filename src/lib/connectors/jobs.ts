@@ -18,6 +18,7 @@ export type ConnectorJob =
   | { kind: "calendar"; connectionId: string; provider?: string; layerId?: string }
   | { kind: "taskDone"; connectionId: string; provider?: string; itemId: string; listId: string; taskId: string; done: boolean }
   | { kind: "mailSend"; envelopeId: string; connectionId: string; provider?: string }
+  | { kind: "mailStore"; connectionId: string; provider?: string; round?: number; older?: number }
   | { kind: "place"; sourceMountId: string; connectionId: string; itemId: string; provider: "microsoft" }
   | { kind: "revoke"; provider: "notion" | "google" | "microsoft"; accountId: string; token: TokenEnvelope; channelId?: string; channelResourceId?: string };
 
@@ -28,7 +29,7 @@ export function parseJob(raw: string): ConnectorJob | null {
     const value = JSON.parse(raw) as Record<string, unknown>;
     if (value.kind === "binding" && typeof value.bindingId === "string" && typeof value.generation === "number")
       return value as ConnectorJob;
-    if ((value.kind === "changes" || value.kind === "channel" || value.kind === "calendar") && typeof value.connectionId === "string") return value as ConnectorJob;
+    if ((value.kind === "changes" || value.kind === "channel" || value.kind === "calendar" || value.kind === "mailStore") && typeof value.connectionId === "string") return value as ConnectorJob;
     if (value.kind === "mailSend" && typeof value.envelopeId === "string" && typeof value.connectionId === "string") return value as ConnectorJob;
     if (value.kind === "taskDone" && typeof value.connectionId === "string" && typeof value.listId === "string" &&
         typeof value.taskId === "string" && typeof value.done === "boolean")
@@ -76,6 +77,8 @@ export async function runJob(job: ConnectorJob): Promise<{ state: string; messag
       return (await import("./calendar")).syncCalendars(job.connectionId, job.layerId);
     case "mailSend":
       return (await import("./mail")).sendQueuedEmail(job.envelopeId);
+    case "mailStore":
+      return (await import("./mail-store")).keepMail(job.connectionId, job.round ?? 0, job.older);
     case "taskDone":
       return (await import("./calendar")).setOutsideTaskDone(job.connectionId, job.listId, job.taskId, job.done);
     case "place":

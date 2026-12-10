@@ -15,7 +15,12 @@ import { artifactPlacements } from "./spectra-view-model";
  * and an open page never holds a live subscription just for this line.
  */
 
-export type WorkPlace = { key: string; segments: string[]; href: string };
+/** One folder on the way to a work: its name and where it opens. */
+export type WorkPlaceStep = { title: string; href: string };
+export type WorkPlace = { key: string; segments: string[]; href: string; steps: WorkPlaceStep[] };
+
+const stepsOf = (ancestors: readonly { id: string; title: string }[]): WorkPlaceStep[] =>
+  ancestors.map((node) => ({ title: node.title, href: spectraShellHref({ surface: "library", nodeId: node.id }) }));
 
 const known = new Map<string, Promise<{ id: string; title: string }[] | null>>();
 const AFTER_MS = 5 * 60_000;
@@ -77,48 +82,44 @@ export function useWorkPlaces(work: SpectraArtifact): WorkPlace[] {
   }, [convex, filedId]);
   if (filedId && filed?.workId === filedId && filed.ancestors.length) {
     const last = filed.ancestors.at(-1)!;
-    return [{ key: `work:${filedId}`, segments: filed.ancestors.map((node) => node.title), href: spectraShellHref({ surface: "library", nodeId: last.id }) }];
+    return [{ key: `work:${filedId}`, segments: filed.ancestors.map((node) => node.title), href: spectraShellHref({ surface: "library", nodeId: last.id }), steps: stepsOf(filed.ancestors) }];
   }
 
   return placements.map((placement) => {
     const ancestors = paths[placement.nodeId] ?? [];
     const last = ancestors.at(-1);
+    const href = last ? spectraShellHref({ surface: "library", nodeId: last.id }) : spectraShellHref({ surface: "library", workspaceId: placement.workspaceId });
     return {
       key: placement.nodeId,
       segments: ancestors.length ? ancestors.map((node) => node.title) : [placement.workspaceTitle],
-      href: last
-        ? spectraShellHref({ surface: "library", nodeId: last.id })
-        : spectraShellHref({ surface: "library", workspaceId: placement.workspaceId }),
+      href,
+      steps: ancestors.length ? stepsOf(ancestors) : [{ title: placement.workspaceTitle, href }],
     };
   });
 }
 
-function PlacePath({ segments }: { segments: readonly string[] }) {
-  return (
-    <span className="work-origin-path">
-      {segments.map((segment, index) => (
-        <span key={`${index}:${segment}`}>
-          {index ? <span aria-hidden className="work-origin-slash">/</span> : null}
-          {segment}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** Goes to one place a work is kept. */
+/**
+ * Goes to one place a work is kept. Each folder on the path is its own link,
+ * so the one under the pointer is underlined and opens itself, not only the
+ * last.
+ */
 export function WorkPlaceLink({ place, className }: { place: WorkPlace; className?: string }) {
   const router = useRouter();
+  const steps = place.steps.length ? place.steps : [{ title: place.segments.join(" / "), href: place.href }];
   return (
-    <button
-      type="button"
-      className={className ?? "work-origin"}
-      title={`Open ${place.segments.join(" / ")}`}
-      onClick={() => router.push(place.href)}
-    >
+    <nav className={className ?? "work-origin"} aria-label="Where this is kept">
       <Folder className="size-3.5 shrink-0" />
-      <PlacePath segments={place.segments} />
-    </button>
+      <span className="work-origin-path">
+        {steps.map((step, index) => (
+          <span key={`${index}:${step.href}`}>
+            {index ? <span aria-hidden className="work-origin-slash">/</span> : null}
+            <button type="button" className="work-origin-step" title={`Open ${step.title}`} aria-current={index === steps.length - 1 ? "location" : undefined} onClick={() => router.push(step.href)}>
+              {step.title}
+            </button>
+          </span>
+        ))}
+      </span>
+    </nav>
   );
 }
 

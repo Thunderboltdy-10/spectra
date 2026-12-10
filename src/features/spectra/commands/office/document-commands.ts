@@ -300,7 +300,8 @@ export type DocumentCommandHandlers = {
   paragraph: DocumentParagraphHandlers;
   namedStyles: DocumentNamedStyleHandlers;
   outline: DocumentOutlineHandlers;
-  spellcheck: DocumentToggle;
+  /** Spelling and grammar marks, and the review panel that goes through them (editor/proofing). */
+  spellcheck: DocumentToggle & { review?: () => void; reviewOpen?: boolean; issues?: number };
   insert: DocumentInsertHandlers;
   table: DocumentTableHandlers;
   image: DocumentImageHandlers;
@@ -723,9 +724,22 @@ function paragraphBindings(handlers: DocumentCommandHandlers): CommandBinding[] 
       priority: "advanced",
       disabled,
       active: handlers.spellcheck.active ?? false,
-      hint: "Uses your browser's dictionary; nothing is sent to a server",
+      hint: "Marks spelling (red), grammar (blue) and clarity (dotted) in English, Spanish and French; checked on this device",
       undo: "none(explain)",
       onSelect: () => handlers.spellcheck.toggle(),
+    },
+    {
+      id: "review.proofing.panel",
+      label: "Spelling and grammar",
+      icon: SpellCheck,
+      tab: "Format",
+      group: "Proofing",
+      priority: "secondary",
+      disabled: disabled || !handlers.spellcheck.review,
+      active: handlers.spellcheck.reviewOpen ?? false,
+      hint: handlers.spellcheck.issues ? `Goes through ${handlers.spellcheck.issues} marked ${handlers.spellcheck.issues === 1 ? "issue" : "issues"} one at a time, with fixes` : "Goes through spelling and grammar one issue at a time, with fixes",
+      undo: "none(explain)",
+      onSelect: () => handlers.spellcheck.review?.(),
     },
   ];
 }
@@ -2092,7 +2106,7 @@ export function documentStubHandlers(): DocumentCommandHandlers {
       create: noop,
     },
     outline: { toggle: noop, headings: 0 },
-    spellcheck: { active: true, toggle: noop },
+    spellcheck: { active: true, toggle: noop, review: noop },
     insert: {
       table: noop,
       image: noop,

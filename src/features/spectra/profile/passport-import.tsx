@@ -8,6 +8,7 @@ import { Icon } from "@/components/icons";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
+import { RuntimeLogo } from "../ai/runtime-logo";
 import { useQuery } from "../data/use-kept-query";
 import { useAuthedArgs } from "../data/use-authed-args";
 import { startPassportRead } from "../data/api";
@@ -115,46 +116,43 @@ async function bring(input: Parameters<typeof startPassportRead>[0]) {
 
 /* ── the pieces of one step ─────────────────────────────────────────── */
 
-function CopyPrompt({ prompt, onCopied }: { prompt: string; onCopied: () => void }) {
+/** The prompt in a box of its own, ready to copy: the whole of it readable, one press to take it. */
+function CopyPrompt({ app, prompt, onCopied }: { app: PassportApp; prompt: string; onCopied: () => void }) {
   const [copied, setCopied] = useState(false);
-  const [shown, setShown] = useState(false);
+  const body = useRef<HTMLPreElement>(null);
+  const maker = app === "Claude" ? "claude" : app === "ChatGPT" ? "codex" : null;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopied(true);
+      onCopied();
+      window.setTimeout(() => setCopied(false), 2400);
+    } catch {
+      // Blocked: the prompt is on screen, selected, ready to copy by hand.
+      const range = document.createRange();
+      if (body.current) range.selectNodeContents(body.current);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      onCopied();
+      toast.error("Copying was blocked. The prompt is selected: press Ctrl+C to copy it.");
+    }
+  };
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-1">
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(prompt);
-              setCopied(true);
-              onCopied();
-              window.setTimeout(() => setCopied(false), 2400);
-            } catch {
-              setShown(true);
-              onCopied();
-              toast.error("Copying was blocked. Select the prompt below and copy it yourself.");
-            }
-          }}
-        >
-          <Icon name={copied ? "check" : "copy"} size={16} />
-          {copied ? "Copied" : "Copy prompt"}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-expanded={shown}
-          onClick={() => {
-            // Shown, it can be copied by hand: the next step opens either way.
-            if (!shown) onCopied();
-            setShown((value) => !value);
-          }}
-        >
-          {shown ? "Hide prompt" : "Show prompt"}
+    <div className="passport-copybox" data-copied={copied || undefined}>
+      <div className="passport-copybox-head">
+        <span className="passport-copybox-label">
+          {maker ? <RuntimeLogo provider={maker} size={14} /> : null}
+          For {appName(app)}
+        </span>
+        <Button size="sm" variant={copied ? "secondary" : "primary"} onClick={() => void copy()}>
+          <Icon name={copied ? "check" : "copy"} size={15} />
+          {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      {shown ? <pre className="passport-prompt">{prompt}</pre> : null}
-    </>
+      <pre ref={body} className="passport-copybox-body" tabIndex={0} aria-label={`The prompt for ${appName(app)}`}>
+        {prompt}
+      </pre>
+    </div>
   );
 }
 
@@ -219,25 +217,25 @@ function PromptSteps({
   onBring: (body: string) => Promise<boolean>;
 }) {
   const [copied, setCopied] = useState(Boolean(answer.trim()));
-  const where = kind === "project" ? `Open the project in ${appName(app)} and paste it in a new chat inside it.` : `Paste it into a new chat in ${appName(app)}.`;
+  const where = kind === "project" ? `Start a new chat inside that project in ${appName(app)} and paste it there.` : `Paste it into a new chat in ${appName(app)}.`;
   return (
     <ol className="passport-steps">
       <li>
         <div className="passport-step-text">
-          <strong>Copy the prompt</strong>
+          <strong>Copy this into {appName(app)}</strong>
           <span>
             {kind === "project"
-              ? `It asks ${appName(app)} to hand that one piece of work over in full.`
-              : `It asks ${appName(app)} for what it knows about you and the conversations that matter most.`}
+              ? `It asks ${appName(app)} to hand over that one piece of work, files and decisions included.`
+              : `It asks ${appName(app)} to write down what it knows about you, and the conversations that mattered most.`}
           </span>
         </div>
-        <CopyPrompt prompt={kind === "project" ? PROJECT_PROMPT : EVERYTHING_PROMPT} onCopied={() => setCopied(true)} />
+        <CopyPrompt app={app} prompt={kind === "project" ? PROJECT_PROMPT : EVERYTHING_PROMPT} onCopied={() => setCopied(true)} />
       </li>
       {copied ? (
         <li className="passport-step-in">
           <div className="passport-step-text">
-            <strong>Paste it, then copy the answer</strong>
-            <span>{where} It answers in one block: copy it with the block’s own copy button. If it stops early, ask it to carry on.</span>
+            <strong>Bring back its answer</strong>
+            <span>{where} It replies in a single block: copy it with that block’s copy button and paste it here. If it stops partway, ask it to continue.</span>
           </div>
           <PasteAnswer app={app} kind={kind} value={answer} onChange={onAnswer} onBring={onBring} />
         </li>
@@ -405,8 +403,8 @@ function WhichApps({ initial, onChosen }: { initial: string[]; onChosen: (apps: 
   return (
     <div className="passport-stage">
       <div className="passport-step-text">
-        <strong>Which AI do you use?</strong>
-        <span>Pick every one you use, so Spectra can bring what each knows about you.</span>
+        <strong>Which AIs do you talk to?</strong>
+        <span>Pick every one. Spectra brings over what each already knows, so you don’t start from zero.</span>
       </div>
       <div className="passport-apps" role="group" aria-label="The AI you use">
         {APPS.map((app) => (
@@ -421,7 +419,7 @@ function WhichApps({ initial, onChosen }: { initial: string[]; onChosen: (apps: 
           Continue
         </Button>
         <Button size="sm" variant="ghost" onClick={() => onChosen([NONE])}>
-          I don’t use one
+          I don’t use any
         </Button>
       </div>
     </div>
@@ -493,8 +491,8 @@ export function PassportImport({ setup = false }: { setup?: boolean }) {
     <section className={cn("profile-section", setup && "profile-section--setup")} aria-labelledby="passport-import-title">
       {setup ? null : (
         <div className="profile-section-head">
-          <h2 id="passport-import-title">Bring what another AI knows</h2>
-          <p>From ChatGPT, Claude or Gemini. Spectra keeps only what still matters, and you check it before it’s saved.</p>
+          <h2 id="passport-import-title">Bring your AI’s memory with you</h2>
+          <p>ChatGPT, Claude and Gemini already know a lot about you. Bring it over in a couple of minutes: Spectra keeps what still matters, and nothing is saved until you’ve checked it.</p>
         </div>
       )}
       <div className="passport-import">
@@ -539,7 +537,7 @@ export function PassportImport({ setup = false }: { setup?: boolean }) {
                     <div className="passport-stage-head">
                       <div className="passport-step-text">
                         <strong>Bring what {appName(app)} knows</strong>
-                        <span>Who you are, how you like help and what you’re working on, in one answer.</span>
+                        <span>Who you are, how you like to be helped and what you’re in the middle of, in one answer.</span>
                       </div>
                       <Button size="sm" variant="ghost" onClick={() => finishApp(app)}>
                         Skip {app === "Other" ? "it" : app}
@@ -585,7 +583,7 @@ export function PassportImport({ setup = false }: { setup?: boolean }) {
 
         {!changingApps && apps !== null && using.length && !current ? (
           <p className="passport-hint passport-hint--block">
-            All brought. Spectra keeps learning as you work, and you can bring more any time.
+            All set. Spectra keeps learning as you work, and you can bring more whenever you like.
           </p>
         ) : null}
 

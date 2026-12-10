@@ -1796,6 +1796,8 @@ export function CodeStudio({
         files: result.files,
         dependencies: result.dependencies,
         parameters: result.parameters,
+        // A Spectra ZIP brings its own tests; the old ones were written against files that are gone.
+        tests: result.tests,
         assets: importedAssetReferences,
         visualisation: result.visualisation ?? workbook.visualisation,
         networkPolicy: { mode: "none" },

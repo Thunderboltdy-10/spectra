@@ -1313,7 +1313,7 @@ button.roster-row:hover {
   border-radius: 3px;
   background: var(--sheet-ink);
   color: white;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.02em;
 }

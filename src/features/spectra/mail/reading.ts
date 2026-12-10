@@ -26,8 +26,9 @@ export function knowMailboxes(boxes: readonly { connectionId: string; provider: 
 const reader = (connectionId: string) => (providers.get(connectionId) === "google" ? gmail : outlook);
 
 export const listFolders = (connectionId: string): Promise<MailFolder[]> => reader(connectionId).listFolders(connectionId);
-export const listMessages = (connectionId: string, folderId: string, filter: ListFilter, next?: string | null): Promise<MailPage> =>
-  reader(connectionId).listMessages(connectionId, folderId, filter, next);
+/** A page of a folder, newest first: `size` emails (the provider's own page when left out). */
+export const listMessages = (connectionId: string, folderId: string, filter: ListFilter, next?: string | null, size?: number): Promise<MailPage> =>
+  reader(connectionId).listMessages(connectionId, folderId, filter, next, size);
 export const searchMessages = (connectionId: string, words: string): Promise<MailSummary[]> => reader(connectionId).searchMessages(connectionId, words);
 export const readMessage = (connectionId: string, id: string): Promise<MailMessage> => reader(connectionId).readMessage(connectionId, id);
 export const conversation = (connectionId: string, message: Pick<MailSummary, "id" | "threadId">): Promise<MailSummary[]> =>

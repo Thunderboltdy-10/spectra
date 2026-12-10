@@ -1,5 +1,6 @@
 "use client";
 
+import { DesktopOpenListener } from "@/features/spectra/desktop/desktop-open";
 import { AutocorrectMount } from "@/features/spectra/writing/autocorrect-mount";
 import { Suspense, useLayoutEffect, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
@@ -100,15 +101,21 @@ function AppShellContent({ children }: { children: ReactNode }) {
       <KeyboardShortcutsHelp />
       <SignedInContinue />
       <UniversalKBar />
+      <DesktopOpenListener />
       <Rail />
       <div
         data-shell-sheet=""
         data-tabbed={workTabs ? "" : undefined}
+        data-split-host=""
         className={cn(
-          "spectra-sheet relative flex min-h-0 flex-col",
+          "spectra-sheet relative flex min-h-0",
           noScroll && "overflow-hidden",
         )}
       >
+        {/* The page's column: its row of tabs over it, the Side beside it from the sheet's top to its foot. */}
+        <div className="spectra-sheet-page relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {/* The island's light lives here, under the page: cards and the week sit on top of it (island-light.tsx). */}
+        <div id="spectra-light-slot" aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" />
         {/* The Library's row of open works (01, "Panes and tabs"), outside the content so "Skip to content" passes it. */}
         <header className="spectra-shell-tab-header pane-main-header shrink-0" hidden={!workTabs}>
           <Suspense fallback={<div id="spectra-shell-tab-slot" hidden />}>
@@ -131,7 +138,6 @@ function AppShellContent({ children }: { children: ReactNode }) {
           <div className="relative min-h-0 min-w-0 flex-1" data-spectra-app-surface="true">
             {children}
           </div>
-          <RouteSidePanelHost />
           <SideDropZone />
           <ViewportReferencePicker />
         </div>
@@ -145,6 +151,8 @@ function AppShellContent({ children }: { children: ReactNode }) {
         <ConnectSheetMount />
         <SourceWalksMount />
         </main>
+        </div>
+        <RouteSidePanelHost />
       </div>
     </div>
   );

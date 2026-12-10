@@ -27,10 +27,15 @@ export function ThreadSwitcher({
   onChoose,
   onNewThread,
   onClose,
+  onRemoveFromIsland,
+  pointed,
 }: {
   initialQuery?: string;
   scope?: ThreadScope;
   onChoose: (thread: SpectraThread) => void;
+  onRemoveFromIsland?: (thread: SpectraThread) => void;
+  /** A thread pointed at elsewhere (a tab on the island): shown on the sheet beside the list. */
+  pointed?: SpectraThread | null;
   onNewThread: () => void;
   onClose: () => void;
 }) {
@@ -45,6 +50,11 @@ export function ThreadSwitcher({
     else previewTimer.current = window.setTimeout(() => setPreview(thread), PREVIEW_DELAY);
   };
   useEffect(() => () => window.clearTimeout(previewTimer.current), []);
+  useEffect(() => {
+    if (!pointed) return;
+    window.clearTimeout(previewTimer.current);
+    setPreview(pointed);
+  }, [pointed]);
 
   useEffect(() => {
     browserRef.current?.focusSearch();
@@ -100,6 +110,7 @@ export function ThreadSwitcher({
           workspaceId={scoped?.workspaceId}
           onChoose={(thread) => onChoose(thread)}
           onPoint={point}
+          onRemoveFromIsland={onRemoveFromIsland}
           className="min-h-0 flex-1"
           listClassName="pb-3"
         />

@@ -8,6 +8,7 @@ import { EquationPreview } from "../editor/equation-preview";
 import { spectraBus } from "../events";
 import { workRegionFrom } from "../anchors/locate";
 import { REPLY_BLOCK_LANGUAGES, ReplyBlock, fenceBareFigures } from "./reply-blocks";
+import { CopyButton } from "./copy-button";
 import {
   IncrementalRichContentParser,
   richContentFromStored,
@@ -208,7 +209,28 @@ function CodeBlock({ code, language }: { code: string; language?: string }) {
     });
     return () => { live = false; };
   }, [code, language]);
-  return <pre><code className={language ? `language-${language}` : undefined}>{highlighted?.code === code ? hastToReact(highlighted.nodes) : code}</code></pre>;
+  // Its language and a copy button above it, as in any chat; the code itself is the editors' own pre > code.
+  return (
+    <figure data-code-block="">
+      <div data-code-head="" contentEditable={false}>
+        <span>{codeLanguageName(language)}</span>
+        <CopyButton text={() => code} label="Copy code" />
+      </div>
+      <pre><code className={language ? `language-${language}` : undefined}>{highlighted?.code === code ? hastToReact(highlighted.nodes) : code}</code></pre>
+    </figure>
+  );
+}
+
+const LANGUAGE_NAMES: Record<string, string> = {
+  js: "JavaScript", javascript: "JavaScript", ts: "TypeScript", typescript: "TypeScript", tsx: "TSX", jsx: "JSX",
+  py: "Python", python: "Python", sh: "Shell", bash: "Bash", shell: "Shell", ps1: "PowerShell", powershell: "PowerShell",
+  html: "HTML", css: "CSS", json: "JSON", sql: "SQL", md: "Markdown", markdown: "Markdown", yaml: "YAML", yml: "YAML",
+  java: "Java", c: "C", cpp: "C++", "c++": "C++", cs: "C#", csharp: "C#", go: "Go", rust: "Rust", rs: "Rust", r: "R",
+  matlab: "MATLAB", latex: "LaTeX", tex: "LaTeX", text: "Text", txt: "Text", plaintext: "Text",
+};
+function codeLanguageName(language?: string) {
+  if (!language) return "Code";
+  return LANGUAGE_NAMES[language.toLowerCase()] ?? language;
 }
 
 function align(value?: string): CSSProperties | undefined {

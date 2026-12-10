@@ -17,7 +17,7 @@ read and written, so it holds only what must be durable or live.
 
 | Part | Runs on | Holds and does | How it is billed |
 | --- | --- | --- | --- |
-| **Browser** | The person's device | Sorting, grouping, filtering, counting and searching rows already loaded (in a worker thread when large); the Library index cache; repeating events and lessons (04); received mail, in memory only (05); provider calls with a short-lived token (03); Office files read and written with the desktop app's reader (03); the collaboration cache of the 24 most recent artifacts (64 MB, as today); unsent edits (02) | Free |
+| **Browser** | The person's device | Sorting, grouping, filtering, counting and searching rows already loaded (in a worker thread when large); the Library index cache; repeating events and lessons (04); received mail as shown, in memory (its words are kept in Convex, 05 "Kept email"); provider calls with a short-lived token (03); Office files read and written with the desktop app's reader (03); the collaboration cache of the 24 most recent artifacts (64 MB, as today); unsent edits (02) | Free |
 | **Spectra for desktop** | The person's computer | Watching folders, hashing, reading and writing Office files on the computer, the journal, artifacts kept on the computer, the relay's far end, the person's own AI subscriptions (Codex, Claude Code) | Free |
 | **Convex (US)** | Convex Cloud | Durable rows, live queries, the scheduler (sends, syncs, renewals), the nightly sweeper, AI allowance checks | Per call, per GB read and written, per GB stored |
 | **R2** | Cloudflare | Bytes: files, attachments, snapshots of synced files, copies sent by sharing (11), old versions | Per GB stored; no fee for downloads |

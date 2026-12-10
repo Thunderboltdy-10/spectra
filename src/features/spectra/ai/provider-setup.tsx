@@ -302,32 +302,61 @@ function ProviderUsage({ usage }: { usage: SubscriptionUsage | null }) {
 
 const PROVIDERS = ["codex", "claude"] as const;
 
-/** Both connections at a glance, with the existing setup view on demand. */
-export function SubscriptionStatus() {
+/** One measurement shared by every place that shows usage, fresh for a minute: opening a menu twice asks once. */
+const USAGE_FRESH_MS = 60_000;
+let usageCache: { key: string; at: number; result: Promise<AgentRuntimeStatus | null> } | null = null;
+
+function measureUsage(key: string): Promise<AgentRuntimeStatus | null> {
+  if (usageCache && usageCache.key === key && Date.now() - usageCache.at < USAGE_FRESH_MS) return usageCache.result;
+  const result = fetch("/api/spectra/agent-runtime?usage=1", { cache: "no-store" })
+    .then((response) => (response.ok ? (response.json() as Promise<AgentRuntimeStatus>) : null))
+    .catch(() => null);
+  usageCache = { key, at: Date.now(), result };
+  return result;
+}
+
+/**
+ * The 5-hour and weekly use of each signed-in subscription, measured once when
+ * shown (and again after a minute, when shown again). `null` while measuring.
+ */
+export function useSubscriptionUsage(enabled = true) {
   const { status, checking, recheck } = useAgentRuntime();
   const unavailable = bridgeUnavailableReason(useBridgeAvailability());
   const [measurement, setMeasurement] = useState<{ forStatus: AgentRuntimeStatus; result: AgentRuntimeStatus | null }>();
-  const canMeasure = status && !unavailable && PROVIDERS.some((provider) => status[provider].state === "ready");
+  const canMeasure = enabled && status && !unavailable && PROVIDERS.some((provider) => status[provider].state === "ready");
   const measuring = Boolean(canMeasure && measurement?.forStatus !== status);
 
   useEffect(() => {
     if (!status || !canMeasure) return;
-    const controller = new AbortController();
-    fetch("/api/spectra/agent-runtime?usage=1", { cache: "no-store", signal: controller.signal })
-      .then((response) => response.ok ? response.json() as Promise<AgentRuntimeStatus> : null)
-      .catch(() => null)
-      .then((result) => {
-        if (!controller.signal.aborted) setMeasurement({ forStatus: status, result });
-      });
-    return () => controller.abort();
+    let live = true;
+    const key = PROVIDERS.map((provider) => `${provider}:${status[provider].state}:${status[provider].account ?? ""}`).join("|");
+    void measureUsage(key).then((result) => {
+      if (live) setMeasurement({ forStatus: status, result });
+    });
+    return () => {
+      live = false;
+    };
   }, [canMeasure, status]);
 
-  const usage = (provider: Provider) => {
+  const usage = (provider: Provider): SubscriptionUsage | undefined => {
     const entry = status?.[provider];
     const measured = measurement?.result?.[provider];
     if (unavailable || entry?.state !== "ready" || measured?.state !== "ready") return;
     if (entry.account === measured.account && entry.plan === measured.plan) return measured.usage;
   };
+  /** "12% / 40%": 5-hour, then weekly; undefined when there is nothing to show. */
+  const shortUsage = (provider: Provider) => {
+    const windows = usage(provider);
+    const fiveHour = percentUsed(windows?.fiveHour);
+    const weekly = percentUsed(windows?.weekly);
+    return fiveHour || weekly ? `${fiveHour ?? "–"} / ${weekly ?? "–"}` : undefined;
+  };
+  return { status, checking, recheck, unavailable, measuring, usage, shortUsage };
+}
+
+/** Both connections at a glance, with the existing setup view on demand. */
+export function SubscriptionStatus() {
+  const { status, checking, recheck, unavailable, measuring, usage } = useSubscriptionUsage();
   const states = PROVIDERS.map((provider) => {
     const windows = usage(provider);
     return {
@@ -388,7 +417,7 @@ export function SubscriptionSetup({ compact = false }: { compact?: boolean }) {
 function SubscriptionRows({ status, checking, unavailable, usage }: {
   status: AgentRuntimeStatus | null;
   checking: boolean;
-  unavailable: ReturnType<typeof bridgeUnavailableReason>;
+  unavailable: string | null;
   usage?: (provider: Provider) => SubscriptionUsage | null;
 }) {
   return unavailable ? (

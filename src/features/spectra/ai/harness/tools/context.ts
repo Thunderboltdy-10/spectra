@@ -385,6 +385,47 @@ export function readCalendarTool(session: HarnessSession): HarnessTool<CalendarA
   };
 }
 
+type MailArgs = { id?: string; words?: string; days?: number; unreadOnly?: boolean };
+
+export function readMailTool(session: HarnessSession): HarnessTool<MailArgs> {
+  return {
+    name: "read_mail",
+    description:
+      "Read the user's received email, kept in Spectra as plain text: words finds emails by subject, sender or text; days lists what came in over the last days (unreadOnly for the unread ones); id reads one email whole. Results name each email's id, sender, subject and date. To answer one, write it with the mail tool, quoting the sender's address from here.",
+    parameters: {
+      type: "object",
+      properties: {
+        words: { type: "string", description: "What to look for: a sender, a subject, words in the email." },
+        days: { type: "number", description: "What came in over this many days, newest first (1 to 60)." },
+        unreadOnly: { type: "boolean" },
+        id: { type: "string", description: "One email's id, from an earlier result." },
+      },
+      additionalProperties: false,
+    },
+    effect: "read",
+    label: (args) => (args.id ? "Reading an email" : args.words ? `Looking through your email for *${args.words}*` : "Checking your email"),
+    parse: (raw) => {
+      const days = typeof raw.days === "number" && Number.isFinite(raw.days) ? Math.max(1, Math.min(60, Math.round(raw.days))) : undefined;
+      const args: MailArgs = {
+        ...(optionalString(raw, "id", 80) ? { id: optionalString(raw, "id", 80) } : {}),
+        ...(optionalString(raw, "words", 200) ? { words: optionalString(raw, "words", 200) } : {}),
+        ...(days ? { days } : {}),
+        ...(raw.unreadOnly === true ? { unreadOnly: true } : {}),
+      };
+      if (!args.id && !args.words && !args.days) args.days = 7;
+      return args;
+    },
+    execute: async (args, ctx) => {
+      if (!session.backend.readMail) return { ok: false, content: "read_mail: email can't be read here." };
+      return {
+        ok: true,
+        content: await session.backend.readMail(args, ctx.signal),
+        doneLabel: args.id ? "Read an email" : args.words ? `Looked through your email for *${args.words}*` : "Checked your email",
+      };
+    },
+  };
+}
+
 const SCHOOL_PURPOSES = ["upcoming_deadlines", "class_resources", "timetable", "classes", "past_tasks", "grades", "cas"] as const;
 
 type SchoolArgs = { purpose: (typeof SCHOOL_PURPOSES)[number]; classId?: string; recordId?: string };

@@ -1,3 +1,4 @@
+import type { IconName } from "@/components/icons/glyphs";
 const IRREGULAR_PROGRESS_VERBS: Record<string, string> = {
   agreeing: "agreed",
   being: "was",
@@ -132,4 +133,23 @@ export function pastTenseProgressTitle(
       ? past.charAt(0).toUpperCase() + past.slice(1)
       : past.charAt(0).toLowerCase() + past.slice(1);
   return `${cased}${rest}`;
+}
+
+/** The small glyph beside a step of the trace, read from what the step says it does. */
+export function progressGlyph(title: string): IconName {
+  const said = title.toLowerCase();
+  if (/\b(web|online|internet|site|page at)\b/.test(said)) return "globe";
+  if (/\b(e-?mails?|inbox|mail)\b/.test(said)) return "mail";
+  if (/\b(calendar|schedul|deadlines?|timetable|events?)\b/.test(said)) return "calendar";
+  if (/\b(remember|memory|memories|notes about you)\b/.test(said)) return "memory";
+  if (/\b(syllab|criteria|rubric|mark ?scheme)/.test(said)) return "school";
+  if (/^(search|look|find|found|hunt|scan|got \d|fetch)/.test(said)) return "search";
+  if (/^(continu|hand|pass|switch|mov(ed|ing) to)/.test(said)) return "arrowRight";
+  if (/\b(comments?)\b/.test(said)) return "conversations";
+  if (/\b(conversations?|threads?|chats?)\b/.test(said)) return "conversations";
+  if (/^(run|test|check(ing)? the code|compil|execut)/.test(said)) return "terminal";
+  if (/^(writ|edit|draft|add|updat|chang|rewrit|fix|mak|creat|build|set|mov|renam|plac|insert|replac|remov|delet)/.test(said)) return "edit";
+  if (/^(read|open|check|look|review|go(ing)? through|skim|load)/.test(said)) return "document";
+  if (/^(ask|wait)/.test(said)) return "help";
+  return "tool";
 }

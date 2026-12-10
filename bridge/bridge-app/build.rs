@@ -10,6 +10,10 @@ fn main() {
         "desktop_first_run",
         "desktop_first_run_setup",
         "desktop_first_run_done",
+        "overlay_open",
+        "overlay_hide",
+        "overlay_shortcut",
+        "overlay_set_shortcut",
     ])))
     .expect("the app could not be described to Tauri");
 }

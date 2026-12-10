@@ -105,3 +105,24 @@ export function prefetchThread(threadId: string) {
   if (entry && Date.now() - entry.at < FRESH_MS) return;
   void readThread(threadId).catch(() => undefined);
 }
+
+/*
+ * A pointer that rests on a thread's row for a moment means it is about to be
+ * opened: it is read then, so the click shows it at once. Passing over rows
+ * reads nothing: only the last row rested on, and only after INTENT_MS.
+ */
+const INTENT_MS = 120;
+let intent: ReturnType<typeof setTimeout> | null = null;
+
+export function prefetchOnRest(threadId: string) {
+  if (intent) clearTimeout(intent);
+  intent = setTimeout(() => {
+    intent = null;
+    prefetchThread(threadId);
+  }, INTENT_MS);
+}
+
+export function cancelPrefetchOnRest() {
+  if (intent) clearTimeout(intent);
+  intent = null;
+}

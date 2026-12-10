@@ -273,28 +273,53 @@ function LibraryStack({
         />
         {picked !== undefined ? <PickMark /> : null}
       </button>
-      <StackFolder nodes={nodes} open={open} onOpenCards={() => setLook("cards")} onPick={onOpen} />
+      <StackFolder nodes={nodes} now={now} open={open} onOpenCards={() => setLook("cards")} onPick={onOpen} />
     </div>
   );
 }
 
 /**
- * The folder a stack rests in: how many it holds and every work's name, each
- * opening its work straight from the folder. Its tab, or a press anywhere
- * else on it, opens the folder into cards; the folder button beside the
- * cards' tabs puts them back. Which of the two a stack shows is remembered on this device.
+ * What a stack is called on its folder: the words most of its works' names
+ * begin with ("Germany Fiscal Expansion"), or else its newest work's name.
+ * A stack has no name of its own to keep, so it is never asked for one.
+ */
+export function stackName(nodes: readonly TreeNode[]) {
+  const words = nodes.map((node) => node.name.trim().split(/\s+/));
+  let best: string[] = [];
+  for (const own of words) {
+    for (let length = own.length; length >= 2; length--) {
+      const lead = own.slice(0, length).join(" ").toLowerCase();
+      const sharing = words.filter((other) => other.slice(0, length).join(" ").toLowerCase() === lead).length;
+      if (sharing >= 2 && sharing * 2 >= nodes.length) {
+        if (length > best.length) best = own.slice(0, length);
+        break;
+      }
+    }
+  }
+  return best.length ? best.join(" ").replace(/[\s,:;\-–—]+$/, "") : nodes[0]?.name ?? "Stack";
+}
+
+/**
+ * The folder a stack rests in, the same folder a named one is: a tab, its
+ * newest works peeking over the edge by name (each opens its work), and its
+ * name and count on the front. A press on the front, or its tab, opens the
+ * folder into cards; the folder button beside the cards' tabs puts them back.
+ * Which of the two a stack shows is remembered on this device.
  */
 function StackFolder({
   nodes,
+  now,
   open,
   onOpenCards,
   onPick,
 }: {
   nodes: TreeNode[];
+  now: number;
   open: boolean;
   onOpenCards: () => void;
   onPick: (node: TreeNode) => void;
 }) {
+  const latest = Math.max(...nodes.map((node) => node.activityAt ?? 0));
   return (
     <div className="work-stack-cover" inert={open} onClick={onOpenCards}>
       <button
@@ -308,28 +333,32 @@ function StackFolder({
         }}
       >
         <Icon name="folder" size={12} />
-        {nodes.length} artifacts
-        <Icon name="expand" size={11} />
+        Folder
       </button>
+      <ul className="work-stack-sheets" aria-label="Artifacts in this stack">
+        {nodes.slice(0, 3).map((node, index) => (
+          <li key={node.nodeId} style={{ ...workCardStyle(workType(node), null, node.name, nativeFormatOf(node)), "--sheet-index": index } as React.CSSProperties}>
+            <button
+              type="button"
+              data-life-launch
+              title={`Open ${node.name}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onPick(node);
+              }}
+            >
+              <Icon name={presentNode(node).glyph} size={12} />
+              <span>{node.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
       <div className="work-stack-folder-front">
-        <ul className="work-stack-names" aria-label="Artifacts in this stack">
-          {nodes.map((node) => (
-            <li key={node.nodeId} style={workCardStyle(workType(node), null, node.name, nativeFormatOf(node))}>
-              <button
-                type="button"
-                data-life-launch
-                title={`Open ${node.name}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onPick(node);
-                }}
-              >
-                <Icon name={presentNode(node).glyph} size={12} />
-                <span>{node.name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <span className="folder-card-name">{stackName(nodes)}</span>
+        <span className="folder-card-meta">
+          {nodes.length} items<span aria-hidden> · </span>
+          {relativeTime(latest, now)}
+        </span>
       </div>
     </div>
   );

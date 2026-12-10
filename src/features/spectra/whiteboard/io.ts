@@ -25,8 +25,43 @@ function escapeXml(value: string) {
 }
 
 function finite(value: string | null, fallback: number) {
+  if (value === null || value.trim() === "") return fallback;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+/**
+ * Where an SVG object sits: the box Spectra's own export records, a circle or
+ * ellipse from its centre and radii, a path from where it is moved to, and a
+ * rectangle or text from its corner.
+ */
+function svgBox(element: Element, geometry: Element) {
+  const recorded = element.getAttribute("data-spectra-box")?.trim().split(/\s+/).map(Number);
+  if (recorded?.length === 4 && recorded.every(Number.isFinite)) {
+    const [x, y, width, height] = recorded as [number, number, number, number];
+    return { x, y, width, height };
+  }
+  const tag = geometry.tagName.toLowerCase();
+  if (tag === "circle" || tag === "ellipse") {
+    const radiusX = finite(geometry.getAttribute(tag === "circle" ? "r" : "rx"), 40);
+    const radiusY = finite(geometry.getAttribute(tag === "circle" ? "r" : "ry"), radiusX);
+    return {
+      x: finite(geometry.getAttribute("cx"), radiusX) - radiusX,
+      y: finite(geometry.getAttribute("cy"), radiusY) - radiusY,
+      width: radiusX * 2,
+      height: radiusY * 2,
+    };
+  }
+  if (tag === "path") {
+    const moved = geometry.getAttribute("transform")?.match(/translate\(\s*(-?[\d.]+)[\s,]+(-?[\d.]+)/);
+    return { x: finite(moved?.[1] ?? null, 0), y: finite(moved?.[2] ?? null, 0), width: 120, height: 80 };
+  }
+  return {
+    x: finite(geometry.getAttribute("x"), 0),
+    y: finite(geometry.getAttribute("y"), 0),
+    width: finite(geometry.getAttribute("width"), 120),
+    height: finite(geometry.getAttribute("height"), 80),
+  };
 }
 
 export function buildWhiteboardPackage(content: WhiteboardContent) {
@@ -98,7 +133,8 @@ export function buildWhiteboardSvg(
       );
       const stroke = String(node.style?.stroke ?? "#d5d7d2");
       const text = escapeXml(
-        node.semanticLabel || whiteboardNodeText(node) || node.type,
+        // What the object says; its kind ("Sticky note") only when it says nothing.
+        whiteboardNodeText(node) || node.semanticLabel || node.type,
       );
       const fontSize = Number(node.style?.fontSize) || 14;
       const textLines = text
@@ -120,7 +156,8 @@ export function buildWhiteboardSvg(
             `<tspan x="${node.x + 12}" y="${node.y + 18 + index * fontSize * 1.3}">${line}</tspan>`,
         )
         .join("");
-      return `<g data-spectra-node="${escapeXml(node.id)}" data-spectra-type="${node.type}" transform="rotate(${node.rotation} ${node.x + node.width / 2} ${node.y + node.height / 2})">${node.type === "shape" ? `<path transform="translate(${node.x} ${node.y})" d="${shapePath(shapeKind((node.content as Record<string, unknown> | undefined)?.shape), node.width, node.height, 0.75)}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1.5"/>` : `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="${node.type === "note" ? 8 : 12}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}"/>`}<text font-family="sans-serif" font-size="${fontSize}" font-weight="600" fill="#29352f">${tspans}</text></g>`;
+      const shape = node.type === "shape" ? shapeKind((node.content as Record<string, unknown> | undefined)?.shape) : undefined;
+      return `<g data-spectra-node="${escapeXml(node.id)}" data-spectra-type="${node.type}" data-spectra-box="${node.x} ${node.y} ${node.width} ${node.height}"${shape ? ` data-spectra-shape="${shape}"` : ""} transform="rotate(${node.rotation} ${node.x + node.width / 2} ${node.y + node.height / 2})">${node.type === "shape" ? `<path transform="translate(${node.x} ${node.y})" d="${shapePath(shape ?? "rounded", node.width, node.height, 0.75)}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1.5"/>` : `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="${node.type === "note" ? 8 : 12}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}"/>`}<text font-family="sans-serif" font-size="${fontSize}" font-weight="600" fill="#29352f">${tspans}</text></g>`;
     });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minimumX} ${minimumY} ${maximumX - minimumX} ${maximumY - minimumY}" role="img" aria-label="Spectra whiteboard export"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#68736d"/></marker></defs><rect x="${minimumX}" y="${minimumY}" width="${maximumX - minimumX}" height="${maximumY - minimumY}" fill="#fbfbf8"/>${lines.join("")}${objects.join("")}</svg>`;
 }
@@ -135,8 +172,12 @@ function importCsv(
   if (!rows.length) throw new Error("No CSV values were found.");
   const next = structuredClone(current);
   const imported: WhiteboardNode[] = [];
-  rows.slice(0, 500).forEach((row, rowIndex) =>
-    row.slice(0, 50).forEach((value, columnIndex) => {
+  const MOST_ROWS = 500;
+  const MOST_COLUMNS = 50;
+  const extraRows = rows.slice(MOST_ROWS).filter((row) => row.some((value) => value.trim())).length;
+  const widest = rows.slice(0, MOST_ROWS).reduce((most, row) => Math.max(most, row.length), 0);
+  rows.slice(0, MOST_ROWS).forEach((row, rowIndex) =>
+    row.slice(0, MOST_COLUMNS).forEach((value, columnIndex) => {
       if (!value.trim()) return;
       const node = createWhiteboardNode(
         "note",
@@ -159,6 +200,8 @@ function importCsv(
     importedNodes: imported.length,
     warnings: [
       "CSV contains no connectors, geometry, comments, or styles; values were placed as an editable sticky grid.",
+      ...(extraRows ? [`Only the first ${MOST_ROWS} rows fit on the board: ${extraRows} more ${extraRows === 1 ? "row was" : "rows were"} left out.`] : []),
+      ...(widest > MOST_COLUMNS ? [`Only the first ${MOST_COLUMNS} columns fit on the board: columns past that were left out.`] : []),
     ],
   };
 }
@@ -195,8 +238,9 @@ function importSvg(
   elements.slice(0, 2_000).forEach((element, index) => {
     const geometry =
       element.tagName.toLowerCase() === "g"
-        ? (element.querySelector("rect, circle, ellipse") ?? element)
+        ? (element.querySelector("rect, circle, ellipse, path") ?? element)
         : element;
+    const box = svgBox(element, geometry);
     const exportedType = element.getAttribute("data-spectra-type");
     const type =
       exportedType === "note" ||
@@ -207,28 +251,9 @@ function importSvg(
         : geometry.tagName.toLowerCase() === "text"
           ? "text"
           : "shape";
-    const x = finite(
-      geometry.getAttribute("x"),
-      finite(geometry.getAttribute("cx"), 0),
-    );
-    const y = finite(
-      geometry.getAttribute("y"),
-      finite(geometry.getAttribute("cy"), 0),
-    );
-    const width = Math.max(
-      40,
-      finite(
-        geometry.getAttribute("width"),
-        finite(geometry.getAttribute("r"), 60) * 2,
-      ),
-    );
-    const height = Math.max(
-      32,
-      finite(
-        geometry.getAttribute("height"),
-        finite(geometry.getAttribute("r"), 40) * 2,
-      ),
-    );
+    const { x, y } = box;
+    const width = Math.max(40, box.width);
+    const height = Math.max(32, box.height);
     const node = createWhiteboardNode(
       type,
       pageId,
@@ -240,9 +265,15 @@ function importSvg(
     node.id = `svg-${crypto.randomUUID()}`;
     node.width = width;
     node.height = height;
+    // Spectra's own export writes each line as its own tspan.
+    const spans = [...element.querySelectorAll("tspan")];
+    const text = spans.length ? spans.map((span) => span.textContent ?? "").join("\n") : (element.textContent ?? "");
     node.content = {
-      text: (element.textContent ?? "").trim().slice(0, 20_000),
+      text: text.trim().slice(0, 20_000),
+      ...(type === "shape" ? { shape: element.getAttribute("data-spectra-shape") ?? (/^(circle|ellipse)$/i.test(geometry.tagName) ? "ellipse" : "rounded") } : {}),
     };
+    const rotation = element.getAttribute("transform")?.match(/rotate\(\s*(-?[\d.]+)/)?.[1];
+    if (rotation) node.rotation = finite(rotation, 0);
     node.style = {
       fill:
         geometry.getAttribute("fill") ||

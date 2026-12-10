@@ -137,6 +137,13 @@ const cardConfidence = {
   },
 } as const;
 
+/** Front and back as one key: kept apart, so "a|b" + "c" isn't "a" + "b|c". */
+const sameCardKey = (card: { front: string; back: string }) =>
+  JSON.stringify([card.front.trim().toLocaleLowerCase(), card.back.trim().toLocaleLowerCase()]);
+
+/** The most cards one import brings in: a package past it comes in up to here, and says so. */
+const MOST_IMPORTED_CARDS = 2_000;
+
 export function FlashcardStudio({
   artifactId,
   mode,
@@ -234,6 +241,8 @@ export function FlashcardStudio({
   const [studyRatings, setStudyRatings] = useState<
     Record<SpectraFlashcardRating, number>
   >(carried?.ratings ?? { again: 0, hard: 0, good: 0, easy: 0 });
+  /** Each graded card's grade by its place in the queue: going back and grading it again replaces it. */
+  const studyGrades = useRef(new Map<number, SpectraFlashcardRating>(carried?.grades ?? []));
   const [studyStates, setStudyStates] = useState<
     Map<string, SpectraFlashcardStudyState>
   >(() => new Map());
@@ -358,7 +367,7 @@ export function FlashcardStudio({
       cards.reduce((counts, card) => {
         // Blank cards are unfinished, not duplicates of one another.
         if (!card.front.trim() && !card.back.trim()) return counts;
-        const key = `${card.front.trim().toLocaleLowerCase()}|${card.back.trim().toLocaleLowerCase()}`;
+        const key = sameCardKey(card);
         counts.set(key, (counts.get(key) ?? 0) + 1);
         return counts;
       }, new Map<string, number>()),
@@ -577,6 +586,7 @@ export function FlashcardStudio({
     setStudyTypedCorrect(undefined);
     setStudyComplete(false);
     setStudyRatings({ again: 0, hard: 0, good: 0, easy: 0 });
+    studyGrades.current.clear();
     setStudyCardStartedAt(now);
     setStudyClock(now);
     setStudyError(undefined);
@@ -965,9 +975,11 @@ export function FlashcardStudio({
                 >)
               : {};
           const query = database.exec(
-            "SELECT n.id, n.mid, n.flds, n.tags, MIN(c.did) AS did FROM notes n LEFT JOIN cards c ON c.nid = n.id GROUP BY n.id, n.mid, n.flds, n.tags ORDER BY n.id LIMIT 500",
+            `SELECT n.id, n.mid, n.flds, n.tags, MIN(c.did) AS did FROM notes n LEFT JOIN cards c ON c.nid = n.id GROUP BY n.id, n.mid, n.flds, n.tags ORDER BY n.id LIMIT ${MOST_IMPORTED_CARDS + 1}`,
           );
-          const values = query[0]?.values ?? [];
+          const allValues = query[0]?.values ?? [];
+          const values = allValues.slice(0, MOST_IMPORTED_CARDS);
+          const notesLeftOut = allValues.length > MOST_IMPORTED_CARDS;
           const htmlToStudyText = (source: string) => {
             const document = new DOMParser().parseFromString(
               source
@@ -1046,12 +1058,12 @@ export function FlashcardStudio({
           const existingKeys = new Set(
             cards.map(
               (card) =>
-                `${card.front.trim().toLocaleLowerCase()}|${card.back.trim().toLocaleLowerCase()}`,
+                sameCardKey(card),
             ),
           );
           const importedKeys = new Set<string>();
           const unique = imported.filter((card) => {
-            const key = `${card.front.trim().toLocaleLowerCase()}|${card.back.trim().toLocaleLowerCase()}`;
+            const key = sameCardKey(card);
             if (existingKeys.has(key) || importedKeys.has(key)) return false;
             importedKeys.add(key);
             return true;
@@ -1111,7 +1123,7 @@ export function FlashcardStudio({
           setActiveCardId(unique[0]!.id);
           setActiveSection(unique[0]!.section ?? "Imported");
           setDeckImportReport(
-            `${unique.length} Anki cards imported with their original package retained for recovery.`,
+            `${unique.length} Anki cards imported with their original package retained for recovery.${notesLeftOut ? ` Only the first ${MOST_IMPORTED_CARDS} notes come in at once: split the deck in Anki to bring in the rest.` : ""}`,
           );
           return;
         } finally {
@@ -1159,11 +1171,10 @@ export function FlashcardStudio({
             "This deck package uses an unsupported format or version.",
           );
         const manifestContent = record(manifest.content);
-        const rawCards = arrayOfRecords(manifestContent.cards);
-        if (!rawCards.length || rawCards.length > 500)
-          throw new Error(
-            "The package must contain between 1 and 500 flashcards.",
-          );
+        const allRawCards = arrayOfRecords(manifestContent.cards);
+        if (!allRawCards.length) throw new Error("This deck package has no flashcards in it.");
+        const rawCards = allRawCards.slice(0, MOST_IMPORTED_CARDS);
+        const cardsLeftOut = allRawCards.length - rawCards.length;
         const mediaTypes: Record<string, string> = {
           png: "image/png",
           jpg: "image/jpeg",
@@ -1244,9 +1255,14 @@ export function FlashcardStudio({
           fidelityReport: [
             {
               scope:
-                "cards, sections, cloze syntax, reverse scheduling, image media, and occlusion geometry",
+                "cards, sections, cloze syntax, image media, and occlusion geometry",
               level: "exact",
               message: `${importedCards.length} cards and ${uploadedPackageAssetIds.length} media files were restored as editable Spectra content.`,
+            },
+            {
+              scope: "deck settings",
+              level: "adapted",
+              message: "The receiving deck keeps its own study settings, such as shuffle and typed answers.",
             },
             {
               scope: "private study history",
@@ -1268,7 +1284,7 @@ export function FlashcardStudio({
           .then((result) => setDeckAssets(result.assets))
           .catch(() => undefined);
         setDeckImportReport(
-          `${importedCards.length} cards restored with full deck-content fidelity.`,
+          `${importedCards.length} cards restored with their media. This deck keeps its own study settings.${cardsLeftOut ? ` ${cardsLeftOut} more cards past the first ${MOST_IMPORTED_CARDS} were left out.` : ""}`,
         );
         return;
       }
@@ -1431,12 +1447,12 @@ export function FlashcardStudio({
       const known = new Set(
         cards.map(
           (card) =>
-            `${card.front.trim().toLocaleLowerCase()}|${card.back.trim().toLocaleLowerCase()}`,
+            sameCardKey(card),
         ),
       );
       const importedKeys = new Set<string>();
       const unique = imported.filter((card) => {
-        const key = `${card.front.trim().toLocaleLowerCase()}|${card.back.trim().toLocaleLowerCase()}`;
+        const key = sameCardKey(card);
         if (known.has(key) || importedKeys.has(key)) return false;
         importedKeys.add(key);
         return true;
@@ -1714,10 +1730,13 @@ export function FlashcardStudio({
           return next;
         });
       }
-      setStudyRatings((current) => ({
-        ...current,
-        [rating]: current[rating] + 1,
-      }));
+      const before = studyGrades.current.get(studyIndex);
+      studyGrades.current.set(studyIndex, rating);
+      setStudyRatings((current) => {
+        const next = { ...current, [rating]: current[rating] + 1 };
+        if (before) next[before] = Math.max(0, next[before] - 1);
+        return next;
+      });
       if (cause) verdictAt(cause, rating === "again" ? "wrong" : "right");
       setStudyClock(now);
       if (studyIndex + 1 >= studyQueue.length) {
@@ -1793,6 +1812,11 @@ export function FlashcardStudio({
    */
   function skipStudyCard() {
     if (studyComplete || studyQueue.length < 2) return;
+    // Grades follow their cards as this one moves to the end.
+    const last = studyQueue.length - 1;
+    studyGrades.current = new Map(
+      [...studyGrades.current].map(([index, grade]) => [index === studyIndex ? last : index > studyIndex ? index - 1 : index, grade]),
+    );
     setStudyQueue((current) => {
       const item = current[studyIndex];
       if (!item) return current;
@@ -2355,7 +2379,7 @@ export function FlashcardStudio({
             sections={sections}
             aiChangedPaths={aiChangedPaths}
             problem={
-              duplicateKeys.has(`${activeCard.front.trim().toLocaleLowerCase()}|${activeCard.back.trim().toLocaleLowerCase()}`)
+              duplicateKeys.has(sameCardKey(activeCard))
                 ? "Another card has the same prompt and answer."
                 : // A blank card plainly needs writing; it is not a problem yet.
                   (activeCard.front.trim() || activeCard.back.trim() || activeCard.media) && activeCardStudyBlocker
@@ -2527,6 +2551,7 @@ export function FlashcardStudio({
                         typedCorrect: studyTypedCorrect,
                         typingChoice: studyTypingChoice,
                         ratings: studyRatings,
+                        grades: [...studyGrades.current],
                       });
                       onOpenFull();
                     }}

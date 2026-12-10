@@ -60,3 +60,16 @@ describe("pastTenseProgressTitle", () => {
     );
   });
 });
+
+describe("progressGlyph", () => {
+  it("reads the kind of step from its title", async () => {
+    const { progressGlyph } = await import("../components/progress-title");
+    expect(progressGlyph('Searching the web for "IB deadlines"')).toBe("globe");
+    expect(progressGlyph("Checking your email")).toBe("mail");
+    expect(progressGlyph('Found 12 results for "cache"')).toBe("search");
+    expect(progressGlyph("Looked through your library")).toBe("search");
+    expect(progressGlyph("Editing your essay")).toBe("edit");
+    expect(progressGlyph("Continued with Spectra")).toBe("arrowRight");
+    expect(progressGlyph("Something new")).toBe("tool");
+  });
+});

@@ -537,7 +537,7 @@
 }
 .finish-ring-count {
   fill: var(--text-primary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   transform: rotate(90deg);
   transform-origin: 20px 20px;

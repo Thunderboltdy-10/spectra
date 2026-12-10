@@ -572,6 +572,9 @@ export class ConvexHarnessBackend implements HarnessBackend {
         : undefined;
     } catch (error) {
       await this.markFailed(staged.operationId, error);
+      // The file on a computer moved on between reading and writing (another computer saved it, or its copy had not caught up).
+      if (/AI_NATIVE_(DESTINATION_INVALID|SOURCE_STALE|EFFECT_REFUSED)/.test(String(error)))
+        return { ok: false, content: "Nothing was changed: the file on the person's computer changed while this edit was being written (it may be kept on more than one computer). Read it again with read_artifact and make the edit once more; if it fails again, tell the user the file is busy on their computer and to try again in a moment." };
       if (String(error).includes("AI_ARTIFACT_PAGE_APPROVAL_SCOPE_REQUIRED"))
         return { ok: false, content: "The live board changed before this page removal could be approved. The page is still there. Let the board finish saving before trying again." };
       throw error;
@@ -1205,6 +1208,31 @@ export class ConvexHarnessBackend implements HarnessBackend {
       calendarLines(items, timeZone).length > 120 ? "(More items exist; read a shorter range.)" : "",
     ];
     return clip(lines.filter(Boolean).join("\n\n"));
+  }
+
+  async readMail(input: { id?: string; words?: string; days?: number; unreadOnly?: boolean }): Promise<string> {
+    type Kept = { id: string; from: string; to: string; subject: string; receivedAt: number; unread: boolean; hasAttachments: boolean; snippet?: string; text?: string };
+    const when = (at: number) =>
+      new Intl.DateTimeFormat("en-GB", { timeZone: this.timeZone, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
+    const line = (mail: Kept) =>
+      `- [${mail.id}] ${when(mail.receivedAt)} from ${mail.from}: ${mail.subject}${mail.unread ? " (unread)" : ""}${mail.hasAttachments ? " (has files)" : ""}${mail.snippet ? `\n  ${mail.snippet}` : ""}`;
+    const status = await query<object, { on: boolean; readable: number; keptAt: number | null } | null>("mailStore:status", {}).catch(() => null);
+    if (!status?.readable) return "No email account Spectra can read is connected. The user can connect Outlook or Gmail in Connections.";
+    if (!status.on) return "The user switched off keeping their email in Spectra (Mail settings), so it can't be read here.";
+    if (input.id) {
+      const mail = await query<object, Kept | null>("mailStore:read", { id: input.id });
+      if (!mail) return `No email with the id ${input.id}.`;
+      return clip(`${line({ ...mail, snippet: undefined })}\nTo: ${mail.to}\n\n${mail.text ?? ""}`);
+    }
+    const found = input.words
+      ? await query<object, Kept[]>("mailStore:search", { words: input.words, limit: 12 })
+      : await query<object, Kept[]>("mailStore:recent", { since: Date.now() - (input.days ?? 7) * 86_400_000, limit: 30, ...(input.unreadOnly ? { unreadOnly: true } : {}) });
+    const filtered = input.words && input.days ? found.filter((mail) => mail.receivedAt >= Date.now() - input.days! * 86_400_000) : found;
+    if (!filtered.length)
+      return status.keptAt
+        ? `No email ${input.words ? `matches "${input.words}"` : `came in over the last ${input.days ?? 7} days`}.`
+        : "Spectra is still bringing the user's email in; try again in a minute.";
+    return clip(`${filtered.length} email${filtered.length === 1 ? "" : "s"}, newest first. Read one whole with its id.\n${filtered.map(line).join("\n")}`);
   }
 
   async handOff(to: string, reason: string): Promise<LoadedAgent | null> {

@@ -253,6 +253,15 @@ const job = v.union(
   v.object({ kind: v.literal("calendar"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider), layerId: v.optional(v.id("calendarLayers")) }),
   // An email written in Spectra, sent through its account (convex/mail.ts).
   v.object({ kind: v.literal("mailSend"), envelopeId: v.id("emailEnvelopes"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider) }),
+  // Received email kept as plain text (convex/mailStore.ts): one read of the provider from where it stopped.
+  v.object({
+    kind: v.literal("mailStore"),
+    connectionId: v.id("cloudConnections"),
+    provider: v.optional(connectorProvider),
+    round: v.optional(v.number()),
+    /** Keep the PAGE emails received before this instant (Mail's list was scrolled), not the new ones. */
+    older: v.optional(v.number()),
+  }),
   // An outside task marked done (or not) in Spectra, told to its list.
   v.object({
     kind: v.literal("taskDone"), connectionId: v.id("cloudConnections"), provider: v.optional(connectorProvider),
@@ -311,6 +320,7 @@ export const send = internalAction({
       console.warn(`[connectors] ${work.kind} failed: ${outcome.error}`);
       if (work.kind === "changes") await ctx.runMutation(internal.cloudSync.scanFailed, { connectionId: work.connectionId });
       if (work.kind === "calendar") await ctx.runMutation(internal.calendarLayers.syncFailed, { connectionId: work.connectionId, layerId: work.layerId, code: outcome.error.slice(0, 60) });
+      if (work.kind === "mailStore") await ctx.runMutation(internal.mailStore.keepFailed, { connectionId: work.connectionId, code: outcome.error.slice(0, 200) });
       if (work.kind === "taskDone") await ctx.runMutation(internal.calendarLayers.taskDoneFailed, { itemId: work.itemId, done: work.done, code: outcome.error.slice(0, 60) });
       // No answer: a computer folder waiting for it goes on without it.
       if (work.kind === "place") await ctx.runMutation(internal.sourcePlaces.placed, { sourceMountId: work.sourceMountId });

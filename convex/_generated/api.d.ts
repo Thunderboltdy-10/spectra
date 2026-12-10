@@ -116,6 +116,7 @@ import type * as limits from "../limits.js";
 import type * as limitsShared from "../limitsShared.js";
 import type * as localStudentRehearsal from "../localStudentRehearsal.js";
 import type * as mail from "../mail.js";
+import type * as mailStore from "../mailStore.js";
 import type * as managebac from "../managebac.js";
 import type * as managebacChanges from "../managebacChanges.js";
 import type * as managebacProjectionAction from "../managebacProjectionAction.js";
@@ -346,6 +347,7 @@ declare const fullApi: ApiFromModules<{
   limitsShared: typeof limitsShared;
   localStudentRehearsal: typeof localStudentRehearsal;
   mail: typeof mail;
+  mailStore: typeof mailStore;
   managebac: typeof managebac;
   managebacChanges: typeof managebacChanges;
   managebacProjectionAction: typeof managebacProjectionAction;

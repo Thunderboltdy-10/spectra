@@ -3550,7 +3550,16 @@ export function WhiteboardStudio({
       return;
     }
     if (!selectedNodeIds.length) return;
-    const removing = withDescendants(selectedNodeIds);
+    // Locked objects and objects on a locked layer stay; the rest of the choice goes.
+    const removable = selectedNodeIds.filter((nodeId) => {
+      const node = board.nodes.find((entry) => entry.id === nodeId);
+      return node && !node.locked && !layerById.get(node.layerId)?.locked;
+    });
+    if (!removable.length) {
+      setIoNotice("That's locked. Unlock it, or its layer, to change it.");
+      return;
+    }
+    const removing = withDescendants(removable);
     const removedEmbedIds = board.nodes.flatMap((node) =>
       removing.has(node.id) &&
       node.type === "embed" &&
@@ -4933,7 +4942,8 @@ export function WhiteboardStudio({
                     (selectedIds.has(node.id) ||
                       connectorFrom === node.id)
                   }
-                  readOnly={readOnly || compact}
+                  // A locked layer (a OneNote handout, say) is read here: its words can't be typed over.
+                  readOnly={readOnly || compact || Boolean(layerById.get(node.layerId)?.locked)}
                   compact={compact}
                   startEditing={!compact && freshNodeId === node.id}
                   editNonce={editRequest?.id === node.id ? editRequest.nonce : undefined}

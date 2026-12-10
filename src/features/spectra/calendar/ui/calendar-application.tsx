@@ -1620,9 +1620,10 @@ export function CalendarApplication({
       const parts = [
         report.added ? `Added ${report.added} ${report.added === 1 ? "event" : "events"}.` : "Nothing new to add.",
         report.alreadyThere ? `${report.alreadyThere} already on your calendar.` : "",
+        report.failed ? `${report.failed} couldn't be saved: import the file again to add them.` : "",
         report.leftOut ? `${report.leftOut} more left out: import a shorter file for those.` : "",
       ];
-      toast.success(parts.filter(Boolean).join(" "), { id: toastId });
+      (report.failed ? toast.warning : toast.success)(parts.filter(Boolean).join(" "), { id: toastId });
       if (report.added) void load("merge", visibleRange.from, visibleRange.to, true);
     } catch (nextError) {
       toast.error(describeFailure(nextError, { fallback: "That file couldn't be read. Try an .ics or .csv file." }).message, { id: toastId });
@@ -1662,7 +1663,15 @@ export function CalendarApplication({
   const monthItems = mode === "month" ? shownItems.filter((item) => item.startAt !== undefined && item.status !== "removed") : [];
   const timetableDays = mode === "timetable" ? Array.from({ length: 7 }, (_, index) => addLocalDays(startOfLocalWeek(focusedStart), index)) : [];
   const timetableItems =
-    mode === "timetable" ? shownItems.filter((item) => item.startAt !== undefined && item.startAt >= timetableDays[0]! && item.startAt < addLocalDays(timetableDays[0]!, 7)) : [];
+    // Whatever is on in the week, a long event that began before it included.
+    mode === "timetable"
+      ? shownItems.filter(
+          (item) =>
+            item.startAt !== undefined &&
+            item.startAt < addLocalDays(timetableDays[0]!, 7) &&
+            Math.max(item.endAt ?? item.startAt, item.startAt + 1) > timetableDays[0]!,
+        )
+      : [];
   const sidebarClasses = useMemo(
     () =>
       book.classes

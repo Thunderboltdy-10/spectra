@@ -64,6 +64,16 @@ describe("autocorrect", () => {
     expect(put("Je suis très content de voir le monde avec trez")).toBe("Je suis très content de voir le monde avec trez ");
   });
 
+  it("goes by the paragraph's own language, not the one before it", () => {
+    const after = (before: string) => {
+      const right = autocorrect(before, " ", CHOICES, { list, language: "en", earlier: "We measured the rate of the reaction in the lab and wrote down the results of every trial." });
+      return right ? right.before + right.typed : `${before} `;
+    };
+    expect(after("Los resultados del experimento")).toBe("Los resultados del experimento ");
+    expect(after("Les résultats de l'expérience montrent avec la temperatura")).toBe("Les résultats de l'expérience montrent avec la temperatura ");
+    expect(after("Then the teh")).toBe("Then the the ");
+  });
+
   it("makes the quotes, dashes and symbols Word makes", () => {
     expect(put("He said ", '"')).toBe("He said “");
     expect(put("He said “yes", '"')).toBe("He said “yes”");

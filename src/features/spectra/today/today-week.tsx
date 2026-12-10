@@ -60,7 +60,7 @@ const endOfDay = (at: number) => {
   return date.getHours() === 23 && date.getMinutes() >= 59;
 };
 
-export function TodayWeek({ agenda, failed, now }: { agenda: TodayAgenda | null; failed: boolean; now: number }) {
+export function TodayWeek({ agenda, failed, now, roomy = false }: { agenda: TodayAgenda | null; failed: boolean; now: number; roomy?: boolean }) {
   const { tasks } = useDueByClass();
   const classOf = useDeadlineClasses();
   const book = useClassBook();
@@ -106,7 +106,7 @@ export function TodayWeek({ agenda, failed, now }: { agenda: TodayAgenda | null;
   const undated = plans.toDo.length + plans.own.length;
 
   return (
-    <section aria-labelledby="today-week">
+    <section aria-labelledby="today-week" className="today-week-section">
       <div className="today-section-head">
         <h2 id="today-week">This week</h2>
         <span className="ml-auto flex items-baseline gap-5">
@@ -134,7 +134,8 @@ export function TodayWeek({ agenda, failed, now }: { agenda: TodayAgenda | null;
             const today = index === 0;
             const date = new Date(at);
             const weekend = date.getDay() === 0 || date.getDay() === 6;
-            const limit = today ? PER_TODAY : PER_DAY;
+            // Alone on Home, the week has the room to show each day whole.
+            const limit = roomy ? Infinity : today ? PER_TODAY : PER_DAY;
             return (
               <li key={at} className="today-day" data-today={today || undefined} data-weekend={weekend || undefined}>
                 <p className="today-day-head">

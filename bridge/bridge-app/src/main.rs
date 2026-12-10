@@ -6,6 +6,7 @@ mod first_run;
 #[cfg(target_os = "macos")]
 mod mac;
 mod onenote_sync;
+mod overlay;
 mod page_bridge;
 mod pairing_work;
 mod polling;
@@ -7287,8 +7288,13 @@ fn main() {
             page_bridge::bridge_socket_close,
             first_run::desktop_first_run,
             first_run::desktop_first_run_setup,
-            first_run::desktop_first_run_done
+            first_run::desktop_first_run_done,
+            overlay::overlay_open,
+            overlay::overlay_hide,
+            overlay::overlay_shortcut,
+            overlay::overlay_set_shortcut
         ])
+        .plugin(overlay::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
@@ -7360,6 +7366,7 @@ fn main() {
                 }
             page_bridge::allow(app.handle(), &state.origins());
             first_run::allow(app.handle());
+            overlay::allow(app.handle(), &state.origins());
             app.manage(state.clone());
             let grants = Arc::new(GrantRegistry::default());
             let mut persisted_mounts = journal.config_prefix("mount:")?;
@@ -7389,6 +7396,8 @@ fn main() {
                 active_mount_syncs: active_mount_syncs.clone(),
             });
             let active_mount_syncs = app.state::<BridgeRuntime>().active_mount_syncs.clone();
+            // Ctrl+Space, once the journal that keeps its setting is there.
+            overlay::start(app.handle());
             let local_control = Arc::new(SpectraLocalControl {
                 app: app.handle().clone(),
                 state: state.clone(),

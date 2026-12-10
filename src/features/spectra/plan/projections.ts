@@ -734,7 +734,9 @@ export function taskToIcs(task: IcsTask, options: { uid: string; name: string })
 export type PlanImportResult = {
   plan: PlanContent;
   imported: number;
-  /** Rows that could not be read, kept as warnings rather than dropped silently. */
+  /** Rows left out for having no title. */
+  skipped: number;
+  /** What could not be read, kept as warnings rather than dropped silently. */
   warnings: readonly string[];
 };
 
@@ -748,103 +750,175 @@ export function planFromDelimited(
   source: string,
   delimiter: "," | "\t" = ",",
 ): PlanImportResult {
-  const rows = source
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (!rows.length) return { plan, imported: 0, warnings: ["The file was empty."] };
+  // Whole records: a quoted cell may hold the delimiter, quotes and line breaks.
+  const rows = delimitedRecords(source, delimiter).filter((row) => row.some((cell) => cell.trim()));
+  if (!rows.length) return { plan, imported: 0, skipped: 0, warnings: ["The file was empty."] };
 
-  const split = (line: string) => {
-    const cells: string[] = [];
-    let cell = "";
-    let quoted = false;
-    for (let index = 0; index < line.length; index += 1) {
-      const character = line[index]!;
-      if (quoted) {
-        if (character === '"' && line[index + 1] === '"') {
-          cell += '"';
-          index += 1;
-        } else if (character === '"') quoted = false;
-        else cell += character;
-        continue;
-      }
-      if (character === '"') quoted = true;
-      else if (character === delimiter) {
-        cells.push(cell);
-        cell = "";
-      } else cell += character;
-    }
-    cells.push(cell);
-    return cells;
-  };
-
-  const header = split(rows[0]!).map((cell) => cell.trim().toLocaleLowerCase());
-  const titleIndex = header.findIndex((cell) =>
-    ["title", "task", "name", "summary"].includes(cell),
-  );
+  const header = rows[0]!.map((cell) => cell.trim().toLocaleLowerCase());
+  const column = (...names: string[]) => header.findIndex((cell) => names.includes(cell));
+  const titleIndex = column("title", "task", "name", "summary");
   if (titleIndex === -1)
     return {
       plan,
       imported: 0,
+      skipped: 0,
       warnings: ["No title column found. Name one column Title and try again."],
     };
-  const statusIndex = header.indexOf("status");
-  const dueIndex = header.findIndex((cell) =>
-    ["dueat", "due", "due date", "deadline"].includes(cell),
-  );
-  const estimateIndex = header.findIndex((cell) =>
-    ["estimateminutes", "estimate", "minutes"].includes(cell),
-  );
+  const idIndex = column("id");
+  const statusIndex = column("status");
+  const dueIndex = column("dueat", "due", "due date", "deadline");
+  const estimateIndex = column("estimateminutes", "estimate", "minutes");
+  const sectionIndex = column("section");
+  const milestoneIndex = column("milestone");
+  const assigneeIndex = column("assignees", "assignee");
+  const dependencyIndex = column("dependencies", "depends on");
+  const cellOf = (cells: string[], index: number) => (index === -1 ? "" : (cells[index] ?? "").trim());
 
   const warnings: string[] = [];
   const tasks: PlanTask[] = [...plan.tasks];
+  const sections = [...plan.sections];
+  const milestones = [...plan.milestones];
+  const taken = new Set(tasks.map((task) => task.id));
   let order = tasks.reduce((max, task) => Math.max(max, task.order), -1) + 1;
   let imported = 0;
+  let skipped = 0;
+  // A file's own ids, to the tasks they became: dependencies point through it.
+  const fromFile = new Map<string, string>();
+  const waitingOn: Array<{ task: PlanTask; ids: string[] }> = [];
 
-  for (const [index, line] of rows.slice(1).entries()) {
-    const cells = split(line);
-    const title = (cells[titleIndex] ?? "").trim();
+  /** The section or milestone with this name, made when the plan has none yet. */
+  const named = <T extends { id: string; title: string; order: number }>(list: T[], title: string, make: (id: string, order: number) => T) => {
+    const found = list.find((entry) => entry.title.trim().toLocaleLowerCase() === title.toLocaleLowerCase());
+    if (found) return found.id;
+    const id = `imported-${list.length + 1}-${Math.random().toString(36).slice(2, 8)}`;
+    list.push(make(id, list.reduce((max, entry) => Math.max(max, entry.order), -1) + 1));
+    return id;
+  };
+
+  for (const [index, cells] of rows.slice(1).entries()) {
+    const title = cellOf(cells, titleIndex);
     if (!title) {
+      skipped += 1;
       warnings.push(`Row ${index + 2} has no title and was skipped.`);
       continue;
     }
-    const rawStatus = (cells[statusIndex] ?? "").trim().toLocaleLowerCase();
-    const status: PlanStatus = (PLAN_STATUS_ORDER as readonly string[]).includes(
-      rawStatus,
-    )
+    const rawStatus = cellOf(cells, statusIndex).toLocaleLowerCase();
+    const status: PlanStatus = (PLAN_STATUS_ORDER as readonly string[]).includes(rawStatus)
       ? (rawStatus as PlanStatus)
       : rawStatus === "in progress"
         ? "doing"
-        : rawStatus === "to do"
-          ? "todo"
-          : "todo";
-    const rawDue = (cells[dueIndex] ?? "").trim();
+        : "todo";
+    const rawDue = cellOf(cells, dueIndex);
     const dueAt = rawDue ? Date.parse(rawDue) : Number.NaN;
-    if (rawDue && !Number.isFinite(dueAt))
-      warnings.push(`Row ${index + 2} has a date Spectra could not read.`);
-    const rawEstimate = Number((cells[estimateIndex] ?? "").trim());
+    if (rawDue && !Number.isFinite(dueAt)) warnings.push(`Row ${index + 2} was added without its date, which Spectra could not read.`);
+    const rawEstimate = Number(cellOf(cells, estimateIndex));
+    const sectionTitle = cellOf(cells, sectionIndex);
+    const milestoneTitle = cellOf(cells, milestoneIndex);
+    const assignees = cellOf(cells, assigneeIndex).split(/[\s,;]+/).filter(Boolean);
 
-    tasks.push({
-      id: `imported-${order + 1}-${title.slice(0, 24).replaceAll(/[^a-z0-9]+/gi, "-").toLocaleLowerCase()}`,
+    let id = `imported-${order + 1}-${title.slice(0, 24).replaceAll(/[^a-z0-9]+/gi, "-").toLocaleLowerCase()}`;
+    while (taken.has(id)) id = `${id}-${Math.random().toString(36).slice(2, 6)}`;
+    taken.add(id);
+    const fileId = cellOf(cells, idIndex);
+    if (fileId) fromFile.set(fileId, id);
+
+    const task: PlanTask = {
+      id,
       title: title.slice(0, 500),
       description: "",
       dependencyIds: [],
       status,
-      assigneeIds: [],
+      assigneeIds: assignees.slice(0, 50),
       referenceIds: [],
       sourceRefs: [],
       calendarBlockIds: [],
       reminders: [],
       checklist: [],
       order,
-      ...(Number.isFinite(dueAt) ? { dueAt } : {}),
-      ...(Number.isFinite(rawEstimate) && rawEstimate > 0
-        ? { estimateMinutes: Math.round(rawEstimate) }
+      ...(sectionTitle
+        ? { sectionId: named(sections, sectionTitle.slice(0, 200), (sectionId, at) => ({ id: sectionId, title: sectionTitle.slice(0, 200), order: at })) }
         : {}),
-    });
+      ...(milestoneTitle
+        ? {
+            milestoneId: named(milestones, milestoneTitle.slice(0, 200), (milestoneId, at) => ({
+              id: milestoneId,
+              title: milestoneTitle.slice(0, 200),
+              status: "planned" as const,
+              order: at,
+            })),
+          }
+        : {}),
+      ...(Number.isFinite(dueAt) ? { dueAt } : {}),
+      ...(Number.isFinite(rawEstimate) && rawEstimate > 0 ? { estimateMinutes: Math.round(rawEstimate) } : {}),
+    };
+    tasks.push(task);
+    const dependsOn = cellOf(cells, dependencyIndex).split(/[\s,;]+/).filter(Boolean);
+    if (dependsOn.length) waitingOn.push({ task, ids: dependsOn });
     order += 1;
     imported += 1;
   }
 
-  return { plan: { ...plan, tasks }, imported, warnings };
+  // Dependencies on tasks in the same file, now that every row has its task.
+  let unlinked = 0;
+  for (const { task, ids } of waitingOn) {
+    for (const fileId of ids) {
+      const target = fromFile.get(fileId) ?? (plan.tasks.some((existing) => existing.id === fileId) ? fileId : undefined);
+      if (target && target !== task.id) task.dependencyIds.push(target);
+      else unlinked += 1;
+    }
+  }
+  if (unlinked) warnings.push(`${unlinked} ${unlinked === 1 ? "dependency points" : "dependencies point"} at a task that isn't in the file, and ${unlinked === 1 ? "was" : "were"} left out.`);
+
+  const next = { ...plan, sections, milestones, tasks };
+  // A loop in the file's dependencies can't be kept: those links are dropped, the tasks stay.
+  try {
+    validatePlanDependencies(next);
+  } catch {
+    for (const { task } of waitingOn) task.dependencyIds = [];
+    warnings.push("The file's dependencies go round in a circle, so they were left out.");
+  }
+  return { plan: next, imported, skipped, warnings };
+}
+
+/** Rows of a CSV or TSV file as RFC 4180 reads them: quotes open only at a cell's start. */
+function delimitedRecords(source: string, delimiter: string) {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  let atStart = true;
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index]!;
+    if (quoted) {
+      if (character === '"' && source[index + 1] === '"') {
+        cell += '"';
+        index += 1;
+      } else if (character === '"') quoted = false;
+      else cell += character;
+      continue;
+    }
+    if (character === '"' && atStart) {
+      quoted = true;
+      atStart = false;
+    } else if (character === delimiter) {
+      row.push(cell);
+      cell = "";
+      atStart = true;
+    } else if (character === "\n" || character === "\r") {
+      if (character === "\r" && source[index + 1] === "\n") index += 1;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+      atStart = true;
+    } else {
+      cell += character;
+      atStart = false;
+    }
+  }
+  if (cell || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
 }

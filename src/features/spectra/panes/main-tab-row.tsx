@@ -97,6 +97,7 @@ export function PaneTabChip({
   style,
   onActivate,
   onClose,
+  onExpand,
 }: {
   pane: PaneName;
   tab: PaneTab;
@@ -106,6 +107,8 @@ export function PaneTabChip({
   style?: CSSProperties;
   onActivate: () => void;
   onClose: () => void;
+  /** Opens what the tab holds as a page of its own (the Side's thread tabs). */
+  onExpand?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
@@ -146,7 +149,12 @@ export function PaneTabChip({
         </span>
         <span className="pane-tab-title">{tab.title}</span>
       </button>
-      <button type="button" aria-label={`Close ${tab.title}`} className="pane-tab-close" onClick={onClose}>
+      {onExpand ? (
+        <button type="button" aria-label={`Open ${tab.title} as a page`} title="Open as a page" className="pane-tab-close pane-tab-expand" onClick={onExpand}>
+          <Icon name="openFull" size={12} />
+        </button>
+      ) : null}
+      <button type="button" aria-label={`Close ${tab.title}`} title="Close" className="pane-tab-close" onClick={onClose}>
         <Icon name="close" size={12} />
       </button>
     </div>

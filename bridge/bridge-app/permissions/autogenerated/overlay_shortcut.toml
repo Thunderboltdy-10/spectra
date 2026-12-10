@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-overlay-shortcut"
+description = "Enables the overlay_shortcut command without any pre-configured scope."
+commands.allow = ["overlay_shortcut"]
+
+[[permission]]
+identifier = "deny-overlay-shortcut"
+description = "Denies the overlay_shortcut command without any pre-configured scope."
+commands.deny = ["overlay_shortcut"]

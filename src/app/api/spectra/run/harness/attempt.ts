@@ -1,4 +1,5 @@
 import { openRunRelay } from "@/features/spectra/ai/harness/run-relay";
+import { splitNextSteps } from "@/features/spectra/ai/next-steps";
 import { modelMemoryReflector, worthReflecting, type ReflectionRequest } from "@/features/spectra/ai/harness/memory-reflection";
 import type { MemoryChangeResult } from "../../../../../../shared/memory-files";
 import { traceEvent, withRunTrace } from "@/features/spectra/ai/harness/run-trace";
@@ -14,7 +15,7 @@ import {
 import { answeredLabel, type LoopState } from "@/features/spectra/ai/harness/loop";
 import { RunStalledError } from "@/features/spectra/ai/harness/types";
 import { alwaysAllowLabel, withThreadAllows } from "@/features/spectra/ai/harness/permissions";
-import { citedSources, withoutCitations } from "@/features/spectra/ai/harness/sources";
+import { citedSources, mergeSources, withoutCitations } from "@/features/spectra/ai/harness/sources";
 import type { ArtifactTouch, HarnessMessage, InputAnswer, PendingInput, Steer } from "@/features/spectra/ai/harness/types";
 import { SPECTRA_RUN_HEARTBEAT_INTERVAL_MS, SPECTRA_RUN_QUIET_HEARTBEAT_MS } from "@/features/spectra/ai/run-lease";
 import { runLog, withSpectraRunLog } from "@/features/spectra/ai/run-log";
@@ -838,13 +839,15 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
     });
     clearInterval(heartbeat);
     const usage = runUsageSnapshot();
-    const reply = result.state.text.trim();
+    // What could come next leaves the reply and goes under it as buttons (next-steps.ts).
+    const offered = splitNextSteps(result.state.text.trim());
+    const reply = offered.content;
     // What the run closed with: the words after its last tool call. A tab's summary and the reply peek open on
     // these, not on what it said before it started working.
     const lastMessage = result.state.messages.at(-1);
     const closing =
       lastMessage?.role === "assistant" && !("tool_calls" in lastMessage && lastMessage.tool_calls?.length) && typeof lastMessage.content === "string"
-        ? lastMessage.content.trim()
+        ? splitNextSteps(lastMessage.content.trim()).content
         : "";
     const touches = dedupeTouches(result.state.artifacts);
 
@@ -923,9 +926,10 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
         artifacts: touches,
         widgets: result.state.widgets,
         ...agentRecord(result.state),
-        sources: citedSources(content, result.state.sources),
+        sources: citedSources(content, mergeSources(history.earlierSources, result.state.sources)),
         model: getSpectraModelId(),
         carriedReads: result.carriedReads,
+        readDigest: result.readDigest,
         answers: result.state.answers,
         ...runAccount(result),
       }).catch(() => null);
@@ -1015,10 +1019,12 @@ async function attempt(params: AttemptParams, emit: (event: unknown) => void) {
       artifacts: touches,
       widgets: result.state.widgets,
       ...agentRecord(result.state),
-      sources: citedSources(content, result.state.sources),
+      sources: citedSources(content, mergeSources(history.earlierSources, result.state.sources)),
       model: getSpectraModelId(),
       carriedReads: result.carriedReads,
+      readDigest: result.readDigest,
         answers: result.state.answers,
+      nextSteps: offered.steps,
       ...runAccount(result),
     }).catch(() => null);
     // The reply is out; the notes catch up behind it.

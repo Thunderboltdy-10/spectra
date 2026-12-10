@@ -67,6 +67,14 @@ type Reading = Extract<Open, { kind: "mail" | "sent" }>;
 type Listing = { items: MailSummary[]; next: Record<string, string | null>; loading: boolean; error: string | null };
 
 const POLL_MS = 120_000;
+/**
+ * Mail arrives a little at a time: a short first page shows at once, a few more
+ * follow once the folder has been looked at for a moment, and the rest as the
+ * list is scrolled. The quiet checks only read the top again.
+ */
+const FIRST_PAGE = 10;
+const MORE_PAGE = 10;
+const SETTLE_MS = 4_000;
 /** What an empty standard folder is for. */
 const EMPTY_FOLDER: Record<string, string> = {
   inbox: "New emails show up here as they arrive.",
@@ -117,10 +125,13 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
   const needsLane = useQuery(api.mail.lanes, useAuthedArgs({}, "account"));
   const checkOnOpen = useMutation(api.mail.checkOnOpen);
   const noteUnread = useMutation(api.mail.noteUnread);
+  const keepOlder = useMutation(api.mailStore.keepOlder);
   const createEmail = useMutation(api.mail.createEmail);
   const unsend = useMutation(api.mail.unsend);
   const [scope, setScopeState] = useState("all");
   const [collapsed, setCollapsedState] = useState(false);
+  /** The kept fold is in place: only after it do the sidebar's widths animate (as Calendar's). */
+  const [settled, setSettled] = useState(false);
   const [folder, setFolder] = useState<Folder>(() => ({ kind: "standard", id: openEmail ? "drafts" : "inbox" }));
   const [open, setOpen] = useState<Open>(() => (openEmail ? { kind: "compose", id: openEmail as Id<"emailEnvelopes"> } : null));
   const [drafts, setDrafts] = useState<Id<"emailEnvelopes">[]>(() => (openEmail ? [openEmail as Id<"emailEnvelopes">] : []));
@@ -147,6 +158,14 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
   useEffect(() => {
     setScopeState(readStored(SCOPE_KEY, "all"));
     setCollapsedState(readStored(SIDE_KEY, "open") === "closed");
+    let second = 0;
+    const first = window.requestAnimationFrame(() => {
+      second = window.requestAnimationFrame(() => setSettled(true));
+    });
+    return () => {
+      window.cancelAnimationFrame(first);
+      window.cancelAnimationFrame(second);
+    };
   }, []);
   const setScope = (next: string) => {
     setScopeState(next);
@@ -249,7 +268,7 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
         targets.map(async ({ box, folderId }) => {
           const nextLink = more ? listing.next[box.connectionId] : null;
           if (more && !nextLink) return { box, items: [] as MailSummary[], next: null };
-          const page = await listMessages(box.connectionId, folderId, serverFilter, nextLink);
+          const page = await listMessages(box.connectionId, folderId, serverFilter, nextLink, more ? MORE_PAGE : FIRST_PAGE);
           return { box, ...page };
         }),
       );
@@ -258,16 +277,32 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
       const failure = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
       const incoming = pages.flatMap((page) => page.items);
       setListing((current) => {
-        const kept = more ? current.items : [];
+        // A quiet check read only the top: what is older than its page stays, with the way on from there.
+        const floors = new Map<string, number>(pages.map((page) => [String(page.box.connectionId), page.items.length ? Math.min(...page.items.map((item) => item.receivedAt)) : -Infinity]));
+        const refreshed = quiet && !more;
+        const kept = more
+          ? current.items
+          : refreshed
+            ? current.items.filter((item) => {
+                const floor = floors.get(item.connectionId);
+                return floor === undefined ? true : item.receivedAt < floor;
+              })
+            : [];
         const merged = [...new Map([...kept, ...incoming].map((item) => [item.id, item])).values()].sort((a, b) => b.receivedAt - a.receivedAt);
-        const next = { ...(more ? current.next : {}) };
-        for (const page of pages) next[page.box.connectionId] = page.next;
+        const next = { ...(more || refreshed ? current.next : {}) };
+        for (const page of pages) {
+          const olderKept = refreshed && kept.some((item) => item.connectionId === page.box.connectionId);
+          if (!olderKept) next[page.box.connectionId] = page.next;
+        }
         return { items: merged, next, loading: false, error: failure && !pages.length ? words(failure.reason) : null };
       });
       if (failure && pages.length) toast.error(`One account didn't answer: ${words(failure.reason)}`);
       if (standard === "inbox") for (const page of pages) sortNew(page.box, page.items, more);
+      // Scrolled past the newest: Spectra keeps the next older ones too, a page at a time (convex/mailStore.ts).
+      if (more && standard === "inbox" && !serverFilter)
+        for (const page of pages) if (page.items.length) void keepOlder({ connectionId: page.box.connectionId }).catch(() => undefined);
     },
-    [targets, serverFilter, listing.next, sortNew, standard],
+    [targets, serverFilter, listing.next, sortNew, standard, keepOlder],
   );
 
   // A new place, account or filter reads afresh; a ping from the provider or the two-minute check reads quietly.
@@ -277,6 +312,35 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     void load(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [placeKey, serverFilter]);
+  // Looked at for a moment: a few more, read before they're scrolled to.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  const listingRef = useRef(listing);
+  listingRef.current = listing;
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const now = listingRef.current;
+      if (document.visibilityState === "visible" && !now.loading && Object.values(now.next).some(Boolean) && now.items.length <= FIRST_PAGE * Math.max(1, targets.length))
+        void loadRef.current(true, true);
+    }, SETTLE_MS);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placeKey, serverFilter]);
+  // Scrolled near the end: the next page, once at a time.
+  const moreRef = useRef<HTMLDivElement | null>(null);
+  const hasMore = !found && Object.values(listing.next).some(Boolean);
+  useEffect(() => {
+    const sentinel = moreRef.current;
+    if (!sentinel || !hasMore || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting) && !listingRef.current.loading) void loadRef.current(true, true);
+      },
+      { rootMargin: "0px 0px 600px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, listing.items.length]);
   const seenVersions = useRef(versions);
   useEffect(() => {
     if (seenVersions.current === versions) return;
@@ -681,8 +745,8 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
           onSelect={pick}
           onQuick={quick}
         />
-        {!found && Object.values(listing.next).some(Boolean) ? (
-          <div className="mail-more">
+        {hasMore ? (
+          <div ref={moreRef} className="mail-more">
             <Button variant="ghost" disabled={listing.loading} onClick={() => void load(true, true)}>
               {listing.loading ? "Loading…" : "Show older emails"}
             </Button>
@@ -728,7 +792,7 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
         <div className="cal-head">
           <PageHeader title="Mail" commands={commands} barLabel="Mail commands" />
         </div>
-        <div ref={frameRef} className="mail-frame" data-side={collapsed ? "closed" : "open"}>
+        <div ref={frameRef} className="mail-frame" data-side={collapsed ? "closed" : "open"} data-settled={settled || undefined}>
           <div className="mail-side-shell" data-spectra-section="mailboxes">
             {collapsed ? null : <PanelResizer target={frameRef} variable="--mail-side-open" storageKey="spectra.mail.sideWidth" min={208} max={380} initial={252} label="Resize mailboxes" />}
             <MailSide

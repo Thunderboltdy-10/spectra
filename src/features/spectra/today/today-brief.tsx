@@ -27,11 +27,15 @@ const ACTION: Record<BriefSuggestion["kind"], { label: string; done: string }> =
   open: { label: "Open", done: "Opened" },
   task: { label: "Open task", done: "Opened" },
   ask: { label: "Ask", done: "Asked" },
+  reply: { label: "Draft reply", done: "Drafting" },
 };
 
 const presented = (key: string | undefined): key is PresentedWorkType => Boolean(key && key in workTypeMeta);
 
 /** The type a suggestion is drawn in: the work it makes or opens, a task, or a thread. */
+/** An email to answer wears Mail's envelope, in the ink of a written thing. */
+const MAIL_LOOK = { glyph: "mail" as const, color: "var(--type-document)", soft: "var(--type-document)", label: "Email" };
+
 function typeOf(suggestion: BriefSuggestion): PresentedWorkType {
   if (suggestion.kind === "task" || suggestion.kind === "add") return "planner_task";
   if (suggestion.kind === "ask") return "thread_reference";
@@ -99,16 +103,23 @@ function ReadyBrief({ brief, agenda }: { brief: Extract<BriefState, { status: "r
         {brief.earlier ? <p className="morning-earlier">Today&apos;s is on its way.</p> : null}
       </div>
       <div className="morning-body">
-        {brief.ahead || brief.recap ? (
+        {brief.ahead || brief.recap || brief.week ? (
           <BriefFold className="morning-story-fold">
+          {/* Mondays, Your week leads and Next follows smaller; Yesterday is part of the week. */}
           <div className="morning-story">
+            {brief.week && !brief.earlier ? (
+              <div className="morning-week">
+                <h3 className="morning-label">Your week</h3>
+                <p className="morning-recap">{brief.week}</p>
+              </div>
+            ) : null}
             {brief.ahead ? (
               <div>
                 <h3 className="morning-label">Next</h3>
-                <p className="morning-recap">{brief.ahead}</p>
+                <p className={brief.week && !brief.earlier ? "morning-recap-small" : "morning-recap"}>{brief.ahead}</p>
               </div>
             ) : null}
-            {brief.recap ? (
+            {brief.recap && !(brief.week && !brief.earlier) ? (
               <div>
                 <h3 className="morning-label">{brief.earlier ? "The day before" : "Yesterday"}</h3>
                 <p className={brief.ahead ? "morning-recap-small" : "morning-recap"}>{brief.recap}</p>
@@ -189,8 +200,9 @@ function BriefFold({ className, children }: { className: string; children: React
 }
 
 function Move({ suggestion, busy, onPress }: { suggestion: BriefSuggestion; busy: boolean; onPress: () => void }) {
-  const meta = workTypeMeta[typeOf(suggestion)];
-  const action = ACTION[suggestion.kind];
+  const meta = suggestion.kind === "reply" ? MAIL_LOOK : workTypeMeta[typeOf(suggestion)];
+  // A brief written by a newer Spectra may hold a kind this page does not know yet.
+  const action = ACTION[suggestion.kind] ?? ACTION.ask;
   const done = Boolean(suggestion.done);
   const style = { "--move-ink": meta.color, "--move-tint": meta.soft } as CSSProperties;
   return (

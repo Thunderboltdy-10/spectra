@@ -1,5 +1,7 @@
 "use client";
 
+import { desktopCan, useDesktop } from "../../desktop/desktop";
+import { OverlayShortcutControl } from "../../desktop/overlay-shortcut-control";
 import { TimeField } from "@/components/ui/when-fields";
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -304,10 +306,14 @@ const CLOCK_OPTIONS = [
 ];
 
 function StartSettings({ p, update }: SectionProps<"general">) {
+  const desktop = useDesktop();
   return (
     <SettingGroup title="Opening Spectra" description="Where Spectra opens when you arrive at Home.">
       <SelectRow label="Start page" description="Links to a thread or a piece of work still open where they point." value={p.startPage === "chat" ? "workspace" : p.startPage} options={START_PAGE_OPTIONS} onChange={(startPage) => update({ startPage: startPage as typeof p.startPage })} />
       <SelectRow label="Clock" description="How times are written when you pick one." value={p.timeFormat} options={CLOCK_OPTIONS} onChange={(timeFormat) => update({ timeFormat: timeFormat as typeof p.timeFormat })} />
+      {desktopCan("overlay", desktop) ? (
+        <SettingRow label="Spectra from anywhere" description="The shortcut that brings up the island over any app on this computer, to find something or ask Spectra." control={<OverlayShortcutControl />} />
+      ) : null}
     </SettingGroup>
   );
 }

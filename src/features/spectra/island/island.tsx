@@ -5,11 +5,11 @@ import { IslandSeal } from "./island-seal";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "@/components/icons";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import type { SpectraRunPointer } from "../ai/use-spectra-run";
-import { postSpectra } from "../data/api";
+import { postSpectra, type SpectraThread } from "../data/api";
 import { spectraBus, type ThreadScope } from "../events";
 import { agentAtEnd } from "../agents/agent-identity";
 import type { LightColour } from "../life/engine";
@@ -43,11 +43,13 @@ import { refreshRunTabs, useRunTabs } from "./run-tabs";
 import { markRunsSeen, settleFirstVisit, useSeenRuns } from "./seen";
 import { ThreadSwitcher } from "./thread-switcher";
 import { ThreadView } from "./thread-view";
+import { IslandLap, IslandLight, useIslandWriting, type IslandLightLevel } from "./island-light";
 import { PEEK_LIFE_MS, PEEK_REST_MS, ReplyPeek, peekLine } from "./reply-peek";
 import { useIslandRestsHidden } from "./phone-rest";
 import { runTabCard } from "./run-tabs";
 import { useFlip, useTabDrag } from "./use-tab-drag";
-import { threadHref } from "../chat/home-routes";
+import { isHomePath, threadHref } from "../chat/home-routes";
+import { usePathname } from "next/navigation";
 import { reach } from "../onboarding/first-run";
 
 
@@ -154,7 +156,9 @@ export function Island() {
 
   const [hidden, setHidden] = useState(false);
   const phoneRest = useIslandRestsHidden();
-  const wake = preferences.ai.islandWake;
+  // Home is where a new chat starts: the field stays open there whatever the island's rest elsewhere.
+  const atHome = isHomePath(usePathname() ?? "");
+  const wake = atHome ? "prism" : preferences.ai.islandWake;
   const restShape: Shape | null = hidden || phoneRest || wake !== "prism" ? null : "composer";
   // Folded into Spectra's icon, as it always is on a phone: the bar unrolls out of it and back (island-seal.tsx).
   const sealed = phoneRest || (wake === "icon" && !hidden);
@@ -823,6 +827,31 @@ export function Island() {
     [convex, dismiss, tree],
   );
 
+  /** Several chats to Trash at once, with one Undo. */
+  const deleteChats = useCallback(
+    async (tabs: readonly IslandTab[]) => {
+      const placements = await Promise.all(
+        tabs.map((tab) => (tab.threadId ? convex.query(api.orgTree.placementForSource, { kind: "thread", sourceId: tab.threadId }).catch(() => null) : null)),
+      );
+      const nodeIds = placements.flatMap((placement) => (placement?.node.nodeId ? [placement.node.nodeId] : []));
+      tabs.forEach((tab) => void dismiss(tab.runId));
+      if (!nodeIds.length) {
+        toast.success(`${tabs.length} chats removed.`);
+        return;
+      }
+      await tree.trash(nodeIds).then(
+        () => {
+          spectraBus.emit("threads.changed", {});
+          toast.success(`${nodeIds.length} chats moved to Trash.`, {
+            action: { label: "Undo", onClick: () => void tree.restore(nodeIds).then(() => spectraBus.emit("threads.changed", {})) },
+          });
+        },
+        () => toast.error("These chats couldn't be deleted. Try again."),
+      );
+    },
+    [convex, dismiss, tree],
+  );
+
   useEffect(() => {
     const leaving = brought.current;
     if (leaving === focusThread) return;
@@ -869,6 +898,9 @@ export function Island() {
   useFlip(tabRefs, `${shownPlay.map((tab) => tab.runId).join(",")}|${shownDone.map((tab) => tab.runId).join(",")}`, motion.reduced);
 
   const [menu, setMenu] = useState<{ tab: IslandTab; x: number; y: number } | null>(null);
+  /** Tabs picked together on the rail (Ctrl or Shift and a click), and the one the next Shift runs from. */
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const pickAnchor = useRef<string | null>(null);
 
   /* ------------------------------------------------------------ hover */
 
@@ -1052,6 +1084,10 @@ export function Island() {
 
   // Every thread, from anywhere. A page that binds a thread (chat) has its own search and answers instead.
   const [switcher, setSwitcher] = useState<{ query?: string; scope?: ThreadScope } | null>(null);
+  const [switcherPointed, setSwitcherPointed] = useState<SpectraThread | null>(null);
+  useEffect(() => {
+    if (!switcher) setSwitcherPointed(null);
+  }, [switcher]);
   useEffect(
     () =>
       spectraBus.on("threads.open", ({ query, scope }) => {
@@ -1122,13 +1158,33 @@ export function Island() {
     } else if (event.key === "Delete") {
       const runId = (document.activeElement as HTMLElement | null)?.dataset.runId;
       const tab = allTabs.find((candidate) => candidate.runId === runId);
-      if (tab && tab.side === "done") void dismiss(tab.runId);
+      // With tabs picked, Delete moves all of them that can go.
+      const going = tab && picked.has(tab.runId) ? pickedTabs : tab ? [tab] : [];
+      for (const each of going) if (each.status !== "working" && each.status !== "needs") void dismiss(each.runId);
+      if (going.length > 1) leavePicks();
     }
   };
 
   /* ------------------------------------------------------------ render */
 
   const composerVisible = shown === "composer";
+  // Arriving on Home puts the cursor in the field, ready to ask; never over a dialog or a field the user is in.
+  const homeArrival = useRef(false);
+  useEffect(() => {
+    if (!atHome) {
+      homeArrival.current = false;
+      return;
+    }
+    if (homeArrival.current || !composerVisible) return;
+    const frame = window.requestAnimationFrame(() => {
+      homeArrival.current = true;
+      const active = document.activeElement;
+      if (active?.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']") && !active.closest("[data-island]")) return;
+      if (document.querySelector("[role=dialog][aria-modal=true]")) return;
+      composerRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [atHome, composerVisible]);
   // Opened to write in: it takes the keyboard on the commit that makes it usable (no longer inert).
   useEffect(() => {
     if (!composerVisible || !focusOnShow.current) return;
@@ -1163,6 +1219,10 @@ export function Island() {
   const railHas = composerVisible || allTabs.length > 0;
   // The tab rail stands over the band; the clearance follows it as it comes and goes.
   const lowered = !composerVisible && restShape === null;
+  // The island's light: fullest on Home, lower where it rests open, faint when called up from its icon, gone when folded.
+  const lightLevel: IslandLightLevel = !composerVisible ? "off" : atHome ? "home" : restShape === "composer" ? "rest" : "low";
+  const { writing, lap } = useIslandWriting(lightLevel);
+  const lightRunning = allTabs.some((tab) => tab.status === "working");
   const [everOpened, setEverOpened] = useState(false);
   useEffect(() => {
     if (sealed && composerVisible) setEverOpened(true);
@@ -1277,19 +1337,65 @@ export function Island() {
   const readable = allTabs.filter((tab) => tab.status === "done" || tab.status === "problem");
   const readAll = readable.length ? () => markRunsSeen(readable.map((tab) => tab.runId)) : null;
 
+  // Picked tabs that have left the rail are no longer picked.
+  const pickedTabs = allTabs.filter((tab) => picked.has(tab.runId));
+  useEffect(() => {
+    if (picked.size && pickedTabs.length !== picked.size) setPicked(new Set(pickedTabs.map((tab) => tab.runId)));
+  }, [picked, pickedTabs]);
+  // Escape lets go of them.
+  useEffect(() => {
+    if (!picked.size) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPicked(new Set());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [picked.size]);
+  const pick = (tab: IslandTab, intent: "toggle" | "range") => {
+    if (isPendingTab(tab.runId)) return;
+    const row = [...shownPlay, ...railDone].filter((candidate) => !isPendingTab(candidate.runId)).map((candidate) => candidate.runId);
+    setPicked((was) => {
+      const next = new Set(was);
+      // The thread in hand is where a pick starts from, as a file list's selected row is.
+      if (!next.size && current && current !== tab.runId && row.includes(current)) next.add(current);
+      const anchor = pickAnchor.current && row.includes(pickAnchor.current) ? pickAnchor.current : current && row.includes(current) ? current : null;
+      if (intent === "range" && anchor) {
+        const [from, to] = [row.indexOf(anchor), row.indexOf(tab.runId)].sort((a, b) => a - b);
+        for (const runId of row.slice(from, to + 1)) next.add(runId);
+      } else if (next.has(tab.runId)) next.delete(tab.runId);
+      else next.add(tab.runId);
+      return next;
+    });
+    if (intent === "toggle") pickAnchor.current = tab.runId;
+    window.clearTimeout(viewTimer.current);
+    if (view && !view.pinned) closeView();
+  };
+  const leavePicks = () => {
+    setPicked(new Set());
+    pickAnchor.current = null;
+  };
+
   const railHandlers: RailHandlers = {
     onHover: (tab) => {
+      // With Threads open, a tab shows on Threads' own sheet, beside the list, not over it.
+      if (switcher) {
+        setSwitcherPointed({ _id: tab.threadId, title: tab.title, updatedAt: tab.updatedAt, lastMessageAt: tab.updatedAt } as SpectraThread);
+        return;
+      }
       keepPeek();
       armView(tab);
     },
+    onRemove: (tab) => void dismiss(tab.runId),
     onLeave: () => {
       window.clearTimeout(viewTimer.current);
       if (view && !view.pinned) schedulePeekClose();
     },
     onPress: (tab) => {
       if (tabDrag.consumeClick()) return;
+      if (picked.size) leavePicks();
       pressTab(tab);
     },
+    onPick: pick,
     onMenu: (tab, x, y) => {
       window.clearTimeout(viewTimer.current);
       if (isPendingTab(tab.runId)) return;
@@ -1306,6 +1412,7 @@ export function Island() {
       data-island-root
       data-marks={islandMarks || undefined}
       data-island-status={status ?? undefined}
+      data-light={lightLevel}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
       onPointerDownCapture={(event) => {
@@ -1325,12 +1432,14 @@ export function Island() {
         preferences.ai.islandCentre === "screen"
           ? "left-0 right-0"
           : "left-[calc(var(--spectra-rail-width,0px)+var(--spectra-lead-width,0px))] right-[calc(var(--spectra-side-width,0px)+8px)]",
-        "transition-[opacity,left,right] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
+        "transition-[opacity,left,right,bottom] duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
       )}
+      data-island-dock
     >
       <div aria-live="polite" className="sr-only">
         {announcement}
       </div>
+      <IslandLight level={lightLevel} writing={writing} running={lightRunning} />
       {/* The island's paper while it changes shape (shape-morph.ts). */}
       <div ref={frameRef} aria-hidden className="island-morph" />
 
@@ -1406,6 +1515,7 @@ export function Island() {
               replyIn(viewTab);
             }}
             onMinimise={closeView}
+            onRemove={() => void dismiss(viewTab.runId)}
             onDelete={() => void deleteChat(viewTab)}
           />
         </div>
@@ -1424,6 +1534,11 @@ export function Island() {
             setSwitcher(null);
             openThread(thread.lastRunId ?? thread._id, thread._id, thread.title);
           }}
+          onRemoveFromIsland={(thread) => {
+            const tab = arrangedRef.current.find((candidate) => candidate.threadId === thread._id);
+            if (tab) void dismiss(tab.runId);
+          }}
+          pointed={switcherPointed}
         />
       ) : null}
 
@@ -1449,16 +1564,18 @@ export function Island() {
             tabRefs={tabRefs}
             dividerRef={dividerRef}
             bottom={16 + seat.height - 1}
+            follows={seat.follows}
             maxWidth={seat.width - 2 * seat.radius}
             handlers={railHandlers}
             waiting={waitingByThread}
             onKeyDown={onRailKey}
             threadsOpen={Boolean(switcher)}
             onThreads={() => setSwitcher((open) => (open ? null : {}))}
-            rests={phoneRest || hidden ? null : wake}
+            rests={phoneRest || hidden ? null : preferences.ai.islandWake}
             onReadAll={readable.length > 1 ? readAll : null}
+            picked={picked}
             onRest={(where) => {
-              if (where === wake) return;
+              if (where === preferences.ai.islandWake) return;
               restChosen.current = true;
               heldAtRest.current = pointerInside.current;
               update("ai", { islandWake: where });
@@ -1496,10 +1613,10 @@ export function Island() {
           inert={!composerVisible}
           aria-hidden={!composerVisible}
           className={cn(
-            "col-start-1 row-start-1 justify-self-center transition-opacity duration-150",
+            "relative col-start-1 row-start-1 justify-self-center transition-opacity duration-150",
             composerVisible
-              ? cn("pointer-events-auto opacity-100", restShape === null ? "delay-[40ms]" : "delay-[110ms]")
-              : cn("pointer-events-none opacity-0", lowered && "delay-[170ms]"),
+              ? cn("pointer-events-auto opacity-100", restShape === null ? "delay-[30ms]" : "delay-[70ms]")
+              : cn("pointer-events-none opacity-0", lowered && "delay-[110ms]"),
           )}
         >
           <IslandComposer
@@ -1522,6 +1639,7 @@ export function Island() {
               else void go(restRef.current);
             }}
           />
+          <IslandLap key={lap} lap={lap} />
         </div>
       </div>
 
@@ -1533,7 +1651,27 @@ export function Island() {
         <DropdownMenuTrigger asChild>
           <span aria-hidden className="pointer-events-none fixed size-px" style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }} />
         </DropdownMenuTrigger>
-        {menu ? (
+        {menu && picked.has(menu.tab.runId) && pickedTabs.length > 1 ? (
+          <PickedTabsMenu
+            tabs={pickedTabs}
+            onRead={() => markRunsSeen(pickedTabs.filter((tab) => tab.status === "done" || tab.status === "problem").map((tab) => tab.runId))}
+            onPlace={(side) => {
+              pickedTabs.forEach((tab, index) => place(tab, side, side === "play" ? play.length + index : index));
+              leavePicks();
+            }}
+            onHistory={() => {
+              pickedTabs.forEach((tab) => {
+                if (tab.status !== "working" && tab.status !== "needs") void dismiss(tab.runId);
+              });
+              leavePicks();
+            }}
+            onDelete={() => {
+              void deleteChats(pickedTabs.filter((tab) => tab.status !== "working" && tab.status !== "needs"));
+              leavePicks();
+            }}
+            onLetGo={leavePicks}
+          />
+        ) : menu ? (
           <DropdownMenuContent side="top" align="start" layer="toast">
             <DropdownMenuItem onSelect={() => openView(menu.tab.runId, true)}>
               <MenuGlyph name="conversations" />
@@ -1588,6 +1726,62 @@ export function Island() {
         )
       ) : null}
     </div>
+  );
+}
+
+/** What can be done with several tabs picked together. */
+function PickedTabsMenu({
+  tabs,
+  onRead,
+  onPlace,
+  onHistory,
+  onDelete,
+  onLetGo,
+}: {
+  tabs: readonly IslandTab[];
+  onRead: () => void;
+  onPlace: (side: IslandSide) => void;
+  onHistory: () => void;
+  onDelete: () => void;
+  onLetGo: () => void;
+}) {
+  const finished = tabs.filter((tab) => tab.status !== "working" && tab.status !== "needs").length;
+  const unread = tabs.some((tab) => !tab.seen && (tab.status === "done" || tab.status === "problem"));
+  const allDone = tabs.every((tab) => tab.side === "done");
+  return (
+    <DropdownMenuContent side="top" align="start" layer="toast">
+      <DropdownMenuLabel>{tabs.length} threads</DropdownMenuLabel>
+      {unread ? (
+        <DropdownMenuItem onSelect={onRead}>
+          <MenuGlyph name="done" />
+          Mark as read
+        </DropdownMenuItem>
+      ) : null}
+      <DropdownMenuItem onSelect={() => onPlace(allDone ? "play" : "done")}>
+        <MenuGlyph name={allDone ? "pin" : "collapse"} />
+        {allDone ? "Keep in play" : "Put away"}
+      </DropdownMenuItem>
+      {finished ? (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={onHistory}>
+            <MenuGlyph name="clock" />
+            Move {finished === tabs.length ? "all" : finished} to history
+          </DropdownMenuItem>
+          <DropdownMenuItem className="text-[var(--danger)]" onSelect={onDelete}>
+            <span className="grid size-4 shrink-0 place-items-center">
+              <Icon name="trash" size={16} />
+            </span>
+            Delete {finished === tabs.length ? `${finished} chats` : `${finished} finished chats`}
+          </DropdownMenuItem>
+        </>
+      ) : null}
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={onLetGo}>
+        <MenuGlyph name="close" />
+        Clear selection
+      </DropdownMenuItem>
+    </DropdownMenuContent>
   );
 }
 

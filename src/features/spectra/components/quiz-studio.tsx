@@ -1518,8 +1518,10 @@ export function QuizStudio({
       );
     }
     if (question.type === "numeric") {
-      const actual = Number(answers[question.id]);
-      const expected = Number(question.correctAnswer);
+      // Blank is no answer, not zero (Number("") is 0).
+      const written = (value: unknown) => (typeof value === "string" && value.trim() ? Number(value.trim()) : Number.NaN);
+      const actual = written(answers[question.id]);
+      const expected = written(question.correctAnswer);
       return (
         Number.isFinite(actual) &&
         Number.isFinite(expected) &&
@@ -1604,19 +1606,25 @@ export function QuizStudio({
       jobId = beginning.jobId;
       await uploadArtifactImportOriginal(jobId, file);
       const result = await parseQuizImport(file);
-      const imported = result.content.questions.map(
-        (question): QuizQuestion => ({
+      // A file's question ids ("q1") may already be in this quiz: two questions
+      // under one id open each other, so a repeated id gets a fresh one.
+      const taken = new Set(latestQuizRef.current.questions.map((question) => question.id));
+      const imported = result.content.questions.map((question): QuizQuestion => {
+        const id = taken.has(question.id) ? `${question.id}-${crypto.randomUUID().slice(0, 8)}` : question.id;
+        taken.add(id);
+        return {
           ...question,
+          id,
           options: question.options ?? [],
           optionIds: (question.options ?? []).map(
             (_, optionIndex) =>
-              `${question.id}:option:${optionIndex + 1}-${crypto.randomUUID()}`,
+              `${id}:option:${optionIndex + 1}-${crypto.randomUUID()}`,
           ),
           difficulty: question.difficulty ?? "medium",
           points: question.points ?? 1,
           timeLimitSeconds: question.timeLimitSeconds ?? 90,
-        }),
-      );
+        };
+      });
       // The quiz as it is now, after the upload and parse: a question added
       // meanwhile (here or by a collaborator) is kept.
       const current = latestQuizRef.current.questions;

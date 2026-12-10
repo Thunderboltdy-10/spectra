@@ -52,7 +52,8 @@ import { SelectionActionBar } from "../components/context-controls";
 import { InvitationStrip } from "../components/invitation-strip";
 import { WorkbenchInspectorTabs } from "../components/workbench-inspector-tabs";
 import { RunDetailPanel } from "../components/run-detail-panel";
-import { LiveThreadPanel } from "../components/live-thread-panel";
+import { usePanes } from "../panes/pane-store";
+import { threadSeed } from "../panes/pane-drop";
 import { ChatBrowserPanel } from "../components/chat-browser-panel";
 import { LibraryHeader, WorkspaceHeader } from "./library-header";
 import { useProvideIslandEngine } from "../island/engine";
@@ -1171,17 +1172,16 @@ export function SpectraShell({
     openObjects.find(
       (object) => object.type === "run" && object.presentation === "run-panel",
     )?.id ?? null;
-  const threadPanelObject =
-    openObjects.find(
-      (object) =>
-        object.type === "thread" && object.presentation === "thread-panel",
-    ) ?? null;
+  /* The thread beside is the Side's, as on every page (the same row of tabs,
+     kept across pages): the one in front, unless the Side is put away. */
+  const sideThreadTab = usePanes((state) => {
+    if (state.sideTucked) return null;
+    const threads = state.side.filter((tab) => tab.kind === "thread");
+    return threads.find((tab) => tab.id === state.sideActive) ?? threads.at(-1) ?? null;
+  });
   const liveThread = useMemo(
-    () =>
-      threadPanelObject
-        ? { id: threadPanelObject.id, title: threadPanelObject.label }
-        : null,
-    [threadPanelObject],
+    () => (sideThreadTab ? { id: sideThreadTab.ref, title: sideThreadTab.title } : null),
+    [sideThreadTab],
   );
   const loadOverview = useCallback(
     async (workspaceId?: string, quiet = false) => {
@@ -1694,13 +1694,6 @@ export function SpectraShell({
         priority: 0,
         overlay: false,
       });
-    if (liveThread && !threadStepsAside)
-      panes.push({
-        id: "thread",
-        floor: SIDE_PANEL_FLOOR_PX,
-        priority: 1,
-        overlay: false,
-      });
     if (activeRunPanelId)
       panes.push({
         id: "run",
@@ -1720,8 +1713,6 @@ export function SpectraShell({
     studioBeside,
     studioPaneFloor,
     studioPaneRoom,
-    liveThread,
-    threadStepsAside,
     activeRunPanelId,
     chatBrowserOpen,
   ]);
@@ -2016,19 +2007,17 @@ export function SpectraShell({
   );
   const setLiveThread = useCallback(
     (thread: { id: string; title: string } | null) => {
+      const panes = usePanes.getState();
       if (thread) {
-        // The Side holds one pane: a conversation takes the chat browser's place.
+        // A conversation takes the chat browser's place.
         setChatBrowserOpen(false);
-        openObject({
-          type: "thread",
-          id: thread.id,
-          label: thread.title,
-          presentation: "thread-panel",
-          workspaceId: selectedWorkspaceId,
-        });
-      } else closePresentation("thread-panel");
+        panes.open("side", threadSeed(thread.id, thread.title));
+      } else {
+        const front = panes.side.find((tab) => tab.id === panes.sideActive && tab.kind === "thread");
+        if (front) panes.close("side", front.id);
+      }
     },
-    [closePresentation, openObject, selectedWorkspaceId],
+    [],
   );
   const tiledArtifacts = useMemo(
     () =>
@@ -4600,29 +4589,6 @@ export function SpectraShell({
                   />
                 </div>
               </div>
-            ) : null}
-            {liveThread && !threadStepsAside ? (
-              <LiveThreadPanel
-                threadId={liveThread.id}
-                title={liveThread.title}
-                overlay={paneOverlay.thread ?? false}
-                liveExchange={
-                  runEngine.liveExchange &&
-                  runEngine.liveExchange.threadId === liveThread.id
-                    ? runEngine.liveExchange
-                    : null
-                }
-                width={paneWidths.thread ?? liveThreadPanelWidth}
-                onWidthChange={(next) => notePaneIntent("thread", next)}
-                onClose={() => setLiveThread(null)}
-                onOpenArtifact={(artifactId) => {
-                  const artifact = allArtifacts.find(
-                    (item) => item._id === artifactId,
-                  );
-                  if (artifact) openArtifactPanel(artifact);
-                }}
-                onOpenWorkspace={goToWorkspaceHub}
-              />
             ) : null}
             {chatBrowserOpen ? (
               <ChatBrowserPanel

@@ -88,7 +88,8 @@ export function IslandSeal({
   useEffect(() => {
     if (before.current === open) return;
     before.current = open;
-    if (!open) armed.current = !within(sealRef.current?.parentElement, pointer.current);
+    if (open) return; // Opening, the mark only shrinks into the bar: a turn on the way reads as a blink.
+    armed.current = !within(sealRef.current?.parentElement, pointer.current);
     setTurns((count) => count + 1);
   }, [open, sealRef]);
 
@@ -153,7 +154,7 @@ export function IslandSeal({
         inert={open}
         onClick={() => onOpen("press")}
       >
-        <PrismLoader size={30} optics={(status && OPTICS[status]) || "dormant"} interactive turns={turns} />
+        <PrismLoader size={46} optics={(status && OPTICS[status]) || "dormant"} interactive turnOnHover={false} turns={turns} />
         <IslandUnread count={unread} />
       </button>
     </div>

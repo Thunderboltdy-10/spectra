@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { Icon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -24,6 +24,8 @@ export function MailSettings({ open, boxes, onClose }: { open: boolean; boxes: r
   const setSorting = useMutation(api.mail.setSorting);
   const sorting = boxes.some((box) => box.sorting);
   const readable = boxes.some((box) => box.provider === "microsoft" && box.state === "active");
+  const kept = useQuery(api.mailStore.status, open ? {} : "skip");
+  const setKeep = useMutation(api.mailStore.setKeep);
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -84,6 +86,27 @@ export function MailSettings({ open, boxes, onClose }: { open: boolean; boxes: r
                 onCheckedChange={(on) =>
                   void setSorting({ on })
                     .then(() => toast(on ? "Sorting new emails from now on" : "Sorting is off. What it kept is gone."))
+                    .catch((error) => toast.error(words(error)))
+                }
+              />
+            </label>
+          ) : null}
+          {kept?.readable ? (
+            <label className="mail-settings-sort">
+              <span className="min-w-0 flex-1">
+                <b>Let Spectra read my email</b>
+                <span>
+                  Spectra keeps the words of the emails you receive, starting with the newest 10, so it can find an email when you ask, draft replies and
+                  put the ones waiting on you in your morning brief. Pictures and files stay with your email provider. Switching this off deletes
+                  what Spectra kept.
+                </span>
+              </span>
+              <Switch
+                checked={kept.on}
+                aria-label="Let Spectra read my email"
+                onCheckedChange={(on) =>
+                  void setKeep({ on })
+                    .then(() => toast(on ? "Spectra is reading your inbox" : "Spectra no longer keeps your email. What it kept is gone."))
                     .catch((error) => toast.error(words(error)))
                 }
               />

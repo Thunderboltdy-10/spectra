@@ -22,9 +22,9 @@
  */
 
 export const MEMORY_CAPS = {
-  about: 2_400,
-  preferences: 1_600,
-  topic: 4_000,
+  about: 4_000,
+  preferences: 2_400,
+  topic: 6_000,
   topicTitle: 60,
   topicSummary: 140,
   /** A safety ceiling for the head row, never a quota the agent is told about. */
@@ -34,8 +34,13 @@ export const MEMORY_CAPS = {
 /**
  * What Spectra reads before every message, beyond which the person is told it
  * is getting heavy. Guidance, not a limit: nothing is refused for passing it.
+ * About 5k tokens at the guide; the notes keep themselves tidy past half of it
+ * (memory-reflection.ts, MEMORY_TIDY_FROM).
  */
-export const MEMORY_ALWAYS_GUIDE_CHARS = 9_000;
+export const MEMORY_ALWAYS_GUIDE_CHARS = 20_000;
+
+/** Past this share of a file's limit, or of the guide, the notes tidy themselves in their next reflection. */
+export const MEMORY_TIDY_FROM = 0.5;
 
 export type MemoryFileName = "about" | "preferences" | "topic";
 export type MemoryLoad = "always" | "place" | "ask";

@@ -73,6 +73,11 @@ export function useBriefActions(day: string, agenda: TodayAgenda | null) {
           return;
         case "ask":
           return spectraBus.emit("island.compose", { fresh: true, text: suggestion.prompt });
+        case "reply":
+          // Spectra reads the email and leaves the answer in Mail's Drafts for them to check.
+          spectraBus.emit("island.compose", { fresh: true, text: suggestion.prompt, send: true });
+          await mark({ day, index });
+          return;
         case "open":
           return suggestion.targetId && openWorkInSide(suggestion.targetId);
         case "task":

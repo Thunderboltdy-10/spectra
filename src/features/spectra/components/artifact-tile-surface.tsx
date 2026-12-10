@@ -4,13 +4,15 @@ import dynamic from "next/dynamic";
 import { HostLayer } from "@/components/ui/layer-context";
 import { GitCompareArrows as SideBySide, GripVertical, LayoutGrid, Maximize2, Plus, X } from "@/components/icons/glyph-icons";
 import {
+  memo,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useSpectraContextStore } from "@/stores/spectra-context-store";
 import { StudioSplitPlaceholder } from "./artifact-studio-shell";
 import type { SpectraArtifact } from "../data/api";
@@ -218,13 +220,18 @@ export function ArtifactTileSurface({
    * Snapping, as on a desktop. Near an edge of the surface, a tile takes that
    * half of everything; over another tile, the half of it nearest the pointer;
    * over its middle, the two trade places. The preview shows where it lands.
+   *
+   * The grip is dragged with the pointer, not the browser's drag and drop: a
+   * small label follows the hand (moved directly, never through React), the
+   * snap is read once a frame, and only a change of snap re-renders, which
+   * leaves the works themselves alone (TileBody). The pointer stays captured,
+   * so a frame or an editor inside a tile cannot swallow the drag.
    */
-  function snapAt(event: DragEvent): Snap | null {
+  function snapAt(x: number, y: number, movingId: string): Snap | null {
     const area = areaRef.current;
-    if (!area || !draggingId) return null;
+    if (!area) return null;
     const box = area.getBoundingClientRect();
-    const x = event.clientX;
-    const y = event.clientY;
+    if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
     if (visibleArtifacts.length > 2) {
       const edge = [
         ["left", x - box.left],
@@ -235,9 +242,12 @@ export function ArtifactTileSurface({
       const nearest = edge.reduce((best, entry) => (entry[1] < best[1] ? entry : best));
       if (nearest[1] >= 0 && nearest[1] < SURFACE_EDGE) return { kind: "edge", side: nearest[0] };
     }
-    const slot = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-tile-id]");
+    const slot = [...area.querySelectorAll<HTMLElement>("[data-tile-id]")].find((candidate) => {
+      const r = candidate.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    });
     const targetId = slot?.dataset.tileId;
-    if (!slot || !targetId || targetId === draggingId) return null;
+    if (!slot || !targetId || targetId === movingId) return null;
     const tile = slot.getBoundingClientRect();
     const fx = (x - tile.left) / Math.max(1, tile.width);
     const fy = (y - tile.top) / Math.max(1, tile.height);
@@ -245,24 +255,88 @@ export function ArtifactTileSurface({
     return { kind: "tile", targetId, zone: middle ? "center" : nearestSnapSide(x, y, tile) };
   }
 
-  function dropSnap(event: DragEvent) {
-    if (!draggingId) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const where = snapAt(event) ?? snap;
-    setSnap(null);
-    if (!where) return;
+  function applySnap(where: Snap, movingId: string) {
     if (where.kind === "edge") {
-      setLayout((current) => (current ? dockWorkbenchTabAtEdge(current, draggingId, where.side) : current));
+      setLayout((current) => (current ? dockWorkbenchTabAtEdge(current, movingId, where.side) : current));
       return;
     }
     if (where.zone === "center") {
-      setLayout((current) => (current ? swapWorkbenchPanes(current, draggingId, where.targetId) : current));
-      moveTileBefore(draggingId, where.targetId);
+      setLayout((current) => (current ? swapWorkbenchPanes(current, movingId, where.targetId) : current));
+      moveTileBefore(movingId, where.targetId);
       return;
     }
-    setLayout((current) => (current ? dockWorkbenchTab(current, draggingId, where.targetId, where.zone as SnapSide) : current));
+    setLayout((current) => (current ? dockWorkbenchTab(current, movingId, where.targetId, where.zone as SnapSide) : current));
   }
+
+  const drag = useRef<{ id: string; pointerId: number; x0: number; y0: number; x: number; y: number; started: boolean; frame: number; snap: Snap | null } | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const placeGhost = (x: number, y: number) => {
+    if (ghostRef.current) ghostRef.current.style.transform = `translate3d(${x + 14}px, ${y + 12}px, 0)`;
+  };
+  const endDrag = (drop: boolean) => {
+    const held = drag.current;
+    drag.current = null;
+    if (!held) return;
+    cancelAnimationFrame(held.frame);
+    if (held.started) {
+      const where = drop ? snapAt(held.x, held.y, held.id) : null;
+      setDraggingId(null);
+      setSnap(null);
+      if (where) applySnap(where, held.id);
+    }
+  };
+  const gripHandlers = (id: string) => ({
+    onPointerDown: (event: ReactPointerEvent<HTMLSpanElement>) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      drag.current = { id, pointerId: event.pointerId, x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY, started: false, frame: 0, snap: null };
+    },
+    onPointerMove: (event: ReactPointerEvent<HTMLSpanElement>) => {
+      const held = drag.current;
+      if (!held || held.pointerId !== event.pointerId) return;
+      held.x = event.clientX;
+      held.y = event.clientY;
+      if (!held.started) {
+        if (Math.hypot(held.x - held.x0, held.y - held.y0) < 4) return;
+        held.started = true;
+        setDraggingId(id);
+      }
+      placeGhost(held.x, held.y);
+      if (held.frame) return;
+      held.frame = requestAnimationFrame(() => {
+        const current = drag.current;
+        if (!current) return;
+        current.frame = 0;
+        const next = snapAt(current.x, current.y, current.id);
+        if (sameSnap(current.snap, next)) return;
+        current.snap = next;
+        setSnap(next ? { ...next, box: previewBox(next) } : null);
+      });
+    },
+    onPointerUp: (event: ReactPointerEvent<HTMLSpanElement>) => {
+      if (drag.current?.pointerId === event.pointerId) endDrag(true);
+    },
+    onPointerCancel: () => endDrag(false),
+    onLostPointerCapture: () => {
+      if (drag.current?.started) endDrag(false);
+    },
+  });
+  // Escape puts the tile back where it was.
+  useEffect(() => {
+    if (!draggingId) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") endDrag(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // endDrag reads refs only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draggingId]);
+
+  // The works themselves re-render only when what they show changes, not when a drag moves.
+  const tileActions = useRef({ safeClose: (_id: string) => {}, onCloseArtifact, onArchive, onDirtyChange, onContinueThread, onOpenThread, executeApplicationCommand });
+  tileActions.current = { safeClose, onCloseArtifact, onArchive, onDirtyChange, onContinueThread, onOpenThread, executeApplicationCommand };
 
   /** The box the preview draws, in the area's own coordinates. */
   function previewBox(where: Snap): Box | null {
@@ -393,18 +467,6 @@ export function ArtifactTileSurface({
       <div
         ref={areaRef}
         className="relative flex h-full min-h-0 min-w-0 flex-1"
-        onDragOver={(event) => {
-          if (!draggingId) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = "move";
-          const next = snapAt(event);
-          if (sameSnap(snap, next)) return;
-          setSnap(next ? { ...next, box: previewBox(next) } : null);
-        }}
-        onDragLeave={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSnap(null);
-        }}
-        onDrop={dropSnap}
         data-tiles-dragging={draggingId ? true : undefined}
         data-workbench-valid={
           renderedLayout
@@ -431,18 +493,7 @@ export function ArtifactTileSurface({
                   {visibleArtifacts.length > 1 ? (
                     <span className="tile-handle">
                       <span
-                        draggable
-                        onDragStart={(event) => {
-                          event.dataTransfer.effectAllowed = "move";
-                          event.dataTransfer.setData("application/x-spectra-tile", artifact._id);
-                          const tile = event.currentTarget.closest<HTMLElement>(".tile-slot");
-                          if (tile) event.dataTransfer.setDragImage(tile, 24, 24);
-                          setDraggingId(artifact._id);
-                        }}
-                        onDragEnd={() => {
-                          setDraggingId(null);
-                          setSnap(null);
-                        }}
+                        {...gripHandlers(artifact._id)}
                         className="tile-grip"
                         title="Drag to an edge to snap it there, or onto the middle of another to trade places"
                         aria-hidden
@@ -460,25 +511,15 @@ export function ArtifactTileSurface({
                       ) : null}
                     </span>
                   ) : null}
-                  <ArtifactStudio
-                    mode="tab"
-                    compact={false}
+                  <TileBody
                     artifact={artifact}
-                    artifacts={allArtifacts}
-                    tabs={[]}
-                    dirtyIds={dirtyIds}
+                    allArtifacts={allArtifacts}
+                    dirty={dirtyIds}
                     busy={busyArtifactId === artifact._id}
                     sourceLabel={sourceLabel}
-                    onClose={() => safeClose(artifact._id)}
-                    onExpand={() => undefined}
-                    onActivateTab={() => undefined}
-                    onCloseTab={onCloseArtifact}
-                    onArchive={onArchive}
-                    onDirtyChange={onDirtyChange}
-                  onContinueThread={onContinueThread}
-                  onOpenThread={onOpenThread}
                     continuedThreadId={continuedThreadId}
-                    executeApplicationCommand={executeApplicationCommand}
+                    has={`${onArchive ? "a" : ""}${onContinueThread ? "c" : ""}${onOpenThread ? "o" : ""}${executeApplicationCommand ? "x" : ""}`}
+                    actions={tileActions}
                   />
                 </div>
               );
@@ -486,11 +527,94 @@ export function ArtifactTileSurface({
           />
         ) : null}
         {snap && draggingId ? <SnapPreview box={snap.box} swap={snap.kind === "tile" && snap.zone === "center"} /> : null}
+        {draggingId && typeof document !== "undefined"
+          ? createPortal(
+              <div ref={(node) => {
+                ghostRef.current = node;
+                if (node && drag.current) placeGhost(drag.current.x, drag.current.y);
+              }} aria-hidden className="tile-drag-ghost">
+                <GripVertical className="h-3.5 w-3.5 rotate-90 text-[var(--text-tertiary)]" />
+                <span className="truncate">{visibleArtifacts.find((artifact) => artifact._id === draggingId)?.title ?? "Work"}</span>
+              </div>,
+              document.body,
+            )
+          : null}
       </div>
     </section>
     </HostLayer>
   );
 }
+
+type TileActions = {
+  safeClose: (artifactId: string) => void;
+  onCloseArtifact: (artifactId: string) => void;
+  onArchive?: (artifact: SpectraArtifact) => Promise<void> | void;
+  onDirtyChange: (artifactId: string, dirty: boolean) => void;
+  onContinueThread?: (threadId: string, title: string) => void;
+  onOpenThread?: (thread: { id: string; title: string }) => void;
+  executeApplicationCommand?: ApplicationCommandDispatcher;
+};
+
+/** One work on the surface. Its handlers come through a ref, so a drag or a snap preview never re-renders it. */
+const TileBody = memo(function TileBody({
+  artifact,
+  allArtifacts,
+  dirty,
+  busy,
+  sourceLabel,
+  continuedThreadId,
+  has,
+  actions,
+}: {
+  artifact: SpectraArtifact;
+  allArtifacts: SpectraArtifact[];
+  dirty: Set<string>;
+  busy: boolean;
+  sourceLabel: string;
+  continuedThreadId?: string | null;
+  /** Which optional handlers exist, as letters, so their presence is a prop and not their identity. */
+  has: string;
+  actions: { current: TileActions };
+}) {
+  const run = actions;
+  const stable = useMemo(
+    () => ({
+      onClose: () => run.current.safeClose(artifact._id),
+      onCloseTab: (id: string) => run.current.onCloseArtifact(id),
+      onArchive: has.includes("a") ? (work: SpectraArtifact) => run.current.onArchive?.(work) : undefined,
+      onDirtyChange: (id: string, value: boolean) => run.current.onDirtyChange(id, value),
+      onContinueThread: has.includes("c") ? (threadId: string, title: string) => run.current.onContinueThread?.(threadId, title) : undefined,
+      onOpenThread: has.includes("o") ? (thread: { id: string; title: string }) => run.current.onOpenThread?.(thread) : undefined,
+      executeApplicationCommand: has.includes("x")
+        ? (((...args: Parameters<ApplicationCommandDispatcher>) => run.current.executeApplicationCommand!(...args)) as ApplicationCommandDispatcher)
+        : undefined,
+    }),
+    [artifact._id, has, run],
+  );
+  return (
+    <ArtifactStudio
+      mode="tab"
+      compact={false}
+      artifact={artifact}
+      artifacts={allArtifacts}
+      tabs={[]}
+      dirtyIds={dirty}
+      busy={busy}
+      sourceLabel={sourceLabel}
+      onClose={stable.onClose}
+      onExpand={noop}
+      onActivateTab={noop}
+      onCloseTab={stable.onCloseTab}
+      onArchive={stable.onArchive}
+      onDirtyChange={stable.onDirtyChange}
+      onContinueThread={stable.onContinueThread}
+      onOpenThread={stable.onOpenThread}
+      continuedThreadId={continuedThreadId}
+      executeApplicationCommand={stable.executeApplicationCommand}
+    />
+  );
+});
+const noop = () => undefined;
 
 type Snap = { kind: "edge"; side: SnapSide } | { kind: "tile"; targetId: string; zone: SnapSide | "center" };
 type Box = { left: number; top: number; width: number; height: number };

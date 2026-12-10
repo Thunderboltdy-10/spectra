@@ -66,16 +66,99 @@
 .island-band {
   transform-origin: 50% 100%;
   transition:
-    translate 460ms cubic-bezier(0.2, 1.24, 0.36, 1),
-    scale 460ms cubic-bezier(0.2, 1.24, 0.36, 1);
+    translate 340ms cubic-bezier(0.2, 1.18, 0.36, 1),
+    scale 340ms cubic-bezier(0.2, 1.18, 0.36, 1);
+}
+
+/* The island rises into place from under the screen's edge when the app opens. */
+[data-island-dock] {
+  animation: island-rise-in 900ms cubic-bezier(0.22, 1, 0.36, 1) 120ms backwards;
+}
+
+@keyframes island-rise-in {
+  from {
+    translate: 0 140px;
+    opacity: 0;
+  }
+}
+
+/* Home with just the greeting (Edit view, every section off): the island
+   flies up from its place at the bottom to the middle of the screen, the
+   greeting just over it, and its light comes with it, wider, all round it.
+   Sending a message opens the thread, Home leaves, and the island goes back
+   down; so does opening a thread from its tabs. */
+html:has(.today-frame--minimal):not(:has([data-island-thread])) [data-island-dock] {
+  bottom: calc(-1 * var(--island-meet-lift));
+  animation:
+    island-rise-in 900ms cubic-bezier(0.22, 1, 0.36, 1) 120ms backwards,
+    island-fly-up 1500ms cubic-bezier(0.45, 0.05, 0.2, 1) 150ms both;
+  transition-duration: 560ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes island-fly-up {
+  from { bottom: 0; }
+}
+
+/* The island's middle is the screen's: its bar is 58px tall over 16px under it. */
+:root {
+  --island-meet-lift: calc(-50dvh + 45px);
+}
+
+html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light {
+  height: calc(100dvh + 360px);
+  transform: translateY(calc(var(--island-meet-lift) + 240px));
+  /* It glows all round the island and fades out before the screen's edges. */
+  -webkit-mask-image: linear-gradient(to top, transparent 0, #000 220px, #000 58%, transparent);
+  mask-image: linear-gradient(to top, transparent 0, #000 220px, #000 58%, transparent);
+  animation: island-light-fly 1500ms cubic-bezier(0.45, 0.05, 0.2, 1) 150ms both;
+}
+
+@keyframes island-light-fly {
+  from { transform: translateY(0); }
+}
+
+html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light {
+  --light-core: color-mix(in oklab, var(--brand-primary) 34%, transparent);
+  --light-core-far: color-mix(in oklab, var(--brand-primary) 16%, transparent);
+  --light-west: color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 78%, #3f6df0) 22%, transparent);
+  --light-east: color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 74%, #d35bd0) 20%, transparent);
+  --light-lobe: color-mix(in oklab, var(--brand-primary) 20%, transparent);
+}
+
+/* The field there is the page: being in it does not dim the light. */
+html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-rise {
+  opacity: 1;
+  scale: 1.55 1.5;
+  transform-origin: var(--light-x, 50%) calc(100% - 286px);
+}
+
+html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-glow {
+  --glow-y: calc(100% - 352px);
+}
+
+html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-current {
+  top: calc(100% - 352px - var(--current-h) / 2 + 46px);
+}
+
+html:has(.today-frame--minimal):not(:has([data-island-thread])) .island-light-swell {
+  bottom: 120px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-island-dock],
+  html:has(.today-frame--minimal) [data-island-dock],
+  html:has(.today-frame--minimal) .island-light {
+    animation: none !important;
+  }
 }
 
 .island-band[data-lowered] {
   scale: 0.96;
   translate: 0 calc(100% + 40px);
   transition:
-    translate 280ms cubic-bezier(0.5, 0, 0.75, 0.2),
-    scale 280ms cubic-bezier(0.5, 0, 0.75, 0.2);
+    translate 220ms cubic-bezier(0.5, 0, 0.75, 0.2),
+    scale 220ms cubic-bezier(0.5, 0, 0.75, 0.2);
 }
 
 /* What the pointer reaches for: the whole bottom edge, deeper in the middle.
@@ -133,8 +216,8 @@
 .island-band[data-sealed] > .island-rail {
   transition:
     opacity 120ms var(--ease-standard),
-    bottom 300ms var(--rail-ease),
-    max-width 300ms var(--rail-ease);
+    bottom 240ms var(--rail-ease),
+    max-width 240ms var(--rail-ease);
 }
 
 .island-band[data-sealed][data-lowered] > .island-rail {
@@ -151,11 +234,11 @@
 }
 
 .island-band[data-unrolled]:not([data-lowered]) > [data-island-bar] {
-  animation: island-unroll 460ms cubic-bezier(0.22, 1.12, 0.36, 1);
+  animation: island-unroll 320ms cubic-bezier(0.22, 1.1, 0.36, 1);
 }
 
 .island-band[data-unrolled][data-lowered] > [data-island-bar] {
-  animation: island-roll-up 300ms cubic-bezier(0.5, 0, 0.3, 1) both;
+  animation: island-roll-up 220ms cubic-bezier(0.5, 0, 0.3, 1) both;
 }
 
 @keyframes island-unroll {
@@ -198,39 +281,41 @@
   width: 54px;
   height: 54px;
   place-items: center;
-  border: 1px solid var(--card-border);
+  border: 0;
   border-radius: 999px;
-  background: var(--card-paper);
-  box-shadow:
-    0 2px 5px -2px rgb(70 45 20 / 0.14),
-    0 12px 24px -14px rgb(70 45 20 / 0.34);
+  background: transparent;
   outline: none;
   pointer-events: auto;
   transition:
-    translate 420ms cubic-bezier(0.2, 1.16, 0.36, 1),
+    translate 300ms cubic-bezier(0.2, 1.12, 0.36, 1),
     opacity 160ms var(--ease-standard),
-    background-color 200ms var(--ease-standard),
-    border-color 200ms var(--ease-standard),
-    box-shadow 200ms var(--ease-standard);
+    scale 200ms var(--ease-standard);
+}
+
+/* Folded, the island is the prism alone, standing on the page with its own shadow. */
+.island-seal > .spectra-prism-optic,
+.island-seal > svg {
+  filter: drop-shadow(0 3px 4px rgb(40 28 80 / 0.22)) drop-shadow(0 10px 14px color-mix(in oklab, var(--brand-primary) 22%, transparent));
+}
+
+.island-seal:not([data-open]):hover {
+  scale: 1.06;
 }
 
 .island-seal:focus-visible {
   box-shadow: 0 0 0 2px var(--focus-ring-color);
 }
 
+/* Opening, it travels to the composer's mark and becomes its size (24 of 46). */
 .island-seal[data-open] {
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
   opacity: 0;
   pointer-events: none;
   translate: var(--seal-x, 0) var(--seal-y, 0);
+  scale: 0.52;
   transition:
-    translate 420ms cubic-bezier(0.2, 1.16, 0.36, 1),
-    opacity 140ms var(--ease-standard) 300ms,
-    background-color 120ms var(--ease-standard),
-    border-color 120ms var(--ease-standard),
-    box-shadow 120ms var(--ease-standard);
+    translate 300ms cubic-bezier(0.2, 1.12, 0.36, 1),
+    scale 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 70ms linear 260ms;
 }
 
 /* Threads with something new to read, counted on Spectra's mark. */
@@ -256,12 +341,17 @@
 
 /* The bar's own mark waits for the one that rolls to it. */
 .island-band[data-unrolled]:not([data-lowered]) [data-agent-switch] {
-  animation: island-mark-waits 420ms step-end;
+  animation: island-mark-waits 330ms linear;
 }
 
+/* It takes over just as the travelling mark lands, so the two cross rather than blink. */
 @keyframes island-mark-waits {
-  from {
+  0%,
+  78% {
     opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
@@ -297,7 +387,12 @@
   translate: -50% 0;
   overflow: hidden;
   pointer-events: none;
-  transition: bottom 300ms var(--rail-ease), max-width 300ms var(--rail-ease);
+  transition: bottom 240ms var(--rail-ease), max-width 240ms var(--rail-ease);
+}
+
+/* The bar grew where it stands: the tabs ride its edge, no glide to catch up. */
+.island-rail[data-follows] {
+  transition: max-width 240ms var(--rail-ease);
 }
 
 .island-rail[data-raised] {
@@ -433,6 +528,20 @@
   box-shadow: inset 0 2px 0 var(--tab-ink);
   color: var(--text-primary);
   font-weight: 600;
+}
+
+/* Picked with others (Ctrl or Shift and a click): tinted in the accent, its lip drawn in it. */
+.island-rail-tab[data-picked] {
+  background: color-mix(in oklab, var(--brand-primary) 12%, var(--card-paper));
+  box-shadow: inset 0 2px 0 var(--brand-primary), inset 0 0 0 1px color-mix(in oklab, var(--brand-primary) 35%, transparent);
+  color: var(--text-primary);
+}
+.island-rail-tab[data-picked]:is(button):hover {
+  background: color-mix(in oklab, var(--brand-primary) 16%, var(--card-paper));
+}
+/* While picking, the crosses would remove one tab: they step aside. */
+.island-rail[data-picking] .island-tab-remove {
+  display: none;
 }
 
 .island-rail-tab:focus-visible {
@@ -783,3 +892,523 @@
 }
 .spectra-answer-files button { display: inline-flex; padding: 2px; border-radius: 4px; color: var(--text-tertiary); }
 .spectra-answer-files button:hover { color: var(--text-primary); }
+
+/* -- The island's light --------------------------------------------------
+ * A soft violet glow rising from under the island, as if it were lit from
+ * below (island-light.tsx). It is laid over the foot of whatever page is
+ * open and blended into it, so paper takes the light and ink stays ink.
+ * Three lights in one violet drift on their own slow loops, so it breathes
+ * without ever moving enough to notice. Its level follows the island: off
+ * when folded, faint when called up, lower over a page, fullest on Home.
+ */
+.island-light {
+  --light-core: color-mix(in oklab, var(--brand-primary) 27%, transparent);
+  --light-core-far: color-mix(in oklab, var(--brand-primary) 11%, transparent);
+  --light-west: color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 78%, #3f6df0) 17%, transparent);
+  --light-east: color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 74%, #d35bd0) 15%, transparent);
+  position: fixed;
+  left: var(--spectra-rail-width, 0px);
+  right: var(--spectra-side-width, 0px);
+  bottom: 0;
+  z-index: calc(var(--z-composer-dock) - 1);
+  height: min(620px, 72vh);
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  mix-blend-mode: multiply;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 380ms cubic-bezier(0.4, 0, 1, 1),
+    visibility 0s linear 380ms,
+    transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Under the page (the shell's light slot): the page's content stands over it. */
+.island-light[data-slotted] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: auto;
+}
+
+.dark .island-light {
+  --light-core: color-mix(in oklab, var(--brand-primary) 30%, transparent);
+  --light-core-far: color-mix(in oklab, var(--brand-primary) 10%, transparent);
+  --light-west: color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 78%, #4f7dff) 17%, transparent);
+  --light-east: color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 74%, #e070dd) 15%, transparent);
+  mix-blend-mode: screen;
+}
+
+.island-light[data-placed]:not([data-level="off"]) {
+  visibility: visible;
+  transition:
+    opacity 900ms var(--ease-standard),
+    visibility 0s,
+    transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.island-light[data-placed][data-level="low"] { opacity: 0.5; }
+.island-light[data-placed][data-level="rest"] { opacity: 0.74; }
+.island-light[data-placed][data-level="home"] { opacity: 0.96; }
+
+/* It grows up from the island's foot when the page loads, and settles
+   lower while someone writes, so the words have the light. */
+.island-light-rise {
+  position: absolute;
+  inset: 0;
+  transform-origin: var(--light-x, 50%) 100%;
+  transition: opacity 1100ms var(--ease-standard);
+  animation: island-light-grow 3600ms 500ms cubic-bezier(0.19, 1, 0.22, 1) backwards;
+}
+
+.island-light[data-writing] .island-light-rise {
+  opacity: 0.55;
+}
+
+.island-light-glow {
+  --glow-y: calc(100% - 44px);
+  position: absolute;
+  left: calc(var(--light-x, 50%) - var(--glow-w) / 2);
+  top: calc(var(--glow-y) - var(--glow-h) / 2 + var(--glow-drop));
+  width: var(--glow-w);
+  height: var(--glow-h);
+  border-radius: 50%;
+  will-change: transform;
+  animation: var(--glow-drift) ease-in-out infinite alternate;
+}
+
+/* Folded away, nothing drifts. */
+.island-light[data-level="off"] .island-light-glow {
+  animation-play-state: paused;
+}
+
+.island-light-glow[data-light="core"] {
+  --glow-w: min(1120px, 92%);
+  --glow-h: 500px;
+  --glow-drop: 66px;
+  --glow-drift: island-light-core 17s;
+  background: radial-gradient(closest-side, var(--light-core), var(--light-core-far) 52%, transparent);
+}
+
+.island-light-glow[data-light="west"] {
+  --glow-w: min(820px, 64%);
+  --glow-h: 370px;
+  --glow-drop: 88px;
+  --glow-drift: island-light-west 23s;
+  left: calc(var(--light-x, 50%) - var(--glow-w) * 0.86);
+  background: radial-gradient(closest-side, var(--light-west), transparent);
+}
+
+.island-light-glow[data-light="east"] {
+  --glow-w: min(780px, 60%);
+  --glow-h: 350px;
+  --glow-drop: 96px;
+  --glow-drift: island-light-east 29s;
+  left: calc(var(--light-x, 50%) - var(--glow-w) * 0.14);
+  background: radial-gradient(closest-side, var(--light-east), transparent);
+}
+
+/* Lobes along the light's top: three narrower swells at different places,
+   each rising and settling on its own slow clock, so the light's edge is a
+   liquid line of different heights rather than one oval. None reaches above
+   the core's top. */
+.island-light-glow[data-light^="lobe"] {
+  --glow-drop: 52px;
+  background: radial-gradient(closest-side, var(--light-lobe), transparent);
+  transform-origin: 50% 100%;
+}
+
+.island-light {
+  --light-lobe: color-mix(in oklab, var(--brand-primary) 15%, transparent);
+  --light-lobe-blue: color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 70%, #3f6df0) 13%, transparent);
+  --light-lobe-orchid: color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 70%, #d35bd0) 12%, transparent);
+}
+
+.island-light-glow[data-light="lobe-a"] {
+  --glow-w: min(400px, 30%);
+  --glow-h: 400px;
+  --glow-drift: island-lobe-a 19s;
+  --light-lobe: var(--light-lobe-blue);
+  left: calc(var(--light-x, 50%) - var(--glow-w) * 1.25);
+}
+
+.island-light-glow[data-light="lobe-b"] {
+  --glow-w: min(340px, 26%);
+  --glow-h: 380px;
+  --glow-drop: 60px;
+  --glow-drift: island-lobe-b 26s;
+  left: calc(var(--light-x, 50%) - var(--glow-w) * 0.35);
+}
+
+.island-light-glow[data-light="lobe-c"] {
+  --glow-w: min(420px, 32%);
+  --glow-h: 360px;
+  --glow-drift: island-lobe-c 31s;
+  --light-lobe: var(--light-lobe-orchid);
+  left: calc(var(--light-x, 50%) + var(--glow-w) * 0.3);
+}
+
+@keyframes island-lobe-a {
+  0% { transform: translate3d(-6%, 0, 0) scale(1, 0.74); }
+  45% { transform: translate3d(8%, 0, 0) scale(1.12, 1); }
+  100% { transform: translate3d(18%, 0, 0) scale(0.94, 0.82); }
+}
+
+@keyframes island-lobe-b {
+  0% { transform: translate3d(10%, 0, 0) scale(1.1, 0.96); }
+  55% { transform: translate3d(-14%, 0, 0) scale(0.9, 0.72); }
+  100% { transform: translate3d(-4%, 0, 0) scale(1.16, 0.9); }
+}
+
+@keyframes island-lobe-c {
+  0% { transform: translate3d(4%, 0, 0) scale(0.92, 0.84); }
+  50% { transform: translate3d(-16%, 0, 0) scale(1.14, 1); }
+  100% { transform: translate3d(-26%, 0, 0) scale(1, 0.76); }
+}
+
+/* Sideways, hardly up or down: the light's height holds steady. */
+@keyframes island-light-core {
+  from { transform: translate3d(-2%, 0, 0) scale(1); }
+  to { transform: translate3d(2%, -1%, 0) scale(1.05, 1.02); }
+}
+
+@keyframes island-light-west {
+  from { transform: translate3d(0, 1%, 0) scale(1); }
+  to { transform: translate3d(7%, -1.5%, 0) scale(1.08, 1.03); }
+}
+
+@keyframes island-light-east {
+  from { transform: translate3d(0, -1%, 0) scale(1.06, 1.02); }
+  to { transform: translate3d(-7%, 1%, 0) scale(0.97, 1); }
+}
+
+/* While Spectra works, a tide moves under the light: three currents that
+   slide past each other like slow liquid while their colour turns between
+   blue, violet and orchid. It rises in over two seconds and ebbs as slowly,
+   so a run starting or ending is felt rather than seen. */
+.island-light-tide {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  animation: island-light-turn 14s ease-in-out infinite alternate;
+  animation-play-state: paused;
+  transition: opacity 2200ms var(--ease-standard);
+}
+
+.island-light[data-running] .island-light-tide {
+  opacity: 1;
+  animation-play-state: running;
+}
+
+.island-light-current {
+  --current-w: min(620px, 46%);
+  --current-h: 300px;
+  position: absolute;
+  left: calc(var(--light-x, 50%) - var(--current-w) / 2);
+  top: calc(100% - 44px - var(--current-h) / 2 + 46px);
+  width: var(--current-w);
+  height: var(--current-h);
+  border-radius: 50%;
+  will-change: transform;
+  animation: var(--current-flow) cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  animation-play-state: inherit;
+}
+
+.island-light-current[data-current="blue"] {
+  --current-flow: island-current-blue 9s;
+  background: radial-gradient(closest-side, color-mix(in oklab, #4c74ff 34%, transparent), transparent);
+}
+
+.island-light-current[data-current="violet"] {
+  --current-flow: island-current-violet 11s;
+  --current-w: min(700px, 52%);
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--brand-primary) 30%, transparent), transparent);
+}
+
+.island-light-current[data-current="orchid"] {
+  --current-flow: island-current-orchid 13s;
+  background: radial-gradient(closest-side, color-mix(in oklab, #c15be6 28%, transparent), transparent);
+}
+
+.dark .island-light-current[data-current="blue"] {
+  background: radial-gradient(closest-side, color-mix(in oklab, #5a82ff 24%, transparent), transparent);
+}
+
+@keyframes island-light-turn {
+  from { filter: hue-rotate(-16deg); }
+  to { filter: hue-rotate(14deg); }
+}
+
+/* Each current stretches, leans and gathers as it goes, like a body of
+   liquid: wide and low, then narrow and tall, never past the light's top. */
+@keyframes island-current-blue {
+  0% { transform: translate3d(-46%, 6%, 0) scale(1.2, 0.7) rotate(-9deg); }
+  30% { transform: translate3d(-22%, 0, 0) scale(0.86, 1.02) rotate(-2deg); }
+  65% { transform: translate3d(6%, -3%, 0) scale(1.3, 0.84) rotate(6deg); }
+  100% { transform: translate3d(30%, 2%, 0) scale(0.8, 1.04) rotate(12deg); }
+}
+
+@keyframes island-current-violet {
+  0% { transform: translate3d(24%, 0, 0) scale(1.1, 0.88) rotate(5deg); }
+  35% { transform: translate3d(2%, 4%, 0) scale(1.34, 0.7) rotate(-2deg); }
+  70% { transform: translate3d(-20%, -3%, 0) scale(0.84, 1.06) rotate(-7deg); }
+  100% { transform: translate3d(-36%, 2%, 0) scale(1.16, 0.9) rotate(3deg); }
+}
+
+@keyframes island-current-orchid {
+  0% { transform: translate3d(42%, -2%, 0) scale(0.82, 1.04) rotate(10deg); }
+  40% { transform: translate3d(18%, 5%, 0) scale(1.28, 0.74) rotate(2deg); }
+  75% { transform: translate3d(-6%, 0, 0) scale(0.92, 0.98) rotate(-6deg); }
+  100% { transform: translate3d(-24%, -2%, 0) scale(1.12, 0.86) rotate(-12deg); }
+}
+
+@keyframes island-light-grow {
+  from {
+    opacity: 0;
+    transform: scaleY(0.05);
+  }
+  40% {
+    opacity: 0.7;
+  }
+}
+
+/* The reveal: more violet wells up out of the bottom, slowly, and sinks back
+   into the light as it settles. Once, when the page loads. */
+.island-light-swell {
+  position: absolute;
+  left: calc(var(--light-x, 50%) - min(1280px, 96%) / 2);
+  bottom: -190px;
+  width: min(1280px, 96%);
+  height: 560px;
+  border-radius: 50%;
+  transform-origin: 50% 100%;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in oklab, var(--brand-primary) 30%, transparent),
+    color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 70%, #4c74ff) 14%, transparent) 55%,
+    transparent
+  );
+  opacity: 0;
+  animation: island-light-swell 6400ms 300ms cubic-bezier(0.33, 0, 0.2, 1) both;
+}
+
+@keyframes island-light-swell {
+  0% { opacity: 0; transform: scale(0.82, 0.08); }
+  38% { opacity: 1; transform: scale(1, 1); }
+  62% { opacity: 0.9; transform: scale(1.04, 0.96); }
+  100% { opacity: 0; transform: scale(1.08, 0.7); }
+}
+
+/* The island, lit from below while its light is up: a light top edge, the
+   violet under it, and a deeper shadow so it stands off the page. */
+[data-island-root]:is([data-light="home"], [data-light="rest"]) [data-island-composer] {
+  --composer-edge: color-mix(in oklab, var(--brand-primary) 16%, var(--card-border));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.85),
+    inset 0 -1px 0 color-mix(in oklab, var(--brand-primary) 10%, transparent),
+    0 1px 2px rgb(40 28 80 / 0.06),
+    0 0 0 1px color-mix(in oklab, var(--brand-primary) 6%, transparent),
+    0 12px 30px -12px color-mix(in oklab, var(--brand-primary) 42%, transparent),
+    0 28px 70px -22px color-mix(in oklab, var(--brand-primary) 36%, transparent);
+  transition:
+    box-shadow 900ms var(--ease-standard),
+    border-color 900ms var(--ease-standard),
+    width 300ms var(--ease-standard);
+}
+
+[data-island-root][data-light="low"] [data-island-composer] {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.8),
+    0 1px 2px rgb(40 28 80 / 0.06),
+    0 12px 30px -14px color-mix(in oklab, var(--brand-primary) 30%, transparent),
+    0 26px 60px -24px color-mix(in oklab, var(--brand-primary) 22%, transparent);
+}
+
+.dark [data-island-root]:is([data-light="home"], [data-light="rest"], [data-light="low"]) [data-island-composer] {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 1px 2px rgb(0 0 0 / 0.3),
+    0 14px 34px -14px color-mix(in oklab, var(--brand-primary) 40%, transparent),
+    0 30px 70px -24px color-mix(in oklab, var(--brand-primary) 30%, transparent);
+}
+
+/* One lap of light: when the field is taken, a streak sets off beside
+   Spectra's icon, runs once round the island's edge with its tail thinning
+   behind it, and comes home into the icon, which takes it in with a glow.
+   Round lights travel the edge's path; the edge layer shows them only where
+   the border is, so the streak follows every corner exactly. */
+.island-lap {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: var(--radius-surface);
+  pointer-events: none;
+}
+
+.island-lap-edge,
+.island-lap-glow {
+  position: absolute;
+  inset: -1px;
+  border-radius: calc(var(--radius-surface) + 1px);
+}
+
+.island-lap-edge {
+  padding: 1.5px;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+.island-lap-spark {
+  --spark-alpha: calc(0.78 - var(--spark) * 0.095);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  offset-path: border-box;
+  offset-rotate: 0deg;
+  offset-anchor: center;
+  offset-distance: var(--lap-from, 98%);
+  background: radial-gradient(
+    closest-side,
+    color-mix(in oklab, color-mix(in oklab, var(--brand-primary) 55%, #fff) 70%, transparent),
+    color-mix(in oklab, var(--brand-primary) 42%, transparent) 42%,
+    transparent
+  );
+  opacity: 0;
+}
+
+/* The streak turns between blue, violet and orchid as it goes round. */
+.island-lap[data-ready] .island-lap-edge,
+.island-lap[data-ready] .island-lap-glow {
+  animation: island-lap-hue 2300ms ease-in-out both;
+}
+
+@keyframes island-lap-hue {
+  from { filter: hue-rotate(-34deg); }
+  50% { filter: hue-rotate(0deg); }
+  to { filter: hue-rotate(30deg); }
+}
+
+/* Off the edge, only the head, as a soft glow round it. */
+.island-lap-glow .island-lap-spark {
+  width: 46px;
+  height: 46px;
+  --spark-alpha: 0.2;
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--brand-primary) 55%, transparent), transparent);
+}
+
+.island-lap[data-ready] .island-lap-spark {
+  animation: island-lap 2300ms cubic-bezier(0.55, 0.05, 0.25, 1) calc(var(--spark) * 26ms) both;
+}
+
+/* The lap ends where it began, at the prism, which turns once, lightly, as
+   the streak fades. Two names, so each lap plays it again. */
+[data-island-bar]:has(> .island-lap[data-ready][data-phase="a"]) [data-island-home] > .spectra-prism-optic {
+  animation: island-prism-turn-a 1150ms cubic-bezier(0.45, 0, 0.2, 1) 2050ms both;
+}
+
+[data-island-bar]:has(> .island-lap[data-ready][data-phase="b"]) [data-island-home] > .spectra-prism-optic {
+  animation: island-prism-turn-b 1150ms cubic-bezier(0.45, 0, 0.2, 1) 2050ms both;
+}
+
+[data-island-home] > .spectra-prism-optic {
+  transform-origin: 50% 58%;
+}
+
+@keyframes island-prism-turn-a {
+  from { rotate: 0turn; }
+  to { rotate: 1turn; }
+}
+
+@keyframes island-prism-turn-b {
+  from { rotate: 0turn; }
+  to { rotate: 1turn; }
+}
+
+@keyframes island-lap {
+  0% {
+    offset-distance: var(--lap-from, 98%);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--spark-alpha);
+  }
+  86% {
+    opacity: var(--spark-alpha);
+  }
+  100% {
+    offset-distance: calc(var(--lap-from, 98%) + 100%);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .island-light-rise,
+  .island-light-glow,
+  .island-light-tide,
+  .island-light-current,
+  .island-light-swell,
+  .island-lap-edge,
+  .island-lap-glow {
+    animation: none !important;
+  }
+
+  .island-lap {
+    display: none;
+  }
+}
+
+/* -- A tab's cross ----------------------------------------------------------
+ * Under the pointer, a finished tab offers to leave the island. The thread
+ * stays in Threads; a thread idle for a week leaves on its own (run-tabs.ts).
+ */
+.island-rail-tab {
+  position: relative;
+}
+
+.island-tab-remove {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--card-paper-quiet);
+  box-shadow: -8px 0 8px -1px var(--card-paper-quiet);
+  color: var(--text-tertiary);
+  opacity: 0;
+  translate: 0 -50%;
+  scale: 0.8;
+  pointer-events: none;
+  transition:
+    opacity 140ms var(--ease-standard),
+    scale 140ms var(--ease-standard),
+    color 120ms var(--ease-standard),
+    background-color 120ms var(--ease-standard);
+}
+
+.island-rail[data-raised] .island-rail-tab:hover .island-tab-remove {
+  opacity: 1;
+  scale: 1;
+  pointer-events: auto;
+}
+
+.island-rail-tab[data-current] .island-tab-remove {
+  background: var(--card-paper);
+  box-shadow: -8px 0 8px -1px var(--card-paper);
+}
+
+.island-tab-remove:hover {
+  color: var(--text-primary);
+  background: var(--bg-tertiary) !important;
+}

@@ -1,4 +1,4 @@
-import { MEMORY_CAPS, type MemoryChange, type MemoryHead } from "../../../../../shared/memory-files";
+import { MEMORY_ALWAYS_GUIDE_CHARS, MEMORY_CAPS, MEMORY_TIDY_FROM, alwaysLoadedChars, type MemoryChange, type MemoryHead } from "../../../../../shared/memory-files";
 import { callSpectraModel, type ModelRequest } from "./model";
 
 /*
@@ -43,11 +43,21 @@ Keep something only if it would still matter in a month, and a good assistant wo
 A change is one of:
 {"file": "about" | "preferences", "add": "new line"}
 {"file": "about" | "preferences", "find": "exact text", "replace": "new text"}
-{"file": "about" | "preferences", "rewrite": "the whole file, shorter"} — only when a file is close to its limit
+{"file": "about" | "preferences", "rewrite": "the whole file, shorter"} — only when the notes ask to be tidied (below)
 {"file": "topic", "slug": "short-slug", "title": "Title", "summary": "One line that says when to open it", "add": "new line"}
 A new topic about the workspace this happened in (when one is named below) can add "load": "place", "placeIds": ["its id"], so it is read whenever they work there. Never set "load": "always": that is the user's call.
 
+When the notes say they need tidying, make one rewrite of the fullest file, even if the exchange adds nothing: merge lines that say the same thing, drop work that was finished or cancelled over a month ago and anything a newer line replaced, and shorten wording. Keep every preference the user set and every date still ahead. Never drop a fact just to save space.
+
 Write in the user's language. Write notes, not sentences about the conversation.`;
+
+/** Whether the notes have grown enough to tidy, in words for the reflection; empty when they have not. */
+export function tidyNote(head: MemoryHead) {
+  const weight = alwaysLoadedChars(head);
+  const full = (["about", "preferences"] as const).filter((file) => head[file].length > MEMORY_CAPS[file] * MEMORY_TIDY_FROM);
+  if (weight <= MEMORY_ALWAYS_GUIDE_CHARS * MEMORY_TIDY_FROM && !full.length) return "";
+  return `The notes need tidying: Spectra reads ${weight} characters before every message (aim for under ${Math.round(MEMORY_ALWAYS_GUIDE_CHARS * MEMORY_TIDY_FROM)})${full.length ? `, and ${full.join(" and ")} ${full.length > 1 ? "are" : "is"} past half ${full.length > 1 ? "their limits" : "its limit"}` : ""}.`;
+}
 
 function describe(request: ReflectionRequest) {
   const { head } = request;
@@ -56,6 +66,7 @@ function describe(request: ReflectionRequest) {
     head.topics.length
       ? `Topics:\n${head.topics.map((topic) => `- ${topic.slug} (${topic.chars} chars${topic.load && topic.load !== "ask" ? `, read ${topic.load === "always" ? "always" : "in its workspace"}` : ""}): ${topic.summary}`).join("\n")}`
       : "",
+    tidyNote(head),
     request.context ? `Where this happened: ${request.context}` : "",
     request.place ? `Workspace: ${request.place.title} (id ${request.place.id})` : "",
     ...(request.told
@@ -103,7 +114,8 @@ export const modelMemoryReflector: MemoryReflector = async (request, signal) => 
       { role: "user", content: describe(request) },
     ],
     reasoning: "none",
-    maxTokens: 500,
+    // A tidy rewrites a whole file: room for it, only when one is due.
+    maxTokens: tidyNote(request.head) ? 1_800 : 500,
     signal,
     title: "Spectra memory",
   });

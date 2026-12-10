@@ -254,6 +254,13 @@ function cleanResponse(value: unknown) {  if (typeof value === "string") return 
   return "";
 }
 
+/** A number someone wrote: blank is no answer, not zero (Number("") is 0). */
+function writtenNumber(value: unknown) {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string" || !value.trim()) return Number.NaN;
+  return Number(value.trim());
+}
+
 function normalized(value: unknown) {
   return String(value ?? "")
     .trim()
@@ -285,8 +292,8 @@ function questionResult(question: QuizQuestion, response: unknown, storedMark?: 
       ? null
       : question.type === "numeric"
         ? (() => {
-            const actual = Number(response);
-            const expected = Number(question.correctAnswer);
+            const actual = writtenNumber(response);
+            const expected = writtenNumber(question.correctAnswer);
             return (
               Number.isFinite(actual) &&
               Number.isFinite(expected) &&

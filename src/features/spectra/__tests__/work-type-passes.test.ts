@@ -980,7 +980,38 @@ describe("§11H plan import and export", () => {
     expect(missing.warnings[0]).toMatch(/title column/i);
     const partial = planFromDelimited(plan, "title,status\n,doing\nGood one,x");
     expect(partial.imported).toBe(1);
+    expect(partial.skipped).toBe(1);
     expect(partial.warnings[0]).toMatch(/no title/i);
+    // A date it couldn't read still adds the task, and doesn't count as skipped.
+    const undated = planFromDelimited(plan, "title,due\nEssay,someday");
+    expect(undated).toMatchObject({ imported: 1, skipped: 0 });
+    expect(undated.warnings[0]).toMatch(/added without its date/);
+  });
+
+  it("keeps a quoted title over two lines as one task, with its status", () => {
+    const imported = planFromDelimited({ ...demoPlan(), tasks: [] }, 'title,status\n"Read chapter 4\nand take notes",doing\nShort,done');
+    expect(imported.plan.tasks.map((task) => [task.title, task.status])).toEqual([
+      ["Read chapter 4\nand take notes", "doing"],
+      ["Short", "done"],
+    ]);
+  });
+
+  it("brings a plan's own export back with its sections, milestones and dependencies", () => {
+    const plan = demoPlan();
+    const imported = planFromDelimited({ ...plan, tasks: [], sections: [], milestones: [] }, planToCsv(plan));
+    const sectionTitles = new Map(imported.plan.sections.map((section) => [section.id, section.title]));
+    const milestoneTitles = new Map(imported.plan.milestones.map((milestone) => [milestone.id, milestone.title]));
+    const originalSections = new Map(plan.sections.map((section) => [section.id, section.title]));
+    const originalMilestones = new Map(plan.milestones.map((milestone) => [milestone.id, milestone.title]));
+    const byTitle = new Map(imported.plan.tasks.map((task) => [task.title, task]));
+    for (const task of plan.tasks) {
+      const copy = byTitle.get(task.title)!;
+      expect(copy.sectionId ? sectionTitles.get(copy.sectionId) : undefined).toBe(task.sectionId ? originalSections.get(task.sectionId) : undefined);
+      expect(copy.milestoneId ? milestoneTitles.get(copy.milestoneId) : undefined).toBe(task.milestoneId ? originalMilestones.get(task.milestoneId) : undefined);
+      expect(copy.assigneeIds).toEqual(task.assigneeIds);
+      const titleOf = (id: string) => plan.tasks.find((entry) => entry.id === id)?.title;
+      expect(copy.dependencyIds.map((id) => imported.plan.tasks.find((entry) => entry.id === id)?.title)).toEqual(task.dependencyIds.map(titleOf));
+    }
   });
 
   it("exports ICS to-dos with the official-deadline distinction preserved", () => {

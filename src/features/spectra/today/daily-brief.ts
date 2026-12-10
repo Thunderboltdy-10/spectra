@@ -67,6 +67,20 @@ export type BriefContext = {
    * never pushes a task they said is done, wrong or not theirs.
    */
   memory?: string;
+  /** Email kept in Spectra from the last few days, newest first; ids are "mail:<id>". */
+  mail?: BriefContextItem[];
+  /** On Mondays: last week, for Your week. */
+  week?: BriefWeek;
+};
+
+/** What last week held, Monday to Sunday, for the Monday brief's Your week. */
+export type BriefWeek = {
+  threads: BriefContextItem[];
+  works: BriefContextItem[];
+  /** Deadlines and tasks that were due last week. */
+  due: BriefContextItem[];
+  emailsReceived: number;
+  emailsSent: number;
 };
 
 /** A task the brief proposes to add, every detail filled in. */
@@ -86,8 +100,9 @@ export type BriefSuggestion = {
    * make: Spectra makes a `workType` work from `prompt`. ask: `prompt` waits in
    * the dock to send. open: opens the work `targetId`, of kind `workType`.
    * task: opens the task `targetId`. add: adds the `task` drafted here.
+   * reply: `prompt` asks Spectra to draft the answer to the email `targetId`.
    */
-  kind: "make" | "ask" | "open" | "task" | "add";
+  kind: "make" | "ask" | "open" | "task" | "add" | "reply";
   title: string;
   why: string;
   prompt?: string;
@@ -104,7 +119,20 @@ export type BriefSuggestion = {
 /** A deadline from the lists the student told Spectra is done, cancelled or not theirs: Home stops counting it. */
 export type BriefSettled = { id: string; title: string };
 
-export type DailyBrief = { recap: string; ahead?: string; suggestions: BriefSuggestion[]; settled?: BriefSettled[] };
+export type DailyBrief = {
+  recap: string;
+  ahead?: string;
+  /** Mondays only: last week in a few sentences, in place of the morning's story. */
+  week?: string;
+  suggestions: BriefSuggestion[];
+  settled?: BriefSettled[];
+};
+
+/** Whether "YYYY-MM-DD" is a Monday. */
+export function isMonday(day: string) {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(Date.UTC(year!, month! - 1, date!)).getUTCDay() === 1;
+}
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -184,7 +212,12 @@ export function briefMessages(context: BriefContext): HarnessMessage[] {
       role: "system",
       content: [
         "You write a student's morning brief in Spectra, their school workspace. They read it when they wake up.",
-        'Reply with JSON only: {"ahead": string, "recap": string, "suggestions": [suggestion], "settled": [id]}.',
+        `Reply with JSON only: {"ahead": string, "recap": string,${context.week ? ' "week": string,' : ""} "suggestions": [suggestion], "settled": [id]}.`,
+        ...(context.week
+          ? [
+              "week: it is Monday. Two to four warm, plain sentences on what they did last week, in the second person: what they worked on and made, the threads that mattered, what was due and got done, and the email they dealt with. Name real things from the lists, give credit where it is due, and end on what this week holds. Never invent anything; a quiet week is said kindly and briefly.",
+            ]
+          : []),
         "settled: the ids from the lists that what Spectra remembers says are done, handed in, cancelled or not theirs, so Home stops showing them as due. Empty when memory says nothing of the kind.",
         "ahead: one or two plain sentences on what matters next, in the second person: the nearest deadlines and tests with their days, and what to get ahead of. This is the heart of the brief, so always write it. On a quiet week, look further ahead or say what would be worth doing now while there's room.",
         "recap: one or two plain sentences about what they did yesterday, naming the threads and artifacts. If nothing happened yesterday, leave it empty. Never write that there is nothing to report.",
@@ -199,6 +232,7 @@ export function briefMessages(context: BriefContext): HarnessMessage[] {
         `- {"kind":"make","workType":"${BRIEF_WORK_TYPES.join('"|"')}","prompt":"..."}: Spectra makes a new artifact for a deadline or class, such as a revision quiz before a test or a document to plan an essay. prompt is the request to Spectra, written as the student would and precise enough to need no follow-up: the kind of artifact, the class, the topic and its subtopics, the deadline, and the size and shape (how many questions or cards, which sections, what level). It opens with the kind it is ("Make a quiz…", "Make flashcards…"), matching workType. A quiz holds its own answers and explanations and marks itself, so a quiz prompt never asks for an answer key, a separate answer sheet or answers at the end.`,
         '- {"kind":"add","task":{"title":"...","notes":"...","dueDay":"YYYY-MM-DD","dueTime":"HH:MM","estimateMinutes":45,"steps":["..."]}}: add a task the lists do not have yet but should, such as preparing for a coming deadline. Fill in every detail you can; dueTime and steps are optional.',
         '- {"kind":"ask","prompt":"..."}: a question worth asking Spectra today, written as the student would.',
+        '- {"kind":"reply","targetId":"mail:<id>","prompt":"..."}: an email from the list that waits for their answer or asks them to act (a teacher, a coordinator, a deadline, a form), not a newsletter or a notification. prompt asks Spectra to draft the reply, naming the sender and what to say ("Draft a reply to Ms Okafor confirming I will hand in the IA on Friday"). At most two, only when an email really waits on them.',
         "Every suggestion also has title (under eight words, starting with a verb) and why (one short sentence naming the reason: a date, a class, what is left).",
         'A suggestion may also have "steps": two to four short, concrete instructions for doing it today, in order, each naming exactly what to do and for how long (such as "Answer questions 1 to 5 without notes, 20 minutes"). Give steps whenever the title alone would leave the student unsure how to start; leave them out of "add", whose task has its own.',
         "Use only ids from the lists. Never invent classes, dates or artifacts. Plain words, no emoji, no markdown.",
@@ -219,9 +253,21 @@ export function briefMessages(context: BriefContext): HarnessMessage[] {
         context.places.length ? `Their classes and projects: ${context.places.slice(0, BRIEF_LIMITS.items).join(", ")}.` : "",
         section("Late", context.late, context.timeZone),
         section("Open tasks with no date", context.open, context.timeZone),
+        context.mail ? section("Email from the last few days (unread first)", context.mail, context.timeZone) : "",
+        context.week ? weekSection(context.week, context.timeZone) : "",
       ].filter(Boolean).join("\n\n"),
     },
   ];
+}
+
+function weekSection(week: BriefWeek, timeZone: string) {
+  return [
+    "Last week, for Your week:",
+    section("Threads", week.threads, timeZone),
+    section("Artifacts made or changed", week.works, timeZone),
+    section("Was due", week.due, timeZone),
+    `Email: ${week.emailsReceived} received, ${week.emailsSent} sent from Spectra.`,
+  ].join("\n");
 }
 
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -259,6 +305,7 @@ export function parseBrief(text: string, context: BriefContext): DailyBrief {
   const ahead = str(raw.ahead, 600) ?? plainBrief(context).ahead;
   const works = new Map([...context.recentWorks, ...context.yesterdayWorks].map((item) => [item.id, item.type]));
   const tasks = new Set([...context.due, ...context.late, ...context.open, ...context.today].map((item) => item.id));
+  const mail = new Set((context.mail ?? []).map((item) => item.id));
   const suggestions = (Array.isArray(raw.suggestions) ? raw.suggestions : []).flatMap((value): BriefSuggestion[] => {
     const item = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
     const title = str(item.title, 80);
@@ -280,6 +327,7 @@ export function parseBrief(text: string, context: BriefContext): DailyBrief {
       return task ? [{ kind: "add", title, why, task }] : [];
     }
     if (item.kind === "ask" && prompt) return [{ kind: "ask", title, why, prompt, ...how }];
+    if (item.kind === "reply" && prompt && mail.has(targetId)) return [{ kind: "reply", title, why, prompt, targetId }];
     return [];
   });
   if (!str(raw.ahead, 600) && !suggestions.length) throw new Error("The brief came back empty.");
@@ -289,7 +337,14 @@ export function parseBrief(text: string, context: BriefContext): DailyBrief {
   const settled = [...new Set(Array.isArray(raw.settled) ? raw.settled.filter((id): id is string => typeof id === "string") : [])]
     .flatMap((id) => (listed.has(id) ? [{ id, title: clip(listed.get(id)!, BRIEF_LIMITS.title) }] : []))
     .slice(0, BRIEF_LIMITS.items);
-  return { recap, ...(ahead ? { ahead } : {}), suggestions: suggestions.slice(0, BRIEF_LIMITS.suggestions), ...(settled.length ? { settled } : {}) };
+  const week = context.week ? str(raw.week, 900) : undefined;
+  return {
+    recap,
+    ...(ahead ? { ahead } : {}),
+    ...(week ? { week } : {}),
+    suggestions: suggestions.slice(0, BRIEF_LIMITS.suggestions),
+    ...(settled.length ? { settled } : {}),
+  };
 }
 
 const shortDay = (at: number, timeZone: string) =>

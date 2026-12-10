@@ -349,18 +349,33 @@ function OverviewSurface({
           />
           {data.groupWorkspaces.length ? (
             <ul className="admin-ledger">
-              {classes.map((workspace) => (
-                <li key={workspace.workspaceId}>
-                  <Link className="admin-line" href={`/workspace?workspaceId=${encodeURIComponent(workspace.workspaceId)}`}>
+              {classes.map((schoolClass) => {
+                const line = (
+                  <>
                     <span className="admin-line-main">
-                      <strong>{workspace.title}</strong>
+                      <strong>{schoolClass.title}</strong>
+                      <span>
+                        {schoolClass.people} {schoolClass.people === 1 ? "person" : "people"}
+                      </span>
                     </span>
                     <span className="admin-line-meta">
-                      {workspace.lastActivityAt ? `Active ${formatRelative(workspace.lastActivityAt).toLowerCase()}` : "No activity yet"}
+                      {schoolClass.lastActivityAt ? `Active ${formatRelative(schoolClass.lastActivityAt).toLowerCase()}` : "No activity yet"}
                     </span>
-                  </Link>
-                </li>
-              ))}
+                  </>
+                );
+                return (
+                  <li key={schoolClass.classKey}>
+                    {/* A class opens where the viewer has their own copy of it; the others are only listed. */}
+                    {schoolClass.workspaceId ? (
+                      <Link className="admin-line" href={`/workspace?workspaceId=${encodeURIComponent(schoolClass.workspaceId)}`}>
+                        {line}
+                      </Link>
+                    ) : (
+                      <div className="admin-line">{line}</div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p className="admin-ledger-empty">Classes appear here once ManageBac brings them in, or when you make a group.</p>

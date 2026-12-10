@@ -91,7 +91,8 @@ export function AgentTry({
     const prompt = text.trim();
     if (!prompt || streaming || !ready) return;
     const sending = files.filter((file) => !file.error && file.data);
-    const history = turns.filter((turn) => !turn.failed).map((turn) => ({ role: turn.role, content: turn.content }));
+    // A reply stopped before its first words said nothing, and isn't part of the conversation.
+    const history = turns.filter((turn) => !turn.failed && (turn.role === "user" || turn.content.trim())).map((turn) => ({ role: turn.role, content: turn.content }));
     const asked: Turn = { id: crypto.randomUUID(), role: "user", content: prompt, ...(sending.length ? { files: sending.map((file) => file.name) } : {}) };
     const reply: Turn = { id: crypto.randomUUID(), role: "assistant", content: "" };
     setTurns((current) => [...current, asked, reply]);
@@ -200,7 +201,7 @@ export function AgentTry({
                   ) : (
                     <SpectraRichContent content={turn.content} streaming={streaming && turn === turns.at(-1)} />
                   )
-                ) : (
+                ) : turn.stopped ? null : (
                   <span className="ap-thinking" aria-label="Writing">
                     <i />
                     <i />

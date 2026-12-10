@@ -63,6 +63,129 @@ function parseIcsDate(value: string, timezone?: string) {
   return new Date(utc ? `${normalized}Z` : inputToIso(normalized, timezone));
 }
 
+/** iCalendar's text escapes (RFC 5545 3.3.11): \\n is a new line, \\, \\; \\\\ the character itself. */
+function unescapeIcs(value: string) {
+  return value.replace(/\\([\\;,nN])/g, (_, character: string) => (character === "n" || character === "N" ? "\n" : character));
+}
+
+/** An iCalendar DURATION (P1DT2H30M) in milliseconds, or null when it isn't one. */
+function icsDuration(value: string) {
+  const match = value.trim().match(/^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i);
+  if (!match || value.trim().length <= 2) return null;
+  const [, sign, weeks, days, hours, minutes, seconds] = match;
+  const total =
+    ((Number(weeks ?? 0) * 7 + Number(days ?? 0)) * 24 * 3600 + Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0)) * 1000;
+  return sign === "-" ? -total : total;
+}
+
+type IcsLine = { name: string; params: string; value: string };
+
+const tzidOf = (line: IcsLine | undefined) => line?.params.match(/TZID=([^;:]+)/i)?.[1]?.replace(/^"|"$/g, "");
+
+/** Every date a property lists, across all its lines (EXDATE and RDATE may repeat). */
+function icsDates(lines: IcsLine[], fallbackTimezone?: string) {
+  return lines.flatMap((line) =>
+    line.value
+      .split(",")
+      // A period (start/end) counts from its start.
+      .map((value) => parseIcsDate(value.split("/")[0]!, tzidOf(line) || fallbackTimezone))
+      .filter((date) => !Number.isNaN(date.getTime())),
+  );
+}
+
+function readIcs(source: string, fileName: string, layerId: string, calendarTimezone?: string): TimetableImportReport {
+  const unfolded = source.replace(/\r?\n[ \t]/g, "");
+  const blocks = unfolded.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g) ?? [];
+  const warnings: string[] = [];
+  const events: TimetableEvent[] = [];
+  /* A moved or cancelled occurrence of a repeating event comes as its own
+     VEVENT with the series' UID and a RECURRENCE-ID: the series skips that
+     date, and the moved one stands alone. */
+  const replaced = new Map<string, string[]>();
+  let cancelled = 0;
+  blocks.forEach((block, index) => {
+    const lines: IcsLine[] = block.split(/\r?\n/).flatMap((line) => {
+      const separator = line.indexOf(":");
+      if (separator < 0) return [];
+      const head = line.slice(0, separator);
+      const cut = head.indexOf(";");
+      return [{ name: (cut < 0 ? head : head.slice(0, cut)).toUpperCase(), params: cut < 0 ? "" : head.slice(cut + 1), value: line.slice(separator + 1) }];
+    });
+    const first = (name: string) => lines.find((line) => line.name === name);
+    const all = (name: string) => lines.filter((line) => line.name === name);
+    const text = (name: string) => {
+      const line = first(name);
+      return line ? unescapeIcs(line.value) : undefined;
+    };
+    const uid = first("UID")?.value.trim();
+    const startLine = first("DTSTART");
+    const recurrenceIdLine = first("RECURRENCE-ID");
+    const startTimezone = tzidOf(startLine) || (startLine && /Z\s*$/.test(startLine.value) ? undefined : calendarTimezone);
+    if (recurrenceIdLine && uid) {
+      const original = parseIcsDate(recurrenceIdLine.value, tzidOf(recurrenceIdLine) || startTimezone);
+      if (!Number.isNaN(original.getTime())) replaced.set(uid, [...(replaced.get(uid) ?? []), original.toISOString()]);
+    }
+    if (first("STATUS")?.value.trim().toUpperCase() === "CANCELLED") {
+      cancelled += 1;
+      return;
+    }
+    if (!startLine) {
+      warnings.push(`Event ${index + 1} has no start and was skipped.`);
+      return;
+    }
+    const allDay = /VALUE=DATE(?!-)/i.test(startLine.params) || /^\d{8}$/.test(startLine.value.trim());
+    const start = parseIcsDate(startLine.value, startTimezone);
+    const endLine = first("DTEND");
+    const duration = first("DURATION");
+    const lasting = duration ? icsDuration(duration.value) : null;
+    const end = endLine
+      ? parseIcsDate(endLine.value, tzidOf(endLine) || startTimezone)
+      : lasting !== null && lasting > 0
+        ? new Date(start.getTime() + lasting)
+        : new Date(start.getTime() + (allDay ? 86_400_000 : 3_600_000));
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      warnings.push(`Event ${index + 1} has an invalid date and was skipped.`);
+      return;
+    }
+    const safeEnd = end.getTime() > start.getTime() ? end : new Date(start.getTime() + 1_800_000);
+    const id = `ics-${uid || `${Date.now().toString(36)}-${index}`}${recurrenceIdLine ? `-${recurrenceIdLine.value.trim()}` : ""}`;
+    const rule = recurrenceIdLine ? undefined : first("RRULE")?.value;
+    const exceptions = rule ? icsDates(all("EXDATE"), startTimezone).map((date) => date.toISOString()) : [];
+    const location = text("LOCATION");
+    const notes = text("DESCRIPTION");
+    const event: TimetableEvent = {
+      id,
+      layerId,
+      title: (text("SUMMARY")?.trim() || "Imported event").slice(0, 300),
+      start: start.toISOString(),
+      end: safeEnd.toISOString(),
+      allDay,
+      ...(startTimezone ? { timezone: startTimezone } : {}),
+      ...(rule ? { recurrence: rule.slice(0, 500) } : {}),
+      ...(exceptions.length ? { recurrenceExceptions: exceptions } : {}),
+      ...(location ? { location: location.slice(0, 300) } : {}),
+      ...(notes ? { notes: notes.slice(0, 250_000) } : {}),
+      provenance: { actor: "source", source: fileName, importedAt: Date.now() },
+    };
+    events.push(event);
+    // Dates added to the event one by one (RDATE) are copies of it on those days.
+    const lastsFor = safeEnd.getTime() - start.getTime();
+    icsDates(all("RDATE"), startTimezone)
+      .filter((date) => date.getTime() !== start.getTime())
+      .forEach((date, extra) => {
+        const { recurrence: _recurrence, recurrenceExceptions: _exceptions, ...single } = event;
+        events.push({ ...single, id: `${id}-rdate-${extra}`, start: date.toISOString(), end: new Date(date.getTime() + lastsFor).toISOString() });
+      });
+  });
+  for (const event of events) {
+    const uid = event.recurrence && event.id.startsWith("ics-") ? event.id.slice(4) : null;
+    const moved = uid ? replaced.get(uid) : undefined;
+    if (moved?.length) event.recurrenceExceptions = [...new Set([...(event.recurrenceExceptions ?? []), ...moved])];
+  }
+  if (cancelled) warnings.push(`${cancelled} cancelled ${cancelled === 1 ? "event was" : "events were"} left out.`);
+  return { events, imported: events.length, skipped: blocks.length - events.length - cancelled, warnings, originalName: fileName };
+}
+
 function escapeIcs(value: string) {
   return value
     .replaceAll("\\", "\\\\")
@@ -77,16 +200,19 @@ function formatIcsDate(value: string, allDay: boolean, timezone?: string) {
     return localDateInput(date.toISOString(), timezone)
       .slice(0, 10)
       .replaceAll("-", "");
+  // iCalendar times have whole seconds: a fraction would make the line unreadable.
   return date
     .toISOString()
+    .replace(/\.\d+Z$/, "Z")
     .replaceAll("-", "")
-    .replaceAll(":", "")
-    .replace(".000", "");
+    .replaceAll(":", "");
 }
 
 export async function importTimetableFile(
   file: File,
   layerId: string,
+  /** `timezone`: where a time written without a zone is read, as the calendar's own. */
+  options: { timezone?: string } = {},
 ): Promise<TimetableImportReport> {
   if (file.size > 20 * 1024 * 1024) {
     throw new Error(
@@ -101,96 +227,7 @@ export async function importTimetableFile(
         "This calendar contains unsupported active record types. It was quarantined without importing events.",
       );
     }
-    const unfolded = source.replace(/\r?\n[ \t]/g, "");
-    const blocks = unfolded.match(/BEGIN:VEVENT[\s\S]*?END:VEVENT/g) ?? [];
-    const warnings: string[] = [];
-    const events: TimetableEvent[] = [];
-    blocks.forEach((block, index) => {
-      const properties = new Map<string, string>();
-      block.split(/\r?\n/).forEach((line) => {
-        const separator = line.indexOf(":");
-        if (separator < 0) return;
-        const key = line.slice(0, separator).toUpperCase();
-        properties.set(key, line.slice(separator + 1));
-      });
-      const startEntry = [...properties.entries()].find(([key]) =>
-        key.startsWith("DTSTART"),
-      );
-      const endEntry = [...properties.entries()].find(([key]) =>
-        key.startsWith("DTEND"),
-      );
-      if (!startEntry) {
-        warnings.push(`Event ${index + 1} has no start and was skipped.`);
-        return;
-      }
-      const timezone = startEntry[0]
-        .match(/TZID=([^;:]+)/i)?.[1]
-        ?.replace(/^"|"$/g, "");
-      const start = parseIcsDate(startEntry[1], timezone);
-      const allDay = startEntry[0].includes("VALUE=DATE");
-      const end = endEntry
-        ? parseIcsDate(
-            endEntry[1],
-            endEntry[0].match(/TZID=([^;:]+)/i)?.[1]?.replace(/^"|"$/g, "") ||
-              timezone,
-          )
-        : new Date(start.getTime() + (allDay ? 86_400_000 : 3_600_000));
-      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-        warnings.push(
-          `Event ${index + 1} has an invalid date and was skipped.`,
-        );
-        return;
-      }
-      events.push({
-        id: `ics-${properties.get("UID") || `${Date.now().toString(36)}-${index}`}`,
-        layerId,
-        title: (properties.get("SUMMARY") || "Imported event").slice(0, 300),
-        start: start.toISOString(),
-        end:
-          end.getTime() > start.getTime()
-            ? end.toISOString()
-            : new Date(start.getTime() + 1_800_000).toISOString(),
-        allDay,
-        ...(timezone ? { timezone } : {}),
-        ...(properties.get("RRULE")
-          ? { recurrence: properties.get("RRULE")!.slice(0, 500) }
-          : {}),
-        ...(() => {
-          const exception = [...properties.entries()].find(([key]) =>
-            key.startsWith("EXDATE"),
-          );
-          if (!exception) return {};
-          const exceptionTimezone =
-            exception[0].match(/TZID=([^;:]+)/i)?.[1]?.replace(/^"|"$/g, "") ||
-            timezone;
-          return {
-            recurrenceExceptions: exception[1]
-              .split(",")
-              .map((value) => parseIcsDate(value, exceptionTimezone))
-              .filter((date) => !Number.isNaN(date.getTime()))
-              .map((date) => date.toISOString()),
-          };
-        })(),
-        ...(properties.get("LOCATION")
-          ? { location: properties.get("LOCATION")!.slice(0, 300) }
-          : {}),
-        ...(properties.get("DESCRIPTION")
-          ? { notes: properties.get("DESCRIPTION")!.slice(0, 250_000) }
-          : {}),
-        provenance: {
-          actor: "source",
-          source: file.name,
-          importedAt: Date.now(),
-        },
-      });
-    });
-    return {
-      events,
-      imported: events.length,
-      skipped: blocks.length - events.length,
-      warnings,
-      originalName: file.name,
-    };
+    return readIcs(source, file.name, layerId, options.timezone);
   }
 
   if (extension !== "csv") {
@@ -277,5 +314,27 @@ export function exportTimetableIcs(
     lines.push("END:VEVENT");
   });
   lines.push("END:VCALENDAR");
-  return lines.join("\r\n");
+  return lines.map(foldIcsLine).join("\r\n");
+}
+
+/** Lines past 75 bytes continue on the next line after a space (RFC 5545 3.1), never mid-character. */
+function foldIcsLine(line: string) {
+  const encoder = new TextEncoder();
+  if (encoder.encode(line).length <= 75) return line;
+  const parts: string[] = [];
+  let current = "";
+  let bytes = 0;
+  for (const character of line) {
+    const size = encoder.encode(character).length;
+    // The first line holds 75 bytes; the ones after it 74, after their leading space.
+    if (bytes + size > (parts.length ? 74 : 75)) {
+      parts.push(current);
+      current = "";
+      bytes = 0;
+    }
+    current += character;
+    bytes += size;
+  }
+  parts.push(current);
+  return parts.join("\r\n ");
 }

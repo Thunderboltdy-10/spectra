@@ -1517,6 +1517,11 @@ async function handlePost(request: NextRequest) {
       // A copy is the reader's own: what they can see of the work now, filed
       // where they ask, with nothing shared and a note of where it came from.
       const artifactId = requireString(body.artifactId, "artifactId");
+      /* Edits that read Saved may still be only in the live room's log: fold
+         them into the stored content first, as a named version does, so the
+         copy holds what the reader sees. A reader who cannot write the work,
+         or one still being edited, copies the last stored content. */
+      await checkpointArtifactDurableContent(artifactId).catch(() => undefined);
       const source = (await spectraQuery("spectraArtifacts:get", { artifactId })) as {
         blueprintKey: string;
         title: string;

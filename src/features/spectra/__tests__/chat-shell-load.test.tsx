@@ -10,6 +10,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearThreadCache } from "../data/thread-cache";
 import { ChatShell } from "../pages/chat-shell";
 
 const mocks = vi.hoisted(() => {
@@ -242,6 +243,10 @@ beforeEach(() => {
   // Room for the header's commands, as on a desktop window.
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
   mocks.searchParams = new URLSearchParams();
+  // Home's address changes in the browser (chat-shell.tsx, replaceHomeAddress), not through the router.
+  window.history.replaceState(null, "", "/");
+  vi.spyOn(window.history, "replaceState").mockClear();
+  clearThreadCache();
   mocks.getThreads.mockReset();
   mocks.getOverview.mockReset();
   mocks.getThread.mockReset();
@@ -282,7 +287,7 @@ describe("ChatShell load states", () => {
     expect(
       await screen.findByText("This thread could not load"),
     ).toBeTruthy();
-    expect(mocks.router.replace).not.toHaveBeenCalledWith("/home");
+    expect(addressed()).not.toContain("/home");
   });
 
   it("answers a clarification in its existing conversation", async () => {
@@ -308,7 +313,7 @@ describe("ChatShell load states", () => {
         }),
       ),
     );
-    expect(mocks.router.replace).not.toHaveBeenCalledWith("/home");
+    expect(addressed()).not.toContain("/home");
   });
 
   it("does not start a new chat when a clarification has lost its thread", async () => {
@@ -328,7 +333,7 @@ describe("ChatShell load states", () => {
     render(<ChatShell />);
 
     await waitFor(() =>
-      expect(mocks.router.replace).toHaveBeenCalledWith("/home"),
+      expect(addressed()).toContain("/home"),
     );
     expect(screen.queryByText("Threads could not load")).toBeNull();
   });
@@ -489,7 +494,7 @@ describe("ChatShell thread actions", () => {
 
     expect(mocks.trash).toHaveBeenCalledWith(["node-1"]);
     await waitFor(() =>
-      expect(mocks.router.replace).toHaveBeenCalledWith("/home"),
+      expect(addressed()).toContain("/home"),
     );
     const [message, options] = mocks.toastSuccess.mock.calls.at(-1)!;
     expect(message).toBe("Thread moved to Trash.");
@@ -499,12 +504,15 @@ describe("ChatShell thread actions", () => {
     });
     expect(mocks.restore).toHaveBeenCalledWith(["node-1"]);
     await waitFor(() =>
-      expect(mocks.router.replace).toHaveBeenCalledWith(
-        "/home?threadId=saved-thread",
-      ),
+      expect(addressed()).toContain("/home?threadId=saved-thread"),
     );
   });
 });
+
+/** The addresses Home moved to, in order. */
+function addressed() {
+  return vi.mocked(window.history.replaceState).mock.calls.map((call) => String(call[2]));
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -541,6 +549,7 @@ describe("ChatShell primary conversation hydration", () => {
       expect(screen.getByText("Saved answer is available.")).toBeTruthy();
       expect(mocks.getThread).toHaveBeenCalledTimes(reads);
       expect(mocks.router.replace).not.toHaveBeenCalled();
+      expect(addressed()).toEqual([]);
     }
   });
 
@@ -573,7 +582,7 @@ describe("ChatShell primary conversation hydration", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByText("Your artifact could not load")).toBeNull());
     expect(screen.getByText("Saved answer is available.")).toBeTruthy();
-    expect(mocks.router.replace).not.toHaveBeenCalledWith("/home");
+    expect(addressed()).not.toContain("/home");
   });
 
   it("shows a primary read failure without waiting for supplementary context", async () => {

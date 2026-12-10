@@ -168,6 +168,9 @@ function sourcePlugin(files: readonly ReactSourceFile[]): Plugin {
 
 /** What a slip looks like, as against a type not spelled out: names, members, arguments and values that are not there. */
 const SLIPS = new Set([2300, 2304, 2305, 2307, 2339, 2349, 2451, 2454, 2551, 2552, 2554, 2555, 2588, 2614, 2724, 2741]);
+/* A file written in TypeScript asked for its types to be checked: a value of
+   the wrong type is a slip there too. JavaScript's inferred types stay quiet. */
+const TYPED_SLIPS = new Set([2322, 2345, 2353, 2367]);
 const LIBRARY_TYPES = CODE_LIBRARIES.filter((library) => !library.name.startsWith("react")).flatMap((library) => [library.name, `${library.name}/*`]);
 
 /**
@@ -285,7 +288,15 @@ export function typecheckSource(files: readonly ReactSourceFile[]) {
   const blind = diagnostics.some((diagnostic) => diagnostic.code === 2318 || diagnostic.code === 6053);
   const result = blind
     ? []
-    : diagnostics.filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error && diagnostic.file && virtualFiles.has(key(diagnostic.file.fileName)) && SLIPS.has(diagnostic.code)).map(payload);
+    : diagnostics
+        .filter(
+          (diagnostic) =>
+            diagnostic.category === ts.DiagnosticCategory.Error &&
+            diagnostic.file &&
+            virtualFiles.has(key(diagnostic.file.fileName)) &&
+            (SLIPS.has(diagnostic.code) || (TYPED_SLIPS.has(diagnostic.code) && /\.tsx?$/i.test(diagnostic.file.fileName))),
+        )
+        .map(payload);
   if (TYPECHECK_CACHE.size >= 80)
     TYPECHECK_CACHE.delete(TYPECHECK_CACHE.keys().next().value!);
   TYPECHECK_CACHE.set(cacheKey, result);

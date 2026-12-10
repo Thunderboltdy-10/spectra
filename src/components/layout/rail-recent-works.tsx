@@ -12,21 +12,20 @@ import { presentWork, workTypeMeta, type PresentedWorkType } from "@/features/sp
 import { formatRelativeTime } from "@/features/spectra/components/spectra-view-model";
 import { spectraBus } from "@/features/spectra/events";
 import { editedWorks, subscribeEditedWorks } from "@/features/spectra/today/recent-edits";
-import { matchesAllWords, mergeMeaningMatches, semanticTargetId, useMeaningHits } from "@/features/spectra/semantic/meaning-matches";
 
 /*
  * The works touched last, above the threads. This is read once and again when
  * something says it moved, not subscribed to: every checkpoint of every work
  * would otherwise run it again. An edit on this device shows straight away,
- * before the server has heard of it. Searching looks through these first, then
- * asks once for the rest of the Library by name.
+ * before the server has heard of it. Its search is the command bar, on
+ * artifacts alone.
  */
 
 const SHOWN = 5;
 const FETCHED = 12;
 const REFRESH_MS = 20_000;
-const SEARCH_AFTER_MS = 260;
-const FOUND = 8;
+/** Coming back to the window reads again unless it just did: another tab may have removed a work. */
+const RETURN_MS = 2_000;
 
 type RecentWork = { workId: string; title: string; typeKey: string | null; nativeFormat?: string; activityAt: number; place?: string };
 
@@ -41,16 +40,12 @@ export function RailRecentWorks() {
   const lastRead = useRef(0);
   const edited = useSyncExternalStore(subscribeEditedWorks, editedWorks, editedWorks);
   const editedSeen = useRef(edited);
-  const [searching, setSearching] = useState(false);
-  const [term, setTerm] = useState("");
-  const [found, setFound] = useState<RecentWork[] | null>(null);
-  const field = useRef<HTMLInputElement>(null);
 
   const read = useCallback(
-    (force: boolean) => {
+    (force: boolean, floor = REFRESH_MS) => {
       if (!isAuthenticated) return;
       const now = Date.now();
-      if (!force && now - lastRead.current < REFRESH_MS) return;
+      if (!force && now - lastRead.current < floor) return;
       lastRead.current = now;
       void convex
         .query(api.orgTree.recentWorks, { limit: FETCHED })
@@ -69,12 +64,21 @@ export function RailRecentWorks() {
 
   useEffect(() => {
     const again = () => read(true);
-    const focus = () => read(false);
-    const offs = [spectraBus.on("threads.changed", again), spectraBus.on("workspaces.changed", again)];
-    window.addEventListener("focus", focus);
+    const back = () => {
+      if (document.visibilityState === "visible") read(false, RETURN_MS);
+    };
+    const offs = [
+      spectraBus.on("threads.changed", again),
+      spectraBus.on("workspaces.changed", again),
+      // A work that turned out to be gone leaves the list at once.
+      spectraBus.on("work.unavailable", ({ workId }) => setWorks((current) => current?.filter((work) => work.workId !== workId) ?? current)),
+    ];
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
     return () => {
       offs.forEach((off) => off());
-      window.removeEventListener("focus", focus);
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
     };
   }, [read]);
 
@@ -87,69 +91,19 @@ export function RailRecentWorks() {
     [edited, works],
   );
 
-  const wanted = term.trim().toLowerCase();
-  useEffect(() => {
-    setFound(null);
-    if (wanted.length < 2 || !isAuthenticated) return;
-    let live = true;
-    const timer = window.setTimeout(() => {
-      void convex
-        .query(api.orgTree.search, { term: wanted, kinds: ["work"], limit: FOUND })
-        .then(({ results }) => {
-          if (!live) return;
-          setFound(
-            results.flatMap((row) =>
-              row.sourceId ? [{ workId: row.sourceId, title: row.name, typeKey: row.typeKey ?? null, activityAt: row.updatedAt ?? 0 }] : [],
-            ),
-          );
-        })
-        .catch(() => live && setFound([]));
-    }, SEARCH_AFTER_MS);
-    return () => {
-      live = false;
-      window.clearTimeout(timer);
-    };
-  }, [convex, isAuthenticated, wanted]);
-
-  const meaning = useMeaningHits(isAuthenticated ? wanted : "", ["artifact"]);
-  const matches = useMemo(() => {
-    if (!wanted) return null;
-    const recent = (works ?? []).filter((work) => matchesAllWords(work.title, wanted));
-    const seen = new Set(recent.map((work) => work.workId));
-    return mergeMeaningMatches({
-      literal: [...recent, ...(found ?? []).filter((work) => !seen.has(work.workId))],
-      hits: meaning.hits,
-      known: works ?? [],
-      idOf: (work) => work.workId,
-      extra: (hit) => ({ workId: semanticTargetId(hit), title: hit.title, typeKey: hit.subtype ?? null, activityAt: hit.updatedAt ?? 0 }),
-      limit: FOUND,
-    });
-  }, [found, meaning.hits, wanted, works]);
-
-  const closeSearch = () => {
-    setSearching(false);
-    setTerm("");
-  };
-
-  if (works !== null && !shown.length && !searching) return null;
-  const listed = matches ?? shown;
+  if (works !== null && !shown.length) return null;
   return (
     <section aria-label="Recent artifacts" className="mb-3">
       <div className="flex h-7 items-center gap-1 pl-2.5 pr-1">
         <h2 className="min-w-0 flex-1 truncate text-micro font-medium text-[var(--text-tertiary)]">Recent</h2>
-        <Tooltip label={searching ? "Stop searching" : "Search your artifacts"} side="right">
+        <Tooltip label="Search your artifacts" side="right">
           <button
             type="button"
-            aria-label={searching ? "Stop searching" : "Search your artifacts"}
-            aria-expanded={searching}
-            onClick={() => {
-              if (searching) return closeSearch();
-              setSearching(true);
-              requestAnimationFrame(() => field.current?.focus());
-            }}
+            aria-label="Search your artifacts"
+            onClick={() => spectraBus.emit("shell.openCommandBar", { only: "works" })}
             className="grid size-6 place-items-center rounded-chip text-[var(--text-secondary)] outline-none transition-colors hover:bg-[var(--bg-desk-hover)] hover:text-[var(--text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring-color)]"
           >
-            <Icon name={searching ? "close" : "search"} size={13} />
+            <Icon name="search" size={13} />
           </button>
         </Tooltip>
         <Tooltip label="New artifact" side="right">
@@ -163,33 +117,7 @@ export function RailRecentWorks() {
           </button>
         </Tooltip>
       </div>
-      {searching ? (
-        <div className="mb-1 px-1">
-          <input
-            ref={field}
-            type="search"
-            value={term}
-            onChange={(event) => setTerm(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                closeSearch();
-              }
-            }}
-            onBlur={() => {
-              if (!term.trim()) setSearching(false);
-            }}
-            placeholder="Find an artifact"
-            aria-label="Find an artifact"
-            className="h-8 w-full rounded-control border border-[var(--border-subtle)] bg-[var(--bg-primary)] px-2.5 text-caption text-[var(--text-primary)] outline-none placeholder:text-[var(--text-tertiary)] focus:border-[var(--border-strong)]"
-          />
-        </div>
-      ) : null}
-      {matches && !matches.length ? (
-        <p className="px-2.5 py-1 text-caption leading-5 text-[var(--text-tertiary)]">
-          {wanted.length >= 2 && (found === null || meaning.loading) ? "Looking…" : "Nothing matches that."}
-        </p>
-      ) : works === null ? (
+      {works === null ? (
         <ul aria-hidden className="space-y-px">
           {Array.from({ length: 3 }, (_, index) => (
             <li key={index} className="flex h-8 items-center gap-2.5 px-2.5">
@@ -200,7 +128,7 @@ export function RailRecentWorks() {
         </ul>
       ) : (
         <ul className="space-y-px">
-          {listed.map((work) => (
+          {shown.map((work) => (
             <li key={work.workId}>
               <Link
                 href={`/library/${encodeURIComponent(work.workId)}`}

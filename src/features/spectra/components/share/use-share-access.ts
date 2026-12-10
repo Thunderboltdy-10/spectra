@@ -127,13 +127,22 @@ export function useShareAccess({
   const beforeShareRef = useRef(beforeShare);
   beforeShareRef.current = beforeShare;
   const invite = useCallback(
-    (people: SpectraSchoolMember[], level: ShareLevel, message: string) =>
-      change(
-        "invite",
-        async () => {
+    async (people: SpectraSchoolMember[], level: ShareLevel, message: string) => {
+      setBusyKey("invite");
+      const sent: SpectraSchoolMember[] = [];
+      const failed: SpectraSchoolMember[] = [];
+      let reason = "";
+      try {
+        try {
           await beforeShareRef.current?.();
-          // One invitation each: a person already invited elsewhere still gets theirs.
-          for (const person of people) {
+        } catch (error) {
+          toast.error(failure(error, "Could not send the invitation."));
+          return undefined;
+        }
+        // One invitation each: a person already invited elsewhere still gets theirs, and one
+        // that fails doesn't hide the ones that went through.
+        for (const person of people) {
+          try {
             await postSpectra({
               action: "inviteShare",
               resourceType,
@@ -142,13 +151,26 @@ export function useShareAccess({
               level,
               message: message.trim() || undefined,
             });
+            sent.push(person);
+          } catch (error) {
+            failed.push(person);
+            reason ||= failure(error, "Could not send the invitation.");
           }
-          return people;
-        },
-        (sent) => (sent.length === 1 ? `Invitation sent to ${sent[0]!.name}.` : `Invitations sent to ${sent.length} people.`),
-        "Could not send the invitation.",
-      ),
-    [change, resourceId, resourceType],
+        }
+        if (sent.length) {
+          await refresh(true);
+          await onChanged?.();
+        }
+        const who = (list: SpectraSchoolMember[]) => (list.length === 1 ? list[0]!.name : `${list.length} people`);
+        if (!failed.length) toast.success(sent.length === 1 ? `Invitation sent to ${sent[0]!.name}.` : `Invitations sent to ${sent.length} people.`);
+        else if (!sent.length) toast.error(reason);
+        else toast.warning(`Invited ${who(sent)}. Couldn't invite ${who(failed)}: ${reason}`);
+        return { sent, failed };
+      } finally {
+        setBusyKey(null);
+      }
+    },
+    [onChanged, refresh, resourceId, resourceType],
   );
 
   const changeLevel = useCallback(
@@ -230,7 +252,7 @@ export function useShareAccess({
         "link:create",
         async () => {
           await beforeShareRef.current?.();
-          return postSpectra<{ url: string }>({
+          return postSpectra<{ url: string; linkId?: string }>({
             action: "createPublicLink",
             resourceType,
             resourceId,
@@ -240,7 +262,7 @@ export function useShareAccess({
         "Link made. Copy it now: it is shown only once.",
         "Could not make the link.",
       );
-      return result ? new URL(result.url, window.location.origin).toString() : null;
+      return result ? { url: new URL(result.url, window.location.origin).toString(), linkId: result.linkId } : null;
     },
     [change, resourceId, resourceType],
   );

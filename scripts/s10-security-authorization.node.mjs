@@ -106,6 +106,9 @@ test("brief transient failure preserves only the remaining last-success lease", 
   } finally { f.guard.dispose(); }
 });
 
+/** The gateway counts connections and bytes; these hooks only need it to listen. */
+const quietMeter = { opened: () => {}, closed: () => {}, bytes: () => {}, flush: async () => {} };
+
 test("the real message hook rejects a queued edit that expires while waiting", async () => {
   const source = readFileSync(new URL("./collaboration-gateway.mjs", import.meta.url), "utf8");
   const start = source.indexOf("  async beforeHandleMessage({");
@@ -117,7 +120,7 @@ test("the real message hook rejects a queued edit that expires while waiting", a
   const hook = new Function(
     "reauthorize", "extractYjsUpdate", "acquireDocumentMessage",
     "isNativeArtifactDocument", "canonicalDurableUpdate", "messageQueue",
-    "releaseDocumentMessage", "rejectPeerUpdate", "process",
+    "releaseDocumentMessage", "rejectPeerUpdate", "process", "meter",
     `const shuttingDown = false; return ({${source.slice(start, end)}}).beforeHandleMessage;`,
   )(
     context => f.guard.require(context),
@@ -129,6 +132,7 @@ test("the real message hook rejects a queued edit that expires while waiting", a
     () => {},
     (_connection, reason) => rejected.push(reason),
     { stderr: { write: () => {} } },
+    quietMeter,
   );
   try {
     await assert.rejects(hook({ context: f.context, document: {}, update: new Uint8Array([1]), socketId: "fixture", connection: f.connection }), /AUTHORIZATION_UNAVAILABLE/);
@@ -155,10 +159,10 @@ test("the real connected hook expires a quiet socket while the real policy sweep
   const sweepEnd = source.indexOf("const policySweep =", sweepStart);
   assert(connectedStart >= 0 && connectedEnd > connectedStart && sweepStart >= 0 && sweepEnd > sweepStart);
   const connected = new Function("reauthorize", "activeConnections", "authorizationGuard",
-    "openDocuments", "durableHeadKey", "catchUpCanonicalRoom", "forceCanonicalReconnect", "collaborationFailureMessage",
+    "openDocuments", "durableHeadKey", "catchUpCanonicalRoom", "forceCanonicalReconnect", "collaborationFailureMessage", "meter",
     `return ({${source.slice(connectedStart, connectedEnd)}}).connected;`)(
     value => guard.require(value), activeConnections, guard,
-    new Map(), () => "fixture-room", async () => {}, () => {}, String,
+    new Map(), () => "fixture-room", async () => {}, () => {}, String, quietMeter,
   );
   const sweep = new Function("activeConnections", "bridge", "refreshAuthorization",
     `let policySweepRunning = false; let policySweepWaiting = null; ${source.slice(sweepStart, sweepEnd)} return enforceActivePolicyVersions;`)(

@@ -2,8 +2,8 @@
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
-const LIFT_MS = 640;
-const RISE_MS = 520;
+const LIFT_MS = 420;
+const RISE_MS = 460;
 const EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 /**
@@ -35,17 +35,18 @@ export function HomeLead({ leaving, onGone, children }: { leaving: boolean; onGo
     }
     const lift = lead.animate(
       [
-        { transform: "translateY(0)", opacity: 1 },
-        { transform: `translateY(${-(box.bottom - frame.top) * 0.55}px)`, opacity: 0 },
+        // A short lift as it fades: the day steps back rather than being pushed off the page.
+        { transform: "translateY(0)", opacity: 1, easing: "cubic-bezier(0.4, 0, 0.6, 1)" },
+        { transform: "translateY(-36px) scale(0.99)", opacity: 0 },
       ],
       { duration: LIFT_MS, easing: EASE, fill: "forwards" },
     );
     conversation?.animate(
       [
-        { transform: "translateY(56px)", opacity: 0 },
+        { transform: "translateY(20px)", opacity: 0 },
         { transform: "translateY(0)", opacity: 1 },
       ],
-      { duration: RISE_MS, delay: 90, easing: EASE, fill: "backwards" },
+      { duration: RISE_MS, delay: 140, easing: EASE, fill: "backwards" },
     );
     lift.onfinish = () => goneRef.current();
     return () => lift.cancel();

@@ -18,7 +18,8 @@ export const ROLE = { student: "Student", teacher: "Teacher", school_admin: "Sch
 const NOTE_LIMIT = 500;
 
 export function useMemberSearch(query: string) {
-  const [members, setMembers] = useState<SpectraSchoolMember[]>([]);
+  // The results with the words they answer: names from an earlier search never show for a newer one.
+  const [found, setFound] = useState<{ needle: string; members: SpectraSchoolMember[] }>({ needle: "", members: [] });
   const [searching, setSearching] = useState(false);
   const sequence = useRef(0);
 
@@ -26,7 +27,7 @@ export function useMemberSearch(query: string) {
     const needle = query.trim();
     const current = ++sequence.current;
     if (needle.length < 2) {
-      setMembers([]);
+      setFound({ needle: "", members: [] });
       setSearching(false);
       return;
     }
@@ -34,7 +35,7 @@ export function useMemberSearch(query: string) {
     const timeout = window.setTimeout(() => {
       void searchSpectraSchoolMembers(needle)
         .then((result) => {
-          if (current === sequence.current) setMembers(result.members);
+          if (current === sequence.current) setFound({ needle, members: result.members });
         })
         .catch((error) => {
           if (current === sequence.current) toast.error(error instanceof Error ? error.message : "Could not search your school.");
@@ -46,7 +47,8 @@ export function useMemberSearch(query: string) {
     return () => window.clearTimeout(timeout);
   }, [query]);
 
-  return { members, searching };
+  const members = found.needle === query.trim() ? found.members : [];
+  return { members, searching: searching || (query.trim().length >= 2 && found.needle !== query.trim()) };
 }
 
 export function ShareInvite({
@@ -82,10 +84,11 @@ export function ShareInvite({
     input.current?.focus();
   };
   const send = async () => {
-    const sent = await access.invite(chosen, level, note);
-    if (!sent) return;
-    setChosen([]);
-    setNote("");
+    const result = await access.invite(chosen, level, note);
+    if (!result?.sent.length) return;
+    // Keep only the people still to invite, so trying again doesn't invite anyone twice.
+    setChosen(result.failed);
+    if (!result.failed.length) setNote("");
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {

@@ -189,7 +189,12 @@ export function SyncBoard() {
     ...cloudRows.filter((row) => row.state === "settled").map(fromCloud),
   ].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
 
-  const keep = (line: Line) => !only || line.sourceKey === only;
+  // Filter chips only for sources that have something here.
+  const present = new Set([...waiting, ...onTheWay, ...recent].map((line) => line.sourceKey));
+  const chips = [...known.values()].filter((source) => present.has(source.key));
+  // A chosen source that has nothing left here (or no chip to undo it) stops filtering.
+  const active = only && chips.length > 1 && chips.some((source) => source.key === only) ? only : null;
+  const keep = (line: Line) => !active || line.sourceKey === active;
   const shownWaiting = waiting.filter(keep);
   const shownWay = onTheWay.filter(keep);
   const shownRecent = recent.filter(keep);
@@ -212,10 +217,6 @@ export function SyncBoard() {
     return [...seen.values()].sort((a, b) => b.at - a.at);
   })();
 
-  // Filter chips only for sources that have something here.
-  const present = new Set([...waiting, ...onTheWay, ...recent].map((line) => line.sourceKey));
-  const chips = [...known.values()].filter((source) => present.has(source.key));
-
   return (
     <div className="cx-board" data-spectra-section="activity" aria-busy={loading || undefined}>
       <p className="cx-sentence" role="status" data-line={waiting.length ? "needs-you" : onTheWay.length ? "syncing" : "synced"}>
@@ -232,7 +233,7 @@ export function SyncBoard() {
 
       {chips.length > 1 ? (
         <div className="cx-filter" role="group" aria-label="Show activity from">
-          <button type="button" className="cx-filter-chip" aria-pressed={!only} onClick={() => setOnly(null)}>
+          <button type="button" className="cx-filter-chip" aria-pressed={!active} onClick={() => setOnly(null)}>
             Everything
           </button>
           {chips.map((source) => (
@@ -240,9 +241,9 @@ export function SyncBoard() {
               key={source.key}
               type="button"
               className="cx-filter-chip"
-              aria-pressed={only === source.key}
+              aria-pressed={active === source.key}
               style={{ "--cx-tint": sourceTint(source) } as CSSProperties}
-              onClick={() => setOnly(only === source.key ? null : source.key)}
+              onClick={() => setOnly(active === source.key ? null : source.key)}
             >
               <Icon name={source.glyph} size={12} />
               {source.name}
@@ -297,7 +298,7 @@ export function SyncBoard() {
               </h2>
               <ul className="cx-last">
                 {lastBySource.map(({ source, at, today: count }) => (
-                  <li key={source.key} className="cx-last-row" data-dim={(only && only !== source.key) || undefined}>
+                  <li key={source.key} className="cx-last-row" data-dim={(active && active !== source.key) || undefined}>
                     <span className="cx-last-glyph" aria-hidden style={{ "--cx-tint": sourceTint(source) } as CSSProperties}>
                       <Icon name={source.glyph} size={13} />
                     </span>

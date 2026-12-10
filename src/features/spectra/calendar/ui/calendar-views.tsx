@@ -32,7 +32,8 @@ function daysOf(item: CalendarItem) {
   const first = dayKeyOf(item.startAt);
   if (!item.allDay || item.endAt === undefined || item.endAt - item.startAt <= 86_400_000) return [first];
   const out: number[] = [];
-  for (let day = first; day < item.endAt && out.length < 42; day = addLocalDays(day, 1)) out.push(day);
+  // A term-long event still reaches the weeks at its end.
+  for (let day = first; day < item.endAt && out.length < 400; day = addLocalDays(day, 1)) out.push(day);
   return out;
 }
 

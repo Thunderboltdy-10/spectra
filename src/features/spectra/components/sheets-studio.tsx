@@ -790,7 +790,7 @@ export const SheetsStudio = memo(function SheetsStudio({
    * their formulas, their formats — so the block is kept here as well.
    */
   const [clipboardBlock, setClipboardBlock] = useState<
-    (ClipboardBlock & { cut?: boolean; text: string }) | null
+    (ClipboardBlock & { cut?: boolean; text: string; sheetId?: string }) | null
   >(null);
   const [copiedFormat, setCopiedFormat] = useState<SheetCellFormat | null>(
     null,
@@ -1698,9 +1698,11 @@ export const SheetsStudio = memo(function SheetsStudio({
 
   async function pasteSelection(text?: string) {
     if (locked) return;
+    // A copied range keeps its blank rows, so the rows below them land where they were.
     const rows = parseDelimited(
       text ?? (await navigator.clipboard.readText()),
       "\t",
+      { keepBlankRows: true },
     );
     const origin = normalizedSelection.start;
     const blocked: string[] = [];
@@ -2433,6 +2435,7 @@ export const SheetsStudio = memo(function SheetsStudio({
     const rows = parseDelimited(
       await file.text(),
       file.name.toLowerCase().endsWith(".tsv") ? "\t" : ",",
+      { keepBlankRows: true },
     );
     if (!rows.length) {
       throw new Error("No tabular rows were found in that file.");
@@ -3097,7 +3100,7 @@ export const SheetsStudio = memo(function SheetsStudio({
     const text = selectionText();
     // A copy, not the live selection: the clipboard has to keep the shape that
     // was copied even after the selection moves.
-    setClipboardBlock({ range: selectionCopy(), cells, cut, text });
+    setClipboardBlock({ range: selectionCopy(), cells, cut, text, sheetId: activeSheet.id });
     // The caller puts `text` on the system clipboard: a native copy/cut event
     // synchronously, a toolbar click through the async clipboard API.
     return text;
@@ -3140,12 +3143,38 @@ export const SheetsStudio = memo(function SheetsStudio({
       (address) => calculated.get(`${activeSheet.id}:${address}`)?.value,
     );
     let cells = result.cells;
-    if (clipboardBlock.cut && mode !== "formats") {
+    const moving = clipboardBlock.cut && mode !== "formats";
+    const fromOtherSheet = moving && clipboardBlock.sheetId !== undefined && clipboardBlock.sheetId !== activeSheet.id;
+    if (moving && !fromOtherSheet) {
+      // A cut empties where it came from, except where the paste just landed.
+      const from = normalizeRange(clipboardBlock.range);
+      const to = normalizedSelection.start;
+      const rows = from.end.row - from.start.row;
+      const columns = from.end.column - from.start.column;
       cells = { ...cells };
-      for (const address of Object.keys(clipboardBlock.cells))
-        delete cells[address];
+      for (const address of Object.keys(clipboardBlock.cells)) {
+        const at = parseAddress(address);
+        const landed = at && at.row >= to.row && at.row <= to.row + rows && at.column >= to.column && at.column <= to.column + columns;
+        if (!landed) delete cells[address];
+      }
     }
-    applyCells({ ...result, cells }, "Paste");
+    const pasted = applyCells({ ...result, cells }, "Paste");
+    if (pasted && fromOtherSheet) {
+      // Cut on one sheet, pasted on another: the cells leave the sheet they were cut from.
+      const latest = workbookRef.current;
+      commit(
+        {
+          ...latest,
+          sheets: latest.sheets.map((sheet) => {
+            if (sheet.id !== clipboardBlock.sheetId) return sheet;
+            const left = { ...sheet.cells };
+            for (const address of Object.keys(clipboardBlock.cells)) delete left[address];
+            return { ...sheet, cells: left };
+          }),
+        },
+        false,
+      );
+    }
     if (clipboardBlock.cut) setClipboardBlock(null);
   }
 

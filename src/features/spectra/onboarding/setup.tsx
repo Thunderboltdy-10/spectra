@@ -446,7 +446,7 @@ function PassportStep({ onDone, onBack }: { onDone: () => void; onBack?: () => v
   return (
     <StepFrame
       title="What your AI knows"
-      about="Used ChatGPT, Claude or Gemini? Spectra can start from what they already know about you. Stop whenever you like: it picks up here, or in your Passport."
+      about="Already use ChatGPT, Claude or Gemini? Bring what they know about you, so Spectra feels like yours from the first message. Stop whenever you like and pick up later in your Passport."
       actions={
         <Actions onBack={onBack}>
           <Button variant="primary" onClick={onDone}>

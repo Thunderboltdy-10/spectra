@@ -196,8 +196,9 @@ export async function listFolders(connectionId: string): Promise<MailFolder[]> {
 const FILTER_WORDS: Record<Exclude<ListFilter, null>, string> = { unread: "is:unread", attachments: "has:attachment", flagged: "is:starred" };
 
 /** A page of one label, newest first. */
-export async function listMessages(connectionId: string, folderId: string, filter: ListFilter, next?: string | null): Promise<MailPage> {
-  const query = new URLSearchParams({ maxResults: String(PAGE_SIZE) });
+export async function listMessages(connectionId: string, folderId: string, filter: ListFilter, next?: string | null, size = PAGE_SIZE): Promise<MailPage> {
+  // Each email listed is one more read of its headers: a page is only as big as asked.
+  const query = new URLSearchParams({ maxResults: String(Math.max(1, Math.min(PAGE_SIZE, size))) });
   if (folderId !== "ALL") query.append("labelIds", folderId);
   if (filter) query.set("q", FILTER_WORDS[filter]);
   if (next) query.set("pageToken", next);

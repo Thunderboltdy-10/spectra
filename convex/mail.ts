@@ -9,6 +9,7 @@ import { abilityStates, CONNECTION_PALETTE } from "./connectionsShared";
 import { raiseNeedsYou, settleNeedsYou } from "./needsYou";
 import { storeChannelRow } from "./providerChannelsShared";
 import { SORT_BACKLOG } from "../src/features/spectra/mail/sorting";
+import { dropKept, queueKeep } from "./mailStore";
 
 /*
  * Mail (docs/workspace/05-mail.md). Spectra is not a mail server: received
@@ -231,6 +232,8 @@ export const checkOnOpen = mutation({
     // Exactly one default while any is left.
     const left = await ctx.db.query("mailboxes").withIndex("by_account", (q) => q.eq("accountId", accountId)).take(BOXES_PER_ACCOUNT);
     if (left.length && !left.some((row) => row.isDefault)) await ctx.db.patch(left[0]!._id, { isDefault: true, updatedAt: at });
+    // Opening Mail catches the kept copy up, where no ping came (local, or a lapsed watch).
+    for (const row of left) await queueKeep(ctx, row, at);
     return { created, removed };
   },
 });
@@ -289,6 +292,7 @@ export const dropDigestPage = internalMutation({
  */
 async function dropMailbox(ctx: MutationCtx, box: Doc<"mailboxes">) {
   await dropDigests(ctx, box._id);
+  await dropKept(ctx, box._id);
   await ctx.db.delete(box._id);
   for (const state of ["draft", "scheduled", "failed"] as const) {
     const rows = await ctx.db.query("emailEnvelopes")
@@ -312,7 +316,9 @@ export async function dropMailboxesOf(ctx: MutationCtx, connectionId: Id<"cloudC
 export async function bumpMailbox(ctx: MutationCtx, connectionId: Id<"cloudConnections">, at: number) {
   const row = await ctx.db.query("mailboxes").withIndex("by_connection", (q) => q.eq("connectionId", connectionId)).first();
   if (!row) return false;
-  await ctx.db.patch(row._id, { version: row.version + 1, lastPingAt: at, updatedAt: at });
+  // A ping is news: a read that had given up tries again.
+  await ctx.db.patch(row._id, { version: row.version + 1, lastPingAt: at, updatedAt: at, keepFailures: undefined });
+  await queueKeep(ctx, { ...row, keepFailures: undefined }, at);
   return true;
 }
 
@@ -817,6 +823,19 @@ export const keepDigest = mutation({
   },
 });
 
+/** How many emails the person sent from Spectra between two instants: for Your week. */
+export const sentBetween = query({
+  args: { from: v.number(), to: v.number() },
+  handler: async (ctx, { from, to }) => {
+    const accountId = await maybeMe(ctx);
+    if (!accountId) return 0;
+    const rows = await ctx.db.query("emailEnvelopes")
+      .withIndex("by_account_state_updated", (q) => q.eq("accountId", accountId).eq("state", "sent").gte("updatedAt", from))
+      .take(500);
+    return rows.filter((row) => (row.sentAt ?? row.updatedAt) >= from && (row.sentAt ?? row.updatedAt) < to).length;
+  },
+});
+
 /* ---------------------------------------------------------------- Sweeping */
 
 /** The nightly sweeper: sent emails 30 days after sending, and digests past their time. */
@@ -827,8 +846,11 @@ export async function sweepMail(ctx: MutationCtx, now: number, limit: number) {
   for (const row of sent) await ctx.db.delete(row._id);
   const digests = await ctx.db.query("mailDigest").withIndex("by_expires", (q) => q.lt("expiresAt", now)).take(limit);
   for (const row of digests) await ctx.db.delete(row._id);
+  const kept = await ctx.db.query("mailMessages").withIndex("by_expires", (q) => q.lt("expiresAt", now)).take(limit);
+  for (const row of kept) await ctx.db.delete(row._id);
   const removed: Record<string, number> = {};
   if (sent.length) removed.emailEnvelopes = sent.length;
   if (digests.length) removed.mailDigest = digests.length;
-  return { removed, more: sent.length === limit || digests.length === limit };
+  if (kept.length) removed.mailMessages = kept.length;
+  return { removed, more: sent.length === limit || digests.length === limit || kept.length === limit };
 }

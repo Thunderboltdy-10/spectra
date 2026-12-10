@@ -3,7 +3,7 @@
 import { AnalyticsSkeleton } from "@/components/ui/page-skeletons";
 import { workClick } from "@/features/spectra/components/side-open";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdaptiveBar, type BarCommand, type CollapseStep } from "@/components/ui/adaptive-bar";
 import { Segmented } from "@/components/ui/segmented";
 import {
@@ -125,21 +125,26 @@ function leadLine(payload: AnalyticsPayload, days: Window) {
 
 export function AnalyticsShell() {
   const [days, setDays] = useState<Window>(30);
-  const [payload, setPayload] = useState<AnalyticsPayload | null>(null);
+  // The numbers keep the range they were read for, so a label never runs ahead of them.
+  const [shown, setShown] = useState<{ payload: AnalyticsPayload; days: Window } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Only the latest request may answer: a slow 90-day read must not land over a later 7-day one.
+  const latest = useRef(0);
 
   const refresh = useCallback(async () => {
+    const request = ++latest.current;
     setLoading(true);
     setError(null);
     const to = Date.now();
     const from = to - days * 24 * 60 * 60_000;
     try {
-      setPayload(await loadAnalytics(from, to));
+      const payload = await loadAnalytics(from, to);
+      if (request === latest.current) setShown({ payload, days });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not load analytics.");
+      if (request === latest.current) setError(reason instanceof Error ? reason.message : "Could not load analytics.");
     } finally {
-      setLoading(false);
+      if (request === latest.current) setLoading(false);
     }
   }, [days]);
 
@@ -180,10 +185,11 @@ export function AnalyticsShell() {
         <AdaptiveBar commands={commands} plan={BAR_PLAN} label="Analytics commands" className="min-w-12" />
       </div>
       <div className="admin-page">
-        {error && !payload ? (
+        {/* A failed read for another range says so; one for the same range keeps the numbers already here. */}
+        {error && (!shown || shown.days !== days) ? (
           <ErrorPanel message={error} retry={() => void refresh()} />
-        ) : payload ? (
-          <AnalyticsBody payload={payload} days={days} />
+        ) : shown ? (
+          <AnalyticsBody payload={shown.payload} days={shown.days} />
         ) : (
           <AnalyticsSkeleton />
         )}

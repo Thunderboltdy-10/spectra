@@ -6,12 +6,14 @@ import { convexMutation, convexQuery } from "@/lib/convex-server";
 import type { MemoryHead } from "../../../../shared/memory-files";
 import {
   briefMessages,
+  isMonday,
   nextDay,
   parseBrief,
   plainBrief,
   zonedInstant,
   type BriefContext,
   type BriefContextItem,
+  type BriefWeek,
 } from "./daily-brief";
 
 /*
@@ -48,13 +50,17 @@ export async function gatherBriefContext(day: string, timeZone: string): Promise
   const farHorizon = zonedInstant(nextDay(day, LOOK_AHEAD_DAYS), "00:00", timeZone);
   const yesterday = (at: number | undefined) => at !== undefined && at >= yesterdayStart && at < todayStart;
 
-  const [threadPage, artifacts, calendar, school, workspaces, memory] = await Promise.all([
-    optional(convexQuery<object, unknown>("spectraThreads:list", { limit: 30 }), null),
+  const monday = isMonday(day);
+  const weekStart = zonedInstant(nextDay(day, -7), "00:00", timeZone);
+  const [threadPage, artifacts, calendar, school, workspaces, memory, mail, lastWeek] = await Promise.all([
+    optional(convexQuery<object, unknown>("spectraThreads:list", { limit: monday ? 60 : 30 }), null),
     optional(convexQuery<object, unknown>("spectraArtifacts:list", { placement: "all", limit: 40 }), null),
     optional(convexQuery<object, unknown>("calendar:overview", { from: todayStart, to: farHorizon }), null),
     optional(convexQuery<object, unknown>("school:tasks", { view: "current" }), null),
     optional(convexQuery<object, unknown>("spectraWorkspaces:list", {}), null),
     optional(readMemory(), ""),
+    optional(readMail(yesterdayStart - MAIL_DAYS * 86_400_000), [] as KeptMail[]),
+    monday ? optional(readLastWeek(weekStart, todayStart), null) : Promise.resolve(null),
   ]);
 
   const threads = rows(threadPage, "threads").filter((thread) => text(thread.status) === "active");
@@ -126,7 +132,51 @@ export async function gatherBriefContext(day: string, timeZone: string): Promise
       .filter((item) => item.status === "active")
       .map(agendaItem),
     ...(memory ? { memory } : {}),
+    ...(mail.length
+      ? {
+          mail: [...mail]
+            .sort((a, b) => Number(b.unread) - Number(a.unread) || b.receivedAt - a.receivedAt)
+            .map((email) => ({ id: `mail:${email.id}`, title: `${email.from}: ${email.subject}${email.unread ? " (unread)" : ""}`, note: email.snippet, at: email.receivedAt })),
+        }
+      : {}),
+    ...(lastWeek
+      ? {
+          week: {
+            ...lastWeek,
+            threads: threads
+              .filter((thread) => {
+                const at = num(thread.lastMessageAt) ?? num(thread.updatedAt) ?? 0;
+                return at >= weekStart && at < todayStart;
+              })
+              .map((thread) => ({ id: text(thread._id), title: text(thread.title) || "Untitled thread", note: plainTextFromStored(text(thread.summaryShort) || text(thread.previewText)) })),
+            works: works.filter((work) => (num(work.updatedAt) ?? 0) >= weekStart && (num(work.updatedAt) ?? 0) < todayStart).map(workItem),
+          } satisfies BriefWeek,
+        }
+      : {}),
   };
+}
+
+/** Email the brief weighs: the last few days of what was kept (convex/mailStore.ts). */
+const MAIL_DAYS = 3;
+const MAIL_READ = 25;
+type KeptMail = { id: string; from: string; subject: string; snippet: string; receivedAt: number; unread: boolean };
+
+async function readMail(since: number) {
+  return convexQuery<object, KeptMail[]>("mailStore:recent", { since, limit: MAIL_READ });
+}
+
+/** Last week's numbers that are not in the lists the brief already reads: what was due, and email. */
+async function readLastWeek(from: number, to: number): Promise<Omit<BriefWeek, "threads" | "works">> {
+  const [calendar, received, sent] = await Promise.all([
+    optional(convexQuery<object, unknown>("calendar:overview", { from, to }), null),
+    optional(convexQuery<object, KeptMail[]>("mailStore:recent", { since: from, limit: 60 }), [] as KeptMail[]),
+    optional(convexQuery<object, number>("mail:sentBetween", { from, to }), 0),
+  ]);
+  const due = rows(calendar, "items")
+    .map(calendarItemFromWire)
+    .filter((item) => DUE_KINDS.has(item.kind) && item.startAt !== undefined && item.startAt >= from && item.startAt < to)
+    .map((item) => ({ id: item.id, title: item.title, at: item.startAt, ...(item.status !== "active" ? { note: item.status } : {}) }));
+  return { due, emailsReceived: received.filter((mail) => mail.receivedAt < to).length, emailsSent: sent };
 }
 
 /** Topics read in full: the ones touched most lately, where "that task is done" lands. */
@@ -183,7 +233,13 @@ async function composeBrief(context: BriefContext, signal: AbortSignal) {
         ...written.suggestions,
         ...plain.suggestions.filter((move) => !written.suggestions.some((kept) => kept.kind === move.kind)),
       ].slice(0, Math.max(written.suggestions.length, 4));
-      return { recap: written.recap, ahead: written.ahead ?? plain.ahead, suggestions, ...(written.settled ? { settled: written.settled } : {}) };
+      return {
+        recap: written.recap,
+        ahead: written.ahead ?? plain.ahead,
+        ...(written.week ? { week: written.week } : {}),
+        suggestions,
+        ...(written.settled ? { settled: written.settled } : {}),
+      };
     } catch {
       // A failed attempt falls through to the next, then to the plain brief.
       if (signal.aborted) break;

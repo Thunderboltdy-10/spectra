@@ -11,9 +11,9 @@ import { runTabCard } from "./run-tabs";
 /*
  * The reply peek (ISLAND.md, "Sending"): when a thread finishes while its card
  * is not open, a small card rises out of its tab. The works the run made or
- * changed stand along its top as tabs, one press from opening; under them is
- * the start of what Spectra said at the end. It never takes focus, has no
- * header and no close button; it folds back into its tab after a while, and
+ * changed stand under its name, one press from opening; under them is what
+ * Spectra said at the end, as wide as it needs and a few lines tall. It never
+ * takes focus and has no close button; it folds back into its tab after a while, and
  * resting on it grows it into the whole thread.
  */
 
@@ -100,13 +100,18 @@ export const ReplyPeek = forwardRef<
       onMouseDown={(event) => event.preventDefault()}
       onClick={onOpen}
       className={cn(
-        "box-border w-[min(420px,calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] cursor-pointer overflow-hidden rounded-surface border border-[var(--card-border)] bg-[var(--card-paper)] shadow-[var(--shadow-lg)]",
+        // As wide as what it says, from a small sheet to Threads' preview width (thread-preview.tsx).
+        "box-border w-fit min-w-[min(280px,100%)] max-w-[min(420px,calc(100vw-var(--spectra-rail-width,0px)-var(--spectra-lead-width,0px)-var(--spectra-side-width,0px)-32px))] cursor-pointer overflow-hidden rounded-[var(--radius-xl)] border border-[var(--card-border)] bg-[var(--card-paper)] shadow-[var(--shadow-lg)]",
         "transition-opacity duration-200 ease-[var(--ease-standard)]",
         visible ? "opacity-100 delay-[110ms]" : "pointer-events-none opacity-0",
       )}
     >
+      <header className="flex items-baseline gap-3 px-4 pb-1 pt-3">
+        <span className="min-w-0 flex-1 truncate font-display text-subhead font-medium leading-5 text-[var(--text-primary)]">{title}</span>
+        <span className="shrink-0 text-micro text-[var(--text-tertiary)]">Just finished</span>
+      </header>
       {shown.length || line.canUndo ? (
-        <div data-peek-works className="flex items-center gap-1.5 border-b border-[var(--card-border-soft)] px-2 py-1.5">
+        <div data-peek-works className="flex items-center gap-1.5 px-3 py-1">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
             {shown.map((work) => {
               const meta = work.type === "calendar_event" ? CALENDAR_META : presentById(work.id, work.type as PresentedWorkType);
@@ -150,8 +155,8 @@ export const ReplyPeek = forwardRef<
           ref={bodyRef}
           data-peek-reply
           className={cn(
-            "max-h-[4.5rem] overflow-hidden px-4 py-2.5 text-ui leading-6 text-[var(--text-primary)]",
-            clipped && "[mask-image:linear-gradient(to_bottom,black_60%,transparent)]",
+            "max-h-[8.5rem] overflow-hidden whitespace-pre-line px-4 pb-3.5 pt-1 text-ui leading-6 text-[var(--text-primary)]",
+            clipped && "[mask-image:linear-gradient(to_bottom,black_65%,transparent)]",
           )}
         >
           {line.text}

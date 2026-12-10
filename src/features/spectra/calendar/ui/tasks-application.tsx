@@ -58,6 +58,8 @@ type Shown = TaskRow & {
 
 const LEAVE_MS = 900;
 const ARRIVE_MS = 1_400;
+/** Older tasks render a page at a time: a long backlog stays quick to open. */
+const OLD_PAGE = 200;
 
 async function calendarPost(body: Record<string, unknown>) {
   const response = await requestSpectra("/api/spectra/calendar", {
@@ -86,6 +88,7 @@ export function TasksApplication() {
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const [arrived, setArrived] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
+  const [oldShown, setOldShown] = useState(OLD_PAGE);
   const [showDone, setShowDone] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const addInput = useRef<HTMLInputElement>(null);
@@ -424,11 +427,18 @@ export function TasksApplication() {
                     <span className="tasks-group-count">{old.length}</span>
                   </button>
                   {showOld ? (
-                    <ul className="tasks-rows">
-                      {old.slice(0, 200).map((row, index) => (
-                        <TaskLine key={row.key} row={row as Shown} index={index} {...rowProps} />
-                      ))}
-                    </ul>
+                    <>
+                      <ul className="tasks-rows">
+                        {old.slice(0, oldShown).map((row, index) => (
+                          <TaskLine key={row.key} row={row as Shown} index={index} {...rowProps} />
+                        ))}
+                      </ul>
+                      {old.length > oldShown ? (
+                        <button type="button" className="tasks-fold-more" onClick={() => setOldShown((count) => count + OLD_PAGE)}>
+                          Show {Math.min(OLD_PAGE, old.length - oldShown)} more of {old.length - oldShown}
+                        </button>
+                      ) : null}
+                    </>
                   ) : null}
                 </section>
               ) : null}

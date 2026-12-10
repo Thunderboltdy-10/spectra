@@ -142,7 +142,8 @@ export type SpectraEvents = {
      stored preference). */
   "shell.sidebarCrowd": { crowded: boolean };
   "shell.focusSidebarSearch": Record<string, never>;
-  "shell.openCommandBar": Record<string, never>;
+  /** `only: "works"` opens it on artifacts alone (Recent's search in the sidebar). */
+  "shell.openCommandBar": { only?: "works" };
   /* Find a thread: the chat page's search, else the island's thread switcher (SHELL.md). */
   "threads.open": { query?: string; scope?: ThreadScope };
   /** Open the help panel for the page on screen (the ? beside its title, the ? key, Help in the account menu). */

@@ -3,7 +3,8 @@
 ## What the person sees
 
 **Mail** shows every connected inbox in one place, with a colour stripe per account. Reading uses the mail provider
-(Outlook, Gmail); Spectra is not a mail server and keeps no copy of received mail. Writing is different: an email is
+(Outlook, Gmail); Spectra is not a mail server. It keeps the words of received email (Kept email, below) so the AI
+can find and answer it, but pictures, files and the page itself come from the provider. Writing is different: an email is
 written as an **Email**, an artifact with Spectra's editor, so the AI can help, attachments can come straight from the
 Library, and it can be scheduled ("Send tomorrow at 8:00"). Emails never appear in the Library and never count as
 artifacts. Sent ones disappear from Spectra 30 days after sending; they stay in the account's own Sent folder.
@@ -113,19 +114,45 @@ in one day works.
   the unread count). An open Mail page sees the version change and fetches the list again from the provider; the rail
   badge shows the unread count from the same row. Nothing else is written.
 - Without pushes (local development), the page refreshes the list when opened and every 2 minutes while open.
-- When the AI or a scheduled send needs mail on the server (the mail tool in a conversation with the tab closed, the
-  morning brief), the server fetches only that email or that header list, for that call only.
+- The AI and the morning brief read the kept copy (below), not the provider.
+
+## Kept email
+
+Changed 2026-12-10 (was: received mail is never stored). The AI could only help with email it was handed, the brief
+couldn't see what waits for an answer, and Your week couldn't count it.
+
+- **What is kept**: per received email in the inbox, the sender, recipients, subject, received time, read flag, whether
+  it has files, and its words as plain text (`src/lib/connectors/mail-text.ts`: markup, styles and the quoted earlier
+  email cut), at most 12,000 characters (`MAIL_TEXT_CAP`). Never the HTML, pictures or files. Table `mailMessages`.
+- **When**: the same ping that bumps the mailbox row, and opening Mail, queue one read job (`mailStore`, run by the app
+  like the other connector jobs, `src/lib/connectors/mail-store.ts`). The first read keeps only the **newest 10**
+  (`PAGE`) and notes where the inbox stands (a Graph delta that starts now, Gmail's history id); later reads keep what
+  arrived since, 10 a round, at most 3 rounds in a row (`KEEP_ROUNDS`); removed emails go too. Older emails are kept
+  only as Mail's inbox list is scrolled to them: each further page of the list (10 emails) asks for the 10 before the
+  oldest kept (`keepOlder`). A mailbox not read for a week (`STALE_MS`) starts again from its newest 10, so coming
+  back after a year never pulls the year in. Pings within 20 s ride on a queued read.
+- **Failures** wait 1 min, 5 min, 30 min, 3 h, then stop until the next ping. A provider that forgot the cursor starts
+  again from the newest 10; a lost permission is not retried (Reconnect is the person's).
+- **How long**: a year from receiving (`KEEP_MS`), swept daily with the rest of mail (`sweepMail`). Dropping a mailbox
+  or erasing the account deletes its copies.
+- **Off switch**: Mail settings › "Let Spectra read my email", on by default for a readable inbox. Off deletes every
+  kept email and stops reading; on keeps the newest 10 again.
+- **Cost**: text only, about 2 KB an email after trimming, so a busy student inbox (~8,000 a year) is ~16 MB. Watch
+  the database size on the Convex plan; bodies can move to R2 (`blobStore`) if it matters.
+- **Reading it**: the AI's `read_mail` tool (search by words, what came in over the last days, one email whole); the
+  morning brief weighs the last 3 days (a `reply` suggestion drafts the answer); Your week counts last week's email.
 
 ## AI and Mail
 
-- Spectra reads an email only when asked: Ask Spectra on it, or the mail tool in a conversation.
+- Spectra reads kept email when it helps: asked in a conversation (`read_mail`), or the morning brief choosing what
+  waits for an answer. Switching kept email off stops both.
 - **Sort my inbox with AI** is off by default and appears in Mail settings. When on, new emails' headers and the first
   200 characters are sorted by the cheapest capable model, in batches, into a **Needs you** lane (asks for an answer or
   an action) and everything else. Its cost counts toward the person's AI use (06). Switching it on sorts only the
   newest 10 emails already in the inbox (`SORT_BACKLOG`); after that, only what arrives. Older pages are never sent,
   and Convex refuses to keep more of the old inbox than that (`mailboxes.sortingSince`).
-- The morning brief can mention emails waiting for an answer when the person switches "Include email" on in Settings ›
-  Your day.
+- The morning brief suggests replying to at most two emails that wait on the person (suggestion kind `reply`), and
+  on Mondays Your week counts last week's email.
 - Sorting and the brief keep a small digest per email (headers, the 200 characters, the lane) for 30 days. Without
   them, no digest exists.
 - The mail tool (07): search, read, draft (makes an Email draft), schedule (approval card), send (always an approval
@@ -140,7 +167,8 @@ in one day works.
 | Email bodies | The artifact's document, like any document |
 | Sorting digest | `mailDigest` (new), only while sorting or the brief option is on, 30 days |
 | Push subscriptions | `providerChannels` (03) |
-| Received email | Nowhere. The browser's memory while the page is open |
+| Received email, as shown | The browser's memory while the page is open, fetched from the provider |
+| Received email, kept as words | `mailMessages` (Kept email): headers and plain text, a year; the read cursor on `mailboxes` (`keepCursor`, `keptAt`, `keepFailures`) |
 
 ## Edge cases
 
@@ -161,7 +189,7 @@ in one day works.
 
 | Decision | Rule | What would change it |
 | --- | --- | --- |
-| Spectra is not a mail server; received mail is never stored, and the browser fetches it directly | WORKSPACE decision 14 | A school contract requiring an archive (it would be the school's archive) |
+| Spectra is not a mail server; the page fetches mail from the provider, and Spectra keeps only the words of received email, a year, to read and answer it | WORKSPACE decision 14 (changed 2026-12-10) | Database size per person passing what the plan allows: bodies move to R2 |
 | Emails are written as Email artifacts that live in Mail, not the Library | WORKSPACE decision 13 | None expected |
 | Spectra's drafts aren't copied to the provider's Drafts | A draft belongs to Spectra until sent; no two-way sync for a moving target | People asking to continue Spectra drafts on their phone: then drafts sync one way to the provider's Drafts |
 | Outlook first; Gmail send-only until Stage B | WORKSPACE decisions 15 and 16 | Pablo choosing to pay for Google's assessment earlier |
@@ -184,9 +212,9 @@ in one day works.
 
 ## Done when
 
-- An Outlook account shows its inbox with nothing stored in Convex beyond the mailbox row, and the network panel shows
-  the list and bodies coming from Microsoft, not from Spectra.
-- 30 new emails in a minute cost at most 6 mailbox writes.
+- An Outlook account shows its inbox from Microsoft (the network panel shows the list and bodies coming from Microsoft,
+  not from Spectra); Convex holds the mailbox row and, while kept email is on, the emails' words only.
+- 30 new emails in a minute cost at most 6 mailbox writes and 3 kept-email reads.
 - An Email scheduled for 8:00 is sent at 8:00 with the browser closed, and shows in the account's Sent folder.
 - A failed send reaches Needs you with working Try again and Edit.
 - Sent emails older than 30 days are gone, and the sweeper's counter shows it.

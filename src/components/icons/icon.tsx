@@ -22,16 +22,28 @@ export type IconProps = Omit<SVGProps<SVGSVGElement>, "name"> & {
 };
 
 /** A Spectra glyph (docs/design/ICONS.md). */
+/**
+ * The size an icon is drawn at. The glyphs carry generous padding inside their
+ * 20-unit box, so the small steps read smaller than the text beside them: those
+ * are drawn a touch larger (11 → 13, 12 → 14, 13 → 14, 14 → 15), never past 16.
+ */
+export function opticalSize(size: number) {
+  if (size <= 11) return size + 2;
+  if (size <= 14) return Math.min(15, Math.max(size + 1, 14));
+  return size;
+}
+
 export function Icon({ name, size = 16, accent, animate, label, className, style, ...props }: IconProps) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const spectrum = `${id}-spectrum`;
   // A name from data that has no glyph shows a neutral mark rather than taking the page down.
   const glyph = GLYPHS[name] ?? GLYPHS.info;
+  const drawn = opticalSize(size);
   return (
     <svg
       viewBox="0 0 20 20"
-      width={size}
-      height={size}
+      width={drawn}
+      height={drawn}
       fill="none"
       stroke="currentColor"
       strokeWidth={1.5}

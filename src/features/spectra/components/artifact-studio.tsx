@@ -49,6 +49,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import {
   Archive,
+  Plus,
   Bold,
   CalendarCheck2,
   Code2,
@@ -314,6 +315,9 @@ import { canPublishAgentArtifact } from "./agent-publish-gates";
 import { useKeptScroll } from "./use-kept-scroll";
 import { requestSpectra } from "../data/request";
 import { threadHref } from "../chat/home-routes";
+import { ExportDialog } from "../organization/export-dialog";
+import { exportable } from "../files/export-plan";
+import { FavoriteAction } from "./artifact-favorite-action";
 
 /** Kinds that can be given to a class as an assignment (11-sharing.md). */
 const ASSIGNABLE = (blueprintKey: string) => !["agent", "timetable", "thread_reference", "planner_task"].includes(blueprintKey);
@@ -2761,6 +2765,7 @@ function ArtifactStudioEditor({
   );
   const [previewClock, setPreviewClock] = useState(0);
   const [assigning, setAssigning] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [liveConflict, setLiveConflict] = useState<{
     message: string;
@@ -4499,25 +4504,27 @@ function ArtifactStudioEditor({
       ?? target.closest("[data-block-id]")?.getAttribute("data-block-id")
       ?? undefined;
     const groups: StudioMenuGroup[] = [];
+    // Cut, Copy and Paste share a row, as in Word, and stay in place when they cannot act.
+    if (selection || canWriteHere)
+      groups.push([
+        ...(canWriteHere ? [{ key: "cut", kind: "tool" as const, label: "Cut", hint: "Ctrl X", disabled: !selection, onSelect: () => void editorVerb("cut") }] : []),
+        { key: "copy", kind: "tool" as const, label: "Copy", hint: "Ctrl C", disabled: !selection, onSelect: () => void navigator.clipboard?.writeText(selection) },
+        ...(canWriteHere ? [{ key: "paste", kind: "tool" as const, label: "Paste", hint: "Ctrl V", onSelect: () => void pasteAtCaret(editor) }] : []),
+      ]);
     if (href) {
       groups.push([
-        { key: "link-open", label: "Open link", icon: ExternalLink, onSelect: () => window.open(href, "_blank", "noopener,noreferrer") },
-        { key: "link-copy", label: "Copy link", icon: Link2, onSelect: () => void navigator.clipboard?.writeText(href) },
+        {
+          key: "link",
+          label: "Link",
+          icon: Link2,
+          onSelect: () => undefined,
+          items: [
+            { key: "link-open", label: "Open link", icon: ExternalLink, onSelect: () => window.open(href, "_blank", "noopener,noreferrer") },
+            { key: "link-copy", label: "Copy link address", onSelect: () => void navigator.clipboard?.writeText(href) },
+          ],
+        },
       ]);
     }
-    groups.push([
-      ...(selection && canWriteHere ? [{ key: "cut", label: "Cut", hint: "Ctrl X", onSelect: () => void editorVerb("cut") }] : []),
-      ...(selection
-        ? [{
-            key: "copy",
-            label: "Copy",
-            icon: Copy,
-            hint: "Ctrl C",
-            onSelect: () => void navigator.clipboard?.writeText(selection),
-          }]
-        : []),
-      ...(canWriteHere ? [{ key: "paste", label: "Paste", hint: "Ctrl V", onSelect: () => void pasteAtCaret(editor) }] : []),
-    ]);
     groups.push([
       {
         key: "ask",
@@ -4540,12 +4547,24 @@ function ArtifactStudioEditor({
         },
       },
       ...(!readOnly
-        ? [{ key: "reference", label: "Embed an artifact here", icon: Link2, onSelect: () => setReferencePicker({ at: { x, y } }) }]
+        ? [{
+            key: "insert",
+            label: "Insert",
+            icon: Plus,
+            onSelect: () => undefined,
+            items: [{ key: "reference", label: "Artifact embed", onSelect: () => setReferencePicker({ at: { x, y } }) }],
+          }]
         : []),
-    ]);
-    groups.push([
-      { key: "about", label: "About this artifact", icon: Info, onSelect: () => setPaneKind("about") },
-      { key: "history", label: "Version history", icon: History, onSelect: () => setPaneKind("history") },
+      {
+        key: "artifact",
+        label: "This artifact",
+        icon: Info,
+        onSelect: () => undefined,
+        items: [
+          { key: "about", label: "About", icon: Info, onSelect: () => setPaneKind("about") },
+          { key: "history", label: "Version history", icon: History, onSelect: () => setPaneKind("history") },
+        ],
+      },
     ]);
     return groups;
   });
@@ -6151,9 +6170,16 @@ function ArtifactStudioEditor({
                   <Link2 className="h-4 w-4" /> Embeds and links
                 </WorkbarMenuAction>
                 {cloudLinks.items}
+                {/* What a card's menu offers in the Library, the work's own menu offers too. */}
+                {exportable(artifact.blueprintKey) ? (
+                  <WorkbarMenuAction onSelect={() => setExporting(true)}>
+                    <Download className="h-4 w-4" /> Export…
+                  </WorkbarMenuAction>
+                ) : null}
                 <WorkbarMenuAction onSelect={() => void makeCopy()}>
                   <Copy className="h-4 w-4" /> Make a copy
                 </WorkbarMenuAction>
+                {artifact.storageHome !== "device" ? <FavoriteAction workId={artifact._id} /> : null}
                 {/* History, and who changed what, is the author's alone. */}
                 {historyIsMine ? (
                   <WorkbarMenuAction onSelect={() => togglePane("history")}>
@@ -6521,6 +6547,13 @@ function ArtifactStudioEditor({
           <span className="spectra-held-notice-dot" aria-hidden="true" />
           <span>{heldNotice.message}</span>
         </div>
+      ) : null}
+      {exporting ? (
+        <ExportDialog
+          works={[{ artifactId: artifact._id, title: artifact.title, kind: artifact.blueprintKey }]}
+          name={artifact.title}
+          onClose={() => setExporting(false)}
+        />
       ) : null}
       {assigning ? (
         <AssignDialog
@@ -7289,7 +7322,7 @@ export function textareaClass(extra = "") {
 }
 
 export function iconButtonClass() {
-  return "flex h-9 w-9 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45";
+  return "flex h-9 w-9 items-center justify-center rounded-control text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:opacity-45 disabled:hover:bg-transparent";
 }
 
 export function smallActionClass() {

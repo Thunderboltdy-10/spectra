@@ -623,6 +623,122 @@
   color: var(--text-primary);
 }
 
+/* ---- Home's notices: one slim strip under the greeting, a line each. */
+.today-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 18px;
+}
+.today-notices:not(:has(> *)) {
+  display: none;
+}
+.today-notices .finish-quiet {
+  margin-top: 0;
+}
+.finish-strip,
+.nfy-strip {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+  animation: guide-rise 360ms var(--ease-out-expo) both;
+}
+.finish-strip-row,
+.nfy-strip {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 12px;
+}
+.finish-strip-row h2 {
+  flex-shrink: 0;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.finish-strip-count {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.finish-strip-next {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  font-size: var(--text-ui);
+  white-space: nowrap;
+}
+.finish-strip-next:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.finish-strip .finish-hide {
+  align-self: center;
+}
+.finish-strip-items {
+  padding: 0 8px 8px;
+}
+.nfy-strip[data-leaving] {
+  opacity: 0;
+  transition: opacity 200ms var(--ease-standard);
+}
+.nfy-strip-glyph {
+  flex-shrink: 0;
+  color: var(--brand-primary);
+}
+.nfy-strip-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-ui);
+  white-space: nowrap;
+}
+.nfy-strip-kicker {
+  flex-shrink: 0;
+  color: var(--brand-primary);
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+.nfy-strip-text strong {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+.nfy-strip-line {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+}
+.nfy-strip-more {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+.nfy-strip-close {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--text-tertiary);
+}
+.nfy-strip-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
 /* ---- New for you: like a new ability in a game, its glyph drawing itself in. */
 .new-for-you {
   display: flex;

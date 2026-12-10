@@ -7428,6 +7428,8 @@ fn main() {
                 let state = hub_state.clone();
                 async move { agent_hub_ticket_for(&journal, &state).await }
             }));
+            // Their own Codex and Claude Code stay current, so new models show up.
+            tauri::async_runtime::spawn(spectra_bridge_core::agent_relay::run_cli_updates());
             let work_signal = Arc::new(WorkSignal::default());
             {
                 let journal = sync_journal.clone();

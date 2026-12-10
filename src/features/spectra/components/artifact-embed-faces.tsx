@@ -223,7 +223,7 @@ function DocumentFace({ content, compact, work, sectionId }: { content: Record<s
   // Words kept outside its record and not read here: the opening the shelf knows.
   if (!records(content.blocks).length && !content.tiptap) return <DocumentReadFace work={work} />;
   return (
-    <div className="work-embed-document">
+    <div className="work-embed-document" data-section={sectionId ? "" : undefined}>
       <DocumentReader content={content} sectionId={sectionId} compact={compact} />
     </div>
   );

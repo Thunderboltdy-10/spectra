@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({ threads: vi.fn() }));
 
 vi.mock("../data/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../data/api")>()),
-  getSpectraThreads: mocks.threads,
+  getSpectraThreadsAboutWork: mocks.threads,
 }));
 
 vi.mock("../components/work-origin", () => ({
@@ -35,7 +35,6 @@ beforeEach(() => {
   mocks.threads.mockResolvedValue({
     threads: [
       { _id: "t1", title: "Explain the light reactions", artifactId: "work-1", updatedAt: Date.now(), status: "active", origin: "artifact", createdAt: Date.now() },
-      { _id: "t2", title: "Something else", artifactId: "work-2", updatedAt: Date.now(), status: "active", origin: "artifact", createdAt: Date.now() },
     ],
   });
 });
@@ -54,6 +53,8 @@ describe("what the pane says about an artifact", () => {
   it("lists only this artifact's conversations, and opens one", async () => {
     const onOpenThread = vi.fn();
     render(<WorkConversations work={work} onOpenThread={onOpenThread} />);
+    // The server answers for this work alone.
+    expect(mocks.threads).toHaveBeenCalledWith("work-1");
     fireEvent.click(await screen.findByText("Explain the light reactions"));
     expect(onOpenThread).toHaveBeenCalledWith({ id: "t1", title: "Explain the light reactions" });
     expect(screen.queryByText("Something else")).toBeNull();

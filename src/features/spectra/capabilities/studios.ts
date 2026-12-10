@@ -147,6 +147,7 @@ const STUDIO_SPECS: readonly StudioSpec[] = [
   { type: "code", localId: "export-svg", description: "Export a rendered SVG." },
   { type: "code", localId: "export-png", description: "Export a rendered PNG." },
   { type: "code", localId: "export-pdf", description: "Export a rendered PDF." },
+  { type: "code", localId: "export-pages-pdf", description: "Export every page of the project as one PDF." },
   { type: "code", localId: "export-webm", description: "Export a canvas video." },
   { type: "code", localId: "download-file", description: "Download the current file." },
   { type: "code", localId: "unpublish", description: "Unpublish the live build.", requires: "edit" },

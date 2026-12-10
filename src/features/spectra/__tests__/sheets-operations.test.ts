@@ -1078,3 +1078,34 @@ describe("sheets engine correctness", () => {
     );
   });
 });
+
+describe("data tools on a plain selection", () => {
+  it("only treat the first row as a heading when it plainly is one", async () => {
+    const { selectionHasHeader } = await import("../sheets/operations");
+    const grid = (values: unknown[][], bold: boolean[][] = []) =>
+      [
+        values.map((_, row) => row),
+        values[0]!.map((_, column) => column),
+        (row: number, column: number) => values[row]?.[column] as never,
+        (row: number, column: number) => bold[row]?.[column] === true,
+      ] as const;
+    expect(selectionHasHeader(...grid([["pear"], ["apple"], ["pear"]]))).toBe(false);
+    expect(selectionHasHeader(...grid([["Name", "Score"], ["Ana", 7], ["Bo", 9]]))).toBe(true);
+    expect(selectionHasHeader(...grid([["Name"], ["Ana"], ["Bo"]], [[true], [false]]))).toBe(true);
+    expect(selectionHasHeader(...grid([["Score"], ["Score"], [3]]))).toBe(false);
+  });
+
+  it("split only text that holds the delimiter and say when the columns to the right are taken", async () => {
+    const { splitCellsPlan } = await import("../sheets/operations");
+    const cells = {
+      A1: { value: "Ana, Lopez" },
+      A2: { value: 42 },
+      A3: { formula: "=B9", value: "x, y" },
+      A4: { value: "Bo" },
+    };
+    const plan = splitCellsPlan(cells, 0, 0, 3);
+    expect(plan.rows).toEqual([{ row: 0, parts: ["Ana", "Lopez"] }]);
+    expect(plan.occupied).toBe(false);
+    expect(splitCellsPlan({ ...cells, B1: { value: "kept" } }, 0, 0, 3).occupied).toBe(true);
+  });
+});

@@ -124,8 +124,26 @@ function revisionLabel(node: Extract<RichInline, { type: "revision" }>) {
   return `${node.kind === "insert" ? "Inserted" : "Deleted"} by ${node.author || "Word"}${day ? ` on ${day}` : ""}`;
 }
 
+/** Punctuation straight after a formula stays on its line: "$B$, but" never starts a line with the comma. */
+function gluedToMaths(content: readonly RichInline[]) {
+  const out: Array<RichInline & { trail?: string }> = [];
+  for (const node of content) {
+    const before = out.at(-1);
+    if (node.type === "text" && before?.type === "inline_math" && !before.trail) {
+      const trail = /^[,.;:!?)\]’”%]+/.exec(node.text)?.[0];
+      if (trail) {
+        before.trail = trail;
+        if (node.text.length > trail.length) out.push({ ...node, text: node.text.slice(trail.length) });
+        continue;
+      }
+    }
+    out.push(node.type === "inline_math" ? { ...node } : node);
+  }
+  return out;
+}
+
 function Inlines({ content, verified }: { content: readonly RichInline[]; verified: Verified }) {
-  return <>{content.map((node, index) => {
+  return <>{gluedToMaths(content).map((node, index) => {
     switch (node.type) {
       case "text": {
         let element: ReactNode = node.text;
@@ -135,10 +153,12 @@ function Inlines({ content, verified }: { content: readonly RichInline[]; verifi
       }
       case "inline_code":
         return <code key={index}>{node.code}</code>;
-      case "inline_math":
-        return <span key={index} className="spectra-equation spectra-equation-inline" data-inline-equation="true">
+      case "inline_math": {
+        const maths = <span key={index} className="spectra-equation spectra-equation-inline" data-inline-equation="true">
           {node.complete ? <EquationPreview latex={node.math} displayMode={false} forceRender={false} /> : `$${node.math}`}
         </span>;
+        return node.trail ? <span key={index} className="whitespace-nowrap">{maths}{node.trail}</span> : maths;
+      }
       case "link": {
         const href = safeHref(node.href);
         const inner = <Inlines content={node.content} verified={verified} />;
@@ -240,8 +260,11 @@ function align(value?: string): CSSProperties | undefined {
 const Block = memo(function Block({ block, verified }: { block: RichBlock; verified: Verified }): ReactNode {
   const reply = useContext(InReply);
   switch (block.type) {
-    case "paragraph":
+    case "paragraph": {
+      const picture = pictureParagraph(block.content);
+      if (picture) return <PictureFigure pictures={picture.pictures} credit={picture.credit} verified={verified} />;
       return <p style={align(block.align)}><Inlines content={block.content} verified={verified} /></p>;
+    }
     case "heading":
       return createElement(`h${block.level}`, { style: align(block.align) }, <Inlines content={block.content} verified={verified} />);
     case "list": {
@@ -261,8 +284,8 @@ const Block = memo(function Block({ block, verified }: { block: RichBlock; verif
     case "callout":
       return <aside data-spectra-callout="true" data-callout-type={block.tone} className={`callout callout-${block.tone}`}><Blocks blocks={block.blocks} verified={verified} /></aside>;
     case "code_block":
-      return reply && block.language && REPLY_BLOCK_LANGUAGES.has(block.language)
-        ? <ReplyBlock language={block.language} code={block.code} complete={block.complete} renderText={(text) => <SpectraRichContent content={text} className="reply-block-text" />} />
+      return (reply || block.figure) && block.language && REPLY_BLOCK_LANGUAGES.has(block.language)
+        ? <ReplyBlock language={block.language} code={block.code} caption={block.info} complete={block.complete} renderText={(text) => <SpectraRichContent content={text} className="reply-block-text" />} />
         : <CodeBlock code={block.code} language={block.language} />;
     case "math_block":
       return block.complete
@@ -278,7 +301,7 @@ const Block = memo(function Block({ block, verified }: { block: RichBlock; verif
     }
     case "media":
       return safeMediaSrc(block.url)
-        ? <figure><Picture url={block.url} alt={block.alt} /></figure>
+        ? <PictureFigure pictures={[{ type: "image", url: block.url, alt: block.alt }]} credit={[]} verified={verified} />
         : null;
     case "embed":
       return <div data-spectra-reference="" data-reference-id={block.embedId}>
@@ -331,6 +354,46 @@ export const SpectraRichContent = memo(function SpectraRichContent({ content, as
     {reply ? <InReply.Provider value>{blocks}</InReply.Provider> : blocks}
   </div>;
 });
+
+type PictureInline = Extract<RichInline, { type: "image" }>;
+
+/**
+ * A paragraph that is pictures, perhaps with where they came from after them
+ * (a link, a citation, a few words): shown as a figure rather than words.
+ */
+export function pictureParagraph(content: readonly RichInline[]): { pictures: PictureInline[]; credit: RichInline[] } | null {
+  const shown = content.filter((node) => !(node.type === "break" || (node.type === "text" && !node.text.trim())));
+  const pictures = shown.filter((node): node is PictureInline => node.type === "image" && Boolean(safeMediaSrc(node.url)));
+  if (!pictures.length || shown[0]?.type !== "image") return null;
+  const credit = shown.filter((node) => node.type !== "image");
+  const words = credit.reduce((total, node) => total + (node.type === "text" ? node.text.length : 0), 0);
+  if (credit.some((node) => !["text", "link", "citation"].includes(node.type)) || words > 160) return null;
+  return { pictures, credit };
+}
+
+const hostOf = (href: string) => {
+  try {
+    return new URL(href).hostname.replace(/^www\./, "");
+  } catch {
+    return href;
+  }
+};
+
+/** Pictures centred in the column, their description under them and where they came from as a quiet link. */
+function PictureFigure({ pictures, credit, verified }: { pictures: PictureInline[]; credit: RichInline[]; verified: Verified }) {
+  // A link to the page is shown as its site, never its whole address.
+  const source = credit
+    .map((node) => (node.type === "link" ? { ...node, content: [{ type: "text" as const, text: hostOf(node.href) }] } : node.type === "text" ? { ...node, text: node.text.replace(/^\s*[-–—(]*\s*(?:source|via|from|credit)\s*:?\s*/i, "").replace(/[)\s]+$/, "") } : node))
+    .filter((node) => node.type !== "text" || node.text.trim());
+  const described = pictures.length === 1 ? pictures[0]!.alt.trim() : "";
+  return <figure className="reply-picture" data-count={Math.min(pictures.length, 3)}>
+    <div className="reply-picture-row">{pictures.map((picture, index) => <Picture key={index} url={picture.url} alt={picture.alt} />)}</div>
+    {described || source.length ? <figcaption>
+      {described ? <span>{described}</span> : null}
+      {source.length ? <span className="reply-picture-source"><Inlines content={source} verified={verified} /></span> : null}
+    </figcaption> : null}
+  </figure>;
+}
 
 /** A picture from the web or a note. One that fails to load leaves no broken frame behind. */
 function Picture({ url, alt }: { url: string; alt: string }) {

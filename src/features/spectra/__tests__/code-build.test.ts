@@ -129,10 +129,27 @@ describe("checking a project", () => {
     expect(fine).toEqual({ ok: true, problems: [] });
   }, 60_000);
 
+  it("checks a thirteenth page too", async () => {
+    const files: Record<string, string> = {};
+    for (let page = 1; page <= 13; page += 1) files[`page-${String(page).padStart(2, "0")}.html`] = page === 13 ? '<title>13</title><script src="gone.js"></script>' : `<title>${page}</title><p>${page}</p>`;
+    expect((await checkCode(project("browser", files)))!.problems).toEqual(["The script gone.js is not in the project."]);
+  }, 60_000);
+
   it("says a value of the wrong type in TypeScript, and stays quiet about JavaScript's guesses", () => {
     const typed = typecheckSource([{ path: "count.ts", source: ["let count: number = 1;", 'count = "three";', "export { count };"].join("\n") }]);
     expect(typed).toEqual([expect.objectContaining({ file: "count.ts", line: 2, message: expect.stringMatching(/not assignable to type 'number'/) })]);
     const loose = typecheckSource([{ path: "count.js", source: ["let count = 1;", 'count = "three";', "export { count };"].join("\n") }]);
     expect(loose).toEqual([]);
   }, 60_000);
+});
+
+describe("controls with long names", () => {
+  it("open when two share a full-length key", async () => {
+    const { normalizeCodeContent } = await import("../code/model");
+    const key = "k".repeat(80);
+    const content = normalizeCodeContent({ ...project("browser", { "index.html": "<p>1</p>" }), parameters: [{ key, type: "number" }, { key, type: "number" }, { key, type: "number" }] });
+    const keys = content.parameters!.map((parameter) => parameter.key);
+    expect(new Set(keys).size).toBe(3);
+    expect(keys.every((each) => each.length <= 80)).toBe(true);
+  });
 });

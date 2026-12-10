@@ -34,10 +34,19 @@ describe("shell authoritative access reads", () => {
   it("forwards cancellation and distinguishes canonical absence/denial from transient failures", async () => {
     const fetcher = vi.fn();
     vi.stubGlobal("fetch", fetcher);
-    const signal = new AbortController().signal;
+    const stopper = new AbortController();
+    const signal = stopper.signal;
     fetcher.mockResolvedValueOnce(new Response("", { status: 404 }));
     expect(await getSpectraArtifactForDeepLink("work", { signal })).toEqual({ artifact: null });
-    expect(fetcher.mock.calls[0][1]).toEqual({ cache: "no-store", signal });
+    expect(fetcher.mock.calls[0][1]).toMatchObject({ cache: "no-store", signal: expect.any(AbortSignal) });
+    // The only reader stopping stops the read on the wire.
+    let sent: AbortSignal | undefined;
+    fetcher.mockImplementationOnce((_url: string, init: { signal: AbortSignal }) => ((sent = init.signal), new Promise(() => undefined)));
+    const pending = getSpectraArtifactForDeepLink("gone", { signal });
+    await vi.waitFor(() => expect(sent).toBeDefined());
+    stopper.abort();
+    await expect(pending).rejects.toBeDefined();
+    expect(sent?.aborted).toBe(true);
     fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "AUTH_RESOURCE_FORBIDDEN" } }), { status: 403 }));
     expect(await getSpectraArtifactForDeepLink("work")).toEqual({ artifact: null });
     for (const status of [401, 403, 500]) {

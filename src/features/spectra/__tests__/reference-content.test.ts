@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { insertOperationReference, removeOperationReference } from "../operations/reference-content";
+import { documentInsertIndex, insertOperationReference, removeOperationReference } from "../operations/reference-content";
 import { documentYjsAdapter } from "../work/models/yjs/document-adapter";
 import { presentationYjsAdapter } from "../work/models/yjs/structured-adapters";
 import { workYjsOrigins } from "../work/models/yjs/origins";
@@ -155,5 +155,27 @@ describe("unmounted reference content", () => {
     expect(fromDeck.removed).toBe(1);
     expect(presentationContentSchema.safeParse(fromDeck.content).success).toBe(true);
     expect(removeOperationReference("quiz", {}, reference.embedId)).toEqual({ content: {}, removed: 0 });
+  });
+});
+
+describe("where a document embed goes", () => {
+  const blocks = [
+    { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Causes" }] },
+    { type: "paragraph", content: [{ type: "text", text: "Heat drives evaporation from the sea." }] },
+    { type: "paragraph", content: [{ type: "text", text: "Clouds form as air cools." }] },
+    { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Effects" }] },
+    { type: "paragraph", content: [{ type: "text", text: "Rain falls." }] },
+  ];
+  it("follows a heading, a quoted passage, before and start", () => {
+    expect(documentInsertIndex(blocks, {})).toBe(5);
+    expect(documentInsertIndex(blocks, { after: "Causes" })).toBe(3);
+    expect(documentInsertIndex(blocks, { after: "drives evaporation" })).toBe(2);
+    expect(documentInsertIndex(blocks, { before: "Effects" })).toBe(3);
+    expect(documentInsertIndex(blocks, { before: "clouds form" })).toBe(2);
+    expect(documentInsertIndex(blocks, { at: "start" })).toBe(0);
+  });
+  it("names what it could not find", () => {
+    expect(() => documentInsertIndex(blocks, { after: "Nowhere" })).toThrow(/Headings: "Causes", "Effects"/);
+    expect(() => documentInsertIndex(blocks, { before: "es" })).toThrow(/appears in/);
   });
 });

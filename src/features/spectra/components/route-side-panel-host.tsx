@@ -293,6 +293,9 @@ export function RouteSidePanelHost() {
     if (!eligible) return;
     const removeWork = spectraBus.handle("work.open", (command) => {
       expectLanding(command.workId, command.region);
+      // Already open full here: it stays full, and only lands on the place asked for.
+      const fullHere = window.location.pathname === `/library/${encodeURIComponent(command.workId)}`;
+      if (fullHere) return;
       if (command.surface === "full") {
         fullscreen(command.workId);
         return;

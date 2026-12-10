@@ -601,6 +601,8 @@ export type SpectraThread = {
   contextWorkspaceIds?: string[];
   contextArtifactIds?: string[];
   readSchemaVersion?: number;
+  /** The agent the person chose for this conversation, kept for its next message. Absent: Auto. */
+  agentId?: string;
 };
 
 export type SpectraMessage = {
@@ -1213,17 +1215,60 @@ async function withDeviceBody<T extends SpectraArtifact | null>(artifact: T): Pr
   };
 }
 
+/*
+ * A work read while the same read is already on its way shares it: the shell
+ * restoring its tabs and the studio opening one asked for the same work at
+ * the same moment, so each work came down twice. Only reads in flight are
+ * shared; the next read after one returns goes to the server again.
+ */
+type SharedRead = { response: Promise<Response>; stop: AbortController; waiting: number; kept: boolean };
+const artifactReads = new Map<string, SharedRead>();
+
+export function readArtifactResponse(artifactId: string, signal?: AbortSignal, request: typeof requestSpectra = requestSpectra): Promise<Response> {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("The read was stopped.", "AbortError"));
+  let shared = artifactReads.get(artifactId);
+  if (!shared) {
+    const qs = new URLSearchParams({ action: "artifact", artifactId });
+    const stop = new AbortController();
+    const response = request(`/api/spectra?${qs.toString()}`, { cache: "no-store", signal: stop.signal });
+    const entry: SharedRead = { response, stop, waiting: 0, kept: false };
+    shared = entry;
+    artifactReads.set(artifactId, entry);
+    const settle = () => {
+      if (artifactReads.get(artifactId) === entry) artifactReads.delete(artifactId);
+    };
+    response.then(settle, settle);
+  }
+  const entry = shared;
+  const response = entry.response.then((value) => value.clone());
+  // A reader who cannot give up keeps the read going for everyone.
+  if (!signal) {
+    entry.kept = true;
+    return response;
+  }
+  entry.waiting += 1;
+  // One reader giving up leaves the others their answer; the read itself stops when all have.
+  return new Promise<Response>((resolve, reject) => {
+    const abort = () => {
+      entry.waiting -= 1;
+      if (entry.waiting === 0 && !entry.kept) {
+        entry.stop.abort(signal.reason);
+        if (artifactReads.get(artifactId) === entry) artifactReads.delete(artifactId);
+      }
+      reject(signal.reason ?? new DOMException("The read was stopped.", "AbortError"));
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    response.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
 export async function getSpectraArtifact(artifactId: string, options?: { signal?: AbortSignal }) {
-  const qs = new URLSearchParams({ action: "artifact", artifactId });
-  const { artifact } = await readJson<{ artifact: SpectraArtifact }>(
-    await requestSpectra(`/api/spectra?${qs.toString()}`, { cache: "no-store", signal: options?.signal }),
-  );
+  const { artifact } = await readJson<{ artifact: SpectraArtifact }>(await readArtifactResponse(artifactId, options?.signal));
   return { artifact: await withDeviceBody(artifact) };
 }
 
 export async function getSpectraArtifactForDeepLink(artifactId: string, options?: { signal?: AbortSignal }) {
-  const qs = new URLSearchParams({ action: "artifact", artifactId });
-  const response = await requestSpectra(`/api/spectra?${qs.toString()}`, { cache: "no-store", signal: options?.signal });
+  const response = await readArtifactResponse(artifactId, options?.signal);
   if (response.status === 404) return { artifact: null };
   if (response.status === 403) {
     const payload = await response.clone().json().catch(() => null);
@@ -2678,6 +2723,12 @@ export async function getSpectraThreads(params?: {
         }),
     { force: params?.force },
   );
+}
+
+/** The person's conversations about one work, however far back the main ones go. */
+export async function getSpectraThreadsAboutWork(artifactId: string) {
+  const qs = new URLSearchParams({ action: "threadsAboutWork", artifactId });
+  return readJson<{ threads: SpectraThread[] }>(await requestSpectra(`/api/spectra?${qs.toString()}`, { cache: "no-store" }));
 }
 
 type ThreadIndexParams = { includeArchived?: boolean; limit?: number; cursor?: string; brief?: boolean };

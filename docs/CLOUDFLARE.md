@@ -31,8 +31,8 @@ works, what holds which setting, where things stand and how the rest moves.
 | Convex `terrific-spider-963` (US) | Every row, every rule, signs every address | Rows; file bytes from before R2 | `npx convex deploy` |
 | Vercel | The web app | Nothing | A push to `main` |
 | Fly `spectra-collaboration-gateway` | Live editing rooms | Nothing lasting; saves through Convex | `fly deploy` |
-| Worker `spectra-blobs` | Checks a signed address, then reads, writes or deletes in R2 | Nothing | `npm run deploy` in `workers/blobs` |
-| R2 bucket `spectra-blobs` | File bytes: payloads, snapshots, images, attachments, backups | The bytes | Made once in the dashboard |
+| Worker `spectra-blobs` | Checks a signed address, then reads, writes or deletes in R2; serves the spelling lists at `/spelling/<name>` to anyone | Nothing | `npm run deploy` in `workers/blobs` |
+| R2 bucket `spectra-blobs` | File bytes: payloads, snapshots, images, attachments, backups; `spelling/` holds the word lists (`scripts/spelling/build.mjs`, then `upload.mjs`, then the new names in `shared/spelling-files.ts`) | The bytes | Made once in the dashboard |
 | Worker `spectra-events` | Checks provider pings, gathers each connection's for a few seconds, sends Convex one batch | A Durable Object per connection, for the gathering | `npm run deploy` in `workers/events` |
 | Worker `spectra-telemetry` | Usage and costs per person, page timings | D1 and Analytics Engine | Not made yet |
 

@@ -205,9 +205,9 @@
 }
 
 /* ── Replies that show (07) ─────────────────────────────────────────────
-   A figure sits in the reading column like a sketch beside the words: no
-   card, no caption. Its colours are the reply's own names, so the same
-   figure is right in light and dark. */
+   A figure or a laid-out panel sits on a quiet plate in the reading column,
+   with an optional line under it saying what it shows. Its colours are the
+   reply's own names, so the same figure is right in light and dark. */
 .spectra-prose .reply-figure {
   --ink: var(--text-primary);
   --muted: var(--text-secondary);
@@ -219,13 +219,45 @@
   --green: var(--hue-green);
   --blue: var(--hue-blue);
   --violet: var(--hue-violet);
+  --wash-red: color-mix(in oklab, var(--hue-red) 14%, var(--card-paper));
+  --wash-orange: color-mix(in oklab, var(--hue-orange) 14%, var(--card-paper));
+  --wash-yellow: color-mix(in oklab, var(--hue-yellow) 16%, var(--card-paper));
+  --wash-green: color-mix(in oklab, var(--hue-green) 14%, var(--card-paper));
+  --wash-blue: color-mix(in oklab, var(--hue-blue) 14%, var(--card-paper));
+  --wash-violet: color-mix(in oklab, var(--hue-violet) 14%, var(--card-paper));
+  --tile: color-mix(in oklab, var(--text-primary) 4%, var(--card-paper));
+  /* The names a document visual is drawn with, so one shows here as it does in the page. */
+  --ink-1: var(--text-primary);
+  --ink-2: var(--text-secondary);
+  --ink-3: var(--text-tertiary);
+  --paper-0: var(--card-paper);
+  --paper-1: var(--tile);
+  --paper-2: color-mix(in oklab, var(--text-primary) 8%, var(--card-paper));
+  --hairline: var(--border-subtle);
+  --red-tint: var(--wash-red);
+  --orange-tint: var(--wash-orange);
+  --yellow-tint: var(--wash-yellow);
+  --green-tint: var(--wash-green);
+  --blue-tint: var(--wash-blue);
+  --violet-tint: var(--wash-violet);
   position: relative;
-  margin: 1.1em 0;
+  margin: 1.25em 0 1.6em;
+  padding: 18px 20px 14px;
+  border-radius: 14px;
+  background: var(--card-paper);
+  box-shadow: 0 0 0 1px var(--card-border-soft);
   color: var(--ink);
+}
+.spectra-prose .reply-figure > figcaption {
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
 }
 .reply-figure-canvas > svg {
   display: block;
   width: 100%;
+  margin: 0 auto;
   height: auto;
   max-height: min(70vh, 620px);
   overflow: visible;
@@ -282,6 +314,122 @@
   to {
     stroke-dashoffset: 0;
   }
+}
+
+/* A laid-out panel: the reply's own HTML, with defaults that keep it in the
+   reading voice when it sets no style of its own. */
+.reply-panel-body {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.reply-panel-body :where(h3, h4, h5) {
+  margin: 0 0 0.5em;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.reply-panel-body :where(p) {
+  margin: 0 0 0.5em;
+}
+.reply-panel-body :where(p:last-child) {
+  margin-bottom: 0;
+}
+.reply-panel-body :where(table) {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.reply-panel-body :where(th, td) {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--card-border-soft);
+  text-align: left;
+}
+.reply-panel-body :where(hr) {
+  margin: 16px 0;
+  border: 0;
+  border-top: 1px solid var(--card-border-soft);
+}
+.reply-panel-body :where(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+.reply-panel-body :where(svg) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.reply-panel-body :where(a) {
+  color: var(--text-link, var(--ink-blue));
+}
+.reply-panel-math {
+  margin: 0.4em 0;
+  text-align: center;
+  overflow-x: auto;
+}
+.reply-panel-body [data-new] {
+  animation: reply-figure-in 320ms var(--ease-standard) both;
+}
+.reply-panel-body svg [data-new][pathLength] {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation:
+    reply-figure-draw 720ms var(--ease-standard) forwards,
+    reply-figure-in 260ms var(--ease-standard) both;
+}
+
+/* Pictures from the web: centred, rounded, what they show under them and
+   where they came from as a quiet link. */
+.spectra-prose .reply-picture {
+  margin: 1.25em auto;
+  text-align: center;
+}
+.reply-picture-row {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+.spectra-prose .reply-picture-row > img[data-view-image] {
+  display: block;
+  min-width: 0;
+  max-width: min(100%, 560px);
+  max-height: 340px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  object-fit: contain;
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  box-shadow: 0 0 0 1px var(--card-border-soft);
+}
+.spectra-prose .reply-picture[data-count="2"] .reply-picture-row > img,
+.spectra-prose .reply-picture[data-count="3"] .reply-picture-row > img {
+  flex: 1 1 0;
+  max-height: 240px;
+  object-fit: cover;
+}
+.spectra-prose .reply-picture > figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.spectra-prose .reply-picture-source,
+.spectra-prose .reply-picture-source :is(a, button) {
+  font-size: 11.5px;
+  color: var(--text-tertiary, var(--text-secondary));
+  text-decoration: none;
+}
+.spectra-prose .reply-picture-source a:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
 }
 
 /* Ideas at a glance. Each takes a hue from the spectrum in turn. */

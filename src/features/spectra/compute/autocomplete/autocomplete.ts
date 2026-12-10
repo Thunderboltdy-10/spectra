@@ -1,3 +1,4 @@
+import { wordCompletion } from "../../writing/complete";
 export type DeviceComputeProfile = {
   worker: boolean;
   wasm: boolean;
@@ -45,6 +46,8 @@ export type AutocompleteContext = {
   value: string;
   cursor: number;
   surface: AutocompleteSurface;
+  /** The whole writing, when `value` is only the part around the caret: its own words are offered first. */
+  document?: string;
   recentPhrases?: readonly string[];
   workspaceTerms?: readonly string[];
 };
@@ -160,8 +163,12 @@ export function requestLocalAutocomplete(
   device = browserComputeProfile(),
 ): LocalAutocompleteHandle {
   const tier = autocompleteTier(device);
-  if (!device.worker || !device.wasm || new TextEncoder().encode(context.value).byteLength > 96_000) {
-    return { result: Promise.resolve(null), cancel: () => {}, tier: 3 };
+  // The rest of the word being written: worked out here, it is a lookup in a sorted list.
+  const completed = wordCompletion(context.value.slice(0, context.cursor), context.value.slice(context.cursor), context.document);
+  const word: AutocompleteSuggestion | null = completed ? { text: completed.rest, tier: "deterministic", localOnly: true } : null;
+  const phrases = Boolean(context.recentPhrases?.length || context.workspaceTerms?.length);
+  if (!phrases || !device.worker || !device.wasm || new TextEncoder().encode(context.value).byteLength > 96_000) {
+    return { result: Promise.resolve(word), cancel: () => {}, tier: word ? 1 : 3 };
   }
   const worker = new Worker(new URL("./autocomplete.worker.ts", import.meta.url), {
     type: "module",
@@ -177,11 +184,12 @@ export function requestLocalAutocomplete(
   const result = new Promise<AutocompleteSuggestion | null>((resolve, reject) => {
     rejectTask = reject;
     worker.onmessage = (event: MessageEvent<{ suggestion: string | null }>) => {
-      resolve(event.data.suggestion ? { text: event.data.suggestion, tier: "compact_local", localOnly: true } : null);
+      // The person's own phrase first; else the word.
+      resolve(event.data.suggestion ? { text: event.data.suggestion, tier: "compact_local", localOnly: true } : word);
       cleanup();
     };
     worker.onerror = () => {
-      resolve(null);
+      resolve(word);
       cleanup();
     };
     worker.postMessage({ ...context, tier });

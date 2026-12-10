@@ -442,7 +442,8 @@ export const dispatch = internalMutation({
     const attemptCount = (job.attemptCount ?? 0) + 1;
     await ctx.db.patch(job._id, { activeAttemptId: attemptId, activeAttemptAt: now, attemptCount, nextAttemptAt: now + DELETION_PAGE_TIMEOUT_MS, updatedAt: now });
     await queueDeletionProcess(ctx, job._id, job.generation, attemptId, { phase: job.phase, cursor: job.cursor });
-    await queueDeletionRecovery(ctx, job._id, job.generation, attemptId, { phase: job.phase, cursor: job.cursor });
+    const recoveryId = await queueDeletionRecovery(ctx, job._id, job.generation, attemptId, { phase: job.phase, cursor: job.cursor });
+    await ctx.db.patch(job._id, { activeRecoveryId: recoveryId });
     return { started: true, attemptId };
   },
 });
@@ -481,8 +482,15 @@ export const process = internalMutation({
       completedAt: complete ? now : undefined,
       nextAttemptAt: undefined,
       lastError: undefined,
-      ...(args.attemptId !== undefined && job.activeAttemptId === args.attemptId ? { activeAttemptId: undefined, activeAttemptAt: undefined } : {}),
+      ...(args.attemptId !== undefined && job.activeAttemptId === args.attemptId ? { activeAttemptId: undefined, activeAttemptAt: undefined, activeRecoveryId: undefined } : {}),
     });
+    /* The page committed, so its recovery has nothing to recover: call it off
+       rather than let it wake to find the attempt gone (a third of the
+       functions every deleted work ran). A failed page rolls this back too. */
+    if (args.attemptId !== undefined && job.activeAttemptId === args.attemptId && job.activeRecoveryId) {
+      const waiting = await ctx.db.system.get(job.activeRecoveryId);
+      if (waiting?.state.kind === "pending") await ctx.scheduler.cancel(job.activeRecoveryId);
+    }
     if (!complete && !retained) await schedule(ctx, job._id, job.generation, 25, { phase: nextPhase, cursor: nextCursor });
     return { complete, retained, phase: nextPhase, deletedRows: job.deletedRows + result.changed };
   },
@@ -498,14 +506,15 @@ export const recover = internalMutation({
     if (args.expectedCursor !== undefined && args.expectedCursor !== job.cursor) return { recovered: false, stale: true };
     if (job.activeAttemptId !== args.attemptId) return { recovered: false, stale: true };
     if (job.activeAttemptAt !== undefined && job.activeAttemptAt + DELETION_PAGE_TIMEOUT_MS > Date.now()) {
-      await queueDeletionRecovery(ctx, job._id, job.generation, args.attemptId, { phase: job.phase, cursor: job.cursor }, job.activeAttemptAt + DELETION_PAGE_TIMEOUT_MS - Date.now() + 1);
+      const recoveryId = await queueDeletionRecovery(ctx, job._id, job.generation, args.attemptId, { phase: job.phase, cursor: job.cursor }, job.activeAttemptAt + DELETION_PAGE_TIMEOUT_MS - Date.now() + 1);
+      await ctx.db.patch(job._id, { activeRecoveryId: recoveryId });
       return { recovered: false, deferred: true };
     }
     const attempts = job.attemptCount ?? 1;
     const retry = attempts < 6;
     const now = Date.now();
     const nextAttemptAt = retry ? now + Math.min(60_000, 1_000 * 2 ** Math.min(attempts, 5)) : undefined;
-    await ctx.db.patch(job._id, { activeAttemptId: undefined, activeAttemptAt: undefined, attemptCount: attempts, nextAttemptAt, lastError: "Deletion page timed out before commit.", phase: retry ? job.phase : "failed", updatedAt: now });
+    await ctx.db.patch(job._id, { activeAttemptId: undefined, activeAttemptAt: undefined, activeRecoveryId: undefined, attemptCount: attempts, nextAttemptAt, lastError: "Deletion page timed out before commit.", phase: retry ? job.phase : "failed", updatedAt: now });
     if (retry) await schedule(ctx, job._id, job.generation, Math.max(0, nextAttemptAt! - Date.now()), { phase: job.phase, cursor: job.cursor });
     return { recovered: true, retry, retryAt: nextAttemptAt };
   },

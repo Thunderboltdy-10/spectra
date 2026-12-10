@@ -66,33 +66,10 @@
 .today-frame:not([data-mockup]) {
   max-width: calc(1180px + 48px);
 }
-.today-frame:not([data-mockup]):has(.today-side > *) {
-  max-width: calc(1180px + 320px + 48px + 48px);
-}
 .today-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 56px 48px;
-}
-@container (min-width: 1120px) {
-  .today-page[data-side]:has(> .today-side > *) {
-    grid-template-columns: minmax(0, 1fr) 320px;
-  }
-  .today-side {
-    position: sticky;
-    top: 16px;
-    align-self: start;
-    padding-top: 6px;
-  }
-}
-.today-side {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 20px;
-}
-.today-side:not(:has(> *)) {
-  display: none;
 }
 
 .today > * {
@@ -743,26 +720,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 56px 48px;
-}
-@container (min-width: 1120px) {
-  .today-page[data-side]:has(> .today-side > *) {
-    grid-template-columns: minmax(0, 1fr) 320px;
-  }
-  .today-side {
-    position: sticky;
-    top: 16px;
-    align-self: start;
-    padding-top: 6px;
-  }
-}
-.today-side {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 20px;
-}
-.today-side:not(:has(> *)) {
-  display: none;
 }
 
 .today > .today-block:has(> .today-works) {

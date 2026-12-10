@@ -172,3 +172,17 @@ describe("due times in the task's zone", () => {
     expect(dueDistance(taskInstant("2026-10-03", null, ZONE), now, ZONE)).toBe("2 days late");
   });
 });
+
+describe("an overnight task", () => {
+  it("keeps its start when the date picker is opened and Set without changes", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: taskInstant("2026-10-08", "12:00", ZONE) });
+    const overnight = { ...base, startAt: taskInstant("2026-10-09", "22:00", ZONE), dueAt: taskInstant("2026-10-10", "06:00", ZONE), allDay: false };
+    render(<Harness initial={overnight} />);
+    fireEvent.click(screen.getByRole("button", { name: /22:00 to 06:00/ }));
+    expect(screen.getByText("Fills 22:00 to 06:00 the next morning.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    expect(latest.startAt).toBe(overnight.startAt);
+    expect(latest.dueAt).toBe(overnight.dueAt);
+    vi.useRealTimers();
+  });
+});

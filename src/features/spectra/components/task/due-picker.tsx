@@ -49,13 +49,19 @@ export function DuePicker({
   className?: string;
   /** What the trigger says, when the place it sits in reads better than a short date. */
   children?: ReactNode;
-  /** An empty date clears the due date; a null time keeps it date-only; a start makes it fill hours. */
+  /**
+   * An empty date clears the due date; a null time keeps it date-only; a start makes it fill hours.
+   * With a start, the date is the day it starts, and an end at or before the start is the next morning.
+   */
   onDue: (date: string, time: string | null, from?: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const inputs = due === null ? null : taskInputs(due, timeZone);
-  const startTime = spans && start !== null && due !== null && start < due ? taskInputs(start, timeZone).time : "";
-  const [date, setDate] = useState(inputs?.date ?? "");
+  const startInputs = spans && start !== null && due !== null && start < due ? taskInputs(start, timeZone) : null;
+  const startTime = startInputs?.time ?? "";
+  // A span shows the day it starts: an overnight task begins the evening before it ends.
+  const shownDate = startInputs?.date ?? inputs?.date ?? "";
+  const [date, setDate] = useState(shownDate);
   const [time, setTime] = useState(inputs && !allDay ? inputs.time : "");
   const [from, setFrom] = useState(startTime);
   const [fromOpen, setFromOpen] = useState(Boolean(startTime));
@@ -64,9 +70,9 @@ export function DuePicker({
     : "Add a date";
 
   const choose = (nextDate: string, nextTime: string | null, nextFrom: string | null = null) => {
-    // A start alone is a time to have it done by; a start after the end is dropped.
+    // A start alone is a time to have it done by; a start after the end runs overnight.
     if (nextFrom && !nextTime) onDue(nextDate, nextFrom, null);
-    else onDue(nextDate, nextTime, nextFrom && nextTime && nextFrom < nextTime ? nextFrom : null);
+    else onDue(nextDate, nextTime, nextFrom && nextTime && nextFrom !== nextTime ? nextFrom : null);
     setOpen(false);
   };
   const spanning = spans && fromOpen;
@@ -79,7 +85,7 @@ export function DuePicker({
       open={open}
       onOpenChange={(next) => {
         if (next) {
-          setDate(inputs?.date ?? "");
+          setDate(shownDate);
           setTime(inputs && !allDay ? inputs.time : "");
           setFrom(startTime);
           setFromOpen(Boolean(startTime));
@@ -125,8 +131,10 @@ export function DuePicker({
           <p className="due-picker-hint">
             {spanning && from && time && from < time
               ? `Fills ${from} to ${time} on the calendar.`
-              : spanning && from && time
-                ? "The end has to come after the start."
+              : spanning && from && time && from > time
+                ? `Fills ${from} to ${time} the next morning.`
+                : spanning && from && time
+                  ? "The end has to come after the start."
                 : time || from
                   ? "Due at that time."
                   : reminderTime

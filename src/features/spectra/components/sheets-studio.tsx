@@ -127,14 +127,14 @@ import {
   fillSeries,
   formulaLiteralizationAddresses,
   isFormulaLiteralization,
-  isPreservedFormula,
   offsetCellToRow,
   offsetFormula,
   parseCellInput,
   pasteBlock,
   replaceInCells,
   sortRows,
-  splitColumn,
+  selectionHasHeader,
+  splitCellsPlan,
   FORMULA_LITERALIZATION_MESSAGE,
   type CellsResult,
   type ClipboardBlock,
@@ -3248,13 +3248,30 @@ export const SheetsStudio = memo(function SheetsStudio({
     });
   }
 
+  /** Whether the selection's first row names its columns (it then stays on top). */
+  function selectionStartsWithHeader(selection: CellRange) {
+    const rows: number[] = [];
+    for (let row = selection.start.row; row <= selection.end.row; row += 1) rows.push(row);
+    const columns: number[] = [];
+    for (let column = selection.start.column; column <= selection.end.column; column += 1) columns.push(column);
+    return selectionHasHeader(
+      rows,
+      columns,
+      (row, column) => {
+        const address = coordinateToAddress({ row, column });
+        return calculated.get(`${activeSheet.id}:${address}`)?.value ?? activeSheet.cells[address]?.value;
+      },
+      (row, column) => activeSheet.cells[coordinateToAddress({ row, column })]?.format?.bold === true,
+    );
+  }
+
   function runCustomSort() {
     if (!sortKeys.length) {
       setInspector("sort");
       return;
     }
     const selection = selectionCopy();
-    const header = chartFirstRowIsHeader(activeSheet, selection, calculated);
+    const header = selectionStartsWithHeader(selection);
     const first = header ? selection.start.row + 1 : selection.start.row;
     const rows: Array<{
       row: number;
@@ -3297,7 +3314,7 @@ export const SheetsStudio = memo(function SheetsStudio({
 
   function removeDuplicateRows() {
     const selection = selectionCopy();
-    const header = chartFirstRowIsHeader(activeSheet, selection, calculated);
+    const header = selectionStartsWithHeader(selection);
     const first = header ? selection.start.row + 1 : selection.start.row;
     const rows: number[] = [];
     for (let row = first; row <= selection.end.row; row += 1) rows.push(row);
@@ -3331,39 +3348,31 @@ export const SheetsStudio = memo(function SheetsStudio({
   function splitTextToColumns() {
     const selection = selectionCopy();
     const column = selection.start.column;
-    const values: string[] = [];
-    for (let row = selection.start.row; row <= selection.end.row; row += 1) {
-      const cell = activeSheet.cells[coordinateToAddress({ row, column })];
-      values.push(typeof cell?.value === "string" ? cell.value : "");
-    }
-    const { rows, delimiter } = splitColumn(values);
-    const widest = Math.max(...rows.map((parts) => parts.length), 1);
-    if (widest < 2) {
-      setImportNotice(
-        "Nothing in that column has a comma or a tab to split on.",
-      );
+    const { rows, widest, delimiter, occupied } = splitCellsPlan(activeSheet.cells, column, selection.start.row, selection.end.row);
+    if (!rows.length) {
+      setImportNotice("Nothing in that column has a comma, a semicolon or a tab to split on.");
       return;
     }
-    updateActiveSheet((sheet) => {
-      const cells = { ...sheet.cells };
-      rows.forEach((parts, offset) => {
-        parts.forEach((part, index) => {
-          const address = coordinateToAddress({
-            row: selection.start.row + offset,
-            column: column + index,
+    // What is already to the right moves over to make room: nothing is written over.
+    let next = workbook;
+    if (occupied) for (let added = 1; added < widest; added += 1) next = mutateWorkbookAxis(next, activeSheet.id, "column", column + 1, 1);
+    next = {
+      ...next,
+      sheets: next.sheets.map((sheet) => {
+        if (sheet.id !== activeSheet.id) return sheet;
+        const cells = { ...sheet.cells };
+        for (const { row, parts } of rows)
+          parts.forEach((part, index) => {
+            const address = coordinateToAddress({ row, column: column + index });
+            cells[address] = { ...cells[address], value: part, formula: undefined };
           });
-          if (index === 0 && isPreservedFormula(cells[address])) return;
-          cells[address] = {
-            ...cells[address],
-            value: part,
-            formula: undefined,
-          };
-        });
-      });
-      return { ...sheet, cells };
-    });
+        return { ...sheet, cells };
+      }),
+    };
+    commit(next);
+    const added = occupied ? ` ${widest - 1 === 1 ? "A new column was" : `${widest - 1} new columns were`} added so nothing to the right was replaced.` : "";
     setImportNotice(
-      `Split ${rows.length === 1 ? "one row" : `${rows.length} rows`} at "${delimiter === "\t" ? "tab" : delimiter}" into ${widest} columns.`,
+      `Split ${rows.length === 1 ? "one cell" : `${rows.length} cells`} at "${delimiter === "\t" ? "tab" : delimiter}" into ${widest} columns.${added}`,
     );
   }
 

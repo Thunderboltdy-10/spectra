@@ -415,14 +415,37 @@ function parseOdp(files: Record<string, Uint8Array>): PresentationImportResult {
   const pages = elements(document, "draw:page");
   if (!pages.length)
     throw new Error("The OpenDocument file contains no slides.");
+  // The slide size the file was made at (styles.xml), so a 4:3 deck stays 4:3.
+  const layout = files["styles.xml"] ? elements(parseXml(files["styles.xml"], "styles.xml"), "style:page-layout-properties").find((properties) => properties.getAttribute("fo:page-width") && properties.getAttribute("fo:page-height")) : undefined;
+  const pageWidth = unit(layout?.getAttribute("fo:page-width") ?? null, 13.333);
+  const pageHeight = unit(layout?.getAttribute("fo:page-height") ?? null, 7.5);
+  const aspectRatio: "4:3" | "16:9" = pageWidth / Math.max(0.1, pageHeight) < 1.55 ? "4:3" : "16:9";
+  const canvasHeight = aspectRatio === "4:3" ? 750 : 562.5;
+  const hiddenStyles = new Set(
+    elements(document, "style:drawing-page-properties")
+      .filter((properties) => properties.getAttribute("presentation:visibility") === "hidden")
+      .map((properties) => (properties.parentNode as Element | null)?.getAttribute("style:name"))
+      .filter((name): name is string => Boolean(name)),
+  );
+  const inNotes = (node: Element) => {
+    for (let parent = node.parentNode as Element | null; parent && parent.nodeType === 1; parent = parent.parentNode as Element | null)
+      if (parent.nodeName === "presentation:notes") return true;
+    return false;
+  };
   const media = new Map<string, PresentationImportedMedia>();
   const slides = pages.map((page, slideIndex) => {
     const objects: PresentationObject[] = [];
+    const speakerNotes = elements(page, "presentation:notes")
+      .flatMap((notes) => elements(notes, "draw:text-box"))
+      .flatMap((box) => elements(box, "text:p").map((paragraph) => paragraph.textContent ?? ""))
+      .join("\n")
+      .trim();
     for (const frame of elements(page, "draw:frame")) {
-      const x = (unit(frame.getAttribute("svg:x"), 1) / 13.333) * 1_000;
-      const y = (unit(frame.getAttribute("svg:y"), 1) / 7.5) * 562.5;
-      const width = (unit(frame.getAttribute("svg:width"), 4) / 13.333) * 1_000;
-      const height = (unit(frame.getAttribute("svg:height"), 2) / 7.5) * 562.5;
+      if (inNotes(frame)) continue;
+      const x = (unit(frame.getAttribute("svg:x"), 1) / pageWidth) * 1_000;
+      const y = (unit(frame.getAttribute("svg:y"), 1) / pageHeight) * canvasHeight;
+      const width = (unit(frame.getAttribute("svg:width"), 4) / pageWidth) * 1_000;
+      const height = (unit(frame.getAttribute("svg:height"), 2) / pageHeight) * canvasHeight;
       const image = elements(frame, "draw:image")[0];
       const textBox = elements(frame, "draw:text-box")[0];
       const sourcePath = image
@@ -481,7 +504,8 @@ function parseOdp(files: Record<string, Uint8Array>): PresentationImportResult {
       id: `slide-${slideIndex + 1}`,
       title: title.slice(0, 300),
       objects,
-      speakerNotes: "",
+      speakerNotes,
+      ...(hiddenStyles.has(page.getAttribute("draw:style-name") ?? "") ? { hidden: true } : {}),
       layoutId: "imported",
       transition: { kind: "none" as const },
       accessibility: { readingOrder: objects.map((object) => object.id) },
@@ -492,7 +516,7 @@ function parseOdp(files: Record<string, Uint8Array>): PresentationImportResult {
     content: normalizePresentationContent({
       theme: { id: "odp-import", name: "Imported OpenDocument" },
       slides,
-      settings: { aspectRatio: "16:9", showSlideNumbers: true },
+      settings: { aspectRatio, showSlideNumbers: true },
     }),
     fidelityReport: [
       {
@@ -797,7 +821,8 @@ export async function buildPresentationPptx(
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pptx = new PptxGenJS();
   pptx.layout =
-    content.settings?.aspectRatio === "4:3" ? "LAYOUT_4X3" : "LAYOUT_WIDE";
+    // PptxGenJS names it with a small x: "LAYOUT_4X3" is refused as an unknown layout.
+    content.settings?.aspectRatio === "4:3" ? "LAYOUT_4x3" : "LAYOUT_WIDE";
   pptx.author = "Spectra";
   pptx.subject = "Spectra-native presentation export";
   const widthInches = content.settings?.aspectRatio === "4:3" ? 10 : 13.333;
@@ -841,6 +866,8 @@ export async function buildPresentationPptx(
   );
   for (const slide of content.slides) {
     const page = pptx.addSlide();
+    // A slide skipped in the show stays skipped in PowerPoint.
+    if (slide.hidden === true) page.hidden = true;
     page.background = {
       color: hex(
         slide.background ?? content.theme.tokens?.background,
@@ -1059,7 +1086,7 @@ export function buildPresentationOdp(content: PresentationContent) {
   const pages = content.slides
     .map(
       (slide) =>
-        `<draw:page draw:name="${xmlEscape(slide.title)}">${slide.objects
+        `<draw:page draw:name="${xmlEscape(slide.title)}" draw:master-page-name="Spectra" draw:style-name="${slide.hidden === true ? "dp-hidden" : "dp-shown"}">${slide.objects
           .filter((object) => !object.hidden)
           .map((object) => {
             const x = (object.x / 1_000) * width;
@@ -1068,11 +1095,23 @@ export function buildPresentationOdp(content: PresentationContent) {
             const h = (object.height / canvasHeight) * 7.5;
             return `<draw:frame draw:name="${xmlEscape(object.id)}" svg:x="${x}in" svg:y="${y}in" svg:width="${w}in" svg:height="${h}in"><draw:text-box><text:p>${xmlEscape(presentationObjectText(object) || `[${object.type}]`)}</text:p></draw:text-box></draw:frame>`;
           })
-          .join("")}</draw:page>`,
+          .join("")}${
+          // Speaker notes go with their slide, as Impress keeps them.
+          slide.speakerNotes?.trim()
+            ? `<presentation:notes><draw:frame presentation:class="notes" svg:x="1in" svg:y="5in" svg:width="6.5in" svg:height="4.5in"><draw:text-box>${slide.speakerNotes
+                .split("\n")
+                .map((line) => `<text:p>${xmlEscape(line)}</text:p>`)
+                .join("")}</draw:text-box></draw:frame></presentation:notes>`
+            : ""
+        }</draw:page>`,
     )
     .join("");
-  const contentXml = `<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3"><office:body><office:presentation>${pages}</office:presentation></office:body></office:document-content>`;
-  const manifest = `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.presentation"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>`;
+  const namespaces = `xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"`;
+  const automatic = `<office:automatic-styles><style:style style:name="dp-shown" style:family="drawing-page"><style:drawing-page-properties presentation:visibility="visible"/></style:style><style:style style:name="dp-hidden" style:family="drawing-page"><style:drawing-page-properties presentation:visibility="hidden"/></style:style></office:automatic-styles>`;
+  // The slide size: 10 × 7.5 in for 4:3, 13.333 × 7.5 in for widescreen.
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${namespaces} office:version="1.3"><office:automatic-styles><style:page-layout style:name="PM1"><style:page-layout-properties fo:margin-top="0in" fo:margin-bottom="0in" fo:margin-left="0in" fo:margin-right="0in" fo:page-width="${width}in" fo:page-height="7.5in" style:print-orientation="landscape"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Spectra" style:page-layout-name="PM1"/></office:master-styles></office:document-styles>`;
+  const contentXml = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${namespaces} office:version="1.3">${automatic}<office:body><office:presentation>${pages}</office:presentation></office:body></office:document-content>`;
+  const manifest = `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.presentation"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/></manifest:manifest>`;
   const bytes = zipSync(
     {
       mimetype: [
@@ -1080,6 +1119,7 @@ export function buildPresentationOdp(content: PresentationContent) {
         { level: 0 },
       ],
       "content.xml": strToU8(contentXml),
+      "styles.xml": strToU8(stylesXml),
       "META-INF/manifest.xml": strToU8(manifest),
     },
     { level: 6 },

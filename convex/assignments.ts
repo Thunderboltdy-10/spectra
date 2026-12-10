@@ -498,21 +498,27 @@ export const handInView = query({
 
 /** Return it, with an optional score and a few words. The member sees Returned in their copy. */
 export const giveBack = mutation({
-  args: { handInId: v.id("handIns"), score: v.optional(v.number()), maxScore: v.optional(v.number()), feedback: v.optional(v.string()) },
+  // A score left out keeps the one given before; null takes it away.
+  args: {
+    handInId: v.id("handIns"),
+    score: v.optional(v.union(v.number(), v.null())),
+    maxScore: v.optional(v.union(v.number(), v.null())),
+    feedback: v.optional(v.string()),
+  },
   handler: async (ctx, args) => {
     const actor = await requireSpectraActor(ctx);
     const found = await requireHandIn(ctx, actor, args.handInId);
     if (!found?.leader) throw new Error("ASSIGNMENT_NOT_FOUND: This hand-in is no longer here.");
     const { entry } = found;
     if (entry.state !== "handed_in" && entry.state !== "returned") throw new Error("ASSIGNMENT_NOT_HANDED_IN: Only a hand-in can be returned.");
-    if (args.score !== undefined && (!Number.isFinite(args.score) || args.score < 0)) throw new Error("ASSIGNMENT_SCORE: A score is a number from 0.");
+    if (typeof args.score === "number" && (!Number.isFinite(args.score) || args.score < 0)) throw new Error("ASSIGNMENT_SCORE: A score is a number from 0.");
     const now = Date.now();
     await ctx.db.patch(entry._id, {
       state: "returned",
       returnedAt: now,
       returnSeenAt: undefined,
-      ...(args.score !== undefined ? { score: args.score } : {}),
-      ...(args.maxScore !== undefined ? { maxScore: args.maxScore } : {}),
+      ...(args.score !== undefined ? { score: args.score ?? undefined } : {}),
+      ...(args.maxScore !== undefined ? { maxScore: args.maxScore ?? undefined } : {}),
       feedback: cleanText(args.feedback, FEEDBACK_LIMIT),
       updatedAt: now,
     });

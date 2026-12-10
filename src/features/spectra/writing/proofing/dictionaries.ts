@@ -1,15 +1,15 @@
 import { loadWordList, suggestions as englishSuggestions, wordList } from "../spelling";
 import { PackedWords } from "./packed-words";
 import type { ProofLanguage } from "./language";
+import { mayTry, noteFailure, readWordFile } from "./word-files";
 
 /*
  * The word lists proofing checks against: English (writing/spelling.ts) and
- * the packed Spanish and French forms (public/spelling, built by
- * scripts/build-spelling-languages.mjs). Each is read the first time a
- * paragraph in that language is written and stays on the device.
+ * the packed Spanish and French forms (scripts/spelling/build.mjs, kept in
+ * R2). Each is read the first time a paragraph in that language is written
+ * and stays on the device.
  */
 
-const FILES: Partial<Record<ProofLanguage, string>> = { es: "/spelling/es.txt?v=1", fr: "/spelling/fr.txt?v=1" };
 const lists = new Map<ProofLanguage, PackedWords>();
 const loading = new Map<ProofLanguage, Promise<boolean>>();
 const listeners = new Set<() => void>();
@@ -24,26 +24,32 @@ export function onDictionaryLoaded(listener: () => void) {
 export function dictionaryReady(language: ProofLanguage): boolean {
   if (language === "en") {
     if (wordList()) return true;
-    if (!loading.has("en")) loading.set("en", loadWordList().then((list) => { loading.delete("en"); if (list) listeners.forEach((listener) => listener()); return Boolean(list); }));
+    if (!loading.has("en") && mayTry("en")) loading.set("en", loadWordList().then((list) => { loading.delete("en"); if (list) listeners.forEach((listener) => listener()); return Boolean(list); }));
     return false;
   }
   if (lists.has(language)) return true;
-  const file = FILES[language];
-  if (!file || loading.has(language)) return false;
+  if ((language !== "es" && language !== "fr") || loading.has(language) || !mayTry(language)) return false;
   loading.set(
     language,
-    fetch(file)
-      .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
+    readWordFile(language)
       .then((text) => {
         lists.set(language, new PackedWords(text));
         listeners.forEach((listener) => listener());
         return true;
       })
-      // Offline: no marks in that language rather than wrong ones; the next paragraph asks again.
-      .catch(() => false)
+      // Offline: no marks in that language rather than wrong ones; a later paragraph asks again, after a wait.
+      .catch(() => {
+        noteFailure(language);
+        return false;
+      })
       .finally(() => loading.delete(language)),
   );
   return false;
+}
+
+/** Puts a language's list in place directly (tests, and a list read another way). */
+export function takeDictionary(language: "es" | "fr", text: string) {
+  lists.set(language, new PackedWords(text));
 }
 
 const ELISION = /^(?:l|d|j|m|n|s|t|c|qu|jusqu|lorsqu|puisqu|quoiqu)['’]/i;
@@ -52,7 +58,9 @@ const ELISION = /^(?:l|d|j|m|n|s|t|c|qu|jusqu|lorsqu|puisqu|quoiqu)['’]/i;
 export function knowsWord(language: ProofLanguage, word: string): boolean {
   if (language === "en") {
     const list = wordList();
-    return !list || list.knows(word);
+    if (!list || list.knows(word)) return true;
+    // "long-term", "well-known", "self-esteem": each part a word.
+    return word.includes("-") && word.split("-").every((part) => !part || list.knows(part));
   }
   const list = lists.get(language);
   if (!list) return true;
@@ -65,7 +73,58 @@ export function knowsWord(language: ProofLanguage, word: string): boolean {
   }
   // "bien-être", "porte-monnaie": each part a word.
   if (lower.includes("-")) return lower.split("-").every((part) => !part || list.has(part));
+  if (language === "es") return superlative(lower).some((base) => list.has(base));
   return false;
+}
+
+/**
+ * The one word a word typed without its accents was meant to be: "informacion"
+ * → "información", "ecole" → "école". `null` when the word is one as typed, or
+ * when the accents could make more than one ("esta": "está" or "ésta").
+ */
+export function accentsMeant(language: "es" | "fr", word: string): string | null {
+  const list = lists.get(language);
+  if (!list || word.length < 3 || word.length > 30 || !/^[a-z]+$/.test(word) || list.has(word)) return null;
+  const letters = LETTERS[language]!;
+  const options = [...word].map((letter) => [...(ACCENTS[letter] ?? "")].filter((marked) => letters.includes(marked)));
+  const places = options.flatMap((marks, index) => (marks.length ? [index] : []));
+  const put = (changes: Array<[number, string]>) => {
+    const chars = [...word];
+    for (const [index, mark] of changes) chars[index] = mark;
+    return chars.join("");
+  };
+  const found = new Set<string>();
+  for (const at of places) for (const mark of options[at]!) if (list.has(put([[at, mark]]))) found.add(put([[at, mark]]));
+  if (!found.size && word.length >= 5)
+    for (let i = 0; i < places.length; i += 1)
+      for (let j = i + 1; j < places.length; j += 1)
+        for (const first of options[places[i]!]!)
+          for (const second of options[places[j]!]!) {
+            const candidate = put([[places[i]!, first], [places[j]!, second]]);
+            if (list.has(candidate)) found.add(candidate);
+          }
+  return found.size === 1 ? [...found][0]! : null;
+}
+
+/** What a Spanish superlative is built on: "cansadísimo" → "cansado", "riquísima" → "rica", "facilísimo" → "fácil". */
+export function superlative(word: string): string[] {
+  const match = /^(.{2,})ísim([oa]s?)$/.exec(word);
+  if (!match) return [];
+  const stem = match[1]!;
+  const ending = match[2]!;
+  const plural = ending.endsWith("s") ? "s" : "";
+  // "facil" → "fácil": the accent the base word had, wherever it was.
+  const accented = [...stem].flatMap((letter, index) => (/[aeiou]/.test(letter) ? [stem.slice(0, index) + ACCENTS[letter]![0] + stem.slice(index + 1)] : []));
+  return [
+    stem + ending,
+    stem.replace(/qu$/, "c") + ending,
+    stem.replace(/gu$/, "g") + ending,
+    stem.replace(/c$/, "z") + ending,
+    stem.replace(/bil$/, "ble") + plural,
+    stem + "e" + plural,
+    stem,
+    ...accented.flatMap((base) => [base, base + (plural ? "es" : "")]),
+  ];
 }
 
 const ACCENTS: Record<string, string> = { a: "áàâä", e: "éèêë", i: "íìîï", o: "óòôö", u: "úùûü", n: "ñ", c: "ç", y: "ÿ" };

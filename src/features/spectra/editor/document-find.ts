@@ -7,6 +7,9 @@ export type EditorMatch = DocumentMatch & {
   text: string;
   /** Inside a part Word keeps as it is, so replacing would be refused. */
   readOnly: boolean;
+  /** The paragraph's whole text and where the match starts in it: a pattern may look at what comes before. */
+  context?: string;
+  index?: number;
 };
 
 /** Stands in for a picture, equation or field, so a match never runs through one. */
@@ -57,6 +60,7 @@ export function findInEditor(
           to: at[end - 1]! + 1,
           text: match[0],
           readOnly,
+          ...(options.regex ? { context: text, index: match.index } : {}),
           preview: text
             .slice(Math.max(0, match.index - 24), Math.min(text.length, end + 24))
             .replaceAll(OBJECT, "")
@@ -74,11 +78,26 @@ export function findInEditor(
  * What one match becomes. A pattern's replacement may use $1 and $&; plain
  * text is taken as written, so a "$" typed in the box stays a "$".
  */
-export function replacementFor(match: string, query: string, replace: string, options: FindOptions = {}) {
+export function replacementFor(
+  match: string | Pick<EditorMatch, "text" | "context" | "index">,
+  query: string,
+  replace: string,
+  options: FindOptions = {},
+) {
   if (!options.regex) return replace;
   const pattern = documentFindPattern(query, options);
   if (!pattern) return replace;
-  return match.replace(new RegExp(pattern.source, pattern.flags.replace("g", "")), replace);
+  const found = typeof match === "string" ? { text: match } : match;
+  const { context, index } = found;
+  if (context !== undefined && index !== undefined && context.slice(index, index + found.text.length) === found.text) {
+    // Run the pattern where it matched, in its paragraph, so lookbehinds and anchors see what they saw.
+    const sticky = new RegExp(pattern.source, pattern.flags.replace("g", "") + "y");
+    sticky.lastIndex = index;
+    const whole = context.replace(sticky, replace);
+    const after = context.length - (index + found.text.length);
+    if (whole !== context || sticky.lastIndex !== 0) return whole.slice(index, whole.length - after);
+  }
+  return found.text.replace(new RegExp(pattern.source, pattern.flags.replace("g", "")), replace);
 }
 
 /**

@@ -27,6 +27,15 @@ const ALIGNS = new Set<RichAlign>(["left", "center", "right", "justify"]);
 const TONES = new Set<RichCalloutTone>(["info", "tip", "warning", "answer"]);
 const MARK_NAMES: Record<string, RichMark> = { bold: "bold", italic: "italic", underline: "underline", strike: "strike" };
 
+/** The one SVG drawing in a document visual that runs no script, or nothing. */
+export function visualDrawing(html: string) {
+  if (/<script\b/i.test(html)) return null;
+  const start = html.search(/<svg\b/i);
+  const end = html.toLowerCase().lastIndexOf("</svg>");
+  if (start < 0 || end < start) return null;
+  return html.slice(start, end + "</svg>".length);
+}
+
 function alignOf(node: Json): RichAlign | undefined {
   const value = node.attrs?.textAlign;
   return ALIGNS.has(value) && value !== "left" ? value : undefined;
@@ -285,9 +294,13 @@ function blocksFrom(nodes: readonly Json[] | undefined, context: ReadContext): R
       case "image":
         blocks.push({ type: "media", url: String(node.attrs?.src ?? ""), alt: String(node.attrs?.alt ?? "") });
         break;
-      case "visual":
-        blocks.push({ type: "paragraph", content: [{ type: "text", text: String(node.attrs?.title || "Visual") }] });
+      case "visual": {
+        // A drawing without a script reads as a figure; anything that runs stays a named place.
+        const title = String(node.attrs?.title || "Visual");
+        const drawing = visualDrawing(String(node.attrs?.html ?? ""));
+        blocks.push(drawing ? { type: "code_block", language: "svg", code: drawing, info: title, figure: true } : { type: "paragraph", content: [{ type: "text", text: title }] });
         break;
+      }
       case "spectraReference": {
         const embedId = node.attrs?.embedId;
         const workId = node.attrs?.sourceArtifactId ?? node.attrs?.workId;

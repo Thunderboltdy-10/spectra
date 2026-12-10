@@ -1,5 +1,6 @@
 "use client";
 
+import { boardPictureSource } from "./figures";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { SpectraStoredText } from "../components/spectra-rich-content";
 import { InkDrawing, paperUnderInk } from "./ink-view";
@@ -75,6 +76,7 @@ function Picture({ node }: { node: WhiteboardNode }) {
   const object = node.provenance?.source === "onenote" ? node.provenance.sourceId : undefined;
   const assetId = typeof content.assetId === "string" ? content.assetId : undefined;
   const candidates = [
+    boardPictureSource(content),
     artifactId && sha ? onenoteMediaUrl(artifactId, sha) : undefined,
     artifactId && object ? onenoteObjectMediaUrl(artifactId, object) : undefined,
     assetId ? `/api/spectra/assets/content?assetId=${encodeURIComponent(assetId)}` : undefined,

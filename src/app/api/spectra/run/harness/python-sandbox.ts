@@ -4,6 +4,7 @@ import { tmpdir } from "os";
 import { join, sep } from "path";
 import { pathToFileURL } from "url";
 import { Worker } from "worker_threads";
+import { WIDGET_LIMITS } from "@/features/spectra/widgets/widget-document";
 
 /*
  * Python for the assistant, on the server: Pyodide (CPython in WebAssembly) in
@@ -35,6 +36,8 @@ const TIMEOUT_MS = 30_000;
 const FIRST_RUN_EXTRA_MS = 60_000;
 const MAX_OUTPUT_CHARS = 40_000;
 const MAX_FIGURES = 6;
+/** One figure, as base64, has to fit a visual in the thread with its tag around it. */
+const MAX_FIGURE_CHARS = WIDGET_LIMITS.maxHtmlChars - 1_000;
 const MAX_CODE_CHARS = 60_000;
 
 const WORKER_SOURCE = String.raw`
@@ -62,7 +65,8 @@ parentPort.on("message", async ({ code }) => {
     const wanted = [...new Set(imports.map((name) => IMPORT_TO_PACKAGE[name] || name))].filter((name) => APPROVED.has(name));
     if (wanted.length) await pyodide.loadPackage(wanted, { messageCallback: () => {}, errorCallback: () => {} });
     if (wanted.includes("matplotlib")) {
-      await pyodide.runPythonAsync("import matplotlib\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as _spectra_plt\n_spectra_plt.close('all')");
+      // Graphs in Spectra's look unless the code styles its own: its hues in turn, quiet axes, a light grid.
+      await pyodide.runPythonAsync("import matplotlib\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as _spectra_plt\nfrom cycler import cycler as _spectra_cycler\n_spectra_plt.close('all')\nmatplotlib.rcParams.update({'axes.prop_cycle': _spectra_cycler(color=['#4f9fe6','#48c997','#9176e8','#ffab4a','#ff647f','#d4b23c']),'axes.spines.top': False,'axes.spines.right': False,'axes.edgecolor': '#7A7782','axes.labelcolor': '#141318','axes.titlesize': 13,'axes.titleweight': 'semibold','axes.titlelocation': 'left','axes.labelsize': 11,'axes.grid': True,'axes.grid.axis': 'y','text.color': '#141318','grid.color': '#E6E2D9','grid.linewidth': 0.8,'xtick.color': '#4A4852','ytick.color': '#4A4852','legend.frameon': False,'lines.linewidth': 2,'figure.figsize': (6.4, 3.8),'figure.facecolor': '#FBFAF7','axes.facecolor': '#FBFAF7','savefig.facecolor': '#FBFAF7','font.size': 11})");
     }
     let result;
     let error;
@@ -80,10 +84,25 @@ parentPort.on("message", async ({ code }) => {
       const shown = await pyodide.runPythonAsync([
         "import base64, io",
         "_spectra_figs = []",
-        "for _n in _spectra_plt.get_fignums()[:" + workerData.maxFigures + "]:",
+        // Each figure has to fit a visual in the thread: palette-compressed, and drawn smaller only when it still does not fit.
+        "def _spectra_png(_fig, _dpi):",
         "    _b = io.BytesIO()",
-        "    _spectra_plt.figure(_n).savefig(_b, format='png', dpi=110, bbox_inches='tight')",
-        "    _spectra_figs.append(base64.b64encode(_b.getvalue()).decode('ascii'))",
+        "    _fig.savefig(_b, format='png', dpi=_dpi, bbox_inches='tight')",
+        "    try:",
+        "        from PIL import Image",
+        "        _b.seek(0)",
+        "        _q = Image.open(_b).convert('RGB').quantize(colors=96)",
+        "        _c = io.BytesIO()",
+        "        _q.save(_c, format='PNG', optimize=True)",
+        "        if _c.tell() < _b.tell(): _b = _c",
+        "    except Exception:",
+        "        pass",
+        "    return base64.b64encode(_b.getvalue()).decode('ascii')",
+        "for _n in _spectra_plt.get_fignums()[:" + workerData.maxFigures + "]:",
+        "    for _dpi in (120, 96, 72, 56):",
+        "        _png = _spectra_png(_spectra_plt.figure(_n), _dpi)",
+        "        if len(_png) <= " + workerData.maxFigureChars + ": break",
+        "    _spectra_figs.append(_png)",
         "_spectra_plt.close('all')",
         "_spectra_figs",
       ].join("\n"));
@@ -112,6 +131,7 @@ function startWorker(): Slot {
       packages: [...PYTHON_PACKAGES],
       maxOutput: MAX_OUTPUT_CHARS,
       maxFigures: MAX_FIGURES,
+      maxFigureChars: MAX_FIGURE_CHARS,
     },
     // A runaway allocation ends this thread, not the server.
     resourceLimits: { maxOldGenerationSizeMb: 1024 },

@@ -79,10 +79,10 @@ export function runOnlyTools(session: HarnessSession): AnyHarnessTool[] {
     }),
     commandTool(session, {
       name: "insert_reference",
-      description: "Embed one artifact, live, (targetWorkId) inside another (hostWorkId), with an optional label. In a document it goes at the end unless after names a heading: then it goes at the end of that section, beside the words it belongs to. One artifact can be embedded in several places, each showing its own part of it (sections): one page of a notebook here, another slide there.",
+      description: "Embed one artifact, live, (targetWorkId) inside another (hostWorkId), with an optional label. In a document place it beside the words it belongs to: after a heading puts it at the end of that section, after a few words of a passage puts it right below that paragraph, before a heading or passage puts it just above, at start opens the document. With none it goes at the end. One artifact can be embedded in several places, each showing its own part of it (sections): one page of a notebook here, another slide there.",
       parameters: {
         type: "object",
-        properties: { hostWorkId: { type: "string" }, targetWorkId: { type: "string" }, label: { type: "string" }, after: { type: "string", description: "A document heading; it goes at the end of its section." }, ...embedShowProperties },
+        properties: { hostWorkId: { type: "string" }, targetWorkId: { type: "string" }, label: { type: "string" }, after: { type: "string", description: "A document heading (end of its section) or a few words quoted from a paragraph (right below it)." }, before: { type: "string", description: "A document heading or a few quoted words; it goes just above." }, at: { type: "string", enum: ["start", "end"] }, ...embedShowProperties },
         required: ["hostWorkId", "targetWorkId"],
         additionalProperties: false,
       },
@@ -92,7 +92,10 @@ export function runOnlyTools(session: HarnessSession): AnyHarnessTool[] {
       parse: (raw) => {
         const label = optionalString(raw, "label", 160);
         const after = optionalString(raw, "after", 200);
-        return { hostWorkId: requireString(raw, "hostWorkId", 200), targetWorkId: requireString(raw, "targetWorkId", 200), ...(label ? { label } : {}), ...(after ? { after } : {}), ...parseEmbedShow(raw) };
+        const before = optionalString(raw, "before", 200);
+        const at = raw.at === "start" || raw.at === "end" ? raw.at : undefined;
+        if (after && before) throw new ToolInputError("Give after or before, not both.");
+        return { hostWorkId: requireString(raw, "hostWorkId", 200), targetWorkId: requireString(raw, "targetWorkId", 200), ...(label ? { label } : {}), ...(after ? { after } : {}), ...(before ? { before } : {}), ...(at ? { at } : {}), ...parseEmbedShow(raw) };
       },
       command: (args) => ({ command: "insert_reference", args }),
     }),

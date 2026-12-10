@@ -5,6 +5,7 @@ import {
   verifyBlobAddress,
   type BlobMethod,
 } from "../../../shared/blob-signing";
+import { SPELLING_NAME } from "../../../shared/spelling-files";
 
 /*
  * Spectra's file bytes in R2 (docs/workspace/06-data.md, "Bytes go to R2").
@@ -14,7 +15,7 @@ import {
  */
 
 /** The part of an R2 bucket this Worker uses, so it can be tested without one. */
-type Stored = { size: number; httpEtag: string; httpMetadata?: { contentType?: string }; range?: unknown };
+type Stored = { size: number; httpEtag: string; httpMetadata?: { contentType?: string; contentEncoding?: string }; range?: unknown };
 export type Bucket = {
   head(key: string): Promise<Stored | null>;
   get(key: string, options?: { range?: Headers }): Promise<(Stored & { body: ReadableStream }) | null>;
@@ -56,9 +57,59 @@ async function sha256Hex(bytes: ArrayBuffer) {
   return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function handle(request: Request, env: Env, now = Date.now()): Promise<Response> {
+/*
+ * The spelling word lists (shared/spelling-files.ts): public, the same for
+ * everyone, and never changed under a name. They are kept gzipped in R2 and
+ * sent as they are, so a list is read from R2 once per browser and never again.
+ */
+type Waiter = { waitUntil(promise: Promise<unknown>): void };
+/** Cloudflare's cache in this data centre; absent where the Worker runs outside Cloudflare (tests). */
+const edgeCache = () => (globalThis as { caches?: { default?: Cache } }).caches?.default;
+
+async function spelling(request: Request, env: Env, name: string, waiter?: Waiter): Promise<Response> {
+  /* A Worker's answer is not cached by Cloudflare on its own, so every new
+     browser read the list from R2. Kept in the data centre's cache, a list is
+     read from R2 about once per data centre instead. */
+  const cache = request.method === "GET" && SPELLING_NAME.test(name) ? edgeCache() : undefined;
+  const cacheKey = cache ? new Request(new URL(request.url).origin + "/spelling/" + name, { method: "GET" }) : undefined;
+  if (cache && cacheKey) {
+    const kept = await cache.match(cacheKey);
+    if (kept) return kept;
+  }
+  const answer = await spellingFromStore(request, env, name);
+  if (cache && cacheKey && answer.status === 200) {
+    const putting = cache.put(cacheKey, answer.clone()).catch(() => undefined);
+    if (waiter) waiter.waitUntil(putting);
+    else await putting;
+  }
+  return answer;
+}
+
+async function spellingFromStore(request: Request, env: Env, name: string): Promise<Response> {
+  const headers = new Headers({ "Access-Control-Allow-Origin": "*", "Cross-Origin-Resource-Policy": "cross-origin" });
+  if (request.method === "OPTIONS") {
+    headers.set("Access-Control-Allow-Methods", "GET, HEAD");
+    return new Response(null, { status: 204, headers });
+  }
+  if ((request.method !== "GET" && request.method !== "HEAD") || !SPELLING_NAME.test(name)) return reply(404, { error: "not-found" }, headers);
+  const object = request.method === "HEAD" ? await env.BLOBS.head(`spelling/${name}`) : await env.BLOBS.get(`spelling/${name}`);
+  if (!object) return reply(404, { error: "not-found" }, headers);
+  headers.set("Content-Type", "text/plain; charset=utf-8");
+  headers.set("ETag", object.httpEtag);
+  headers.set("Cache-Control", "public, max-age=31536000, immutable");
+  const body = "body" in object ? (object as { body: ReadableStream }).body : null;
+  if (object.httpMetadata?.contentEncoding === "gzip") {
+    headers.set("Content-Encoding", "gzip");
+    // Sent as stored: Cloudflare must not compress it a second time.
+    return new Response(body, { status: 200, headers, encodeBody: "manual" } as ResponseInit);
+  }
+  return new Response(body, { status: 200, headers });
+}
+
+export async function handle(request: Request, env: Env, now = Date.now(), waiter?: Waiter): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/health") return reply(200, { ok: true });
+  if (url.pathname.startsWith("/spelling/")) return spelling(request, env, url.pathname.slice("/spelling/".length), waiter);
   const headers = cors(request, env);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
   const method = METHODS[request.method];
@@ -114,5 +165,5 @@ export async function handle(request: Request, env: Env, now = Date.now()): Prom
 }
 
 export default {
-  fetch: (request: Request, env: Env) => handle(request, env),
+  fetch: (request: Request, env: Env, context: Waiter) => handle(request, env, Date.now(), context),
 };

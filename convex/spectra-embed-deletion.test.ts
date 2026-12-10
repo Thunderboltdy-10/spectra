@@ -85,6 +85,15 @@ describe("Spectra embed deletion lifecycle", () => {
       });
 
       const deletion = await t.withIdentity(identity).mutation(api.spectraArtifacts.permanentlyDelete, { artifactId });
+      // A page that commits calls off its recovery rather than let it wake for nothing.
+      const deletionFns = (internal as unknown as { spectraArtifactDeletion: { dispatch: never; process: never } }).spectraArtifactDeletion;
+      const runInternal = (t as unknown as { mutation: (fn: unknown, args: unknown) => Promise<unknown> }).mutation.bind(t);
+      await runInternal(deletionFns.dispatch, { jobId: deletion.jobId, generation: 1 });
+      const started = await t.run((ctx) => ctx.db.get(deletion.jobId));
+      expect(started?.activeRecoveryId).toBeDefined();
+      await runInternal(deletionFns.process, { jobId: deletion.jobId, generation: 1, attemptId: started!.activeAttemptId, expectedPhase: started!.phase, expectedCursor: started!.cursor });
+      const recovery = await t.run((ctx) => ctx.db.system.get(started!.activeRecoveryId!));
+      expect(recovery?.state.kind).toBe("canceled");
       await t.finishAllScheduledFunctions(pumpTimers());
 
       const result = await t.run(async (ctx) => ({

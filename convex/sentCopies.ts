@@ -257,10 +257,18 @@ export const sharedWithMe = query({
       .order("desc")
       .take(SHARED_WITH_ME_LIMIT);
     const mine = new Map(rows.map((row) => [row.sentCopyId as string, row]));
-    for (const recipient of rows) {
-      if (recipient.removedAt !== undefined || !recipient.named) continue;
-      const row = await ctx.db.get(recipient.sentCopyId);
-      if (!row || (row.unsentAt !== undefined && !recipient.keptArtifactId)) continue;
+    // A Library copy deleted for good is no copy: the item opens what was sent again.
+    const keptLive = async (recipient: Doc<"sentCopyRecipients"> | null) => {
+      if (!recipient?.keptArtifactId) return recipient;
+      const kept = await ctx.db.get(recipient.keptArtifactId);
+      return kept && kept.status !== "deleted" ? recipient : { ...recipient, keptArtifactId: undefined };
+    };
+    for (const raw of rows) {
+      if (raw.removedAt !== undefined || !raw.named) continue;
+      const row = await ctx.db.get(raw.sentCopyId);
+      if (!row) continue;
+      const recipient = (await keptLive(raw))!;
+      if (row.unsentAt !== undefined && !recipient.keptArtifactId) continue;
       seen.add(row._id);
       items.push(copyItem(row, await who(row.senderAccountId), null, recipient));
     }
@@ -272,7 +280,7 @@ export const sharedWithMe = query({
         .take(20);
       for (const row of sends) {
         if (seen.has(row._id) || row.senderAccountId === actor.accountId) continue;
-        const recipient = mine.get(row._id) ?? null;
+        const recipient = await keptLive(mine.get(row._id) ?? null);
         if (recipient?.removedAt !== undefined) continue;
         seen.add(row._id);
         items.push(copyItem(row, await who(row.senderAccountId), { workspaceId: workspace._id, title: workspace.title }, recipient));

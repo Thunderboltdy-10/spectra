@@ -777,7 +777,9 @@ export async function executeApplicationCommand(
       actorClerkId, runId, executionId, operationId,
       hostWorkId: String(parsed.hostWorkId), targetWorkId: String(parsed.targetWorkId),
       label: typeof parsed.label === "string" ? parsed.label : undefined,
-      after: typeof parsed.after === "string" ? parsed.after : undefined, ...askedShow(parsed), signal,
+      after: typeof parsed.after === "string" ? parsed.after : undefined,
+      before: typeof parsed.before === "string" ? parsed.before : undefined,
+      at: parsed.at === "start" || parsed.at === "end" ? parsed.at : undefined, ...askedShow(parsed), signal,
     });
     onUiEvent?.({ key: "reference_insert", payload: {
       ...result, note: "Embedded", phase: result.receipt.phase,

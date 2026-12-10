@@ -1,4 +1,5 @@
 import { shapeKind, shapePath } from "./shapes";
+import { boardPictureSource } from "./figures";
 import { parseDelimited } from "../sheets/model";
 import {
   createWhiteboardNode,
@@ -156,6 +157,9 @@ export function buildWhiteboardSvg(
             `<tspan x="${node.x + 12}" y="${node.y + 18 + index * fontSize * 1.3}">${line}</tspan>`,
         )
         .join("");
+      const picture = node.type === "image" ? boardPictureSource(node.content) : undefined;
+      if (picture)
+        return `<g data-spectra-node="${escapeXml(node.id)}" data-spectra-type="image" data-spectra-box="${node.x} ${node.y} ${node.width} ${node.height}" transform="rotate(${node.rotation} ${node.x + node.width / 2} ${node.y + node.height / 2})"><image href="${escapeXml(picture)}" x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" preserveAspectRatio="xMidYMid meet"><title>${escapeXml(node.semanticLabel ?? "Picture")}</title></image></g>`;
       const shape = node.type === "shape" ? shapeKind((node.content as Record<string, unknown> | undefined)?.shape) : undefined;
       return `<g data-spectra-node="${escapeXml(node.id)}" data-spectra-type="${node.type}" data-spectra-box="${node.x} ${node.y} ${node.width} ${node.height}"${shape ? ` data-spectra-shape="${shape}"` : ""} transform="rotate(${node.rotation} ${node.x + node.width / 2} ${node.y + node.height / 2})">${node.type === "shape" ? `<path transform="translate(${node.x} ${node.y})" d="${shapePath(shape ?? "rounded", node.width, node.height, 0.75)}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}" stroke-width="1.5"/>` : `<rect x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" rx="${node.type === "note" ? 8 : 12}" fill="${escapeXml(fill)}" stroke="${escapeXml(stroke)}"/>`}<text font-family="sans-serif" font-size="${fontSize}" font-weight="600" fill="#29352f">${tspans}</text></g>`;
     });

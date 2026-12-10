@@ -300,7 +300,8 @@
   /* A code block with its language and a copy button: one framed piece, the
      head a quiet strip above the code. */
   .spectra-prose :where(figure[data-code-block]) {
-    overflow: hidden;
+    /* clip, not hidden: the head below can then stay in view as a long block scrolls. */
+    overflow: clip;
     border: 1px solid var(--border-default);
     border-radius: var(--control-radius);
     background: var(--prose-code-bg);
@@ -315,6 +316,11 @@
   }
 
   .spectra-prose :where([data-code-head]) {
+    /* A block taller than the screen keeps its copy button in reach. */
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--prose-code-bg);
     display: flex;
     align-items: center;
     justify-content: space-between;

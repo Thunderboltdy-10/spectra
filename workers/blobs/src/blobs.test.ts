@@ -31,6 +31,20 @@ function bucket() {
 const address = (method: "PUT" | "GET" | "DELETE", expires = now + 60_000, key = KEY) => blobAddress(ORIGIN, SECRET, method, key, expires);
 
 describe("the blob Worker", () => {
+  it("serves the spelling lists to anyone, only under their names", async () => {
+    const { env } = bucket();
+    await env.BLOBS.put("spelling/en-0123456789.txt", new TextEncoder().encode("apple0").buffer as ArrayBuffer);
+    await env.BLOBS.put("spelling/secret.txt", new TextEncoder().encode("no").buffer as ArrayBuffer);
+    const read = await handle(new Request(`${ORIGIN}/spelling/en-0123456789.txt`, { headers: { Origin: "https://elsewhere.test" } }), env, now);
+    expect(read.status).toBe(200);
+    expect(read.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(read.headers.get("Cache-Control")).toContain("immutable");
+    expect(await read.text()).toBe("apple0");
+    expect((await handle(new Request(`${ORIGIN}/spelling/secret.txt`), env, now)).status).toBe(404);
+    expect((await handle(new Request(`${ORIGIN}/spelling/../p/x`), env, now)).status).toBe(404);
+    expect((await handle(new Request(`${ORIGIN}/spelling/en-0123456789.txt`, { method: "PUT", body: "x" }), env, now)).status).toBe(404);
+  });
+
   it("stores an upload once and signs what it measured", async () => {
     const { env, kept } = bucket();
     const put = await handle(new Request(await address("PUT"), { method: "POST", body: "hello", headers: { "Content-Type": "text/plain" } }), env, now);
@@ -87,5 +101,33 @@ describe("the blob Worker", () => {
     // Another site gets no CORS grant, so its page can't read the answer.
     const foreign = await handle(new Request(await address("GET"), { headers: { Origin: "https://elsewhere.test" } }), page, now);
     expect(foreign.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  });
+});
+
+describe("spelling lists at the edge", () => {
+  it("read R2 once and then answer from the data centre's cache", async () => {
+    const { env } = bucket();
+    await env.BLOBS.put("spelling/en-0123456789.txt", new TextEncoder().encode("apple").buffer as ArrayBuffer);
+    let reads = 0;
+    const get = env.BLOBS.get.bind(env.BLOBS);
+    env.BLOBS.get = ((key: string) => ((reads += 1), get(key))) as typeof env.BLOBS.get;
+    const kept = new Map<string, Response>();
+    const cache = {
+      async match(request: Request) { return kept.get(request.url)?.clone(); },
+      async put(request: Request, response: Response) { kept.set(request.url, response); },
+    };
+    const holder = globalThis as { caches?: unknown };
+    const before = holder.caches;
+    holder.caches = { default: cache };
+    try {
+      const first = await handle(new Request(`${ORIGIN}/spelling/en-0123456789.txt`), env, now);
+      const second = await handle(new Request(`${ORIGIN}/spelling/en-0123456789.txt`), env, now);
+      expect(await first.text()).toBe("apple");
+      expect(await second.text()).toBe("apple");
+      expect(reads).toBe(1);
+      expect((await handle(new Request(`${ORIGIN}/spelling/secret.txt`), env, now)).status).toBe(404);
+    } finally {
+      holder.caches = before;
+    }
   });
 });

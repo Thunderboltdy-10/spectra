@@ -284,6 +284,12 @@ function ink(device: DeviceView, folder: FolderView) {
   return { "--folder-ink": `var(${FOLDER_INKS[Math.max(0, index) % FOLDER_INKS.length]!})` } as CSSProperties;
 }
 
+/** Done on the computer but not yet in Spectra: it is still on its way, not up to date. */
+export function arriving(folder: FolderView, place: HubPlace | undefined): FolderView {
+  if (place || folder.paused || folder.tone !== "ok" || !folder.actionable) return folder;
+  return { ...folder, tone: "busy", label: "On its way", detail: undefined, progress: undefined };
+}
+
 function FolderState({ folder, backlog, computer }: { folder: FolderView; backlog: FolderBacklog; computer: string }) {
   return (
     <span className="device-folder-state">
@@ -323,7 +329,7 @@ function FolderTile({
       <FolderArt folder={folder} />
       <span className="min-w-0 flex-1">
         <span className="device-folder-name">{folder.name}</span>
-        <FolderState folder={folder} backlog={backlog} computer={computer} />
+        <FolderState folder={arriving(folder, place)} backlog={backlog} computer={computer} />
         <span className="device-folder-where" data-unsorted={place && !place.workspace ? true : undefined}>
           {placeWords(place)}
         </span>

@@ -111,6 +111,7 @@ export function VersionChanges({
                 weekday: "short",
                 day: "numeric",
                 month: "short",
+                ...(new Date(version.createdAt).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
                 hour: "2-digit",
                 minute: "2-digit",
               })}

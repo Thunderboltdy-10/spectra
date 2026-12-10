@@ -101,7 +101,11 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
     return ((await uploaded.json()) as { storageId: string }).storageId;
   }
 
+  /** Each picture asked for; leaving it out ends the round, even before the picture has started. */
+  const shotRound = useRef(0);
+
   function forgetShot() {
+    shotRound.current += 1;
     capture.current = null;
     setCapturing(false);
     if (shot) URL.revokeObjectURL(shot.url);
@@ -114,9 +118,11 @@ export function FeedbackButton({ collapsed }: { collapsed: boolean }) {
     const page = new Set<Node>(document.body.childNodes);
     setPagePath(window.location.pathname + window.location.search);
     forgetShot();
+    const round = shotRound.current;
     setCapturing(true);
     setOpen(true);
     await new Promise((resolve) => setTimeout(resolve, 260));
+    if (shotRound.current !== round) return;
     const taking = photographPage(page);
     capture.current = taking;
     const blob = await taking;

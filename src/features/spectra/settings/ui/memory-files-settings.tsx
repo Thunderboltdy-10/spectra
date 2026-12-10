@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -29,7 +29,14 @@ function NoteFile({
 }) {
   const [draft, setDraft] = useState(value);
   const [saving, setSaving] = useState(false);
-  useEffect(() => setDraft(value), [value]);
+  // A new saved text replaces the box only when nothing was typed since: words
+  // typed while an earlier save was running stay.
+  const shown = useRef(value);
+  const submitted = useRef<string | null>(null);
+  useEffect(() => {
+    setDraft((current) => (current === shown.current || current === submitted.current ? value : current));
+    shown.current = value;
+  }, [value]);
   const changed = draft.trim() !== value.trim();
   const over = draft.length > cap;
   return (
@@ -55,6 +62,7 @@ function NoteFile({
             disabled={saving || over}
             onClick={async () => {
               setSaving(true);
+              submitted.current = draft;
               await onSave(draft);
               setSaving(false);
             }}
@@ -69,7 +77,15 @@ function NoteFile({
 
 function TopicRow({ topic, onErase }: { topic: MemoryHead["topics"][number]; onErase: () => void }) {
   const [content, setContent] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  const read = async () => {
+    setFailed(false);
+    const loaded = await getSpectraMemoryTopic(topic.slug).then((value) => ({ value }), () => null);
+    // A note that could not be read is not an empty note: it is read again next time.
+    if (!loaded) setFailed(true);
+    else setContent(loaded.value?.content ?? "");
+  };
   return (
     <div className="rounded-card px-3.5 py-3 transition-colors hover:bg-[var(--bg-secondary)]">
       <div className="flex items-start gap-4">
@@ -79,10 +95,7 @@ function TopicRow({ topic, onErase }: { topic: MemoryHead["topics"][number]; onE
           aria-expanded={open}
           onClick={async () => {
             setOpen((value) => !value);
-            if (content === null) {
-              const loaded = await getSpectraMemoryTopic(topic.slug).catch(() => null);
-              setContent(loaded?.content ?? "");
-            }
+            if (content === null) await read();
           }}
         >
           <span className="block text-ui font-medium text-[var(--text-primary)]">{topic.title}</span>
@@ -92,7 +105,14 @@ function TopicRow({ topic, onErase }: { topic: MemoryHead["topics"][number]; onE
           Forget
         </Button>
       </div>
-      {open ? (
+      {open && failed ? (
+        <p className="mt-2.5 flex items-center gap-2 text-caption leading-5 text-[var(--danger)]" role="alert">
+          This note could not be opened.
+          <Button size="sm" variant="ghost" onClick={() => void read()}>
+            Try again
+          </Button>
+        </p>
+      ) : open ? (
         <p className="mt-2.5 whitespace-pre-wrap text-caption leading-5 text-[var(--text-secondary)]">
           {content === null ? "Opening" : content || "This note is empty."}
         </p>

@@ -187,3 +187,16 @@ describe("Needs you", () => {
     expect(actionHref({ to: "mail", label: "Edit" } as never, {})).toBe("/mail");
   });
 });
+
+describe("findWhen, around clock changes and ranges", () => {
+  it("keeps tomorrow on the next calendar day on the night the clocks go back", () => {
+    const sent = new Date(2026, 9, 24, 21, 0).getTime();
+    expect(findWhen("See you tomorrow at 9:00", sent)?.at).toBe(at(9, 25, 9));
+  });
+
+  it("reads the time range an email gives", () => {
+    expect(findWhen("Rehearsal on Friday from 14:00 to 16:00.", NOW)).toMatchObject({ at: at(11, 4, 14), end: at(11, 4, 16) });
+    expect(findWhen("Meeting on Friday at 3-5pm.", NOW)).toMatchObject({ at: at(11, 4, 15), end: at(11, 4, 17) });
+    expect(findWhen("Can we meet on Friday at 3pm?", NOW)?.end).toBeUndefined();
+  });
+});

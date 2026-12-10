@@ -1,6 +1,7 @@
 "use client";
 
 import katex from "katex";
+import { wordsAsText } from "./math-words";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 /*
@@ -31,7 +32,7 @@ function renderEquation(latex: string, displayMode: boolean) {
   const key = keyOf(latex, displayMode);
   const known = drawn.get(key);
   if (known !== undefined) return known;
-  const html = katex.renderToString(latex || (displayMode ? "\\text{New equation}" : "\\text{equation}"), { throwOnError: false, displayMode, strict: "ignore" });
+  const html = katex.renderToString(wordsAsText(latex) || (displayMode ? "\\text{New equation}" : "\\text{equation}"), { throwOnError: false, displayMode, strict: "ignore" });
   if (drawn.size >= CACHED) drawn.delete(drawn.keys().next().value!);
   drawn.set(key, html);
   return html;

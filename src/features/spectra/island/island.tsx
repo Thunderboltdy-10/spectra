@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 import type { SpectraRunPointer } from "../ai/use-spectra-run";
 import { postSpectra, type SpectraThread } from "../data/api";
 import { spectraBus, type ThreadScope } from "../events";
-import { agentAtEnd } from "../agents/agent-identity";
 import type { LightColour } from "../life/engine";
 import { life, rectOf } from "../life/life";
 import type { PrismStatus } from "../life/prism";
@@ -250,19 +249,17 @@ export function Island() {
   const focus = replyTo === "new" ? null : replyTo ?? slot?.focus ?? (bindsThread ? null : lastSent);
 
   // Who each open thread is with, as its conversation reports it; the composer's edge takes that agent's colour.
-  const [threadAgents, setThreadAgents] = useState<Record<string, string>>({});
+  // Only an agent the person chose carries on: one Spectra picked by itself leaves the next message on Auto.
+  const [threadAgents, setThreadAgents] = useState<Record<string, string | null>>({});
   useEffect(
     () =>
-      spectraBus.on("thread.agent", ({ threadId, agentId }) =>
-        setThreadAgents((current) => (current[threadId] === agentId ? current : { ...current, [threadId]: agentId })),
-      ),
+      spectraBus.on("thread.agent", ({ threadId, kept }) => {
+        const agentId = kept ?? null;
+        setThreadAgents((current) => (current[threadId] === agentId ? current : { ...current, [threadId]: agentId }));
+      }),
     [],
   );
-  const liveAgent =
-    live && focus && live.threadId === focus.threadId && (live.agentStart || live.handoffs?.length)
-      ? agentAtEnd(live.agentStart, live.handoffs ?? [])
-      : undefined;
-  const threadAgentId = focus ? liveAgent ?? threadAgents[focus.threadId] : undefined;
+  const threadAgentId = focus ? threadAgents[focus.threadId] ?? undefined : undefined;
 
   // A thread the page has open is seen, and what is typed goes on in it.
   const focusThread = slot?.focus?.threadId ?? null;

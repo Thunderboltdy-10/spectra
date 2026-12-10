@@ -49,3 +49,32 @@ it("is the only place that hands a made file to the browser", async () => {
   // Revoking a blob's address as the link is clicked can cancel the download; the helper keeps it alive.
   expect(offenders).toEqual(["features/spectra/components/artifact-studio-file-utils.ts"]);
 });
+
+it("asks where to save, and downloads only when the Save dialog cannot open", async () => {
+  const written: Blob[] = [];
+  const picker = vi.fn(async () => ({
+    createWritable: async () => ({ write: async (data: Blob) => void written.push(data), close: async () => undefined }),
+  }));
+  Object.assign(window, { showSaveFilePicker: picker });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:copy");
+  try {
+    const pdf = new Blob(["%PDF"], { type: "application/pdf" });
+    await expect(downloadDocumentBlob("Carbon cycle.pdf", pdf)).resolves.toBe(true);
+    expect(picker).toHaveBeenCalledWith({ suggestedName: "Carbon cycle.pdf", types: [{ accept: { "application/pdf": [".pdf"] } }] });
+    expect(written).toEqual([pdf]);
+    expect(click).not.toHaveBeenCalled();
+
+    // Closed by the person: nothing is downloaded behind their back.
+    picker.mockRejectedValueOnce(new DOMException("closed", "AbortError"));
+    await expect(downloadDocumentBlob("Carbon cycle.pdf", pdf)).resolves.toBe(false);
+    expect(click).not.toHaveBeenCalled();
+
+    // Too long after the press to open a dialog: the file still arrives.
+    picker.mockRejectedValueOnce(new DOMException("no gesture", "SecurityError"));
+    await expect(downloadDocumentBlob("Carbon cycle.pdf", pdf)).resolves.toBe(true);
+    expect(click).toHaveBeenCalledOnce();
+  } finally {
+    delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  }
+});

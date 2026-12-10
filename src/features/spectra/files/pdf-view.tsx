@@ -7,7 +7,7 @@ import { ProblemState } from "@/components/ui/page-state";
 import { loadPdfjs } from "@/lib/pdfjs";
 import { useSpectraMotion } from "../motion/motion-level";
 import { DockGap, takeKeys, typingInField, viewerOwnsKeys, ViewerDock, ZoomGroup } from "./viewer-dock";
-import { clampZoom, findInPages, matchPieces, pageAt, stepZoom, type FoundWord, type PageText } from "./viewer-math";
+import { clampZoom, findInPages, MOST_PDF_MATCHES, matchPieces, pageAt, stepZoom, type FoundWord, type PageText } from "./viewer-math";
 
 /*
  * A PDF drawn by Spectra itself (docs/workspace/01-map.md, "PDFs and images"):
@@ -217,7 +217,7 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
           }
           read.push({ items, ends });
         } catch {
-          read.push({ items: [] });
+          read.push({ items: [], unreadable: true });
         }
         if (number % 8 === 0 || number === doc.numPages) setReadPages(number);
       }
@@ -229,6 +229,7 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
   }, [finding, texts, doc]);
 
   const matches = useMemo(() => (texts && term.trim() ? findInPages(texts, term) : []), [texts, term]);
+  const unreadablePages = useMemo(() => texts?.filter((page) => page.unreadable).length ?? 0, [texts]);
   const hitsByPage = useMemo(() => {
     const map = new Map<number, Array<FoundWord & { index: number }>>();
     matches.forEach((match, index) => map.set(match.page, [...(map.get(match.page) ?? []), { ...match, index }]));
@@ -374,7 +375,13 @@ export default function PdfView({ url, filename, onFailed }: { url: string; file
               autoFocus
             />
             <span className="pdf-find-count" aria-live="polite" data-none={(term.trim() && texts && !matches.length) || undefined}>
-              {!term.trim() ? "" : !texts ? "" : matches.length ? `${matches.indexOf(activeMatch!) + 1} of ${matches.length}` : "None"}
+              {!term.trim() || !texts
+                ? ""
+                : matches.length
+                  ? `${matches.indexOf(activeMatch!) + 1} of ${matches.length}${matches.length >= MOST_PDF_MATCHES ? "+" : ""}${unreadablePages ? ` · ${unreadablePages} ${unreadablePages === 1 ? "page" : "pages"} unread` : ""}`
+                  : unreadablePages
+                    ? `None on the pages read · ${unreadablePages} could not be read`
+                    : "None"}
             </span>
             <IconButton icon="chevronUp" label="Previous match" shortcut="Shift+Enter" size="compact" disabled={!matches.length} onClick={() => step(-1)} />
             <IconButton icon="chevronDown" label="Next match" shortcut="Enter" size="compact" disabled={!matches.length} onClick={() => step(1)} />

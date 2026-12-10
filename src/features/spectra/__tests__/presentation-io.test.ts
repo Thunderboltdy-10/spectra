@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import {
+  buildPresentationOdp,
   buildPresentationPptx,
   importPresentationFile,
   presentationFontFamily,
@@ -198,5 +199,32 @@ describe("PowerPoint import ordering", () => {
     expect(paragraphs[5]).toContain('<a:buChar char="&#x2611;"/>');
     expect(paragraphs[6]).toContain('typeface="Cambria Math"');
     expect(paragraphs[7]).toContain('typeface="Consolas"');
+  });
+});
+
+describe("a 4:3 deck with notes and a skipped slide", () => {
+  const deck = {
+    theme: { id: "plain" },
+    settings: { aspectRatio: "4:3" as const, showSlideNumbers: true },
+    slides: [
+      { id: "one", title: "One", speakerNotes: "Say hello\nThen pause", objects: [{ id: "t", type: "text" as const, x: 100, y: 100, width: 800, height: 100, rotation: 0, content: { text: "One" } }] },
+      { id: "two", title: "Two", hidden: true, objects: [{ id: "u", type: "text" as const, x: 100, y: 375, width: 400, height: 100, rotation: 0, content: { text: "Two" } }] },
+    ],
+  };
+
+  it("exports to PowerPoint at 4:3 with the slide still skipped", async () => {
+    const files = unzipSync(new Uint8Array(await (await buildPresentationPptx(deck as never, [])).arrayBuffer()));
+    expect(strFromU8(files["ppt/presentation.xml"]!)).toMatch(/<p:sldSz cx="9144000" cy="6858000"/);
+    expect(strFromU8(files["ppt/slides/slide2.xml"]!)).toMatch(/show="0"/);
+  });
+
+  it("goes to OpenDocument and back keeping its size, notes and skipped slide", async () => {
+    const blob = buildPresentationOdp(deck as never);
+    const back = await importPresentationFile(new File([await blob.arrayBuffer()], "deck.odp", { type: blob.type }));
+    expect(back.content.settings?.aspectRatio).toBe("4:3");
+    expect(back.content.slides[0]!.speakerNotes).toBe("Say hello\nThen pause");
+    expect(back.content.slides[0]!.objects).toHaveLength(1);
+    expect(back.content.slides[1]!.hidden).toBe(true);
+    expect(back.content.slides[1]!.objects[0]!.y).toBeCloseTo(375, 0);
   });
 });

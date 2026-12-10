@@ -429,6 +429,7 @@ const code: WorkbarPlan = {
     "export-svg": "Save as",
     "export-png": "Save as",
     "export-pdf": "Save as",
+    "export-pages-pdf": "Save as",
     "export-webm": "Record",
   },
   tabs: {

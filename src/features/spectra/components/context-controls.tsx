@@ -210,6 +210,12 @@ export function GlobalSearch({
   const pending = work.status === "loading" || searchingWorkspaces;
   const searching = ready && pending && !artifacts.length && !workspaces.length;
   const failed = ready && !pending && (work.status === "error" || workspaceError) && !artifacts.length && !workspaces.length;
+  // One half failed while the other found something: say which half is missing.
+  const partlyFailed = ready && !pending && !failed
+    ? work.status === "error" ? "Artifacts could not be searched." : workspaceError ? "Workspaces could not be searched." : null
+    : null;
+  // Results of the last search stay in view while the next loads, but cannot be opened: they may not match any more.
+  const stale = ready && pending;
   const retry = () => {
     work.refresh();
     setSearchRetry((current) => current + 1);
@@ -282,8 +288,16 @@ export function GlobalSearch({
                 </p>
               </div>
             ) : null}
+            {partlyFailed ? (
+              <p className="flex items-center gap-2 px-2.5 py-1.5 text-micro text-[var(--danger)]" role="status">
+                {partlyFailed}
+                <button type="button" className="rounded-control px-1.5 py-0.5 font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]" onClick={retry}>
+                  Retry
+                </button>
+              </p>
+            ) : null}
             {workspaces.length ? (
-              <section>
+              <section aria-busy={stale || undefined} className={stale ? "pointer-events-none opacity-60" : undefined} inert={stale || undefined}>
                 <div className="px-2 py-1.5 text-micro font-semibold text-[var(--text-tertiary)]">
                   Workspaces
                 </div>
@@ -311,7 +325,7 @@ export function GlobalSearch({
               </section>
             ) : null}
             {artifacts.length ? (
-              <section className="mt-2">
+              <section aria-busy={stale || undefined} className={stale ? "mt-2 pointer-events-none opacity-60" : "mt-2"} inert={stale || undefined}>
                 <div className="px-2 py-1.5 text-micro font-semibold text-[var(--text-tertiary)]">
                   Artifact
                 </div>

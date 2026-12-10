@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { Autocorrect } from "../editor/autocorrect";
-import { applyProofFix, ignoreProofFinding, Proofing, proofFindingAt, proofFindings, refreshProofing } from "../editor/proofing";
+import { applyProofFix, ignoreProofFinding, PROOF_KIND_LABEL, Proofing, proofFindingAt, proofFindings, refreshProofing, type ProofFinding } from "../editor/proofing";
 import { ProofingReview } from "../editor/proofing-review";
 import { writersLanguage } from "../writing/autocorrect-state";
 import { LANGUAGE_NAME } from "../writing/proofing/language";
@@ -45,8 +45,9 @@ import {
   Pencil,
   Search,
   X,
-  Trash2,
   Link2,
+  Plus,
+  Table2,
 } from "lucide-react";
 import {
   startTransition,
@@ -59,7 +60,8 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { useStudioContextItems, useLatest, type StudioMenuGroup } from "./studio-context-menu";
+import { CircleSlash, MoreHorizontal } from "@/components/icons/glyph-icons";
+import { FloatingMenu, useStudioContextItems, useLatest, type StudioMenuGroup, type StudioMenuItem } from "./studio-context-menu";
 import type * as Y from "yjs";
 import { createKeptWork } from "../bridge/device-works";
 import type { VisualStorage } from "../editor/visual-node";
@@ -131,6 +133,7 @@ import {
 } from "./document-status-rail";
 import { editNoteText } from "../editor/note-text-edit";
 import { DragHandle } from "../editor/drag-handle";
+import { CodeBlockCopy } from "../editor/code-block-copy";
 import {
   SlashCommand,
   caretPoint,
@@ -139,7 +142,7 @@ import {
   type SlashCommandDispatcher,
 } from "../editor/slash-command-extension";
 import { createSlashCommandRenderer } from "../editor/slash-command-renderer";
-import { FORMAT_BAR_KEY, FormatMenu, formatMenuOpen } from "../editor/format-menu";
+import { FORMAT_BAR_KEY, FormatMenu, formatBarReference, formatMenuOpen } from "../editor/format-menu";
 import { PageFlow } from "../editor/page-flow";
 import { spectraBus } from "../events";
 import type { WorkRegion } from "../anchors/locate";
@@ -512,7 +515,7 @@ function DocumentSelectionToolbar({
 // The floating format bar's settings stay the same objects across renders:
 // TipTap re-sends them to its plugin whenever one changes, and that
 // transaction rebuilds every React node view in the document.
-const FORMAT_BAR_OPTIONS = { placement: "top", offset: 10, flip: true, shift: true } as const;
+const FORMAT_BAR_OPTIONS = { placement: "top-start", offset: 6, flip: true, shift: { padding: 8 } } as const;
 const formatBarHost = () => document.body;
 function formatBarShows({ editor: current, state }: { editor: Editor; state: EditorState }) {
   // The bar is only mounted while the document can be edited.
@@ -1050,6 +1053,9 @@ export function DocumentStudio({
   // Proofing reads these from the editor's plugin, which outlives the render that made it.
   const proofingOn = useLatest(spellcheckOn);
   const proofingDocument = useLatest(artifactId);
+  // The card a click on a marked word opens: what is wrong, what to put instead, and leaving it be.
+  const [proofCard, setProofCard] = useState<{ finding: ProofFinding & { offers: string[] }; at: { x: number; y: number } } | null>(null);
+  const openProofCard = useRef((finding: ProofFinding & { offers: string[] }, at: { x: number; y: number }) => setProofCard({ finding, at }));
   const [revisionsOpen, setRevisionsOpen] = useState(false);
   const [academicDraft, setAcademicDraft] = useState<{ kind: "comment" | "revision" | "citation"; anchor: WordTextAnchor; text: string; author: string; year: string; pages: string; url: string; citationId?: string; expectedText?: string; source?: WordSource } | null>(null);
   const [academicError, setAcademicError] = useState<string | null>(null);
@@ -1134,7 +1140,8 @@ export function DocumentStudio({
   }, [artifactId, focusMode]);
 
   // A member's copy of an assignment set to "only the answer boxes" takes edits there alone (11-sharing.md).
-  const assignment = useKeptQuery(api.assignments.forArtifact, useAuthedArgs({ artifactId: artifactId as Id<"spectraArtifacts"> }));
+  // A copy that is no stored work (the fidelity lab's) has no assignment to ask about.
+  const assignment = useKeptQuery(api.assignments.forArtifact, useAuthedArgs(/^[a-z0-9]{20,}$/.test(artifactId) ? { artifactId: artifactId as Id<"spectraArtifacts"> } : "skip"));
   const answersOnly = assignment?.as === "member" && assignment.answersOnly === true;
   const [answersLocked] = useState(() => ({ current: false }));
   useEffect(() => {
@@ -1170,12 +1177,14 @@ export function DocumentStudio({
         AnswerLock.configure({ locked: () => answersLocked.current }),
         DocumentTab,
         DragHandle,
+        CodeBlockCopy,
         FormatMenu,
         Autocorrect,
         Proofing.configure({
           enabled: () => proofingOn.current && !answersLocked.current,
           documentId: () => proofingDocument.current,
-          language: () => (/^es/i.test(writersLanguage()) ? "es" : "en"),
+          language: () => (/^es/i.test(writersLanguage()) ? "es" : /^fr/i.test(writersLanguage()) ? "fr" : "en"),
+          onOpen: (finding, at) => openProofCard.current(finding, at),
         }),
         PageFlow,
         AiRegionDecoration,
@@ -1936,8 +1945,10 @@ export function DocumentStudio({
   const activeOutlineEntry = editor
     ? outlineEntryAt(outlineEntries, editor.state.selection.from)
     : undefined;
-  const findMatches: EditorMatch[] = findOpen && editor && findDraft.trim()
-    ? findInEditor(editor.state.doc, findDraft.trim(), findOptions, (node) =>
+  // Spaces are searched as typed: two spaces is a real search.
+  const findQuery = findDraft;
+  const findMatches: EditorMatch[] = findOpen && editor && findQuery
+    ? findInEditor(editor.state.doc, findQuery, findOptions, (node) =>
         node.attrs.nativeReadOnly === true ||
         (typeof node.attrs.blockId === "string" && nativeReadOnlyRegionIds.includes(node.attrs.blockId)))
     : [];
@@ -2014,7 +2025,7 @@ export function DocumentStudio({
     editorReadyForUserChanges.current = true;
     const transaction = editor.state.tr;
     const replaced = replaceMatches(transaction, findMatches, (match) =>
-      replacementFor(match.text, findDraft.trim(), replaceDraft, findOptions));
+      replacementFor(match, findQuery, replaceDraft, findOptions));
     if (!replaced) return false;
     editor.view.dispatch(transaction);
     setFindCursor(0);
@@ -2032,10 +2043,10 @@ export function DocumentStudio({
     }
     editorReadyForUserChanges.current = true;
     const transaction = editor.state.tr;
-    replaceMatches(transaction, [match], () => replacementFor(match.text, findDraft.trim(), replaceDraft, findOptions));
+    replaceMatches(transaction, [match], () => replacementFor(match, findQuery, replaceDraft, findOptions));
     editor.view.dispatch(transaction);
     // The next match now sits at the same index, unless this was the last.
-    const remaining = findInEditor(editor.state.doc, findDraft.trim(), findOptions, (node) =>
+    const remaining = findInEditor(editor.state.doc, findQuery, findOptions, (node) =>
       node.attrs.nativeReadOnly === true ||
       (typeof node.attrs.blockId === "string" && nativeReadOnlyRegionIds.includes(node.attrs.blockId)));
     const after = transaction.mapping.map(match.from);
@@ -2112,6 +2123,25 @@ export function DocumentStudio({
     editor.commands.setContent(template);
   }
 
+  /** The document as it reads here, on its own page size and margins, through the printer ("Save as PDF"). */
+  async function printDocument(name = title.trim() || "Spectra document") {
+    const inner = editor?.view.dom as HTMLElement | undefined;
+    const root = inner?.closest<HTMLElement>(".spectra-document-studio");
+    if (!inner || !root) throw new Error("The document is not on the page yet.");
+    const read = (name: string, fallback: string) => root.style.getPropertyValue(name).trim() || fallback;
+    const { printAsPdf } = await import("../files/print-pdf");
+    await printAsPdf({
+      root,
+      inner,
+      title: name,
+      page: {
+        width: read("--spectra-page-width", "210mm"),
+        height: read("--spectra-page-height", "297mm"),
+        margin: ["top", "right", "bottom", "left"].map((side) => read(`--spectra-page-margin-${side}`, "25.4mm")).join(" "),
+      },
+    });
+  }
+
   async function exportDocument(
     format: "docx" | "pdf" | "html" | "md" | "txt",
   ) {
@@ -2139,22 +2169,7 @@ export function DocumentStudio({
         editorText,
       );
     } else if (format === "pdf") {
-      const { jsPDF } = await import("jspdf");
-      const document = new jsPDF({ unit: "pt", format: "a4" });
-      document.setFont("times", "normal");
-      document.setFontSize(12);
-      const lines = document.splitTextToSize(editorText, 470) as string[];
-      let page = 1;
-      lines.forEach((line, index) => {
-        const y = 62 + (index - (page - 1) * 46) * 15;
-        if (y > 780) {
-          document.addPage();
-          page += 1;
-        }
-        const pageIndex = index - (page - 1) * 46;
-        document.text(line, 62, 62 + pageIndex * 15);
-      });
-      document.save(`${safeTitle}.pdf`);
+      await printDocument(safeTitle);
     } else {
       if (nativeBinding.format === "docx") {
         if (onBeforeNativeExport && !(await onBeforeNativeExport()))
@@ -3494,7 +3509,7 @@ export function DocumentStudio({
       busy: importing,
       noun: "document",
     },
-    print: () => window.print(),
+    print: () => void printDocument().catch(() => window.print()),
   };
 
   const selectionKind = activeImage
@@ -3544,60 +3559,99 @@ export function DocumentStudio({
       studioContract.role,
     ],
   );
+  const formatBarPlace = useCallback(() => (editor ? formatBarReference(editor.view) : null), [editor]);
   const runDocumentCommandLatest = useLatest((id: string) => void runDocumentCommand(id));
-  useStudioContextItems(({ target, selection, x, y }) => {
+  // What proofing found at a word, for the right-click and for the card a click on it opens.
+  const proofGroups = (view: NonNullable<typeof editor>["view"], finding: ProofFinding & { offers: string[] }, card = false): StudioMenuGroup[] => [
+    [
+      {
+        key: "proof-message",
+        kind: "note",
+        title: finding.language ? `${LANGUAGE_NAME[finding.language]} ${PROOF_KIND_LABEL[finding.kind].toLowerCase()}` : PROOF_KIND_LABEL[finding.kind],
+        tone: finding.kind,
+        label: finding.message,
+        detail: finding.offers.length ? undefined : finding.kind === "spelling" ? "No suggestions" : "Nothing to put in its place",
+        onSelect: () => undefined,
+      },
+      ...finding.offers.slice(0, 5).map((offer) => ({
+        key: `proof-${offer || "remove"}`,
+        kind: "suggestion" as const,
+        label: offer === "" ? "Remove it" : offer.trim() === "" ? "One space" : offer,
+        onSelect: () => void applyProofFix(view, finding, offer),
+      })),
+    ],
+    card
+      ? [
+          { key: "proof-ignore", kind: "tool", label: "Ignore", icon: CircleSlash, onSelect: () => ignoreProofFinding(view, finding, "once", artifactId) },
+          {
+            key: "proof-more",
+            kind: "tool",
+            label: "More",
+            icon: MoreHorizontal,
+            onSelect: () => undefined,
+            items: [
+              { key: "proof-ignore-all", label: "Ignore all", onSelect: () => ignoreProofFinding(view, finding, "all", artifactId) },
+              ...(finding.word ? [{ key: "proof-add", label: "Add to dictionary", onSelect: () => ignoreProofFinding(view, finding, "dictionary", artifactId) }] : []),
+            ],
+          },
+        ]
+      : [
+      { key: "proof-ignore", label: "Ignore", onSelect: () => ignoreProofFinding(view, finding, "once", artifactId) },
+      { key: "proof-ignore-all", label: "Ignore all", onSelect: () => ignoreProofFinding(view, finding, "all", artifactId) },
+      ...(finding.word ? [{ key: "proof-add", label: "Add to dictionary", onSelect: () => ignoreProofFinding(view, finding, "dictionary", artifactId) }] : []),
+    ],
+  ];
+  useStudioContextItems(({ target, x, y }) => {
     if (target.closest("[data-reference-id]") || !target.closest(".ProseMirror")) return null;
     const run = (id: string) => () => runDocumentCommandLatest.current(id);
     const groups: StudioMenuGroup[] = [];
     const pressed = canEdit && editor ? editor.view.posAtCoords({ left: x, top: y }) : null;
     const finding = pressed && editor && spellcheckOn ? proofFindingAt(editor.view, pressed.pos) : null;
-    if (finding && editor) {
-      // First, as in Word: what is wrong, what it was meant to be, and leaving it be.
-      const view = editor.view;
-      const language = finding.language ? ` (${LANGUAGE_NAME[finding.language]})` : "";
-      groups.push(
-        [{ key: "proof-message", label: `${finding.message}${finding.kind === "spelling" ? "" : language}`, disabled: true, onSelect: () => undefined }],
-        finding.offers.length
-          ? finding.offers.slice(0, 5).map((offer) => ({
-              key: `proof-${offer || "remove"}`,
-              label: offer === "" ? "Remove it" : offer.trim() === "" ? "One space" : offer,
-              onSelect: () => void applyProofFix(view, finding, offer),
-            }))
-          : [{ key: "proof-none", label: finding.kind === "spelling" ? "No suggestions" : "Nothing to put in its place", disabled: true, onSelect: () => undefined }],
-        [
-          { key: "proof-ignore", label: "Ignore", onSelect: () => ignoreProofFinding(view, finding, "once", artifactId) },
-          { key: "proof-ignore-all", label: "Ignore all", onSelect: () => ignoreProofFinding(view, finding, "all", artifactId) },
-          ...(finding.word ? [{ key: "proof-add", label: "Add to dictionary", onSelect: () => ignoreProofFinding(view, finding, "dictionary", artifactId) }] : []),
+    // First, as in Word: what is wrong, what it was meant to be, and leaving it be.
+    if (finding && editor) groups.push(...proofGroups(editor.view, finding));
+    // Formatting is on the floating bar that opens with this menu; the rest folds into submenus.
+    const more: StudioMenuItem[] = [];
+    if (canEdit && target.closest("td, th"))
+      more.push({
+        key: "table",
+        label: "Table",
+        icon: Table2,
+        onSelect: () => undefined,
+        items: [
+          { key: "row-before", label: "Insert row above", onSelect: run("document.table.row.before") },
+          { key: "row-after", label: "Insert row below", onSelect: run("document.table.row.after") },
+          { key: "column-before", label: "Insert column left", onSelect: run("document.table.column.before") },
+          { key: "column-after", label: "Insert column right", onSelect: run("document.table.column.after") },
+          { key: "merge", label: "Merge cells", disabled: !editor?.can().mergeCells(), onSelect: run("document.table.merge") },
+          { key: "split", label: "Split cell", disabled: !editor?.can().splitCell(), onSelect: run("document.table.split") },
+          { key: "row-delete", label: "Delete row", danger: true, onSelect: run("document.table.row.delete") },
+          { key: "column-delete", label: "Delete column", danger: true, onSelect: run("document.table.column.delete") },
         ],
-      );
-    }
-    if (canEdit && target.closest("td, th")) {
-      groups.push([
-        { key: "row-before", label: "Insert row above", onSelect: run("document.table.row.before") },
-        { key: "row-after", label: "Insert row below", onSelect: run("document.table.row.after") },
-        { key: "column-before", label: "Insert column left", onSelect: run("document.table.column.before") },
-        { key: "column-after", label: "Insert column right", onSelect: run("document.table.column.after") },
-      ]);
-      groups.push([
-        { key: "merge", label: "Merge cells", disabled: !editor?.can().mergeCells(), onSelect: run("document.table.merge") },
-        { key: "split", label: "Split cell", disabled: !editor?.can().splitCell(), onSelect: run("document.table.split") },
-        { key: "row-delete", label: "Delete row", icon: Trash2, onSelect: run("document.table.row.delete") },
-        { key: "column-delete", label: "Delete column", icon: Trash2, onSelect: run("document.table.column.delete") },
-      ]);
-    }
-    // Formatting is on the floating bar that opens with this menu.
-    if (canEdit && target.closest("a[href]")) {
-      groups.push([
-        { key: "link-edit", label: "Edit link", icon: Link2, onSelect: run("insert.link") },
-        { key: "unlink", label: "Remove link", onSelect: run("insert.link.remove") },
-      ]);
-    } else if (canEdit && !selection && !target.closest("td, th")) {
-      groups.push([
-        { key: "insert-table", label: "Insert table", onSelect: run("insert.table") },
-        { key: "insert-image", label: "Insert image", onSelect: run("insert.image") },
-        { key: "insert-divider", label: "Insert divider", onSelect: run("insert.divider") },
-      ]);
-    }
+      });
+    if (canEdit && target.closest("a[href]"))
+      more.push({
+        key: "link",
+        label: "Link",
+        icon: Link2,
+        onSelect: () => undefined,
+        items: [
+          { key: "link-edit", label: "Edit link", onSelect: run("insert.link") },
+          { key: "unlink", label: "Remove link", onSelect: run("insert.link.remove") },
+        ],
+      });
+    if (canEdit)
+      more.push({
+        key: "insert",
+        label: "Insert",
+        icon: Plus,
+        onSelect: () => undefined,
+        items: [
+          { key: "insert-table", label: "Table", onSelect: run("insert.table") },
+          { key: "insert-image", label: "Image", onSelect: run("insert.image") },
+          { key: "insert-divider", label: "Divider", onSelect: run("insert.divider") },
+        ],
+      });
+    if (more.length) groups.push(more);
     return groups;
   });
   const runDocumentCommand = async (id: string, value?: CommandParam) => {
@@ -3744,7 +3798,7 @@ export function DocumentStudio({
     // findMatches is rebuilt each render; findKey and the doc stand for it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, findKey, findDoc, findCursor]);
-  const findQueryKey = findOpen ? `${findDraft.trim()}|${JSON.stringify(findOptions)}` : "";
+  const findQueryKey = findOpen ? `${findDraft}|${JSON.stringify(findOptions)}` : "";
   useEffect(() => {
     // While typing, the page shows the first match after the caret.
     if (!editor || editor.isDestroyed || !findQueryKey || !findMatches.length) return;
@@ -3816,6 +3870,7 @@ export function DocumentStudio({
           editor={editor}
           pluginKey={FORMAT_BAR_KEY}
           appendTo={formatBarHost}
+          getReferencedVirtualElement={formatBarPlace}
           options={FORMAT_BAR_OPTIONS}
           shouldShow={formatBarShows}
           className="spectra-document-selection-toolbar"
@@ -4453,6 +4508,19 @@ export function DocumentStudio({
           zoom={zoom}
           shownZoom={sheetScale}
           setZoom={setZoom}
+        />
+      ) : null}
+      {proofCard && editor ? (
+        <FloatingMenu
+          at={proofCard.at}
+          label="Spelling and grammar"
+          variant="card"
+          groups={proofGroups(editor.view, proofCard.finding, true)}
+          onClose={(picked) => {
+            setProofCard(null);
+            editor.view.focus();
+            picked?.onSelect();
+          }}
         />
       ) : null}
     </div>

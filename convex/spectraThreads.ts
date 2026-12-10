@@ -1247,6 +1247,49 @@ export const list = query({
   },
 });
 
+/** How many of the newest threads are read for ones that only mention a work (no index holds those). */
+const ABOUT_WORK_RECENT = 400;
+
+/**
+ * The person's conversations about one work, newest first: every one that is
+ * mainly about it (indexed, however old) and the recent ones that brought it in.
+ */
+export const aboutWork = query({
+  args: { artifactId: v.string() },
+  handler: async (ctx, args) => {
+    const actor = await requireActor(ctx);
+    const artifactId = ctx.db.normalizeId("spectraArtifacts", args.artifactId);
+    if (!artifactId) return { threads: [] };
+    const [primary, recent] = await Promise.all([
+      ctx.db.query("spectraThreads").withIndex("by_artifact", (q) => q.eq("artifactId", artifactId)).order("desc").take(200),
+      ctx.db
+        .query("spectraThreads")
+        .withIndex("by_account_school_status_updated", (q) =>
+          q.eq("ownerAccountId", actor._id).eq("schoolId", actor.schoolId).eq("status", "active"),
+        )
+        .order("desc")
+        .take(ABOUT_WORK_RECENT),
+    ]);
+    const byId = new Map<string, Doc<"spectraThreads">>();
+    for (const thread of primary)
+      if (thread.ownerAccountId === actor._id && thread.schoolId === actor.schoolId && thread.status === "active") byId.set(String(thread._id), thread);
+    for (const thread of recent) if (thread.contextArtifactIds?.includes(artifactId)) byId.set(String(thread._id), thread);
+    const candidates = [...byId.values()].filter((thread) => !thread.passport);
+    const kept = await Promise.all(
+      candidates.map(async (thread) => {
+        const node = await findPrimaryNode(ctx, actor._id, "thread", String(thread._id));
+        return !node || node.deletedAt === undefined;
+      }),
+    );
+    return {
+      threads: candidates
+        .filter((_, index) => kept[index])
+        .sort((a, b) => (b.lastMessageAt ?? b.updatedAt) - (a.lastMessageAt ?? a.updatedAt))
+        .map((thread) => ({ ...compactThread(thread), contexts: undefined })),
+    };
+  },
+});
+
 export const get = query({
   args: { threadId: v.id("spectraThreads") },
   handler: async (ctx, args) => {

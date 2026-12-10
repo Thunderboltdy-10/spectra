@@ -2,6 +2,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse, type NextRequest } from "next/server";
 import { docxPreviewContent } from "@/features/spectra/lenses/docx-adapter";
+import { DocxLensError } from "@/features/spectra/lenses/docx-lens";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,6 +53,16 @@ export async function GET(request: NextRequest) {
   if (!params.has("name")) return NextResponse.json({ fixtures: await listFixtures() });
   const file = await fixturePath(params.get("source"), params.get("name"));
   if (!file) return NextResponse.json({ error: "Unknown fixture." }, { status: 404 });
+  if (params.get("as") === "docx") {
+    const bytes = await readFile(file);
+    return new NextResponse(new Uint8Array(bytes), {
+      headers: {
+        "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`,
+        "cache-control": "no-store",
+      },
+    });
+  }
   if (params.get("as") === "pdf") {
     const bytes = await readFile(file.replace(/\.docx$/iu, ".pdf")).catch(() => null);
     return bytes
@@ -63,6 +74,9 @@ export async function GET(request: NextRequest) {
     const content = await docxPreviewContent(new Uint8Array(await readFile(file)));
     return NextResponse.json({ content, openMs: Math.round(performance.now() - started) }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "This file could not be opened." }, { status: 422 });
+    // The app opens such a file as a file; the lab has only pages to compare, so it says what to do.
+    if (error instanceof DocxLensError && error.code === "DOCX_PASSWORD_PROTECTED")
+      return NextResponse.json({ error: "This Word file is password-protected, so there are no pages to compare. Remove the password in Word, or download it.", download: true }, { status: 422 });
+    return NextResponse.json({ error: error instanceof Error ? error.message : "This file could not be opened.", download: true }, { status: 422 });
   }
 }

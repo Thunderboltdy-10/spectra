@@ -703,8 +703,8 @@ export function buildSpectraSandboxDocument({
         serialized = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="width:' + width + 'px;min-height:' + height + 'px;overflow:hidden"><style>' + css + '</style>' + markup + '</div></foreignObject></svg>';
       }
       if (format === 'svg') { post({ type: 'spectra:export', requestId, format, data: serialized, width, height }); return; }
-      const blob = new Blob([serialized], { type: 'image/svg+xml' });
-      const url = URL.createObjectURL(blob);
+      // A data address keeps the canvas readable; a blob address taints it in Chromium.
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serialized);
       try {
         const image = new Image();
         await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('The SVG could not be rasterized.')); image.src = url; });
@@ -716,7 +716,7 @@ export function buildSpectraSandboxDocument({
         context.fillStyle = getComputedStyle(document.body).backgroundColor || 'var(--bg-elevated)'; context.fillRect(0, 0, canvas.width, canvas.height);
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
         post({ type: 'spectra:export', requestId, format, data: canvas.toDataURL('image/png'), width: canvas.width, height: canvas.height });
-      } finally { URL.revokeObjectURL(url); }
+      } finally { /* nothing to release */ }
     } catch (error) { post({ type: 'spectra:export', requestId, format, error: String(error && error.message || error).slice(0, 500) }); }
   };
   window.addEventListener('message', (event) => {

@@ -5,9 +5,10 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { autocorrectChoices, ignoreWord } from "../writing/autocorrect-state";
-import { checkGrammar, type ProofIssue, type ProofKind } from "../writing/proofing/grammar";
-import { CHECKED_LANGUAGES, detectLanguage, LANGUAGE_NAME, wordLooksForeign, type ProofLanguage } from "../writing/proofing/language";
-import { dictionaryReady, knowsWord, onDictionaryLoaded, suggestWords } from "../writing/proofing/dictionaries";
+import type { ProofIssue, ProofKind } from "../writing/proofing/grammar";
+import type { ProofLanguage } from "../writing/proofing/language";
+import { onDictionaryLoaded, suggestWords } from "../writing/proofing/dictionaries";
+import { checkParagraph } from "../writing/proofing/check";
 
 /*
  * Proofing, as Word does it: Spectra draws its own marks instead of the
@@ -63,9 +64,6 @@ function rememberIgnored(documentId: string, key: string) {
 
 /* ---- Reading a paragraph ---- */
 
-const WORD = /[\p{L}][\p{L}\p{M}'’-]*[\p{L}\p{M}]|[\p{L}]/gu;
-const SKIP = /https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+|[#@]\w+/g;
-
 function excludedRanges(node: ProseMirrorNode): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
   node.forEach((child, offset) => {
@@ -81,54 +79,6 @@ function hash(text: string) {
   return (value >>> 0).toString(36);
 }
 
-type Paragraph = { text: string; language: ProofLanguage | null; findings: ProofIssue[] };
-/** The same paragraph checks the same: typing in one paragraph re-reads only that one. */
-const checked = new Map<string, Paragraph>();
-
-function checkParagraph(text: string, fallback: ProofLanguage, excluded: Array<[number, number]>): Paragraph | null {
-  const cacheKey = `${fallback}:${excluded.join(";")}:${text}`;
-  const known = checked.get(cacheKey);
-  if (known) return known;
-  const language = detectLanguage(text, fallback) ?? (text.trim().split(/\s+/).length < 3 ? fallback : null);
-  const spelling = language && CHECKED_LANGUAGES.includes(language);
-  if (spelling && !dictionaryReady(language)) return null;
-  const outside = (from: number, to: number) => !excluded.some(([start, end]) => from < end && to > start);
-  const skip: Array<[number, number]> = [];
-  for (const match of text.matchAll(SKIP)) skip.push([match.index, match.index + match[0].length]);
-  const findings: ProofIssue[] = [];
-  if (spelling) {
-    for (const match of text.matchAll(WORD)) {
-      const word = match[0];
-      const from = match.index;
-      const to = from + word.length;
-      if (!outside(from, to) || skip.some(([start, end]) => from < end && to > start)) continue;
-      // Parts of codes, numbers or names: "x2", "COVID", "iPhone", "McDonald".
-      if (/[\d_]/.test(text[from - 1] ?? "") || /[\d_]/.test(text[to] ?? "")) continue;
-      if (word.length < 2 || (word === word.toUpperCase() && word.length <= 6) || /\p{Ll}\p{Lu}/u.test(word.slice(1))) continue;
-      if (wordLooksForeign(word, language)) continue;
-      if (autocorrectChoices().ignored.has(word.toLowerCase())) continue;
-      if (knowsWord(language, word)) continue;
-      // A capitalised word inside a sentence is most likely a name: Word asks, Spectra leaves names alone.
-      const sentenceStart = /(^|[.!?…:]\s+["“'‘(«¿¡]*)$/.test(text.slice(0, from));
-      if (word[0] !== word[0]!.toLowerCase() && !sentenceStart) continue;
-      findings.push({ from, to, kind: "spelling", rule: "spelling", message: `"${word}" isn't in the ${LANGUAGE_NAME[language]} dictionary.`, replacements: [] });
-    }
-  }
-  for (const issue of checkGrammar(text, language)) {
-    if (!outside(issue.from, Math.max(issue.to, issue.from + 1))) continue;
-    const overlapping = findings.filter((known) => known.from < issue.to && issue.from < known.to);
-    // "alot", "dont": a rule that knows the fix says more than "not in the dictionary".
-    if (overlapping.length && !(issue.replacements.length && overlapping.every((known) => known.kind === "spelling" && known.from >= issue.from && known.to <= issue.to))) continue;
-    for (const known of overlapping) findings.splice(findings.indexOf(known), 1);
-    findings.push(issue);
-  }
-  findings.sort((a, b) => a.from - b.from);
-  const paragraph = { text, language, findings };
-  if (checked.size > 3_000) checked.clear();
-  checked.set(cacheKey, paragraph);
-  return paragraph;
-}
-
 /* ---- The plugin ---- */
 
 export type ProofingOptions = {
@@ -138,6 +88,8 @@ export type ProofingOptions = {
   documentId: () => string | undefined;
   /** The language a paragraph goes by when it is too short to tell. */
   language: () => ProofLanguage;
+  /** A click on a marked word: the card with what to put instead, at the word's foot. */
+  onOpen?: (finding: ProofFinding & { offers: string[] }, at: { x: number; y: number }) => void;
 };
 
 function findAll(doc: ProseMirrorNode, options: ProofingOptions): { findings: ProofFinding[]; waiting: boolean } {
@@ -226,6 +178,19 @@ export const Proofing = Extension.create<ProofingOptions>({
         },
         props: {
           decorations: (state) => proofingKey.getState(state)?.decorations,
+          handleClick: (view, pos, event) => {
+            if (!options.onOpen || event.button !== 0 || event.detail > 1 || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
+            if (!(event.target instanceof Element) || !event.target.closest(".proof-mark")) return false;
+            const finding = proofFindingAt(view, pos);
+            if (!finding) return false;
+            const start = view.coordsAtPos(finding.from);
+            // After the click has put the caret down, which it still does.
+            setTimeout(() => {
+              if (view.isDestroyed || !view.state.selection.empty) return;
+              options.onOpen?.(finding, { x: start.left, y: start.bottom });
+            }, 0);
+            return false;
+          },
         },
         view: (view) => {
           viewRef = view;

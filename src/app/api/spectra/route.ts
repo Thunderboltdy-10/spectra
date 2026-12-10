@@ -171,7 +171,7 @@ function emptySchoolRead(action: string) {
   }
   if (action === "workspaces") return ok({ workspaces: [] });
   if (action === "artifacts") return ok({ artifacts: [] });
-  if (action === "threads") return ok({ threads: [] });
+  if (action === "threads" || action === "threadsAboutWork") return ok({ threads: [] });
   if (action === "shareInvitations") return ok({ invitations: [] });
   if (action === "notificationCenter")
     return ok({
@@ -684,6 +684,11 @@ export async function GET(request: NextRequest) {
         brief: params.get("brief") === "true" || undefined,
       });
       return ok(result);
+    }
+
+    if (action === "threadsAboutWork") {
+      const artifactId = requireString(params.get("artifactId"), "artifactId");
+      return ok(await spectraQuery("spectraThreads:aboutWork", { artifactId }));
     }
 
     if (action === "thread") {

@@ -71,8 +71,9 @@ export function useFileDrop({
     const target = dropTarget(event, here);
     if (target === undefined) return;
     event.preventDefault();
-    const files = Array.from(event.dataTransfer.files).filter((file) => !file.name.startsWith(".")).slice(0, 200);
+    const { kept: files, left } = deviceFiles(Array.from(event.dataTransfer.files));
     if (!files.length) return;
+    if (left) toast.warning(leftOutWords(left));
     const place = nameOf(target);
     const id = toast.info(files.length === 1 ? `Adding ${files[0]!.name} to ${place}…` : `Adding ${files.length} files to ${place}…`, { duration: Infinity });
     void (async () => {
@@ -90,4 +91,17 @@ export function useFileDrop({
   }, [here, nameOf, onOpen, upload]);
 
   return { over, handlers: { onDragEnter, onDragOver, onDragLeave, onDrop } };
+}
+
+/** Files one add takes from a device; a larger choice is added in parts, and the rest is said. */
+export const DEVICE_ADD_LIMIT = 1_000;
+
+/** The files to add (hidden ones left out) and how many past the limit were not taken. */
+export function deviceFiles<T extends { name: string }>(files: readonly T[]) {
+  const shown = files.filter((file) => !file.name.startsWith("."));
+  return { kept: shown.slice(0, DEVICE_ADD_LIMIT), left: Math.max(0, shown.length - DEVICE_ADD_LIMIT) };
+}
+
+export function leftOutWords(left: number) {
+  return `${DEVICE_ADD_LIMIT.toLocaleString()} files are added at a time: ${left.toLocaleString()} more weren't. Add them next.`;
 }

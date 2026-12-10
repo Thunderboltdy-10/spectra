@@ -426,6 +426,40 @@ export function duplicateRowIndices(
   return duplicates;
 }
 
+/**
+ * Whether the first row of a selection names its columns. Only when it says
+ * so plainly: text over numbers, dates or yes/no below it, or bold over plain.
+ * A first row whose text appears again below is data, not a heading.
+ */
+export function selectionHasHeader(
+  rows: readonly number[],
+  columns: readonly number[],
+  valueAt: (row: number, column: number) => SheetScalar | undefined,
+  boldAt: (row: number, column: number) => boolean,
+) {
+  if (rows.length < 2) return false;
+  const [head, ...body] = rows as [number, ...number[]];
+  let named = 0;
+  let typedBelow = false;
+  let boldHead = true;
+  for (const column of columns) {
+    const value = valueAt(head, column);
+    if (value === undefined || value === null || String(value).trim() === "") continue;
+    if (typeof value !== "string") return false;
+    named += 1;
+    if (!boldAt(head, column)) boldHead = false;
+    const name = value.trim().toLowerCase();
+    for (const row of body) {
+      const below = valueAt(row, column);
+      if (typeof below === "number" || typeof below === "boolean") typedBelow = true;
+      else if (typeof below === "string" && below.trim().toLowerCase() === name) return false;
+    }
+  }
+  if (!named) return false;
+  if (typedBelow) return true;
+  return boldHead && !columns.every((column) => boldAt(body[0]!, column));
+}
+
 /** Splits one column of text into several, at the first delimiter that fits. */
 export function splitColumn(
   values: readonly string[],
@@ -439,6 +473,40 @@ export function splitColumn(
     delimiter: chosen,
     rows: values.map((value) => value.split(chosen).map((part) => part.trim())),
   };
+}
+
+/**
+ * What splitting a column of cells writes: only text cells that hold the
+ * delimiter change (numbers, formulas and plain words stay as they are), and
+ * whether something already sits in the columns the parts would fill.
+ */
+export function splitCellsPlan(
+  cells: Readonly<Record<string, SheetCell>>,
+  column: number,
+  firstRow: number,
+  lastRow: number,
+  delimiter?: string,
+) {
+  const texts: Array<{ row: number; text: string }> = [];
+  for (let row = firstRow; row <= lastRow; row += 1) {
+    const cell = cells[coordinateToAddress({ row, column })];
+    if (typeof cell?.value === "string" && !cell.formula) texts.push({ row, text: cell.value });
+  }
+  const split = splitColumn(
+    texts.map((entry) => entry.text),
+    delimiter,
+  );
+  const rows = texts
+    .map((entry, index) => ({ row: entry.row, parts: split.rows[index]! }))
+    .filter((entry) => entry.parts.length > 1);
+  const widest = Math.max(1, ...rows.map((entry) => entry.parts.length));
+  const occupied = rows.some((entry) =>
+    entry.parts.slice(1).some((_, index) => {
+      const cell = cells[coordinateToAddress({ row: entry.row, column: column + 1 + index })];
+      return Boolean(cell && (cell.formula || (cell.value !== undefined && cell.value !== null && cell.value !== "")));
+    }),
+  );
+  return { rows, widest, delimiter: split.delimiter, occupied };
 }
 
 /**

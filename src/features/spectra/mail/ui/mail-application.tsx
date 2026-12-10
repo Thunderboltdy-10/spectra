@@ -537,9 +537,14 @@ export function MailApplication({ openEmail }: { openEmail?: string }) {
     for (const item of items) patchItem(item.id, { unread: !read });
     const results = await Promise.allSettled(items.map((item) => setRead(item.connectionId, item.id, read)));
     const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    // An email the provider did not change shows as it was, and is not counted.
+    items.forEach((item, index) => {
+      if (results[index]!.status === "rejected") patchItem(item.id, { unread: item.unread });
+    });
     if (failed) toast.error(words(failed.reason));
+    const changed = items.filter((_, index) => results[index]!.status === "fulfilled");
     for (const box of readable) {
-      const change = items.filter((item) => item.connectionId === box.connectionId && item.unread === read).length;
+      const change = changed.filter((item) => item.connectionId === box.connectionId && item.unread === read).length;
       if (change) void noteUnread({ mailboxId: box.id, unread: Math.max(0, box.unread + (read ? -change : change)) }).catch(() => undefined);
     }
   }

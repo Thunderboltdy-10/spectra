@@ -1,5 +1,6 @@
 "use client";
 
+import { boardPictureSource } from "@/features/spectra/whiteboard/figures";
 import { pinchAsWheel } from "@/lib/pinch-as-wheel";
 import { IslandMark } from "@/components/ui/island-marks";
 import { StudioNote } from "./studio-note";
@@ -1111,6 +1112,16 @@ function BoardNode({
         <InkDrawing content={node.content} width={node.width} height={node.height} label={node.semanticLabel} paper={paper} />
       ) : node.type === "image" && (typeof content.nativeBlob === "string" || content.nativeUnavailable === true) ? (
         <NativePicture node={node} sha={typeof content.nativeBlob === "string" ? content.nativeBlob : undefined} />
+      ) : node.type === "image" && boardPictureSource(content) ? (
+        // A figure the AI drew, or a picture from the web: shown as an image, whole.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={boardPictureSource(content)}
+          alt={node.semanticLabel ?? ""}
+          data-figure=""
+          draggable={false}
+          referrerPolicy="no-referrer"
+        />
       ) : node.type === "image" ? (
         asset?.downloadUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -4281,7 +4292,7 @@ export function WhiteboardStudio({
             width,
             height,
           );
-          pdf.save(exportName("pdf"));
+          downloadDocumentBlob(exportName("pdf"), pdf.output("blob"));
         }
       }
       setIoNotice(

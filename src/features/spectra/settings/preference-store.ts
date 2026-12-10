@@ -69,7 +69,25 @@ function layerFromPreferences(
   return values;
 }
 
+/*
+ * Some thirty parts of a page each read this computer's preferences when they
+ * mount. The same stored text gives the same answer, so it is worked out once
+ * and shared until the text changes.
+ */
+const deviceReads = new WeakMap<object, { raw: string | null; value: SpectraPreferences }>();
+
 export function readDevicePreferences(
+  storage: Pick<Storage, "getItem">,
+): SpectraPreferences {
+  const raw = storage.getItem(SPECTRA_PREFERENCES_STORAGE_KEY);
+  const kept = deviceReads.get(storage);
+  if (kept && raw !== null && kept.raw === raw) return kept.value;
+  const value = readDevicePreferencesFresh(storage);
+  if (raw !== null) deviceReads.set(storage, { raw, value });
+  return value;
+}
+
+function readDevicePreferencesFresh(
   storage: Pick<Storage, "getItem">,
 ): SpectraPreferences {
   const resolveDevice = (value: unknown) => {
@@ -117,7 +135,12 @@ export function documentMotionLevel(
     : level;
 }
 
+// The preferences the page last took on; the same ones again change nothing.
+let appliedPreferences: SpectraPreferences | null = null;
+
 function applyDocumentPreferences(preferences: SpectraPreferences) {
+  if (appliedPreferences === preferences) return;
+  appliedPreferences = preferences;
   const root = document.documentElement;
   // A light or dark chosen for this computer holds after a reload;
   // "Match computer" leaves the page as this browser last had it.

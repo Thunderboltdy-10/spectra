@@ -71,6 +71,16 @@ Request: "Diagram of the carbon cycle."
 Why it works: each node is one stage, every arrow names a process, and the cycle layout shows
 that carbon returns to the air.
 
+## Figures and pictures
+
+Some things are understood by seeing them, not by boxes and arrows: a labelled cell, a
+cross-section of a volcano, a graph of a function, a map of a battle, a circuit. Draw those as a
+figure with `picture {svg, alt}`: one SVG with a `viewBox`, flat colours, labels of 14 or more
+and a few words each, placed `near` the nodes it explains. Spectra keeps its shape and shows it
+whole. A real photograph or artwork from a search goes in with `picture {url, alt}` (an https
+address you found, never one you guessed). Nodes still carry the ideas and connectors; a figure
+sits beside them, it does not replace them. One or two figures on a page is plenty.
+
 ## Ink and notebooks
 
 A board also takes handwriting. Use it the way a tutor uses a pen on a student's page:

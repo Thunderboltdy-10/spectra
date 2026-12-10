@@ -31,8 +31,8 @@ function FinishedWith({ label }: { label: string }) {
   const provider = /claude/i.test(name) ? "claude" : /codex|chatgpt|openai/i.test(name) ? "codex" : /spectra/i.test(name) ? "spectra" : null;
   if (!provider) return <>{name}</>;
   return (
-    <span className="inline-flex items-center gap-1 align-[-2px]">
-      <RuntimeLogo provider={provider} size={13} />
+    <span className="inline-flex items-center gap-1.5 align-[-2px]">
+      <RuntimeLogo provider={provider} size={15} />
       {name}
     </span>
   );
@@ -319,7 +319,7 @@ export function ProgressTrace({
         >
           <span
             className={cn(
-              "min-w-0 truncate text-ui font-medium tracking-[-0.01em] text-[var(--text-secondary)] opacity-80",
+              "min-w-0 truncate text-body font-medium tracking-[-0.01em] text-[var(--text-secondary)]",
               // While Spectra works, the skeleton's band of light passes along the header.
               !finished && current && "thinking-wave",
             )}
@@ -452,7 +452,7 @@ export function WorkedForReveal({
         aria-expanded={false}
         className="mb-1.5 flex min-w-0 cursor-pointer items-center gap-1.5 py-0.5 text-left"
       >
-        <span className={cn("min-w-0 truncate text-ui font-medium tracking-[-0.01em] text-[var(--text-secondary)] opacity-80", loading && "thinking-wave")}>
+        <span className={cn("min-w-0 truncate text-body font-medium tracking-[-0.01em] text-[var(--text-secondary)]", loading && "thinking-wave")}>
           {error ? "The steps did not load. Try again" : <>Worked for <span className="tabular-nums">{workedDuration(durationMs)}</span>{finishedWith ? <> · <FinishedWith label={finishedWith} /></> : null}</>}
         </span>
         <ChevronDown className="h-3.5 w-3.5 text-[var(--text-tertiary)] opacity-70" />

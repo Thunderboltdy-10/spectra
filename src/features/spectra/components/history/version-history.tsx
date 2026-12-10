@@ -27,6 +27,7 @@ export function historyKind(version: SpectraArtifactVersionSummary) {
 }
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+const dayWithYear = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
 function dayStart(at: number) {
@@ -39,7 +40,8 @@ function dayLabel(at: number, now = Date.now()) {
   const days = Math.round((dayStart(now) - dayStart(at)) / 86_400_000);
   if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
-  return dayFormat.format(at);
+  // Another year says so, and its days never share a heading with this year's.
+  return new Date(at).getFullYear() === new Date(now).getFullYear() ? dayFormat.format(at) : dayWithYear.format(at);
 }
 
 /** The versions in order, under the day each belongs to. */
@@ -332,7 +334,17 @@ function AgainstNow({
   );
 }
 
-const longDate = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const longDate = {
+  format: (at: number) =>
+    new Date(at).toLocaleString([], {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      ...(new Date(at).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+};
 
 /** One moment of the work, laid over the page. The work itself is untouched underneath. */
 export function VersionStage({

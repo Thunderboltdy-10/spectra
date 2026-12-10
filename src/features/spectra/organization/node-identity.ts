@@ -98,6 +98,9 @@ export const workTypeFilters = Object.entries(workTypeMeta)
   .filter(([key]) => key !== "thread_reference")
   .map(([key, meta]) => ({ key, label: meta.label, icon: meta.icon }));
 
+// One formatter for every card: building one per date was a good part of a shelf's first draw.
+let dayMonth: Intl.DateTimeFormat | undefined;
+
 /** "3 minutes ago", "Tuesday", "12 Mar" — short enough for a 90px column. */
 export function relativeTime(timestamp: number, now: number) {
   const seconds = Math.max(0, Math.round((now - timestamp) / 1000));
@@ -108,8 +111,6 @@ export function relativeTime(timestamp: number, now: number) {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.round(hours / 24);
   if (days < 7) return `${days}d ago`;
-  return new Date(timestamp).toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-  });
+  dayMonth ??= new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+  return dayMonth.format(timestamp);
 }

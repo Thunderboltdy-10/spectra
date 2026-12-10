@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SearchField } from "@/components/ui/search-field";
 import { toast } from "@/components/ui/toast";
+import { deviceFiles, leftOutWords } from "./file-drop";
 import { SyncStateMark } from "../sync/sync-state-mark";
 import { runLocalDeviceAction, thisComputerId } from "../devices/device-actions";
 import { ContainerRows } from "../devices/place-in-menu";
@@ -773,9 +774,9 @@ function useUploadAll(onUpload: (file: File, parentNodeId: string | null) => Pro
 }
 
 function filesOf(list: FileList | null, folder: boolean): Upload[] {
-  return [...(list ?? [])]
-    .filter((file) => !file.name.startsWith("."))
-    .slice(0, 200)
+  const { kept, left } = deviceFiles([...(list ?? [])]);
+  if (left) toast.warning(leftOutWords(left));
+  return kept
     .map((file, index) => ({
       id: `${index}:${file.name}:${file.size}`,
       file,

@@ -38,7 +38,7 @@ could of=could have, should of=should have, would of=would have, must of=must ha
 `;
 
 const SPANISH = `
-ademas=además, adios=adiós, ahi=ahí, algun=algún, alli=allí, analisis=análisis, angulo=ángulo, aqui=aquí, arbol=árbol, arboles=árboles, asi=así, atomo=átomo, atomos=átomos, atras=atrás, autobus=autobús, biologia=biología, capitulo=capítulo, celula=célula, celulas=células, comun=común, corazon=corazón, credito=crédito, debil=débil, decada=década, despues=después, dia=día, dias=días, dificil=difícil, dificiles=difíciles, dolar=dólar
+ademas=además, despues=después, informacion=información, educacion=educación, tambíen=también, porqe=porque, dificil=difícil, util=útil, ultimo=último, ultima=última, numero=número, pagina=página, paginas=páginas, telefono=teléfono, despues=después, articulo=artículo, historia=historia, quimica=química, fisica=física, biologia=biología, geografia=geografía, filosofia=filosofía, matematica=matemática, publico=público, practica=práctica, practicas=prácticas, periodo=período, caracteristica=característica, caracteristicas=características, celula=célula, celulas=células, acido=ácido, oxigeno=oxígeno, hidrogeno=hidrógeno, molecula=molécula, moleculas=moléculas, organico=orgánico, proposito=propósito, critica=crítica, politica=política, politico=político, sociedad=sociedad, dia=día, dias=días, todavia=todavía,, adios=adiós, ahi=ahí, algun=algún, alli=allí, analisis=análisis, angulo=ángulo, aqui=aquí, arbol=árbol, arboles=árboles, asi=así, atomo=átomo, atomos=átomos, atras=atrás, autobus=autobús, biologia=biología, capitulo=capítulo, celula=célula, celulas=células, comun=común, corazon=corazón, credito=crédito, debil=débil, decada=década, despues=después, dia=día, dias=días, dificil=difícil, dificiles=difíciles, dolar=dólar
 economia=economía, economico=económico, electron=electrón, energia=energía, epoca=época, escribio=escribió, espanol=español, estan=están, estadistica=estadística, examenes=exámenes, facil=fácil, faciles=fáciles, filosofia=filosofía, fisica=física, fotosintesis=fotosíntesis, futbol=fútbol, geografia=geografía, grafica=gráfica, grafico=gráfico, habia=había, habian=habían, hipotesis=hipótesis, historico=histórico, imagenes=imágenes, jovenes=jóvenes, lampara=lámpara, linea=línea, lineas=líneas, logico=lógico
 manana=mañana, matematicas=matemáticas, maximo=máximo, mayoria=mayoría, metodo=método, metodos=métodos, miercoles=miércoles, minimo=mínimo, musica=música, ningun=ningún, nino=niño, ninos=niños, numero=número, numeros=números, ocurrio=ocurrió, oceano=océano, pagina=página, paginas=páginas, pais=país, paises=países, parametro=parámetro, parrafo=párrafo, pelicula=película, peliculas=películas, pequeno=pequeño, pequena=pequeña, periodico=periódico, poesia=poesía, podria=podría, politica=política, politico=político, principe=príncipe, proximo=próximo, quimica=química, quizas=quizás
 rapido=rápido, razon=razón, recien=recién, region=región, sabado=sábado, segun=según, simbolo=símbolo, sintesis=síntesis, sintoma=síntoma, tambien=también, tecnica=técnica, tecnologia=tecnología, tendra=tendrá, teoria=teoría, tenian=tenían, titulo=título, todavia=todavía, tragico=trágico, traves=través, ultimo=último, ultima=última, unica=única, unico=único, util=útil, utiles=útiles, vehiculo=vehículo, victima=víctima, volcan=volcán, volumenes=volúmenes, ano=año, anos=años
@@ -57,3 +57,18 @@ export const ENGLISH_WORDS = parse(ENGLISH);
 /** Two words together: looked for when the second has just been typed. */
 export const ENGLISH_PAIRS = parse(ENGLISH, true);
 export const SPANISH_WORDS = parse(SPANISH);
+
+const FRENCH = `
+tres=très, deja=déjà, etre=être, ecole=école, ecoles=écoles, eleve=élève, eleves=élèves, probleme=problème, problemes=problèmes, francais=français, francaise=française
+hopital=hôpital, foret=forêt, fenetre=fenêtre, apres=après, premiere=première, derniere=dernière, interessant=intéressant, interessante=intéressante, reponse=réponse, reponses=réponses
+ete=été, etude=étude, etudes=études, etudiant=étudiant, etudiants=étudiants, energie=énergie, systeme=système, theorie=théorie, mathematiques=mathématiques, geographie=géographie
+societe=société, verite=vérité, qualite=qualité, liberte=liberté, egalite=égalité, fraternite=fraternité, numero=numéro, musee=musée, annee=année, annees=années, journee=journée
+idee=idée, idees=idées, voila=voilà, meme=même, bientot=bientôt, plutot=plutôt, coeur=cœur, soeur=sœur, oeuvre=œuvre, oeuvres=œuvres, oeil=œil, garcon=garçon, lecon=leçon, lecons=leçons
+recu=reçu, facon=façon, ecrire=écrire, ecrit=écrit, electricite=électricité, element=élément, elements=éléments, evenement=événement, generalement=généralement, developpement=développement
+prefere=préféré, desole=désolé, desolee=désolée, decembre=décembre, fevrier=février, aout=août, repondre=répondre, regle=règle, regles=règles, siecle=siècle, modele=modèle, pere=père
+mere=mère, frere=frère, tete=tête, fete=fête, interet=intérêt, ile=île, gout=goût, connait=connaît, plait=plaît, parceque=parce que, quelquechose=quelque chose, aujourdhui=aujourd'hui
+etait=était, etaient=étaient, etais=étais, ecouter=écouter, eglise=église, equipe=équipe, epoque=époque, economie=économie, ecologie=écologie, electrique=électrique, deuxieme=deuxième
+troisieme=troisième, quatrieme=quatrième, celebre=célèbre, reflechir=réfléchir, repeter=répéter, preparer=préparer, resultat=résultat, resultats=résultats, methode=méthode, periode=période
+`;
+
+export const FRENCH_WORDS = parse(FRENCH);

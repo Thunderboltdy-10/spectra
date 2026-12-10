@@ -1,3 +1,4 @@
+import { followDragEdges } from "./drag-edge-scroll";
 import { Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
@@ -238,6 +239,7 @@ export const DragHandle = Extension.create({
             ".spectra-document-editor, .tiptap-root, [data-document-scroll]",
           );
           scrollParent?.addEventListener("scroll", onScroll, { passive: true });
+          const stopEdges = followDragEdges(view.dom);
           return {
             update: (current, previous) => {
               // A line that moved or went is no longer the one the handles are beside.
@@ -253,6 +255,7 @@ export const DragHandle = Extension.create({
               wrapper?.removeEventListener("drop", drop, true);
               view.dom.removeEventListener("scroll", onScroll);
               scrollParent?.removeEventListener("scroll", onScroll);
+              stopEdges();
               ui.root.remove();
               ui.mark.remove();
             },

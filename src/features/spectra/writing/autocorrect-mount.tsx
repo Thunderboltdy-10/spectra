@@ -6,6 +6,7 @@ import { cleanCopy } from "../rich-content/clean-copy";
 import { autocorrect, difference, endsWord, ignoredAfterUndo } from "./autocorrect";
 import { autocorrectChoices, ignoreWord, setAutocorrect, writersLanguage } from "./autocorrect-state";
 import { loadWordList, wordList } from "./spelling";
+import { FieldProofing } from "./field-proofing";
 
 type Field = HTMLTextAreaElement | HTMLInputElement;
 
@@ -17,7 +18,7 @@ export function proseField(target: EventTarget | null): Field | null {
   const multi = target instanceof HTMLTextAreaElement;
   if (!multi && !(target instanceof HTMLInputElement && target.type === "text")) return null;
   const field = target as Field;
-  if (field.readOnly || field.disabled || field.closest('[spellcheck="false"], [autocorrect="off"], [data-autocorrect="off"]')) return null;
+  if (field.readOnly || field.disabled || field.closest('[spellcheck="false"]:not([data-field-proofed]), [autocorrect="off"], [data-autocorrect="off"]')) return null;
   if (multi) return field;
   if (field.getAttribute("role") || (field.inputMode && field.inputMode !== "text")) return null;
   if (/(user-?name|email|url|tel|password|one-time|cc-)/.test(field.autocomplete)) return null;
@@ -78,7 +79,7 @@ function correct(field: Field, typed: string, sent: boolean) {
   };
 }
 
-/** Corrects what is written in every plain text field; the editors have their own. */
+/** Corrects, proofreads and completes what is written in every plain text field; the editors have their own. */
 export function AutocorrectMount() {
   const { preferences, update } = useSpectraPreferences();
   const { autocorrect: words, autocorrectCapitals: capitals, autocorrectPunctuation: punctuation, autocorrectIgnored: ignored } = preferences.writing;
@@ -141,5 +142,5 @@ export function AutocorrectMount() {
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, []);
-  return null;
+  return <FieldProofing />;
 }

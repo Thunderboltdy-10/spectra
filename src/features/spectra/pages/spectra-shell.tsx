@@ -3164,7 +3164,11 @@ export function SpectraShell({
     const { artifact, historyMode, mode, preserveFollow } = pendingArtifactOpen;
     setHydratedArtifacts((current) => ({ ...current, [artifact._id]: artifact }));
     cancelArtifactOpen();
-    if (mode === "tab") openResolvedArtifactTab(artifact, historyMode);
+    // Works side by side cover the page: one opened "beside" them would open
+    // out of sight, so it gets a tab of its own and the set keeps its tab.
+    const { tilesIsolated, tileArtifactIds: tiled } = useSpectraContextStore.getState();
+    const coveredBySet = tilesIsolated && !tiled.includes(artifact._id) && artifact.blueprintKey !== "thread_reference";
+    if (mode === "tab" || coveredBySet) openResolvedArtifactTab(artifact, historyMode);
     else openResolvedArtifactPanel(artifact, historyMode, preserveFollow);
   // The pending request carries its own fresh body, never a cached list row.
   // eslint-disable-next-line react-hooks/exhaustive-deps

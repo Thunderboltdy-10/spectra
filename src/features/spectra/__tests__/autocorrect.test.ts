@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
+import { readSpellingList } from "../../../../scripts/spelling/lists.mjs";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,8 +8,11 @@ import { autocorrect, ignoredAfterUndo, languageOf, type AutocorrectChoices } fr
 import { autocorrectChoices, setAutocorrect } from "../writing/autocorrect-state";
 import { proseField } from "../writing/autocorrect-mount";
 import { certain, suggestions, WordList } from "../writing/spelling";
+import { takeDictionary } from "../writing/proofing/dictionaries";
 
-const list = new WordList(readFileSync("public/spelling/en.txt", "utf8"));
+const list = new WordList(readSpellingList("en"));
+takeDictionary("es", readSpellingList("es"));
+takeDictionary("fr", readSpellingList("fr"));
 const CHOICES: AutocorrectChoices = { words: true, capitals: true, punctuation: true, ignored: new Set() };
 const put = (before: string, typed = " ", choices: Partial<AutocorrectChoices> = {}, sureOnly = false) => {
   const right = autocorrect(before, typed, { ...CHOICES, ...choices }, { list, language: "en", sureOnly });
@@ -19,7 +22,7 @@ const put = (before: string, typed = " ", choices: Partial<AutocorrectChoices> =
 describe("the word list", () => {
   it("knows words, their possessives and contractions", () => {
     for (const word of ["the", "colour", "color", "photosynthesis", "school's", "don't", "we're"]) expect(list.knows(word), word).toBe(true);
-    for (const word of ["teh", "hypothisis", "zzz"]) expect(list.knows(word), word).toBe(false);
+    for (const word of ["teh", "hypothisis", "zzqx"]) expect(list.knows(word), word).toBe(false);
   });
 
   it("is only certain where one word stands out", () => {
@@ -62,6 +65,27 @@ describe("autocorrect", () => {
     expect(put("Yo creo que la reaccion")).toBe("Yo creo que la reacción ");
     expect(put("Yo creo que la tambien")).toBe("Yo creo que la también ");
     expect(put("Je suis très content de voir le monde avec trez")).toBe("Je suis très content de voir le monde avec trez ");
+  });
+
+  it("capitalises a lone i whatever the browser's language, but not in Spanish or French", () => {
+    const at = (before: string, language: string) => {
+      const right = autocorrect(before, " ", CHOICES, { list, language });
+      return right ? right.before + right.typed : `${before} `;
+    };
+    expect(at("i", "es-ES")).toBe("I ");
+    expect(at("Yes i", "fr-FR")).toBe("Yes I ");
+    expect(at("And i'm", "es-ES")).toBe("And I'm ");
+    expect(at("Creo que el número i", "es-ES")).toBe("Creo que el número i ");
+  });
+
+  it("puts back the accents left out in Spanish and French, only when one word is meant", () => {
+    expect(put("Yo creo que la informacion")).toBe("Yo creo que la información ");
+    expect(put("Yo creo que la decision")).toBe("Yo creo que la decisión ");
+    expect(put("Yo creo que la casa esta")).toBe("Yo creo que la casa esta ");
+    expect(put("Je pense que les eleves")).toBe("Je pense que les élèves ");
+    expect(put("Je pense que les élèves de cette ecole")).toBe("Je pense que les élèves de cette école ");
+    expect(put("Je pense que c'est tres")).toBe("Je pense que c'est très ");
+    expect(put("Je pense que la vie est belle. elle")).toBe("Je pense que la vie est belle. Elle ");
   });
 
   it("goes by the paragraph's own language, not the one before it", () => {

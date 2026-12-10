@@ -1162,6 +1162,12 @@ body {
   object-fit: cover;
 }
 
+/* A drawn figure or a web picture is shown whole, never cropped. */
+.whiteboard-node[data-type="image"] img[data-figure] {
+  object-fit: contain;
+  border-radius: 0;
+}
+
 .whiteboard-node[data-type="table"] {
   overflow: hidden;
   border-radius: var(--card-radius);
@@ -2970,6 +2976,22 @@ body {
   --tw-ring-offset-shadow: 0 0 #0000 !important;
 }
 
+/* Rings are for the keyboard. After a Tab the browser keeps drawing them on what the
+   pointer reaches next (menu items focused on hover, a menu's button given focus
+   back); once the pointer is used again they go (quiet-return-focus.tsx). */
+html[data-input="pointer"] :focus-visible {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
+/* In menus and lists of choices the highlight is the focus: no ring around it, by any input. */
+:is([role="menu"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="listbox"], [role="option"]):focus-visible {
+  outline: none;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
 /* Text fields match :focus-visible on a click too; the caret already says
    where typing goes, so their border carries focus quietly instead of a ring. */
 :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="reset"], [type="color"], [type="file"]), textarea):focus-visible {
@@ -3242,6 +3264,34 @@ button:disabled {
   opacity: 0.62;
   pointer-events: none;
   user-select: none;
+}
+
+/* A plain field's see-through copy (writing/field-proofing.tsx): only its
+   wavy lines and the grey rest of a word show; the field's own text is under it. */
+.spectra-field-layer {
+  position: fixed;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.spectra-field-layer-text {
+  box-sizing: border-box;
+  min-height: 100%;
+  margin: 0;
+  color: transparent;
+}
+
+.spectra-field-mark {
+  text-decoration: underline wavy var(--danger);
+  text-decoration-skip-ink: none;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.spectra-field-ghost {
+  color: var(--text-tertiary);
+  opacity: 0.7;
 }
 
 .tiptap-root .ProseMirror:focus,
@@ -12606,6 +12656,16 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
   font-size: var(--text-micro);
   font-weight: 600;
   white-space: nowrap;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard);
+}
+
+/* Every menu button answers the pointer like every other button (IconButton): the
+   same tint on hover, and held while its menu is open. */
+:is(.spectra-workbar-overflow, .spectra-workbar-menu-trigger):is(:hover, [data-state="open"]):not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 /* The primary verb never shrinks and never wraps. */
@@ -12642,7 +12702,7 @@ html[data-spectra-motion="none"] .spectra-anchor-landing {
 }
 
 .spectra-document-selection-toolbar {
-  z-index: var(--z-chrome);
+  z-index: var(--z-composer-dock);
   max-width: min(640px, calc(100vw - 32px));
   padding: 4px;
   border: 1px solid var(--border-subtle);

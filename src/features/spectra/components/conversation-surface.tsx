@@ -2170,9 +2170,11 @@ export function ConversationSurface({
   }, [displayedMessages]);
   const liveAgent = liveExchange && (liveExchange.agentStart || liveExchange.handoffs?.length) ? agentAtEnd(liveExchange.agentStart, liveExchange.handoffs ?? []) : null;
   const threadAgent = liveAgent ?? savedAgent;
+  // The agent the person chose stays; one Spectra picked by itself is picked afresh next time.
+  const keptAgent = renderedDetail?.thread.agentId ?? null;
   useEffect(() => {
-    if (threadId) spectraBus.emit("thread.agent", { threadId, agentId: threadAgent });
-  }, [threadAgent, threadId]);
+    if (threadId) spectraBus.emit("thread.agent", { threadId, agentId: threadAgent, kept: keptAgent });
+  }, [keptAgent, threadAgent, threadId]);
   // Questions whose answers a reply on this page already shows.
   const answersShown = new Set(
     [

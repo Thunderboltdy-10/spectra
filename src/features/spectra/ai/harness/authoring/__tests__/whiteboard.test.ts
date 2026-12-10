@@ -228,3 +228,30 @@ describe("whiteboard authoring", () => {
     expect(whiteboardProblems(board).join(" ")).toMatch(/empty or placeholder/);
   });
 });
+
+describe("pictures on a board", () => {
+  const cell = '<svg viewBox="0 0 400 300" onload="steal()"><script>alert(1)</script><circle cx="200" cy="150" r="120" fill="#cde" style="fill:url(https://x.test/a)"/><image href="https://pictures.test/cell.png"/><use href="https://x.test/s.svg#a"/><text x="200" y="150">Nucleus</text></svg>';
+
+  it("places a drawn figure beside a node, keeping its shape, without anything that runs or reaches out", () => {
+    const start = whiteboardFromSpec(waterCycle, sequentialIdFactory());
+    const board = applyWhiteboardEdits(start, [{ op: "picture", svg: cell, alt: "A plant cell", near: "evaporation", size: 300 }], sequentialIdFactory());
+    const picture = board.nodes.find((node) => node.type === "image")!;
+    expect(picture.semanticLabel).toBe("A plant cell");
+    expect([picture.width, picture.height]).toEqual([300, 225]);
+    const figure = (picture.content as { figure: string }).figure;
+    expect(figure).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 400 300"/);
+    expect(figure).toContain("Nucleus");
+    expect(figure).toContain('href="https://pictures.test/cell.png"');
+    expect(figure).not.toMatch(/script|onload|x\.test/);
+    expect(whiteboardReadback(board)).toContain("(figure): A plant cell, 300×225");
+  });
+
+  it("takes a web picture over https and refuses what is not a picture", () => {
+    const board = applyWhiteboardEdits(null, [{ op: "picture", url: "https://pictures.test/volcano.jpg", alt: "Mount Etna erupting" }], sequentialIdFactory());
+    expect(board.nodes[0]?.content).toEqual({ url: "https://pictures.test/volcano.jpg", name: "Mount Etna erupting" });
+    expect(() => applyWhiteboardEdits(null, [{ op: "picture", url: "http://pictures.test/a.jpg", alt: "A" }])).toThrow(/https/);
+    expect(() => applyWhiteboardEdits(null, [{ op: "picture", svg: "<svg><rect/></svg>", alt: "A" }])).toThrow(/viewBox/);
+    expect(() => applyWhiteboardEdits(null, [{ op: "picture", svg: cell, alt: " " }])).toThrow(/alt/);
+    expect(() => applyWhiteboardEdits(null, [{ op: "picture", svg: cell, url: "https://pictures.test/a.jpg", alt: "A" }] as WhiteboardEditOp[])).toThrow(/one of svg/);
+  });
+});

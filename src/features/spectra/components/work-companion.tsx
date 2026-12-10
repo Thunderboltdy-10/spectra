@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, LoadingRows, ProblemState } from "@/components/ui/page-state";
 import { presentArtifact } from "../artifacts/presentation";
 import { previewExtent, workPreview } from "../artifacts/work-preview";
-import { getSpectraThreads, keptSpectraThreads, type SpectraArtifact, type SpectraThread } from "../data/api";
+import { getSpectraThreadsAboutWork, keptSpectraThreads, type SpectraArtifact, type SpectraThread } from "../data/api";
 import { formatRelativeTime, formatShortDate } from "./spectra-view-model";
 import { useWorkPlaces, WorkPlaceLink } from "./work-origin";
 import { WorkOrigin } from "../organization/source-origin";
@@ -226,9 +226,9 @@ export function WorkConversations({
     let current = true;
     const kept = keptSpectraThreads({ limit: 120, brief: true });
     setState(kept ? { status: "ready", threads: kept.threads.filter((thread) => aboutWork(thread, work._id)) } : { status: "loading", threads: [] });
-    getSpectraThreads({ limit: 120, brief: true })
+    getSpectraThreadsAboutWork(work._id)
       .then((result) => {
-        if (current) setState({ status: "ready", threads: result.threads.filter((thread) => aboutWork(thread, work._id)) });
+        if (current) setState({ status: "ready", threads: result.threads });
       })
       .catch(() => {
         // The kept list stays up when a refresh fails.

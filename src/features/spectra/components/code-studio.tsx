@@ -1259,6 +1259,28 @@ export function CodeStudio({
   const [chosenPage, setChosenPage] = useState<string>();
   const pageAt = Math.max(0, pages.findIndex((page) => page.id === chosenPage));
   const pageId = pages[pageAt]?.id;
+  // A page and its code go together: the page shown is the file open, either way round.
+  const showPage = useCallback((id: string | undefined) => {
+    setChosenPage(id);
+    if (id) setActiveFileId(id);
+  }, []);
+  useEffect(() => {
+    if (pages.some((page) => page.id === activeFileId)) setChosenPage(activeFileId);
+  }, [activeFileId, pages]);
+
+  // Every page in one PDF: each page is run, captured once it is ready, then the next.
+  const [allPages, setAllPages] = useState<{ at: number; images: Array<{ data: string; width: number; height: number }> } | null>(null);
+  const runPageRef = useRef<string | undefined>(undefined);
+  const [readyPage, setReadyPage] = useState<string | undefined>();
+  useEffect(() => {
+    setReadyPage(runState === "ready" ? runPageRef.current : undefined);
+  }, [runState]);
+  useEffect(() => {
+    if (!allPages || exportJob || readyPage !== pages[allPages.at]?.id) return;
+    // A moment for the page to settle (fonts, a first animation frame) before it is captured.
+    const timer = window.setTimeout(() => setExportJob({ id: uid("export"), target: "png" }), 600);
+    return () => window.clearTimeout(timer);
+  }, [allPages, exportJob, pages, readyPage]);
 
   const run = useCallback(
     async (includeTests = false) => {
@@ -1278,6 +1300,7 @@ export function CodeStudio({
         return;
       }
       const runnable = codeAtPage(workbook, pageId);
+      runPageRef.current = pageId;
       const sequence = runSequenceRef.current + 1;
       runSequenceRef.current = sequence;
       pythonRunRef.current?.cancel();
@@ -1618,7 +1641,7 @@ export function CodeStudio({
     } else if (event.type === "spectra:interaction") {
       const href = linkFollowed(event);
       const linked = href === undefined ? undefined : codePageLinked(workbook, pageId, href);
-      if (linked) setChosenPage(linked);
+      if (linked) showPage(linked);
       else appendConsole("info", href === undefined ? `Interaction: ${event.name}` : `Link to ${href} (only the project's own pages open here)`);
     }
     else if (event.type === "spectra:a11y") {
@@ -1637,6 +1660,31 @@ export function CodeStudio({
           event.error ?? "The rendered graphic could not be exported safely.",
         );
         setExportJob(null);
+        setAllPages(null);
+        return;
+      }
+      if (allPages) {
+        const images = [...allPages.images, { data: event.data, width: Math.max(1, event.width ?? 1600), height: Math.max(1, event.height ?? 900) }];
+        setExportJob(null);
+        const next = allPages.at + 1;
+        if (next < pages.length) {
+          setAllPages({ at: next, images });
+          showPage(pages[next]!.id);
+          return;
+        }
+        setAllPages(null);
+        try {
+          const { jsPDF } = await import("jspdf");
+          const [first] = images;
+          const pdf = new jsPDF({ orientation: first!.width >= first!.height ? "landscape" : "portrait", unit: "px", format: [first!.width, first!.height], hotfixes: ["px_scaling"] });
+          images.forEach((image, index) => {
+            if (index) pdf.addPage([image.width, image.height], image.width >= image.height ? "landscape" : "portrait");
+            pdf.addImage(image.data, "PNG", 0, 0, image.width, image.height, undefined, "FAST");
+          });
+          downloadBlob(pdf.output("blob"), `${safeFilename(title)}.pdf`);
+        } catch (error) {
+          setExportError(error instanceof Error ? error.message : "The pages could not be put together.");
+        }
         return;
       }
       try {
@@ -1686,6 +1734,16 @@ export function CodeStudio({
         setExportJob(null);
       }
     }
+  }
+
+  function requestAllPagesExport() {
+    if (!previewFiles || runState !== "ready") {
+      setExportError("Run a valid preview before exporting its pages.");
+      return;
+    }
+    setExportError(null);
+    setAllPages({ at: 0, images: [] });
+    showPage(pages[0]?.id);
   }
 
   function requestVisualExport(target: "svg" | "png" | "pdf" | "webm") {
@@ -2371,7 +2429,7 @@ export function CodeStudio({
             count={pages.length}
             noun="page"
             name={pages[pageAt]!.name}
-            onStep={(next) => setChosenPage(pages[next]?.id)}
+            onStep={(next) => showPage(pages[next]?.id)}
           />
         </div>
       ) : null}
@@ -2689,6 +2747,20 @@ export function CodeStudio({
       disabled: !exportReady || Boolean(exportJob),
       onSelect: () => requestVisualExport("pdf"),
     },
+    ...(pages.length > 1
+      ? [
+          {
+            id: "export-pages-pdf",
+            label: `All ${pages.length} pages as PDF`,
+            tab: "Export",
+            icon: FileText,
+            priority: "secondary" as const,
+            disabled: !exportReady || Boolean(exportJob) || Boolean(allPages),
+            hint: "One page of the PDF for each page of the project",
+            onSelect: requestAllPagesExport,
+          },
+        ]
+      : []),
     {
       id: "export-webm",
       label: "Video",

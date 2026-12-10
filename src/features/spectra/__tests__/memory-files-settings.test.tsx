@@ -58,3 +58,30 @@ describe("Spectra's notes about you", () => {
     await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("That note is being written. Try again in a moment."));
   });
 });
+
+describe("Spectra's notes about you, when things are slow or fail", () => {
+  it("keeps words typed while an earlier save is still running", async () => {
+    let finish: (value: { ok: true }) => void = () => undefined;
+    api.update.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(<MemoryFilesSettings />);
+    const about = await screen.findByDisplayValue("IB student in Madrid.");
+    fireEvent.change(about, { target: { value: "IB student." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.change(about, { target: { value: "IB student. Physics HL." } });
+    api.files.mockResolvedValue({ ...head, about: "IB student." });
+    finish({ ok: true });
+    await waitFor(() => expect(api.files).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((about as HTMLTextAreaElement).value).toBe("IB student. Physics HL.");
+  });
+
+  it("says a topic could not be opened, and reads it again on request", async () => {
+    api.topic.mockRejectedValueOnce(new Error("offline"));
+    render(<MemoryFilesSettings />);
+    fireEvent.click(await screen.findByRole("button", { name: /Physics IA/ }));
+    expect(await screen.findByText("This note could not be opened.")).toBeTruthy();
+    expect(screen.queryByText("This note is empty.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Damping varies with length.")).toBeTruthy();
+  });
+});

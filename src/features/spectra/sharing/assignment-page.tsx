@@ -255,8 +255,9 @@ function HandInPane({ handInId, onClose }: { handInId: string; onClose: () => vo
       const out = maxScore.trim() ? Number(maxScore) : undefined;
       await giveBack({
         handInId: view.handInId,
-        ...(parsed !== undefined && Number.isFinite(parsed) ? { score: parsed } : {}),
-        ...(out !== undefined && Number.isFinite(out) ? { maxScore: out } : {}),
+        // An emptied field takes the earlier score away rather than keeping it.
+        score: parsed !== undefined && Number.isFinite(parsed) ? parsed : null,
+        maxScore: out !== undefined && Number.isFinite(out) ? out : null,
         feedback,
       });
       toast.success(`Returned to ${view.person.name.split(" ")[0]}.`);

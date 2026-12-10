@@ -5656,6 +5656,8 @@ export default defineSchema({
     lastError: v.optional(v.string()),
     activeAttemptId: v.optional(v.string()),
     activeAttemptAt: v.optional(v.number()),
+    /** The recovery waiting on the current attempt, called off once the page commits. */
+    activeRecoveryId: v.optional(v.id("_scheduled_functions")),
   })
     .index("by_artifact_generation", ["artifactId", "generation"])
     .index("by_owner_updated", ["ownerAccountId", "updatedAt"]),

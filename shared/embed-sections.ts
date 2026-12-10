@@ -84,7 +84,14 @@ export function codePageLinked(content: unknown, fromPageId: string | undefined,
   const files = records(code.files);
   const from = String(files.find((file) => file.id === (fromPageId ?? code.entryFileId))?.path ?? "");
   const parts = href.startsWith("/") ? [] : from.split("/").slice(0, -1);
-  for (const part of href.split(/[?#]/, 1)[0]!.split("/")) {
+  for (const raw of href.split(/[?#]/, 1)[0]!.split("/")) {
+    // A link writes a space in a name as %20; the file is named with the space.
+    let part = raw;
+    try {
+      part = decodeURIComponent(raw);
+    } catch {
+      // A stray % stays as written.
+    }
     if (part === "..") parts.pop();
     else if (part && part !== ".") parts.push(part);
   }
@@ -123,7 +130,11 @@ export function documentSections(blocks: readonly unknown[]): Array<EmbedSection
   // A single title over everything is not a section: the headings under it are.
   const levels = [...new Set(headings.map((heading) => heading.level))].sort((a, b) => a - b);
   const level = levels.find((candidate) => headings.filter((heading) => heading.level <= candidate).length > 1) ?? levels[0]!;
-  const starts = headings.filter((heading) => heading.level <= level).map((heading) => heading.index);
+  // A heading with nothing under it (a title over the first part) opens the next part rather than being a page alone.
+  const starts = headings
+    .filter((heading) => heading.level <= level)
+    .map((heading) => heading.index)
+    .filter((start, index, all) => index === 0 || rows.slice(all[index - 1]! + 1, start).some((block) => words(block.text ?? block.content)));
   if (starts.length < 2) return [];
   const opening = rows.slice(0, starts[0]!).some((block) => words(block.text ?? block.content));
   const bounds = (opening ? [0, ...starts] : starts).map((from, index, all) => ({ from, to: all[index + 1] ?? rows.length }));

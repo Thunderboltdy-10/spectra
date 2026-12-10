@@ -17,8 +17,8 @@ describe("when autocomplete stays out of the way", () => {
     expect(at("<p>The experiment shows that</p>")).toBe(false);
   });
 
-  it("stays quiet in lists and code", () => {
-    expect(at("<ul><li><p>eggs and</p></li></ul>")).toBe(true);
+  it("offers in lists, and stays quiet in code", () => {
+    expect(at("<ul><li><p>eggs and</p></li></ul>")).toBe(false);
     expect(at("<pre><code>const x = </code></pre>")).toBe(true);
     expect(at("<p>run <code>npm i</code></p>")).toBe(true);
   });

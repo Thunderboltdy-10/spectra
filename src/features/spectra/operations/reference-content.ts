@@ -25,8 +25,45 @@ function hasPlacement(value: unknown, reference: OperationReference): boolean {
   return Object.values(row).some((child) => hasPlacement(child, reference));
 }
 
-/** Where in the host a reference goes: in a document, at the end of a section. */
-export type ReferencePlace = { after?: string };
+/**
+ * Where in the host a reference goes. In a document: `after` a heading (the
+ * end of its section) or a passage (right after the block that holds it),
+ * `before` a heading or passage, or `at` the start or end.
+ */
+export type ReferencePlace = { after?: string; before?: string; at?: "start" | "end" };
+
+const plainText = (value: string) => value.replace(/[*_~=`]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+/** The one top-level block whose text holds `passage`; headings count too. */
+function blockHolding(blocks: readonly DocumentJsonNode[], passage: string) {
+  const wanted = plainText(passage);
+  if (!wanted) return null;
+  const hits = blocks.flatMap((node, index) => (plainText(headingText(node)).includes(wanted) ? [index] : []));
+  if (hits.length > 1) throw new Error(`"${passage}" appears in ${hits.length} places. Quote more of the passage.`);
+  return hits[0] ?? null;
+}
+
+function hasHeading(blocks: readonly DocumentJsonNode[], heading: string) {
+  const wanted = normalTitle(heading);
+  return blocks.some((node) => node.type === "heading" && normalTitle(headingText(node)).includes(wanted));
+}
+
+/** The index a new block takes for `place`. */
+export function documentInsertIndex(blocks: readonly DocumentJsonNode[], place: ReferencePlace) {
+  if (place.at === "start") return 0;
+  if (place.before) {
+    const index = blockHolding(blocks, place.before);
+    if (index === null) throw new Error(`Nothing in the document reads "${place.before}". Quote a heading or a few words of the passage.`);
+    return index;
+  }
+  if (place.after) {
+    if (hasHeading(blocks, place.after)) return sectionEnd(blocks, place.after);
+    const index = blockHolding(blocks, place.after);
+    if (index === null) return sectionEnd(blocks, place.after); // names the headings it has
+    return index + 1;
+  }
+  return blocks.length;
+}
 
 const headingText = (node: DocumentJsonNode): string =>
   node.text ?? (node.content ?? []).map(headingText).join("");
@@ -57,7 +94,7 @@ export function insertOperationReference(type: string, content: unknown, referen
   if (type === "document") {
     const document = documentContentToProseMirrorJson(current);
     const blocks = [...document.content ?? []];
-    blocks.splice(place.after ? sectionEnd(blocks, place.after) : blocks.length, 0, {
+    blocks.splice(documentInsertIndex(blocks, place), 0, {
       type: "spectraReference", attrs: { ...reference, blockId: reference.containerRegionId },
     });
     const tiptap: DocumentJsonNode = { ...document, content: blocks };

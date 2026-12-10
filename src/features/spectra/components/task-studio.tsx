@@ -127,7 +127,8 @@ export function TaskStudio({
     if (!date) patch({ dueAt: null, startAt: undefined, allDay: undefined, reminders: [] });
     else
       patch({
-        dueAt: taskInstant(date, time, timeZone),
+        // A span ending at or before its start ends the next morning (an overnight task).
+        dueAt: taskInstant(from && time && time <= from ? taskInputs(taskInstant(date, "12:00", timeZone) + 86_400_000, timeZone).date : date, time, timeZone),
         startAt: from && time ? taskInstant(date, from, timeZone) : undefined,
         allDay: !time,
       });

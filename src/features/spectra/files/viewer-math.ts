@@ -30,7 +30,7 @@ export function zoomLabel(zoom: number) {
 }
 
 /** A page's words as pdf.js gives them: one string per piece of text, and whether a line ends after it. */
-export type PageText = { items: string[]; ends?: boolean[] };
+export type PageText = { items: string[]; ends?: boolean[]; unreadable?: boolean };
 
 /** Where each piece starts in the page's joined text (pieces that end a line are followed by a space). */
 export function joinPage(page: PageText) {
@@ -46,13 +46,30 @@ export function joinPage(page: PageText) {
 
 export type FoundWord = { page: number; start: number; end: number };
 
+/** Past this many matches the count reads "10000+" rather than claim to be complete. */
+export const MOST_PDF_MATCHES = 10_000;
+
+/**
+ * Lower case that keeps every letter where it was: a letter whose lower case
+ * is longer (Turkish İ becomes i + a dot) stays as it is, so a match's place
+ * in the folded text is its place on the page.
+ */
+export function foldCase(text: string) {
+  let folded = "";
+  for (const letter of text) {
+    const lower = letter.toLowerCase();
+    folded += lower.length === letter.length ? lower : letter;
+  }
+  return folded;
+}
+
 /** Every place `term` occurs, page by page, ignoring case. */
-export function findInPages(pages: PageText[], term: string, limit = 2000): FoundWord[] {
-  const needle = term.trim().toLocaleLowerCase();
+export function findInPages(pages: PageText[], term: string, limit = MOST_PDF_MATCHES): FoundWord[] {
+  const needle = foldCase(term.trim());
   if (!needle) return [];
   const found: FoundWord[] = [];
   pages.forEach((page, pageIndex) => {
-    const haystack = joinPage(page).text.toLocaleLowerCase();
+    const haystack = foldCase(joinPage(page).text);
     let at = haystack.indexOf(needle);
     while (at !== -1 && found.length < limit) {
       found.push({ page: pageIndex, start: at, end: at + needle.length });

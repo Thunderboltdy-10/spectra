@@ -156,7 +156,8 @@ export type SpectraEvents = {
   /** Open the composer; `text` and `references` start it written, for the student to edit and send. */
   /** `send` sends the text at once, as if the student had pressed send (the daily brief's "Make it"). */
   /** Who an open thread is with now (an agent's id, or "spectra"): the island's edge takes its colour. */
-  "thread.agent": { threadId: string; agentId: string };
+  /** agentId: who answered last. kept: the agent the person chose, which the next message goes to (null: Auto). */
+  "thread.agent": { threadId: string; agentId: string; kept?: string | null };
   /** A passport began to be read, or Spectra filed something typed into the notes: Profile reads them again. */
   "memory.changed": Record<string, never>;
   "island.compose": { fresh?: boolean; text?: string; references?: Array<{ id: string; type: string; title: string }>; send?: boolean; thread?: { threadId: string; title: string }; /** Start with this agent picked (Use in chat). */ agentId?: string };

@@ -8,6 +8,11 @@ import { useEffect } from "react";
  * the pointer. Only that one element stays quiet, until a key other than a
  * modifier is pressed or focus moves. Every other ring is the browser's own
  * :focus-visible.
+ *
+ * The browser also keeps showing rings after one Tab, on everything the pointer
+ * reaches later (menus focus their items on hover, a closed menu hands focus
+ * back to its button). The page says which was used last on <html
+ * data-input>, and the styles draw rings only for keys.
  */
 const MODIFIERS = new Set(["Alt", "AltGraph", "Control", "Meta", "Shift", "OS"]);
 
@@ -19,13 +24,16 @@ export function QuietReturnFocus() {
       quiet?.removeAttribute("data-quiet-focus");
       quiet = null;
     };
+    const root = document.documentElement;
     const onPointer = () => {
       pointerLast = true;
+      if (root.dataset.input !== "pointer") root.dataset.input = "pointer";
       clear();
     };
     const onKey = (event: KeyboardEvent) => {
       if (MODIFIERS.has(event.key)) return;
       pointerLast = false;
+      if (root.dataset.input !== "keys") root.dataset.input = "keys";
       clear();
     };
     const onReturn = () => {
@@ -47,6 +55,7 @@ export function QuietReturnFocus() {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("focus", onReturn);
       document.removeEventListener("focusin", onFocusIn, true);
+      delete root.dataset.input;
       clear();
     };
   }, []);

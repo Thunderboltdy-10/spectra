@@ -20,7 +20,7 @@ import { downloadDocumentBlob } from "./artifact-studio-file-utils";
  * as plain text. Only replies draw them: elsewhere they stay code.
  */
 
-export const REPLY_BLOCK_LANGUAGES: ReadonlySet<string> = new Set(["svg", "pills", "cards", "steps", "key"]);
+export const REPLY_BLOCK_LANGUAGES: ReadonlySet<string> = new Set(["svg", "html", "pills", "cards", "steps", "key"]);
 
 /** Past this a figure is not drawn: the AI is told to stay under about 8,000 characters. */
 const MAX_FIGURE_CHARS = 40_000;
@@ -29,15 +29,18 @@ const MAX_FIGURE_CHARS = 40_000;
 
 let purifier: Purifier | null = null;
 
-/** Shapes, paths, text, groups, gradients, markers and gentle motion; nothing that runs, links or loads. */
+/** A picture a figure may show: one on the web, over https. */
+export const webPicture = (value: string) => /^https:\/\/[^\s"<>]+$/i.test(value.trim());
+
+/** Shapes, paths, text, groups, gradients, markers, gentle motion and pictures from the web; nothing that runs or links. */
 function figurePurifier(): Purifier {
   if (purifier) return purifier;
   const instance = DOMPurify(window);
-  instance.addHook("uponSanitizeAttribute", (_node, data) => {
+  instance.addHook("uponSanitizeAttribute", (node, data) => {
     const value = data.attrValue ?? "";
     // Paint and filters may point inside the figure (url(#id)), never outside it.
     if (/url\(\s*['"]?\s*(?!#)/i.test(value) || /(?:java|vb)script:|data:/i.test(value)) data.keepAttr = false;
-    if (/^(?:xlink:)?href$/i.test(data.attrName) && !value.trim().startsWith("#")) data.keepAttr = false;
+    if (/^(?:xlink:)?href$/i.test(data.attrName) && !value.trim().startsWith("#") && !(node.nodeName.toLowerCase() === "image" && webPicture(value))) data.keepAttr = false;
   });
   instance.addHook("afterSanitizeAttributes", (node) => {
     // An animation may move or fade a shape; it may not rewrite where something points.
@@ -51,7 +54,7 @@ const FIGURE_CONFIG = {
   USE_PROFILES: { svg: true, svgFilters: true },
   ADD_TAGS: ["animate", "animateTransform", "animateMotion"],
   ADD_ATTR: ["attributeName", "attributeType", "dur", "repeatCount", "values", "from", "to", "by", "begin", "keyTimes", "keySplines", "calcMode", "additive", "accumulate", "rotate", "path"],
-  FORBID_TAGS: ["foreignObject", "a", "image", "use", "script", "style", "iframe", "feImage", "set"],
+  FORBID_TAGS: ["foreignObject", "a", "use", "script", "style", "iframe", "feImage", "set"],
   RETURN_DOM_FRAGMENT: true,
 } satisfies Config;
 
@@ -110,6 +113,9 @@ export function cleanFigure(code: string): SVGSVGElement | null {
   if (!svg.getAttribute("viewBox") && width > 0 && height > 0) svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.removeAttribute("width");
   svg.removeAttribute("height");
+  // Drawn near the size it was written for: a small figure is not blown up to the column.
+  const drawnWidth = Number((svg.getAttribute("viewBox") ?? "").split(/[\s,]+/)[2]);
+  if (drawnWidth > 0) svg.style.maxWidth = `${Math.round(drawnWidth * 1.2)}px`;
   return svg;
 }
 
@@ -230,7 +236,7 @@ function KeepFigure({ title, markup }: { title: string; markup: string }) {
   );
 }
 
-function SvgFigure({ code, complete }: { code: string; complete: boolean }) {
+function SvgFigure({ code, complete, caption }: { code: string; complete: boolean; caption?: string }) {
   const host = useRef<HTMLDivElement>(null);
   // Only a figure that arrives while the reply is being written draws itself in.
   const live = useRef(!complete);
@@ -261,7 +267,7 @@ function SvgFigure({ code, complete }: { code: string; complete: boolean }) {
   }, [open]);
 
   if (code.length > MAX_FIGURE_CHARS) return <pre><code className="language-svg">{code}</code></pre>;
-  const title = figureTitle(svg);
+  const title = caption || figureTitle(svg);
   const show = () => {
     const drawn = host.current?.querySelector<SVGSVGElement>(":scope > svg");
     if (!host.current || !drawn) return;
@@ -276,6 +282,7 @@ function SvgFigure({ code, complete }: { code: string; complete: boolean }) {
   return (
     <figure className="reply-figure" data-drawing={!complete || undefined}>
       <div ref={host} className="reply-figure-canvas" role="img" aria-label={title} />
+      {caption ? <figcaption>{caption}</figcaption> : null}
       {complete && svg ? (
         <button type="button" className="reply-figure-open" onClick={show} aria-label={`Open ${title} full size`}>
           <Icon name="expand" size={14} />
@@ -299,6 +306,143 @@ function SvgFigure({ code, complete }: { code: string; complete: boolean }) {
           ) : null
         }
       />
+    </figure>
+  );
+}
+
+// ---------------------------------------------------------------- a laid-out panel
+
+let panelPurifier: Purifier | null = null;
+
+/**
+ * Layout, not a program: boxes, grids, tables, text, inline figures and web
+ * pictures, styled inline with the reply's colours. No scripts, forms,
+ * frames, outside styles, or anything that could cover the page around it.
+ */
+function panelPurifierOf(): Purifier {
+  if (panelPurifier) return panelPurifier;
+  const instance = DOMPurify(window);
+  instance.addHook("uponSanitizeAttribute", (node, data) => {
+    const value = data.attrValue ?? "";
+    const name = data.attrName.toLowerCase();
+    if (name === "style") {
+      data.attrValue = value
+        .split(";")
+        .filter((rule) => !/position\s*:\s*(?:fixed|sticky)|url\(|expression\(|@import|z-index/i.test(rule))
+        .join(";");
+    }
+    if ((name === "src" && node.nodeName.toLowerCase() === "img") || (name === "href" && node.nodeName.toLowerCase() === "image")) {
+      if (!webPicture(value)) data.keepAttr = false;
+    } else if (/^(?:xlink:)?href$/.test(name) && node.nodeName.toLowerCase() !== "a" && !value.trim().startsWith("#")) data.keepAttr = false;
+  });
+  instance.addHook("afterSanitizeAttributes", (node) => {
+    if (node.nodeName.toLowerCase() === "a") {
+      const href = node.getAttribute("href") ?? "";
+      if (!/^https:\/\//i.test(href)) node.removeAttribute("href");
+      node.setAttribute("target", "_blank");
+      node.setAttribute("rel", "noopener noreferrer");
+    }
+    if (node.nodeName.toLowerCase() === "img") {
+      node.setAttribute("loading", "lazy");
+      node.setAttribute("referrerpolicy", "no-referrer");
+    }
+  });
+  panelPurifier = instance;
+  return instance;
+}
+
+const PANEL_CONFIG = {
+  USE_PROFILES: { html: true, svg: true, svgFilters: true },
+  ADD_TAGS: ["animate", "animateTransform"],
+  ADD_ATTR: ["attributeName", "dur", "repeatCount", "values", "from", "to", "begin", "target"],
+  FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "textarea", "select", "button", "link", "meta", "base", "foreignObject", "use", "video", "audio", "source", "feImage"],
+  FORBID_ATTR: ["id", "srcset", "action", "formaction"],
+  RETURN_DOM_FRAGMENT: true,
+} satisfies Config;
+
+/** The part of streaming HTML that can be drawn: without a tag still being written. */
+export function finishedHtml(code: string, complete: boolean) {
+  if (complete) return code;
+  const open = code.lastIndexOf("<");
+  return open > code.lastIndexOf(">") ? code.slice(0, open) : code;
+}
+
+/** Writes $…$ and $$…$$ in a panel's text as typeset maths. */
+function typesetPanel(root: ParentNode, render: (latex: string, display: boolean) => string) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if ((node.textContent ?? "").includes("$") && !node.parentElement?.closest("svg, code, pre")) texts.push(node as Text);
+  for (const text of texts) {
+    const parts = (text.textContent ?? "").split(/(\$\$[^$]+\$\$|\$[^$\n]+\$)/g);
+    if (parts.length < 2) continue;
+    const fragment = document.createDocumentFragment();
+    for (const part of parts) {
+      const display = part.startsWith("$$") && part.endsWith("$$") && part.length > 4;
+      const inline = !display && part.length > 2 && part.startsWith("$") && part.endsWith("$");
+      if (!display && !inline) {
+        if (part) fragment.append(part);
+        continue;
+      }
+      const holder = document.createElement(display ? "div" : "span");
+      holder.className = display ? "reply-panel-math" : "reply-panel-math-inline";
+      holder.innerHTML = render(display ? part.slice(2, -2) : part.slice(1, -1), display);
+      fragment.append(holder);
+    }
+    text.replaceWith(fragment);
+  }
+}
+
+type Typesetter = (latex: string, display: boolean) => string;
+let typesetter: Promise<Typesetter> | null = null;
+function loadTypesetter() {
+  typesetter ??= Promise.all([import("katex"), import("../editor/math-words")]).then(([katex, words]) => (latex: string, display: boolean) => {
+    try {
+      return katex.default.renderToString(words.wordsAsText(latex) || latex, { displayMode: display, throwOnError: false, output: "htmlAndMathml" });
+    } catch {
+      return latex.replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!);
+    }
+  });
+  return typesetter;
+}
+
+/** A laid-out panel written as HTML: stat tiles, a comparison, a labelled table. It builds itself as it streams. */
+function HtmlPanel({ code, complete, caption }: { code: string; complete: boolean; caption?: string }) {
+  const host = useRef<HTMLDivElement>(null);
+  const live = useRef(!complete);
+  const [render, setRender] = useState<Typesetter | null>(null);
+  const needsMaths = code.includes("$");
+  useEffect(() => {
+    if (!needsMaths || render) return;
+    let current = true;
+    void loadTypesetter().then((made) => current && setRender(() => made));
+    return () => {
+      current = false;
+    };
+  }, [needsMaths, render]);
+  const tree = useMemo(() => {
+    if (typeof window === "undefined" || code.length > MAX_FIGURE_CHARS) return null;
+    const fragment = panelPurifierOf().sanitize(finishedHtml(code, complete), PANEL_CONFIG) as unknown as DocumentFragment;
+    const wrapper = document.createElement("div");
+    wrapper.append(fragment);
+    if (render) typesetPanel(wrapper, render);
+    return wrapper;
+  }, [code, complete, render]);
+
+  useLayoutEffect(() => {
+    const node = host.current;
+    if (!node) return;
+    if (!tree) {
+      node.replaceChildren();
+      return;
+    }
+    sync(node, tree, live.current);
+  }, [tree]);
+
+  if (code.length > MAX_FIGURE_CHARS) return <pre><code className="language-html">{code}</code></pre>;
+  return (
+    <figure className="reply-figure reply-panel" data-drawing={!complete || undefined}>
+      <div ref={host} className="reply-panel-body" />
+      {caption ? <figcaption>{caption}</figcaption> : null}
     </figure>
   );
 }
@@ -390,10 +534,12 @@ function Steps({ code, renderText }: { code: string; renderText: (text: string) 
 }
 
 /** One of a reply's own blocks, from a fenced block of its language. */
-export function ReplyBlock({ language, code, complete, renderText }: { language: string; code: string; complete: boolean; renderText: (text: string) => ReactNode }) {
+export function ReplyBlock({ language, code, complete, caption, renderText }: { language: string; code: string; complete: boolean; caption?: string; renderText: (text: string) => ReactNode }) {
   switch (language) {
     case "svg":
-      return <SvgFigure code={code} complete={complete} />;
+      return <SvgFigure code={code} complete={complete} caption={caption} />;
+    case "html":
+      return <HtmlPanel code={code} complete={complete} caption={caption} />;
     case "pills":
       return <Pills code={code} renderText={renderText} />;
     case "cards":

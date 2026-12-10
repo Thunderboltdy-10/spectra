@@ -9,7 +9,7 @@
 export const BLOCK = 32;
 const ZERO = 48;
 
-/** Packs sorted, distinct words (scripts/build-spelling-languages.mjs). */
+/** Packs sorted, distinct words (scripts/spelling/build.mjs). */
 export function packWords(sorted: readonly string[]): string {
   const lines: string[] = [];
   let previous = "";

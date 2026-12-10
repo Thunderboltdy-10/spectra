@@ -20,7 +20,8 @@ export type CodeCheck = {
 };
 
 const MOST = 12;
-const PAGES = 12;
+/** Pages built in one check; a bigger project is told which were left. */
+export const CHECKED_PAGES = 60;
 
 const say = (issue: Pick<ReactBuildIssue, "message" | "file" | "line">) =>
   `${issue.file ? `${issue.file.replace(/#inline-\d+$/, "")}${issue.line ? `:${issue.line}` : ""} ` : ""}${issue.message.replace(/\s*\n[\s\S]*$/, "")}`;
@@ -90,7 +91,7 @@ export async function checkCode(value: unknown): Promise<CodeCheck | null> {
   const content = normalizeCodeContent(value);
   if (content.runtime !== "browser" && content.runtime !== "react") return null;
   const pages = codePages(content);
-  const ids = pages.length ? pages.slice(0, PAGES).map((page) => page.id) : [undefined];
+  const ids = pages.length ? pages.slice(0, CHECKED_PAGES).map((page) => page.id) : [undefined];
   let ok = true;
   const problems: string[] = [];
   for (const id of ids) {
@@ -102,6 +103,8 @@ export async function checkCode(value: unknown): Promise<CodeCheck | null> {
     }
   }
   problems.push(...missingMedia(content));
+  // A check that stopped short says so, rather than reading as all clear.
+  if (pages.length > CHECKED_PAGES) problems.push(`Pages after the first ${CHECKED_PAGES} were not checked (${pages.length - CHECKED_PAGES} more).`);
   // What does not build says enough already.
   if (ok) problems.push(...slips(content));
   const said = [...new Set(problems)];

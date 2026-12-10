@@ -66,20 +66,24 @@ export function NoteBody({
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [pickingPlace, setPickingPlace] = useState(false);
+  // A note that could not be read is never shown as empty: saving that would erase it.
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const load = topicLoad(topic);
   useEffect(() => {
     let live = true;
+    setFailed(false);
     void getSpectraMemoryTopic(topic.slug)
       .then((loaded) => {
         if (!live) return;
         setContent(loaded?.content ?? "");
         setDraft(loaded?.content ?? "");
       })
-      .catch(() => live && setContent(""));
+      .catch(() => live && setFailed(true));
     return () => {
       live = false;
     };
-  }, [topic.slug]);
+  }, [topic.slug, attempt]);
   const setLoad = (next: MemoryLoad) => {
     if (next === "place" && !topic.placeIds?.length) return setPickingPlace(true);
     setPickingPlace(false);
@@ -101,7 +105,14 @@ export function NoteBody({
           />
         ) : null}
       </div>
-      {content === null ? (
+      {failed && content === null ? (
+        <p className="profile-note-line flex items-center gap-2" role="alert">
+          This note could not be opened.
+          <Button size="sm" variant="ghost" onClick={() => setAttempt((count) => count + 1)}>
+            Try again
+          </Button>
+        </p>
+      ) : content === null ? (
         <p className="profile-note-line">Opening</p>
       ) : (
         <>

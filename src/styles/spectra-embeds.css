@@ -285,11 +285,25 @@ button.work-embed-title:hover {
 
 /* A whole document is a glimpse until shown larger; a section chosen for this
    place, or every section in order, is there to be read. */
-.work-embed[data-mode="compact"]:not([data-show="all"], [data-show="section"]) .work-embed-document {
+.work-embed[data-mode="compact"]:not([data-show="all"], [data-show="section"]) .work-embed-document:not([data-section]) {
   max-height: 260px;
   overflow: hidden;
   -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
   mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+/* One section stepped to is a page to read whole; only a very long one fades. */
+.work-embed[data-mode="compact"] .work-embed-document[data-section] {
+  max-height: 640px;
+  overflow: hidden;
+}
+
+/* A drawing in a small embed keeps to a glance, so its section still fits. */
+.work-embed-document .reply-figure {
+  margin: 10px 0 12px;
+}
+.work-embed-document .reply-figure-canvas > svg {
+  max-height: 240px;
 }
 
 .work-embed-document img {
@@ -1038,6 +1052,17 @@ button.work-embed-title:hover {
    figure has, and what can be done with it beside that where the page is edited. */
 .document-visual {
   margin: 0 0 8px;
+}
+
+/* An embed or a visual in a page stands apart from the writing around it: a
+   line of air above, a little more below, so the next paragraph starts fresh. */
+.ProseMirror > [data-spectra-reference],
+.spectra-prose > [data-spectra-reference] {
+  margin-top: 0.9em;
+  margin-bottom: 1.4em;
+}
+.ProseMirror > .document-visual {
+  margin: 0.9em 0 1.4em;
 }
 
 .document-visual-bar {

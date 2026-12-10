@@ -11,11 +11,59 @@ export function downloadFileName(name: string) {
   return name.replace(/(\.[a-z0-9]{1,8})\1$/i, "$1");
 }
 
-export function downloadDocumentBlob(name: string, blob: Blob) {
+type SaveHandle = { createWritable(): Promise<{ write(data: Blob): Promise<void>; close(): Promise<void> }> };
+type SavePicker = (options: {
+  suggestedName: string;
+  types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+}) => Promise<SaveHandle>;
+
+/** The browser's own Save dialog, where it has one and this frame may open it. */
+function savePicker(): SavePicker | undefined {
+  if (typeof window === "undefined" || window.self !== window.top) return undefined;
+  return (window as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker?.bind(window);
+}
+
+/**
+ * Hands a made file to the person. Where the browser can, it asks where to
+ * keep it and under what name; elsewhere (or when the Save dialog can no
+ * longer open, as after a long export) the file is downloaded as before.
+ * Resolves false only when the person closed the Save dialog.
+ */
+export function downloadDocumentBlob(name: string, blob: Blob): Promise<boolean> {
+  const filename = downloadFileName(name);
+  const picker = savePicker();
+  if (!picker) {
+    handOver(filename, blob);
+    return Promise.resolve(true);
+  }
+  const extension = /\.([a-z0-9]{1,8})$/i.exec(filename)?.[1]?.toLowerCase();
+  const mime = blob.type.split(";")[0]!.trim();
+  const types = extension && /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? [{ accept: { [mime]: [`.${extension}`] } }] : undefined;
+  return picker({ suggestedName: filename, ...(types ? { types } : {}) }).then(
+    async (handle) => {
+      try {
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+      } catch {
+        // The place chosen could not be written: the file still reaches the person.
+        handOver(filename, blob);
+      }
+      return true;
+    },
+    (error: unknown) => {
+      if (error instanceof DOMException && error.name === "AbortError") return false;
+      handOver(filename, blob);
+      return true;
+    },
+  );
+}
+
+function handOver(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const anchor = window.document.createElement("a");
   anchor.href = url;
-  anchor.download = downloadFileName(name);
+  anchor.download = filename;
   window.document.body.appendChild(anchor);
   try {
     anchor.click();

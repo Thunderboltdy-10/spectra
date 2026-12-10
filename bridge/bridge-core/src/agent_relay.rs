@@ -61,6 +61,9 @@ const HUB_STABLE_AFTER: Duration = Duration::from_secs(30);
 /// The deployment has no hub, as on a local stack. Ask again later.
 const HUB_UNCONFIGURED_WAIT: Duration = Duration::from_secs(60 * 10);
 
+mod cli_update;
+pub use cli_update::run_cli_updates;
+
 fn relay_root() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("HOME"))?;
     Some(PathBuf::from(base).join(crate::edition::FOLDER))

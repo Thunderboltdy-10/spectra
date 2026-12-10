@@ -5,8 +5,9 @@
  * is not made again.
  */
 
-import { ENGLISH_PAIRS, ENGLISH_WORDS, SPANISH_WORDS } from "./autocorrect-table";
+import { ENGLISH_PAIRS, ENGLISH_WORDS, FRENCH_WORDS, SPANISH_WORDS } from "./autocorrect-table";
 import { certain, type WordList } from "./spelling";
+import { accentsMeant, dictionaryReady } from "./proofing/dictionaries";
 import { detectLanguage } from "./proofing/language";
 
 export type AutocorrectChoices = {
@@ -33,6 +34,7 @@ export type AutocorrectPlace = {
 
 const set = (words: string) => new Set(words.split(" "));
 const ENGLISH_MARKS = set("the of and to is in that it was for on are with as at be this have from or by not but what all were when we there can an your which their if do will how about out up who so my you they she he his her i");
+const FRENCH_MARKS = set("le la les de des du un une et est en que qui pour dans pas sur au aux ce cette ces il elle ils elles nous vous je on avec mais ou se sont été être avoir fait très plus tout comme aussi bien leur leurs son sa ses mon ma mes ne y");
 const SPANISH_MARKS = set("que de la el los las y en un una por con para es se del al lo como más pero sus su le ya o este esta sí porque cuando muy sin sobre también hasta hay donde quien desde todo nos durante todos uno les ni contra otros ese eso ante ellos e esto antes algunos qué unos yo otro otras otra él tanto son fue ha era está hola ser tiene");
 /** A full stop after these does not end a sentence. */
 const SHORTENED = set("e.g i.e etc vs dr mr mrs ms prof st no nos fig figs eq eqs approx p pp vol ed eds cf al ch sec min max jan feb mar apr jun jul aug sep sept oct nov dec a.m p.m u.s u.k inc ltd sr sra dra pág ej núm");
@@ -40,13 +42,15 @@ const OPENERS = "([{“‘\"'¿¡—–";
 const WORD = /[\p{L}\p{M}][\p{L}\p{M}'’]*$/u;
 
 /** Which language this is, from the words before: what one writes next is nearly always in the same. */
-export function languageOf(text: string, list?: WordList | null): "english" | "spanish" | "other" | null {
+export function languageOf(text: string, list?: WordList | null): "english" | "spanish" | "french" | "other" | null {
   const words = (text.toLowerCase().match(/[\p{L}'’]+/gu) ?? []).slice(-40);
   if (words.length < 3) return null;
   const share = (marks: ReadonlySet<string>) => words.filter((word) => marks.has(word)).length / words.length;
   const english = share(ENGLISH_MARKS);
   const spanish = share(SPANISH_MARKS);
-  if (spanish > english && spanish >= 0.2) return "spanish";
+  const french = share(FRENCH_MARKS);
+  if (spanish > english && spanish > french && spanish >= 0.2) return "spanish";
+  if (french > english && french > spanish && french >= 0.2) return "french";
   const known = list ? words.filter((word) => list.knows(word)).length / words.length : english * 2.5;
   if (known >= 0.6 && english >= spanish) return "english";
   return words.length < 5 ? null : "other";
@@ -83,10 +87,12 @@ function words(text: string, choices: AutocorrectChoices, place: AutocorrectPlac
   if (choices.ignored.has(plain)) return text;
 
   // The paragraph's own words come first: a Spanish paragraph after English ones is Spanish, and its words are not English typos.
-  const own = detectLanguage(ahead, /^es/i.test(place.language ?? "") ? "es" : "en");
-  const language = own === "es" ? "spanish" : own && own !== "en" ? "other" : languageOf(`${place.earlier ?? ""} ${ahead}`, place.list);
-  const english = language === "english" || (language === null && !/^(?!en)/i.test(place.language ?? "en"));
-  const spanish = language === "spanish" || (language === null && /^es/i.test(place.language ?? ""));
+  const told = /^es/i.test(place.language ?? "") ? "es" : /^fr/i.test(place.language ?? "") ? "fr" : "en";
+  const own = detectLanguage(ahead, told);
+  const language = own === "es" ? "spanish" : own === "fr" ? "french" : own && own !== "en" ? "other" : languageOf(`${place.earlier ?? ""} ${ahead}`, place.list);
+  const english = language === "english" || (language === null && told === "en");
+  const spanish = language === "spanish" || (language === null && told === "es");
+  const french = language === "french" || (language === null && told === "fr");
   const lower = typed === typed.toLowerCase();
   const titled = !lower && typed.slice(1) === typed.slice(1).toLowerCase() && typed[0] !== typed[0]!.toLowerCase();
   let word = typed;
@@ -97,12 +103,16 @@ function words(text: string, choices: AutocorrectChoices, place: AutocorrectPlac
       right = ENGLISH_WORDS.get(plain);
       if (right && right.toLowerCase() === plain && !choices.capitals) right = undefined;
       if (!right && !place.sureOnly && place.list && !new RegExp(`(^|[^\\p{L}])${plain}(?![\\p{L}])`, "iu").test(`${place.earlier ?? ""} ${ahead}`))
-        right = language === "english" ? certain(place.list, plain) : null;
+        right = certain(place.list, plain);
       const pair = /([\p{L}]+) $/u.exec(ahead);
       const pairRight = pair && !right ? ENGLISH_PAIRS.get(`${pair[1]!.toLowerCase()} ${plain}`) : undefined;
       if (pairRight) right = pairRight.split(" ")[1];
-    } else if (spanish) {
-      right = SPANISH_WORDS.get(plain) ?? (/^[a-zñáéíóú]{3,}[cst]ion$/.test(plain) ? `${plain.slice(0, -2)}ón` : null);
+    } else if (spanish || french) {
+      const code = spanish ? "es" : "fr";
+      right = (spanish ? SPANISH_WORDS : FRENCH_WORDS).get(plain);
+      // The accents left out: "informacion" → "información", "ecole" → "école", when only one word is meant.
+      if (!right && !place.sureOnly && dictionaryReady(code)) right = accentsMeant(code, plain);
+      if (!right && spanish) right = /^[a-zñáéíóú]{3,}[cst]ion$/.test(plain) ? `${plain.slice(0, -2)}ón` : null;
     }
     if (right) word = titled ? capital(right) : right;
   } else if (choices.words && english && place.list && /^\p{Lu}{2}(?!s$)\p{Ll}+$/u.test(typed) && place.list.knows(typed)) {
@@ -113,7 +123,8 @@ function words(text: string, choices: AutocorrectChoices, place: AutocorrectPlac
   }
 
   if (choices.capitals) {
-    if (english && plain === "i") word = "I";
+    // "i", "i'm", "i've": only English has them, so they are put right unless the writing is plainly another language.
+    if (/^i(?:'(?:m|ve|ll|d))?$/.test(plain) && language !== "spanish" && language !== "french" && language !== "other") word = "I" + word.slice(1);
     else if (
       word[0] === word[0]!.toLowerCase() &&
       word === word.toLowerCase() &&

@@ -1,23 +1,61 @@
 import { Extension } from "@tiptap/core";
 import { NodeSelection, Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 
 /*
- * The floating formatting bar opens on a right-click, never on its own: the
- * bar at the top of the document carries the same commands, and a bar that
- * jumps up at every selection covers the words being selected. A right-click
- * outside the selection moves the caret there first (or picks the picture or
- * table it landed on), as a right-click does in Word; Shift and right-click
- * still give the browser's own menu. The bar closes when the selection moves,
- * the words change, or on Escape. The studio's right-click menu opens under
- * it, the way Word pairs its mini toolbar with its menu.
+ * The floating formatting bar, as Word's mini toolbar: it opens on a
+ * right-click, sitting just above the menu and lined up with its left edge,
+ * and when words are selected with the pointer, just above where the pointer
+ * let go, so it is a short move away and never over the words chosen. A
+ * right-click outside the selection moves the caret there first (or picks the
+ * picture or table it landed on), as a right-click does in Word; Shift and
+ * right-click still give the browser's own menu. The bar closes when the
+ * selection moves, the words change, or on Escape.
  */
 
 const formatMenuKey = new PluginKey<boolean>("formatMenu");
 /** The floating bar's own plugin key (BubbleMenu's `pluginKey`), told to show and hide. */
 export const FORMAT_BAR_KEY = "formatBar";
 
+/** Sent on the window when Escape closes a right-click menu. */
+export const CONTEXT_MENU_ESCAPED = "spectra:context-menu-escaped";
+
 /** A right-click the floating bar answered, which the studio's own menu still may. */
 export const formatBarClicks = new WeakSet<Event>();
+
+type Anchor = { x: number; y: number; menu: boolean };
+const anchors = new WeakMap<EditorView, Anchor>();
+
+/**
+ * What the bar is placed against (BubbleMenu's `getReferencedVirtualElement`):
+ * the right-click menu once it is on the page, else the point the pointer
+ * pressed or let go at.
+ */
+export function formatBarReference(view: EditorView) {
+  const anchor = anchors.get(view);
+  if (!anchor) return null;
+  const menu = anchor.menu ? document.querySelector<HTMLElement>("[data-studio-context-menu]") : null;
+  // The popper's wrapper holds where the menu stands; the menu itself scales in as it opens.
+  const box = (menu?.closest<HTMLElement>("[data-radix-popper-content-wrapper]") ?? menu)?.getBoundingClientRect();
+  // Until the menu has been placed it sits off screen or has no size.
+  const rect = box && box.width > 0 && box.bottom > 0 ? box : new DOMRect(anchor.x, anchor.y, 0, 0);
+  return { getBoundingClientRect: () => rect, getClientRects: () => [rect] };
+}
+
+/** Show the bar against `anchor`, and place it again once it and the menu have measured themselves. */
+function showBar(view: EditorView, anchor: Anchor, transaction = view.state.tr) {
+  anchors.set(view, anchor);
+  view.dispatch(transaction.setMeta(formatMenuKey, true).setMeta(FORMAT_BAR_KEY, "show"));
+  const place = () => {
+    if (!view.isDestroyed && formatMenuOpen(view.state)) view.dispatch(view.state.tr.setMeta(FORMAT_BAR_KEY, "updatePosition"));
+  };
+  requestAnimationFrame(place);
+  if (anchor.menu) {
+    // The menu is placed a frame or two after it mounts; twice is enough.
+    setTimeout(place, 60);
+    setTimeout(place, 180);
+  }
+}
 
 /** Whether a right-click asked for the floating bar and it still stands. */
 export function formatMenuOpen(state: EditorState) {
@@ -38,13 +76,40 @@ export const FormatMenu = Extension.create({
             return open && !transaction.selectionSet && !transaction.docChanged;
           },
         },
+        view(view) {
+          // Escape on the right-click menu puts its bar away too.
+          const dismissed = () => {
+            if (!view.isDestroyed && formatMenuOpen(view.state) && anchors.get(view)?.menu)
+              view.dispatch(view.state.tr.setMeta(formatMenuKey, false).setMeta(FORMAT_BAR_KEY, "hide"));
+          };
+          window.addEventListener(CONTEXT_MENU_ESCAPED, dismissed);
+          return { destroy: () => window.removeEventListener(CONTEXT_MENU_ESCAPED, dismissed) };
+        },
         props: {
           handleDOMEvents: {
+            mousedown(view, event) {
+              if (event.button !== 0 || !view.editable) return false;
+              // A press anywhere in the text puts the bar away, even one that leaves the caret where it was.
+              if (formatMenuOpen(view.state)) view.dispatch(view.state.tr.setMeta(formatMenuKey, false).setMeta(FORMAT_BAR_KEY, "hide"));
+              const letGo = (up: MouseEvent) => {
+                window.removeEventListener("mouseup", letGo, true);
+                // After ProseMirror has settled the selection the press made.
+                setTimeout(() => {
+                  if (view.isDestroyed || !view.editable || !view.hasFocus()) return;
+                  const { selection } = view.state;
+                  if (!(selection instanceof TextSelection) || selection.empty) return;
+                  if (!view.state.doc.textBetween(selection.from, selection.to, " ").trim()) return;
+                  showBar(view, { x: up.clientX, y: up.clientY, menu: false });
+                }, 0);
+              };
+              window.addEventListener("mouseup", letGo, true);
+              return false;
+            },
             contextmenu(view, event) {
               if (event.shiftKey || !view.editable) return false;
               event.preventDefault();
               formatBarClicks.add(event);
-              const transaction = view.state.tr.setMeta(formatMenuKey, true).setMeta(FORMAT_BAR_KEY, "show");
+              const transaction = view.state.tr;
               const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
               const { from, to } = view.state.selection;
               if (at && (at.pos < from || at.pos > to)) {
@@ -56,11 +121,7 @@ export const FormatMenu = Extension.create({
                 );
               }
               view.focus();
-              view.dispatch(transaction);
-              // The bar measures itself once shown; place it again on the next frame.
-              requestAnimationFrame(() => {
-                if (formatMenuOpen(view.state)) view.dispatch(view.state.tr.setMeta(FORMAT_BAR_KEY, "updatePosition"));
-              });
+              showBar(view, { x: event.clientX, y: event.clientY, menu: true }, transaction);
               return true;
             },
           },

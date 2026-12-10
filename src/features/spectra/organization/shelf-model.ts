@@ -11,8 +11,14 @@ export type WhenGroup<T> = { key: string; label: string; items: T[] };
 
 const DAY = 24 * 60 * 60 * 1000;
 
-function whenOf(at: number, now: number): { key: string; label: string } {
-  const today = startOfDay(now);
+const monthNames = new Map<boolean, Intl.DateTimeFormat>();
+const monthName = (withYear: boolean) => {
+  let format = monthNames.get(withYear);
+  if (!format) monthNames.set(withYear, (format = new Intl.DateTimeFormat(undefined, { month: "long", ...(withYear ? { year: "numeric" } : {}) })));
+  return format;
+};
+
+function whenOf(at: number, now: number, today = startOfDay(now)): { key: string; label: string } {
   if (at >= today) return { key: "today", label: "Today" };
   if (at >= today - DAY) return { key: "yesterday", label: "Yesterday" };
   if (at >= today - 6 * DAY) return { key: "week", label: "Earlier this week" };
@@ -23,15 +29,16 @@ function whenOf(at: number, now: number): { key: string; label: string } {
   const sameYear = date.getFullYear() === current.getFullYear();
   return {
     key: `${date.getFullYear()}-${date.getMonth()}`,
-    label: date.toLocaleDateString(undefined, { month: "long", ...(sameYear ? {} : { year: "numeric" }) }),
+    label: monthName(!sameYear).format(date),
   };
 }
 
 /** Items already newest first, gathered under when they were touched. */
 export function groupByWhen<T>(items: readonly T[], at: (item: T) => number, now: number): WhenGroup<T>[] {
   const groups: WhenGroup<T>[] = [];
+  const today = startOfDay(now);
   for (const item of items) {
-    const when = whenOf(at(item), now);
+    const when = whenOf(at(item), now, today);
     const last = groups.at(-1);
     if (last?.key === when.key) last.items.push(item);
     else groups.push({ ...when, items: [item] });

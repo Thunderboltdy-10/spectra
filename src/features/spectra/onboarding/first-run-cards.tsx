@@ -34,11 +34,13 @@ function useGo() {
 }
 
 /** The ring that fills as setup steps are done; School admin's Set up your school uses it too. */
-export function FinishRing({ done, total }: { done: number; total: number }) {
+export function FinishRing({ done, total, size = 40 }: { done: number; total: number; size?: number }) {
+  // Too small to hold its count legibly, the ring shows only the fill.
+  const counted = size >= 32;
   const r = 17;
   const length = 2 * Math.PI * r;
   return (
-    <svg className="finish-ring" viewBox="0 0 40 40" width="40" height="40" role="img" aria-label={`${done} of ${total} done`}>
+    <svg className="finish-ring" viewBox="0 0 40 40" width={size} height={size} role="img" aria-label={`${done} of ${total} done`}>
       <circle className="finish-ring-track" cx="20" cy="20" r={r} />
       <circle
         className="finish-ring-fill"
@@ -47,20 +49,23 @@ export function FinishRing({ done, total }: { done: number; total: number }) {
         r={r}
         style={{ strokeDasharray: length, strokeDashoffset: length * (1 - done / Math.max(1, total)) } as CSSProperties}
       />
-      <text x="20" y="20" className="finish-ring-count" dominantBaseline="central" textAnchor="middle">
-        {done}/{total}
-      </text>
+      {counted ? (
+        <text x="20" y="20" className="finish-ring-count" dominantBaseline="central" textAnchor="middle">
+          {done}/{total}
+        </text>
+      ) : null}
     </svg>
   );
 }
 
-/** The Finish setup card on Home: only what applies, gone once all of it is done. */
-export function FinishSetupCard() {
+/** Finish setup on Home: only what applies, gone once all of it is done. As a strip it is one line, the next step first. */
+export function FinishSetupCard({ strip = false }: { strip?: boolean }) {
   const { preferences, hydrated, accountReady, update } = useSpectraPreferences();
   const integrations = preferences.integrations;
   const status = useFirstRunStatus();
   const capable = useDesktopCapable();
   const go = useGo();
+  const [open, setOpen] = useState(false);
   const items = useMemo(() => finishItems({ status, reached: integrations.reached, desktopCapable: capable }), [capable, integrations.reached, status]);
   if (!hydrated || !accountReady || status === undefined) return null;
   const done = items.filter((item) => item.done).length;
@@ -76,6 +81,39 @@ export function FinishSetupCard() {
         Install Spectra for desktop to sync folders and open Office files
         <Icon name="arrowRight" size={13} />
       </button>
+    );
+  }
+
+  if (strip) {
+    const next = items.find((item) => !item.done)!;
+    return (
+      <section className="finish-strip" aria-labelledby="finish-setup-title">
+        <div className="finish-strip-row">
+          <FinishRing done={done} total={items.length} size={26} />
+          <h2 id="finish-setup-title">Finish setup</h2>
+          <span className="finish-strip-count">
+            {done} of {items.length}
+          </span>
+          <button type="button" className="finish-strip-next" onClick={() => go(next.href, next.show)}>
+            {next.title}
+            <Icon name="arrowRight" size={13} />
+          </button>
+          <span className="min-w-0 flex-1" />
+          <button type="button" className="finish-hide" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+            {open ? "Fewer" : `All ${items.length} steps`}
+          </button>
+          <button type="button" className="finish-hide" onClick={() => update("integrations", { finishSetup: "hidden" })}>
+            Hide
+          </button>
+        </div>
+        {open ? (
+          <ol className="finish-items finish-strip-items">
+            {items.map((item) => (
+              <FinishRow key={item.id} item={item} onGo={() => go(item.href, item.show)} />
+            ))}
+          </ol>
+        ) : null}
+      </section>
     );
   }
 
@@ -119,13 +157,13 @@ function FinishRow({ item, onGo }: { item: FinishItem; onGo: () => void }) {
  * New for you: a card per ability gained, shown once. `compact` is the
  * smaller one at the top of the page where the ability lives.
  */
-export function NewForYou({ compact = false }: { compact?: boolean }) {
+export function NewForYou({ compact = false, strip = false }: { compact?: boolean; strip?: boolean }) {
   // Only inside the shell, where HelpMount has said which page this is.
   const pathname = useGuideStore((state) => state.pathname);
-  return pathname ? <NewForYouCards compact={compact} pathname={pathname} /> : null;
+  return pathname ? <NewForYouCards compact={compact} strip={strip} pathname={pathname} /> : null;
 }
 
-function NewForYouCards({ compact, pathname }: { compact: boolean; pathname: string }) {
+function NewForYouCards({ compact, strip, pathname }: { compact: boolean; strip: boolean; pathname: string }) {
   const { preferences, hydrated, accountReady, update } = useSpectraPreferences();
   const status = useFirstRunStatus();
   const seen = preferences.integrations.newForYouSeen;
@@ -153,6 +191,37 @@ function NewForYouCards({ compact, pathname }: { compact: boolean; pathname: str
       setLeaving(null);
     }, 220);
   };
+  if (strip) {
+    // One at a time, one line: the next comes when this one is put away.
+    const card = cards[0]!;
+    return (
+      <article className="nfy-strip" data-leaving={leaving === card.gain || undefined} aria-labelledby={`nfy-${card.gain}`}>
+        <Icon name={card.glyph} size={16} className="nfy-strip-glyph" />
+        <p className="nfy-strip-text">
+          <span className="nfy-strip-kicker">New</span>
+          <strong id={`nfy-${card.gain}`}>{card.title}</strong>
+          <span className="nfy-strip-line">{card.line}</span>
+        </p>
+        {card.show.map((entry) => (
+          <button
+            key={entry.label}
+            type="button"
+            className="guide-chip"
+            onClick={() => {
+              put(card);
+              go(entry.href);
+            }}
+          >
+            {entry.label}
+          </button>
+        ))}
+        {cards.length > 1 ? <span className="nfy-strip-more">{cards.length - 1} more</span> : null}
+        <button type="button" className="nfy-strip-close" aria-label={`Put away ${card.title}`} onClick={() => put(card)}>
+          <Icon name="close" size={14} />
+        </button>
+      </article>
+    );
+  }
   return (
     <div className={cn("new-for-you", compact && "new-for-you--compact")}>
       {cards.slice(0, compact ? 1 : 3).map((card, index) => (

@@ -81,3 +81,41 @@ describe("versionPartChanges", () => {
     expect(versionPartChanges(parts("a", "b"), parts("a", "b"))).toEqual([{ kind: "same", count: 2, first: "a" }]);
   });
 });
+
+describe("long versions", () => {
+  it("count only the parts edited in a document of 1,601 paragraphs", async () => {
+    const { changeCount } = await import("../readable-version");
+    const before = Array.from({ length: 1601 }, (_, index) => ({ text: `Paragraph ${index}` }));
+    const after = before.map((part, index) => (index === 0 || index === 1600 ? { text: `${part.text} edited` } : part));
+    expect(changeCount(versionPartChanges(before, after))).toBe(2);
+    const inserted = [...before.slice(0, 800), { text: "New" }, ...before.slice(800, 1600), { text: "Paragraph 1600 edited" }];
+    inserted[0] = { text: "Paragraph 0 edited" };
+    expect(changeCount(versionPartChanges(before, inserted))).toBe(3);
+  });
+
+  it("see an edit to code after line 2,000", () => {
+    const source = Array.from({ length: 2500 }, (_, index) => `line ${index}`).join("\n");
+    const before = readableParts("code", { content: { files: [{ path: "a.py", source }] } } as never);
+    const after = readableParts("code", { content: { files: [{ path: "a.py", source: source.replace("line 2400", "line 2400 changed") }] } } as never);
+    expect(versionPartChanges(before, after).filter((change) => change.kind !== "same")).toEqual([
+      expect.objectContaining({ kind: "changed", label: "a.py, line 2401" }),
+    ]);
+  });
+});
+
+describe("version days", () => {
+  it("name another year's day with its year", async () => {
+    const { versionDays } = await import("../version-history");
+    const now = new Date(2026, 11, 10, 12).getTime();
+    const days = versionDays(
+      [
+        { createdAt: new Date(2026, 0, 5, 9).getTime() },
+        { createdAt: new Date(2025, 0, 5, 9).getTime() },
+      ] as never,
+      now,
+    );
+    expect(days).toHaveLength(2);
+    expect(days[1]!.label).toContain("2025");
+    expect(days[0]!.label).not.toContain("2026");
+  });
+});

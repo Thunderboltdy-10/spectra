@@ -33,7 +33,10 @@ export function ExportDialog({ works, name, onClose }: { works: readonly ExportW
       const result = await exportWorks(works, { format, packing: packed, name, onProgress: (done, total) => setProgress({ done, total }) });
       downloadDocumentBlob(result.name, result.blob);
       setFinished(true);
-      toast.success(result.count === 1 ? `Exported ${result.name}` : `Exported ${result.count} items`);
+      const said = result.count === 1 ? `Exported ${result.name}` : `Exported ${result.count} items`;
+      // What the file leaves out is said, not left for the person to find.
+      if (result.notes?.length) toast.warning(said, { description: result.notes.join(" ") });
+      else toast.success(said);
       window.setTimeout(onClose, 650);
     } catch (error) {
       setProgress(null);

@@ -29,9 +29,13 @@ export function SharedWithMe({ onOpenWork }: { onOpenWork: (artifactId: string) 
   const router = useRouter();
   if (!items?.length) return null;
   const fresh = items.filter((item) => !item.opened || item.newer).length;
-  const shown = filter === "new" ? items.filter((item) => !item.opened || item.newer) : items;
+  // Once the last new one is opened (here or in another tab), the list is all of them again.
+  const showing = fresh ? filter : "all";
+  const shown = showing === "new" ? items.filter((item) => !item.opened || item.newer) : items;
   const open = (item: SharedItem) => {
-    if (item.keptArtifactId) onOpenWork(item.keptArtifactId);
+    // A newer version opens what was sent, which offers your own copy beside it.
+    if (item.newer && item.sentCopyId) router.push(sentCopyHref(item.sentCopyId));
+    else if (item.keptArtifactId) onOpenWork(item.keptArtifactId);
     else if (item.kind === "together" && item.artifactId) onOpenWork(item.artifactId);
     else if (item.sentCopyId) router.push(sentCopyHref(item.sentCopyId));
   };
@@ -41,10 +45,10 @@ export function SharedWithMe({ onOpenWork }: { onOpenWork: (artifactId: string) 
         <h2 id="shared-band-title">Shared with me</h2>
         {fresh ? (
           <div className="shared-band-filter" role="group" aria-label="Show">
-            <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>
+            <button type="button" aria-pressed={showing === "all"} onClick={() => setFilter("all")}>
               All
             </button>
-            <button type="button" aria-pressed={filter === "new"} onClick={() => setFilter("new")}>
+            <button type="button" aria-pressed={showing === "new"} onClick={() => setFilter("new")}>
               Not opened yet <span className="shared-band-count">{fresh}</span>
             </button>
           </div>
@@ -86,7 +90,9 @@ export function SharedSlip({ item, onOpen }: { item: SharedItem; onOpen: () => v
         <span className="min-w-0 truncate">{fromLine(item)}</span>
       </span>
       <span className="shared-slip-mark">
-        {item.keptArtifactId ? (
+        {item.keptArtifactId && item.newer ? (
+          "Newer version"
+        ) : item.keptArtifactId ? (
           "In your Library"
         ) : item.kind === "together" ? (
           <>

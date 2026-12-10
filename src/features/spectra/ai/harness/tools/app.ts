@@ -737,7 +737,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
     commandTool(session, {
       name: "show_work",
       description:
-        "Place an artifact live in your reply, where the user can use it without leaving the conversation: flashcards they turn, a quiz they answer, slides they step through, a sheet or document they read. Use it right after you create something meant to be used now (\"quiz me\", \"make flashcards and let me practise\"), or when the user asks to see an artifact here. It appears under your reply; write the reply as if it is there. Opening an artifact in its own panel is open_in_spectra.",
+        "Place an artifact live in your reply, where the user can use it without leaving the conversation: flashcards they turn, a quiz they answer, slides they step through, a sheet or document they read. Call it once for every artifact you create in a reply, right after its last edit: expanded (the default) for something used now (flashcards, a quiz, slides, a sheet), compact for something read or kept (a document, a board, notes). Also when the user asks to see an existing artifact here; an artifact you only edited is not placed again, its card says what changed. It appears under your reply; write the reply as if it is there. Opening an artifact in its own panel is open_in_spectra.",
       parameters: {
         type: "object",
         properties: {
@@ -756,6 +756,7 @@ export function appTools(session: HarnessSession): AnyHarnessTool[] {
         return { artifactId: requireString(raw, "artifactId", 200), ...(size ? { size } : {}), ...parseEmbedShow(raw) };
       },
       command: (args) => ({ command: "show_work", args }),
+      after: () => ({ content: "Placed under your reply, where the user can use it. Write the reply as plain sentences around it, with no label or heading for it." }),
     }),
     commandTool(session, {
       name: "manage_conversation",

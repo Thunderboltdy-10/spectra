@@ -17,8 +17,8 @@ export const AUTOCOMPLETE_ANSWER_MS = 100;
 /** Typing faster than this between keys is someone who knows what they are writing. */
 const FAST_KEY_MS = 140;
 
-/** Lists, code and captions are written in fragments; a sentence ending is no help there. */
-const QUIET_PARENTS = new Set(["listItem", "taskItem", "codeBlock", "tableHeader"]);
+/** Code is not prose: no word is offered in it. */
+const QUIET_PARENTS = new Set(["codeBlock"]);
 
 export function quietAt(state: EditorState) {
   const { $from } = state.selection;
@@ -174,15 +174,19 @@ export const SpectraTiptapAutocomplete = Extension.create<{
             }
             const position = view.state.selection.to;
             const from = Math.max(0, position - 320);
-            const value = view.state.doc.textBetween(from, position, "\n", " ");
-            if (value.trim().length < 8) return;
+            const before = view.state.doc.textBetween(from, position, "\n", " ");
+            const after = view.state.doc.textBetween(position, view.state.selection.$from.end(), "\n", " ");
+            if (before.trim().length < 3) return;
             const requestVersion = ++version;
             timer = setTimeout(() => {
               const asked = performance.now();
+              const { doc } = view.state;
               request = requestLocalAutocomplete({
-                value,
-                cursor: value.length,
+                value: before + after,
+                cursor: before.length,
                 surface,
+                // The writing's own words, from a stretch around the caret in a long one.
+                document: doc.textBetween(Math.max(0, position - 20_000), Math.min(doc.content.size, position + 20_000), "\n", " "),
               });
               void request.result
                 .then((suggestion) => {

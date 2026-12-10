@@ -19,13 +19,15 @@ it("draws only the finished elements of a figure that is still streaming", () =>
   expect(svg?.querySelector("text")).toBeNull();
 });
 
-it("keeps shapes, text, gradients, markers and motion, and strips anything that runs, links or loads", () => {
+it("keeps shapes, text, gradients, markers, motion and web pictures, and strips anything that runs or links", () => {
   const svg = cleanFigure(`<svg width="200" height="100" onload="alert(1)">
     <defs><linearGradient id="g"><stop offset="0" stop-color="var(--blue)"/></linearGradient><marker id="m"><path d="M0 0L5 5"/></marker></defs>
     <script>alert(1)</script>
     <foreignObject><div>hi</div></foreignObject>
     <a href="https://example.com"><text>link</text></a>
-    <image href="https://example.com/x.png"/>
+    <image href="https://pictures.test/x.png"/>
+    <image href="http://example.com/plain.png"/>
+    <image href="data:image/png;base64,AAAA"/>
     <use href="https://example.com/s.svg#x"/>
     <rect fill="url(#g)" style="fill:url(https://example.com/x)" onclick="steal()"/>
     <path marker-end="url(#m)" d="M0 0L10 10"><animate attributeName="href" to="javascript:alert(1)"/></path>
@@ -34,7 +36,9 @@ it("keeps shapes, text, gradients, markers and motion, and strips anything that 
   </svg>`)!;
   expect(svg).not.toBeNull();
   const markup = svg.outerHTML;
-  expect(markup).not.toMatch(/script|foreignObject|<a |<image|<use|onload|onclick|example\.com|javascript/i);
+  expect(markup).not.toMatch(/script|foreignObject|<a |<use|onload|onclick|example\.com|javascript|data:/i);
+  // A picture from the web over https is drawn; any other address is dropped.
+  expect([...svg.querySelectorAll("image")].map((image) => image.getAttribute("href"))).toEqual(["https://pictures.test/x.png", null, null]);
   expect(svg.getAttribute("viewBox")).toBe("0 0 200 100");
   expect(svg.hasAttribute("width")).toBe(false);
   expect(svg.querySelector("rect")?.getAttribute("fill")).toBe("url(#g)");

@@ -97,6 +97,8 @@ export const LocalAutocompleteTextarea = forwardRef<HTMLTextAreaElement, Props>(
         ) : null}
         <textarea
           {...props}
+          // Its own grey text: the app-wide one stays out.
+          data-local-autocomplete=""
           ref={ref}
           value={value}
           onChange={(event) => onValueChange(event.target.value)}

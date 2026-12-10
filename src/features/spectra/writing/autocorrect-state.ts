@@ -28,4 +28,4 @@ export function ignoreWord(word: string) {
 export const writersLanguage = () =>
   typeof navigator === "undefined"
     ? "en"
-    : (navigator.languages?.find((language) => /^(en|es)/i.test(language)) ?? navigator.language ?? "en");
+    : (navigator.languages?.find((language) => /^(en|es|fr)/i.test(language)) ?? navigator.language ?? "en");

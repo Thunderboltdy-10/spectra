@@ -5,7 +5,7 @@
  * person picks the day themselves.
  */
 
-export type FoundWhen = { at: number; allDay: boolean; words: string };
+export type FoundWhen = { at: number; allDay: boolean; words: string; /** When the email gives an end ("3–5pm", "from 14:00 to 16:00"). */ end?: number };
 
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -18,6 +18,13 @@ const startOfDay = (at: number) => {
   day.setHours(0, 0, 0, 0);
   return day.getTime();
 };
+
+/** `days` calendar days after `day`: a day the clocks change on is still one day. */
+function daysAfter(day: number, days: number) {
+  const date = new Date(day);
+  date.setDate(date.getDate() + days);
+  return startOfDay(date.getTime());
+}
 
 function dayAt(day: number, hours: number, minutes: number) {
   const date = new Date(day);
@@ -43,6 +50,23 @@ function timeAfter(text: string): { hours: number; minutes: number; words: strin
   return { hours, minutes, words: words.trim() };
 }
 
+/** The end of a time range written right after its start: "–5pm", "to 16:00", "until 4.30". */
+function endAfter(text: string, start: { hours: number; minutes: number }): { hours: number; minutes: number; words: string } | null {
+  const match = /^\s*(?:-|–|—|to|till|until)\s*(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?=\W|$)/i.exec(text);
+  if (!match) return null;
+  let hours = Number(match[1]);
+  const minutes = match[2] ? Number(match[2]) : 0;
+  if (hours > 23 || minutes > 59 || (match[3] && hours > 12)) return null;
+  const half = match[3];
+  if (half) {
+    const pm = /^p/i.test(half);
+    if (pm && hours < 12) hours += 12;
+    if (!pm && hours === 12) hours = 0;
+  } else if (start.hours >= 12 && hours < 12) hours += 12; // "2pm to 4": 4 in the afternoon.
+  if (hours * 60 + minutes <= start.hours * 60 + start.minutes) return null;
+  return { hours, minutes, words: match[0].trim() };
+}
+
 export function findWhen(text: string, now = Date.now()): FoundWhen | null {
   const plain = text.replace(/\s+/g, " ");
   const today = startOfDay(now);
@@ -51,7 +75,7 @@ export function findWhen(text: string, now = Date.now()): FoundWhen | null {
   const relative = /\b(today|tonight|tomorrow)\b/i.exec(plain);
   if (relative) {
     const word = relative[1].toLowerCase();
-    candidates.push({ index: relative.index, day: word === "tomorrow" ? today + 86_400_000 : today, words: relative[0] });
+    candidates.push({ index: relative.index, day: word === "tomorrow" ? daysAfter(today, 1) : today, words: relative[0] });
   }
 
   const weekday = new RegExp(String.raw`\b(?:on\s+|next\s+|this\s+)?(sun|mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?)(?:day)?\b`, "i").exec(plain);
@@ -60,7 +84,7 @@ export function findWhen(text: string, now = Date.now()): FoundWhen | null {
     const current = new Date(today).getDay();
     let ahead = (wanted - current + 7) % 7;
     if (/^next\s/i.test(weekday[0]) && ahead === 0) ahead = 7;
-    candidates.push({ index: weekday.index, day: startOfDay(today + ahead * 86_400_000 + 3_600_000 * 3), words: weekday[0] });
+    candidates.push({ index: weekday.index, day: daysAfter(today, ahead), words: weekday[0] });
   }
 
   const dayMonth = new RegExp(String.raw`\b${DAY_NUMBER}(?:\s+of)?\s+${MONTH}\b(?:,?\s+(\d{4}))?`, "i").exec(plain);
@@ -77,13 +101,26 @@ export function findWhen(text: string, now = Date.now()): FoundWhen | null {
     let day = new Date(year, month, date).getTime();
     if (new Date(day).getDate() !== date) continue;
     // "12 March" in December means next year's.
-    if (!match[3] && day < today - 30 * 86_400_000) day = new Date(year + 1, month, date).getTime();
+    if (!match[3] && day < daysAfter(today, -30)) day = new Date(year + 1, month, date).getTime();
     candidates.push({ index: match.index, day, words: match[0] });
   }
 
   const first = candidates.sort((a, b) => a.index - b.index)[0];
   if (!first) return null;
-  const time = timeAfter(plain.slice(first.index + first.words.length));
+  const rest = plain.slice(first.index + first.words.length);
+  const time = timeAfter(rest);
   if (!time) return { at: first.day, allDay: true, words: first.words.trim() };
-  return { at: dayAt(first.day, time.hours, time.minutes), allDay: false, words: `${first.words.trim()} ${time.words}` };
+  const afterTime = rest.slice(rest.indexOf(time.words) + time.words.length);
+  // "3-5pm": the start takes the end's half of the day.
+  const range = /^\s*(?:-|–|—|to|till|until)\s*\d{1,2}(?:[:.]\d{2})?\s*(am|pm|a\.m\.|p\.m\.)/i.exec(afterTime);
+  const half = /(am|pm|a\.m\.|p\.m\.)\s*$/i.test(time.words);
+  if (range && !half && time.hours < 12 && /^p/i.test(range[1]!)) time.hours += 12;
+  const end = endAfter(afterTime, time);
+  const at = dayAt(first.day, time.hours, time.minutes);
+  return {
+    at,
+    allDay: false,
+    words: `${first.words.trim()} ${time.words}${end ? ` ${end.words}` : ""}`,
+    ...(end ? { end: dayAt(first.day, end.hours, end.minutes) } : {}),
+  };
 }

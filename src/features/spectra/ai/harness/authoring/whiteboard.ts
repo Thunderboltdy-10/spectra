@@ -1,5 +1,6 @@
 import { SHAPE_KINDS, type ShapeKind } from "../../../whiteboard/shapes";
 import { normalizeMath } from "../../../rich-content/markdown";
+import { boardWebPicture, cleanBoardFigure } from "../../../whiteboard/figures";
 import {
   normalizeWhiteboardContent,
   whiteboardNodeText,
@@ -71,6 +72,16 @@ export type WhiteboardEditOp =
       color?: InkColor;
       width?: keyof typeof INK_WIDTHS;
       label?: string;
+    }
+  | {
+      op: "picture";
+      svg?: string;
+      url?: string;
+      alt: string;
+      page?: PageRef;
+      near?: string;
+      at?: [number, number];
+      size?: number | [number, number];
     }
   | { op: "update_node"; node: string; text?: string; title?: string; color?: WhiteboardColor; type?: NodeSpec["type"]; shape?: ShapeKind }
   | { op: "move"; nodes: string[]; near?: string; to?: [number, number]; by?: [number, number]; size?: number | [number, number] }
@@ -726,6 +737,58 @@ export function applyWhiteboardEdits(
         added.add(id);
         break;
       }
+      case "picture": {
+        if ((op.svg === undefined) === (op.url === undefined)) throw new AuthoringError(`${label}: give one of svg (a figure you draw) or url (a picture on the web).`);
+        const alt = typeof op.alt === "string" ? op.alt.trim() : "";
+        if (!alt) throw new AuthoringError(`${label}: alt says what the picture shows; it is empty.`);
+        if (op.at !== undefined && op.near !== undefined) throw new AuthoringError(`${label}: give one of at or near.`);
+        let figure: ReturnType<typeof cleanBoardFigure> | undefined;
+        if (op.svg !== undefined) {
+          try {
+            figure = cleanBoardFigure(op.svg);
+          } catch (error) {
+            throw new AuthoringError(`${label}: ${error instanceof Error ? error.message : "svg is not a figure."}`);
+          }
+        } else if (!boardWebPicture(op.url)) throw new AuthoringError(`${label}: url must be a picture's https address.`);
+        const clampSize = (value: unknown) => Math.max(40, Math.min(2_400, Number(value) || 0));
+        // A figure keeps its own shape; a web picture is shown whole inside its box.
+        const ratio = figure ? figure.height / figure.width : 2 / 3;
+        let width: number, height: number;
+        if (Array.isArray(op.size)) [width, height] = [clampSize(op.size[0]), clampSize(op.size[1])];
+        else {
+          width = typeof op.size === "number" ? clampSize(op.size) : Math.min(560, Math.max(240, figure?.width ?? 420));
+          height = clampSize(width * ratio);
+        }
+        const near = op.near ? resolveNode(board, op.near, label, "near") : undefined;
+        const page = near ? board.pages.find((entry) => entry.id === near.pageId)! : pageFor(op.page, label);
+        currentPage = page.id;
+        const at = op.at === undefined ? undefined : boardPoint(op.at, label, "at");
+        const origin = at ? { x: at[0], y: at[1] } : placeOnPage(board, page.id, new Set(), near, { width, height });
+        let id = slug(alt).slice(0, 40) || "picture";
+        while (used.has(id)) {
+          do id = ids("node");
+          while (used.has(id));
+        }
+        used.add(id);
+        board.nodes.push({
+          id,
+          type: "image",
+          pageId: page.id,
+          layerId: writableLayer(board, page.id),
+          x: Math.round(origin.x),
+          y: Math.round(origin.y),
+          width: Math.round(width),
+          height: Math.round(height),
+          rotation: 0,
+          zIndex: board.nodes.length + 1,
+          accessibilityOrder: board.nodes.length + 1,
+          content: figure ? { figure: figure.svg, name: truncate(alt, 120) } : { url: op.url!.trim(), name: truncate(alt, 120) },
+          semanticLabel: truncate(alt, 120),
+        });
+        added.add(id);
+        positioned.add(id);
+        break;
+      }
       case "replace": {
         if (!op.find) throw new AuthoringError(`${label}: \`find\` is empty.`);
         const writable = board.nodes.filter((node) => !isReadOnly(board, node));
@@ -749,7 +812,7 @@ export function applyWhiteboardEdits(
       }
       default:
         throw new AuthoringError(
-          `${label}: unknown operation. Use add_nodes, update_node, move, delete_nodes, connect, disconnect, relayout, replace, add_page, rename_page, delete_page, mark or draw.`,
+          `${label}: unknown operation. Use add_nodes, update_node, move, delete_nodes, connect, disconnect, relayout, replace, add_page, rename_page, delete_page, mark, draw or picture.`,
         );
     }
   });
@@ -921,7 +984,7 @@ function nodeLine(board: WhiteboardContent, node: WhiteboardNode) {
     const printed = printedLines(node).map((line) => line.text).join(" / ");
     return printed
       ? `- ${node.id} (printout${flags}, words can be marked with mark text): ${truncate(printed, 2_400)}`
-      : `- ${node.id} (picture${flags}): ${truncate(name, 80)}`;
+      : `- ${node.id} (${typeof content.figure === "string" ? "figure" : "picture"}${flags}): ${truncate(name, 80)}, ${Math.round(node.width)}×${Math.round(node.height)} at ${Math.round(node.x)}, ${Math.round(node.y)}`;
   }
   const value = whiteboardNodeText(node).replace(/\n+/g, " / ");
   const printed = printedLines(node).map((line) => line.text).join(" / ");

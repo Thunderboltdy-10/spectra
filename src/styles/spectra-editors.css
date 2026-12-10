@@ -422,3 +422,25 @@ header:is(:hover, :focus-within) > .sheet-tools {
     animation: none;
   }
 }
+
+/* The copy button over a document's code block (editor/code-block-copy.ts). */
+.doc-code-copy {
+  position: fixed;
+  z-index: 30;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  transition: color var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard);
+}
+.doc-code-copy:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.doc-code-copy[hidden] {
+  display: none;
+}

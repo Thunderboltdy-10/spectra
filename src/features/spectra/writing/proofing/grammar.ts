@@ -169,7 +169,8 @@ const ENGLISH_SWAPS: Swap[] = [
 
 /** Letters an abbreviation reads with a vowel sound: "an MRI", "an FBI agent". */
 const VOWEL_LETTERS = new Set("aefhilmnorsx");
-const CONSONANT_SOUND = /^(uni|use|usu|uti|ura|eu|ewe|one|once|ubiq|u[bcdfgklmnprstvz][aeiou])/i;
+// "a unit", "a user", "a European", "a one-off"; but "an unusual", "an unimportant", "an umbrella".
+const CONSONANT_SOUND = /^(uni(?!m|n|den)|unan|use|usu|uti|ura|eu|ewe|one|once|ubiq|u[bcdfgklrstvz][aeiou])/i;
 const SILENT_H = /^(hour|honest|honou?r|heir)/i;
 
 const articles: Finder = (text, push) =>
@@ -177,8 +178,12 @@ const articles: Finder = (text, push) =>
     const article = match[1]!;
     const word = match[2]!;
     let vowelSound: boolean;
+    // A capital "A" inside a sentence is a name ("device A appears", "Plan A"), not the article.
+    if (article === "A" && !/(^|[.!?:]["”’)]*\s+|["“(]\s*)$/.test(text.slice(0, match.index))) return;
     if (/^\d/.test(word)) vowelSound = /^(8|11|18|80)/.test(word);
-    else if (word.length > 1 && word === word.toUpperCase() && /^[A-Z]+$/.test(word)) vowelSound = VOWEL_LETTERS.has(word[0]!.toLowerCase());
+    // Read letter by letter: "an MRI", "an S5", "a D16".
+    else if (word.length > 1 && /^[A-Z][A-Z\d]*$/.test(word) && /^[A-Z](?:[A-Z]|\d)/.test(word))
+      vowelSound = VOWEL_LETTERS.has(word[0]!.toLowerCase());
     else if (SILENT_H.test(word)) vowelSound = true;
     else if (CONSONANT_SOUND.test(word)) vowelSound = false;
     else vowelSound = /^[aeiou]/i.test(word);

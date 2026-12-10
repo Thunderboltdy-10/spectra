@@ -61,7 +61,7 @@ export type RichBlock =
   | (RichBlockBase & { type: "list"; kind: "bullet" | "ordered" | "task"; start?: number; items: RichListItem[] })
   | (RichBlockBase & { type: "quote"; blocks: RichBlock[] })
   | (RichBlockBase & { type: "callout"; tone: RichCalloutTone; blocks: RichBlock[] })
-  | (RichBlockBase & { type: "code_block"; language?: string; code: string })
+  | (RichBlockBase & { type: "code_block"; language?: string; /** What follows the language on the fence line: a reply figure's caption. */ info?: string; /** A document visual's drawing: shown as a figure wherever it is read. */ figure?: true; code: string })
   | (RichBlockBase & { type: "math_block"; math: string })
   | (RichBlockBase & { type: "table"; header: boolean; rows: RichInline[][][] })
   | (RichBlockBase & { type: "media"; url: string; alt: string })

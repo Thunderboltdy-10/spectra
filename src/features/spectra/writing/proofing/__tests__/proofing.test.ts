@@ -1,5 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readSpellingList } from "../../../../../../scripts/spelling/lists.mjs";
 import { describe, expect, it } from "vitest";
+import { useWordList } from "../../spelling";
+import { checkParagraph } from "../check";
+import { suggestWords, superlative, takeDictionary } from "../dictionaries";
 import { checkGrammar } from "../grammar";
 import { detectLanguage } from "../language";
 import { BLOCK, PackedWords, packWords } from "../packed-words";
@@ -74,8 +77,63 @@ describe("PackedWords", () => {
   });
 
   it("reads the Spanish list shipped with Spectra", () => {
-    const list = new PackedWords(readFileSync("public/spelling/es.txt", "utf8"));
+    const list = new PackedWords(readSpellingList("es"));
     for (const word of ["hablábamos", "ecuación", "también", "fotosíntesis", "casa"]) expect(list.has(word)).toBe(true);
     expect(list.has("tambien")).toBe(false);
+  });
+});
+
+describe("checkParagraph, on what students write", () => {
+  useWordList(readSpellingList("en"));
+  takeDictionary("es", readSpellingList("es"));
+  takeDictionary("fr", readSpellingList("fr"));
+  const flagged = (text: string, fallback: Parameters<typeof checkParagraph>[1] = "en") =>
+    (checkParagraph(text, fallback)?.findings ?? []).map((finding) => `${finding.rule}:${text.slice(finding.from, finding.to)}`);
+
+  it("leaves correct school writing alone in all three languages", () => {
+    expect(flagged("Shakespeare's Macbeth explores ambition. The membrane is folded into cristae, which increase the surface area. I haven't finished because the maths exam can't wait, and it won't be a long-term problem.")).toEqual([]);
+    expect(flagged("La célula vegetal tiene pared celular, vacuolas grandes y cloroplastos. Estaba cansadísimo después del partido, así que la explicación fue facilísima.", "es")).toEqual([]);
+    expect(flagged("Les mitochondries produisent l'énergie de la cellule. C'est aujourd'hui qu'on rend le devoir d'histoire.", "fr")).toEqual([]);
+  });
+
+  it("finds real slips, with the word meant first", () => {
+    const text = "The experiment was succesful and we recieved the results.";
+    const findings = checkParagraph(text, "en")!.findings;
+    expect(findings.map((finding) => text.slice(finding.from, finding.to))).toEqual(["succesful", "recieved"]);
+    expect(suggestWords("en", "succesful")[0]).toBe("successful");
+    expect(suggestWords("es", "fotosintesis")[0]).toBe("fotosíntesis");
+    expect(flagged("La fotosintesis ocurre en los cloroplastos.", "es")).toContain("spelling:fotosintesis");
+  });
+
+  it("reads articles by sound, and a capital A as a name", () => {
+    expect(fix("It is an unavailable state, an unusual one, a unit and a user.")).toEqual([]);
+    expect(fix("It is an S5 defect, a D16 break and an MRI scan.")).toEqual([]);
+    expect(fix("A token for artifact A opens it, on device A as well.")).toEqual([]);
+    expect(fix("You created a agent.")).toContainEqual({ rule: "article", found: "a", to: "an" });
+  });
+
+  it("knows Spanish superlatives by what they are built on", () => {
+    expect(superlative("cansadísimo")).toContain("cansado");
+    expect(superlative("riquísima")).toContain("rica");
+    expect(superlative("facilísimo")).toContain("fácil");
+    expect(superlative("amabilísimas")).toContain("amables");
+  });
+});
+
+describe("plain fields", () => {
+  it("marks a slip in a short line, leaves the word being written, and reads each line on its own", async () => {
+    const { fieldMarks } = await import("../../field-proofing");
+    expect(fieldMarks("The goverment explained photosynthesis", null, "en").marks.map((mark) => mark.word)).toEqual(["goverment"]);
+    expect(fieldMarks("The goverment", 13, "en").marks).toEqual([]);
+    const two = fieldMarks("Plants make glucose\nThe recieved light", null, "en").marks;
+    expect(two.map((mark) => [mark.word, mark.from])).toEqual([["recieved", 24]]);
+  });
+});
+
+describe("words written by ear", () => {
+  it("are offered what they sound like", () => {
+    expect(suggestWords("en", "photosintetik")).toContain("photosynthetic");
+    expect(suggestWords("en", "fotograf")).toContain("photograph");
+    expect(suggestWords("en", "sycology")).toContain("psychology");
   });
 });

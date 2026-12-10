@@ -35,7 +35,7 @@ export function useLocalAutocomplete({
     session.current.setRemoteApplying(remoteApplying);
   }, [remoteApplying]);
   useEffect(() => {
-    if (!enabled || remoteApplying || cursor !== value.length || value.trim().length < 8) {
+    if (!enabled || remoteApplying || cursor !== value.length || value.trim().length < 3) {
       setSuggestion(null);
       return;
     }

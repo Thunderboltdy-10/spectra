@@ -3065,12 +3065,9 @@ button.add-sheet-row:hover:not(:disabled) {
   object-fit: cover;
   background: var(--bg-secondary);
 }
-.spectra-prose figure > img[data-view-image] {
-  max-height: 360px;
-  width: auto;
-  object-fit: cover;
-}
-.spectra-prose figure:not(:has(img)) {
+/* A picture whose address failed leaves no empty frame. Only picture
+   figures: a drawn figure or a document visual has no <img> and must stay. */
+.spectra-prose figure.reply-picture:not(:has(img)) {
   display: none;
 }
 

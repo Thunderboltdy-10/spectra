@@ -23,7 +23,7 @@ function fixtureKey(fixture: Pick<Fixture, "source" | "name">) {
   return `${fixture.source}/${fixture.name}`;
 }
 
-function fixtureUrl(fixture: Pick<Fixture, "source" | "name">, as?: "pdf") {
+function fixtureUrl(fixture: Pick<Fixture, "source" | "name">, as?: "pdf" | "docx") {
   const params = new URLSearchParams({ source: fixture.source, name: fixture.name, ...(as ? { as } : {}) });
   return `/dev/document/fixtures?${params}`;
 }
@@ -36,6 +36,13 @@ function readStoredKey() {
   }
 }
 
+/**
+ * Word's pages as last drawn, for the last few files: switching views moves
+ * these canvases to the new place instead of reading and drawing the PDF again.
+ */
+const drawnPages = new Map<string, HTMLCanvasElement[]>();
+const DRAWN_FILES = 3;
+
 /** Word's pages drawn at the width of Spectra's page, one canvas each. */
 function WordPages({ fixture, width, onPages }: { fixture: Fixture; width: number; onPages: (pages: number | null) => void }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -46,6 +53,13 @@ function WordPages({ fixture, width, onPages }: { fixture: Fixture; width: numbe
     let cancelled = false;
     host.replaceChildren();
     setError(null);
+    const drawnKey = `${fixtureKey(fixture)}@${width}`;
+    const drawn = drawnPages.get(drawnKey);
+    if (drawn) {
+      host.append(...drawn);
+      onPages(drawn.length);
+      return;
+    }
     onPages(null);
     if (!fixture.hasPdf) {
       setError("No Word PDF for this file yet. Run scripts/word-verify.ps1 on its folder.");
@@ -63,6 +77,7 @@ function WordPages({ fixture, width, onPages }: { fixture: Fixture; width: numbe
         if (cancelled) return void task.destroy();
         onPages(pdf.numPages);
         const ratio = Math.min(2, window.devicePixelRatio || 1);
+        const canvases: HTMLCanvasElement[] = [];
         for (let number = 1; number <= pdf.numPages && !cancelled; number++) {
           const page = await pdf.getPage(number);
           const viewport = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * ratio });
@@ -76,7 +91,13 @@ function WordPages({ fixture, width, onPages }: { fixture: Fixture; width: numbe
           if (!context) continue;
           await page.render({ canvas, canvasContext: context, viewport }).promise;
           page.cleanup();
+          canvases.push(canvas);
           if (!cancelled) host.append(canvas);
+        }
+        if (canvases.length === pdf.numPages) {
+          drawnPages.delete(drawnKey);
+          drawnPages.set(drawnKey, canvases);
+          for (const old of [...drawnPages.keys()].slice(0, Math.max(0, drawnPages.size - DRAWN_FILES))) drawnPages.delete(old);
         }
         await task.destroy();
       } catch (reason) {
@@ -112,7 +133,7 @@ export function DocumentLab() {
   const [fixtures, setFixtures] = useState<Fixture[] | null>(null);
   const [selected, setSelected] = useState<Fixture | null>(null);
   const [content, setContent] = useState<{ key: string; value: unknown; openMs: number } | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ text: string; download?: boolean } | null>(null);
   const [view, setView] = useState<View>("side");
   const [opacity, setOpacity] = useState(0.5);
   const [wordPages, setWordPages] = useState<number | null>(null);
@@ -135,7 +156,7 @@ export function DocumentLab() {
       setFixtures(body.fixtures);
       const stored = readStoredKey();
       setSelected(body.fixtures.find((fixture) => fixtureKey(fixture) === stored) ?? body.fixtures[0] ?? null);
-    }).catch(() => setProblem("The fixture list could not be read. Is the dev server running?"));
+    }).catch(() => setProblem({ text: "The fixture list could not be read. Is the dev server running?" }));
   }, []);
 
   useEffect(() => {
@@ -151,12 +172,14 @@ export function DocumentLab() {
     }
     setProblem(null);
     setContent(null);
+    // The last file's Word count stays out of this one's, in every view.
+    setWordPages(null);
     void fetch(fixtureUrl(selected)).then(async (response) => {
-      const body = await response.json() as { content?: unknown; openMs?: number; error?: string };
+      const body = await response.json() as { content?: unknown; openMs?: number; error?: string; download?: boolean };
       if (cancelled) return;
-      if (!response.ok || !body.content) setProblem(body.error ?? "This file could not be opened.");
+      if (!response.ok || !body.content) setProblem({ text: body.error ?? "This file could not be opened.", download: body.download });
       else setContent({ key: nextKey, value: body.content, openMs: body.openMs ?? 0 });
-    }).catch(() => !cancelled && setProblem("This file could not be opened."));
+    }).catch(() => !cancelled && setProblem({ text: "This file could not be opened.", download: true }));
     return () => {
       cancelled = true;
     };
@@ -210,7 +233,10 @@ export function DocumentLab() {
         {content ? <div className="flex gap-1.5"><dt className="text-[var(--text-secondary)]">Opened in</dt><dd>{content.openMs} ms</dd></div> : null}
       </dl>
     </header>
-    {problem ? <p role="alert" className="m-6 text-[var(--text-secondary)]">{problem}</p> : null}
+    {problem ? <div role="alert" className="m-6 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[var(--text-secondary)]">
+      <p>{problem.text}</p>
+      {problem.download && selected ? <a className="text-[var(--text-primary)] underline underline-offset-2" href={fixtureUrl(selected, "docx")} download>Download {selected.name}</a> : null}
+    </div> : null}
     {selected ? <div className={`grid min-h-0 flex-1 ${view === "side" ? "grid-cols-1 lg:grid-cols-2" : "grid-cols-1"}`}>
       <section ref={setSpectraHost} aria-label="Spectra" className="relative min-h-0 overflow-auto">
         {content && content.key === key ? <StudioContractProvider value={contract}>

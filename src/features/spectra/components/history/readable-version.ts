@@ -151,7 +151,8 @@ export function readableParts(blueprintKey: string | undefined, snapshot: Snapsh
         const path = String(file.path ?? "File");
         String(file.source ?? "")
           .split("\n")
-          .slice(0, 2000)
+          // Long files are compared whole: an edit far down is still an edit.
+          .slice(0, 50_000)
           .forEach((line, index) => {
             if (line.trim()) out.push({ label: `${path}, line ${index + 1}`, text: line });
           });
@@ -166,6 +167,8 @@ export function readableParts(blueprintKey: string | undefined, snapshot: Snapsh
 }
 
 const MAX_LCS = 1600;
+/** How far ahead a long comparison looks for where the two versions agree again. */
+const RESYNC_WINDOW = 64;
 
 /** Page order, with what stayed folded, and a removal next to an addition read as one change. */
 export function versionPartChanges(before: readonly ReadablePart[], after: readonly ReadablePart[]): VersionPartChange[] {
@@ -181,9 +184,32 @@ export function versionPartChanges(before: readonly ReadablePart[], after: reado
   const middleAfter = after.slice(start, endAfter);
   const ops: { kind: "same" | "added" | "removed"; part: ReadablePart }[] = [];
   for (const part of after.slice(0, start)) ops.push({ kind: "same", part });
-  if (middleBefore.length * middleAfter.length > MAX_LCS * MAX_LCS || middleBefore.length > MAX_LCS || middleAfter.length > MAX_LCS) {
-    for (const part of middleBefore) ops.push({ kind: "removed", part });
-    for (const part of middleAfter) ops.push({ kind: "added", part });
+  if (middleBefore.length > MAX_LCS || middleAfter.length > MAX_LCS) {
+    // Too long to compare every part with every other: walk both, and after a
+    // difference look a little way ahead for where they agree again.
+    let row = 0;
+    let column = 0;
+    while (row < middleBefore.length || column < middleAfter.length) {
+      if (row < middleBefore.length && column < middleAfter.length && middleBefore[row]!.text === middleAfter[column]!.text) {
+        ops.push({ kind: "same", part: middleAfter[column]! });
+        row += 1;
+        column += 1;
+        continue;
+      }
+      let again: [number, number] | null = null;
+      for (let distance = 1; distance <= RESYNC_WINDOW && !again; distance += 1)
+        for (let ahead = 0; ahead <= distance; ahead += 1) {
+          const left = row + ahead;
+          const right = column + distance - ahead;
+          if (left < middleBefore.length && right < middleAfter.length && middleBefore[left]!.text === middleAfter[right]!.text) {
+            again = [left, right];
+            break;
+          }
+        }
+      const [toRow, toColumn] = again ?? [Math.min(row + 1, middleBefore.length), Math.min(column + 1, middleAfter.length)];
+      for (; row < toRow; row += 1) ops.push({ kind: "removed", part: middleBefore[row]! });
+      for (; column < toColumn; column += 1) ops.push({ kind: "added", part: middleAfter[column]! });
+    }
   } else {
     const rows = middleBefore.length;
     const columns = middleAfter.length;

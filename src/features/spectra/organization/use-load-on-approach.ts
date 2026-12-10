@@ -27,9 +27,15 @@ export function useLoadOnApproach(status: PageStatus, loadMore: (count: number) 
   return mark;
 }
 
+// Found once per mark: reading styles up the tree on every page asked for made each shelf wait on layout.
+const scrollers = new WeakMap<HTMLElement, HTMLElement | null>();
+
 function scroller(element: HTMLElement) {
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent;
+  if (scrollers.has(element)) return scrollers.get(element)!;
+  let found: HTMLElement | null = null;
+  for (let parent = element.parentElement; parent && !found; parent = parent.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) found = parent;
   }
-  return null;
+  scrollers.set(element, found);
+  return found;
 }

@@ -108,11 +108,11 @@ export async function queueDeletionRecovery(
   expected: ExpectedCursor,
   delay = DELETION_PAGE_TIMEOUT_MS,
 ) {
-  await (ctx.scheduler.runAfter as unknown as (
+  return await (ctx.scheduler.runAfter as unknown as (
     delay: number,
     fn: unknown,
     args: unknown,
-  ) => Promise<unknown>)(
+  ) => Promise<Id<"_scheduled_functions">>)(
     delay,
     internalDeletionFunction("recover"),
     {

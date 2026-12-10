@@ -55,3 +55,15 @@ describe("Finding words in a PDF", () => {
     expect(pageAt(tops, heights, 9000, 800)).toBe(2);
   });
 });
+
+describe("finding after letters whose lower case is longer", () => {
+  it("highlights the right letters after a Turkish dotted capital", () => {
+    const page = { items: ["İstanbul cell walls"] };
+    const [hit] = findInPages([page], "cell");
+    expect(page.items[0]!.slice(hit!.start, hit!.end)).toBe("cell");
+  });
+
+  it("counts past the old 2,000 limit", () => {
+    expect(findInPages([{ items: ["a ".repeat(3_000)] }], "a")).toHaveLength(3_000);
+  });
+});

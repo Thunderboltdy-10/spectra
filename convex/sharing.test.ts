@@ -198,6 +198,14 @@ describe("assignments", () => {
     expect((await w.anaAs.query(api.notificationCenter.listMine, {})).sharing).toEqual([expect.objectContaining({ title: "Returned to you" })]);
     await w.anaAs.mutation(api.assignments.markReturnSeen, { assignmentId: w.assignmentId });
     expect((await w.anaAs.query(api.notificationCenter.listMine, {})).sharing).toEqual([]);
+
+    // Returned again with the score fields emptied: the old score goes, a left-out one stays.
+    await w.teacherAs.mutation(api.assignments.giveBack, { handInId, maxScore: 10, feedback: "Kept." });
+    expect((await w.anaAs.query(api.assignments.mine, {}))[0]).toMatchObject({ score: 8 });
+    await w.teacherAs.mutation(api.assignments.giveBack, { handInId, score: null, maxScore: null, feedback: "See me." });
+    const again = (await w.anaAs.query(api.assignments.mine, {}))[0];
+    expect(again?.score).toBeUndefined();
+    expect(again?.maxScore).toBeUndefined();
   });
 
   it("is for the leader to set and the members to open", async () => {

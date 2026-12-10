@@ -48,3 +48,21 @@ describe("find and replace in a document", () => {
     expect(findInEditor(state.doc, "mass")).toHaveLength(1);
   });
 });
+
+describe("searches that depend on spacing or on what comes before", () => {
+  it("finds two spaces as typed", () => {
+    const state = stateOf([paragraph([text("One  two three  four.")])]);
+    expect(findInEditor(state.doc, "  ")).toHaveLength(2);
+  });
+
+  it("replaces every match of a pattern that looks behind, not only the first", () => {
+    const state = stateOf([paragraph([text("pH 7, pH 8 and pH 9")])]);
+    const options = { regex: true };
+    const query = String.raw`(?<=pH )\d`;
+    const matches = findInEditor(state.doc, query, options);
+    expect(matches.map((match) => match.text)).toEqual(["7", "8", "9"]);
+    const transaction = state.tr;
+    replaceMatches(transaction, matches, (match) => replacementFor(match, query, "[$&]", options));
+    expect(transaction.doc.textContent).toBe("pH [7], pH [8] and pH [9]");
+  });
+});

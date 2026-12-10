@@ -226,7 +226,7 @@ export const COMMAND_CATALOG: readonly CatalogCommand[] = [
     id: "work.insert_reference",
     area: "work",
     title: "Embed an artifact",
-      description: "Embed one artifact, live, inside another (hostWorkId, targetWorkId, label?, after?, show?, sections?). In a document, after names a heading and places it at the end of that section, before the next heading.",
+      description: "Embed one artifact, live, inside another (hostWorkId, targetWorkId, label?, after?, before?, at?, show?, sections?). In a document, after names a heading and places it at the end of that section, or quotes a few words of a paragraph and places it right below; before places it just above; at start opens the document.",
     keywords: ["link", "embed", "cite", "connect"],
     ui: ["app.reference.insert"],
     server: ["artifactEmbeds:create", "spectraArtifactLinks:create", "spectraArtifactLinks:remove"],

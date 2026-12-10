@@ -133,6 +133,13 @@ describe("slide text on the shared rich field", () => {
   it("keeps a linked PowerPoint box to what DrawingML holds, and says why commands are off", async () => {
     const { editor, onChange } = await mount({ paragraphs: [{ runs: [{ text: "Hello" }] }], native: true });
     fireEvent.focus(editor.view.dom);
+    // The bar comes up for words selected with the pointer, where it let go.
+    expect(screen.queryByRole("button", { name: "Checklist" })).toBeNull();
+    fireEvent.pointerDown(editor.view.dom, { button: 0 });
+    act(() => {
+      editor.commands.setTextSelection({ from: 1, to: 6 });
+    });
+    fireEvent.pointerUp(window, { button: 0, clientX: 40, clientY: 200 });
     const checklist = await screen.findByRole("button", { name: "Checklist" });
     expect(checklist).toHaveProperty("disabled", true);
     expect(document.getElementById(checklist.getAttribute("aria-describedby")!)?.textContent).toMatch(/PowerPoint/);

@@ -99,7 +99,7 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
   // the bell and on Connections, not on Home.
   return (
     <div data-mockup={mockup || undefined} data-roomy={roomy || undefined} className={cn("today-frame mx-auto px-4 pt-4 sm:px-6", mockup ? "max-w-[1480px] pb-40" : "pb-6")}>
-    <div className="today-page" data-side={side || undefined}>
+    <div className="today-page">
       <div
         ref={blocks.containerRef as React.RefObject<HTMLDivElement>}
         data-mockup={mockup || undefined}
@@ -113,6 +113,13 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
           </div>
           <p className="page-greeting-line mt-3 min-h-[1.6em]">{now ? daySentence({ moving: moving.size, agenda, now }) : ""}</p>
           {mockup ? null : <PageIntro pageId="home" />}
+          {/* First run (08) and sync: a slim strip under the greeting, never a column that narrows the day. */}
+          {side ? (
+            <div className="today-notices" aria-label="New and setup">
+              <NewForYou strip />
+              <FinishSetupCard strip />
+            </div>
+          ) : null}
         </header>
 
         {needsSchool ? (
@@ -146,13 +153,6 @@ export function HomeDay({ mockup = false }: { mockup?: boolean }) {
           );
         })}
       </div>
-      {/* First run (08) and sync: one column beside the day, never above it. */}
-      {side ? (
-        <aside className="today-side" aria-label="New and setup">
-          <NewForYou />
-          <FinishSetupCard />
-        </aside>
-      ) : null}
     </div>
     </div>
   );

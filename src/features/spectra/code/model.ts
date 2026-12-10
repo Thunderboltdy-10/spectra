@@ -608,11 +608,15 @@ function normalizeParameters(value: unknown): CodeParameter[] {
             .replace(/[^a-zA-Z0-9_]/g, "_")
             .slice(0, 80)
         : fallbackKey;
-    if (!/^[a-zA-Z_]/.test(key)) key = `_${key}`;
+    if (!/^[a-zA-Z_]/.test(key)) key = `_${key}`.slice(0, 80);
     if (!key) key = fallbackKey;
     let uniqueKey = key;
     let suffix = 2;
-    while (keys.has(uniqueKey)) uniqueKey = `${key}_${suffix++}`.slice(0, 80);
+    // The number goes on the end and the name gives way to it, so a long key still becomes a new one.
+    while (keys.has(uniqueKey)) {
+      const end = `_${suffix++}`;
+      uniqueKey = `${key.slice(0, 80 - end.length)}${end}`;
+    }
     keys.add(uniqueKey);
     const options = Array.isArray(row.options)
       ? [

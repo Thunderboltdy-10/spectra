@@ -88,10 +88,8 @@ export function MailReader({
       .then((read) => {
         if (!live) return;
         setMessage(read);
-        if (read.unread) {
-          onRead(read.id);
-          void setRead(read.connectionId, read.id, true).catch(() => undefined);
-        }
+        // Counted as read once the provider says so; one it refused stays unread.
+        if (read.unread) void setRead(read.connectionId, read.id, true).then(() => onRead(read.id), () => undefined);
       })
       .catch((error: Error) => live && setFailed(error.message));
     void conversation(summary.connectionId, summary).then((list) => live && setThread(list));
@@ -130,7 +128,8 @@ export function MailReader({
 
   async function addToCalendar() {
     if (!message) return;
-    const found = findWhen(`${message.subject}. ${plain.slice(0, 4000)}`, Date.now());
+    // "Tomorrow" in an email means the day after it was sent, not after it was opened.
+    const found = findWhen(`${message.subject}. ${plain.slice(0, 4000)}`, message.receivedAt || Date.now());
     if (!found) {
       toast("No date in this email", { action: { label: "Open Calendar", onClick: () => router.push("/calendar") } });
       return;
@@ -141,7 +140,7 @@ export function MailReader({
       title: message.subject.slice(0, 300),
       notes: message.webLink ? `Open the email: ${message.webLink}` : undefined,
       startAt: found.at,
-      endAt: found.allDay ? found.at : found.at + 3_600_000,
+      endAt: found.allDay ? found.at : found.end ?? found.at + 3_600_000,
       allDay: found.allDay,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });

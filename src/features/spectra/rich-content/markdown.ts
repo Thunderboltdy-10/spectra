@@ -372,7 +372,7 @@ export function parseMarkdownInlines(text: string, marks: readonly RichMark[] = 
 // ---------------------------------------------------------------------------
 // Blocks
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)[^`]*$/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)([^`]*)$/;
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^ {0,3}>/;
@@ -493,7 +493,7 @@ function parseBlockDrafts(lines: string[]): RichBlockDraft[] {
       while (line < lines.length && !new RegExp(`^ {0,3}${marker[0] === "`" ? "`" : "~"}{${marker.length},}\\s*$`).test(lines[line]!)) line += 1;
       const complete = line < lines.length;
       if (complete) line += 1;
-      blocks.push({ type: "code_block", raw: lines.slice(start, line).join("\n"), complete, ...(fence[2] ? { language: fence[2] } : {}), code: lines.slice(start + 1, complete ? line - 1 : line).join("\n") });
+      blocks.push({ type: "code_block", raw: lines.slice(start, line).join("\n"), complete, ...(fence[2] ? { language: fence[2] } : {}), ...(fence[3]?.trim() ? { info: fence[3].trim().slice(0, 300) } : {}), code: lines.slice(start + 1, complete ? line - 1 : line).join("\n") });
       continue;
     }
 

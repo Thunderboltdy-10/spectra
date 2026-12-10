@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type Ref } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type Ref } from "react";
 import { cleanOfficeHtml } from "../rich-content/clipboard";
 import { createPortal } from "react-dom";
 import type { JSONContent } from "@tiptap/core";
@@ -49,37 +49,74 @@ function documentOf(paragraphs: readonly PresentationParagraph[]): JSONContent {
   return richContentToProseMirror(richContentFromSlideParagraphs(paragraphs));
 }
 
-/** Where the command bar sits: above the text box, or below it when the box is at the top of the window. */
-function useBarPlace(host: { current: HTMLElement | null }, open: boolean) {
-  const [place, setPlace] = useState<{ left: number; top: number; below: boolean } | null>(null);
-  useLayoutEffect(() => {
-    if (!open) {
+type BarPlace = { left: number; top: number; below: boolean };
+
+/** The bar just above a point (where the pointer let go), or below it near the top of the window. */
+function barAt(x: number, y: number): BarPlace {
+  const below = y < 72;
+  return { left: Math.max(8, Math.min(x - 12, window.innerWidth - 320)), top: below ? y + 18 : y - 10, below };
+}
+
+/**
+ * The formatting bar comes up for words selected, as Word's mini toolbar
+ * does: just above where the pointer let go (or the selection's end, when
+ * Shift and the arrows chose them), so it is a short move away. A caret on
+ * its own, a right-click, scrolling or the selection going away put it away;
+ * it stays while something in it has focus (the link form).
+ */
+function useSelectionBar(editor: Editor | null, host: { current: HTMLElement | null }, bar: { current: HTMLElement | null }, open: boolean) {
+  const [place, setPlace] = useState<BarPlace | null>(null);
+  useEffect(() => {
+    if (!open || !editor) {
       setPlace(null);
       return;
     }
-    let frame = 0;
-    const measure = () => {
-      frame = 0;
-      const rect = host.current?.getBoundingClientRect();
-      if (!rect) return;
-      const below = rect.top < 64;
-      setPlace({ left: Math.max(8, rect.left), top: below ? rect.bottom + 8 : rect.top - 8, below });
+    const selected = () => !editor.state.selection.empty && editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to, " ").trim() !== "";
+    const inBar = () => Boolean(bar.current?.contains(document.activeElement));
+    const onSelection = () => {
+      if (!selected() && !inBar()) setPlace(null);
     };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(measure);
+    let timer = 0;
+    const onUp = (event: PointerEvent) => {
+      window.removeEventListener("pointerup", onUp, true);
+      if (event.button !== 0) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (selected()) setPlace(barAt(event.clientX, event.clientY));
+      }, 0);
     };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
-    if (host.current) observer?.observe(host.current);
-    window.addEventListener("scroll", schedule, { capture: true, passive: true });
-    window.addEventListener("resize", schedule);
+    const onDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      setPlace(null);
+      window.addEventListener("pointerup", onUp, true);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.shiftKey || !selected()) return;
+      const end = editor.view.coordsAtPos(editor.state.selection.head);
+      setPlace(barAt(end.left, end.top));
+    };
+    const close = () => setPlace(null);
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node && bar.current?.contains(event.target))) close();
+    };
+    const element = host.current;
+    element?.addEventListener("pointerdown", onDown);
+    element?.addEventListener("keyup", onKey);
+    element?.addEventListener("contextmenu", close);
+    editor.on("selectionUpdate", onSelection);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("resize", close);
     return () => {
-      cancelAnimationFrame(frame);
-      observer?.disconnect();
-      window.removeEventListener("scroll", schedule, { capture: true });
-      window.removeEventListener("resize", schedule);
+      window.clearTimeout(timer);
+      element?.removeEventListener("pointerdown", onDown);
+      element?.removeEventListener("keyup", onKey);
+      element?.removeEventListener("contextmenu", close);
+      editor.off("selectionUpdate", onSelection);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", close);
     };
-  }, [host, open]);
+  }, [bar, editor, host, open]);
   return place;
 }
 
@@ -203,7 +240,7 @@ export function SlideTextField({
   const within = (target: EventTarget | null) =>
     target instanceof Node && Boolean(ownRef.current?.contains(target) || barRef.current?.contains(target));
 
-  const place = useBarPlace(ownRef, active && editable);
+  const place = useSelectionBar(editor, ownRef, barRef, active && editable);
 
   return (
     <div

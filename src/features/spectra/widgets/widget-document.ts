@@ -94,11 +94,11 @@ export function widgetThemeCss() {
   const hues = Object.entries(HUES)
     .map(
       ([name, value]) =>
-        `--${name}:${value};--${name}-tint:color-mix(in oklab,var(--${name}) 18%,var(--paper-0));--${name}-ink:color-mix(in oklab,var(--${name}) 45%,var(--ink-1))`,
+        `--${name}:${value};--${name}-tint:color-mix(in oklab,var(--${name}) 18%,var(--paper-0));--${name}-ink:color-mix(in oklab,var(--${name}) 45%,var(--ink-1));--wash-${name}:color-mix(in oklab,var(--${name}) 14%,var(--paper-0))`,
     )
     .join(";");
   return [
-    `:root{color-scheme:light;${declarations(WIDGET_TOKENS.light)};${hues};--font-ui:Figtree,ui-sans-serif,system-ui,sans-serif;--font-reading:Newsreader,Georgia,"Times New Roman",serif;--font-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}`,
+    `:root{color-scheme:light;${declarations(WIDGET_TOKENS.light)};${hues};--ink:var(--ink-1);--muted:var(--ink-2);--line:var(--ink-3);--paper:var(--paper-0);--tile:var(--paper-1);--font-ui:Figtree,ui-sans-serif,system-ui,sans-serif;--font-reading:Newsreader,Georgia,"Times New Roman",serif;--font-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}`,
     `:root[data-theme="dark"],:root[data-spectra-theme="dark"]{color-scheme:dark;${declarations(WIDGET_TOKENS.dark)}}`,
     "*,*::before,*::after{box-sizing:border-box}",
     "html,body{margin:0;background:var(--paper-0);color:var(--ink-1);font:14px/1.5 var(--font-ui)}",

@@ -131,3 +131,6 @@ src/features/spectra/__tests__/fixtures/*.pdf
 
 # Agent handoff notes, kept locally
 HANDOFF.md
+
+# Spelling lists live in R2 (scripts/spelling/build.mjs, upload.mjs)
+/public/spelling/

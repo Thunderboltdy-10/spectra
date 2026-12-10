@@ -3762,7 +3762,9 @@ export const setAgentRouting = mutation({
       );
       await recordAgentUserUse(ctx, run.ownerAccountId, artifact._id, now);
     }
-    if (run.threadId)
+    // Only an agent the person chose stays with the thread; one Spectra picked is picked again
+    // for the next message, so the conversation goes back to Auto.
+    if (run.threadId && args.source !== "automatic")
       await ctx.db.patch(run.threadId, {
         retainedAgentId: artifact._id,
         retainedAgentVersionId: release.versionId,
@@ -3827,7 +3829,7 @@ export const setBuiltinAgent = mutation({
       agentRouting: { confidence: 1, reason: args.source === "explicit" ? "Selected by you" : args.source === "continued" ? "Used earlier in this conversation" : "Handed over", source: args.source, reversible: true },
       updatedAt: now,
     });
-    if (run.threadId) {
+    if (run.threadId && args.source !== "automatic") {
       const thread = await ctx.db.get(run.threadId);
       if (thread && thread.ownerAccountId === run.ownerAccountId)
         await ctx.db.patch(thread._id, {

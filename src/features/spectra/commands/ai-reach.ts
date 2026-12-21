@@ -1277,6 +1277,9 @@ export const SERVER_PLUMBING: Readonly<Record<string, string>> = {
   "syncDecisions:answer_": SYNC_ANSWER_IS_THE_OWNERS,
   "sourceDeletes:*":
     "A delete held from a synced source is settled by its owner in the Library's notice; the AI restores from Trash through the library commands.",
+  "assistantGrants:*":
+    "Lets ChatGPT or Claude in and keeps track of what they asked for (docs/MCP.md, a local trial). Only the person connects or disconnects an assistant.",
+  "workUnits:*": "The Work trial's made-up units, which only the outside assistants' update_work changes (docs/product/WORK.md).",
   "sourceMounts:*": "Bookkeeping for a cloud folder the Add sheet's Sync brought in; what it does is that Sync command's.",
   "cloudConnections:opened": "Opening a linked work checks its Notion page or Google file once; it changes nothing by itself.",
   "cloudGateway:*": "The app server's signed door for connector syncs; nothing a person or the AI calls.",

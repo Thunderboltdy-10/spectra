@@ -21,6 +21,7 @@ import type {
 } from "./types";
 import { readInteractionState } from "./interaction-model";
 import { readPerformances } from "./performance";
+import { readyForIncoming } from "./before-incoming";
 import { committedPerformancesFor, forgetCommittedPerformance, subscribeCommittedPerformances } from "./committed-performances";
 import { currentWorkSpeed } from "./work-speed";
 import { PerformanceStage } from "./performance-stage";
@@ -463,14 +464,20 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
 
   private readonly onProviderDocumentUpdate = (update: Uint8Array, origin: unknown) => {
     this.providerChangeVersion += 1;
-    if (!this.quarantined && origin === this.provider) Y.applyUpdate(this.document, update, this.provider);
+    if (!this.quarantined && origin === this.provider) this.takeIn(update, this.provider);
   };
+
+  private takeIn(update: Uint8Array, origin: unknown) {
+    readyForIncoming(this.document);
+    Y.applyUpdate(this.document, update, origin);
+  }
 
   /** Opens the quarantine after admission or a covering durable frontier.
    * Both merges use the provider origin: the draft was already delivered (or
    * is durable), so Hocuspocus must not upload it a second time. */
   private releaseQuarantine() {
     if (!this.quarantined) return;
+    readyForIncoming(this.document);
     Y.applyUpdate(this.document, Y.encodeStateAsUpdate(this.providerDocument, Y.encodeStateVector(this.document)), this.provider);
     Y.applyUpdate(this.providerDocument, Y.encodeStateAsUpdate(this.document, Y.encodeStateVector(this.providerDocument)), this.provider);
     this.quarantined = false;
@@ -537,7 +544,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     if (this.destroyed || !this.nativeConflict) return false;
     const anchor = readDurableRoomAnchor(current.anchor);
     if (!anchor || (this.durableAnchor && this.durableAnchor.roomId !== anchor.roomId)) return false;
-    Y.applyUpdate(this.document, current.update, this.provider ?? "spectra:durable-catchup");
+    this.takeIn(current.update, this.provider ?? "spectra:durable-catchup");
     this.durableAnchor = anchor;
     this.nativeConflict = undefined;
     this.quarantined = true;
@@ -1738,7 +1745,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
       if (!update.byteLength || digest !== receipt.updateDigest) throw new Error("COLLABORATION_ADMITTED_UPDATE_INVALID");
       // Provider origin: the gateway already holds these bytes durably, so
       // Hocuspocus must not enqueue them as another local write.
-      Y.applyUpdate(this.document, update, provider);
+      this.takeIn(update, provider);
       provider.sendStateless(JSON.stringify({ type: "spectra.canonical_refresh", confirmationId }));
       return;
     }
@@ -1750,7 +1757,7 @@ export class HocuspocusArtifactTransport implements ArtifactCollaborationTranspo
     if (current.anchor.roomId !== receipt.roomId || current.anchor.nextSequence <= receipt.sequence)
       throw new Error("COLLABORATION_ADMITTED_UPDATE_BEHIND");
     if (this.destroyed || !this.provider) throw new Error("COLLABORATION_NOT_CONNECTED");
-    Y.applyUpdate(this.document, current.update, this.provider);
+    this.takeIn(current.update, this.provider);
   }
 
   refreshRoom() {

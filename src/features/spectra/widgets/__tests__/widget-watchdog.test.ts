@@ -1,7 +1,7 @@
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { WIDGET_MESSAGE, buildWidgetDocument } from "../widget-document";
-import { WIDGET_STOPPED_NOTE, WIDGET_WATCHDOG, guardWidgetScript, guardWidgetScripts, widgetWatchdogScript } from "../widget-watchdog";
+import { WIDGET_STOPPED_NOTE, WIDGET_WATCHDOG, guardWidgetScript, guardWidgetScripts, heartbeatCheck, widgetWatchdogScript } from "../widget-watchdog";
 
 const tick = WIDGET_WATCHDOG.tick;
 
@@ -109,5 +109,37 @@ describe("widget document", () => {
     const doc = buildWidgetDocument({ title: "Loop", html: "<script>while (true) {}</script>", theme: "light" });
     expect(doc.indexOf(`"${tick}"`)).toBeGreaterThan(0);
     expect(doc.indexOf(`"${tick}"`)).toBeLessThan(doc.indexOf(`while (${tick}()&&(true))`));
+  });
+});
+
+describe("the app's side of the heartbeat", () => {
+  const beat = WIDGET_WATCHDOG.heartbeatMs;
+  const run = (seconds: number, at: (second: number) => { heard: number | null; hidden?: boolean }) => {
+    const silent = heartbeatCheck();
+    return Array.from({ length: seconds }, (_, second) => silent({ now: second * beat, hidden: false, ...at(second) }));
+  };
+
+  it("removes a frame that answered and then stopped, a few seconds later", () => {
+    const seen = run(12, (second) => ({ heard: Math.min(second, 2) * beat }));
+    expect(seen.indexOf(true)).toBe(2 + WIDGET_WATCHDOG.silenceMs / beat + 1);
+  });
+
+  it("leaves a frame that keeps answering, or has not started, alone", () => {
+    expect(run(30, (second) => ({ heard: second * beat }))).not.toContain(true);
+    expect(run(30, () => ({ heard: null }))).not.toContain(true);
+  });
+
+  it("does not take a hidden page's slowed timers for silence", () => {
+    expect(run(30, () => ({ heard: 0, hidden: true }))).not.toContain(true);
+    // Shown again: the frame gets its full time to answer.
+    const seen = run(30, (second) => ({ heard: 0, hidden: second < 20 }));
+    expect(seen.indexOf(true)).toBeGreaterThan(20 + WIDGET_WATCHDOG.silenceMs / beat - 2);
+  });
+
+  it("starts the wait again when the app's own checks were held up", () => {
+    const silent = heartbeatCheck();
+    silent({ now: 0, heard: 0, hidden: false });
+    expect(silent({ now: 60_000, heard: 0, hidden: false })).toBe(false);
+    expect(silent({ now: 61_000, heard: 60_500, hidden: false })).toBe(false);
   });
 });

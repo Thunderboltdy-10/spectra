@@ -1,0 +1,115 @@
+/* Spectra inside ChatGPT or Claude: the page fills the space it is given, and
+   the host's own message box never covers the last line. */
+
+html,
+body {
+  margin: 0;
+  background: var(--bg-primary);
+}
+
+.assistant-view {
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 15px;
+}
+
+.assistant-view[data-filled] {
+  height: 100dvh;
+}
+
+.assistant-view[data-at="document"]:not([data-filled]) {
+  height: 620px;
+}
+
+.assistant-view-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 2px 8px;
+}
+
+.assistant-view-work {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.assistant-view-name {
+  flex-shrink: 0;
+  max-width: 60%;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-view-next {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-view-studio {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.assistant-view-studio .ProseMirror {
+  padding-bottom: calc(var(--host-foot, 0px) + 96px);
+}
+
+.assistant-view-list {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 20px 20px calc(var(--host-foot, 0px) + 24px);
+}
+
+.assistant-view[data-filled] .assistant-view-list {
+  overflow-y: auto;
+  padding-top: 40px;
+}
+
+.assistant-view-list > h1,
+.assistant-view-note > h1 {
+  margin: 0 0 14px;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+.assistant-view-empty,
+.assistant-view-note > p {
+  color: var(--text-secondary);
+}
+
+.assistant-view-note {
+  padding: 32px 24px;
+}
+
+.assistant-view-note > h1 {
+  margin-bottom: 6px;
+}
+
+.assistant-view-ghost {
+  display: grid;
+  gap: 14px;
+  width: min(100%, 680px);
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 48px 24px;
+}

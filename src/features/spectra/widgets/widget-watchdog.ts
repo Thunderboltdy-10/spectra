@@ -18,6 +18,23 @@ export const WIDGET_WATCHDOG = Object.freeze({
   tick: "__spectraTick",
 });
 
+/**
+ * Whether a frame that has answered before has now gone silent. Browsers slow
+ * the timers of a page nobody is looking at, the app's and the frame's alike,
+ * so silence counts only while the page is shown and the app's own checks ran
+ * on time. Otherwise the wait starts again.
+ */
+export function heartbeatCheck() {
+  let checked: number | null = null;
+  let since: number | null = null;
+  return ({ now, heard, hidden }: { now: number; heard: number | null; hidden: boolean }) => {
+    const late = checked === null || now - checked > WIDGET_WATCHDOG.heartbeatMs * 3;
+    checked = now;
+    if (hidden || late || since === null) since = now;
+    return heard !== null && now - Math.max(heard, since) > WIDGET_WATCHDOG.silenceMs;
+  };
+}
+
 export const WIDGET_STOPPED_NOTE = "This visual was stopped: a script kept running without a break. Ask Spectra to fix it.";
 
 type Token = { kind: "word" | "punct" | "other"; value: string; start: number; end: number };

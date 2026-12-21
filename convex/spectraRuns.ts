@@ -636,7 +636,7 @@ export const MAX_LIVE_RUNS_PER_ACCOUNT = 4;
 export const MAX_RUNS_PER_ACCOUNT_PER_HOUR = 120;
 const HOUR_MS = 60 * 60_000;
 
-async function assertRunAdmission(
+export async function assertRunAdmission(
   ctx: MutationCtx,
   ownerAccountId: Id<"accounts">,
   now: number,

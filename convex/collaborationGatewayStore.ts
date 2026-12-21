@@ -273,12 +273,14 @@ export const authorize = internalQuery({
     artifactId: v.id("spectraArtifacts"),
     partitionKey: v.string(),
     policyVersion: v.number(),
+    /** The room was opened through an outside assistant, so it lasts only as long as that permission. */
+    grantId: v.optional(v.id("assistantGrants")),
   },
   handler: async (ctx, args) => {
     // Hot path for every collab message refresh: use the compact authority
     // summary, never spectraArtifacts.content. Loading a 200k-cell sheet body
     // inside this 1s query was the live beforeHandleMessage Convex timeout.
-    const [actor, room] = await Promise.all([
+    const [actor, room, grant] = await Promise.all([
       getActorForAccountId(ctx, args.accountId),
       ctx.db
         .query("collaborationRooms")
@@ -288,8 +290,11 @@ export const authorize = internalQuery({
             .eq("partitionKey", args.partitionKey),
         )
         .unique(),
+      args.grantId ? ctx.db.get(args.grantId) : null,
     ]);
     if (!actor || !room || room.status === "closed")
+      return { allowed: false as const, reason: "access_revoked" as const };
+    if (args.grantId && (!grant || grant.ownerAccountId !== args.accountId || grant.revokedAt || grant.expiresAt <= Date.now()))
       return { allowed: false as const, reason: "access_revoked" as const };
     const decision = await evaluateArtifactAccessForActor(
       ctx,

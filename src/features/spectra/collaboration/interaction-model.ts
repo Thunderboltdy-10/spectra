@@ -196,6 +196,8 @@ export type ActorIdentity = {
   /** Set when `kind === "ai"`. */
   ownerAccountId?: string;
   ownerName?: string;
+  /** The outside assistant acting for the owner ("ChatGPT"). Absent for Spectra's own AI. */
+  assistantName?: string;
   runId?: string;
   operationId?: string;
 };
@@ -540,11 +542,11 @@ export function describeState(state: InteractionState): string {
   return describeAct(state.act, state.target);
 }
 
-/** Display name for an actor: humans by name, AI as "{owner}'s AI". */
+/** Display name for an actor: humans by name, AI as "{owner}'s AI", an outside assistant as "{owner} · ChatGPT". */
 export function actorLabel(actor: ActorIdentity): string {
   if (actor.kind !== "ai") return actor.name.trim() || "Collaborator";
   const owner = actor.ownerName?.trim();
-  if (owner) return `${owner}'s AI`;
+  if (owner) return actor.assistantName ? `${owner} · ${actor.assistantName}` : `${owner}'s AI`;
   const published = actor.name.trim();
   if (published) return published;
   return "Spectra AI";
@@ -793,6 +795,9 @@ function readActor(value: unknown, fallbackClientId: string): ActorIdentity | nu
       : {}),
     ...(typeof record.ownerName === "string" && record.ownerName
       ? { ownerName: record.ownerName.slice(0, 120) }
+      : {}),
+    ...(typeof record.assistantName === "string" && record.assistantName
+      ? { assistantName: record.assistantName.slice(0, 40) }
       : {}),
     ...(typeof record.runId === "string" && record.runId
       ? { runId: record.runId }

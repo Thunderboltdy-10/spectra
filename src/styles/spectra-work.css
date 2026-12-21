@@ -1,0 +1,92 @@
+/* A piece of work to continue (docs/product/WORK.md). A sheet of paper with one
+   marked line: the next step, struck through with a marker the way a student
+   marks the place to come back to. */
+
+.continue-list {
+  display: grid;
+  gap: 14px;
+  container-type: inline-size;
+}
+
+.continue-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px 12px;
+  border-radius: var(--radius-surface);
+  background: var(--card-paper);
+  box-shadow:
+    0 0 0 1px var(--card-border),
+    0 1px 2px rgb(52 40 28 / 0.05),
+    0 10px 24px -18px rgb(52 40 28 / 0.22);
+}
+
+.continue-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.continue-card-title {
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.continue-card-due {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.continue-card-due[data-soon] {
+  color: color-mix(in oklab, var(--warning) 70%, var(--text-primary));
+  font-weight: 500;
+}
+
+.continue-card-message {
+  max-width: 62ch;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.continue-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-top: 4px;
+}
+
+.continue-card-next {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.continue-card-next > mark {
+  padding: 0.05em 0.3em 0.1em;
+  border-radius: 3px 5px 4px 6px;
+  background: color-mix(in oklab, var(--ink-yellow) 20%, transparent);
+  color: var(--text-primary);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+@container (max-width: 380px) {
+  .continue-card-foot {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .continue-card-foot > :last-child {
+    margin-left: -12px;
+  }
+}

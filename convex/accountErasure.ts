@@ -372,6 +372,10 @@ const ACCOUNT_TABLES: TableStep[] = [
   // Home's daily brief (its recap is written from the account's work) and when it is written.
   drain((ctx, id, n) => ctx.db.query("dailyBriefs").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
   drain((ctx, id, n) => ctx.db.query("briefSchedules").withIndex("by_account", (q) => q.eq("accountId", id)).take(n)),
+  // What they are finishing, and the outside assistants they let in.
+  drain((ctx, id, n) => ctx.db.query("workUnits").withIndex("by_owner_updated", (q) => q.eq("ownerAccountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("assistantEdits").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
+  drain((ctx, id, n) => ctx.db.query("assistantGrants").withIndex("by_owner_created", (q) => q.eq("ownerAccountId", id)).take(n)),
   // Calendar and reminders.
   drain((ctx, id, n) => ctx.db.query("plannerReminderDeliveries").withIndex("by_recipient_created", (q) => q.eq("recipientAccountId", id)).take(n), (ctx, row) => cancelReminder(ctx, row)),
   drain((ctx, id, n) => ctx.db.query("timetableReminderDeliveries").withIndex("by_recipient_created", (q) => q.eq("recipientAccountId", id)).take(n), (ctx, row) => cancelReminder(ctx, row)),

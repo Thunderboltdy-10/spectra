@@ -13,6 +13,10 @@ export type CollaborationSessionClaims = {
   schoolId: string;
   clientId: string;
   displayName: string;
+  /** The outside assistant acting for the owner ("ChatGPT", "Claude"). Absent for Spectra's own AI. */
+  assistantName?: string;
+  /** The assistant's permission this session came through: the room closes when the person ends it. */
+  grantId?: string;
   level: "read" | "modify";
   policyVersion: number;
   schemaVersion: number;

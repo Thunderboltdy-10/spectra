@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { heightGuard, takesHeight } from "../embed/content-height";
 import { draftHeight } from "../widgets/visual-drafts";
 import { WIDGET_LIMITS, WIDGET_MESSAGE, WIDGET_SANDBOX, buildWidgetDocument, clampWidgetHeight } from "../widgets/widget-document";
-import { WIDGET_STOPPED_NOTE, WIDGET_WATCHDOG } from "../widgets/widget-watchdog";
+import { WIDGET_STOPPED_NOTE, WIDGET_WATCHDOG, heartbeatCheck } from "../widgets/widget-watchdog";
 import { widgetFontCss } from "../widgets/widget-fonts";
 import { useDocumentTheme } from "./use-document-theme";
 
@@ -63,9 +63,9 @@ export function VisualFrame({ title, html, draftId }: { title: string; html: str
 
   useEffect(() => {
     if (health !== "running") return;
+    const isSilent = heartbeatCheck();
     const timer = window.setInterval(() => {
-      // Only a frame that has answered before can fall silent.
-      if (lastHeard.current !== null && Date.now() - lastHeard.current > WIDGET_WATCHDOG.silenceMs) setHealth("silent");
+      if (isSilent({ now: Date.now(), heard: lastHeard.current, hidden: document.hidden })) setHealth("silent");
     }, WIDGET_WATCHDOG.heartbeatMs);
     return () => window.clearInterval(timer);
   }, [health]);

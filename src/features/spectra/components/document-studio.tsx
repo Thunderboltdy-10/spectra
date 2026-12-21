@@ -14,6 +14,7 @@ import { uniqueToken } from "@/lib/unique-token";
 import type { Editor, JSONContent } from "@tiptap/core";
 import type { EditorState } from "@tiptap/pm/state";
 import Collaboration from "@tiptap/extension-collaboration";
+import { KeepClick } from "../editor/keep-click";
 import { LocalTrailingParagraph } from "../editor/local-trailing-paragraph";
 import { documentSchemaExtensions } from "../editor/document-extensions";
 import { isLocalCollaborativeDocumentChange } from "../editor/collaboration-change";
@@ -1171,6 +1172,7 @@ export function DocumentStudio({
                   "spectra:document-v2",
                 ),
               }),
+              KeepClick.configure({ document: collaborationDocument }),
             ]
           : []),
         LinkOpener,

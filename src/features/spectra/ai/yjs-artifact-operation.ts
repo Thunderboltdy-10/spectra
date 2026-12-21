@@ -94,6 +94,7 @@ type CollaborationSession = {
   artifact: ArtifactRecord;
   clientId: string;
   actorKind: "ai" | "human";
+  assistantName?: string;
   documentName: string;
   token: string;
   url: string;
@@ -432,6 +433,7 @@ async function createCollaborationSession(
   clientId: string,
   level: "read" | "modify" = "modify",
   actorKind: "ai" | "human" = "ai",
+  assistantName?: string,
 ): Promise<CollaborationSession> {
   const [actor, artifact] = await Promise.all([
     convexQuery<Record<string, never>, ActorIdentity | null>("identity:me", {}),
@@ -529,6 +531,7 @@ async function createCollaborationSession(
     // authenticated display name as the owner so it never becomes
     // "Pablo's AI's AI" after sanitization.
     displayName: actor.name.trim() || "Spectra",
+    ...(actorKind === "ai" && assistantName ? { assistantName } : {}),
     level,
     policyVersion: room.policyVersion,
     schemaVersion: room.schemaVersion ?? artifact.schemaVersion ?? 1,
@@ -547,6 +550,7 @@ async function createCollaborationSession(
     artifact,
     clientId,
     actorKind,
+    ...(actorKind === "ai" && assistantName ? { assistantName } : {}),
     documentName,
     token,
     providerKind,
@@ -927,12 +931,15 @@ async function synchronizeMutation(params: {
       claimActorKind === "human"
         ? ownerName || "You"
         : ownerName
-          ? `${ownerName}'s AI`
+          ? params.session.assistantName
+            ? `${ownerName} · ${params.session.assistantName}`
+            : `${ownerName}'s AI`
           : "Spectra AI",
     ...(claimActorKind === "ai"
       ? {
           ownerAccountId: params.session.actor.accountId,
           ...(ownerName ? { ownerName } : {}),
+          ...(params.session.assistantName ? { assistantName: params.session.assistantName } : {}),
           runId: params.runId,
           operationId: params.operationId,
         }
@@ -1322,6 +1329,8 @@ async function applyAiArtifactMutationAttempt(params: {
   }) => void | Promise<void>;
   onConflictResolved?: () => void | Promise<void>;
   collaborationClientId?: string;
+  /** The outside assistant making this edit for the owner, for its presence label. */
+  assistantName?: string;
   checkpointBeforeAi?: boolean;
   replacePendingCreate?: boolean;
   operations?: string[];
@@ -1353,6 +1362,7 @@ async function applyAiArtifactMutationAttempt(params: {
     clientId,
     "modify",
     claimActorKind,
+    params.assistantName,
   );
   const typeKey = requireArtifactType(session.artifact.blueprintKey);
   // Every AI artifact write is admitted once by the signed sink. The
@@ -1437,7 +1447,9 @@ async function applyAiArtifactMutationAttempt(params: {
       claimActorKind === "human"
         ? session.actor.name.trim() || "You"
         : session.actor.name.trim()
-          ? `${session.actor.name.trim()}'s AI`
+          ? session.assistantName
+            ? `${session.actor.name.trim()} · ${session.assistantName}`
+            : `${session.actor.name.trim()}'s AI`
           : "Spectra AI";
     // Arrive as present-but-idle. No cursor coordinate is published: before the
     // first operation envelope there is no control to point at, and inventing a
@@ -1461,6 +1473,7 @@ async function applyAiArtifactMutationAttempt(params: {
           ...(session.actor.name.trim()
             ? { ownerName: session.actor.name.trim() }
             : {}),
+          ...(session.assistantName ? { assistantName: session.assistantName } : {}),
           ...(claimActorKind === "ai"
             ? { runId: params.runId, operationId: params.operationId }
             : {}),

@@ -49,6 +49,10 @@ made from one of them starts at the top of where the reader is, and folders are 
 
 ## Stacks
 
+> **Being removed.** Folders become the only way to group work and take over this look; dropping a card on another
+> will make a folder. See [the decision](../product/WORK.md#stacks-go-folders-are-the-default). Until that is built,
+> this section describes what the app does today.
+
 Works laid on one another in an overview become one card (`shelf-stacks.tsx`, `convex/workStacks.ts`). Gathering moves
 nothing: each work still lives where it was; `orgNodes.stackId` only groups how overviews show them.
 

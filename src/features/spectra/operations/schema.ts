@@ -21,6 +21,7 @@ import {
 } from "./plan-diagnostics";
 import { normalizeAiPreferencePatch } from "../settings/schema/preferences";
 import { documentAcademicOperationsSchema } from "../commands/office/document-academic-operations";
+import { passageEditSchema } from "./passage-edit";
 import { createdDependencyIndex, mapOperationArtifactReferences } from "./dependencies";
 
 export const SPECTRA_BLUEPRINT_KEYS = ARTIFACT_TYPE_KEYS;
@@ -229,6 +230,7 @@ function updateInput<T extends z.ZodTypeAny>(
       content: content.nullable(),
       contentPatch: contentPatchSchema.nullable().optional(),
       documentOperations: documentAcademicOperationsSchema.nullable().optional(),
+      passageEdit: passageEditSchema.optional(),
       tags: tagsSchema.nullable(),
     })
     .strict();
@@ -680,12 +682,16 @@ export function parseModelOperation(value: unknown) {
     operation.input.content === null &&
     !operation.input.contentPatch &&
     !operation.input.documentOperations &&
+    !operation.input.passageEdit &&
     operation.input.tags === null
   ) {
     throw new Error("artifact.update requires at least one changed field");
   }
   if (operation.type === "artifact.update" && operation.input.documentOperations && (operation.input.blueprintKey !== "document" || operation.input.content !== null || operation.input.contentPatch)) {
     throw new Error("Typed document operations require a document target and cannot be combined with replacement content or JSON patches.");
+  }
+  if (operation.type === "artifact.update" && operation.input.passageEdit && (operation.input.blueprintKey !== "document" || operation.input.content !== null || operation.input.contentPatch || operation.input.documentOperations)) {
+    throw new Error("A passage edit requires a document target and cannot be combined with another change to its content.");
   }
   return operation;
 }

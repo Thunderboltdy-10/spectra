@@ -5,6 +5,7 @@ import { providerProjectionIntent, providerProjectionReceipt } from "./managebac
 import { EMBEDDING_DIMENSIONS } from "./embeddingDimensions";
 import { vMeteredCost, vTokenKinds } from "./aiCostSchema";
 import { briefSettledValidator, briefSuggestionValidator } from "./dailyBriefSchema";
+import { workUnitFields } from "./workUnitSchema";
 import { vSemanticKind as semanticIndexedKind } from "./semanticKeys";
 import { vSchoolSyncKind, vSchoolSyncMode, vSchoolSyncState, vSchoolSyncTrigger } from "./schoolSyncSchema";
 import {
@@ -133,6 +134,61 @@ export default defineSchema({
     ),
     updatedAt: v.number(),
   }).index("by_account", ["accountId"]),
+
+  /**
+   * What a person is trying to finish (docs/product/WORK.md). Private to its
+   * owner even when the linked works are shared. Phase 0 only holds the
+   * synthetic outcomes used to test ChatGPT and Claude (`fixture`).
+   */
+  workUnits: defineTable({
+    ownerAccountId: v.id("accounts"),
+    schoolId: v.id("schools"),
+    ...workUnitFields,
+    /** Edits carry the revision they were made against. */
+    revision: v.number(),
+    /** Synthetic work for testing; the only work an outside assistant can reach for now. */
+    fixture: v.boolean(),
+    /** The last edits made through an assistant, so a repeat answers the same. */
+    receipts: v.optional(v.array(v.object({ key: v.string(), digest: v.string(), revision: v.number(), changed: v.array(v.string()) }))),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_owner_updated", ["ownerAccountId", "updatedAt"]),
+
+  /** An outside assistant's permission to act for a person. Its tokens name this row, so ending it ends them. */
+  assistantGrants: defineTable({
+    ownerAccountId: v.id("accounts"),
+    schoolId: v.id("schools"),
+    clientName: v.string(),
+    assistantName: v.string(),
+    scopes: v.array(v.string()),
+    /** The sign-in code this grant came from, used once. */
+    codeId: v.string(),
+    codeUsedAt: v.optional(v.number()),
+    /** Refresh tokens carry this number; using one moves it on. */
+    refreshGeneration: v.number(),
+    refreshedAt: v.optional(v.number()),
+    /** Tickets that opened a view, each used once. */
+    usedTickets: v.optional(v.array(v.object({ id: v.string(), expiresAt: v.number() }))),
+    revokedAt: v.optional(v.number()),
+    expiresAt: v.number(),
+    createdAt: v.number(),
+  }).index("by_owner_created", ["ownerAccountId", "createdAt"]),
+
+  /** One edit an outside assistant asked for: claimed once by its key, then its receipt. */
+  assistantEdits: defineTable({
+    ownerAccountId: v.id("accounts"),
+    grantId: v.id("assistantGrants"),
+    key: v.string(),
+    digest: v.string(),
+    artifactId: v.id("spectraArtifacts"),
+    runId: v.id("spectraAiRuns"),
+    state: v.union(v.literal("running"), v.literal("saved"), v.literal("failed")),
+    receipt: v.optional(v.string()),
+    createdAt: v.number(),
+    settledAt: v.optional(v.number()),
+  })
+    .index("by_owner_key", ["ownerAccountId", "key"])
+    .index("by_owner_created", ["ownerAccountId", "createdAt"]),
 
   /** When each student wakes, so the morning brief is written before then. */
   briefSchedules: defineTable({

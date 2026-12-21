@@ -6,6 +6,7 @@ import type { PresentationContent } from "../presentation/model";
 import { workYjsAdapter } from "../work/models/yjs/registry";
 import { applyResolvedContentPatch } from "../ai/document-content-patch";
 import { applyDocumentAcademicOperations } from "../commands/office/document-academic-operations";
+import { applyPassageEdit } from "./passage-edit";
 
 /** The same normalization, schema and content policy used by the AI writer. */
 export function validateAiArtifactWriteContent(type: ArtifactTypeKey, content: unknown) {
@@ -54,7 +55,9 @@ function withSystemBinding(content: unknown, before: unknown) {
 }
 
 export function resolveArtifactWriteInput(type: ArtifactTypeKey, before: unknown, input: Record<string, unknown>, prompt: string) {
-  const resolvedContent = input.documentOperations
+  const resolvedContent = input.passageEdit
+    ? applyPassageEdit(before, input.passageEdit)
+    : input.documentOperations
     ? applyDocumentAcademicOperations(before, input.documentOperations)
     : input.contentPatch
       ? applyResolvedContentPatch(before, input.contentPatch as Parameters<typeof applyResolvedContentPatch>[1])

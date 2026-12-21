@@ -129,6 +129,7 @@ const authorizationGuard = createCollaborationAuthorizationGuard({
     artifactId: context.artifactId,
     partitionKey: context.partitionKey,
     policyVersion: context.policyVersion,
+    grantId: context.grantId,
   }, { retryAttempts: 1 }),
   closeConnection: (connection, code, reason) => {
     activeConnections.delete(connection);
@@ -810,6 +811,13 @@ function boundedPresence(value, max = 4_000) {
   }
 }
 
+/** Whose AI this is: Spectra's own, or an outside assistant by its name. */
+function aiName(context) {
+  return context.assistantName
+    ? `${context.displayName} · ${context.assistantName}`
+    : `${context.displayName}'s AI`;
+}
+
 /** An AI's edit performances, under the identity its token proves. Viewers
  * expand each into the hand locally, so dropping them leaves the edit to
  * land with no one seen making it. */
@@ -818,10 +826,11 @@ function aiPerformances(value, context) {
   const actor = {
     clientId: context.clientId,
     kind: "ai",
-    name: `${context.displayName}'s AI`,
+    name: aiName(context),
     accountId: context.accountId,
     ownerAccountId: context.accountId,
     ownerName: context.displayName,
+    ...(context.assistantName ? { assistantName: context.assistantName } : {}),
   };
   const kept = value
     .slice(-6)
@@ -875,8 +884,9 @@ function interactionPresence(value, context, actorKind) {
       kind: actorKind,
       name:
         actorKind === "ai"
-          ? `${context.displayName}'s AI`
+          ? aiName(context)
           : context.displayName,
+      assistantName: actorKind === "ai" ? context.assistantName : undefined,
       accountId: context.accountId,
       ...(actorKind === "ai"
         ? {
@@ -981,6 +991,7 @@ async function reauthorizePersistenceEntries(entries) {
       context.actorKind,
       context.clientId,
       context.policyVersion,
+      context.grantId,
     ]);
     if (!contexts.has(key)) contexts.set(key, context);
   }
@@ -990,6 +1001,7 @@ async function reauthorizePersistenceEntries(entries) {
       artifactId: context.artifactId,
       partitionKey: context.partitionKey,
       policyVersion: context.policyVersion,
+      grantId: context.grantId,
     }, { retryAttempts: 1 });
     if (!authorization?.allowed)
       throw new Error("COLLABORATION_ACCESS_REVOKED");
@@ -1067,6 +1079,8 @@ const server = new Server({
         schoolId: claims.schoolId,
         clientId: claims.clientId,
         displayName: claims.displayName,
+        ...(claims.assistantName ? { assistantName: claims.assistantName } : {}),
+        ...(typeof claims.grantId === "string" ? { grantId: claims.grantId } : {}),
         actorKind: claims.actorKind,
         policyVersion: claims.policyVersion,
         schemaVersion: claims.schemaVersion,
@@ -1305,7 +1319,7 @@ const server = new Server({
           // owner-specific presence like "Pablo's Spectra".
           name:
             actorKind === "ai"
-              ? `${context.displayName}'s AI`
+              ? aiName(context)
               : context.displayName,
           color: presenceColor(context.accountId),
           actorKind,

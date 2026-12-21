@@ -1,0 +1,68 @@
+import { createHash } from "node:crypto";
+import { documentChunks, documentFromMarkdown } from "@/features/spectra/ai/harness/authoring/document";
+import { KEEP_MARKER } from "@/features/spectra/ai/harness/authoring/markdown";
+import { passageEditSchema, type PassageEdit } from "@/features/spectra/operations/passage-edit";
+
+/*
+ * A document as an outside assistant sees it: its blocks, each with the id
+ * that stays with it and a base that changes when its words do. An edit names
+ * both, so one written against words that have since changed is refused
+ * instead of overwriting them.
+ */
+
+export type Region = { region: string; base: string; text: string; editable: boolean };
+
+/** A longer drawing is named only: its code would crowd out the writing. */
+const DRAWING_LIMIT = 8_000;
+
+/** The code of the document's drawings by block, so an assistant can check the words against what is drawn. */
+export function drawingSources(content: unknown) {
+  return new Map(
+    documentChunks(content).flatMap(({ id, node }) => {
+      const code = node.type === "visual" ? String(node.attrs?.html ?? "") : "";
+      return code && code.length <= DRAWING_LIMIT ? [[id, code] as const] : [];
+    }),
+  );
+}
+
+const baseOf = (markdown: string) => createHash("sha256").update(markdown).digest("hex").slice(0, 12);
+
+export function documentRegions(content: unknown): Region[] {
+  return documentChunks(content).map(({ id, node, markdown }) => {
+    const kept = KEEP_MARKER.test(markdown);
+    const visual = node.type === "visual";
+    return {
+      region: id,
+      base: baseOf(markdown),
+      text: visual ? `[Diagram: ${String(node.attrs?.title ?? "untitled")}]` : kept ? "" : markdown,
+      editable: !kept && !visual,
+    };
+  });
+}
+
+export type RegionEdit = { region: string; base: string; how: "replace" | "insert_after"; text: string };
+
+export type RegionEditResult =
+  | { ok: true; content: Record<string, unknown>; regions: string[]; passage: PassageEdit }
+  | { ok: false; reason: "missing" | "changed" | "not_text"; current?: Region };
+
+export function editRegion(content: unknown, edit: RegionEdit): RegionEditResult {
+  const chunks = documentChunks(content);
+  const index = chunks.findIndex((chunk) => chunk.id === edit.region);
+  if (index < 0) return { ok: false, reason: "missing" };
+  const current = documentRegions(content)[index]!;
+  if (current.base !== edit.base) return { ok: false, reason: "changed", current };
+  if (edit.how === "replace" && !current.editable) return { ok: false, reason: "not_text", current };
+  const blocks = chunks.map((chunk) => chunk.markdown);
+  if (edit.how === "replace") blocks[index] = edit.text.trim();
+  else blocks.splice(index + 1, 0, edit.text.trim());
+  const next = documentFromMarkdown(blocks.join("\n\n"), content);
+  const before = new Map(chunks.map((chunk) => [chunk.id, chunk.markdown]));
+  const regions = documentChunks(next)
+    .filter((chunk) => before.get(chunk.id) !== chunk.markdown)
+    .map((chunk) => chunk.id);
+  const { node } = chunks[index]!;
+  const written = ((next.tiptap as { content: unknown[] }).content).slice(edit.how === "replace" ? index : index + 1);
+  const passage = passageEditSchema.parse({ block: edit.region, was: node, how: edit.how, blocks: written.slice(0, written.length - (chunks.length - index - 1)) });
+  return { ok: true, content: next, regions, passage };
+}

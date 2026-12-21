@@ -199,6 +199,7 @@ export const exchange = action({
         artifactId,
         partitionKey,
         policyVersion: integer(payload.policyVersion, "policy_version"),
+        ...(payload.grantId === undefined ? {} : { grantId: text(payload.grantId, "grant_id") as Id<"assistantGrants"> }),
       });
     }
 

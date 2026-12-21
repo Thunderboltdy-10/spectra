@@ -74,7 +74,7 @@ export function createCollaborationAuthorizationGuard({
   const authorizations = new Map();
   function sharedAuthorization(context) {
     const key = context.accountId && context.artifactId
-      ? JSON.stringify([context.accountId, context.artifactId, context.partitionKey, context.policyVersion])
+      ? JSON.stringify([context.accountId, context.artifactId, context.partitionKey, context.policyVersion, context.grantId])
       : context;
     const existing = authorizations.get(key);
     if (existing) return existing;

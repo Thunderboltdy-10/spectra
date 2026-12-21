@@ -1,3 +1,4 @@
+import { applyPassageEdit } from "@/features/spectra/operations/passage-edit";
 import { storeArtifactContent } from "@/lib/convex-server";
 import { reachableDeviceStore } from "@/lib/device-store";
 import { bringFromComputer, readComputerNames } from "./computer-files";
@@ -1147,6 +1148,8 @@ export type EffectContext = {
   signal?: AbortSignal;
   /** The trace label of the step, shown on the artifact while it changes. */
   label?: string;
+  /** The outside assistant acting for the owner ("ChatGPT"); its edits carry its name. */
+  assistantName?: string;
   onUiEvent?: UiEventSink;
 };
 
@@ -1336,6 +1339,7 @@ export async function executeOperation(
       executionId: context.executionId,
       prompt: context.prompt,
       signal: context.signal,
+      ...(context.assistantName ? { assistantName: context.assistantName } : {}),
       beforeCommit: officeKind
         ? async (commit) => {
             if (!commit.changedRegionIds.some(isNativeContentRegion)) return;
@@ -1352,7 +1356,7 @@ export async function executeOperation(
         title: input.title ?? current.title,
         ...(input.summary !== null ? { summary: input.summary } : current.summary ? { summary: current.summary } : {}),
         tags: input.tags ?? current.tags,
-        content: input.content ?? current.content,
+        content: input.passageEdit ? applyPassageEdit(current.content, input.passageEdit) : input.content ?? current.content,
       }),
     });
     const { performance, acceptedFrontier, ...receipt } = mutationResult as typeof mutationResult & {
@@ -1376,7 +1380,9 @@ export async function executeOperation(
             input.content ?? {},
             input.blueprintKey,
           )
-        : [];
+        : input.passageEdit
+          ? (mutationResult.changedRegionIds ?? []).map((region) => `/${region}`)
+          : [];
     // An admitted edit is already durable in Convex: the admission wrote the
     // exact delta and its receipt. Only a room-authored edit (no admission) can
     // leave Convex behind the Yjs acknowledgement; commit the live document

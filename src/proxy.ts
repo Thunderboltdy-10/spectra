@@ -67,6 +67,8 @@ const authMiddleware = clerkMiddleware(async (auth, request) => {
 
 export default function proxy(request: NextRequest, event: NextFetchEvent) {
   if (!hasClerkServerConfig()) return NextResponse.next();
+  // ChatGPT and Claude bring their own tokens, checked in the route; Clerk would read them as broken sessions.
+  if (request.nextUrl.pathname.startsWith("/api/assistants/")) return NextResponse.next();
   return authMiddleware(request, event);
 }
 

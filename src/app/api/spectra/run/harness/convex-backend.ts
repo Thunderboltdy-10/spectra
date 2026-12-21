@@ -30,6 +30,7 @@ import { checkpointArtifactDurableContent } from "@/lib/convex-server";
 import { readLiveArtifactValue } from "@/features/spectra/ai/yjs-artifact-operation";
 import { overlayLiveArtifactRecord } from "@/features/spectra/collaboration/artifact-yjs-model";
 import { parseModelOperation, type ModelOperation } from "@/features/spectra/operations/schema";
+import type { PassageEdit } from "@/features/spectra/operations/passage-edit";
 import { conductParallelResearch } from "@/features/spectra/sources/research/parallel-search";
 import { pagePictures } from "@/features/spectra/sources/research/page-pictures";
 import { applicationApprovalCategory, applicationCommandCategory, LOCAL_FILE_COMMANDS } from "../../../../../../shared/ai-application-approval";
@@ -73,6 +74,8 @@ export type ConvexBackendInput = {
   /** Items open on screen or referenced, most important first: a search ranking hint. */
   openItemIds?: string[];
   onUiEvent?: EffectContext["onUiEvent"];
+  /** The outside assistant acting for the owner, when the edit comes through MCP. */
+  assistantName?: string;
   permissions?: PermissionPrefs;
 };
 
@@ -241,6 +244,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
       prompt: this.input.prompt,
       signal,
       label,
+      ...(this.input.assistantName ? { assistantName: this.input.assistantName } : {}),
       onUiEvent: this.input.onUiEvent,
     };
   }
@@ -455,7 +459,7 @@ export class ConvexHarnessBackend implements HarnessBackend {
     }
   }
 
-  private updateOperation(input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown> }) {
+  private updateOperation(input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown> | null; passageEdit?: PassageEdit }) {
     return parseModelOperation({
       type: "artifact.update",
       input: {
@@ -465,13 +469,14 @@ export class ConvexHarnessBackend implements HarnessBackend {
         summary: null,
         content: input.content,
         tags: null,
+        ...(input.passageEdit ? { passageEdit: input.passageEdit } : {}),
       },
     });
   }
 
   /** Record (once) and prepare an update; returns why it needs approval. */
   private async stageUpdate(
-    input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown>; toolCallId: string; prepareFromLive?: boolean },
+    input: { id: string; type: ArtifactTypeKey; title?: string; content: Record<string, unknown> | null; passageEdit?: PassageEdit; toolCallId: string; prepareFromLive?: boolean },
     signal: AbortSignal,
   ) {
     const existing = this.toolOperations.get(input.toolCallId)?.[0];
@@ -548,7 +553,9 @@ export class ConvexHarnessBackend implements HarnessBackend {
       id: string;
       type: ArtifactTypeKey;
       title?: string;
-      content: Record<string, unknown>;
+      content: Record<string, unknown> | null;
+      /** One passage, changed in the newest saved document, in place of whole content. */
+      passageEdit?: PassageEdit;
       toolCallId: string;
       approved: boolean;
       prepareFromLive?: boolean;

@@ -453,7 +453,7 @@ const PAGES: readonly PageManifest[] = [
 export const APP_PAGES: readonly PageManifest[] = PAGES.map(withGuide);
 
 /** Routes only for building Spectra, never in the map. */
-export const DEVELOPMENT_ROUTES = ["/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/life", "/dev/notebooks"] as const;
+export const DEVELOPMENT_ROUTES = ["/connect-assistant", "/dev/board", "/dev/document", "/dev/events", "/dev/icons", "/dev/life", "/dev/notebooks", "/dev/work"] as const;
 
 /**
  * One menu per object type (01, "Object menus"), shown on right-click, on a
